@@ -430,10 +430,10 @@ their clauses:
 | the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed1.constOk` states the value is in range |
 | shifts: each operand promoted separately, the result of the left one's type | 6.5.7p3 | `intArith` (`shl`, `shr`) |
 | shift by a negative amount or at least the width: undefined | 6.5.7p3 | `intArith` |
-| left shift of a negative value, or not representable: undefined | 6.5.7p4 | `intArith` |
+| left shift of a signed type (after promotion): undefined if the left operand is negative or the result `E1 × 2^E2` is not representable; of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
 | right shift of a negative value: implementation-defined, arithmetic | 6.5.7p5 | `intArith` |
 | signed overflow: undefined; unsigned arithmetic modulo `2^N` | 6.5p5, 6.2.5p9 | `intArith`, `intUnary` |
-| division and remainder by zero, `INT_MIN / -1` (in any signed type): undefined | 6.5.5p5, p6 | `intArith` |
+| division and remainder by zero, `INT_MIN / -1` and `INT_MIN % -1` (in any signed type: the quotient is not representable): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver (`Driver/FoldedRem.lean`, *Known restrictions*) |
 | `sizeof` of an integer type: its size, of type `size_t` (`unsigned long`) | 6.5.3.4p2, p5 | the frontend folds it to a constant |
 | pointer arithmetic with an index of any integer type, scaled by the element size; undefined outside the array object | 6.5.6p8 | `Mem.PtrAdd` |
 | compound assignment: the operation in the common type, converted back | 6.5.16.2p3 | `compoundAssign` (`convInt` twice) |
@@ -1452,7 +1452,16 @@ violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
 shows the overflow and `InitExprsOK` cannot see it; `lean-cc` rejects
 the file at intake instead, with or without `-w`, except inside a
-system header, whose warnings the frontend drops); a function declared
+system header, whose warnings the frontend drops); a `%` that the
+frontend evaluates at translation time (in an array bound, a static
+initialiser, an enumerator, a `case` label, the operand of `sizeof`):
+its fold does not check that the quotient is representable (6.5.5p6),
+so `1 + (LLONG_MIN % -1L)` folds to `1` with no warning and the
+elaborated program hides the undefined behaviour; `lean-cc` refuses
+every `%` token outside the system headers that the elaborated unit does
+not keep as a remainder (`Driver/FoldedRem.lean`, issue #48), also the
+defined `int a[10 % 3];` (TODO: the check in lean-c-frontend's
+`ConstEval.foldIntArith`, then a repin, lifts this); a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
 frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);

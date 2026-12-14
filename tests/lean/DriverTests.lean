@@ -658,3 +658,23 @@ theorem pthread_reentrant : True := by
   run_tac expectEq (feMacros ["-include", "-pthread", "x.c"]) (some #[])
   run_tac expectEq ((ok ["-pthread", "x.c"]).map fun o => o.items.contains (.arg "-pthread")) (some true)
   trivial
+
+/-! Issue #48: a `%` the frontend folds may hide an unrepresentable
+quotient (C17 6.5.5p6), which its fold does not check
+(`Driver.FoldedRem`). -/
+
+/-- The lines of the `%` tokens of `src` that the elaborated unit does not
+keep as remainder nodes (`FoldedRem.foldedRemsIn`). -/
+def foldedRemLines (src : String) : Option (List Nat) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some ((FoldedRem.foldedRemsIn ({} : CFrontend.Options).dialect "test.c" src p).map (·.line))
+  | .error _ => none
+
+/-- The issue's array bound, a static initialiser and the operand of
+`sizeof` are folded, and refused; remainders evaluated at run time (also
+`%=`, its own token) are kept, and accepted. -/
+theorem folded_rems : True := by
+  run_tac expectEq (foldedRemLines "long a[1 + ((-9223372036854775807L - 1L) % -1L)];\nint f(int x, int y) { return x % y; }") (some [1])
+  run_tac expectEq (foldedRemLines "int f(int x, int y) {\n  x %= y;\n  return (x % y) % 3;\n}\nlong g = 7 % 3;\nunsigned long h(int x) { return sizeof (x % 2); }") (some [5, 6])
+  run_tac expectEq (foldedRemLines "int f(int x, int y) { return x % y + (y % x); }") (some [])
+  trivial

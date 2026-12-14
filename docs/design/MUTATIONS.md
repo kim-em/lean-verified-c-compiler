@@ -2408,3 +2408,10 @@ scoped on its own.
 | `m4-for-continue-no-step` | C/Step | nullForStep: the end of a for loop's body (and continue) skips the step | C/SemTestsJump `for_no_cond_step` | not measured |
 | `m4-dowhile-scoped-body` | Frontend/Typed1 | Typed1.stmtScoped: the body of a do statement is not scoped | IR/Lc/LowerTests `typed1_loop_scoped` | not measured |
 | `m4-scoped1-dowhile-body` | Proof/Progress/Scope | Scoped1 (scS): the body of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+
+## Milestone 4, lane A2: the integer slice's follow-ups (issue #48) and `_Bool`
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4b-folded-rem-off` | Driver/FoldedRem | foldedRems: no `%` is taken for a folded remainder | tests/lean/DriverTests `folded_rems` | tests/run.sh's folded-remainder fixtures (not measured) |
+| `m4b-folded-rem-kept` | Driver/FoldedRem | exprRems: a function body's remainder nodes are not counted | tests/lean/DriverTests `folded_rems` | tests/run.sh (not measured) |

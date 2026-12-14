@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import Driver.FoldedRem
 import CFrontend.Frontend
 import CFrontend.Check.Checker
 import VerifiedCC.Frontend.Slice1
@@ -30,7 +31,10 @@ frontend folds it modulo `2 ^ width`, so the elaborated program, an
 shows the overflow to the semantics (`InitExprsOK`): `lean-cc` rejects
 the file instead, with or without `-w`. (A warning inside a system header
 is dropped by the frontend, so an overflow there is not seen: a known
-restriction, docs/C-SEMANTICS.md.)
+restriction, docs/C-SEMANTICS.md.) The fold does not check that a
+remainder's quotient is representable (C17 6.5.5p6), so `INT_MIN % -1`
+folds to 0 with no warning: `lean-cc` refuses every `%` that the
+frontend folded (`Driver.FoldedRem`, issue #48).
 
 The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
@@ -299,7 +303,14 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
   -- `elaborateFile`, keeping the files that the preprocessor flags as
   -- system headers, which the intake needs (`Slice1.prune`).
   let fo' : CFrontend.Options := { fo with noWarnings := false }
-  let r : FrontendResult ← parseFile checked fo' path
+  -- `parseFile`, keeping the preprocessed text for the check of folded
+  -- remainders (`FoldedRem.foldedRemsIn`).
+  let (pdiags, text?) ← preprocessFile checked fo' path
+  let r : FrontendResult := match text? with
+    | none => { diagnostics := pdiags, tu := none }
+    | some text =>
+      let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
+      { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
   let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
     | some tu =>
       if r.diagnostics.any (·.severity == Severity.error) then (r.diagnostics, none) else
@@ -326,6 +337,10 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
     return .error s!"lean-cc: {path}: {at_}the frontend's checker rejects the elaborated program ({e.msg}); this is a bug in lean-c-frontend"
   if ds.any (·.id == "const.overflow") then
     return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset"
+  -- A remainder the frontend folded may hide an unrepresentable quotient
+  -- (C17 6.5.5p6), which its fold does not check (`Driver.FoldedRem`).
+  if let some pos := (FoldedRem.foldedRemsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
+    return .error s!"lean-cc: {pos}: a '%' that the frontend evaluates at translation time (in a constant expression, or an operand that is not evaluated) is outside the verified subset: its fold does not check that the quotient is representable (C17 6.5.5p6), so it could hide undefined behaviour"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

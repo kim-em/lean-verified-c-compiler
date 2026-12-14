@@ -5060,6 +5060,23 @@ MUTATIONS += [
          test=(SCOPE_TESTS, "scS_loops")),
 ]
 
+# --- Milestone 4, lane A2: the follow-ups of the integer slice (issue #48)
+# and _Bool, against tests/lean/DriverTests.lean.
+MUTATIONS += [
+    dict(id="m4b-folded-rem-off",
+         what="FoldedRem.foldedRems: no '%' token is taken for a folded remainder, so a constant "
+              "expression hiding INT_MIN % -1 (C17 6.5.5p6) is accepted",
+         file="Driver/FoldedRem.lean",
+         hunks=[("if t.kind == .punct .percent && !t.sysHeader", "if false && !t.sysHeader")],
+         test=(DTESTS, "folded_rems")),
+    dict(id="m4b-folded-rem-kept",
+         what="FoldedRem.exprRems: a remainder node of a function body is not counted, so every "
+              "run-time '%' is refused",
+         file="Driver/FoldedRem.lean",
+         hunks=[("loc :: (exprRems a ++ exprRems b)", "exprRems a ++ exprRems b")],
+         test=(DTESTS, "folded_rems")),
+]
+
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

@@ -593,6 +593,25 @@ done
 printf 'int x = 2147483646 + 1;\nint main(void) { return x; }\n' > "$out/novf.c"
 "$cc" -fsyntax-only "$out/novf.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
   && pass "slice1: static initialiser at the int bound accepted" || fail "slice1: no overflow: $(head -3 "$out/s1.err")"
+# Issue #48: a '%' the frontend folds (an array bound, a static
+# initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
+# quotient (C17 6.5.5p6), which its fold does not check: refused, also
+# under -w (Driver/FoldedRem.lean); remainders evaluated at run time, and
+# '%=', are compiled and run.
+printf 'long a[1 + ((-9223372036854775807L - 1L) %% -1L)];\nint main(void) { return 0; }\n' > "$out/frem1.c"
+printf 'long g = 1 + ((-9223372036854775807L - 1L) %% -1L);\nint main(void) { return 0; }\n' > "$out/frem2.c"
+printf 'enum { E = 1 + ((-2147483647 - 1) %% -1) };\nint main(void) { return E; }\n' > "$out/frem3.c"
+printf 'int main(void) { long a[1 + ((-9223372036854775807L - 1L) %% -1L)]; a[0] = 0; return (int)a[0]; }\n' > "$out/frem4.c"
+for f in frem1 frem2 frem3 frem4; do
+  for w in "" "-w"; do
+    if "$cc" -fsyntax-only $w "$out/$f.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder ($f.c) must be refused ${w:-(no -w)}"
+    else grep -q "^lean-cc: $out/$f.c:1:[0-9]*: a '%' that the frontend evaluates at translation time" "$out/s1.err" \
+      && pass "slice1: a folded remainder ($f.c) refused ${w:-(no -w)}" || fail "slice1: folded remainder $f.c: $(head -3 "$out/s1.err")"; fi
+  done
+done
+printf 'int f(int a, int b) { int x = a %% b; x %%= 3; return x + (a %% 7); }\nint main(void) { return f(10, 3); }\n' > "$out/frem-ok.c"
+"$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; "$out/frem-ok"; rc=$?
+[ "$rc" -eq 4 ] && pass "slice1: remainders evaluated at run time are compiled" || fail "slice1: run-time remainders (exit $rc): $(head -3 "$out/s1.err")"
 # -fsyntax-only and compilation make one decision (Compile.sourceCheck,
 # Main.sourceCheck_ok_iff): a Names1 rejection is reported by both, with
 # the same reason at the same position.
