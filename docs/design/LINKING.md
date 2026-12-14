@@ -488,9 +488,11 @@ prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
 docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) are
-foreign to a later link (the driver does not know them as ours): a link
-of objects with no C source gets a note, and is refused under
-`-fvcc-require-image-check` (PR 21's ninth review);
+foreign to a later link (the driver does not know them as ours): any
+final link of an executable for which the build plan compiles no C in
+the invocation (objects, archives, `-l` libraries, assembly alone;
+`Driver.uncheckedFinalLink`) gets a note, and is refused under
+`-fvcc-require-image-check` (PR 21's ninth and tenth reviews);
 `--check-image --c-unit=FILE.c...` checks such an image.
 `lean-cc --check-image=FILE --unit=NAME...
 --foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
