@@ -45,10 +45,12 @@ constants are named in a committed file (`--elide=FILE`, lines
 `THEOREM CONSTANT`, `#` comments), per theorem, itself under review: eliding a semantic definition would hide
 it from this check. That the hypothesis `compile P = .ok out` is satisfiable
 is the totality theorem's business, not this check's. An elided constant
-may occur only in the statement itself, in other elided types and in
-another tracked statement (a definition named in the elision file) that
-elides it too: if any other listed definition uses it, its body matters
-and the listing fails. (Issue #27: `TotalIntakeStatement` is
+may occur only in the statement itself, in other elided types and in a
+statement wrapper that elides it too (a tracked statement, named in the
+elision file, that the statement is an application of, or one such
+wrapper is, with no other use: `wrapped`), used by no listed definition
+that is not a wrapper: if any other listed definition uses it, its body
+matters and the listing fails (PR #43's first review). (Issue #27: `TotalIntakeStatement` is
 `TotalStatement` of the intake predicates; `TotalStatement` elides
 `compileUnit` in its own listing, so `TotalIntakeStatement` may elide it
 as well, and its listing no longer follows the compiler's
@@ -287,6 +289,25 @@ def successors (ci : ConstantInfo) : Array Name :=
   | .axiomInfo a => a.type.getUsedConstants
   | .quotInfo q => q.type.getUsedConstants
 
+/-- `e` under its `fun` binders and metadata. -/
+partial def lamBody : Expr → Expr
+  | .lam _ _ b _ => lamBody b
+  | .mdata _ b => lamBody b
+  | e => e
+
+/-- The tracked statement that the statement `e` (a theorem's type, or
+the value of a statement definition, under its `fun` binders) wraps: the
+head constant of `e`, if it is one of `tracked` and occurs in none of
+the arguments (PR #43's first review). `TotalIntakeStatement :=
+TotalStatement (fun p => …)` wraps `TotalStatement`; `¬ S`, `S ∧ T`,
+`∀ n, S n` and `S (… S …)` wrap nothing. -/
+def wrapped (tracked : Name → Bool) (e : Expr) : Option Name :=
+  let b := lamBody e
+  match b.getAppFn with
+  | .const n _ =>
+    if tracked n && b.getAppArgs.all (fun a => !(a.getUsedConstants.contains n)) then some n else none
+  | _ => none
+
 /-- The listing for theorem `thm`, or an error. -/
 def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Except String (Array String) := do
   let elide := (elideAll.find? thm).getD {}
@@ -302,6 +323,25 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
       if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants, fingerprint ci)
       else throw s!"{thm} is a definition, but not of a statement (its type does not end in Prop)"
     | _ => throw s!"{thm} is not a theorem, or the definition of a statement, in the imported modules"
+  -- The statement wrappers (PR #43's first review): the tracked statements
+  -- (named in the elision file) that the statement wraps, and those they
+  -- wrap in turn (`wrapped`). Only a wrapper may use what it elides
+  -- itself, and only if no other listed definition uses the wrapper.
+  let tracked (c : Name) : Bool := (elideAll.find? c).isSome
+  let rootExpr := match env.find? thm with
+    | some (.thmInfo t) => t.type
+    | some (.defnInfo d) => d.value
+    | _ => default
+  let mut wrappers : NameSet := {}
+  let mut cur := wrapped tracked rootExpr
+  -- Each wrapper is a distinct tracked statement: at most that many steps.
+  for _ in [0:elideAll.toList.length + 1] do
+    let some w := cur | break
+    if wrappers.contains w then break
+    wrappers := wrappers.insert w
+    cur := match env.find? w with
+      | some (.defnInfo d) => wrapped tracked d.value
+      | _ => none
   let mut seen : NameSet := {}
   let mut work : Array Name := start
   let mut out : Array (String × String) := #[]
@@ -327,9 +367,15 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
       -- `TotalIntakeStatement` unfolds to `TotalStatement`, whose own
       -- listing elides `compileUnit`; that definition is listed here with
       -- its body, which names `compileUnit` only).
-      let ownElide := (elideAll.find? n).getD {}
+      let ownElide := if wrappers.contains n then (elideAll.find? n).getD {} else {}
       if let some e := succ.find? fun c => elide.contains c && !ownElide.contains c then
         throw s!"elided constant {e} is used by {n}, so its body is part of the statement's meaning"
+      -- A wrapper used by a definition that is no wrapper (`¬ S` inside a
+      -- semantic predicate) is not on a wrapper path there: what it elides
+      -- would matter, so the listing fails.
+      unless wrappers.contains n do
+        if let some w := succ.find? wrappers.contains then
+          throw s!"the statement wrapper {w} is used by {n}, which is not a statement wrapper, so what {w} elides is part of the statement's meaning"
       work := work ++ succ
   let sorted := out.qsort (fun a b => a.1 < b.1)
   let tmod := match env.getModuleIdxFor? thm with

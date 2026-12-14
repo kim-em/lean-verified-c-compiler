@@ -162,10 +162,16 @@ lines), constants listed with kind `elided`, by name and type fingerprint
 only, whose bodies are not followed; for these two theorems,
 `Codegen.compile`. The types they mention (`Prog`, `Output`, ...) are
 still followed. An elided constant may occur only in the statement itself,
-or in another tracked statement (a definition named in `elided.txt`) that
-elides it too: if any other listed definition uses it, its body matters
-and the listing fails (self-tested). The second case is a statement that
-unfolds to another (issue #27): `TotalIntakeStatement` and
+or in a *statement wrapper* that elides it too: a tracked statement (a
+definition named in `elided.txt`) of which the statement is an
+application, the wrapper occurring only as the head (or one such wrapper
+is, in turn; `StatementDeps.wrapped`), and used by no listed definition
+that is not a wrapper (PR #43's first review: `¬ S`, or `S` reached
+through a semantic predicate, is not a wrapper path). If any other
+listed definition uses it, its body matters and the listing fails
+(self-tested, also for the semantic arguments of a wrapper, which are
+followed). The wrapper case is a statement that unfolds to another
+(issue #27): `TotalIntakeStatement` and
 `TotalWTStatement` are `TotalStatement` of their predicates, which
 elides `compileUnit` in its own listing; they elide it too, so
 `TotalStatement` is listed with its body (which names `compileUnit`) and

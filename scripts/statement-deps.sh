@@ -165,27 +165,46 @@ elif ! out=$(lake env lean --run scripts/StatementDeps.lean "$scratch/C" Verifie
     --elide="$scratch/elide" probeThm 2>&1) && grep -q "elided constant probeCompile is used by probeSem" <<<"$out"; then
   echo "PASS statement-deps selftest: elided body used by a semantic definition is refused"
 else echo "FAIL statement-deps selftest: elided body used by a semantic definition was accepted"; status=1; fi
-# Issue #27: a statement that unfolds to another tracked statement may
-# elide what that one elides (probeTop is probeStmt, which elides
-# probeCompile): listed, and a changed compiler body leaves it the same;
-# when probeStmt does not elide probeCompile itself, refused.
-for v in A B; do
-  if [ $v = A ]; then body='n + 1'; else body='1 + n'; fi
-  printf '%s\n' "def probeCompile (n : Nat) : Nat := $body" 'def probeSem (n : Nat) : Prop := n > 0' \
-    'def probeStmt : Prop := ∀ n, probeSem (probeCompile n)' 'def probeTop : Prop := probeStmt ∧ True' > "$probe"
-  printf 'probeTop probeCompile\nprobeStmt probeCompile\n' > "$scratch/elide2"
-  lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 &&
-    lake env lean --run scripts/StatementDeps.lean "$scratch/E$v" VerifiedCC.StatementDepsProbe \
-      --elide="$scratch/elide2" probeTop probeStmt >/dev/null ||
-    { echo "FAIL statement-deps selftest: nested-statement elision probe $v"; status=1; }
-done
+# Issue #27 and PR #43's first review: a statement that wraps another
+# tracked statement (is an application of it) may elide what that one
+# elides; only on the wrapper path. pd ID ELIDE-ROWS SOURCE: list
+# probeTop and probeStmt; the output (or the error) in $scratch/ID.
+pd() {
+  printf '%s\n' "$3" > "$probe"; printf "$2" > "$scratch/elide-$1"
+  lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe $1 did not build"; status=1; return 1; }
+  lake env lean --run scripts/StatementDeps.lean "$scratch/$1" VerifiedCC.StatementDepsProbe \
+    --elide="$scratch/elide-$1" probeTop probeStmt > "$scratch/$1.out" 2>&1
+}
+rows='probeTop probeCompile\nprobeStmt probeCompile\n'
+wrap() { printf '%s\n' "def probeCompile (n : Nat) : Nat := $1" "def probeSem2 (n : Nat) : Prop := $2" \
+  'def probeStmt (P : Nat → Prop) : Prop := ∀ n, P (probeCompile n)' 'def probeTop : Prop := probeStmt probeSem2'; }
+pd EA "$rows" "$(wrap 'n + 1' 'n > 0')" && pd EB "$rows" "$(wrap '1 + n' 'n > 0')" && pd EC "$rows" "$(wrap 'n + 1' 'n ≥ 0')"
 if [ -r "$scratch/EA/probeTop.txt" ] && grep -q '^probeCompile elided' "$scratch/EA/probeTop.txt" &&
     grep -q '^probeStmt def' "$scratch/EA/probeTop.txt" && cmp -s "$scratch/EA/probeTop.txt" "$scratch/EB/probeTop.txt"; then
-  echo "PASS statement-deps selftest: a statement unfolding to a tracked statement elides what that one elides (same)"
-else echo "FAIL statement-deps selftest: nested-statement elision"; status=1; fi
-printf 'probeTop probeCompile\n' > "$scratch/elide3"
-if ! out=$(lake env lean --run scripts/StatementDeps.lean "$scratch/F" VerifiedCC.StatementDepsProbe \
-    --elide="$scratch/elide3" probeTop probeStmt 2>&1) && grep -q "elided constant probeCompile is used by probeStmt" <<<"$out"; then
-  echo "PASS statement-deps selftest: a definition that does not elide the constant itself still refuses it"
-else echo "FAIL statement-deps selftest: nested elision accepted without the inner statement's own elision"; status=1; fi
+  echo "PASS statement-deps selftest: a statement wrapping a tracked statement elides what that one elides (same)"
+else echo "FAIL statement-deps selftest: wrapper elision"; status=1; fi
+if [ -r "$scratch/EC/probeTop.txt" ] && ! cmp -s "$scratch/EA/probeTop.txt" "$scratch/EC/probeTop.txt"; then
+  echo "PASS statement-deps selftest: a semantic definition reached through the wrapper is still followed (differs)"
+else echo "FAIL statement-deps selftest: a semantic argument of the wrapper is not followed"; status=1; fi
+# Without the inner statement's own elision: refused.
+pd F 'probeTop probeCompile\n' "$(wrap 'n + 1' 'n > 0')"
+grep -q "elided constant probeCompile is used by probeStmt" "$scratch/F.out" \
+  && echo "PASS statement-deps selftest: a definition that does not elide the constant itself still refuses it" \
+  || { echo "FAIL statement-deps selftest: nested elision accepted without the inner statement's own elision"; status=1; }
+# Not a wrapper: the tracked statement under a negation, directly or
+# through a semantic definition (probeTop := probeSem, probeSem := ¬ probeStmt 0).
+neg() { printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeStmt (k : Nat) : Prop := probeCompile k = k + 1' "$1"; }
+pd G "$rows" "$(neg 'def probeTop : Prop := ¬ probeStmt 0')"
+grep -q "elided constant probeCompile is used by probeStmt" "$scratch/G.out" \
+  && echo "PASS statement-deps selftest: a negated tracked statement is no wrapper (refused)" \
+  || { echo "FAIL statement-deps selftest: a negated tracked statement inherited the elision"; status=1; }
+pd H "$rows" "$(neg 'def probeSem : Prop := ¬ probeStmt 0')"$'\n''def probeTop : Prop := probeSem'
+grep -q "elided constant probeCompile is used by probeStmt" "$scratch/H.out" \
+  && echo "PASS statement-deps selftest: a tracked statement reached through a semantic definition is no wrapper (refused)" \
+  || { echo "FAIL statement-deps selftest: elision inherited through a semantic definition"; status=1; }
+# Reached both as the wrapper and from a semantic argument: refused.
+pd I "$rows" "$(neg 'def probeSem (n : Nat) : Prop := ¬ probeStmt n')"$'\n''def probeTop : Prop := probeStmt (@ite _ (probeSem 0) (Classical.propDecidable _) 0 1)'
+grep -q "is used by probeSem, which is not a statement wrapper\|elided constant probeCompile is used by probeStmt" "$scratch/I.out" \
+  && echo "PASS statement-deps selftest: a wrapper also used by a semantic definition is refused" \
+  || { echo "FAIL statement-deps selftest: a wrapper used by a semantic definition was accepted"; status=1; }
 exit $status
