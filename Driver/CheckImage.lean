@@ -3,31 +3,50 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.ImageUnits
+import Driver.CUnit
+import Driver.CLinkCheck
 
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
 
-The check is part of the delivery path: `postLink` runs after every link
-the driver performs, on the linked file, with the units the verified
-backend compiled for it and the foreign functions their contracts
-declare, and fails the build when the image does not match
-(`ImageCheck.checkFile`, which reads the file's code back with the asm
-library's decoder and with `objdump`, the independent disassembler,
-whose listing `listing` gets). Today no unit comes from the verified backend
-(C code generation is not there yet, and the placeholder backend emits
-text, with no model), so the list is empty and the step does nothing;
-once the backend returns `CompiledUnit`s, the driver passes them here and
-links them statically without PIE (`-static -no-pie`), keeping the
-relocations (`-Wl,--emit-relocs`) and the symbol table.
+The check is part of the delivery path: `postLink` runs after a link the
+driver performs of C units it compiled in the same invocation, on the
+linked file, with those units, the foreign functions their prototyped
+declarations name (`CUnit.foreignOf`) and their source interface
+(`CUnit.ifaceOfTagged`), and fails the build when the image does not
+match (`ImageCheck.checkFile`, which reads the file's code back with the
+asm library's decoder and with `objdump`, the independent disassembler,
+whose listing `listing` gets). The driver links freestanding C
+(`-nostdlib`) statically without PIE (`-static -no-pie`) with its own
+startup code (`Driver.startupAsm`, whose return site is
+`defaultEnvRet`), and C with the host C library against the shared
+library with eager binding (`dynLinkFlags`: `-no-pie -Wl,-z,now`), both
+keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
+Without `--env-ret`, the environment's return label is `__vcc_env_ret`
+if the image defines it, else the startup symbol (`envRetFor`). A link
+the check cannot read (a user's `-pie`, `-static` with the C library, or
+lazy binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
+docs/TRUST.md records this temporary deviation from PLAN.md).
 
 The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE (--unit=NAME... | --loader-only) [--foreign=NAME:ARITY]... [--env-ret=LABEL]
-        [--start=SYMBOL] [--objdump=CMD]
+lean-cc --check-image=FILE (--unit=NAME... | --c-unit=FILE.c... | --loader-only) [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+        [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
 lean-cc --emit-unit=NAME [-o FILE]
+lean-cc --emit-c-unit=FILE.c [-o FILE]
 ```
+
+`--emit-c-unit` prints the verified pipeline's output on a C file
+(`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
+with the reason it cannot be compiled; `--c-unit=FILE.c` checks the
+image against that compiled unit (`CUnit.unitOfObj`: its sections,
+symbols and writable objects), as `postLink` does with the units the
+driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
+`-I`, `-include`, `-std`, `-w`, wherever they appear) replay the units'
+compilation: every `--c-unit` is elaborated with them, as the driver
+elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
@@ -74,26 +93,126 @@ def listing (objdump path : String) : IO (Except String String) := do
     return .error s!"{objdump} exited with status {r.exitCode}: {r.stderr.trimAscii}"
   catch e => return .error s!"cannot run {objdump}: {e}"
 
+/-! ## Dynamically linked images (lane D)
+
+A link against the shared C library (`libc.so.6`) is checked like a
+static one (`Elf.File.dynamicErrors`, docs/design/LINKING.md,
+*Dynamically linked executables*). Two driver choices go with it, kept
+here, apart from the link itself (`Driver/Build.lean`): -/
+
+/-- The link flags the check needs of a link against the shared C
+library: no PIE (the model is at the link addresses), eager binding (the
+reader covers only `-z now`) and the relocations kept. -/
+def dynLinkFlags : List String := ["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]
+
+/-- **The environment's return label** of the image `b`: `envRet` if one
+is given (`--env-ret`), else `__vcc_env_ret` if the image defines it (the
+tests' startup file), else the startup symbol `start` (default
+`_start`). With glibc's startup code, `main`'s caller is
+`__libc_start_call_main`, whose return site has no symbol (and, linked
+against `libc.so.6`, is outside the image). The label is sound to choose
+freely: the milestone-3 semantics (`Open.lts`, `Open.closedLTS`) never
+uses `Image.envRet` (a call in returns to an address of the
+environment's choice, `Open.ForeignRet`); the label only has to satisfy
+the loader assumption's `X64.Boundary` (a foreign code label with no
+instruction of ours, not a foreign function's or an export's address),
+which `ImageCheck.model` and `boundaryProblems` check of it. -/
+def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
+  match envRet with
+  | some l => l
+  | none =>
+    let defined := match VerifiedCC.Target.Elf.parse b with
+      | .ok f => f.definedSymbols.any (·.name == defaultEnvRet)
+      | .error _ => true
+    if defined then defaultEnvRet else start.getD defaultStart
+
 /-- Check the linked file `path`; the problems, as lines. Without a
-listing the independent comparison cannot run, and that is a problem. -/
-def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
-    (start : Option String) (objdump : String) : IO (List String) := do
+listing the independent comparison cannot run, and that is a problem.
+Without an environment return label, `envRetFor` chooses one. -/
+def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
+    (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
+    IO (List String) := do
   let b ← IO.FS.readBinFile path
+  let envRet := envRetFor b envRet start
   let (lst, err) := match ← listing objdump path with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
-  return err ++ (checkFile b lst units foreign envRet start).map toString
+  return err ++ (checkFile b lst units foreign envRet start iface).map toString
+
+/-- The bytes of the driver's startup code (`Driver.startupAsm`) after
+its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
+`movl $231, %eax` (`exit_group`), `syscall`, `hlt`. -/
+def startTail : List Nat := [0x89, 0xc7, 0xb8, 0xe7, 0, 0, 0, 0x0f, 0x05, 0xf4]
+
+/-- **The freestanding startup calls the checked `main`** (PR 21's seventh
+review): the image check treats the startup code as the environment's,
+so it does not see where its call resolves; a link with
+`-Wl,--wrap=main` and a foreign `__wrap_main` (or a `--defsym`) would
+make it call other code. In the image `b`, the startup symbol `start`'s
+code must be the driver's startup (`call`, then `startTail`), the
+environment's return label `envRet` its return site, and the call's
+destination the address of `main` in the model of the image with our
+`units` (`ImageCheck.model`, here `L`), inside a piece of ours. The
+reason it is not, if any. -/
+def startCallProblemOf (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Target.Link.Linked) (envRet : String)
+    (start : String := defaultStart) : Option String :=
+  open VerifiedCC.Target in
+  let globals (n : String) := f.definedSymbols.filter fun s => s.name == n && s.isGlobal
+  match globals start, f.definedSymbols.filter (·.name == envRet) with
+  | [st], [er] =>
+    let a := st.value
+    let tail := (List.range startTail.length).map fun i => f.readAddr (a + 5 + i) 1
+    if f.readAddr a 1 != some 0xe8 || tail != startTail.map some then
+      some s!"the startup symbol {start} is not the driver's startup code (call main, then exit with its result)"
+    else if er.value != a + 5 then
+      some s!"the environment's return label {envRet} is not the return site of {start}'s call"
+    else
+      let d := (f.readAddr (a + 1) 4).getD 0
+      let dest := (a + 5 + d + (if d < 2 ^ 31 then 0 else 2 ^ 64 - 2 ^ 32)) % 2 ^ 64
+      match L.addr "main" with
+      | some m =>
+        let m := m.toBitVec.toNat
+        if dest != m then
+          some s!"the startup code calls {Elf.hex dest}, not the compiled main at {Elf.hex m} (a --wrap=main or --defsym?)"
+        else if !(L.pieces.any fun p => !p.foreign && p.base ≤ m && m < p.hi) then
+          some "the startup code's main is not in a unit compiled here"
+        else none
+      | none => some "the model has no main"
+  | _, _ => some s!"the startup symbol {start} or the return label {envRet} is not one symbol of the image"
+
+/-- `startCallProblemOf` in the model of the image `b` with our `units`. -/
+def startCallProblem (b : ByteArray) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : String)
+    (start : String := defaultStart) : Option String :=
+  open VerifiedCC.Target in
+  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  | .error e => some s!"the image cannot be read: {e}"
+  | .ok (f, R) =>
+    match model f R units foreign envRet with
+    | .error _ => some "the image has no model of our units"
+    | .ok (_, L) => startCallProblemOf f L envRet start
+
+/-- `startCallProblem` of the linked file `path`. -/
+def checkStartCall (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (display : String) :
+    IO Unit := do
+  let b ← IO.FS.readBinFile path
+  if let some e := startCallProblem b units foreign (envRetFor b none (some defaultStart)) then
+    throw (IO.userError s!"lean-cc: {display}: {e}")
 
 /-- **The post-link step**: check the linked image `out` against the units
-the verified backend compiled for it, and fail if it does not match. With
-no verified units there is no model to check, and nothing is done. -/
+the verified backend compiled for it (and, given their source interface
+`iface`, the fit of the foreign definitions of their declarations,
+`ImageCheck.ifaceProblems`), and fail if it does not match. With
+no verified units there is no model to check, and nothing is done (the
+driver calls it only with units). `display` names the output in the
+diagnostic (the driver checks its staged file, `Driver.build`). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : String := defaultEnvRet) (start : String := defaultStart) : IO Unit := do
+    (iface : Option VerifiedCC.Target.Open.Iface := none)
+    (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump)
+  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
-      (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+      (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with
@@ -108,29 +227,64 @@ def parseForeign (s : String) : Except String ForeignFn :=
     | none => .error s!"lean-cc: --foreign={s}: the arity is not a number"
   | _ => .error s!"lean-cc: --foreign={s}: expected NAME:ARITY"
 
+/-- The frontend options that `--check-image` takes for its `--c-unit`s,
+with their operand in the next argument. -/
+def frontendSeparate : List String := ["-D", "-U", "-I", "-include"]
+
+/-- A frontend option that `--check-image` takes for its `--c-unit`s, in
+one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD` and `-w`
+(the options `frontendOptions` maps that change the elaborated unit).
+The compilation of the units in the image is replayed with them, as the
+driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
+with `-DVAL=2` is checked as compiled. -/
+def frontendArg (a : String) : Bool :=
+  (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
+    a.startsWith "-std=" || a == "-w"
+
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
 never taken for a mode). -/
 def wants (args : List String) : Bool :=
   match args with
-  | a :: _ => a.startsWith "--check-image=" || a.startsWith "--emit-unit="
+  | a :: _ => a.startsWith "--check-image=" || a.startsWith "--emit-unit=" || a.startsWith "--emit-c-unit="
   | [] => false
 
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- Run `--check-image` or `--emit-unit`; the exit status. -/
+/-- `--emit-c-unit=FILE.c [-o OUT]`: the verified pipeline's assembly
+for a C file (`CUnit.compileC`). -/
+def emitC (path : String) (args : List String) : IO UInt32 := do
+  let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
+  let out ← match args with
+    | [] => pure none
+    | ["-o", f] => pure (some f)
+    | _ => return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT"
+  match ← CUnit.compileC path with
+  | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
+  | .error e => fail e
+
+/-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit status. -/
 def main (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
+  if let a :: rest := args then
+    if let some v := valueOf "--emit-c-unit=" a then return ← emitC v rest
   let mut image : Option String := none
   let mut emit : Option String := none
   let mut out : Option String := none
   let mut units : Array CompiledUnit := #[]
   let mut foreign : Array ForeignFn := #[]
-  let mut envRet := defaultEnvRet
+  let mut envRet : Option String := none
   let mut start : Option String := some defaultStart
   let mut loaderOnly := false
+  -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
+  let mut srcs : Array (CFrontend.Ast.Program × String) := #[]
+  let mut registryUnits := false
   let mut objdump ← defaultObjdump
+  -- The C units, compiled after every option is read, with the frontend
+  -- options given (`frontendArg`), which replay the unit's compilation.
+  let mut cUnits : Array String := #[]
+  let mut cOpts : Array String := #[]
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -139,28 +293,56 @@ def main (args : List String) : IO UInt32 := do
     else if let some v := valueOf "--emit-unit=" a then emit := some v
     else if let some v := valueOf "--unit=" a then
       match lookupUnit v with
-      | .ok u => units := units.push u
+      | .ok u => units := units.push u; registryUnits := true
       | .error e => return ← fail e
+    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push v
+    else if frontendSeparate.contains a && !rest.isEmpty then
+      cOpts := cOpts ++ #[a, rest.head!]; rest := rest.tail
+    else if frontendArg a then cOpts := cOpts.push a
     else if let some v := valueOf "--foreign=" a then
       match parseForeign v with
       | .ok g => foreign := foreign.push g
       | .error e => return ← fail e
-    else if let some v := valueOf "--env-ret=" a then envRet := v
+    else if let some v := valueOf "--env-ret=" a then envRet := some v
     else if let some v := valueOf "--start=" a then start := if v.isEmpty then none else some v
     else if a == "--loader-only" then loaderOnly := true
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
+  if !cOpts.isEmpty && cUnits.isEmpty then
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w) apply to --c-unit only"
+  if !cUnits.isEmpty then
+    let o ← match Driver.parse cOpts.toList with
+      | .ok o => pure o
+      | .error e => return ← fail e
+    -- The units' tags as the driver allocates them for one invocation
+    -- (`CUnit.uniqueTag`, in order), so that a file given twice is
+    -- replayed at the anchors it was linked with (PR 21's fifth review).
+    let mut used : List String := []
+    for v in cUnits do
+      match ← CUnit.compileCSrc v o used with
+      | .ok (p, ob) =>
+        units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
+      | .error e => return ← fail e
   match image, emit with
   | some path, none =>
     if units.isEmpty && !loaderOnly then
-      return ← fail "lean-cc: --check-image needs a --unit (without one nothing is compared with a model), or --loader-only"
+      return ← fail "lean-cc: --check-image needs a --unit or --c-unit (without one nothing is compared with a model), or --loader-only"
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
+    let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
     let ps ← if loaderOnly then
         pure ((loaderProblems (← IO.FS.readBinFile path) start).map toString)
-      else checkPath path units.toList foreign.toList envRet start objdump
+      -- With C units only, their source interface is checked too (the
+      -- foreign definitions of their declarations fit, `Open.objsFit`,
+      -- `Open.declsFit`; PR 21's second review). A registry unit has no
+      -- source, so a mix is checked without it.
+      else do
+        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`).
+        let wf := if registryUnits then [] else
+          ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
+        pure (wf ++ (← checkPath path units.toList foreign.toList envRet start objdump ifc))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

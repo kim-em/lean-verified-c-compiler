@@ -1,0 +1,14 @@
+# The proved milestone-3 theorems, one per line as "MODULE NAME STATEMENT":
+# the module to import, the theorem's fully qualified name, and the
+# statement definition (Main/Correctness.lean) that must be its type,
+# syntactically (scripts/CheckStatementType.lean), so that the theorem
+# cannot be given a weaker type unnoticed. Read by scripts/check-axioms.sh
+# (axioms, and the type) and scripts/kernel-check.sh (independent kernels)
+# with scripts/main-theorems.txt. scripts/statement-deps.sh does not read
+# it: it tracks the statements themselves through
+# scripts/main-statements.txt (a theorem's closure would start at the
+# statement constant, which mentions the elided `compileUnit`).
+Main.Theorems VerifiedCC.Main.compile_refines VerifiedCC.Main.RefinesStatement
+Main.Theorems VerifiedCC.Main.compile_no_stuck VerifiedCC.Main.NoStuckStatement
+Main.Theorems VerifiedCC.Main.compile_safe VerifiedCC.Main.SafeStatement
+Main.Theorems VerifiedCC.Main.compile_total VerifiedCC.Main.TotalIntakeStatement

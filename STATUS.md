@@ -27,12 +27,18 @@ not.
   `-Xlinker`, `-Wa,`, dependency files, `-save-temps`, `-v`, `-###`,
   `-print-*`, standard input, response files, mixed inputs in link order;
   the configure-time probes of Autoconf, CMake and Meson.
-  It compiles the hand-built two-translation-unit fixture
-  and the two integration-gate fixtures (`--fixture=two-unit/a`, `frontend-gate/a`, `asm-gate/a`, …, sources in `tests/fixtures/`) through an unverified
-  placeholder backend that prints GAS text. `.c` input is elaborated by
-  `lean-c-frontend` and checked against the first slice; `-fsyntax-only`
-  reports acceptance or the precise rejections, and code generation for C
-  is not there yet.
+  Since milestone 3 it compiles C in the first slice through
+  `Compile.compileUnit` (lean-c-frontend, the intake, lower, linearise,
+  select, emit, the asm library's printer); a program outside the slice
+  is rejected with the precise reasons (`-fsyntax-only` checks only). The
+  two-translation-unit fixture, the two integration-gate fixtures
+  (`tests/fixtures/`) and `tests/slice1/accept` build and run as gcc's,
+  linked with the C library and freestanding. The milestone-1 placeholder
+  backend and the hand-built fixture ASTs are removed. The linked-image
+  check runs, mandatory, on freestanding (`-nostdlib`) links and on links
+  with the host C library (non-PIE, `-z now`; lane D's dynamic reader);
+  only a user's `-pie`, `-static` or `-z lazy` link is not checked (a
+  note, or a refusal under `-fvcc-require-image-check`; docs/TRUST.md).
 - *(milestone 3, in progress)* `VerifiedCC.Frontend.Slice1`: the decidable
   first-slice predicate `InSlice1` over `CFrontend.Ast.Program`
   (`check` lists every reason a unit is outside the slice). `lean-cc`
@@ -48,11 +54,28 @@ not.
 - *(milestone 3, draft for review)* The C source semantics of the first
   slice over `CFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`),
   definitions and tests only; no theorem uses it yet.
+- *(milestone 3, draft for review)* The open target semantics with the C
+  semantics' events (`VerifiedCC/Target/Open.lean`, `Open.lts`,
+  `Open.closedLTS`; docs/TARGET-SEMANTICS.md, *The open semantics with
+  the C events*): ABI-width values, `void` results, the environment's
+  allocations and frees and observable I/O, `exit`/`abort` with their
+  operations, `envStep`, calls in by address with a return address per
+  call, the boot of `int main(void)`; definitions and tests only.
+- *(milestone 3, in progress)* The statements of the main theorems
+  (`Main/Correctness.lean`: `TotalStatement`, `RefinesStatement`,
+  `NoStuckStatement`, `SafeStatement`) and their composition from the
+  lanes' lemmas (`Main/Compose.lean`: `Chain.refines`, `Chain.noStuck`,
+  `total_of_passes`, `safe_of_refines`, `ProgressStatement.of_units`);
+  the pipeline's checks between passes (`Compile.checkLowered`); the
+  failure census `docs/COMPLETENESS.md`. Not proved: the per-pass lemmas
+  are the lanes', and the open premises of the composition are in
+  COMPILER-ARCH.md, *Open points*.
 - *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check
   on the main theorems (`scripts/check-axioms.sh`, list in
   `scripts/main-theorems.txt`), independent kernel checks
   (`scripts/kernel-check.sh`) and golden statement dependencies
-  (`scripts/statement-deps.sh`, `tests/statement-deps/`).
+  (`scripts/statement-deps.sh`, `tests/statement-deps/`), also of the
+  milestone-3 statements not yet proved (`scripts/main-statements.txt`).
 - *(pending)* The integration gates of `lean-c-frontend` and
   `lean-verified-asm` (their milestone 2): the adapters from your public
   types live in this repository. When your elaborated AST (frontend) or

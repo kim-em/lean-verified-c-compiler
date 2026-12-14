@@ -115,6 +115,42 @@ false alarm, on the safe side). Proofs inside
 definition bodies (termination arguments, subtype witnesses) do, so such a
 change is reported too: a false alarm, on the safe side.
 
+### Statements not yet proved
+
+The milestone-3 theorems are stated in `Main/Correctness.lean` as
+definitions of their statements (`TotalStatement`, `RefinesStatement`,
+`NoStuckStatement`, `SafeStatement`), until the lanes' lemmas prove them
+(PLAN.md forbids a placeholder theorem). `scripts/main-statements.txt`
+lists them (same format as `main-theorems.txt`), and only
+`statement-deps.sh` reads it: for a definition whose type ends in `Prop`,
+`StatementDeps.lean` starts the closure from its type and value (the
+definition itself is not listed), so their dependencies are tracked from
+now on, with golden files like the theorems' (self-tested: a statement
+definition's changed dependency is reported). Each mentions the compiler
+only in the success hypothesis, through `LinkedFrom compileUnit …` (the
+compiler a parameter of `LinkedFrom`) or `compileUnit o p = .ok obj`, so
+`compileUnit` is elided for each. When a statement is proved, the
+theorem is listed in `scripts/main-proved.txt` (`MODULE NAME STATEMENT`),
+which `check-axioms.sh` and `kernel-check.sh` read, and its statement
+stays in `main-statements.txt`: `statement-deps.sh` cannot start from
+the theorem, whose type is the statement constant, which mentions the
+elided `compileUnit`. `check-axioms.sh` checks that each listed
+theorem's type is its statement constant itself
+(`scripts/CheckStatementType.lean`), so the statement tracked is the one
+proved; its self-test refuses a listed theorem with a non-standard
+axiom, one whose type is the statement unfolded, one of another
+statement, and a statement that is not a `Prop`. It also cross-checks the
+lists (PR 21's second review): `main-proved.txt` is not empty, every
+proved row's statement is listed in `main-statements.txt` (so
+`statement-deps.sh` tracks the statement proved, not an older one), and
+every statement of `main-statements.txt` has a proved theorem or is
+listed in `scripts/main-unproved.txt` (intentionally unproved, then not
+proved; `TotalStatement` for now). A new statement is added to
+`main-unproved.txt` until it is proved. Its self-test refuses an empty
+proved list, an untracked proved statement, an uncovered statement, a
+proved statement listed as unproved, and an unproved entry that is no
+statement.
+
 ### Elided bodies
 
 The statements of `spike_correct` and `spike_no_stuck` mention the code

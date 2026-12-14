@@ -1,0 +1,157 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Target.Open
+
+/-!
+# The interface of linked C units: what it says about the units
+
+Facts about `Open.ifaceOf` (not part of the trusted base: proofs about
+its definitions), for the lanes that relate the target's boundary to the
+units' calls:
+
+* `extOf_lookup`: the signature the target intercepts a foreign function
+  with (`Image.ext`, the widths of the `extCall` event's arguments) is the
+  one every prototyped declaration of it in the linked units gives, for
+  well-formed linked units (`C.Linked.WF.sameFunType`: the declarations
+  of one function are compatible, so their parameter and result types
+  have the same widths).
+
+Owner: lane G.
+-/
+
+namespace VerifiedCC.Target.Open
+
+open CFrontend CFrontend.Ast
+
+/-- Compatible types have the same scalar size. -/
+theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
+    C.scalarSize T t = C.scalarSize T t' := by
+  cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
+    first | rfl | skip
+  rename_i a b
+  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+
+/-- A type compatible with `void` is `void`. -/
+theorem void_of_compat {t t' : CType} (h : C.tyCompat t t' = true) : t = .void ↔ t' = .void := by
+  cases t <;> cases t' <;> simp_all [C.tyCompat]
+
+/-- Compatible parameter lists have the same widths. -/
+theorem widths_of_paramsCompat (T : CFrontend.Target) :
+    ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true →
+      (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T)
+  | [], [], _ => rfl
+  | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
+    simp only [C.paramsCompat, Bool.and_eq_true] at h
+    rw [List.map_cons, List.map_cons, List.mapM_cons, List.mapM_cons, widths_of_paramsCompat T h.2]
+    simp only [QualType.ty, C.abiWidth, scalarSize_of_compat T h.1]
+  | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompat] at h
+
+/-- Two compatible prototyped function types have the same signature. -/
+theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompat f f' = true)
+    (hp : f.prototyped = true) (hp' : f'.prototyped = true) :
+    abiSig T (f.params.map (·.ty)) f.ret.ty = abiSig T (f'.params.map (·.ty)) f'.ret.ty := by
+  obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
+  obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := f'
+  simp only [FunType.prototyped] at hp hp'
+  subst hp hp'
+  simp only [C.funCompat, C.qtCompat, Bool.and_self, ite_true, Bool.and_eq_true] at h
+  have hr := h.1.2
+  have hw : (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T) :=
+    widths_of_paramsCompat T h.2.2
+  show abiSig T (ps.map (·.ty)) r = abiSig T (ps'.map (·.ty)) r'
+  unfold abiSig
+  rw [hw]
+  have hv := void_of_compat hr
+  have hs := scalarSize_of_compat T hr
+  by_cases hr0 : r = .void
+  · subst hr0; rw [hv.mp rfl]
+  · have hr0' : r' ≠ .void := fun e => hr0 (hv.mpr e)
+    have e1 : (match r with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
+        (C.abiWidth T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
+    have e2 : (match r' with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
+        (C.abiWidth T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
+    have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by simp only [C.abiWidth, hs]
+    simp only [e3]
+
+/-- `lookup` finds `v` when every entry at `k` holds `v` and there is one. -/
+theorem lookup_of_all {α β : Type} [BEq α] [LawfulBEq α] {k : α} {v : β} :
+    ∀ {l : List (α × β)}, (∀ p ∈ l, p.1 = k → p.2 = v) → (∃ p ∈ l, p.1 = k) → l.lookup k = some v
+  | [], _, ⟨_, hp, _⟩ => nomatch hp
+  | (a, b) :: l, hall, ⟨p, hp, hk⟩ => by
+    by_cases hak : a = k
+    · subst hak
+      simp only [List.lookup, beq_self_eq_true]
+      exact congrArg some (hall _ List.mem_cons_self rfl)
+    · have hka : (k == a) = false := by simp [Ne.symm hak]
+      simp only [List.lookup, hka]
+      refine lookup_of_all (fun q hq => hall q (List.mem_cons_of_mem _ hq)) ⟨p, ?_, hk⟩
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact absurd hk hak
+      · exact hp
+
+theorem linkage_beq {l : Linkage} : (l == .external) = true ↔ l = .external := by
+  cases l <;> decide
+
+/-- A function of a unit, declared with external linkage, is a declaration
+of the external symbol of its name. -/
+theorem mem_funDecls {S : C.Linked} {P : Ast.Program} {u : Nat} (hP : S.units[u]? = some P) {f : FunctionDecl}
+    (hf : f ∈ P.functions.toList) (hl : f.linkage = .external) : (u, f) ∈ S.funDecls ⟨none, f.symbol⟩ := by
+  simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
+  refine ⟨(u, P), ⟨(P, u), List.mem_zipIdx_iff_getElem?.mpr hP, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
+  simp [C.symOf, hl]
+
+/-- **The signature of a foreign function at the target is its
+declarations'**: for well-formed linked units, a function `name` that no
+unit defines, with a prototyped declaration `f` in a unit that uses it,
+of signature `sig` with at most six parameters, is intercepted with
+`sig` (`Image.ext` of `ifaceOf`). -/
+theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none, name⟩ : C.Sym) ∈ S.syms)
+    {u : Nat} {f : FunctionDecl} (hf : (u, f) ∈ S.funDecls ⟨none, name⟩) (hp : f.type.prototyped = true)
+    (hnd : S.funDefs ⟨none, name⟩ = []) {sig : AbiSig}
+    (hsig : abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty = some sig)
+    (hu : ∀ P, S.units[u]? = some P → (C.usedSyms P).contains name = true) (hlen : sig.args.length ≤ 6) :
+    (extOf S).lookup name = some sig := by
+  -- The declarations of `name` among the units' functions.
+  have decl : ∀ g P, P ∈ S.units → g ∈ P.functions.toList → g.linkage = .external → g.symbol = name →
+      ∃ u', (u', g) ∈ S.funDecls ⟨none, name⟩ := by
+    intro g P hP hg hl hn
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hP
+    exact ⟨i, hn ▸ mem_funDecls hi hg hl⟩
+  apply lookup_of_all
+  · intro p hp' hk
+    simp only [extOf, List.mem_filterMap, List.mem_flatMap] at hp'
+    obtain ⟨P, hP, g, hg, hgp⟩ := hp'
+    split at hgp
+    · rename_i hc
+      simp only [Bool.and_eq_true, linkage_beq] at hc
+      obtain ⟨s', hs', hgp⟩ := Option.bind_eq_some_iff.mp hgp
+      split at hgp
+      · cases hgp
+        simp only at hk ⊢
+        obtain ⟨u', hu'⟩ := decl g P hP hg hc.1.1.1 hk
+        have hc' := hwf.sameFunType _ hs (u, f) hf (u', g) hu'
+        have := abiSig_of_compat S.target hc' hp hc.1.1.2
+        rw [hsig] at this
+        exact Option.some.inj (this.trans hs').symm
+      · cases hgp
+    · cases hgp
+  · refine ⟨(name, sig), ?_, rfl⟩
+    simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map] at hf
+    obtain ⟨_, ⟨⟨P, u₂⟩, hP, rfl⟩, hf⟩ := hf
+    simp only [List.mem_filter, Prod.mk.injEq] at hf
+    obtain ⟨g, ⟨hg, hsym⟩, rfl, rfl⟩ := hf
+    have hP := List.mem_zipIdx_iff_getElem?.mp hP
+    have hl : g.linkage = .external := by
+      by_cases e : g.linkage = .external
+      · exact e
+      · simp [C.symOf, e] at hsym
+    have hn : g.symbol = name := by simpa [C.symOf, hl] using hsym
+    simp only [extOf, List.mem_filterMap, List.mem_flatMap]
+    refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
+    have hp' : g.type.prototyped = true := hp
+    have hu' := hu P (by simpa using hP)
+    simpa [hl, hp', hn, hnd, hsig, hlen, linkage_beq] using hu'
+
+end VerifiedCC.Target.Open

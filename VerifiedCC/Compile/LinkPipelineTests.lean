@@ -1,0 +1,134 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Pipeline
+import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.Open
+
+/-!
+# The compiled unit's writable objects reach the link (PR 21's first review)
+
+`tests/link-image/rw-main.c` declares the object `y` without `const` and
+`main` reads it. Compiled by `compileUnit` (through the frontend's parser,
+as `Compile.PipelineTests` does), its `Obj.writable` lists `y`, and its
+link component (`Obj.component`) linked with a foreign definition of `y`
+in `.rodata` fails with `LinkError.readOnlyObject "y"`; against a foreign
+`.data` definition of `y` it links. So emission's writable metadata
+(`Emit.emitUnit`'s `writable`, `Obj.writable`) and `Obj.component`'s are
+what the link model's read-only check sees, on the pipeline's output and
+not only on the hand-written units of `tests/link-image.sh`, which runs
+the same source end to end (`lean-cc --emit-c-unit`, `--c-unit`).
+
+`id_unit_premises` (PR 21's second review): a compiled unit satisfies the
+computable parts of the main theorems' premises (see its section).
+-/
+
+namespace VerifiedCC.Compile.LinkPipelineTests
+
+open VerifiedCC.Target VerifiedCC.Target.Link VerifiedCC.Target.LinkTests
+
+/-- The foreign component: the environment's return label in `.text`
+after our code, and `y` (4 bytes) in a piece of kind `k`. -/
+def foreignY (k : SecKind) (base : Nat) : Component where
+  foreign := true
+  pieces := [opaquePiece .text 0x401800 16 [(envRetL, 0)], opaquePiece k base 4 [("y", 0)]]
+  defs := [{ name := envRetL }, { name := "y", func := false, size := 4 }]
+
+/-- `rw-main.c` compiled, with its link errors against a foreign `.rodata`
+`y` and a foreign `.data` `y` (our only section, `.text`, at `0x401000`). -/
+def rwMainLink : IO (List (String × Nat) × List LinkError × List LinkError) := do
+  let src ← IO.FS.readFile "tests/link-image/rw-main.c"
+  let p ← match IR.Lc.LowerTests.parse src with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"rw-main.c: {e}")
+  let o ← match compileUnit { unitTag := "rw" } p with
+    | .ok o => pure o
+    | .error e => throw (IO.userError s!"rw-main.c: compileUnit fails: {reprStr e}")
+  let ours := o.component (o.sections.map fun _ => 0x401000)
+  return (o.writable, errors (link [ours, foreignY .rodata 0x402000] envRetL),
+    errors (link [ours, foreignY .data 0x403000] envRetL))
+
+open Lean Elab Tactic in
+def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+theorem rw_main_writable_link : True := by
+  run_tac do
+    let (ws, ro, rw) ← rwMainLink
+    expectEq (ws.map (·.1)) ["y"]
+    expectEq ro [.readOnlyObject "y"]
+    expectEq rw []
+  trivial
+
+/-! ### A compiled unit and the main theorems' premises (PR 21's second review)
+
+`int f(int x) { return x; }` compiled by `compileUnit` (tag `u`), its one
+section placed at `0x401000` (a multiple of its alignment), linked before
+a foreign startup component: the computable parts of the main theorems'
+premises hold of the result. `LinkedFrom compileUnit`'s clauses (every
+unit compiles, one base per section, each aligned, the foreign component
+foreign, `Link.link` succeeds), `Link.LinkLoaded.wf` (`wfErrors = []`),
+`Open.LinkLoaded`'s `objsFit` and `declsFit` for the units' interface
+`Open.ifaceOf`, whose one entry is `f` with one 32-bit argument and a
+32-bit result at the address `0x401000` its label `imageLabel` names (so
+a call in at it, and the return, are the events of a call/return trace),
+and the label that `Main.ImageMem` places `f`'s revealed block at.
+
+What is not here, and why: the kernel cannot evaluate `compileUnit` (the
+asm library's checker, `Program.check`, which emission runs, does not
+reduce in the kernel; lowering, linearisation and selection do), so
+`LinkedFrom compileUnit …` cannot be proved for a concrete unit without
+native evaluation, which the project forbids. These are therefore
+checked by the interpreter when the file is elaborated (`run_tac`), as
+`rw_main_writable_link` is. `X64.Loaded` of a machine state, the rest of
+`Open.LinkLoaded`, is proved in the kernel for a hand-written linked
+program (`Target.LinkTests.fixture_loaded`), and an initial state of the
+statements (`Main.ImageStart`) with a defined start and a call/return
+trace for a hand-written source in `tests/lean/ImageStartTests.lean`.
+The whole of `Open.LinkLoaded`, the boundary's `Open.Boundary`
+included, is inhabited for a hand-built linked program with an entry,
+from which the open process takes a call/return trace
+(`Compile.OpenLoadedTests.id_loaded`, `id_call_return`; PR 21's fifth
+review). -/
+
+/-- The foreign startup component: the environment's return label in
+`.text` after our code. -/
+def startC : Component where
+  foreign := true
+  pieces := [opaquePiece .text 0x401800 16 [(envRetL, 0)]]
+  defs := [{ name := envRetL }]
+
+/-- The premises' computable parts for the compiled `f`. -/
+def idPremises : IO (Bool × Bool × List LinkError × Bool × Bool × List Open.Entry × Option Nat) := do
+  let p ← match IR.Lc.LowerTests.parse "int f(int x) { return x; }" with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"f: {e}")
+  let units : List (Opts × CFrontend.Ast.Program) := [({ unitTag := "u" }, p)]
+  let objs ← match units.mapM (fun u => compileUnit u.1 u.2) with
+    | .ok os => pure os
+    | .error e => throw (IO.userError s!"f: compileUnit fails: {reprStr e}")
+  let bases : List (List Nat) := objs.map fun o => o.sections.map fun _ => 0x401000
+  let shape := bases.length == objs.length && (objs.zip bases).all fun (o, b) =>
+    b.length == o.sections.length && (o.sections.zip b).all fun (s, base) => base % s.align == 0
+  match link ((objs.zip bases).map (fun (o, b) => o.component b) ++ [startC]) envRetL with
+  | .error es => return (shape, startC.foreign, es, false, false, [], none)
+  | .ok L =>
+    let F := Open.ifaceOf { target := CFrontend.Target.x86_64_linux, units := units.map (·.2) } ["u"]
+    return (shape, startC.foreign, L.wfErrors, Open.objsFit L F, Open.declsFit L F, F.entries,
+      Open.addrNat L "f")
+
+theorem id_unit_premises : True := by
+  run_tac do
+    let (shape, fgn, wf, fit, decls, entries, addr) ← idPremises
+    expectEq shape true
+    expectEq fgn true
+    expectEq wf []
+    expectEq fit true
+    expectEq decls true
+    expectEq entries [{ label := "f", name := "f", sig := { args := [32], ret := some 32 } }]
+    expectEq addr (some 0x401000)
+  trivial
+
+end VerifiedCC.Compile.LinkPipelineTests

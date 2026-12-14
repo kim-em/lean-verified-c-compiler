@@ -32,6 +32,16 @@ linked file against the model of the units (`ImageCheck.checkFile`).
   declared `helper`, but reaches the byte after its address, where the
   boundary intercepts nothing and the model fetches no instruction
   (`ImageCheck.callTargetProblems`, PR 18's fifth review).
+* `roMain`, `rwMain`: `main` reads the declared `y`, `const` in `roMain`
+  (no `writable` entry), not in `rwMain` (`writable` `y`): against a
+  foreign `.rodata` definition of `y` the first links, the second does
+  not (`LinkError.readOnlyObject`).
+* `alignedData`: a `.data` piece needing a 64-byte alignment, printed
+  without one (the misaligned placement the check refuses).
+* `dynMain`: `main` calls `labs` and reads `environ`, both the C
+  library's: linked against the shared `libc.so.6` (`gcc -no-pie
+  -Wl,-z,now`), the call reaches `labs`'s PLT entry and `environ` is the
+  executable's copy of the library's object (`R_X86_64_COPY`; lane D).
 
 Every instruction has one encoding `as` can choose (no branches within a
 section, which `as` may relax to a short form), so the layout's sizes are
@@ -100,8 +110,48 @@ def weakCall : CompiledUnit where
   defs := [{ name := "wcall", size := 6 }, { name := "walias", size := 6, weak := true },
     { name := "wfn", size := 1, weak := true }]
 
+/-- `main` reads the declared object `y` (the C is
+`tests/link-image/ro-main.c`): a declaration of a `const` object is
+read-only in the lowered unit (`Lower.global`, Integration A), so it is no
+`writable` entry, and a foreign `.rodata` definition of `y` links. -/
+def roMain : CompiledUnit where
+  name := "roMain"
+  pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr (loadRip "y"), 7⟩, ⟨.instr retI, 1⟩] }]
+  defs := [{ name := "main", size := 8 }]
+
+/-- `roMain` with `y` declared non-`const` (`tests/link-image/rw-main.c`): the unit may
+store to it, so a foreign `.rodata` definition does not link
+(`LinkError.readOnlyObject`, lane E6). -/
+def rwMain : CompiledUnit :=
+  { roMain with name := "rwMain", writable := [("y", 4)] }
+
+/-- `alignedData`'s directives: the object `aval`, anchored by the local
+label `aligned_data`. -/
+def alignedDirs : List SDir := [⟨.label "aligned_data", 0⟩, ⟨.label "aval", 0⟩, ⟨.byteArray ⟨#[1, 0, 0, 0]⟩, 4⟩]
+
+/-- A `.data` piece that needs a 64-byte alignment (`UnitPiece.align`,
+as a compiled section's `ObjSection.align`) but is printed without one
+(`CompiledUnit.toProgram` emits no alignment directive): linked after a
+foreign byte of `.data` (`tests/link-image/odd.s`), it lies at an odd
+address, which the check refuses (`LinkCheck.alignErrors` in
+`ImageCheck.model`, PR 21's first review). -/
+def alignedData : CompiledUnit where
+  name := "alignedData"
+  pieces := [{ kind := .data, align := 64, dirs := alignedDirs }]
+  defs := [{ name := "aval", func := false, size := 4 }]
+
+/-- `main` calls the C library's `labs` and reads its `environ` (lane D:
+a dynamically linked executable). -/
+def dynMain : CompiledUnit where
+  name := "dynMain"
+  pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr (callTo "labs"), 5⟩,
+    ⟨.instr (loadRip "environ"), 7⟩, ⟨.instr retI, 1⟩] }]
+  defs := [{ name := "main", size := 13 }]
+
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
 def registry : List (String × CompiledUnit) :=
-  [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall), ("demoOff", demoOff)]
+  [("demo", demo), ("aux", aux), ("demoPlt", demoPlt), ("weakCall", weakCall), ("demoOff", demoOff),
+    ("roMain", roMain), ("rwMain", rwMain), ("alignedData", alignedData),
+    ("dynMain", dynMain)]
 
 end VerifiedCC.Target.ImageUnits

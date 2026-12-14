@@ -2,8 +2,10 @@
 
 Status: **draft from the milestone-2 spike; waits for human review.**
 The definitions described here are in `VerifiedCC/Target/Lift.lean`,
-`VerifiedCC/Target/X64.lean` and (milestone 3, *Linked programs* below)
-`VerifiedCC/Target/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`. Changes to this file, or to those
+`VerifiedCC/Target/X64.lean`, (milestone 3, *Linked programs* below)
+`VerifiedCC/Target/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`, and
+(milestone 3, *The open semantics with the C events* below)
+`VerifiedCC/Target/Open.lean`. Changes to this file, or to those
 definitions, go through a `needs-human-review` PR (PLAN.md, *Ground rules*).
 
 The target is Kraken's x86-64 instruction semantics (`Executable.step`,
@@ -104,6 +106,17 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   lower half, where `canonical` puts every mapped byte; PR 10's first
   review: it was `2^64`) and lies outside the guard and the stack
   (`hi ≤ guardLo` or `top ≤ lo`), so the stack is writable.
+- **Stack alignment** (milestone 3, integration round 3, `stackAlign`):
+  `stackLo` and `top` are multiples of 16. The psABI (§3.3.3, *Page
+  Size*) allows only power-of-two page sizes between 4KB and 64KB, so the
+  stack's lowest mapped byte above the unmapped guard, and the end of its
+  mapping, are multiples of 4096; and `%rsp` "is guaranteed to be 16-byte
+  aligned at process entry" (§3.4.1, *Initial Stack and Register
+  State*), so `top` is aligned also when it is the entry stack pointer.
+  The flat layout of the memory bridge asks it of its stack
+  (`Bridge.FlatLayout.WF`, `stackLo` and `top`); TargetTests
+  `unaligned_stack_not_loaded` checks that an image with `top` off by 8 is
+  not loaded.
 - **Ordered bounds:** `guardLo ≤ stackLo ≤ top`. (Fourth spike review:
   without it an inverted stack range, `top < stackLo`, satisfied the
   separation condition while executable code lay inside the declared
@@ -596,6 +609,34 @@ review): a foreign piece holding anything but labels and empty
 linked-image check never compares with the image, can be fetched
 (`foreign_instr`).
 
+**One base per section** (lane E6). `Obj.component o bases` places the
+`i`-th section of a compiled unit at `bases[i]` and drops the sections
+past the end of `bases` (`List.zip`), so a short list links a unit
+without some of its code. The statements' link premise
+(`Main.LinkedFrom`, and `EmitCorrectStatement` with it) asks for exactly one base per section (`b.length =
+o.sections.length`), as the driver supplies (each section's placement is
+read from its start label, *The linked-image check* below). Tests:
+`Proof/Emit/Tests.lean` (a short list drops a section); mutation
+`main-e6-bases-per-section` (killed in `Chain.refines`).
+
+**Aligned sections** (integration round 3). Emission aligns each object
+relative to its section's start (`.align`, `emitGlobal`) and records the
+section's alignment, the largest of its objects' (`ObjSection.align`,
+`secAlign`; every defined object's alignment is a power of two,
+`unitChecks`' `globalAlignOk`). `LinkedFrom` therefore also asks each
+section's base to be a multiple of its alignment (`base % s.align = 0`):
+the linker places an input section at a multiple of its `sh_addralign`,
+which the assembler sets from the section's `.align` directives. The
+premise is checked on real images: the driver reads the bases from the
+produced image and the linked-image check rejects a misaligned one
+(`LinkCheck.alignErrors` of `Obj.placements objs bases`;
+`Main.basesAligned_of_alignErrors`). With it our defined objects are
+aligned in the linked program (`Proof.Emit.linked_global_aligned`).
+Tests: LinkTests `misaligned_section_rejected`, Proof/Emit/Tests
+`secAlign_cases`, `global_align_cases`; mutations `main-bases-aligned`,
+`linkcheck-align-unchecked`, `emit-secalign-one`,
+`emit-global-align-unchecked`.
+
 **Resolution** (`link cs envRet`). Every name has at most one strong
 definition (`multiplyDefined`); a reference binds to the strong one, else
 the first weak one in link order (`winner`); every name one of our units
@@ -607,7 +648,18 @@ a foreign `.text` piece (`envRet`); every foreign function one of our
 units refers to has an ABI arity (`noArity`, PR 10's fourth review: it
 is otherwise no external of the image, and a call of it gets stuck;
 every name a unit mentions counts, its own weak functions included,
-since a foreign definition may win: PR 18's third review). The result is a `Linked` program: the
+since a foreign definition may win: PR 18's third review); no
+object one of our units may modify (`Component.writable`: those it
+defines or declares that are not read-only, `Obj.writable`) overlaps the
+`.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
+a non-`const` object (C17 6.7.3p6; a declaration and its definition have
+one type, 6.2.7p2) must not fault, so a non-`const` declaration that a
+foreign read-only definition satisfies does not link. A `const`
+declaration is no entry (lowering marks it read-only, Integration A), so
+it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
+(`writable_outside_rodata`, `writable_in_rodata_rejected`,
+`writable_foreign_rodata_rejected`, `writable_foreign_unchecked`);
+mutation `link-e6-readonly-object`. The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
@@ -655,7 +707,20 @@ and `.data` hold their directives' bytes; our `.bss` is zero; foreign data
 is mapped with any contents.
 
 **The loader assumption** (`LinkLoaded L st s₀`): `L.wfErrors = []`,
-`Loaded (L.toImage st) s₀`, and `InitMem L (byte s₀.data.dmem)`. It is
+`Loaded (L.toImage st) s₀`, `InitMem L (byte s₀.data.dmem)`, and
+(`pieces`, integration round 3) every piece lies above address 0 and
+outside the guard and the stack (`0 < p.base`, and `p.hi ≤ guardLo` or
+`top ≤ p.base`): the loader maps the program's segments apart from the
+stack (psABI §3.3.2, *Virtual Address Space*: "Processes begin with three
+logical segments, commonly called text, data, and stack") and nothing at
+0 (§3.3.4, *Virtual Address Assignments*: "a process should not expect
+0x0 to be a valid address"; its conventional arrangement leaves 0
+unmapped). `Loaded` said so of the code (`codeSep`) and the read-only
+data (`readOnly`) only; the layout's symbol fields need it of every
+piece. The static half, no piece at 0, the linked-image check verifies
+(`ImageCheck.zeroPieceProblems`, carried by `checkFile_nil`; PR 21's
+third review: `ld -Ttext=0` puts the startup code's `.text` at 0,
+`tests/link-image.sh`). `atZero_not_loaded`, `onStack_not_loaded`. It is
 satisfiable for a program with data: `fixture_loaded`
 (`Target/LinkTests.lean`) proves it for the test fixture, with the stack
 and the image's data sections mapped.
@@ -689,7 +754,9 @@ every instruction of our units the asm library's encoding (near or short
 branches), of the layout's size, with no GOT/PLT/TLS relocation, resolved
 against the model without overflow, equal to the image's bytes; our data
 bytes (words resolved, in range) and zero `.bss`; every model symbol at
-its label's address in the image's symbol table. A passing check gives
+its label's address in the image's symbol table. Separately,
+`alignErrors` checks that each of our sections is placed at a multiple of
+its alignment (the `LinkedFrom` premise, *Aligned sections* above). A passing check gives
 `InitMem L R.dataByte` (`check_initMem`) and an unmapped code range
 (`check_code_unmapped`). Trusted: that the loader maps the image's
 allocated non-executable sections as `RawImage.dataByte` says. Tests:
@@ -716,6 +783,229 @@ the `wf` and `init` parts of `LinkLoaded`, and the boundary's address
 facts, for exactly the `model` of the units (`checkFile_nil`). The driver
 runs it after each link (`Driver/CheckImage.lean`).
 
+## The open semantics with the C events (milestone 3, `Target/Open.lean`)
+
+The milestone-3 theorems are about `Open.lts (Open.image L st F)`, not
+`X64.lts`. It runs the same machine as `X64.Step`: the rules **exec**,
+**guard**, **hwFault** and **unimpl** are those above word for word
+(`Fetch`, `Image.perms`, `GuardFault`, `StackFaultAt` of the linked
+image `L.toImage st`), and the states `fault`, `failHw` and
+`unsupported` mean what they mean there. What changes is the boundary,
+whose events are now the C semantics' (`C.Event`, docs/C-SEMANTICS.md,
+*The environment*), so that source and target traces are compared event
+for event (docs/design/COMPILER-ARCH.md, decision D7). The milestone-2
+lifting and its theorems are unchanged, as the spike's evidence.
+
+**The interface** (`Iface`, `Image`). `ext`: the foreign functions our
+units call, by label, each with a signature (`AbiSig`: the width in bits
+of each argument and of the result, `none` for `void`); `entries`: the
+functions of our units the environment may call, each with the label of
+its entry, its C name (which relates it to its source function; the
+`callIn` event carries the entry's address), and its signature; `objs`:
+the objects our units declare and no unit defines, with their declared
+sizes. For
+linked C units with unit tags `tags` the interface is `ifaceOf S tags`:
+the foreign functions are those declared with external linkage that no
+unit defines, declared in a unit that uses them (`C.usedSyms`), with at
+most six parameters (an unused header declaration, or one slice 1 cannot
+call, is not intercepted, so the loader assumption `Boundary.arity` asks
+nothing of it; function pointers are outside the slice, so a used
+declaration is called, and `Bounds1` bounds the call), with the signature of their
+prototyped declarations (an old-style `int f();` gives no widths; for
+well-formed units every prototype gives the same signature,
+`Open.extOf_lookup` in `Target/OpenIface.lean`); the objects are those
+declared with external linkage that no unit defines (as
+`C.InitBlock.objEnv`), with the size of each complete declaration; the entries are every function a unit defines, at its name
+for external linkage and at `localLabel tag name` (`tag.name`; a C
+identifier has no `.`) for internal linkage, with the widths of
+`Param.incoming` (as `C.Step.callIn` reads the arguments) and of the
+result. Widths are `C.abiWidth` (8 times the type's size). The open
+process `image L st F` adds the foreign code (the foreign `.text`
+pieces) and the bytes the units' objects may occupy (`visible`: our
+units' pieces, `ourRanges`, and the extent `[addr, addr + size)` of every
+object symbol of the symbol table that the interface declares,
+`objRanges L F.declares`: the foreign objects our units declare,
+`F.objs` and `F.objAligns`). A foreign object no unit declares is not
+visible, so its bytes are the environment's private memory, which it
+changes unlisted (PR 21's sixth review; test
+`Target/ForeignPrivateTests.lean`).
+
+**ABI values.** An argument or result of width `w` is the low `w` bits
+of its register (`abiOf`, `argVals`, `retVal`); the upper bits are not
+part of it, as the psABI leaves them unspecified (§3.2.3), and the
+machine leaves them arbitrary.
+
+**States.** `run s ctl heap`, `wait s ctl heap`, `fault`, `failHw`,
+`unsupported`, and `halted` (the environment ended the process). `ctl`
+holds the pending crossings: `ext sv ra w` (our call out: the registers
+to preserve and `rsp` at the call, the saved return address, the result
+width) and `env sv ra w` (a call in: the registers and `rsp` to restore,
+the return address the environment pushed, the result width). `heap` is
+the environment's live allocations, as ranges. The initial state is
+`wait s₀ [] []`; the final states are `wait _ [] _` and `halted`. The
+target checks no contract, so its states carry no trace (the C open
+semantics' states do, `State × List Event`, for its contracts to see):
+the environment's responses are unrestricted at the target, and the
+theorems compare the traces (`Sem.Refines`).
+
+**Steps at the boundary.**
+
+- **extCall.** At the label of `g` with `ext g = some sig`, under exactly
+  the conditions of `X64.Step.extCall` (at most six arguments, `rsp + 8`
+  a multiple of 16, the direction flag clear, the return slot mapped and
+  inside the stack), emit `extCall g (argVals sig.args regs)` and wait,
+  saving the return address and `sig.ret`.
+- **extRet.** As `X64.Step.extRet` (resume at the saved return address,
+  `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
+  flag clear, every other register any value), with the memory of
+  `EnvMem` below, and the event `extRet (retVal w rax) ops`: `none` for a
+  `void` function, whatever `rax` holds.
+- **callIn, by address.** For an entry `e` (`e ∈ entries`, its label at
+  `pc`): memory as `EnvMem` with the free stack below `bound ctl` (the
+  end of the pending call's return slot, or `top`); an `rsp` of the
+  environment's choice with `rsp + 8 ≡ 0 (mod 16)` and `[rsp, rsp + 8)`
+  inside the free stack; the return slot holding an address `ra` **in
+  foreign code that is no foreign function's address** (`ForeignRet`;
+  foreign code is the image's foreign `.text` or, in a dynamically
+  linked program, the environment's code outside the image, `EnvCode`:
+  canonical, outside the code range, the guard, the stack and the units'
+  objects, where the shared libraries are; lane D);
+  the arguments in the argument registers;
+  the direction flag clear; every other register any value. Emit
+  `callIn pc (argVals e.sig.args regs) ops` (the entry's address, as
+  `C.Event.callIn`: the ABI calls an address, so two units' static
+  functions of one name are two callees), run from `pc`, and
+  record `env sv ra e.sig.ret`. The return address is the environment's
+  choice for each call in, so a callback from inside an external call
+  returns into the caller's code (this resolves the open point of
+  COMPILER-ARCH.md: the milestone-2 lifting had one `envRet` label for
+  every call in).
+- **retOut.** When `pc` is the `ra` of the innermost call in, with the
+  callee-saved registers and `rsp` as the environment left them and the
+  direction flag clear: emit `retOut (retVal w rax)` and wait. At that
+  address no instruction of ours executes (`Intercepted` covers the
+  externals' addresses and the innermost `ra`).
+- **exit, abort.** While it has control, the environment may end the
+  process, after its operations `ops` (as `EnvMem` with the free stack
+  below `bound ctl`: the output of flushing the streams, the reads of the
+  buffers it flushes): `wait` steps by `exit status ops` or `abort ops`
+  to `halted`.
+- **envStep.** While an external call is pending, the environment may
+  make operations `ops` (as `EnvMem` with the free stack below the call's
+  return slot, as for `extRet`) and keep control: the event is
+  `envStep ops`, the state stays `wait` with the same pending frame, its
+  memory as the operations leave it (as `C.Step.envStep`: a library
+  function that writes output and then computes for ever has the output
+  in its trace).
+- **envIdle.** While an external call is pending, the environment may
+  step silently, leaving the state as it is; so a call that never
+  returns diverges. The target checks no contract, so the step has no
+  premise, and nor does `C.Step.envIdle` in the C semantics, whatever
+  the call's contract says: a forbidden divergence is then the source's
+  silent divergence, which permits only this one (PR 21's second review;
+  the former `C.Step.envIdleBad`, a finite contract violation, excused
+  any target continuation after the call).
+
+**The environment's memory** (`EnvMem`). Unlisted changes, then the
+listed operations in order, then unlisted changes again:
+
+- *unlisted* (`Scribble`): a byte of the free stack `[stackLo, bound)`
+  may hold anything and keeps its mapping; a *private* byte (`Private`:
+  below `2 ^ 47`, the canonical lower half (`X64.Canonical`), which is
+  also the C semantics' bound of placements (`C.Mem.addrBound`, the same
+  number: test `addrBound_canonical`), outside the code, the guard and the stack, outside
+  `visible`, outside every live allocation of the environment) may hold
+  anything, and may be mapped or unmapped; every other byte is
+  unchanged. Private bytes are the C library's own state (its static
+  data, its heap's bookkeeping, its other mappings), which no C object
+  of the source occupies.
+- *listed* (`Ops`, the C semantics' `EnvOp`s): `read a v` sees the mapped
+  byte `v` at `a`; `write a v` hits a mapped byte; `alloc a n` names `n`
+  mapped bytes at `a` (the environment mapped them, while they were
+  private), none of them the image's read-only data (lane E6: what the C
+  library allocates is storage the program may write, C17 7.22.3p1, so
+  `malloc` never returns `.rodata`; test `OpenTests.alloc_not_readOnly`),
+  and records `[a, a + n)`; `free a` ends the first recorded
+  allocation at `a`, whose bytes become private again (so a later
+  unlisted change may unmap them); `output fd v` and `input fd v` (the
+  observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
+  process writes and reads into the trace, where the source's contracts
+  constrain them. Writes to read-only data are not
+  refused (as in `X64.Accesses`: such a write breaks the contract in the
+  source).
+
+**The loader assumption** (`Open.LinkLoaded L st F s₀`): the linked
+program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: every foreign
+function in `ext` has an address, holding no instruction, in foreign
+code, and no other such function's; every signature takes at most six
+arguments of at most 64 bits, and returns at most 64 bits; every entry's
+label is at an address whose directives may be fetched; the foreign
+code lies inside the code range; and the guard below the stack is at
+least `guardMin` (4096) bytes, a page, the stride of the compiled code's
+stack probes (the spike's `hguard`; a Linux loader's stack guard gap is
+larger). Besides `Boundary`, `Open.LinkLoaded` asks `objsFit`: every
+object in `objs` whose name the symbol table defines as an object is
+defined at least as large as its declarations (the C semantics gives an
+environment object a block of the declared size, `C.InitBlock.objEnv`;
+a smaller foreign definition makes the declarations incompatible, C11
+6.2.7p2). `objsFit` is decidable, for a link check to establish.
+Each entry of `objs` carries the declarations' size and alignment (the
+frontend's `GlobalVar.align`, `_Alignas` included, as the lowering
+aligns the object). It also asks `declsFit` (integration round 3),
+since the link model does not determine where a foreign symbol lies,
+how it is aligned or of what kind it is: (a) every object in `objs` has
+an address, a multiple of its alignment (which is positive), with its
+declared extent inside one foreign piece that is not `.text`, and its
+symbol is an object; (b) the extents of two different objects in `objs`
+are disjoint; (c) every foreign function the interface lists (`F.ext`,
+used or not) and every external (`L.externs`) lies, if it has an
+address, inside a foreign `.text` piece. Every foreign function our units refer to is an
+external: `link` fails with `LinkError.noArity` on a foreign function
+our units refer to that has no arity, and `externs` holds every winning
+foreign function with one. Rejecting an image that fails it is sound:
+such a foreign definition is incompatible with the declarations, which
+is undefined (C17 6.2.7p2; 6.7.5p7 for alignment specifiers that differ
+between units). `declsFit` is decidable too. OpenTests `decls_fit`,
+`decls_misaligned`, `decls_too_large`, `decls_in_text`,
+`decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`,
+`decls_ext_not_text`.
+
+**The loaded image's footprint** (`Open.footprint L st F`): the
+addresses the loaded program occupies, from the link and the loader
+alone: the stack with the 16 bytes below it (`[stackLo - 16, top)`), the
+`.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
+extent of every object of the symbol table (`ourRanges L ++ objRanges L
+fun _ => true`: wider than `Image.visible`, so it reserves the foreign
+objects no unit declares too, which the environment may change but not
+allocate over). The main
+statements take an environment whose image area (`C.EnvSpec.imageArea`)
+covers it: the environment keeps its allocations out of our image.
+
+**The closed program** (`closedLTS`, the target side of `C.closedLTS`):
+`start s₀` steps silently to the state after the open semantics'
+`callIn` at `main`'s address from `wait s₀ [] []` (the startup code calls
+`main`, with no listed memory operation), starting at the address of
+the label `main` with the entry `mainEntry` (`main`, no arguments, an
+`int` result) among the entries, and recording an `int` result width:
+the closed C semantics boots only `int main(void)` (`C.MainDef`), and so
+does the target; a `main` of another type, or a static function named
+`main`, is not booted; then every open step except a
+call in with nothing pending, a return to the top level, and a return
+from a pending call of `exit`. The return of `main` with its value `r` is
+the event `extCall "exit" [r]` (as in `C.closedLTS`, where the C runtime
+passes `main`'s result to `exit`), leaving an `exit` frame (`exitCtl`)
+pending; the environment then ends the process (`exit`/`abort`, to
+`halted`) or computes idly, but never returns from it. The frame records
+the stack pointer at the synthetic call's entry, `rsp - 8` (`rsp` after
+`main` returned), as every call out's frame does, so the free stack
+during exit processing ends at `rsp` and the startup code's live stack
+at and above it is unchanged (PR 21's sixth review; tests `exit_bound`,
+`exit_keeps_caller_stack`).
+Final: `halted`; the permitted fault is `fault`.
+
+Tests: `Target/OpenTests.lean` (definitions only), with mutations in
+docs/design/MUTATIONS.md (*Milestone 3, lane G*).
+
 ## Known gaps
 
 - No scalar SSE in Kraken, so no floating point at the target yet
@@ -727,6 +1017,44 @@ runs it after each link (`Driver/CheckImage.lean`).
   `Linked.model` and `Linked.exe`). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
+- The open semantics (`Target/Open.lean`): the environment calls our
+  units only at the entries of their functions, and our units call
+  foreign code only at the labels of the foreign functions in `ext` (the
+  slice has no function pointers; a call through a pointer to a foreign
+  function the environment gave us is stuck until a later slice). The
+  environment's return address of a call in is assumed to be no foreign
+  function's address (`ForeignRet`): there `retOut` and `extCall` would
+  both apply, and neither priority is right for both directions (a
+  return address equal to a function's entry needs the environment's call
+  to be the last instruction before that function, which compilers emit
+  only for calls that do not return). The environment's changes to
+  memory that is not private to it, outside the free stack, are listed
+  operations (so its writes to its own objects our units can see, and to
+  the frames of its functions above the free stack, are in the trace).
+  With nothing pending the environment has no `envStep` and the state
+  is final: its operations then are in the trace only as those of its
+  next call in, `exit` or `abort`, so top-level activity followed by
+  neither (a host reading the units' state for ever after the last
+  return) is outside the guarantee (PR 21's seventh review;
+  docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
+  declares is in the footprint, so a foreign function cannot announce
+  it when it returns its address (*Restrictions*, 8 (d)).
+- **The stack is fixed** (PR 21's eighth review): the guard
+  `[guardLo, stackLo)` is unmapped for ever, and a stack access into it
+  is exhaustion (`Open.Step.guard`, final). Linux's main stack grows
+  down instead: an access just below its mapping extends it, up to
+  `RLIMIT_STACK`. Taking `stackLo` the bottom of the initial mapping, a
+  real execution is the model's up to its first access below that
+  mapping, where the model ends in `fault`; what it does after its stack
+  grows is not covered (docs/C-SEMANTICS.md, *Restrictions*, 11;
+  FOLLOWUP-2).
+- **The read-only data is one range** (PR 21's eighth review): the hull
+  of the `.rodata` pieces (`Link.Linked.toImage`), so an environment
+  allocation in an unmapped gap between two read-only segments (a far
+  read-only section) is no `Open.Ops.alloc`, and such an execution is not
+  covered from that allocation on; the environment of such an image is
+  to keep the gap free (docs/C-SEMANTICS.md, *Restrictions*, 12;
+  FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
   static glibc (`STT_GNU_IFUNC`, TLS), and shared objects and PIE (the

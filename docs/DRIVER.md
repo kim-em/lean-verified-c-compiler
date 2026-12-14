@@ -268,20 +268,162 @@ anything runs, so that no setting is accepted without being carried out.
 The settings that no backend has to act on are `optLevel` (no backend
 runs an optional pass) and `tuning`.
 
-The placeholder backend, which compiles the fixture inputs, keeps the
-frame pointer, calls through the PLT, addresses data PC-relatively (so
-its code is PIE-compatible and also links without PIE), gives every
-definition default visibility in `.text`, `.data` or `.bss`, emits no debug
-information, no CFI and no `.ident`, names no path but the fixture's own
-file name, and gives no library function its library semantics. So:
+The verified backend (`Compile.compileUnit`, which compiles every C
+input) addresses code and data PC-relatively and calls directly, so its
+code is PIE-compatible and also links without PIE; it keeps no frame
+pointer (frames are addressed from `%rsp`); it gives every definition
+default visibility in `.text`, `.data` or `.bss`; it emits no debug
+information, no CFI, no `.ident` and no path; and it gives no library
+function its library semantics. So:
 
-| Honoured by the placeholder backend | Refused for fixture inputs |
+| Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fno-omit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-ffreestanding`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; the prefix maps; `-f[no-]ident`; tuning flags | `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fomit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; the prefix maps; `-f[no-]ident`; tuning flags | `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
-C input is refused by the compilation itself until `lean-c-frontend` is
-available, whatever the settings; the C backend states its own refusals
-when it lands.
+(`-ffreestanding` is refused with C input for another reason, below.)
+
+**Unit tags.** `compileUnit` qualifies the labels of internal-linkage
+symbols with a unit tag (`Opts.unitTag`), which must be a plain label
+(`Opts.TagOk`, a premise of totality). The driver derives it from the
+file's stem, with every character but ASCII letters, digits and `_`
+replaced by `_`, and `u_` in front of one that does not start with a
+letter or `_` (`CUnit.sanitizeTag`: `d-x.c` gives `d_x`, `9x.c` gives
+`u_9x`), then `_` and the hash of the resolved path in hexadecimal
+(`CUnit.tagOf`, `CUnit.canonical`; PR 21's third review), so that
+`a/io.c` and `b/io.c` get different tags, also when compiled by separate
+invocations (`-c`). Within one invocation the tags are also made
+distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`).
+
+**Rejections.** A C input outside the first slice gets the intake's
+reasons (`file:line:col: error: … [slice1.…]`) and `lean-cc: FILE:
+outside the first slice (N reasons above)`, and the driver exits with
+status 1; so does a unit `compileUnit` rejects (`CompileError.rejected`,
+such as `[bounds1.params]`: more than six parameters). An internal error
+of the compiler (`CompileError.internal`, unreachable on units in the
+slice, docs/COMPLETENESS.md) is reported as a bug of lean-cc, with exit
+status 1. No output file is written for a rejected unit.
+
+**The link and the linked-image check.** A link that includes C
+compiled in the same invocation is checked, and the check must pass,
+otherwise `lean-cc` fails listing every problem:
+
+* with `-nostdlib` (a freestanding link), the driver links a static
+  non-PIE executable (`-static -no-pie -Wl,--emit-relocs`) with its own
+  startup code first (`Driver.startupAsm`: `_start` calls `main` and
+  exits with its result), and runs the linked-image check
+  (`docs/design/LINKING.md`). The user supplies every other foreign
+  function as an object (there is no C library); `-pie` is refused;
+* otherwise the link is gcc's, with the host C library, dynamically
+  linked, and the driver puts `-no-pie -Wl,-z,now -Wl,--emit-relocs`
+  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`) before the user's
+  arguments: a non-PIE, eagerly bound executable with its relocations,
+  which the check reads (*Dynamically linked executables* in
+  `docs/design/LINKING.md`; the environment's return label is glibc's
+  `_start`, `CheckImage.envRetFor`).
+
+Only a link the user asks to be outside the check's scope is not
+checked (`Driver.uncheckedReason`): their `-pie`, `-static` (a static
+glibc) or `-z lazy` (`-Wl,-z,lazy`, `-Xlinker`), which win over the
+driver's flags. Each is decided on the effective options, in link order:
+the last of `-pie` and `-no-pie`, and the last of the linker's `-z lazy`
+and `-z now` (`-pie -no-pie` and `-Wl,-z,lazy,-z,now` are checked; the
+driver's `-z lazy` reaches the linker before every `-Wl,` word, so the
+driver's own `-Wl,-z,now` wins over it). `-static` has no negation. The driver says so on standard error
+(`lean-cc: note: OUT: the linked-image check was not run: …`), and
+`-fvcc-require-image-check` refuses such a link before anything runs,
+instead of noting it. This is a temporary deviation from PLAN.md
+(*Testing*, item 6), recorded in `docs/TRUST.md`. A final link of an executable for which
+the build plan compiles no C in the invocation (objects compiled earlier
+by `lean-cc -c`, a partial link `lean-cc -r`, archives, `-l` libraries,
+assembly made by `lean-cc -S`, or anything else) is not checked (the
+driver does not know the units of what it links; `Driver.uncheckedFinalLink`,
+decided from the plan, not from the kinds of the inputs): it gets a note
+(`lean-cc: note: OUT: the linked-image check was not run: a link of an
+executable with no C compiled in this invocation …`), and
+`-fvcc-require-image-check` refuses it before anything runs (PR 21's
+ninth and tenth reviews; `-r`, `-c`, `-S`, `-E` and the queries such as
+`-print-*`, `--version` and `-dumpversion` link no executable and are
+not affected); `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
+with the frontend options the units were compiled with (`-D`, `-U`,
+`-I`, `-include`, `-std=`, `-w`, given to `--check-image`, which replays
+them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
+`-DVAL=2`).
+
+The checked link is written to a staging path in the output's directory
+(`.lean-cc-PID-N.tmp`, the first `N` not taken: short and independent of
+the output's name, so an output name near the file system's length limit
+still fits; PR 21's ninth review) and renamed to the output only after the check
+passes; when the link or the check fails, the staged file is removed, so
+no rejected image is ever at the output (an existing output is left as
+it was). The check also requires the compiled C units to link as C
+(`C.Linked.WF`: one definition per symbol, compatible declarations
+across units, …; `Driver/CLinkCheck.lean`), so `int a[4]` declared in
+one unit against `int a[1]` defined in another is refused (decided on
+the initialisers' item lengths, so a large tentative array costs no
+memory; PR 21's fifth review). A partial
+link (`-r`) of C produces an object: it gets neither the driver's
+startup code or C library flags nor the check. A later link of that
+object into an executable is not checked either: the driver does not
+know its units, so it notes the link, or refuses it under
+`-fvcc-require-image-check` (above); link the `.c` sources in one
+invocation, or run `--check-image --c-unit` on the image. The link options are read with
+their operands (`Driver.driverLinkArgs`, `Driver.ldArgs`, ld's
+operand-aware table): `-Wl,-Map,-r` is a map named `-r`, not a partial
+link, and is checked. A partial link asked of the linker (`-Wl,-r`,
+`-Wl,-i`, `-Xlinker --relocatable`, `-Wl,-Ur`) is made the driver's
+`-r` too, so that GCC links without its startup files and libraries
+(PR 21's fifth review).
+
+The output is a file the build writes, so it may not be an input, a
+header an input includes among them (`-o defs.h` is refused when a
+compiled source includes `defs.h`); nor may any other write of the
+build be the output (`checkAuxNotFinal`, every step's planned writes:
+a linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, a
+`-save-temps` file, and the time report `--time-report=OUT`, which is
+written after the build whatever its outcome), which would change it
+outside the check: such a build is refused before anything runs, and an
+existing output is left as it was (PR 21's sixth review). Two names are
+compared with their symbolic links resolved (`samePath`): a dangling
+link stands for the file a write through it would create, every link
+of its chain followed (`readlink -m`), and a link whose chain loops is
+refused; a link's own place counts too (PR 21's seventh review: a time
+report `timing -> app` before `app` exists is refused). The linker is
+run with the staging name as its `-o`, so the auxiliary outputs it
+derives from that name are refused for a checked link
+(`stagedLinkProblem`): a map named by a directory (`-Wl,-Map=DIR`, which
+would be `DIR/.lean-cc-PID-N.tmp.map`) or with `%`, the linker's
+dependency file (`-Wl,--dependency-file=F`, whose rule would name the
+staged file) and `--force-exe-suffix`. A map named by a file
+(`-Wl,-Map=app.map`) is written as usual. A checked link to `/dev/null` is staged in the private scratch
+directory, checked and discarded; one to another existing file that is
+not a regular file (a device, a FIFO, a directory) is refused, as the
+rename would replace it. A freestanding link calls `main` with no
+arguments (`Driver.startupAsm`), so only `int main(void)` (or `int
+main()`) is accepted there, and it must be defined, with external
+linkage, by a C unit compiled in this invocation (`CLinkCheck.mainProblem`):
+a `main` only a foreign object defines (GCC's `int main(int argc, char
+**argv)`, or an object compiled earlier) is refused, as its signature is
+not checked (PR 21's sixth review). After the image check, the startup
+code at `_start` must be the driver's (`call main`, then the exit), with
+`__vcc_env_ret` its return site, and its call must reach the compiled
+`main` of the image's model (`CheckImage.startCallProblemOf`): a
+`-Wl,--wrap=main` with a foreign `__wrap_main` is refused (PR 21's
+seventh review; a `-Wl,--defsym=main=...` already fails the image
+check); with the C
+library, glibc passes the arguments, and no signature of `main` is
+asked for. The main theorems (`compile_refines`, `compile_no_stuck`,
+`compile_safe`) are results about the open semantics: they start with
+the environment in control, neither require nor make a call of `main`,
+and establish nothing about process startup and exit, whatever `main`'s
+signature (`int main(void)` included). The `int main(void)` restriction
+belongs to the closed semantics (`C.closedLTS` boots only that form,
+`C.MainDef`) and to the freestanding startup check above; the
+whole-program corollary, that the closed target refines the closed
+source, is not proved yet (docs/design/COMPILER-ARCH.md, *Open points*;
+PR 21's fifth and tenth reviews). `--check-image
+--c-unit` replays the driver's unit tags (`CUnit.uniqueTag`, in the
+order of the `--c-unit`s), so a link with one file given twice is
+checked as it was linked.
 
 **Diagnostics.** `-W…` (all warning options; an unknown `-Wfoo` is an
 error from the host preprocessor, as in GCC, an unknown `-Wno-foo` is not),
@@ -361,25 +503,26 @@ then runs it (`execute`), or prints it for `-###`.
 
 | Step | Carried out by |
 |---|---|
-| compile a C, `.i` or fixture input to assembly | the backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`. A C input with a dependency file is first preprocessed (below) and its `.i` compiled |
+| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`. A C input with a dependency file is first preprocessed (below) and its `.i` compiled |
 | publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
 | assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
 | preprocess C (`-E`, `-M`, `-MM`, and the dependency file of compiled C) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
-| link | the host `gcc` (and so the system linker), with the link items in order |
-| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`); with no unit from the verified backend yet it has no model and does nothing. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
+| assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
+| link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C, `-no-pie -Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`) |
+| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation (freestanding or with the C library), against those units; a note instead only for a user's `-pie`, `-static` or `-z lazy` link (above). `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
 
 Every host preprocessing and assembly step gets `-march=x86-64
 -mtune=generic` first, so that the predefined feature macros describe the
 baseline target whatever the host gcc's own default `-march` is.
 
-**Where the backend slots in.** The verified backend replaces the
-`compile` function; nothing else in the driver changes. When C goes
-through `lean-c-frontend`, its preprocessor command (which has its own
-predefined macros, `docs/PREPROCESSING.md` there) should become the
-`CppCommand`, so that `-E`, `-E -dM` and the dependency files of compiled
-C describe exactly what is compiled. Until then `hostCpp` is used, and the
-`.c` compilation itself is refused with an explicit diagnostic.
+**The backend.** The verified backend is the `compile` function; nothing
+else in the driver depends on it. When C goes through `lean-c-frontend`,
+its preprocessor command (which has its own predefined macros,
+`docs/PREPROCESSING.md` there) should become the `CppCommand`, so that
+`-E`, `-E -dM` and the dependency files of compiled C describe exactly
+what is compiled. Until then `hostCpp` is used for those, and the
+frontend preprocesses the C it compiles itself.
 
 ## Configure-time probes
 

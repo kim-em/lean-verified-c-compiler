@@ -1,0 +1,92 @@
+# Failure census
+
+PLAN.md (*The compiler*, *Failure census*) asks for every error branch
+of the compiler to be listed here, each either a documented rejection
+decided by a source predicate that is a premise of the totality theorem,
+or proved unreachable. The totality theorem is about
+`VerifiedCC.Compile.compileUnit` (`VerifiedCC/Compile/Pipeline.lean`);
+its statement is `Main.TotalStatement` (`Main/Correctness.lean`), and
+`Main.total_of_passes` (`Main/Compose.lean`) proves it from the lanes'
+totality lemmas.
+
+Status: **milestone 3, in progress.** The census is of the code at this
+commit; each lane updates its rows when its pass lands, and a new error
+branch is added here in the same change that adds it.
+
+## Error type
+
+Every error of `compileUnit` is a `CompileError`
+(`VerifiedCC/Compile/Error.lean`):
+
+* `rejected reasons`: the unit is outside the supported source domain,
+  each reason from a named source predicate;
+* `internal pass msg`: proved unreachable on accepted units (or owed,
+  below).
+
+No other failure is representable (COMPILER-ARCH.md, decision D5):
+`linearise` and `select` are total functions with no error type, and the
+`Backend` interface (`Backend/Target.lean`) gives only `emit` an error
+branch; between the passes, the pipeline's decidable checks (rows 6 to
+8) are internal errors, so that correctness may assume what they check
+and totality owes it.
+
+## Branches
+
+| # | Where | Branch | Kind | Discharged by |
+|---|---|---|---|---|
+| 1 | `Compile/Lower.lean`, `lower` | `.rejected (Slice1.check p)` when the check finds a reason | documented rejection | the premise `Slice1.InSlice1 p` (`(check p).isEmpty = true`, decidable, independent of the compiler; `Frontend/Slice1.lean` documents every reason) |
+| 2 | `Compile/Lower.lean`, `lower` | `.rejected` for `Bounds1` (every function type at most six parameters, objects below `2 ^ 62` bytes; COMPILER-ARCH.md, section 3.1) | documented rejection | the premise `Bounds1 p` (`Frontend/Bounds1.lean`) |
+| 2a | `Compile/Lower.lean`, `lower` | `.rejected` for `Names1` (symbols are ASCII identifiers, not `_GLOBAL_OFFSET_TABLE_` or `__vcc_…`, distinct) | documented rejection | the premise `Names1 p` (`Frontend/Names1.lean`; docs/C-SEMANTICS.md, *Implementation limits of totality*) |
+| 3 | `Compile/Lower.lean`, `lower` (`Compile.sourceCheck`) | `.internal "lower"` when the unit lacks `Frontend.Typed1` or `Proof.Progress.Scoped1` | proved unreachable | the totality premise `Intake` (which has both; `WellTyped` is to imply them, as row 6) |
+| 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | proved unreachable | emission's totality (`Emit.total'`, from `NamesOk'` of the selected unit and the tag, COMPILER-ARCH.md section 8; `Main.total_intake`) |
+| 5 | `Backend/X64/Emit.lean`, `emit` | `.internal` when the asm library's `Program.check` (and `checkCodeModel .nonPic`) reports a problem | proved unreachable | `emit_check` (lane E): the checker accepts every emitted program; with it `Emit.total` |
+| 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed1` or `Proof.Progress.Scoped1` | proved unreachable | the totality premise: `WellTyped` is to imply both (`total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed1`) |
+| 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
+| 8 | `Compile/Pipeline.lean`, `checkLinearised` | `.internal "pipeline"` when the linearised unit is not `ShapeExtra` (lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`); `Main.compile_total` |
+| 9 | `Compile/Pipeline.lean`, `checkLinearised` | `.internal "pipeline"` when the linearised unit fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size and of an alignment dividing 16, calls agreeing with their signatures, returned values of the result type) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments from the first slice's natural alignments (`Slice1.checkAlign`; lanes A, B) |
+
+Totality is stated for unit tags the asm library accepts
+(`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting
+with a letter or `_`, not `__vcc_…`); the driver chooses them from the
+file's stem, sanitized to such a label (`Driver.CUnit.sanitizeTag`:
+`d-x.c` gives `d_x`, `9x.c` gives `u_9x`), with the hash of the resolved
+path appended (`CUnit.tagOf`; distinct within one invocation,
+`CUnit.uniqueTag`). A tag that is not is a driver error, not a branch of
+the compiler's census (an unsanitized `d-x` makes the asm library's
+checker reject the program, row 5's branch).
+
+The source predicates of the totality premise (`Accepted`) are the
+frontend's `WellTyped` (`CFrontend.Check.WellTyped`), `InSlice1`
+(row 1), `Bounds1` (row 2) and `Names1` (row 2a): `Main.TotalWTStatement`,
+not proved yet (it owes `WellTyped ∧ InSlice1 ∧ Bounds1 ∧ Names1 →
+Typed1 ∧ Scoped1`; docs/TRUST.md, *Totality against the frontend's
+`WellTyped`*). The proved form is `Main.TotalIntakeStatement`, for the
+intake (`Typed1` and `Scoped1` in place of `WellTyped`). Every global's
+power-of-two alignment, which `WellTyped` does not state, is `Bounds1`'s
+(`bounds1.align`, PR 21's fourth review), a rejection, not an internal
+error. None is equivalent to "the compiler
+succeeds": each is a decidable predicate on the AST, stated without the
+compiler. A new predicate needs a stated reason here and in
+COMPILER-ARCH.md (*Open points*).
+
+## Failures at their own boundaries
+
+These are not branches of `compileUnit` (PLAN.md, *Totality*):
+
+* driver I/O and the frontend's own errors (`Driver/`);
+* assembler rejection: ruled out by the asm library's checker (row 5);
+* unresolved foreign symbols, multiple definitions, duplicate labels,
+  layout errors: `Link.link`'s `LinkError`s, a premise on the link
+  configuration (`Main.LinkedFrom`);
+* final placement (relocation ranges, the linked image's bytes):
+  `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
+* host resource limits.
+
+## Current behaviour
+
+The driver compiles every C input with `compileUnit`
+(`Driver/Main.lean`; the milestone-1 placeholder backend is removed).
+A rejection (rows 1 and 2) is reported with its reasons and exit status
+1; an internal error is reported as a bug of lean-cc, also with exit
+status 1. Every unit of `tests/slice1/accept` and of the fixtures
+compiles; no internal error occurs across the test suite.

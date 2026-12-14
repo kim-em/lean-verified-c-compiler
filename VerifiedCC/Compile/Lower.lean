@@ -1,0 +1,760 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Error
+import VerifiedCC.Frontend.Bounds1
+import VerifiedCC.Frontend.Names1
+import VerifiedCC.Frontend.Typed1
+import VerifiedCC.Proof.Progress.Scope
+import VerifiedCC.IR.Lc
+import VerifiedCC.IR.Expr.Sem
+import VerifiedCC.C.Step
+
+/-!
+# Lowering: the frontend's AST to `Lc`
+
+`docs/design/COMPILER-ARCH.md`, *Lowering*. `lower` is the only pass
+that may reject a unit: it first decides the source predicates
+(`sourceCheck`: `Slice1.check`, `Bounds1.check`, `Names1.check`) and returns `rejected` with every
+reason; otherwise it must succeed (`Lower.total`, in the design
+document). It is total by structural recursion over the AST.
+
+What it does, for each construct (the C semantics' rule it follows in
+parentheses, `docs/C-SEMANTICS.md`):
+
+* **One evaluation order.** Every full expression is evaluated left to
+  right, a call's arguments before the call, which is one of the orders
+  `C.Plug` permits. Each operator node of the AST becomes one instruction
+  on a fresh temporary at the point the C semantics reduces it (`set` for
+  the integer operators and conversions, `load` for lvalue conversion,
+  `store` for the store of an assignment, `ptrAdd`, `ptrCmp`, `ptrTruth`,
+  `call`), so the expression an instruction uses is always an *atom*: a
+  temporary, a constant, a slot or symbol address, or null. Nodes with no
+  value of their own (decays, `&`, `*`, conversions between identical
+  pointer types, casts to `void`) produce no instruction.
+* **Conversions** between integer types are `Expr.conv` (`C.convInt`),
+  even between identical types, so that the lowered value is the C
+  value exactly.
+* **`&&`, `||`, `?:`** are `ite` on the first operand's truth value
+  (`Red.logAndL`, `logOrL`, `condL`); the second operand of `&&` and `||`
+  is normalised to 0 or 1 (`Red.logR`).
+* **Pointer arithmetic** is `ptrAdd` with the element size; the integer
+  operand is converted to `ptrdiff_t` first (and negated for a
+  subtraction).
+* **Loops.** `while`, `do` and `for` are `loop`s whose condition leaves
+  the loop with `exit 0`; the body is a `block`, so that `continue` is
+  `exit 0` from the body and `break` is `exit 1` (counted from the body's
+  top level; each nested `block` or `loop` adds one).
+* **Objects.** Every parameter and block-scope object is a slot, numbered
+  by its position among the function's parameters and locals (the
+  frontend makes their names unique); each C block is a `scope` of its
+  objects, in the order the C semantics allocates them (`AllocLocals`),
+  read-only for a `const` object (`localKind`, `SlotDecl.writable`).
+  Initialisations are `init`s (`Mem.Initialise`, also into a `const`
+  object) of the object or its element (`Step.initStore`); zero
+  initialisation is `init`s of integer zeros of the element size
+  (`Step.initZero`: every byte zero).
+* **Symbols** are `SymRef`s with the unit's linkage (`C.declLinkage`), in
+  the C semantics' order (`Lc.Unit.syms`); the frontend's flattened
+  initialisers are kept (`DataItem`s).
+
+The typing facts it relies on (operand types of each node, and that each
+variable is declared) are those of `Frontend.Typed1`; where one fails, it
+returns an internal error, which `Lower.total` proves unreachable on
+accepted units.
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.Compile
+
+open CFrontend CFrontend.Ast VerifiedCC.IR
+
+namespace Lower
+
+/-! ### The lowering monad -/
+
+/-- The lowering's state: the next fresh temporary, and the statements
+of the full expression being lowered. -/
+structure LState where
+  next : Nat := 0
+  out : Array Lc.Stmt := #[]
+
+abbrev LM := StateT LState (Except CompileError)
+
+/-- An internal error of the lowering (unreachable on accepted units). -/
+def fail {α : Type} (msg : String) : LM α := throw (.internal "lower" msg)
+
+/-- A fresh temporary of type `t`. -/
+def fresh (t : Sty) : LM (Temp t) := do
+  let s ← get
+  set { s with next := s.next + 1 }
+  pure ⟨s.next⟩
+
+/-- Append a statement. -/
+def emit (st : Lc.Stmt) : LM Unit := modify fun s => { s with out := s.out.push st }
+
+def emitI (i : Instr) : LM Unit := emit (.instr i)
+
+/-- A list of statements in sequence. -/
+def seqList : List Lc.Stmt → Lc.Stmt
+  | [] => .skip
+  | [s] => s
+  | s :: ss => .seq s (seqList ss)
+
+/-- Run `x`, returning the statements it emits instead of emitting them. -/
+def sub {α : Type} (x : LM α) : LM (Lc.Stmt × α) := do
+  let saved := (← get).out
+  modify fun s => { s with out := #[] }
+  let a ← x
+  let o := (← get).out
+  modify fun s => { s with out := saved }
+  pure (seqList o.toList, a)
+
+/-! ### Types -/
+
+/-- The integer width of `n` bits. -/
+def bitsOf : Nat → Option Bits
+  | 8 => some .b8 | 16 => some .b16 | 32 => some .b32 | 64 => some .b64
+  | _ => none
+
+/-- The scalar type of a C type: an integer type other than `_Bool`, or a
+pointer. -/
+def styOf? (T : Target) : CType → Option Sty
+  | .int .bool => none
+  | .int k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
+  | .pointer _ => some .ptr
+  | _ => none
+
+def styOf (T : Target) (q : QualType) : LM Sty :=
+  match styOf? T q.ty with
+  | some t => pure t
+  | none => fail "a type outside the lowering's scalar types"
+
+/-- The result type of a function type (`none` for `void`). -/
+def retOf (T : Target) (q : QualType) : LM (Option Sty) :=
+  match q.ty with
+  | .void => pure none
+  | _ => some <$> styOf T q
+
+/-- The signature of a function type. -/
+def sigOf? (T : Target) (f : FunType) : Option Sig := do
+  let ps ← f.params.mapM fun q => styOf? T q.ty
+  match f.ret.ty with
+  | .void => pure ⟨ps, none⟩
+  | t => pure ⟨ps, some (← styOf? T t)⟩
+
+def sigOf (T : Target) (f : FunType) : LM Sig :=
+  match sigOf? T f with
+  | some s => pure s
+  | none => fail "a function type outside the lowering's scalar types"
+
+/-- The alignment of an access through an lvalue of type `q`
+(`C.accessOf`). -/
+def alignOfQ (T : Target) (q : QualType) : LM Nat :=
+  match C.alignOf T q.ty with
+  | some a => pure a
+  | none => fail "an access of a type with no alignment"
+
+/-- An expression of type `t`. -/
+def asTy (t : Sty) (e : AExpr) : LM (Expr t) :=
+  if h : e.1 = t then pure (h ▸ e.2) else fail "an operand of an unexpected type"
+
+/-- An integer expression. -/
+def asInt (e : AExpr) : LM ((w : Bits) × (s : Bool) × Expr (.int w s)) :=
+  match e with
+  | ⟨.int w s, x⟩ => pure ⟨w, s, x⟩
+  | _ => fail "an integer operand expected"
+
+/-- The value of an expression that must have one. -/
+def needVal : Option AExpr → LM AExpr
+  | some e => pure e
+  | none => fail "a void expression used as a value"
+
+/-- The integer constant `v` of type `.int w s`. -/
+def constOf (w : Bits) (s : Bool) (v : Int) : Expr (.int w s) := .const (BitVec.ofInt w.n v)
+
+/-- The truth value of a scalar as an integer to branch on: an integer
+itself, a pointer through `ptrTruth` (`C.truth`). -/
+def condOf (v : AExpr) : LM ((w : Bits) × (s : Bool) × Expr (.int w s)) :=
+  match v with
+  | ⟨.int w s, x⟩ => pure ⟨w, s, x⟩
+  | ⟨.ptr, p⟩ => do
+    let t ← fresh .cint
+    emitI (.ptrTruth t p)
+    pure ⟨.b32, true, .temp t⟩
+
+/-- `x := (v != 0)`, 1 or 0 (`Red.logR`). -/
+def truthInto (x : Temp .cint) (v : AExpr) : LM Unit :=
+  match v with
+  | ⟨.int _ _, e⟩ => emitI (.set x (.cmp .ne e (constOf _ _ 0)))
+  | ⟨.ptr, p⟩ => emitI (.ptrTruth x p)
+
+/-- The binary operator of an `ArithOp` that is not a shift. -/
+def binOf : ArithOp → Option IntBin
+  | .add => some .add | .sub => some .sub | .mul => some .mul | .div => some .div | .rem => some .rem
+  | .bitAnd => some .and | .bitOr => some .or | .bitXor => some .xor
+  | .shl | .shr => none
+
+/-- The shift of an `ArithOp`. -/
+def shiftOf : ArithOp → Option Shift
+  | .shl => some .shl | .shr => some .shr
+  | _ => none
+
+/-- The comparison of a `CmpOp`. -/
+def cmpOf : CmpOp → Cmp
+  | .eq => .eq | .ne => .ne | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
+
+/-- `a op b` at the type of `a` (`C.intArith`). -/
+def arithExpr (op : ArithOp) (a : AExpr) (b : AExpr) : LM AExpr := do
+  let ⟨w, s, ea⟩ ← asInt a
+  match shiftOf op with
+  | some sh =>
+    let ⟨_, _, eb⟩ ← asInt b
+    pure ⟨.int w s, .shift sh ea eb⟩
+  | none =>
+    match binOf op with
+    | some o => pure ⟨.int w s, .bin o ea (← asTy (.int w s) b)⟩
+    | none => fail "an unknown arithmetic operator"
+
+/-- The arithmetic of an `ArithKind` matches the operands' type. -/
+def checkKind (T : Target) (k : ArithKind) (t : Sty) : LM Unit :=
+  match k, t with
+  | .signed n, .int w true => if w.n = n then pure () else fail "an arithmetic kind of another width"
+  | .unsigned n, .int w false => if w.n = n then pure () else fail "an arithmetic kind of another width"
+  | _, _ => let _ := T; fail "an arithmetic kind that does not match its operands"
+
+/-- `x := e` into a fresh temporary; the temporary. -/
+def setFresh (e : AExpr) : LM AExpr := do
+  let x ← fresh e.1
+  emitI (.set x e.2)
+  pure ⟨e.1, .temp x⟩
+
+/-- `x := conv v` to type `t`, a fresh temporary of type `t`. -/
+def convFresh (t : Sty) (v : AExpr) : LM AExpr := do
+  let ⟨_, _, e⟩ ← asInt v
+  match t with
+  | .int w' s' => setFresh ⟨.int w' s', .conv e⟩
+  | .ptr => fail "an integer conversion to a pointer type"
+
+/-- `o`, or `-o` in a fresh temporary for a subtraction. -/
+def negIf (o : Temp .offset) : Bool → LM (Temp .offset)
+  | false => pure o
+  | true => do
+    let o' ← fresh .offset
+    emitI (.set o' (.un .neg (.temp o)))
+    pure o'
+
+/-- `p + k * scale` (or `p - k * scale`) into a fresh temporary. -/
+def ptrAddFresh (p : Expr .ptr) (k : AExpr) (scale : Nat) (sub : Bool) : LM (Expr .ptr) := do
+  let ⟨_, _, ek⟩ ← asInt k
+  let o ← fresh .offset
+  emitI (.set o (.conv ek))
+  let o' ← negIf o sub
+  let x ← fresh .ptr
+  emitI (.ptrAdd x p (.temp o') scale)
+  pure (.temp x)
+
+/-- The address `off` bytes into the object at `base`: `base` itself, or
+a fresh temporary. -/
+def offsetAddr (base : Expr .ptr) (off : Nat) : LM (Expr .ptr) :=
+  if off = 0 then pure base else do
+    let x ← fresh .ptr
+    emitI (.ptrAdd x base (constOf .b64 true off) 1)
+    pure (Expr.temp x)
+
+/-! ### Expressions -/
+
+/-- What lowering an expression needs: the target, the unit (for symbol
+linkage) and the function's objects, as slots. -/
+structure ECtx where
+  T : Target
+  P : Program
+  /-- The slot of each automatic object, by the frontend's unique name. -/
+  slotOf : String → Option SlotId
+
+/-- The reference to global `s` of the unit, with its linkage. -/
+def symRef (X : ECtx) (s : String) : LM SymRef :=
+  match C.declLinkage X.P s with
+  | some l => pure ⟨s, l != .external⟩
+  | none => fail s!"the symbol '{s}' is not declared"
+
+mutual
+/-- Lower an expression as a value: emit its instructions, in the chosen
+order, and return its value as an atom (`none` for `void`). -/
+def rvalue (X : ECtx) : Ast.Expr → LM (Option AExpr)
+  | .mk node ty _ _ => rvalueNode X ty node
+
+def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
+  | .intConst v => do
+    match ← styOf X.T ty with
+    | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
+    | .ptr => fail "a pointer-typed integer constant"
+  | .conv .lvalue e => do
+    let a ← lvalue X e
+    let t ← styOf X.T ty
+    let al ← alignOfQ X.T e.ty
+    let x ← fresh t
+    emitI (.load x a al)
+    pure (some ⟨t, .temp x⟩)
+  | .conv .arrayDecay e | .conv .functionDecay e => do
+    pure (some ⟨.ptr, ← lvalue X e⟩)
+  | .conv .toVoid e => do
+    let _ ← rvalue X e
+    pure none
+  | .conv .nullToPointer e => do
+    -- A pointer operand (a null pointer constant of pointer type) is
+    -- kept, as the C semantics keeps it (`Conv.nullPtr`); any other gives
+    -- the null pointer (`Conv.nullInt`: the integer must be 0).
+    match ← rvalue X e with
+    | some ⟨.ptr, p⟩ => pure (some ⟨.ptr, p⟩)
+    | _ => pure (some ⟨.ptr, .null⟩)
+  | .conv .pointerToPointer e => do
+    pure (some ⟨.ptr, ← asTy .ptr (← needVal (← rvalue X e))⟩)
+  | .conv .pointerToInt e => do
+    let p ← asTy .ptr (← needVal (← rvalue X e))
+    match ← styOf X.T ty with
+    | .int w s =>
+      let x ← fresh (.int w s)
+      emitI (.ptrToInt x p)
+      pure (some ⟨.int w s, .temp x⟩)
+    | .ptr => fail "a pointer-to-integer conversion to a pointer"
+  | .conv .intToPointer e => do
+    let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e))
+    let x ← fresh .ptr
+    emitI (.intToPtr x v)
+    pure (some ⟨.ptr, .temp x⟩)
+  | .conv .toBool _ => fail "conversions to _Bool are outside the lowering's types"
+  | .conv _ e => do
+    -- Integer to integer: promotions, usual arithmetic conversions,
+    -- default argument promotions, assignment conversions and casts.
+    let v ← needVal (← rvalue X e)
+    let t ← styOf X.T ty
+    match v.1, t with
+    | .ptr, .ptr => pure (some v)
+    | _, _ => some <$> convFresh t v
+  | .unary op k e => do
+    let ⟨w, s, v⟩ ← asInt (← needVal (← rvalue X e))
+    checkKind X.T k (.int w s)
+    let o := match op with | .neg => IntUn.neg | .bitNot => IntUn.not
+    some <$> setFresh ⟨.int w s, .un o v⟩
+  | .logNot e => do
+    let v ← needVal (← rvalue X e)
+    let ⟨_, _, c⟩ ← condOf v
+    some <$> setFresh ⟨.cint, .lnot c⟩
+  | .arith op k a b => do
+    let va ← needVal (← rvalue X a)
+    let vb ← needVal (← rvalue X b)
+    checkKind X.T k va.1
+    some <$> setFresh (← arithExpr op va vb)
+  | .cmp op .pointer a b => do
+    let pa ← asTy .ptr (← needVal (← rvalue X a))
+    let pb ← asTy .ptr (← needVal (← rvalue X b))
+    let x ← fresh .cint
+    emitI (.ptrCmp x (cmpOf op) pa pb)
+    pure (some ⟨.cint, .temp x⟩)
+  | .cmp op _ a b => do
+    let va ← needVal (← rvalue X a)
+    let vb ← needVal (← rvalue X b)
+    let ⟨w, s, ea⟩ ← asInt va
+    let eb ← asTy (.int w s) vb
+    some <$> setFresh ⟨.cint, .cmp (cmpOf op) ea eb⟩
+  | .ptrAdd p i sz sub => do
+    let vp ← asTy .ptr (← needVal (← rvalue X p))
+    let vi ← needVal (← rvalue X i)
+    pure (some ⟨.ptr, ← ptrAddFresh vp vi sz sub⟩)
+  | .ptrDiff a b sz => do
+    let pa ← asTy .ptr (← needVal (← rvalue X a))
+    let pb ← asTy .ptr (← needVal (← rvalue X b))
+    let x ← fresh .offset
+    emitI (.ptrDiff x pa pb sz)
+    let t ← styOf X.T ty
+    pure (some ⟨t, ← asTy t ⟨.offset, .temp x⟩⟩)
+  | .logAnd a b => do
+    let ⟨_, _, c⟩ ← condOf (← needVal (← rvalue X a))
+    let x ← fresh .cint
+    let (sb, _) ← sub do truthInto x (← needVal (← rvalue X b))
+    emit (.ite c sb (.instr (.set x (constOf .b32 true 0))))
+    pure (some ⟨.cint, .temp x⟩)
+  | .logOr a b => do
+    let ⟨_, _, c⟩ ← condOf (← needVal (← rvalue X a))
+    let x ← fresh .cint
+    let (sb, _) ← sub do truthInto x (← needVal (← rvalue X b))
+    emit (.ite c (.instr (.set x (constOf .b32 true 1))) sb)
+    pure (some ⟨.cint, .temp x⟩)
+  | .cond c a b => do
+    let ⟨_, _, ec⟩ ← condOf (← needVal (← rvalue X c))
+    match ty.ty with
+    | .void =>
+      let (sa, _) ← sub (rvalue X a)
+      let (sb, _) ← sub (rvalue X b)
+      emit (.ite ec sa sb)
+      pure none
+    | _ =>
+      let t ← styOf X.T ty
+      let x ← fresh t
+      let (sa, _) ← sub do emitI (.set x (← asTy t (← needVal (← rvalue X a))))
+      let (sb, _) ← sub do emitI (.set x (← asTy t (← needVal (← rvalue X b))))
+      emit (.ite ec sa sb)
+      pure (some ⟨t, .temp x⟩)
+  | .comma a b => do
+    let _ ← rvalue X a
+    rvalue X b
+  | .addrOf e => do
+    pure (some ⟨.ptr, ← lvalue X e⟩)
+  | .assign l r => do
+    let a ← lvalue X l
+    let t ← styOf X.T l.ty
+    let v ← asTy t (← needVal (← rvalue X r))
+    emitI (.store a v (← alignOfQ X.T l.ty))
+    pure (some ⟨t, v⟩)
+  | .compoundAssign op k l r ct _ _ => do
+    let a ← lvalue X l
+    let vr ← needVal (← rvalue X r)
+    let tl ← styOf X.T l.ty
+    let tc ← styOf X.T ct
+    let al ← alignOfQ X.T l.ty
+    let x ← fresh tl
+    emitI (.load x a al)
+    let y ← convFresh tc ⟨tl, .temp x⟩
+    checkKind X.T k tc
+    let z ← setFresh (← arithExpr op y vr)
+    let z' ← convFresh tl z
+    emitI (.store a z'.2 al)
+    pure (some z')
+  | .ptrCompoundAssign l i sz sub => do
+    let a ← lvalue X l
+    let vi ← needVal (← rvalue X i)
+    let al ← alignOfQ X.T l.ty
+    let q ← fresh .ptr
+    emitI (.load q a al)
+    let q' ← ptrAddFresh (.temp q) vi sz sub
+    emitI (.store a q' al)
+    pure (some ⟨.ptr, q'⟩)
+  | .incDec pre inc l k ct => do
+    let a ← lvalue X l
+    let tl ← styOf X.T l.ty
+    let tc ← styOf X.T ct
+    let al ← alignOfQ X.T l.ty
+    let x ← fresh tl
+    emitI (.load x a al)
+    let y ← convFresh tc ⟨tl, .temp x⟩
+    checkKind X.T k tc
+    let ⟨w, s, ey⟩ ← asInt y
+    let r ← setFresh ⟨.int w s, .bin (if inc then .add else .sub) ey (constOf w s 1)⟩
+    let r' ← convFresh tl r
+    emitI (.store a r'.2 al)
+    pure (some (if pre then r' else ⟨tl, .temp x⟩))
+  | .ptrIncDec pre inc l sz => do
+    let a ← lvalue X l
+    let al ← alignOfQ X.T l.ty
+    let q ← fresh .ptr
+    emitI (.load q a al)
+    let q' ← fresh .ptr
+    emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz)
+    emitI (.store a (.temp q') al)
+    pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
+  | .call fn args fty => do
+    let callee ← match fn with
+      | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ => do
+        pure (Callee.direct (← symRef X f))
+      | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn))))
+    let vs ← rvalueArgs X args
+    let sig ← sigOf X.T fty
+    match sig.ret with
+    | none =>
+      emitI (.call none callee sig vs)
+      pure none
+    | some t =>
+      let x ← fresh t
+      emitI (.call (some ⟨t, x⟩) callee sig vs)
+      pure (some ⟨t, .temp x⟩)
+  | .var _ => fail "a designator used as a value"
+  | .deref _ => fail "a dereference used as a value"
+  | .floatConst _ | .stringLit _ | .member _ _ _ | .bitField _ _ _ | .builtin _ _ | .vaArg _
+  | .compoundLit _ _ | .stmtExpr _ _ _ => fail "an expression outside the lowering's scope"
+
+/-- Lower an lvalue (or function designator) to its address. -/
+def lvalue (X : ECtx) : Ast.Expr → LM (Expr .ptr)
+  | .mk node _ _ _ => lvalueNode X node
+
+def lvalueNode (X : ECtx) : ExprNode → LM (Expr .ptr)
+  | .var (.local x) =>
+    match X.slotOf x with
+    | some s => pure (.slot s)
+    | none => fail s!"the local '{x}' is not an object of the function"
+  | .var (.global s) => do pure (.sym (← symRef X s))
+  | .deref e => do asTy .ptr (← needVal (← rvalue X e))
+  | _ => fail "an lvalue outside the lowering's scope"
+
+/-- Lower a call's arguments, left to right. -/
+def rvalueArgs (X : ECtx) : Array Ast.Expr → LM (List AExpr)
+  | ⟨es⟩ => rvalueList X es
+
+def rvalueList (X : ECtx) : List Ast.Expr → LM (List AExpr)
+  | [] => pure []
+  | e :: es => do
+    let v ← needVal (← rvalue X e)
+    let vs ← rvalueList X es
+    pure (v :: vs)
+end
+
+/-! ### Statements -/
+
+/-- What lowering a statement needs besides `ECtx`: the function's
+objects with their types, and the `exit` depths of `break` and
+`continue`, if inside a loop. -/
+structure SCtx where
+  E : ECtx
+  vars : List LocalVar
+  brk : Option Nat := none
+  cont : Option Nat := none
+
+/-- Inside one more `block` or `loop`. -/
+def SCtx.deeper (X : SCtx) : SCtx := { X with brk := X.brk.map (· + 1), cont := X.cont.map (· + 1) }
+
+/-- The body of a loop: inside its `block`, `continue` leaves the block
+and `break` the loop too. -/
+def SCtx.loopBody (X : SCtx) : SCtx := { X with brk := some 1, cont := some 0 }
+
+/-- A full expression as a statement (its value discarded). -/
+def exprStmt (X : SCtx) (e : Ast.Expr) : LM Lc.Stmt := do
+  let (s, _) ← sub (rvalue X.E e)
+  pure s
+
+/-- The condition of a selection or iteration statement: its statements
+and the integer it branches on. -/
+def condStmt (X : SCtx) (c : Ast.Expr) : LM (Lc.Stmt × ((w : Bits) × (s : Bool) × Expr (.int w s))) :=
+  sub do condOf (← needVal (← rvalue X.E c))
+
+/-- Leave the loop unless the condition holds. -/
+def loopTest (X : SCtx) (c : Ast.Expr) : LM Lc.Stmt := do
+  let (sc, ⟨_, _, ec⟩) ← condStmt X c
+  pure (.seq sc (.ite ec .skip (.exit 0)))
+
+/-- `n` stores of an integer zero of `es` bytes, from offset `off` of the
+object at `base` (zero initialisation, `Step.initZero`: every byte zero,
+which is also the null pointer on the targets). -/
+def zeroStores (base : Expr .ptr) (es : Nat) (off : Nat) : Nat → LM (List Lc.Stmt)
+  | 0 => pure []
+  | n + 1 => do
+    let w ← match bitsOf (8 * es) with
+      | some w => pure w
+      | none => fail "zero initialisation of an element of an unsupported size"
+    let addr ← offsetAddr base off
+    emitI (.init addr (constOf w false 0) 1)
+    zeroStores base es (off + es) n
+
+/-- One initialisation step of the automatic object `x` (slot `s`, type
+`ty`). -/
+def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → LM Lc.Stmt
+  | .store path e => do
+    let some (off, sty) := C.subobject X.E.T ty path.toList
+      | fail "an initialiser of a subobject outside the lowering's scope"
+    let t ← styOf X.E.T sty
+    let al ← alignOfQ X.E.T sty
+    let (st, _) ← sub do
+      let v ← asTy t (← needVal (← rvalue X.E e))
+      let addr ← offsetAddr (.slot s) off
+      emitI (.init addr v al)
+    pure st
+  | .zero path => do
+    let some (off, sty) := C.subobject X.E.T ty path.toList
+      | fail "a zero initialisation of a subobject outside the lowering's scope"
+    let (n, es) ← match sty.ty with
+      | .array (.mk et _ _) (.fixed n) =>
+        match C.scalarSize X.E.T et with
+        | some es => pure (n, es)
+        | none => fail "zero initialisation of an array of an unsupported element type"
+      | t => match C.scalarSize X.E.T t with
+        | some es => pure (1, es)
+        | none => fail "zero initialisation of an unsupported type"
+    let (st, _) ← sub do
+      let base ← offsetAddr (.slot s) off
+      let stores ← zeroStores base es 0 n
+      stores.forM emit
+    pure st
+  | .string _ _ _ => fail "string initialisers are outside the lowering's scope"
+
+mutual
+/-- Lower a statement. -/
+def stmt (X : SCtx) : Ast.Stmt → LM Lc.Stmt
+  | .expr e => exprStmt X e
+  | .init x steps => do
+    let some s := X.E.slotOf x | fail s!"the initialised object '{x}' is not an object of the function"
+    let some lv := X.vars.find? (·.name == x) | fail s!"the initialised object '{x}' has no declaration"
+    let ss ← steps.toList.mapM (initStep X s lv.type)
+    pure (seqList ss)
+  | .block xs body => do
+    let ss ← xs.toList.mapM fun x => match X.E.slotOf x with
+      | some s => pure s
+      | none => fail s!"the block's object '{x}' is not an object of the function"
+    pure (.scope ss (← stmts X body))
+  | .ite c t e => do
+    let (sc, ⟨_, _, ec⟩) ← condStmt X c
+    pure (.seq sc (.ite ec (← stmt X t) (← stmt X e)))
+  | .while c body => do
+    let test ← loopTest X c
+    let b ← stmt X.loopBody body
+    pure (.loop (.seq test (.block b)))
+  | .doWhile body c => do
+    let b ← stmt X.loopBody body
+    let test ← loopTest X c
+    pure (.loop (.seq (.block b) test))
+  | .for c step body => do
+    let test ← match c with
+      | some c => loopTest X c
+      | none => pure .skip
+    let b ← stmt X.loopBody body
+    let st ← match step with
+      | some e => exprStmt X e
+      | none => pure .skip
+    pure (.loop (.seq test (.seq (.block b) st)))
+  | .break => match X.brk with
+    | some n => pure (.exit n)
+    | none => fail "break outside a loop"
+  | .continue => match X.cont with
+    | some n => pure (.exit n)
+    | none => fail "continue outside a loop"
+  | .ret (some e) => do
+    let (s, v) ← sub (rvalue X.E e)
+    pure (.seq s (.ret v))
+  | .ret none => pure (.ret none)
+  | .null => pure .skip
+  | .switch _ _ | .case _ _ _ | .default _ | .label _ _ | .goto _ =>
+    fail "switch, labels and goto are outside the lowering's scope"
+
+def stmts (X : SCtx) : Array Ast.Stmt → LM Lc.Stmt
+  | ⟨ss⟩ => do pure (seqList (← stmtList X ss))
+
+def stmtList (X : SCtx) : List Ast.Stmt → LM (List Lc.Stmt)
+  | [] => pure []
+  | s :: ss => do
+    let s' ← stmt X s
+    pure (s' :: (← stmtList X ss))
+end
+
+/-! ### Functions and units -/
+
+/-- Run a lowering from the empty state. -/
+def run {α : Type} (x : LM α) : Except CompileError α := (x.run {}).map (·.1)
+
+def liftOpt {α : Type} (msg : String) : Option α → Except CompileError α
+  | some a => .ok a
+  | none => .error (.internal "lower" msg)
+
+/-- The linkage of a symbol as a reference: internal unless external. -/
+def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external⟩
+
+/-- A result type that is a pointer to a function: outside the slice,
+and outside the results the lowering's calls return (`Cfg.OfAbiRet`
+reads a pointer result as a data pointer), so `func` rejects it. -/
+def retFnPtr (q : QualType) : Bool :=
+  match q.ty with
+  | .pointer (.mk (.function _) _ _) => true
+  | _ => false
+
+/-- Lower a function definition. Its parameters and locals are slots
+`0, 1, …` in the order of the frontend's `params` and `locals`, a
+`const` object's read-only (`C.localKind`). -/
+def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : Except CompileError Lc.Func := do
+  let vars := body.params.toList.map (·.var) ++ body.locals.toList
+  let slots ← vars.zipIdx.mapM fun (v, i) => do
+    let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.sizeOf T v.type.ty)
+    pure ({ id := i, size, align := v.align, writable := !C.constObj v.type } : SlotDecl)
+  let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
+    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty)
+    pure (i, t)
+  let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
+    (if retFnPtr f.type.ret then none else sigOf? T f.type)
+  let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x) }, vars }
+  let b ← run (stmt X body.body)
+  pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b }
+
+/-- Lower a global object. A tentative definition is zero-initialised
+(C11 6.9.2p2), a declaration has no initialiser. A declaration of a
+`const` object (`const int y;` declared, not defined) is read-only, whatever the
+frontend's placement flag (`GlobalVar.readOnly` is only for initialised
+definitions): its definition may be in a foreign read-only section, and
+in C a store to it is undefined (its startup block's kind is
+`C.objKind`, not writable, and `Mem.Store` refuses it). Only a `const`
+object is read-only: the frontend's flag on an object of a type that is
+not `const` is ignored, since C lets the program modify that object
+(its block is writable, `C.objKind`), and placing it in `.rodata` would
+make the machine fault where C is defined. -/
+def global (T : Target) (g : GlobalVar) : Except CompileError Lc.Global := do
+  let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.sizeOf T g.type.ty)
+  let init := if g.status == .declaration then none else
+    some ((g.init.map (·.flat)).getD #[.zeros size])
+  let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)
+  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
+
+/-- The symbols of a unit, as references, in the C semantics' order
+(`C.unitSyms`): the objects it defines, or declares and uses
+(`C.usedSyms`), then the functions likewise. An unused declaration is no
+symbol of the linked program, so that block `i` of the startup memory is
+the same symbol for the C units and for their lowerings. -/
+def unitRefs (P : Program) : List SymRef :=
+  (P.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms P).contains g.symbol).map
+      (fun g => refOf g.symbol g.linkage) ++
+    (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
+      (fun f => refOf f.symbol f.linkage)
+
+/-- Lower a translation unit. -/
+def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
+  let syms := unitRefs P
+  -- The objects the unit defines, or declares and uses (as `unitRefs`: an
+  -- unused declaration, one from a header, say, is no symbol of the
+  -- linked program, has no startup block, and is no part of the unit's
+  -- interface; linking's checks, `C.Linked.WF`, say nothing of it).
+  let globals ← (P.globals.toList.filter fun g =>
+    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T)
+  -- The declarations the unit uses (as `unitRefs`: an unused declaration,
+  -- a prototype from a header, say, is no symbol of the linked program
+  -- and no part of the unit's interface). Declarations whose types are
+  -- outside the lowering's (unused, as the slice check makes sure) are
+  -- left out too.
+  let decls := P.functions.toList.filterMap fun f =>
+    if f.body.isNone && (C.usedSyms P).contains f.symbol then
+      (sigOf? T f.type).map fun sig => ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
+    else none
+  let funcs ← P.functions.toList.filterMapM fun f => match f.body with
+    | some b => some <$> func T P f b
+    | none => pure none
+  pure { target := P.target, syms, globals, decls, funcs }
+
+end Lower
+
+/-- Every reason the unit is outside the source domain: the first slice
+(`Slice1.check`), its bounds (`Bounds1.check`) and its symbol names
+(`Names1.check`). -/
+def sourceRejections (p : Program) : Array Frontend.Slice1.Rejection :=
+  Frontend.Slice1.check p ++ Frontend.Bounds1.check p ++ Frontend.Names1.check p
+
+/-- **The intake's decision**, the one function both `lower` and the
+driver's `-fsyntax-only` call (`Driver.frontendSlice1`), so that the two
+cannot drift apart: `.ok` exactly on the units of the totality premise
+`Main.TotalIntakeStatement` (`Intake ∧ Bounds1 ∧ Names1`, with `Intake`
+the first slice, `Typed1` and `Scoped1`; `Main.sourceCheck_ok_iff`).
+A unit outside the source domain is rejected with every reason
+(`sourceRejections`). A unit without the typing and scoping facts the
+lowering and the pipeline rely on (`Frontend.Typed1` and
+`Proof.Progress.Scoped1`, which the frontend's `WellTyped` is to imply)
+is an internal error: the lowering's correctness is proved for `Typed1`
+units only, so that a successful lowering carries them. -/
+def sourceCheck (p : Program) : Except CompileError Unit :=
+  let rs := sourceRejections p
+  if rs.isEmpty then
+    if Frontend.Typed1.check p && Proof.Progress.Scoped1.check p then .ok ()
+    else .error (.internal "lower" "the unit does not have the facts of Typed1 and Scoped1")
+  else .error (.rejected rs)
+
+/-- Lower one translation unit: reject it if the intake does not accept
+it (`sourceCheck`), otherwise lower it for x86-64 Linux. -/
+def lower (p : Program) : Except CompileError Lc.Unit :=
+  match sourceCheck p with
+  | .ok () => Lower.unit Target.x86_64_linux p
+  | .error e => .error e
+
+end VerifiedCC.Compile

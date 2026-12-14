@@ -1,0 +1,716 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Target.Link
+import VerifiedCC.C.Env
+import VerifiedCC.C.Program
+
+/-!
+# The open target semantics with the C semantics' events (milestone 3)
+
+`Target/X64.lean` runs a unit, or a linked program (`Target/Link.lean`),
+as an open process whose boundary events are the spike's (`Spike.Event`:
+64-bit arguments and results, byte reads and writes, one return address
+`envRet` for every call in). The C semantics (`C.openLTS`) has other
+events (`C.Event`): ABI values of the width of their C type, `void`
+results, the environment's allocations and frees and its observable I/O,
+`exit` and `abort` with the operations of the termination, the
+environment's operations during an external call (`envStep`), and a
+silent step of the environment during one. This file is
+the target semantics the milestone-3 theorems are about
+(docs/design/COMPILER-ARCH.md, decision D7; docs/TARGET-SEMANTICS.md,
+*The open semantics with the C events*): the same machine (`X64.Fetch`,
+`X64.Image.perms`, Kraken's step lifted by `Target.Out`, the guard and
+failure rules), with the boundary steps labelled by `C.Event`.
+
+* **Calls out** (`extCall`). At the label of a foreign function `g` our
+  units call (`Image.ext g = some sig`), as in `X64.Step.extCall`: the
+  event carries, for each argument of `sig`, the low `w` bits of its
+  argument register (`w` the argument's width; the upper bits are not
+  part of the value, psABI §3.2.3). The pending frame records the result
+  width.
+* **Returns from the environment** (`extRet`): `rax`'s low bits at the
+  result width, or `none` for a `void` function.
+* **Calls in** (`callIn`), *by address*: the environment calls an entry
+  of our units (`Image.entries`: the label, the C name, the signature) at
+  its address, which the event carries (as `C.Event.callIn`: the ABI calls
+  an address, so two units' static functions of one name are told apart),
+  pushing a return address `ra` of its choice in foreign code that is no
+  foreign function's address (`ForeignRet`: the image's foreign code, or,
+  in a dynamically linked program, a shared library's, outside the image,
+  `EnvCode`), and the pending `env` frame records `ra`.
+  So a callback from inside an external call (`qsort` calling our
+  comparator) returns into the caller's code, not to one fixed label: the
+  milestone-2 lifting's single `envRet` (COMPILER-ARCH.md, *Open points*)
+  is gone.
+* **Returns to the environment** (`retOut`): control reaching the `ra` of
+  the innermost call in, with the callee-saved registers and `rsp` as the
+  environment left them.
+* **Termination** (`exit`, `abort`): while it has control, the
+  environment may end the process (`halted`, final), after its operations
+  (the output of flushing the streams, the reads of the buffers it
+  flushes).
+* **The environment acting during a call** (`envStep`): during an
+  external call the environment may make operations and keep control:
+  the call stays pending, the memory is as the operations leave it. So a
+  library function that writes output and then computes for ever has the
+  output in its trace.
+* **The environment computing** (`envIdle`): during an external call the
+  environment may step silently, for ever (an external call that never
+  returns diverges). The target checks no contract, so this step has no
+  premise, nor does the C semantics' `envIdle`, whatever the call's
+  contract says (a forbidden divergence is a silent divergence, which
+  permits only this one; PR 21's second review).
+* **Not represented: the environment's activity at the top level**
+  (PR 21's seventh review). With nothing pending there is no `envStep`
+  or `envIdle`, and the state is final (`lts`): the environment's
+  operations then reach the trace only as the operations of its next
+  call in, `exit` or `abort`. Operations followed by neither (a host
+  reading the units' exported state for ever after the last return) are
+  in no trace, so the theorems say nothing about them
+  (docs/C-SEMANTICS.md, *Restrictions*, 10).
+
+The target checks no contract, so, unlike the C semantics' states (a
+`State` and the trace so far, which the contracts see), its states carry
+no trace: the environment's responses are unrestricted here, and the
+theorems compare traces (`Sem.Refines`).
+
+The environment's memory operations (`Ops`) are the C semantics' `EnvOp`s,
+checked against the mapping: a read sees a mapped byte, a write hits a
+mapped byte, an allocation `alloc a n` names `n` mapped bytes at `a`, none
+of them read-only (and the state records the allocation), a free `free a` ends the recorded
+allocation at `a`, and the I/O operations (`output fd v`, `input fd v`)
+touch no memory: they put what the process observably does into the
+trace. Besides its listed operations, while it has control the
+environment may (`Scribble`):
+
+* change any byte of the free stack below the bound (as in `X64.EnvMem`);
+* change, map or unmap any byte that is *private* to it (`Private`): below
+  `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
+  bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
+  the units' objects may occupy (`Image.visible`: our units' pieces, and
+  the extent of every object symbol the units declare), and outside every
+  live recorded allocation. This is the C library's own state (its static
+  data, its heap's bookkeeping, its other mappings) and every foreign
+  object no unit declares (a GCC unit's `count`, which its `next()`
+  increments: an unlisted change, PR 21's sixth review), which no C
+  object of the source semantics occupies, so the C semantics never sees
+  it. The ranges reserved against the environment's allocations
+  (`footprint`) are wider: every object symbol's extent.
+
+The loader assumption is `X64.Loaded` of the linked image (in
+`Link.LinkLoaded`) and this file's `Boundary`.
+-/
+
+namespace VerifiedCC.Target.Open
+
+open VerifiedCC.Sem
+open VerifiedCC.Target.X64 (Saved Fetch GuardFault StackFaultAt byte load64 argRegs)
+open VerifiedCC.C (Event EnvOp AbiVal)
+
+/-! ## The interface with the environment -/
+
+/-- The boundary shape of a function under the System V convention, for
+the slice's integer-class arguments: the width in bits of each argument
+(at most six, each in an integer argument register), and of the result
+(`none` for `void`). -/
+structure AbiSig where
+  args : List Nat
+  ret : Option Nat
+  deriving DecidableEq, Repr
+
+/-- A function of our units the environment may call: the label of its
+entry in the linked program, the C name of the function, and its
+signature. The `callIn` event carries the entry's address, not its name
+(as `C.Event.callIn`); the name relates the entry to its source
+function. -/
+structure Entry where
+  label : Label
+  name : String
+  sig : AbiSig
+  deriving DecidableEq, Repr
+
+/-- The functions on each side of the boundary. -/
+structure Iface where
+  /-- The foreign functions our units call, by label (their symbol name),
+  with their signatures. -/
+  ext : List (Label × AbiSig)
+  /-- The functions of our units the environment may call. -/
+  entries : List Entry
+  /-- The objects our units declare, no unit defines and some unit uses
+  (the environment's objects, `C.InitBlock.objEnv`), by label, with the size
+  and the alignment their declarations give them (`LinkLoaded.objsFit`,
+  `LinkLoaded.declsFit`). -/
+  objs : List (Label × Nat × Nat) := []
+  /-- The alignments of the declarations of those objects that have no
+  size (an array of unknown length, C17 6.7.6.2p4), by label: the
+  environment's block is aligned to every declaration's alignment
+  (`C.InitBlock.objEnv`), the incomplete ones included
+  (`LinkLoaded.declsFit`). -/
+  objAligns : List (Label × Nat) := []
+
+/-- The open process: the linked program's `X64.Image` (its executable,
+code range, read-only data and stack; its `extArity`, `exported` and
+`envRet` are not used here), the boundary (`ext`, `entries`), the foreign
+code where the environment's return addresses lie, and the address ranges
+the units' objects may occupy. Ranges are `[lo, hi)`. -/
+structure Image where
+  base : X64.Image
+  ext : Label → Option AbiSig
+  entries : List Entry
+  foreignCode : List (Nat × Nat)
+  visible : List (Nat × Nat)
+
+/-- `a` lies in one of the ranges `[lo, hi)`. -/
+def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
+
+/-- The objects of the environment the interface declares (`F.objs`,
+`F.objAligns`), by label. -/
+def Iface.declares (F : Iface) (l : Label) : Bool :=
+  F.objs.any (·.1 == l) || F.objAligns.any (·.1 == l)
+
+/-- The ranges of our units' pieces in the linked program. -/
+def ourRanges (L : Link.Linked) : List (Nat × Nat) :=
+  (L.pieces.filter fun p => !p.foreign).map fun p => (p.base, p.hi)
+
+/-- The extents (address and `.size`) of the object symbols of the
+symbol table whose label satisfies `keep`. -/
+def objRanges (L : Link.Linked) (keep : Label → Bool) : List (Nat × Nat) :=
+  L.symbols.filterMap fun d => if d.func || !keep d.name then none else
+    (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
+
+/-- **The open process of a linked program** with interface `F`: the
+image `L.toImage st`; the foreign code is the foreign `.text` pieces;
+the units' objects may lie in our units' pieces and in the extent of
+every object symbol of the symbol table that the interface declares (its
+address and `.size`: a foreign object our units declare without defining
+it, `F.objs`, `F.objAligns`). A foreign object no unit declares (a GCC
+unit's own `static int count;`, or a global only foreign code names) is
+not among them: its bytes are private to the environment (`Private`), so
+the environment may change them unlisted (PR 21's sixth review). It is
+still part of the loaded image's footprint (`footprint`), which the
+environment never allocates over. -/
+def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
+  base := L.toImage st
+  ext g := F.ext.lookup g
+  entries := F.entries
+  foreignCode := (L.pieces.filter fun p => p.foreign && p.kind == .text).map fun p => (p.base, p.hi)
+  visible := ourRanges L ++ objRanges L F.declares
+
+/-! ## ABI values -/
+
+/-- The ABI value of width `w` held in a 64-bit register: its low `w`
+bits. -/
+def abiOf (w : Nat) (r : BitVec 64) : AbiVal := .mk w (r.setWidth w)
+
+/-- The arguments of widths `ws` in the integer argument registers. -/
+def argVals (ws : List Nat) (r : Reg64s) : List AbiVal :=
+  (ws.zip (argRegs r)).map fun (w, x) => abiOf w x
+
+/-- The result of width `w` in `rax` (`none` for `void`). -/
+def retVal (w : Option Nat) (rax : UInt64) : Option AbiVal := w.map (abiOf · rax.toBitVec)
+
+/-! ## States -/
+
+/-- Who is waiting for a return. -/
+inductive Ctl where
+  /-- The unit called the environment's function `g`: the registers it
+  must preserve and `rsp` at the call, the return address the call pushed
+  (saved: the return resumes there whatever the slot holds later), and
+  the result width. -/
+  | ext (g : Label) (sv : Saved) (ra : BitVec 64) (ret : Option Nat)
+  /-- The environment called the unit: the registers and `rsp` that must
+  hold on return, the return address the environment pushed (the unit
+  returns by reaching it), and the result width. -/
+  | env (sv : Saved) (ra : BitVec 64) (ret : Option Nat)
+
+/-- The environment's live allocations, as ranges `[a, a + n)`. -/
+abbrev Heap := List (Nat × Nat)
+
+inductive OState where
+  /-- The unit executes. -/
+  | run (s : MachineState) (ctl : List Ctl) (heap : Heap)
+  /-- The environment has control. -/
+  | wait (s : MachineState) (ctl : List Ctl) (heap : Heap)
+  /-- A guard-page fault: stack exhaustion, the permitted fault. -/
+  | fault
+  /-- A hardware fault that is not a permitted exhaustion (as
+  `X64.XState.failHw`): no step, not final, so `stuck`. -/
+  | failHw (s : MachineState) (f : Fault)
+  /-- An instruction Kraken does not model (as `X64.XState.unsupported`). -/
+  | unsupported (s : MachineState) (msg : String)
+  /-- The environment ended the process (`exit`, `abort`). -/
+  | halted
+
+/-- The initial state: the loaded machine, the environment in control,
+nothing pending, no allocation of the environment. -/
+def init (s₀ : MachineState) : OState := .wait s₀ [] []
+
+/-! ## The environment's memory -/
+
+/-- The byte at `a` is private to the environment (see the module
+documentation): canonical, outside the code, the guard and the stack,
+outside the bytes the units' objects may occupy, and outside every live
+allocation of the environment. -/
+def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
+  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+    ¬ InRanges I.visible a ∧ ¬ InRanges heap a
+
+/-- What the environment may do to memory unlisted while it has control:
+bytes of the free stack `[stackLo, bound)` may hold anything (staying
+mapped or unmapped as they were); private bytes may hold anything, and be
+mapped or unmapped; every other byte is unchanged. -/
+def Scribble (I : Image) (heap : Heap) (bound : Nat) (m m' : DataMem) : Prop :=
+  ∀ a, (I.base.stackLo ≤ a ∧ a < bound → (byte m' a).isSome = (byte m a).isSome) ∧
+    (¬ (I.base.stackLo ≤ a ∧ a < bound) → ¬ Private I heap a → byte m' a = byte m a)
+
+/-- Remove the first recorded allocation at `a`. -/
+def unrecord (a : Nat) : Heap → Heap
+  | [] => []
+  | r :: rs => if r.1 = a then rs else r :: unrecord a rs
+
+/-- The environment's listed operations, applied in order: a read sees
+the mapped byte (as left by the earlier operations); a write hits a mapped
+byte; an allocation of `n` bytes at `a` names mapped bytes none of which
+is the image's read-only data (`X64.Image.ReadOnlyAt`: an allocation the
+C library hands out, such as `malloc`'s, is writable storage, C17
+7.22.3p1), and is recorded; a free of `a` ends the recorded allocation at
+`a`, if any; an output or input of a byte touches no memory. The image's
+read-only data is one range, the hull of its `.rodata` pieces, so an
+allocation in an unmapped gap of that hull is refused: the environment
+of an image with such a gap is to keep it free (docs/C-SEMANTICS.md,
+*Restrictions*, 12; PR 21's eighth review). -/
+inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
+  | nil {m h} : Ops I m h [] m h
+  | read {m h a v ops m' h'} : byte m a = some v → Ops I m h ops m' h' → Ops I m h (.read a v :: ops) m' h'
+  | write {m h a v ops m' h'} : (byte m a).isSome →
+      Ops I (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) h ops m' h' → Ops I m h (.write a v :: ops) m' h'
+  | alloc {m h a n ops m' h'} : (∀ x, a ≤ x → x < a + n → (byte m x).isSome ∧ ¬ I.base.ReadOnlyAt x) →
+      Ops I m ((a, a + n) :: h) ops m' h' → Ops I m h (.alloc a n :: ops) m' h'
+  | free {m h a ops m' h'} : Ops I m (unrecord a h) ops m' h' → Ops I m h (.free a :: ops) m' h'
+  | output {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.output fd v :: ops) m' h'
+  | input {m h fd v ops m' h'} : Ops I m h ops m' h' → Ops I m h (.input fd v :: ops) m' h'
+
+/-- Memory after the environment had control, with free stack below
+`bound`: its unlisted changes (`Scribble`), its listed operations in order
+(`Ops`), and its unlisted changes again, private to it as the operations
+left its allocations. -/
+def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) :
+    Prop :=
+  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'
+
+/-- The bound of the free stack while the environment has control: the
+end of the pending call's return slot, or the top of the stack (as
+`X64.bound`). -/
+def bound (I : Image) : List Ctl → Nat
+  | .ext _ sv _ _ :: _ => sv.rsp.toNat + 8
+  | _ => I.base.top
+
+/-- The address `a` is the environment's code outside the image
+(`ForeignRet`, lane D): canonical (below `2 ^ 47`), outside the code
+range, the guard and the stack, and the bytes the units' objects may
+occupy. In a dynamically linked program the C library is a shared
+object, which the dynamic loader maps outside the image (docs/TRUST.md,
+*The dynamic loader*): the startup code's call of `main` returns into
+`libc.so.6` (into `__libc_start_call_main`, which has no symbol), and so
+does every callback of a library function (`qsort`'s of our comparator).
+No instruction of ours lies there (they are in the code range), so
+reaching it is only ever a return (`retOut`). -/
+def EnvCode (I : Image) (a : Nat) : Prop :=
+  a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
+    ¬ InRanges I.visible a
+
+/-- The return address `ra` of a call in lies in foreign code: the
+image's (a foreign `.text` piece, `foreignCode`) or the environment's
+outside the image (`EnvCode`: a shared library's, lane D); and it is no
+foreign function's address (where the boundary intercepts a call out).
+
+The second condition settles the one overlap of the boundary's
+interceptions: control reaching an address that is both the innermost
+call in's `ra` and the label of a foreign function `g` our units call
+could be a return to the environment (`retOut`) or a call of `g`
+(`extCall`). Real return addresses follow a `call` instruction in the
+environment's code; one equal to a function's entry needs the call to be
+the last instruction before that function, which a compiler emits only
+for a call that does not return. So the environment's return addresses
+are taken outside the externals' addresses (an assumption about the
+environment, docs/TARGET-SEMANTICS.md, *Known gaps*), rather than giving
+either step priority: with priority to `retOut`, a call of `g` by our
+units at that moment would be a return, and with priority to `extCall`,
+a return would be a call. -/
+def ForeignRet (I : Image) (ra : BitVec 64) : Prop :=
+  (InRanges I.foreignCode ra.toNat ∨ EnvCode I ra.toNat) ∧ ∀ g sig, I.ext g = some sig → I.base.addr g ≠ some (Int64.ofBitVec ra)
+
+/-- The boundary intercepts `pc`: it is the address of a foreign function
+our units call, or the return address of the innermost call in. -/
+def Intercepted (I : Image) (ctl : List Ctl) (pc : Int64) : Prop :=
+  (∃ g sig, I.ext g = some sig ∧ I.base.addr g = some pc) ∨
+    ∃ sv ra w ctl', ctl = .env sv ra w :: ctl' ∧ pc.toBitVec = ra
+
+/-! ## Steps -/
+
+inductive Step (I : Image) : OState → Option Event → OState → Prop
+  /-- One instruction of our units (as `X64.Step.exec`). -/
+  | exec {s ctl h s'} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.next s') →
+      Step I (.run s ctl h) none (.run s' ctl h)
+  /-- Stack exhaustion witnessed by a stack access (as `X64.Step.guard`).
+  The guard is fixed: Linux's main stack instead grows into the pages
+  below its mapping, so a real execution is this semantics' only up to
+  its first access below the initial mapping, where this step ends it
+  (docs/C-SEMANTICS.md, *Restrictions*, 11; PR 21's eighth review). -/
+  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
+      GuardFault I.base s.data.dmem f → StackFaultAt I.base s.pc s.data.regs f →
+      Step I (.run s ctl h) none .fault
+  /-- Any other hardware fault is recorded in `failHw` (as `X64.Step.hwFault`). -/
+  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
+      ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) →
+      Step I (.run s ctl h) none (.failHw s f)
+  /-- An instruction Kraken does not model (as `X64.Step.unimpl`). -/
+  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.unimplemented msg) →
+      Step I (.run s ctl h) none (.unsupported s msg)
+  /-- A call to the foreign function `g`, at its label, under the
+  conditions of `X64.Step.extCall`; the arguments at `sig`'s widths. -/
+  | extCall {s ctl h g sig ra} : I.ext g = some sig → sig.args.length ≤ 6 → I.base.addr g = some s.pc →
+      (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →
+      load64 s.data.dmem s.data.regs.rsp.toNat = some ra →
+      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →
+      Step I (.run s ctl h) (some (.extCall g (argVals sig.args s.data.regs)))
+        (.wait s (.ext g (Saved.of s.data.regs) ra sig.ret :: ctl) h)
+  /-- The innermost external call returns `v` (the low bits of `rax` at
+  the result width, `none` for `void`), after the environment's memory
+  operations, to the return address saved at the call, with the
+  callee-saved registers preserved and `rsp` just above the return slot
+  (as `X64.Step.extRet`). -/
+  | extRet {s g sv ra w ctl h ops m' h' d'} :
+      EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
+      d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } → d'.regs.rsp = sv.rsp + 8 → d'.df = false →
+      Step I (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet (retVal w d'.regs.rax) ops))
+        (.run ⟨d', Int64.ofBitVec ra⟩ ctl h')
+  /-- The environment calls the entry `e` of our units at its address
+  `pc` (the event's), after its memory operations: with a stack pointer
+  of its choice whose return slot lies in the free stack below
+  `bound I ctl` and holds a return address `ra` in foreign code, no
+  foreign function's (`ForeignRet`), the arguments in the argument
+  registers (at `e`'s widths), any values in the other registers. -/
+  | callIn {s ctl h e pc ops m' h' d' ra} :
+      e ∈ I.entries → I.base.addr e.label = some pc → e.sig.args.length ≤ 6 →
+      EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      (d'.regs.rsp.toNat + 8) % 16 = 0 → I.base.stackLo ≤ d'.regs.rsp.toNat →
+      d'.regs.rsp.toNat + 8 ≤ bound I ctl →
+      ForeignRet I ra → load64 m' d'.regs.rsp.toNat = some ra →
+      d'.dmem = m' → d'.df = false →
+      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat (argVals e.sig.args d'.regs) ops))
+        (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } ra e.sig.ret :: ctl) h')
+  /-- The unit returns to the environment: control reaches the return
+  address of the innermost call in, with the callee-saved registers and
+  `rsp` as the environment left them and the direction flag clear. -/
+  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →
+      Step I (.run s (.env sv ra w :: ctl) h) (some (.retOut (retVal w s.data.regs.rax))) (.wait s ctl h)
+  /-- The environment ends the process with `exit(status)`, after its
+  memory operations and output. -/
+  | exit {s ctl h st ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      Step I (.wait s ctl h) (some (.exit st ops)) .halted
+  /-- The environment ends the process abnormally (`abort`), after its
+  memory operations and output. -/
+  | abort {s ctl h ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
+      Step I (.wait s ctl h) (some (.abort ops)) .halted
+  /-- During an external call, the environment makes memory operations
+  and observable I/O and keeps control: the call stays pending, and the
+  memory is as they leave it. -/
+  | envStep {s g sv ra w ctl h ops m' h'} : EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
+      Step I (.wait s (.ext g sv ra w :: ctl) h) (some (.envStep ops))
+        (.wait { s with data := { s.data with dmem := m' } } (.ext g sv ra w :: ctl) h')
+  /-- During an external call, the environment computes without
+  interacting. -/
+  | envIdle {s g sv ra w ctl h} :
+      Step I (.wait s (.ext g sv ra w :: ctl) h) none (.wait s (.ext g sv ra w :: ctl) h)
+
+/-- **The open target semantics.** Final: the environment has control
+with nothing pending, or the process has ended. The permitted fault is
+stack exhaustion. With nothing pending the environment's only steps are
+a call in, `exit` and `abort`, whose operations carry what it did since
+the last return: its activity at the top level otherwise is in no
+trace (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+10). -/
+def lts (I : Image) : LTS OState Event where
+  step := Step I
+  final := fun | .wait _ [] _ => True | .halted => True | _ => False
+  ub := fun _ => False
+  fault := fun | .fault => True | _ => False
+
+/-! ## The loader assumption for the boundary -/
+
+/-- The least size of the guard below the stack: one page, the stride of
+the compiled code's stack probes (`Boundary.guard`). -/
+def guardMin : Nat := 4096
+
+/-- **The boundary's addresses** (with `X64.Loaded` of `I.base`, the
+loader assumption of the open process). Every foreign function our units
+call has an address (`extAddr`), which holds no instruction (`extStub`),
+lies in foreign code (`extForeign`) and is no other such function's
+(`extInj`); every signature takes at most six arguments, of at most 64
+bits each, as is its result (`arity`, `entryArity`); every entry's label
+is at an address whose directives may be fetched (`entryFetch`); the
+foreign code lies inside the code range (`foreignInCode`), so a return
+address of the environment is outside the guard, the stack and the data;
+and the guard is at least `guardMin` bytes (`guard`). -/
+structure Boundary (I : Image) : Prop where
+  extAddr : ∀ g sig, I.ext g = some sig → ∃ pc, I.base.addr g = some pc
+  extStub : ∀ g sig pc, I.ext g = some sig → I.base.addr g = some pc →
+    ∀ d ∈ I.base.exe.directivesAtAddress pc, ∀ i, d.directive ≠ .instr i
+  extForeign : ∀ g sig pc, I.ext g = some sig → I.base.addr g = some pc → InRanges I.foreignCode pc.toBitVec.toNat
+  extInj : ∀ g g' sig sig' pc, I.ext g = some sig → I.ext g' = some sig' →
+    I.base.addr g = some pc → I.base.addr g' = some pc → g = g'
+  arity : ∀ g sig, I.ext g = some sig → sig.args.length ≤ 6 ∧ ∀ w ∈ sig.args ++ sig.ret.toList, w ≤ 64
+  entryArity : ∀ e ∈ I.entries, e.sig.args.length ≤ 6 ∧ ∀ w ∈ e.sig.args ++ e.sig.ret.toList, w ≤ 64
+  entryFetch : ∀ e ∈ I.entries, ∃ pc, I.base.addr e.label = some pc ∧ Fetch I.base pc
+  foreignInCode : ∀ r ∈ I.foreignCode, I.base.codeLo ≤ r.1 ∧ r.2 ≤ I.base.codeHi
+  /-- The guard below the stack is at least `guardMin` bytes, so that a
+  function's stack probe (the prologue's, every `guardMin` bytes of its
+  frame) cannot step over it (the spike's `hguard`). -/
+  guard : I.base.guardLo + guardMin ≤ I.base.stackLo
+
+/-- Every object our units declare and no unit defines (`F.objs`) has,
+in the symbol table, a definition at least as large as their
+declarations (`objsFit`). The C semantics gives such an object a block
+of the declared size (`C.InitBlock.objEnv`), whose bytes the environment
+does not change unlisted; a foreign definition smaller than the
+declaration would leave bytes the units may access but the environment
+owns (C11 6.2.7p2: the declarations of one object must have compatible
+types, so such a program is undefined). Decidable, so a link check can
+establish it. -/
+def objsFit (L : Link.Linked) (F : Iface) : Bool :=
+  F.objs.all fun (l, n, _) => L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size)
+
+/-- The address of the label `l` in the linked program, as a natural
+number. -/
+def addrNat (L : Link.Linked) (l : Label) : Option Nat := (L.addr l).map (·.toBitVec.toNat)
+
+/-- **The foreign definitions of what our units declare lie where the
+declarations say** (`declsFit`, milestone 3, integration round 3). The
+link model does not determine where a foreign symbol lies, how it is
+aligned or what kind it is: its label is anywhere in a foreign piece, and
+its size is the symbol table's. The check asks:
+
+* (a) every object our units declare, no unit defines and some unit
+  uses (`F.objs`, with
+  the declarations' size `n` and alignment `al`) has an address `a`, a
+  multiple of `al > 0`, with `[a, a + n)` inside one foreign piece that
+  is not `.text`, and its symbol is an object (`SymDef.func = false`);
+* (b) the extents `[a, a + n)` of two different such objects are
+  disjoint;
+* (c) every foreign function the interface lists (`F.ext`: every
+  function our units declare and no unit defines, used or not; an unused
+  declaration still has the foreign symbol's address in the layout) and
+  every external (`L.externs`: every foreign function the units may
+  call; every foreign function our units refer to is one, since `link`
+  fails with `LinkError.noArity` otherwise) lies, if it has an address
+  `a`, inside a foreign `.text` piece (`a` before the piece's end; a
+  label of `F.ext` has an address by `Boundary.extAddr`).
+* (d) every object of `F.objAligns` (a declaration without a size, of an
+  object `F.objs` lists from its other declarations, with alignment
+  `al`) has an address that is a multiple of `al > 0`.
+
+An image failing it is rejected, which is sound: a foreign definition
+incompatible with the units' declarations (of the other kind, smaller,
+less aligned, or overlapping another declared object) makes the program
+undefined (C17 6.2.7p2: all declarations of an object or function shall
+have compatible types; 6.7.5p7: declarations of an object in different
+units with different alignment specifiers). Decidable, so a link check
+can establish it. -/
+def declsFit (L : Link.Linked) (F : Iface) : Bool :=
+  (F.objs.all fun (l, n, al) => decide (0 < al) &&
+    match addrNat L l with
+    | some a => decide (a % al = 0) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
+        L.symbols.any (fun d => d.name == l && !d.func)
+    | none => false) &&
+  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+    match addrNat L l, addrNat L l' with
+    | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
+    | _, _ => true) &&
+  ((F.ext.map (·.1) ++ L.externs.map (·.1)).all fun g =>
+    match addrNat L g with
+    | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)
+    | none => true) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
+    match addrNat L l with
+    | some a => decide (a % al = 0)
+    | none => false)
+
+/-- **The loader assumption of a linked program run as an open process**
+with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,
+`X64.Loaded` of its image, its initial data), the boundary's, and the
+fit of the foreign objects (`objsFit`) and the placement of the foreign
+definitions of the units' declarations (`declsFit`). -/
+structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState) : Prop where
+  link : Link.LinkLoaded L st s₀
+  boundary : Boundary (image L st F)
+  objsFit : Open.objsFit L F = true
+  declsFit : Open.declsFit L F = true
+
+/-- **The loaded image's footprint**: the addresses the loaded linked
+program occupies, from the link and the loader alone. The stack with the
+16 bytes below it (`[stackLo - 16, top)`: the System V red zone of the
+environment's frame below the units' stack is not the environment's to
+allocate over while the units run on it), the `.text` hull (`Image.codeLo`,
+`codeHi`: our functions and the foreign functions our units call), our
+pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
+of every object of the symbol table (`objRanges`: a foreign object our
+units declare lies there, `objsFit`, and so does every foreign object no
+unit declares, which is not in `Image.visible`, so the environment may
+change it unlisted, but not allocate over it). The statements take an environment
+that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
+docs/C-SEMANTICS.md, *The environment*). So a foreign function cannot
+announce such an undeclared global (`EnvOp.alloc`) when it returns its
+address: the pointer has no provenance in the source, and the guarantee
+ends there (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+8 (d)). -/
+def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
+  (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
+    InRanges (ourRanges L ++ objRanges L fun _ => true) x
+
+/-! ## The interface of linked C units -/
+
+/-- The label of a symbol of internal linkage `name` of the unit tagged
+`tag` (docs/design/LINKING.md: local names are qualified per unit, so that
+the labels of a link are distinct). A C identifier has no `.`, so the
+label is no external symbol's. -/
+def localLabel (tag name : String) : Label := tag ++ "." ++ name
+
+/-- The signature of a function with parameter types `params` and result
+type `ret`, when every one is of the slice (`C.abiWidth`). -/
+def abiSig (T : CFrontend.Target) (params : List CFrontend.Ast.CType) (ret : CFrontend.Ast.CType) :
+    Option AbiSig := do
+  let args ← params.mapM (C.abiWidth T)
+  let r ← match ret with
+    | .void => pure none
+    | t => (C.abiWidth T t).map some
+  pure { args, ret := r }
+
+/-- The foreign functions linked C units call: every function declared
+with external linkage that no unit defines, in a unit that refers to it
+(`C.usedSyms`: as `C.unitSyms` and the lowering's declarations, an
+unused declaration from a header takes no part in the program), with the
+signature of its declarations that have a prototype (an old-style
+declaration `int f();` gives no parameter widths; linked declarations
+are compatible, so every prototype gives the same signature:
+`Open.extOf_lookup`), if it has at most six parameters. The loader
+assumption on the intercepted functions (`Boundary.arity`: at most six)
+so asks nothing of the declarations the program does not intercept: an
+unused one, or one with more parameters, which slice 1 cannot call (a
+call has at most six arguments, `Bounds1`; function pointers are outside
+the slice, so a used declaration is called). -/
+def extOf (S : C.Linked) : List (Label × AbiSig) :=
+  S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
+    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+        (C.usedSyms P).contains f.symbol then
+      (abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty).bind fun sig =>
+        if sig.args.length ≤ 6 then some (f.symbol, sig) else none
+    else none
+
+/-- The functions of linked C units the environment may call: every
+function a unit defines, at its label (its name for external linkage,
+`localLabel` of its unit's tag otherwise), with its C name and the
+signature of its parameters as passed (`Param.incoming`, as the C
+semantics' `callIn` reads them). `tags` are the units' tags, in order. -/
+def entriesOf (S : C.Linked) (tags : List String) : List Entry :=
+  (S.units.zip tags).flatMap fun (P, tag) => P.functions.toList.filterMap fun f =>
+    f.body.bind fun b =>
+      (abiSig S.target (b.params.toList.map (·.incoming.ty)) f.type.ret.ty).map fun sig =>
+        { label := if f.linkage == .external then f.symbol else localLabel tag f.symbol, name := f.symbol, sig }
+
+/-- The objects linked C units declare with external linkage, no unit
+defines and some unit uses (the environment's objects, `C.InitBlock.objEnv`:
+a symbol of the linked program, `C.Linked.syms`, which has an object
+declared and used by some unit, as `C.unitSyms`, the lowering's globals
+and `extOf`'s filter: an object only declared, by every unit that
+declares it, takes no part in the program), with the size of each of
+its declarations of a complete type (`C.sizeOf`; every declaration, used
+or not in its own unit, as `objEnv` asks of the block) and its alignment
+as the frontend gives it (`GlobalVar.align`, `_Alignas` included: the
+alignment the lowering gives the object, `Lower.global`). -/
+def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
+  (S.units.flatMap fun P => P.globals.toList).filterMap fun g =>
+    if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ then
+      (C.sizeOf S.target g.type.ty).map fun n => (g.symbol, n, g.align)
+    else none
+
+/-- The alignments of the declarations without a size (an array of
+unknown length) of the objects of `objsOf`: of every such declaration,
+under the same filter (external linkage, no definition, a symbol some
+unit uses). An unused `_Alignas(32)` declaration `int a[];` beside a
+used `int a[4];` still asks the environment's `a` to be 32-aligned
+(`C.InitBlock.objEnv`). -/
+def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
+  (S.units.flatMap fun P => P.globals.toList).filterMap fun g =>
+    if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
+        (C.sizeOf S.target g.type.ty).isNone then
+      some (g.symbol, g.align)
+    else none
+
+/-- The interface of linked C units with unit tags `tags`. -/
+def ifaceOf (S : C.Linked) (tags : List String) : Iface :=
+  { ext := extOf S, entries := entriesOf S tags, objs := objsOf S, objAligns := objAlignsOf S }
+
+/-! ## The closed program -/
+
+/-- States of the whole program: before startup, or running (until it
+ends, `.run .halted`). -/
+inductive CState where
+  | start (s₀ : MachineState)
+  | run (t : OState)
+
+/-- The pending call of `exit` that returning from `main` is (C11
+5.1.2.2.3; `C.exitFrame`): the environment does its exit processing
+(`atexit` handlers, which may call back, flushing) and ends the process;
+the call never returns. `sv` is as at the return of `main`, but for its
+`rsp`: the stack pointer at the entry of the synthetic call, `rsp - 8`
+(where a `call exit` would have pushed its return address), as the
+pending frame of every call out records it (`Step.extCall`), so the free
+stack during `exit` (`bound`: `sv.rsp + 8`) ends at the startup code's
+`rsp`, and exit processing cannot change the startup code's live stack
+at and above it (PR 21's sixth review). The startup code's `rsp` is at
+least `stackLo + 8` (`Step.callIn`), so `rsp - 8` does not wrap. -/
+def exitCtl (s : MachineState) : Ctl := .ext "exit" { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 none
+
+/-- The entry of `int main(void)`, the only `main` the closed C
+semantics boots (`C.MainDef`): at the label `main` (external linkage),
+with no arguments and an `int` result. -/
+def mainEntry : Entry := ⟨"main", "main", ⟨[], some 32⟩⟩
+
+/-- **The steps of the closed program** (the target side of
+`C.closedLTS`): the startup code calls `main` once, with no arguments and
+no listed memory operation, silently (C11 5.1.2.2.1): the call in starts
+at the address of the label `main`, of the entry `mainEntry` (`int
+main(void)`, as `C.MainDef` requires; another `main` is not booted), and
+expects an `int` result; then every open step
+but a call in with nothing pending, a return from a call of `exit`
+(7.22.4.4p6) and a return to the top level; the return of `main` with
+value `r` is the event of a call of `exit` with `r` (5.1.2.2.3), after
+which the environment has control with that call pending (`exitCtl`). -/
+inductive CStep (I : Image) : CState → Option Event → CState → Prop
+  | boot {s₀ s sv ra h} : mainEntry ∈ I.entries → I.base.addr mainEntry.label = some s.pc →
+      Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat [] [])) (.run s [.env sv ra mainEntry.sig.ret] h) →
+      CStep I (.start s₀) none (.run (.run s [.env sv ra mainEntry.sig.ret] h))
+  | step {t l t'} : Step I t l t' →
+      (∀ f args ops s h, l = some (.callIn f args ops) → t ≠ .wait s [] h) →
+      (∀ r ops s sv ra w ctl h, l = some (.extRet r ops) → t ≠ .wait s (.ext "exit" sv ra w :: ctl) h) →
+      (∀ r s h, l = some (.retOut r) → t' ≠ .wait s [] h) →
+      CStep I (.run t) l (.run t')
+  | mainRet {t s h r} : Step I t (some (.retOut (some r))) (.wait s [] h) →
+      CStep I (.run t) (some (.extCall "exit" [r])) (.run (.wait s [exitCtl s] h))
+
+/-- **The whole-program target semantics.** -/
+def closedLTS (I : Image) : LTS CState Event where
+  step := CStep I
+  final := fun | .run .halted => True | _ => False
+  ub := fun _ => False
+  fault := fun | .run .fault => True | _ => False
+
+end VerifiedCC.Target.Open

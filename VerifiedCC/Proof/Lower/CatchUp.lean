@@ -1,0 +1,567 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.MatchExpr
+import VerifiedCC.Proof.Lower.Expr
+import VerifiedCC.Proof.CStep.SimPlug
+import VerifiedCC.Proof.Progress.Inv
+
+/-!
+# The C semantics catches up on operands with no lowered code
+
+An operand whose lowering emits no code (a constant, a local or global
+designator, a decay, `&`, `*`, a conversion that keeps its value, a
+comma of such) is evaluated by the lowered code at no step, while C
+evaluates it by redex steps. `MR.catchUp` (and `ML.catchUp`): from a
+match `MR … k n [] r n'`, C reaches by redex steps, with its memory
+unchanged, a value related to the lowered result (`CU`), or reaches an
+undefined redex (`Wrongs`).
+
+The facts this uses: the lowered activation's slots and symbols are the
+C activation's objects (`AtomR`), C's expression has a rule everywhere
+(`Progress.GR`), and its source parts have the typing facts of `Typed1`
+(`TR`; for the range of an integer constant).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
+
+/-! ### Typing facts of runtime expressions -/
+
+/-- A source expression with the typing facts of `Typed1`, as a value,
+a designator or a callee. -/
+def SrcT (Y : Typed1.Ctx) (e : Ast.Expr) : Prop :=
+  Typed1.expr Y e = true ∨ Typed1.lvalue Y e = true ∨ Typed1.callee Y e = true
+
+theorem argList_kids {Y : Typed1.Ctx} :
+    ∀ {es : List Ast.Expr} {qs}, Typed1.argList Y es qs = true → ∀ e ∈ es, SrcT Y e
+  | [], _, _ => by simp
+  | e :: es, q :: qs, h => by
+    simp only [Typed1.argList, Bool.and_eq_true] at h
+    intro x hx
+    rcases List.mem_cons.1 hx with rfl | hx
+    · exact .inl h.1.1.1
+    · exact argList_kids h.2 x hx
+  | _ :: _, [], h => by simp [Typed1.argList] at h
+
+theorem callee_kid {Y : Typed1.Ctx} {k e ty c l} (h : Typed1.callee Y (.mk (.conv k e) ty c l) = true) :
+    Typed1.lvalue Y e = true := by
+  unfold Typed1.callee at h
+  split at h
+  · next heq => cases heq; simpa [Typed1.lvalue] using h
+  · cases h
+
+/-- The operands of a typed node are typed. -/
+theorem srcT_kids {Y : Typed1.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk : C.kidsOf n = some es) :
+    ∀ e ∈ es, SrcT Y e := by
+  rcases h with h | h | h
+  · simp only [Typed1.expr] at h
+    cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> subst hk
+    case call =>
+      simp only [Typed1.node', Bool.and_eq_true] at h
+      intro x hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact .inr (.inr h.1.1.1.1.1)
+      · exact argList_kids h.1.2 x hx
+    case cmp k _ _ =>
+      unfold Typed1.node' at h
+      cases k <;> simp_all [SrcT]
+    all_goals first
+      | (rename_i k _; cases k) <;> simp_all [Typed1.node', SrcT]
+      | simp_all [Typed1.node', SrcT]
+  · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;>
+      simp_all [Typed1.lvalue, SrcT]
+  · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;>
+      first
+        | exact fun x hx => by simp at hx; subst hx; exact .inr (.inl (callee_kid h))
+        | simp_all [Typed1.callee]
+
+/-- The operands a typed sequenced operator evaluates later are typed. -/
+theorem srcT_seqRest {Y : Typed1.Ctx} {n ty c l} (h : SrcT Y (.mk n ty c l)) : ∀ e ∈ seqRest n, SrcT Y e := by
+  cases n <;> simp only [seqRest, List.not_mem_nil, false_imp_iff, imp_true_iff, List.mem_cons, forall_eq_or_imp] <;>
+    rcases h with h | h | h <;> simp_all [Typed1.expr, Typed1.node', Typed1.lvalue, Typed1.callee, SrcT]
+
+/-- Every source part of a runtime expression is typed. -/
+inductive TR (Y : Typed1.Ctx) : C.RExpr → Prop
+  | src {e} : SrcT Y e → TR Y (.src e)
+  | val {v fp} : TR Y (.val v fp)
+  | loc {p fp} : TR Y (.loc p fp)
+  | hole {fp} : TR Y (.hole fp)
+  | op {n ty kids} : (∃ c l, SrcT Y (.mk n ty c l)) → (∀ k ∈ kids, TR Y k) → TR Y (.op n ty kids)
+  | seqd {n ty fp r} : (∃ c l, SrcT Y (.mk n ty c l)) → TR Y r → TR Y (.seqd n ty fp r)
+
+/-! ### Catching up -/
+
+/-- The lowered activation's slots and symbols are the C activation's
+locals and the blocks of its unit's globals. -/
+structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
+  T : X.T = Target.x86_64_linux
+  slot : ∀ x s, X.slotOf x = some s → G.slot s = a.locals x
+  sym : ∀ g ln, C.declLinkage X.P g = some ln → G.sym (refOf g ln) = L.resolve a.unit g
+
+section
+variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+
+/-- C reaches an undefined redex by redex steps. -/
+def Wrongs (L : C.Linked) (a : C.Act) (k : C.RExpr) (m : C.Mem) : Prop :=
+  ∃ K r m₁, IsCtx K ∧ RStar L a k m (K r) m₁ ∧ C.RedWrong ⟨L, a⟩ r m₁
+
+/-- C evaluates `k` to a value of the lowered result `r`, with no change
+of memory, or goes wrong on the way. -/
+def CU (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (k : C.RExpr) (m : C.Mem) (r : Option AExpr) : Prop :=
+  (∃ v fp, RStar L a k m (.val v fp) m ∧ ValR G ρ v r) ∨ Wrongs L a k m
+
+/-- The same for a designator, of lowered address `p`. -/
+def CUL (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (k : C.RExpr) (m : C.Mem) (p : Expr .ptr) : Prop :=
+  (∃ q fp, RStar L a k m (.loc q fp) m ∧ p.eval G ρ = some (.ptr q)) ∨ Wrongs L a k m
+
+theorem Wrongs.ctx {K' : C.RExpr → C.RExpr} (hK : IsCtx K') {k : C.RExpr} :
+    Wrongs L a k m → Wrongs L a (K' k) m
+  | ⟨K, r, m₁, hK₀, hs, hw⟩ => ⟨fun x => K' (K x), r, m₁, hK.comp hK₀, hs.ctx hK, hw⟩
+
+theorem Wrongs.pre {k k₁ : C.RExpr} (h : RStar L a k m k₁ m) : Wrongs L a k₁ m → Wrongs L a k m
+  | ⟨K, r, m₁, hK, hs, hw⟩ => ⟨K, r, m₁, hK, h.trans hs, hw⟩
+
+theorem CU.pre {k k₁ : C.RExpr} {r : Option AExpr} (h : RStar L a k m k₁ m) : CU L a G ρ k₁ m r → CU L a G ρ k m r
+  | .inl ⟨v, fp, hs, hv⟩ => .inl ⟨v, fp, h.trans hs, hv⟩
+  | .inr hw => .inr (hw.pre h)
+
+theorem CUL.pre {k k₁ : C.RExpr} {p : Expr .ptr} (h : RStar L a k m k₁ m) :
+    CUL L a G ρ k₁ m p → CUL L a G ρ k m p
+  | .inl ⟨q, fp, hs, hq⟩ => .inl ⟨q, fp, h.trans hs, hq⟩
+  | .inr hw => .inr (hw.pre h)
+
+theorem isCtx_one (n : ExprNode) (ty : QualType) : IsCtx (fun x => C.RExpr.op n ty [x]) := by
+  have := IsCtx.kid n ty (kids := [C.RExpr.hole []]) (i := 0) (by simp)
+  simpa using this
+
+/-- A node with one operand, once the operand is a value. -/
+theorem CU.op1 {n ty k r₁ r} (hk : CU L a G ρ k m r₁)
+    (h : ∀ v fp, ValR G ρ v r₁ → CU L a G ρ (.op n ty [.val v fp]) m r) : CU L a G ρ (.op n ty [k]) m r := by
+  rcases hk with ⟨v, fp, hs, hv⟩ | hw
+  · exact CU.pre (hs.ctx (isCtx_one n ty)) (h v fp hv)
+  · exact .inr (hw.ctx (isCtx_one n ty))
+
+/-- A node with one designator operand, once it is a location. -/
+theorem CU.op1L {n ty k p r} (hk : CUL L a G ρ k m p)
+    (h : ∀ q fp, p.eval G ρ = some (.ptr q) → CU L a G ρ (.op n ty [.loc q fp]) m r) :
+    CU L a G ρ (.op n ty [k]) m r := by
+  rcases hk with ⟨q, fp, hs, hq⟩ | hw
+  · exact CU.pre (hs.ctx (isCtx_one n ty)) (h q fp hq)
+  · exact .inr (hw.ctx (isCtx_one n ty))
+
+theorem CUL.op1 {n ty k r₁ p} (hk : CU L a G ρ k m r₁)
+    (h : ∀ v fp, ValR G ρ v r₁ → CUL L a G ρ (.op n ty [.val v fp]) m p) : CUL L a G ρ (.op n ty [k]) m p := by
+  rcases hk with ⟨v, fp, hs, hv⟩ | hw
+  · exact CUL.pre (hs.ctx (isCtx_one n ty)) (h v fp hv)
+  · exact .inr (hw.ctx (isCtx_one n ty))
+
+/-- A redex of the slice: either it has no step (undefined), or each of
+its steps gives a value of `r`, keeping the memory. -/
+theorem CU.of_red {x : C.RExpr} {r : Option AExpr} (hs : C.RedInSlice L.target x)
+    (h : ∀ r' m', C.Red ⟨L, a⟩ x m r' m' → m' = m ∧ ∃ v fp, r' = .val v fp ∧ ValR G ρ v r) : CU L a G ρ x m r := by
+  by_cases hr : ∃ r' m', C.Red ⟨L, a⟩ x m r' m'
+  · obtain ⟨r', m', hr⟩ := hr
+    obtain ⟨rfl, v, fp, rfl, hv⟩ := h r' m' hr
+    exact .inl ⟨v, fp, .single (RStep.red hr), hv⟩
+  · exact .inr ⟨fun x => x, x, m, IsCtx.id, .refl, .inl ⟨hs, hr⟩⟩
+
+theorem CUL.of_red {x : C.RExpr} {p : Expr .ptr} (hs : C.RedInSlice L.target x)
+    (h : ∀ r' m', C.Red ⟨L, a⟩ x m r' m' → m' = m ∧ ∃ q fp, r' = .loc q fp ∧ p.eval G ρ = some (.ptr q)) :
+    CUL L a G ρ x m p := by
+  by_cases hr : ∃ r' m', C.Red ⟨L, a⟩ x m r' m'
+  · obtain ⟨r', m', hr⟩ := hr
+    obtain ⟨rfl, q, fp, rfl, hq⟩ := h r' m' hr
+    exact .inl ⟨q, fp, .single (RStep.red hr), hq⟩
+  · exact .inr ⟨fun x => x, x, m, IsCtx.id, .refl, .inl ⟨hs, hr⟩⟩
+
+theorem inSlice1 {n ty} {k : C.RExpr} (hk : k.done.isSome) (hn : C.NodeInSlice L.target n ty) :
+    C.RedInSlice L.target (.op n ty [k]) := ⟨by simpa using hk, hn⟩
+
+/-- The redex of a node with one value operand. -/
+theorem CU.node1 {n ty k r₁ r} (hn : C.NodeInSlice L.target n ty) (hk : CU L a G ρ k m r₁)
+    (h : ∀ v fp r' m', ValR G ρ v r₁ → C.Red ⟨L, a⟩ (.op n ty [.val v fp]) m r' m' →
+      m' = m ∧ ∃ v' fp', r' = .val v' fp' ∧ ValR G ρ v' r) : CU L a G ρ (.op n ty [k]) m r :=
+  CU.op1 hk fun v fp hv => CU.of_red (inSlice1 rfl hn) fun r' m' hr => h v fp r' m' hv hr
+
+theorem CU.node1L {n ty k p r} (hn : C.NodeInSlice L.target n ty) (hk : CUL L a G ρ k m p)
+    (h : ∀ q fp r' m', p.eval G ρ = some (.ptr q) → C.Red ⟨L, a⟩ (.op n ty [.loc q fp]) m r' m' →
+      m' = m ∧ ∃ v' fp', r' = .val v' fp' ∧ ValR G ρ v' r) : CU L a G ρ (.op n ty [k]) m r :=
+  CU.op1L hk fun q fp hq => CU.of_red (inSlice1 rfl hn) fun r' m' hr => h q fp r' m' hq hr
+
+theorem CUL.node1 {n ty k r₁ p} (hn : C.NodeInSlice L.target n ty) (hk : CU L a G ρ k m r₁)
+    (h : ∀ v fp r' m', ValR G ρ v r₁ → C.Red ⟨L, a⟩ (.op n ty [.val v fp]) m r' m' →
+      m' = m ∧ ∃ q fp', r' = .loc q fp' ∧ p.eval G ρ = some (.ptr q)) : CUL L a G ρ (.op n ty [k]) m p :=
+  CUL.op1 hk fun v fp hv => CUL.of_red (inSlice1 rfl hn) fun r' m' hr => h v fp r' m' hv hr
+
+/-- The value of a sequenced operator's last operand is its value. -/
+theorem CU.seqd {nd ty fp k r₁ r} (hnd : (∃ c t e, nd = .cond c t e) ∨ ∃ a b, nd = .comma a b)
+    (hk : CU L a G ρ k m r₁) (hv : ∀ v, ValR G ρ v r₁ → ValR G ρ v r) : CU L a G ρ (.seqd nd ty fp k) m r := by
+  rcases hk with ⟨v, fp', hs, hv'⟩ | hw
+  · exact .inl ⟨v, fp ++ fp', (hs.ctx (IsCtx.seqd nd ty fp)).trans (.single (RStep.red (C.Red.valR hnd))), hv v hv'⟩
+  · exact .inr (hw.ctx (IsCtx.seqd nd ty fp))
+
+/-! ### The nodes -/
+
+theorem valR_ptr {p : Expr .ptr} {q : C.Ptr} (h : p.eval G ρ = some (.ptr q)) : ValR G ρ (.ptr q) (some ⟨.ptr, p⟩) :=
+  ⟨h, fun z h => by cases h⟩
+
+theorem cu_arrayDecay {e ty k p} (hn : C.NodeInSlice L.target (.conv .arrayDecay e) ty)
+    (hk : CUL L a G ρ k m p) : CU L a G ρ (.op (.conv .arrayDecay e) ty [k]) m (some ⟨.ptr, p⟩) :=
+  CU.node1L hn hk fun _ _ _ _ hq hr => by cases hr; exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
+
+theorem cu_funDecay {e ty k p} (hn : C.NodeInSlice L.target (.conv .functionDecay e) ty)
+    (hk : CUL L a G ρ k m p) : CU L a G ρ (.op (.conv .functionDecay e) ty [k]) m (some ⟨.ptr, p⟩) :=
+  CU.node1L hn hk fun _ _ _ _ hq hr => by cases hr; exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
+
+theorem cu_addrOf {e ty k p} (hn : C.NodeInSlice L.target (.addrOf e) ty)
+    (hk : CUL L a G ρ k m p) : CU L a G ρ (.op (.addrOf e) ty [k]) m (some ⟨.ptr, p⟩) :=
+  CU.node1L hn hk fun _ _ _ _ hq hr => by cases hr; exact ⟨rfl, _, _, rfl, valR_ptr hq⟩
+
+theorem cu_deref {e ty k p} (hn : C.NodeInSlice L.target (.deref e) ty)
+    (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) : CUL L a G ρ (.op (.deref e) ty [k]) m p :=
+  CUL.node1 hn hk fun _ _ _ _ hv hr => by cases hr; exact ⟨rfl, _, _, rfl, hv.1⟩
+
+theorem cu_toVoid {e ty k r₁} (hn : C.NodeInSlice L.target (.conv .toVoid e) ty)
+    (hk : CU L a G ρ k m r₁) : CU L a G ρ (.op (.conv .toVoid e) ty [k]) m none :=
+  CU.node1 hn hk fun _ _ _ _ _ hr => by
+    cases hr with
+    | conv hc => cases hc <;> first | exact ⟨rfl, _, _, rfl, rfl⟩ | simp_all
+
+theorem cu_nullPtr {e ty k r₁} (hn : C.NodeInSlice L.target (.conv .nullToPointer e) ty)
+    (hk : CU L a G ρ k m r₁) (hr₁ : ∀ p, r₁ ≠ some ⟨.ptr, p⟩) :
+    CU L a G ρ (.op (.conv .nullToPointer e) ty [k]) m (some ⟨.ptr, .null⟩) := by
+  have hnp : ∀ v, ValR G ρ v r₁ → ∀ p, v ≠ .ptr p := by
+    intro v hv
+    match r₁, hv with
+    | none, hv => exact fun p h => by rw [hv] at h; cases h
+    | some ⟨.int _ _, _⟩, hv => exact hv.2.1
+    | some ⟨.ptr, p⟩, _ => exact absurd rfl (hr₁ p)
+  refine CU.node1 hn hk fun v _ _ _ hv hr => ?_
+  cases hr with
+  | conv hc =>
+    cases hc with
+    | nullInt => exact ⟨rfl, _, _, rfl, rfl, fun z h => by cases h⟩
+    | nullPtr => exact absurd rfl (hnp _ hv _)
+    | _ => simp_all
+
+theorem cu_nullKeep {e ty k p} (hn : C.NodeInSlice L.target (.conv .nullToPointer e) ty)
+    (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) :
+    CU L a G ρ (.op (.conv .nullToPointer e) ty [k]) m (some ⟨.ptr, p⟩) :=
+  CU.node1 hn hk fun _ _ _ _ hv hr => by
+    cases hr with
+    | conv hc =>
+      cases hc with
+      | nullInt => exact absurd rfl (hv.2 0)
+      | nullPtr => exact ⟨rfl, _, _, rfl, hv⟩
+      | _ => simp_all
+
+theorem cu_ptrPtr {e ty k p} (hn : C.NodeInSlice L.target (.conv .pointerToPointer e) ty)
+    (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) :
+    CU L a G ρ (.op (.conv .pointerToPointer e) ty [k]) m (some ⟨.ptr, p⟩) :=
+  CU.node1 hn hk fun _ _ _ _ hv hr => by
+    cases hr with
+    | conv hc =>
+      cases hc with
+      | ptrToPtr => exact ⟨rfl, _, _, rfl, hv⟩
+      | _ => simp_all
+
+theorem cu_comma {x y ty k r₁ r} (hk : CU L a G ρ k m r₁) (hy : CU L a G ρ (.src y) m r) :
+    CU L a G ρ (.op (.comma x y) ty [k]) m r :=
+  CU.op1 hk fun v fp _ =>
+    CU.pre (.single (RStep.red (C.Red.commaL (k := .val v fp) rfl))) (CU.seqd (.inr ⟨x, y, rfl⟩) hy fun _ h => h)
+
+/-- No pointer conversion of the integer kinds is in the slice. -/
+theorem convPtr_absurd {ck e ty} {T : Target}
+    (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
+    (hn : C.NodeInSlice L.target (.conv ck e) ty) (hs : styOf? T ty.ty = some .ptr) : False := by
+  have : ∃ k₂, ty.ty = .int k₂ := by
+    rcases hck with rfl | rfl | rfl | rfl | rfl <;> exact hn.2
+  obtain ⟨k₂, hk⟩ := this
+  rw [hk] at hs
+  cases k₂ <;> simp [styOf?] at hs <;> (rename_i h; cases h)
+
+
+/-! ### Inversions -/
+
+theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd = some es) :
+    NodeOK L.target nd ty ∧ (∀ e ∈ es, GE L a e) ∧ ∀ e ∈ seqRest nd, GE L a e := by
+  cases hg with
+  | localVar => simp [C.kidsOf] at hk
+  | globalVar => simp [C.kidsOf] at hk
+  | intConst => simp [C.kidsOf] at hk
+  | node hk' hn hes hseq => rw [hk] at hk'; cases hk'; exact ⟨hn, hes, hseq⟩
+
+theorem nodeOK_slice {T : Target} {n ty} (h : NodeOK T n ty) (hn : ∀ f args fty, n ≠ .call f args fty) :
+    C.NodeInSlice T n ty :=
+  h.resolve_right fun ⟨f, args, fty, he⟩ => hn f args fty he
+
+theorem gr_op {n ty kids} (h : GR L a (.op n ty kids)) :
+    NodeOK L.target n ty ∧ (∀ e ∈ seqRest n, GE L a e) ∧ ∀ k ∈ kids, GR L a k := by
+  cases h with
+  | op h₁ h₂ h₃ => exact ⟨h₁, h₂, h₃⟩
+
+theorem gr_seqd {n ty fp r} (h : GR L a (.seqd n ty fp r)) : GR L a r := by
+  cases h with
+  | seqd h => exact h
+
+theorem gr_src {e} (h : GR L a (.src e)) : GE L a e := by
+  cases h with
+  | src h => exact h
+
+theorem tr_op {Y : Typed1.Ctx} {n ty kids} (h : TR Y (.op n ty kids)) :
+    (∃ c l, SrcT Y (.mk n ty c l)) ∧ ∀ k ∈ kids, TR Y k := by
+  cases h with
+  | op h₁ h₂ => exact ⟨h₁, h₂⟩
+
+theorem tr_seqd {Y : Typed1.Ctx} {n ty fp r} (h : TR Y (.seqd n ty fp r)) : TR Y r := by
+  cases h with
+  | seqd _ h => exact h
+
+theorem tr_src {Y : Typed1.Ctx} {e} (h : TR Y (.src e)) : SrcT Y e := by
+  cases h with
+  | src h => exact h
+
+/-- An integer constant of `int` type, in range: its lowered constant
+has its value. -/
+theorem intConst_valR {Y : Typed1.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
+    (hs : styOf? T ty.ty = some (.int w s)) (ht : SrcT Y (.mk (.intConst v) ty c l)) :
+    ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
+  have h : Typed1.qIsInt ty = true ∧ (-2147483648 ≤ v ∧ v < 2147483648) := by
+    rcases ht with h | h | h <;> simp_all [Typed1.expr, Typed1.node', Typed1.lvalue, Typed1.callee]
+  have h2 := styOf?_slice (slice_int h.1)
+  subst hT
+  rw [hs] at h2
+  simp only [sty, Option.some.injEq, Sty.int.injEq] at h2
+  obtain ⟨rfl, rfl⟩ := h2
+  refine ⟨?_, TyOK.int (by simp only [Sty.IntFits, C.FitsSigned, Bits.n, ite_true]; omega)⟩
+  simp only [constOf, Expr.eval, constVal, ite_true, Bits.n, Option.some.injEq, C.Val.int.injEq]
+  rw [BitVec.toInt_ofInt]
+  exact Int.bmod_eq_of_le (by omega) (by omega)
+
+theorem unfold_cu {nd ty c l es r} (hk : C.kidsOf nd = some es) (h : CU L a G ρ (.op nd ty (es.map .src)) m r) :
+    CU L a G ρ (.src (.mk nd ty c l)) m r :=
+  CU.pre (.single (RStep.red (C.Red.unfold hk))) h
+
+theorem unfold_cul {nd ty c l es p} (hk : C.kidsOf nd = some es) (h : CUL L a G ρ (.op nd ty (es.map .src)) m p) :
+    CUL L a G ρ (.src (.mk nd ty c l)) m p :=
+  CUL.pre (.single (RStep.red (C.Red.unfold hk))) h
+
+/-! ### Catching up on source operands -/
+
+section
+variable {X : ECtx} {Y : Typed1.Ctx}
+
+mutual
+/-- A source operand whose lowering emits no code. -/
+theorem LowR.catchUp (hA : AtomR X G L a) :
+    ∀ {e n code r n'}, LowR X e n code r n' → code = [] → GE L a e → SrcT Y e → CU L a G ρ (.src e) m r
+  | _, _, _, _, _, .intConst hs, _, _, ht =>
+    .inl ⟨_, _, .single (RStep.red C.Red.intConst), intConst_valR hA.T hs ht⟩
+  | _, _, _, _, _, .arrayDecay (e := e) h, hc, hg, ht => by
+    have hk : C.kidsOf (.conv .arrayDecay e) = some [e] := rfl
+    obtain ⟨hn, hes, -⟩ := ge_node hg hk
+    exact unfold_cu hk (cu_arrayDecay (nodeOK_slice hn fun _ _ _ h => by cases h)
+      (LowL.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+  | _, _, _, _, _, .funDecay (e := e) h, hc, hg, ht => by
+    have hk : C.kidsOf (.conv .functionDecay e) = some [e] := rfl
+    obtain ⟨hn, hes, -⟩ := ge_node hg hk
+    exact unfold_cu hk (cu_funDecay (nodeOK_slice hn fun _ _ _ h => by cases h)
+      (LowL.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+  | _, _, _, _, _, .addrOf (e := e) h, hc, hg, ht => by
+    have hk : C.kidsOf (.addrOf e) = some [e] := rfl
+    obtain ⟨hn, hes, -⟩ := ge_node hg hk
+    exact unfold_cu hk (cu_addrOf (nodeOK_slice hn fun _ _ _ h => by cases h)
+      (LowL.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+  | _, _, _, _, _, .toVoid (e := e) h, hc, hg, ht => by
+    have hk : C.kidsOf (.conv .toVoid e) = some [e] := rfl
+    obtain ⟨hn, hes, -⟩ := ge_node hg hk
+    exact unfold_cu hk (cu_toVoid (nodeOK_slice hn fun _ _ _ h => by cases h)
+      (LowR.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+  | _, _, _, _, _, .nullPtr (e := e) h hr, hc, hg, ht => by
+    have hk : C.kidsOf (.conv .nullToPointer e) = some [e] := rfl
+    obtain ⟨hn, hes, -⟩ := ge_node hg hk
+    exact unfold_cu hk (cu_nullPtr (nodeOK_slice hn fun _ _ _ h => by cases h)
+      (LowR.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))) hr)
+  | _, _, _, _, _, .nullKeep (e := e) h, hc, hg, ht => by
+    have hk : C.kidsOf (.conv .nullToPointer e) = some [e] := rfl
+    obtain ⟨hn, hes, -⟩ := ge_node hg hk
+    exact unfold_cu hk (cu_nullKeep (nodeOK_slice hn fun _ _ _ h => by cases h)
+      (LowR.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+  | _, _, _, _, _, .ptrPtr (e := e) h, hc, hg, ht => by
+    have hk : C.kidsOf (.conv .pointerToPointer e) = some [e] := rfl
+    obtain ⟨hn, hes, -⟩ := ge_node hg hk
+    exact unfold_cu hk (cu_ptrPtr (nodeOK_slice hn fun _ _ _ h => by cases h)
+      (LowR.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+  | _, _, _, _, _, .convPtr (k := ck) (e := e) hck _ hs, _, hg, _ => by
+    have hk : C.kidsOf (.conv ck e) = some [e] := rfl
+    obtain ⟨hn, -, -⟩ := ge_node hg hk
+    exact (convPtr_absurd hck (nodeOK_slice hn fun _ _ _ h => by cases h) hs).elim
+  | _, _, _, _, _, .comma (a := x) (b := y) ha hb, hc, hg, ht => by
+    have hk : C.kidsOf (.comma x y) = some [x] := rfl
+    obtain ⟨-, hes, hseq⟩ := ge_node hg hk
+    obtain ⟨hca, hcb⟩ := nil_of_append_nil hc
+    exact unfold_cu hk (cu_comma (LowR.catchUp hA ha hca (hes _ (by simp)) (srcT_kids ht hk _ (by simp)))
+      (LowR.catchUp hA hb hcb (hseq _ (by simp [seqRest])) (srcT_seqRest ht _ (by simp [seqRest]))))
+  | _, _, _, _, _, .load .., hc, _, _ | _, _, _, _, _, .ptrToInt .., hc, _, _
+  | _, _, _, _, _, .intToPtr .., hc, _, _ | _, _, _, _, _, .convInt .., hc, _, _
+  | _, _, _, _, _, .unary .., hc, _, _ | _, _, _, _, _, .logNot .., hc, _, _
+  | _, _, _, _, _, .arith .., hc, _, _ | _, _, _, _, _, .cmpPtr .., hc, _, _
+  | _, _, _, _, _, .cmpInt .., hc, _, _ | _, _, _, _, _, .ptrDiff .., hc, _, _
+  | _, _, _, _, _, .logAnd .., hc, _, _ | _, _, _, _, _, .logOr .., hc, _, _
+  | _, _, _, _, _, .condVoid .., hc, _, _ | _, _, _, _, _, .condVal .., hc, _, _
+  | _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, .compound .., hc, _, _
+  | _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, .incDec .., hc, _, _
+  | _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, .callVoid .., hc, _, _
+  | _, _, _, _, _, .callVal .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc
+
+/-- A source designator whose lowering emits no code. -/
+theorem LowL.catchUp (hA : AtomR X G L a) :
+    ∀ {e n code p n'}, LowL X e n code p n' → code = [] → GE L a e → SrcT Y e → CUL L a G ρ (.src e) m p
+  | _, _, _, _, _, .local hs, _, hg, _ => by
+    cases hg with
+    | localVar hb =>
+      obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
+      refine .inl ⟨_, _, .single (RStep.red (C.Red.localVar hb)), ?_⟩
+      simp [Expr.eval, hA.slot _ _ hs, hb]
+    | node hk => simp [C.kidsOf] at hk
+  | _, _, _, _, _, .global hl, _, hg, _ => by
+    cases hg with
+    | globalVar hb =>
+      obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
+      refine .inl ⟨_, _, .single (RStep.red (C.Red.globalVar hb)), ?_⟩
+      simp [Expr.eval, hA.sym _ _ hl, hb]
+    | node hk => simp [C.kidsOf] at hk
+  | _, _, _, _, _, .deref (e := e) h, hc, hg, ht => by
+    have hk : C.kidsOf (.deref e) = some [e] := rfl
+    obtain ⟨hn, hes, -⟩ := ge_node hg hk
+    exact unfold_cul hk (cu_deref (nodeOK_slice hn fun _ _ _ h => by cases h)
+      (LowR.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+end
+
+end
+
+
+/-! ### Catching up on operands in mid-evaluation -/
+
+section
+variable {X : ECtx} {Y : Typed1.Ctx} {m₀ : C.Mem}
+
+theorem kid1 {n ty k} (hg : GR L a (.op n ty [k])) (ht : TR Y (.op n ty [k])) :
+    ((∀ f args fty, n ≠ .call f args fty) → C.NodeInSlice L.target n ty) ∧ GR L a k ∧ TR Y k :=
+  ⟨fun hn => nodeOK_slice (gr_op hg).1 hn, (gr_op hg).2.2 k (by simp), (tr_op ht).2 k (by simp)⟩
+
+mutual
+/-- An operand whose remaining lowered code is empty: C catches up. -/
+theorem MR.catchUp (hA : AtomR X G L a) :
+    ∀ {k n code r n'}, MR X G ρ m₀ k n code r n' → code = [] → GR L a k → TR Y k → CU L a G ρ k m r
+  | _, _, _, _, _, .src h, hc, hg, ht => LowR.catchUp hA h hc (gr_src hg) (tr_src ht)
+  | _, _, _, _, _, .val hv _ _, _, _, _ => .inl ⟨_, _, .refl, hv⟩
+  | _, _, _, _, _, .arrayDecay h, hc, hg, ht => by
+    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    exact cu_arrayDecay (hn fun _ _ _ h => by cases h) (ML.catchUp hA h hc hg' ht')
+  | _, _, _, _, _, .funDecay h, hc, hg, ht => by
+    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    exact cu_funDecay (hn fun _ _ _ h => by cases h) (ML.catchUp hA h hc hg' ht')
+  | _, _, _, _, _, .addrOf h, hc, hg, ht => by
+    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    exact cu_addrOf (hn fun _ _ _ h => by cases h) (ML.catchUp hA h hc hg' ht')
+  | _, _, _, _, _, .toVoid h, hc, hg, ht => by
+    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    exact cu_toVoid (hn fun _ _ _ h => by cases h) (MR.catchUp hA h hc hg' ht')
+  | _, _, _, _, _, .nullPtr h hr, hc, hg, ht => by
+    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    exact cu_nullPtr (hn fun _ _ _ h => by cases h) (MR.catchUp hA h hc hg' ht') hr
+  | _, _, _, _, _, .nullKeep h, hc, hg, ht => by
+    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    exact cu_nullKeep (hn fun _ _ _ h => by cases h) (MR.catchUp hA h hc hg' ht')
+  | _, _, _, _, _, .ptrPtr h, hc, hg, ht => by
+    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    exact cu_ptrPtr (hn fun _ _ _ h => by cases h) (MR.catchUp hA h hc hg' ht')
+  | _, _, _, _, _, .convPtr hck _ hs, _, hg, ht => by
+    obtain ⟨hn, -, -⟩ := kid1 hg ht
+    exact (convPtr_absurd hck (hn fun _ _ _ h => by cases h) hs).elim
+  | _, _, _, _, _, .comma (b := y) ha hb, hc, hg, ht => by
+    obtain ⟨hca, hcb⟩ := nil_of_append_nil hc
+    obtain ⟨-, hg', ht'⟩ := kid1 hg ht
+    obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op ht
+    exact cu_comma (MR.catchUp hA ha hca hg' ht')
+      (LowR.catchUp hA hb hcb ((gr_op hg).2.1 y (by simp [seqRest])) (srcT_seqRest hst y (by simp [seqRest])))
+  | _, _, _, _, _, .commaRight _ hb, hc, hg, ht =>
+    CU.seqd (.inr ⟨_, _, rfl⟩) (MR.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
+  | _, _, _, _, _, .condVoidRight _ _ _ hb, hc, hg, ht =>
+    CU.seqd (.inl ⟨_, _, _, rfl⟩) (MR.catchUp hA hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
+  | _, _, _, _, _, .valSet .., hc, _, _ | _, _, _, _, _, .load .., hc, _, _
+  | _, _, _, _, _, .ptrToInt .., hc, _, _ | _, _, _, _, _, .intToPtr .., hc, _, _
+  | _, _, _, _, _, .convInt .., hc, _, _ | _, _, _, _, _, .unary .., hc, _, _
+  | _, _, _, _, _, .logNot .., hc, _, _ | _, _, _, _, _, .logNotReady .., hc, _, _
+  | _, _, _, _, _, .arith .., hc, _, _ | _, _, _, _, _, .cmpPtr .., hc, _, _
+  | _, _, _, _, _, .cmpInt .., hc, _, _ | _, _, _, _, _, .ptrDiff .., hc, _, _
+  | _, _, _, _, _, .logAnd .., hc, _, _ | _, _, _, _, _, .logAndReady .., hc, _, _
+  | _, _, _, _, _, .logOr .., hc, _, _ | _, _, _, _, _, .logOrReady .., hc, _, _
+  | _, _, _, _, _, .logRight .., hc, _, _
+  | _, _, _, _, _, .condVoid .., hc, _, _ | _, _, _, _, _, .condVoidReady .., hc, _, _
+  | _, _, _, _, _, .condVal .., hc, _, _ | _, _, _, _, _, .condValReady .., hc, _, _
+  | _, _, _, _, _, .condValRight .., hc, _, _
+  | _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, .compound .., hc, _, _
+  | _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, .incDec .., hc, _, _
+  | _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, .callVoid .., hc, _, _
+  | _, _, _, _, _, .callVal .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _, _ => by cases hx <;> simp at hc
+  | _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
+
+/-- A designator whose remaining lowered code is empty: C catches up. -/
+theorem ML.catchUp (hA : AtomR X G L a) :
+    ∀ {k n code p n'}, ML X G ρ m₀ k n code p n' → code = [] → GR L a k → TR Y k → CUL L a G ρ k m p
+  | _, _, _, _, _, .src h, hc, hg, ht => LowL.catchUp hA h hc (gr_src hg) (tr_src ht)
+  | _, _, _, _, _, .loc hp _ _, _, _, _ => .inl ⟨_, _, .refl, hp⟩
+  | _, _, _, _, _, .deref h, hc, hg, ht => by
+    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    exact cu_deref (hn fun _ _ _ h => by cases h) (MR.catchUp hA h hc hg' ht')
+end
+
+end
+
+end
+
+
+/-! ### Catching up, as steps of C's states -/
+
+section
+variable {L : C.Linked} {E : C.EnvSpec} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+
+/-- An operand C catches up on, at an evaluable position `K`: the
+expression state silently reaches the state with its value there, or
+silently goes wrong. -/
+theorem CU.run {K : C.RExpr → C.RExpr} (hK : IsCtx K) {k : C.RExpr} {r : Option AExpr} {c : C.ExprCont}
+    {kk : C.Cont} {stk : List C.Frame} {log : List C.Event} (h : CU L a G ρ k m r) :
+    (∃ v fp, ValR G ρ v r ∧
+      VerifiedCC.Sem.Star (C.openLTS L E) (.expr (K k) c kk a stk m, log) [] (.expr (K (.val v fp)) c kk a stk m, log)) ∨
+    VerifiedCC.Sem.SilentBad (C.openLTS L E) (.expr (K k) c kk a stk m, log) := by
+  rcases h with ⟨v, fp, hs, hv⟩ | ⟨K', r', m₁, hK', hs, hw⟩
+  · rcases (hs.ctx hK).star (E := E) (c := c) (k := kk) (stk := stk) (log := log) with h | h
+    · exact .inl ⟨v, fp, hv, h⟩
+    · exact .inr h
+  · exact .inr (silentBad_of_redWrong (hK.comp hK') (hs.ctx hK) hw)
+
+/-- The same for a designator. -/
+theorem CUL.run {K : C.RExpr → C.RExpr} (hK : IsCtx K) {k : C.RExpr} {p : Expr .ptr} {c : C.ExprCont}
+    {kk : C.Cont} {stk : List C.Frame} {log : List C.Event} (h : CUL L a G ρ k m p) :
+    (∃ q fp, p.eval G ρ = some (.ptr q) ∧
+      VerifiedCC.Sem.Star (C.openLTS L E) (.expr (K k) c kk a stk m, log) [] (.expr (K (.loc q fp)) c kk a stk m, log)) ∨
+    VerifiedCC.Sem.SilentBad (C.openLTS L E) (.expr (K k) c kk a stk m, log) := by
+  rcases h with ⟨q, fp, hs, hq⟩ | ⟨K', r', m₁, hK', hs, hw⟩
+  · rcases (hs.ctx hK).star (E := E) (c := c) (k := kk) (stk := stk) (log := log) with h | h
+    · exact .inl ⟨q, fp, hq, h⟩
+    · exact .inr h
+  · exact .inr (silentBad_of_redWrong (hK.comp hK') (hs.ctx hK) hw)
+
+end
+
+end VerifiedCC.Proof.Lower

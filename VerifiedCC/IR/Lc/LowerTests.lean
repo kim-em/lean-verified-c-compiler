@@ -1,0 +1,787 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Lower
+import VerifiedCC.Frontend.Typed1
+import CFrontend.Frontend
+
+/-!
+# Tests of the lowering (`Compile/Lower.lean`)
+
+Build-time tests, on C sources parsed and elaborated by the frontend
+(without the external preprocessor, so the sources have no directives):
+
+* the shape of the lowered code for each construct: the instructions in
+  the chosen evaluation order (left to right, a call's arguments before
+  the call), structured control flow (`loop`, `block`, `exit`), scopes,
+  initialisations;
+* the source predicates: a unit outside the first slice or with a
+  function of seven parameters is rejected with its reasons (`Slice1`,
+  `Bounds1`);
+* every program of `tests/slice1/accept` satisfies `Typed1` and lowers
+  to a well-formed unit
+  (`Lc.Ok`) whose symbols are the C semantics' (`C.unitSyms`), and every
+  program of `tests/slice1/reject` is rejected.
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.IR.Lc.LowerTests
+
+open CFrontend VerifiedCC.IR VerifiedCC.Compile
+
+/-- Parse and elaborate a C source without preprocessing. -/
+def parse (src : String) : Except String Ast.Program :=
+  let opts : Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error s!"parse: {(ds.map (·.render)).toList}" else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
+
+/-- Lower a C source. -/
+def lowerSrc (src : String) : Except String Lc.Unit :=
+  match parse src with
+  | .error e => .error e
+  | .ok p => match lower p with
+    | .ok u => .ok u
+    | .error (.rejected rs) => .error s!"rejected {(rs.map (·.id)).toList}"
+    | .error (.internal _ m) => .error s!"internal: {m}"
+
+/-- The rejection identifiers of a C source, or `[]` if it lowers. -/
+def rejections (src : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map (·.id)).toList
+    | _ => []
+
+/-- A tag for each instruction and control construct, in order. -/
+def Instr.tag : Instr → String
+  | .set _ (.bin op _ _) => s!"set {reprStr op}"
+  | .set _ (.shift op _ _) => s!"set {reprStr op}"
+  | .set _ (.cmp op _ _) => s!"set {reprStr op}"
+  | .set _ (.conv _) => "set conv"
+  | .set _ (.un op _) => s!"set {reprStr op}"
+  | .set _ (.lnot _) => "set lnot"
+  | .set _ _ => "set"
+  | .load (t := t) _ _ _ => s!"load {reprStr t}"
+  | .store (t := t) _ _ _ => s!"store {reprStr t}"
+  | .init (t := t) _ _ _ => s!"init {reprStr t}"
+  | .ptrAdd _ _ _ sc => s!"ptrAdd {sc}"
+  | .ptrCmp _ op _ _ => s!"ptrCmp {reprStr op}"
+  | .ptrDiff .. => "ptrDiff"
+  | .ptrToInt .. => "ptrToInt"
+  | .intToPtr .. => "intToPtr"
+  | .ptrTruth .. => "ptrTruth"
+  | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
+  | .call .. => "call indirect"
+
+def tags : Lc.Stmt → List String
+  | .skip => []
+  | .instr i => [Instr.tag i]
+  | .seq a b => tags a ++ tags b
+  | .ite _ a b => ["ite"] ++ tags a ++ ["else"] ++ tags b ++ ["fi"]
+  | .block b => ["block"] ++ tags b ++ ["end"]
+  | .loop b => ["loop"] ++ tags b ++ ["end"]
+  | .exit n => [s!"exit {n}"]
+  | .scope ss b => [s!"scope {ss}"] ++ tags b ++ ["end"]
+  | .ret none => ["ret"]
+  | .ret (some _) => ["ret value"]
+
+/-- The tags of function `f` of a lowered source. -/
+def bodyTags (src : String) (f : String) : List String :=
+  match lowerSrc src with
+  | .ok u => match u.funcs.find? (·.name.name == f) with
+    | some fn => tags fn.body
+    | none => ["no function"]
+  | .error e => [e]
+
+/-- The same, for a source outside the first slice that the lowering
+handles: without the source predicates (`Lower.unit`). -/
+def bodyTagsAny (src : String) (f : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => tags fn.body
+      | none => ["no function"]
+    | .error e => [reprStr e]
+
+/-! ### Expressions: one instruction per operator, left to right -/
+
+/- `x + 1`: read `x`, add, return. -/
+#guard bodyTags "int f(int x) { return x + 1; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.add",
+   "ret value", "end"]
+
+/- A call's arguments are evaluated left to right, before the call; the
+call's result is returned. -/
+#guard bodyTags "int g(int, int); int f(int a, int b) { return g(b - a, a); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.sub",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "call g/2", "ret value", "end"]
+
+/- `a && b`: the second operand only if the first is true, normalised to
+0 or 1; `a || b` symmetrically. -/
+#guard bodyTags "int f(int a, int b) { return a && b; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.Cmp.ne", "else", "set", "fi",
+   "ret value", "end"]
+#guard bodyTags "int f(int a, int b) { return a || b; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "set", "else",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.Cmp.ne", "fi",
+   "ret value", "end"]
+
+/- `c ? a : b` evaluates exactly one of `a` and `b` into one temporary. -/
+#guard bodyTags "int f(int c, int a, int b) { return c ? a : b; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set", "else",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set", "fi", "ret value", "end"]
+
+/- Pointers: `*p` loads the pointer, then the `int`; `p + 2` converts the
+index to `ptrdiff_t` and scales by 4; `p - 1` negates it; comparison of
+pointers is `ptrCmp`; branching on a pointer takes its truth value. -/
+#guard bodyTags "int f(int *p) { return *p; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "ret value", "end"]
+#guard bodyTags "int *f(int *p) { return p + 2; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "ptrAdd 4", "ret value", "end"]
+#guard bodyTags "int *f(int *p) { return p - 1; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "set conv", "set VerifiedCC.IR.IntUn.neg", "ptrAdd 4", "ret value",
+   "end"]
+#guard bodyTags "int f(int *p, int *q) { return p == q; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrCmp VerifiedCC.IR.Cmp.eq",
+   "ret value", "end"]
+#guard bodyTags "int f(int *p) { if (p) return 1; return 0; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrTruth", "ite", "ret value", "else", "fi", "ret value", "end"]
+
+/- Assignments: the address first, then the value, then the store;
+`x += y` reads `x` once; postfix `++` returns the old value and stores
+the new one. -/
+#guard bodyTags "void f(int *p, int y) { *p = y; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
+#guard bodyTags "void f(int x, int y) { x += y; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv", "set VerifiedCC.IR.IntBin.add",
+   "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
+#guard bodyTags "int f(int x) { return x++; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv",
+   "set VerifiedCC.IR.IntBin.add", "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "ret value", "end"]
+#guard bodyTags "void f(int *p) { p++; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "ptrAdd 4", "store VerifiedCC.IR.Sty.ptr", "end"]
+
+/-! ### Statements -/
+
+/- `while`: a loop whose test leaves it with `exit 0`, the body a block
+with its own scope. -/
+#guard bodyTags "void f(int n) { while (n) { int t = n; n = t - 1; } }" "f" =
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
+   "block", "scope [1]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.sub",
+   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end", "end", "end", "end"]
+
+/- `break` leaves the body's block and the loop (`exit 1`), `continue`
+the body's block (`exit 0`), also from inside an `if` (outside the first
+slice, but lowered). -/
+#guard bodyTagsAny "void f(int n) { while (n) { if (n) break; continue; } }" "f" =
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
+   "block", "scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "exit 1", "else", "fi",
+   "exit 0", "end", "end", "end", "end"]
+
+/- `do` tests after the body, `for` before it and steps after it. -/
+#guard bodyTagsAny "void f(int n) { do n--; while (n); }" "f" =
+  ["scope []", "loop", "block", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv",
+   "set VerifiedCC.IR.IntBin.sub", "set conv", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi", "end", "end"]
+#guard bodyTagsAny "void g(void); void f(int n) { for (; n; n = 0) g(); }" "f" =
+  ["scope []", "loop", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "exit 0", "fi",
+   "block", "call g/0", "end", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end", "end"]
+
+/- Initialisation of an array: the element stores in layout order (at
+their offsets), zero initialisation of the rest by integer zeros. -/
+#guard bodyTags "void f(void) { int a[3] = {5}; }" "f" =
+  ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ptrAdd 1",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "ptrAdd 1",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "end"]
+
+/- The slots: parameters first, then the locals, with their sizes and
+alignments. -/
+#guard (match lowerSrc "int f(int x, int *p) { int a[5]; int *q; return x; }" with
+  | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
+  | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 4), (3, 8, 8)])]
+
+/- A `const` object (outside the first slice, but lowered): its slot is
+read-only, as the C semantics' `localKind` makes its block, and its
+initialiser is an `init` (`Mem.Initialise`, which a read-only object
+admits), not a `store`; a `const` parameter's slot is read-only too, and
+the other objects' slots writable. -/
+#guard (match parse "int f(const int p, int q) { const int c = p; int d = c; const int a[2] = {1}; return d; }" with
+  | .ok prog => match Lower.unit Target.x86_64_linux prog with
+    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, d.writable)
+    | .error _ => []
+  | .error _ => []) = [[(0, false), (1, true), (2, false), (3, true), (4, false)]]
+#guard bodyTagsAny "int f(void) { const int c = 1; return c; }" "f" =
+  ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
+
+/- Symbols: in the C semantics' order (globals, then functions), with
+their linkage; a tentative definition is zero-initialised; a declared
+function is a declaration, a defined one a function. -/
+#guard (match lowerSrc "int h(void); static int s; int t = 3; int main(void) { return h() + s + t; }" with
+  | .ok u => (u.syms.map fun r => (r.name, r.internal), u.globals.map fun g => (g.name.name, g.init.isSome),
+      u.decls.map (·.name.name), u.funcs.map (·.name.name))
+  | .error _ => ([], [], [], [])) =
+  ([("s", true), ("t", false), ("h", false), ("main", false)], [("s", true), ("t", true)], ["h"], ["main"])
+
+/- An unused declaration is no symbol of the linked program (`C.unitSyms`
+leaves it out), so the lowering leaves it out of the unit's symbols too:
+block `i` of the startup memory is the same symbol for both. -/
+#guard (match lowerSrc "int unused(void); int used(void); int main(void) { return used(); }" with
+  | .ok u => u.syms.map fun r => (r.name, r.internal)
+  | .error _ => []) = [("used", false), ("main", false)]
+
+/- Nor is it a declaration of the unit (`Lower.unit`'s `decls`, as
+`unitRefs`): an unused prototype from a header does not reach the unit's
+interface with the environment; a used one does. -/
+#guard (match lowerSrc "int unused(void); int used(void); int main(void) { return used(); }" with
+  | .ok u => u.decls.map (·.name.name)
+  | .error _ => ["error"]) = ["used"]
+
+
+/-! ### The source predicates -/
+
+/- Outside the first slice: rejected with the slice's reasons. -/
+#guard rejections "int f(int n) { for (;;) {} return n; }" = ["slice1.stmt"]
+
+/- Seven parameters: rejected by `Bounds1`, at the definition and at the
+call; six are accepted. -/
+#guard rejections "int g(int a, int b, int c, int d, int e, int f, int h) { return a; }
+  int k(void) { return g(1, 2, 3, 4, 5, 6, 7); }" = ["bounds1.params", "bounds1.params"]
+#guard rejections "int g(int a, int b, int c, int d, int e, int f) { return a; }" = []
+
+/-! ### The typing facts `lower` checks (`Typed1.check`)
+
+Each case changes an elaborated program the frontend accepts into one it
+would not produce, which `Typed1.check` (and so `lower`) must refuse. -/
+
+/-- Change the function bodies' outermost statements. -/
+def onBody (f : Ast.Stmt → Ast.Stmt) (p : Ast.Program) : Ast.Program :=
+  { p with functions := p.functions.map fun d => { d with body := d.body.map fun b => { b with body := f b.body } } }
+
+/-- Change the expressions of the top-level `return`s. -/
+def onRet (g : Ast.Expr → Ast.Expr) : Ast.Stmt → Ast.Stmt
+  | .block ls b => .block ls (b.map fun | .ret (some e) => .ret (some (g e)) | s => s)
+  | s => s
+
+def typedAfter (src : String) (f : Ast.Program → Ast.Program) : Option Bool :=
+  (parse src).toOption.map fun p => Frontend.Typed1.check (f p)
+
+def setConst (v : Int) : Ast.Expr → Ast.Expr
+  | .mk (.intConst _) ty c l => .mk (.intConst v) ty c l
+  | e => e
+
+-- An `int` constant must be a value of `int` (C11 6.4.4.1p5).
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst 2147483647))) = some true
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst 2147483648))) = some false
+#guard typedAfter "int f(void) { return 7; }" (onBody (onRet (setConst (-2147483649)))) = some false
+
+/-- An "integer" conversion (here an assignment conversion) applied to
+the returned value, of the same type. -/
+def wrapAssign : Ast.Expr → Ast.Expr
+  | e@(.mk _ ty c l) => .mk (.conv .assign e) ty c l
+
+-- Integer conversions convert integers only, not pointers.
+#guard typedAfter "int f(int x) { return x; }" (onBody (onRet wrapAssign)) = some true
+#guard typedAfter "int *f(int *p) { return p; }" (onBody (onRet wrapAssign)) = some false
+
+/-- The first local of the first nested block of a body. -/
+def innerLocal : Ast.Stmt → Option String
+  | .block _ b => b.findSome? fun | .block ls _ => ls[0]? | _ => none
+  | _ => none
+
+/-- The returned object renamed to the inner block's local. -/
+def retInner (p : Ast.Program) : Ast.Program :=
+  onBody (fun s => match innerLocal s with
+    | some x => onRet (fun
+        | .mk (.conv k (.mk (.var (.local _)) t c l)) ty c' l' => .mk (.conv k (.mk (.var (.local x)) t c l)) ty c' l'
+        | e => e) s
+    | none => s) p
+
+-- A named automatic object is referred to only in its scope (C11 6.2.1p4).
+#guard typedAfter "int f(void) { int y = 0; { int x = 1; } return y; }" id = some true
+#guard typedAfter "int f(void) { int y = 0; { int x = 1; } return y; }" retInner = some false
+
+-- The unit's function symbols are distinct: no declaration of `f` besides
+-- its definition (the C semantics finds the first, the lowering the
+-- definition).
+#guard typedAfter "int f(void) { return 7; }" id = some true
+#guard typedAfter "int f(void) { return 7; }"
+  (fun p => { p with functions := p.functions.map ({ · with body := none }) ++ p.functions }) = some false
+
+/-! ### The programs of `tests/slice1` -/
+
+/-- The C semantics' symbols of a unit (`C.unitSyms`), as references. -/
+def cSyms (p : Ast.Program) : List (String × Bool) :=
+  (C.unitSyms 0 p).map fun s => (s.name, s.unit.isSome)
+
+/-- Lower every accepted program (well formed, with the C symbols) and
+reject every rejected one; an exception fails the build. -/
+def checkSlice1 : IO PUnit := do
+  let dir : System.FilePath := "tests/slice1"
+  for (sub, accept) in [("accept", true), ("reject", false)] do
+    let files ← (dir / sub).readDir
+    let cs := files.filter (·.path.extension == some "c")
+    if cs.isEmpty then throw (IO.userError s!"no C files in {dir / sub}")
+    for f in cs do
+      let src ← IO.FS.readFile f.path
+      -- `parse` reads the text without a preprocessor: a program that
+      -- includes a header is the driver's test (`tests/run.sh`).
+      if (src.splitOn "#include").length > 1 then continue
+      match parse src with
+      | .error e =>
+        -- A program the frontend rejects is not a test of the lowering.
+        if accept then throw (IO.userError s!"{f.path}: {e}")
+      | .ok p =>
+        match lower p, accept with
+        | .ok u, true =>
+          unless Frontend.Typed1 p do throw (IO.userError s!"{f.path}: not Typed1")
+          unless Lc.Ok u do throw (IO.userError s!"{f.path}: lowered to a unit that is not Lc.Ok")
+          unless u.syms.map (fun r => (r.name, r.internal)) == cSyms p do
+            throw (IO.userError s!"{f.path}: the lowered symbols are not the C semantics' symbols")
+        | .error e, true => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
+        | .ok _, false => throw (IO.userError s!"{f.path}: lowered, but outside the first slice")
+        | .error (.rejected _), false => pure ()
+        | .error e, false => throw (IO.userError s!"{f.path}: not rejected: {reprStr e}")
+
+/-! ### A null pointer constant of pointer type -/
+
+/-- `int *`. -/
+def intPtrTy : Ast.QualType := .mk (.pointer (.mk (.int .int) {} none)) {} none
+
+def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
+
+/-- The local pointer `p` (slot 0), read. -/
+def readP : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0)) intPtrTy .rvalue pos0
+
+def ctxP : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun x => if x = "p" then some 0 else none }
+
+/-- The value of `nullToPointer` of an expression, as the lowering gives it. -/
+def nullOf (e : Ast.Expr) : Option String :=
+  match ((Lower.rvalue ctxP (.mk (.conv .nullToPointer e) intPtrTy .rvalue pos0)).run {}) with
+  | .ok (some ⟨.ptr, .null⟩, _) => some "null"
+  | .ok (some ⟨.ptr, .temp x⟩, _) => some s!"temp {x.idx}"
+  | _ => none
+
+-- A pointer operand of `nullToPointer` is kept, as `C.Conv.nullPtr` keeps
+-- it (not replaced by the null pointer); an integer operand gives null.
+#guard nullOf readP == some "temp 0"
+#guard nullOf (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0) == some "null"
+
+/-! ### `void` expressions have no value (`Typed1`)
+
+A `void` `?:` and a `void` comma lower to no result, and a null pointer
+constant of no result to null; the C semantics gives `?:` and `,` the
+value of the chosen operand (`C.Red.valR`), and keeps a pointer through
+`nullToPointer` (`C.Conv.nullPtr`). So `Typed1` admits a `void` `?:` only
+with `void` operands (C17 6.5.15p3), a `void` comma only with a `void`
+right operand (6.5.17p2), and a null pointer constant only of a value
+(6.3.2.3p3, 6.3.2.2p1). -/
+
+/-- `void`. -/
+def voidTy : Ast.QualType := .mk .void {} none
+
+/-- A function whose only object is the pointer `p`. -/
+def ctxPv : Frontend.Typed1.Ctx :=
+  { P := default, vars := [{ name := "p", type := intPtrTy, align := 8, loc := pos0 }] }
+
+/-- `(void)p`. -/
+def voidP : Ast.Expr := .mk (.conv .toVoid readP) voidTy .rvalue pos0
+
+def condV (a b : Ast.Expr) : Ast.Expr := .mk (.cond readP a b) voidTy .rvalue pos0
+def commaV (b : Ast.Expr) : Ast.Expr := .mk (.comma readP b) voidTy .rvalue pos0
+def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e) intPtrTy .rvalue pos0
+
+def typed (e : Ast.Expr) : Bool := Frontend.Typed1.expr ctxPv e
+
+-- `p ? p : p` at type `void`, alone or as a null pointer constant
+-- (whose lowering, null, would differ from the C semantics' `p`), is
+-- rejected, and so is `p ? (void)p : p`; `p ? (void)p : (void)p` is
+-- accepted.
+theorem typed1_voidCond_operands :
+    (typed (condV readP readP) = false ∧ typed (nullP (condV readP readP)) = false) ∧
+    (typed (condV voidP readP) = false ∧ typed (condV readP voidP) = false) ∧
+    (typed (condV voidP voidP) = true) := by decide
+
+-- `(p, p)` at type `void` is rejected, and so is `p ? (p, p) : (void)p`
+-- with that comma; `(p, (void)p)` is accepted.
+theorem typed1_voidComma_right :
+    (typed (commaV readP) = false ∧ typed (condV (commaV readP) voidP) = false) ∧
+    (typed (nullP (commaV readP)) = false ∧ typed (commaV voidP) = true) := by decide
+
+-- A null pointer constant of a `void` expression is rejected; of a
+-- pointer or of `0` it is accepted.
+theorem typed1_null_of_value :
+    (typed (nullP voidP) = false ∧ typed (nullP (condV voidP voidP)) = false) ∧
+    (typed (nullP readP) = true ∧ typed (nullP (.mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0)) = true) := by
+  decide
+
+-- The frontend's `void` conditionals and commas are `Typed1`.
+#guard typedAfter "void g(void); void f(int c, int *p) { c ? g() : (void)p; c ? (void)0 : g(); (c, g()); }" id =
+  some true
+
+/-! ### The conversions of a compound assignment (`Typed1.compoundConv`)
+
+C17 6.5.16.2p3: `E1 op= E2` converts `E1` by the usual arithmetic
+conversions (by the integer promotions for a shift) and the result as if
+by assignment. A `toBool` conversion would make the C semantics compute
+a truth value where the lowering converts by `convTo`. -/
+
+/-- `int`. -/
+def intTy : Ast.QualType := .mk (.int .int) {} none
+
+/-- A function whose objects are the `int`s `x` and `y`. -/
+def ctxXY : Frontend.Typed1.Ctx :=
+  { P := default, vars := [{ name := "x", type := intTy, align := 4, loc := pos0 },
+                           { name := "y", type := intTy, align := 4, loc := pos0 }] }
+
+/-- `x op= y`, with the conversion kinds `c₁` (to the computation type)
+and `c₂` (back). -/
+def compoundXY (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Ast.Expr :=
+  .mk (.compoundAssign op (.signed 32) (.mk (.var (.local "x")) intTy .lvalue pos0)
+    (.mk (.conv .lvalue (.mk (.var (.local "y")) intTy .lvalue pos0)) intTy .rvalue pos0) intTy c₁ c₂)
+    intTy .rvalue pos0
+
+def compoundTyped (op : Ast.ArithOp) (c₁ c₂ : Ast.ConvKind) : Bool :=
+  Frontend.Typed1.expr ctxXY (compoundXY op c₁ c₂)
+
+-- The frontend's compound assignments (`+=` by the usual arithmetic
+-- conversions, `<<=` by the integer promotions, back as if by
+-- assignment) are accepted; a `toBool` or pointer conversion, or a result
+-- conversion other than assignment's, is rejected.
+theorem typed1_compound_conv :
+    (compoundTyped .add .usualArith .assign = true ∧ compoundTyped .shl .intPromotion .assign = true) ∧
+    (compoundTyped .add .toBool .assign = false ∧ compoundTyped .add .usualArith .toBool = false) ∧
+    (compoundTyped .add .pointerToInt .assign = false ∧ compoundTyped .add .usualArith .cast = false) := by
+  decide
+
+-- The frontend's compound assignments are `Typed1`.
+#guard typedAfter "void f(int x, int y) { x += y; x <<= y; x %= y; }" id = some true
+
+#eval checkSlice1
+
+/-! ### `const` objects
+
+A `const` object's block is read-only in the C semantics (`localKind`),
+and its initialiser is an initialisation (`Mem.Initialise`), which a
+read-only object admits. The lowering declares its slot read-only
+(`SlotDecl.writable`, so that `AllocSlots` allocates the same kind of
+block) and lowers its initialiser to an `init`, not a `store` (which
+would be undefined on a read-only object). -/
+
+def cintTy : Ast.QualType := .mk (.int .int) { const := true } none
+
+/-- `int f(void) { const int c = 1; int d; }`. -/
+def constBody : Ast.FunctionBody :=
+  { params := #[], locals := #[{ name := "c", type := cintTy, align := 4, loc := pos0 },
+      { name := "d", type := intTy, align := 4, loc := pos0 }],
+    body := .block #["c", "d"] #[.init "c" #[.store #[] (.mk (.intConst 1) intTy .rvalue pos0)]] }
+
+def constFn : Ast.FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk intTy [] false true, linkage := .external, definition := .external,
+    isInline := false, noreturn := false, body := some constBody, loc := pos0 }
+
+/-- The stores and initialisations of a statement, in order. -/
+def writes : Lc.Stmt → List Bool
+  | .instr (.store ..) => [false]
+  | .instr (.init ..) => [true]
+  | .seq a b | .ite _ a b => writes a ++ writes b
+  | .block b | .loop b | .scope _ b => writes b
+  | _ => []
+
+theorem lower_const_local :
+    (match Lower.func Target.x86_64_linux default constFn constBody with
+      | .ok fn => (fn.slots.map (·.writable), writes fn.body)
+      | .error _ => ([], [])) = ([false, true], [true]) := by
+  decide
+
+/-! ### A result that is a function pointer
+
+Outside the slice (`Slice1.checkFunType`), and outside what the
+lowering's calls return: `Lower.func` rejects it itself (`retFnPtr`), so
+that every lowered function's C result type lowers to its own
+(`RetsOK`). A pointer to an object is lowered. -/
+
+def retPtrFn (pointee : Ast.QualType) : Ast.FunctionDecl :=
+  { constFn with name := "h", symbol := "h", type := .mk (.mk (.pointer pointee) {} none) [] false true }
+
+def nullBody : Ast.FunctionBody := { params := #[], locals := #[], body := .null }
+
+def lowers (f : Ast.FunctionDecl) : Bool :=
+  match Lower.func Target.x86_64_linux default f nullBody with
+  | .ok _ => true
+  | .error _ => false
+
+theorem lower_fnptr_ret :
+    (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
+      (false, true) := by
+  decide
+
+/-! ### The unit's declarations
+
+`Lower.unit` keeps a declared function only if the unit uses it (as
+`unitRefs`): an unused prototype from a header is no part of the unit's
+interface. -/
+
+/-- The prototype `int name(void);`. -/
+def protoFn (name : String) : Ast.FunctionDecl :=
+  { name, symbol := name, type := .mk intTy [] false true, linkage := .external, definition := .external,
+    isInline := false, noreturn := false, body := none, loc := pos0 }
+
+/-- `int unused(void); int used(void); void *p = (void *)&used;`, built
+directly (the frontend's run does not reduce in the kernel). -/
+def usedPtr : Ast.GlobalVar :=
+  { name := "p", symbol := "p", type := .mk (.pointer intTy) {} none, linkage := .external,
+    status := .definition, threadLocal := false, align := 8,
+    init := some (Ast.GlobalInit.mk default #[.addr "used" 0]), loc := pos0 }
+
+def declsProg : Ast.Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[],
+    functions := #[protoFn "unused", protoFn "used"], globals := #[usedPtr] }
+
+theorem lower_unused_decl :
+    (match Lower.unit Target.x86_64_linux declsProg with
+      | .ok u => u.decls.map (·.name.name)
+      | .error _ => ["error"]) = ["used"] := by
+  decide
+
+/-! ### `const` declarations
+
+A declaration of a `const` object is read-only in the lowered unit (so
+that a foreign definition in `.rodata` satisfies it), as a `const`
+definition the frontend places read-only is; a declaration that is not
+`const`, and a tentative `const` definition the frontend does not flag,
+keep the frontend's flag. -/
+
+def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=
+  { name := "y", symbol := "y", type := ty, linkage := .external, status, threadLocal := false, align := 4,
+    loc := pos0 }
+
+theorem lower_const_decl :
+    ((Lower.global Target.x86_64_linux (constDecl .declaration cintTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux (constDecl .declaration intTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
+      (some true, some false, some false) := by
+  decide
+
+/-- Only a `const` object is read-only: the frontend's placement flag on a
+definition whose type is not `const` (writable in C, `C.objKind`) is
+ignored, so the object is not placed in `.rodata`; on a `const`
+definition it is kept. -/
+theorem lower_readonly_nonconst :
+    ((Lower.global Target.x86_64_linux { constDecl .definition intTy with readOnly := true }).toOption.map
+        (·.readOnly),
+      (Lower.global Target.x86_64_linux { constDecl .definition cintTy with readOnly := true }).toOption.map
+        (·.readOnly)) =
+      (some false, some true) := by
+  decide
+
+/-! ### Globals of positive size
+
+`Typed1` asks every global object to have a positive size (C17
+6.7.6.2p1: an array's length is greater than zero, so `int a[0]` is a
+constraint violation): the startup memory's blocks of the units' objects
+then have positive sizes (`SliceFacts.init`). -/
+
+def arrTy (n : Nat) : Ast.QualType := .mk (.array intTy (.fixed n)) {} none
+
+/-- A unit whose only declaration is `int a[n];`. -/
+def arrGlobal (n : Nat) : Ast.GlobalVar where
+  name := "a"
+  symbol := "a"
+  type := arrTy n
+  linkage := .external
+  status := .tentative
+  threadLocal := false
+  align := 4
+  loc := pos0
+
+def arrUnit (n : Nat) : Ast.Program := { (default : Ast.Program) with globals := #[arrGlobal n] }
+
+theorem typed1_global_size :
+    (Frontend.Typed1.check (arrUnit 0), Frontend.Typed1.check (arrUnit 1)) = (false, true) := by
+  decide
+
+/-- A unit whose only declaration is the object `a`, declared (not
+defined) with type `t`, and unused. -/
+def declUnit (t : Ast.QualType) : Ast.Program :=
+  { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := t, status := .declaration }] }
+
+def doubleTy : Ast.QualType := .mk (.float .double) {} none
+
+/-- PR 21's first review: the size requirement is on the objects the unit
+defines or uses (as `Lower.unit` keeps them), not on an unused
+declaration, which gets no startup block and is not lowered: an unused
+declaration of type `double` or `int[]` (no `C.sizeOf`), or even
+`int[0]`, is `Typed1`; a definition of type `double` is not. (The C
+sources, through the frontend and `compileUnit`, are
+`tests/slice1/accept/unused-double.c` and `unused-incomplete.c`, which
+`Compile.PipelineTests` compiles.) -/
+theorem typed1_unused_decl_unsized :
+    (Frontend.Typed1.check (declUnit doubleTy), Frontend.Typed1.check (declUnit (.mk (.array intTy .incomplete) {} none)),
+      Frontend.Typed1.check (declUnit (arrTy 0)),
+      Frontend.Typed1.check { (default : Ast.Program) with globals := #[{ arrGlobal 0 with type := doubleTy }] }) =
+      (true, true, true, false) := by
+  decide
+
+-- From the frontend: `int a[0]` (if it elaborates) is not `Typed1`, `int a[1]` is.
+#guard (typedAfter "int a[0]; int f(void) { return 0; }" id).getD false = false
+#guard typedAfter "int a[1]; int f(void) { return a[0]; }" id = some true
+
+/-! Every global's alignment, declarations included and used or not, is a
+positive power of two (`Bounds1.alignPow2`, C17 6.2.8p4; PR 21's fourth
+review moved it from `Typed1`: it is a rejection, `bounds1.align`, not
+an internal error), so that the
+startup block of an object the units only declare has an alignment every
+declaration's divides (`C.InitBlock.objEnv`). The frontend never gives
+alignment 3, so the unit is built by hand: a defined `int a[1]` of
+alignment 2 and an unused declaration (no definition) of `int b[1]` of alignment
+`al`. -/
+
+def alignUnit (al : Nat) : Ast.Program :=
+  { (default : Ast.Program) with
+    globals := #[{ arrGlobal 1 with align := 2 },
+      { arrGlobal 1 with name := "b", symbol := "b", status := .declaration, align := al }] }
+
+theorem typed1_align_pow2 :
+    ((Frontend.Bounds1.check (alignUnit 3)).map (·.id), (Frontend.Bounds1.check (alignUnit 0)).map (·.id),
+      (Frontend.Bounds1.check (alignUnit 4)).map (·.id), (Frontend.Bounds1.check (alignUnit 16)).map (·.id)) =
+      (#["bounds1.align"], #["bounds1.align"], #[], #[]) := by
+  decide +kernel
+
+/-- The unused declaration of alignment 3 is `Typed1` (a typing fact of
+the frontend's `WellTyped` would not exclude it), and the intake rejects
+it as a source restriction, not as an internal error (PR 21's fourth
+review). -/
+theorem align3_rejected_not_internal :
+    (Frontend.Typed1.check (alignUnit 3),
+      match Compile.sourceCheck (alignUnit 3) with
+      | .error (.rejected rs) => rs.toList.any (·.id == "bounds1.align")
+      | _ => false) = (true, true) := by
+  decide +kernel
+
+-- The frontend's units have power-of-two alignments.
+#guard typedAfter "_Alignas(16) int a[1]; int f(void) { return a[0]; }" id = some true
+
+/-! Integration J: a used declaration, and a call's type, are prototyped
+(`Typed1.check`, `Typed1.funTypeOk`), for `Proof.Lower.decls_proto` and
+`Proof.Common.extSigOK_of_extCallOK`. The frontend's units are
+prototyped; dropping the prototype by hand makes them not `Typed1`. -/
+
+def unproto : Ast.FunType → Ast.FunType
+  | .mk r ps v _ => .mk r ps v false
+
+def unprotoDecls (p : Ast.Program) : Ast.Program :=
+  { p with functions := p.functions.map fun f => if f.body.isNone then { f with type := unproto f.type } else f }
+
+def unprotoCallE : Ast.Expr → Ast.Expr
+  | .mk (.call fn args fty) ty c l => .mk (.call fn args (unproto fty)) ty c l
+  | e => e
+
+/-- `declsProg` with the declaration `name` unprototyped (`int name();`). -/
+def declsUnproto (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := unproto f.type } else f }
+
+theorem typed1_decl_proto :
+    (Frontend.Typed1.check declsProg, Frontend.Typed1.check (declsUnproto "used"),
+      Frontend.Typed1.check (declsUnproto "unused")) = (true, false, true) := by
+  decide +kernel
+
+theorem typed1_funType_proto :
+    (Frontend.Typed1.funTypeOk (.mk intTy [] false true), Frontend.Typed1.funTypeOk (.mk intTy [] false false)) =
+      (true, false) := by
+  decide
+
+-- From the frontend: a used declaration without a prototype is not
+-- `Typed1`; an unused one is.
+#guard typedAfter "int g(int); int f(void) { return g(1); }" id = some true
+#guard typedAfter "int g(int); int f(void) { return g(1); }" unprotoDecls = some false
+#guard typedAfter "int g(int); int f(void) { return 1; }" unprotoDecls = some true
+-- A call through a type without a prototype is not `Typed1`.
+#guard typedAfter "int g(int); int f(void) { return g(1); }" (onBody (onRet unprotoCallE)) = some false
+
+/-! StartBlocksPiece: a used declaration has a function type of the slice
+(`Typed1.usedDeclsOk`), so that `Lower.unit` keeps it in `decls` (with
+`sigOf?` of its type) and the startup block of a function the
+environment defines is a declaration of the lowered units. -/
+
+/-- `declsProg` with the declaration `name` taking a `_Bool`, outside the
+lowering's types (`Lower.styOf?`). -/
+def declsBool (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := .mk f.type.ret [.mk (.int .bool) {} none] false true } else f }
+
+theorem typed1_usedDecl_slice :
+    (Frontend.Typed1.usedDeclsOk declsProg, Frontend.Typed1.check (declsBool "used"),
+      Frontend.Typed1.check (declsBool "unused")) = (true, false, true) := by
+  decide +kernel
+
+/-! Lane A22: a call's function type is compatible with the callee's
+declaration in the unit (`Typed1.calleeCompat`, C17 6.5.2.2p2, p9;
+6.7.6.3p15), so that the lowered direct call has its declaration's
+signature (`Emit.callDeclared`). -/
+
+/-- The callee `g`, decayed, in `int g(void);`'s unit. -/
+def calleeG : Ast.Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none)
+    .lvalue pos0)) (.mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none) .rvalue pos0
+
+def ctxG : Frontend.Typed1.Ctx := { P := { declsProg with functions := #[protoFn "g"] }, vars := [] }
+
+theorem typed1_callee_compat :
+    (Frontend.Typed1.calleeCompat ctxG (.mk intTy [] false true) calleeG,
+      Frontend.Typed1.calleeCompat ctxG (.mk (.mk (.pointer intTy) {} none) [] false true) calleeG,
+      Frontend.Typed1.calleeCompat ctxG (.mk intTy [intTy] false true) calleeG,
+      Frontend.Typed1.calleeCompat { ctxG with P := declsProg } (.mk intTy [] false true) calleeG) =
+      (true, false, false, false) := by
+  decide
+
+/-- The declarations of a unit with every parameter made `int *`. -/
+def ptrParamDecls (p : Ast.Program) : Ast.Program :=
+  { p with functions := p.functions.map fun f => if f.body.isNone then
+      { f with type := match f.type with
+        | .mk r ps v pr => .mk r (ps.map fun _ => .mk (.pointer intTy) {} none) v pr } else f }
+
+-- From the frontend: a call through its declaration's type is `Typed1`; a
+-- call whose type (`int (int)`) is not compatible with the declaration's
+-- (`int (int *)`) is not.
+#guard typedAfter "int g(int); int f(void) { return g(1); }" ptrParamDecls = some false
+#guard typedAfter "int g(int *); int f(int *p) { return g(p); }" id = some true
+
+/-! Lane A22: an unused object declaration is no global of the lowered
+unit (as `unitRefs` and `decls`: it is no symbol of the linked program,
+and `C.Linked.WF` says nothing of it); a used one and a definition are. -/
+
+/-- A declaration of the object `int name` (no definition). -/
+def declInt (name : String) : Ast.GlobalVar :=
+  { name, symbol := name, type := intTy, linkage := .external, status := .declaration, threadLocal := false,
+    align := 4, loc := pos0 }
+
+/-- Declarations of the objects `int unusedX` and `int usedY`, and `void *p = (void *)&usedY;`. -/
+def objDeclsProg : Ast.Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], functions := #[],
+    globals := #[declInt "unusedX", declInt "usedY",
+      { usedPtr with init := some (Ast.GlobalInit.mk default #[.addr "usedY" 0]) }] }
+
+theorem lower_unused_obj_decl :
+    (match Lower.unit Target.x86_64_linux objDeclsProg with
+      | .ok u => u.globals.map (·.name.name)
+      | .error _ => ["error"]) = ["usedY", "p"] := by
+  decide
+
+end VerifiedCC.IR.Lc.LowerTests

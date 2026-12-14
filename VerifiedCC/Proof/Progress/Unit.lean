@@ -1,0 +1,127 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Progress.Static
+import VerifiedCC.Frontend.Typed1Facts
+
+/-!
+# Facts about the linked units
+
+* a global that a unit declares and uses resolves (`resolve_of_used`);
+* the definition a function block names is one of its unit's functions
+  (`funDefIn_mem`), so it has the typing facts of `Typed1` and the scoping
+  of `Scoped1` (`defFacts`);
+* the statements of a statement that `GoodS` describes are `GoodS` too,
+  and its expressions are `GE` (`GoodS.*`).
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.Proof.Progress
+
+open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+
+/-! ### Symbols -/
+
+theorem mem_foldl_dedup {α : Type} [DecidableEq α] (x : α) :
+    ∀ (l acc : List α), x ∈ l.foldl (fun acc a => if a ∈ acc then acc else acc ++ [a]) acc ↔ x ∈ acc ∨ x ∈ l
+  | [], acc => by simp
+  | a :: l, acc => by
+    rw [List.foldl_cons, mem_foldl_dedup x l]
+    by_cases ha : a ∈ acc
+    · simp only [ha, ↓reduceIte, List.mem_cons]
+      constructor
+      · rintro (h | h)
+        · exact .inl h
+        · exact .inr (.inr h)
+      · rintro (h | rfl | h)
+        · exact .inl h
+        · exact .inl ha
+        · exact .inr h
+    · simp only [ha, ↓reduceIte, List.mem_append, List.mem_cons, List.not_mem_nil, or_false]
+      constructor
+      · rintro ((h | rfl) | h)
+        · exact .inl h
+        · exact .inr (.inl rfl)
+        · exact .inr (.inr h)
+      · rintro (h | rfl | h)
+        · exact .inl (.inl h)
+        · exact .inl (.inr rfl)
+        · exact .inr h
+
+theorem mem_dedup {α : Type} [DecidableEq α] {x : α} {l : List α} : x ∈ dedup l ↔ x ∈ l := by
+  unfold dedup; rw [mem_foldl_dedup]; simp
+
+/-- A global that unit `u` declares and uses resolves. -/
+theorem resolve_of_used {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = some P) {s : String}
+    (hd : (declLinkage P s).isSome) (hu : s ∈ usedSyms P) : (L.resolve u s).isSome := by
+  obtain ⟨l, hl⟩ := Option.isSome_iff_exists.1 hd
+  have hmem : symOf u s l ∈ unitSyms u P := by
+    have hc : (usedSyms P).contains s = true := List.contains_iff_mem.2 hu
+    unfold declLinkage at hl
+    split at hl
+    · rename_i g hg
+      cases hl
+      have hg' := List.mem_of_find?_eq_some hg
+      have hs := List.find?_some hg
+      simp only [beq_iff_eq] at hs
+      subst hs
+      exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg', by simp [hu]⟩, rfl⟩)
+    · obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.1 hl
+      have hf' := List.mem_of_find?_eq_some hf
+      have hs := List.find?_some hf
+      simp only [beq_iff_eq] at hs
+      subst hs
+      exact List.mem_append_right _ (List.mem_map.2 ⟨f, List.mem_filter.2 ⟨hf', by simp [hu]⟩, rfl⟩)
+  have hsyms : symOf u s l ∈ L.syms := by
+    unfold Linked.syms
+    rw [mem_dedup]
+    exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, hmem⟩
+  simp [Linked.resolve, hP, hl, Linked.blockOf, hsyms]
+
+/-! ### Definitions -/
+
+theorem funDefIn_mem {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = some P) {sym : String}
+    {d : FunctionDecl} {body : FunctionBody} (h : L.funDefIn u sym = some (d, body)) :
+    d ∈ P.functions.toList ∧ d.body = some body := by
+  simp only [Linked.funDefIn, hP] at h
+  split at h
+  · rename_i f hf
+    obtain ⟨b, hb, he⟩ := Option.map_eq_some_iff.1 h
+    cases he
+    exact ⟨List.mem_of_find?_eq_some hf, hb⟩
+  · cases h
+
+/-- The parameters' names. -/
+def pnames (body : FunctionBody) : List String := body.params.toList.map (·.var.name)
+
+/-- The facts of a definition of a unit that `Typed1` and `Scoped1`
+give. -/
+structure DefFacts (P : Program) (d : FunctionDecl) (body : FunctionBody) : Prop where
+  func : Typed1.func Target.x86_64_linux P d body = true
+  scope : scS (pnames body) body.body = true
+  refs : ∀ r ∈ stmtRefs body.body, r ∈ usedSyms P
+
+theorem defFacts {P : Program} (h₁ : Typed1 P) (h₂ : Scoped1 P) {d : FunctionDecl} {body : FunctionBody}
+    (hd : d ∈ P.functions.toList) (hb : d.body = some body) : DefFacts P d body := by
+  simp only [Scoped1, Scoped1.check, List.all_eq_true] at h₂
+  refine ⟨?_, ?_, fun r hr => ?_⟩
+  · have := h₁.funcs d hd; rw [hb] at this; exact this
+  · have := h₂ d hd; rw [hb] at this; exact this
+  · unfold usedSyms
+    refine List.mem_append_left _ (List.mem_flatMap.2 ⟨d, hd, ?_⟩)
+    rw [hb]; exact hr
+
+/-- `Typed1.func`, decomposed. -/
+theorem func_facts {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed1.func Target.x86_64_linux P d body = true) :
+    let vars := body.params.toList.map (·.var) ++ body.locals.toList
+    (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.sizeOf Target.x86_64_linux v.type.ty).isSome) ∧
+      (pnames body ++ Typed1.blockVars body.body).Nodup ∧
+      Typed1.stmt { P, vars } d.type.ret body.body = true := by
+  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hnames, hsz⟩, -⟩, -⟩, -⟩, hbnd⟩, hst⟩, -⟩ := h
+  exact ⟨hnames, fun v hv => (hsz v hv).1, by simpa [pnames] using hbnd, hst⟩
+
+end VerifiedCC.Proof.Progress

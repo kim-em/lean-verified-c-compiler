@@ -46,8 +46,6 @@ def Mode.combine (a b : Mode) : Mode := if b.rank > a.rank then b else a
 /-- The language of an input, from `-x` or the file suffix. -/
 inductive Lang where
   | c | cpp_output | asm | asmCpp | object | archive | sharedObject
-  /-- A milestone-1 hand-built AST from the fixture registry. -/
-  | fixture
   deriving Repr, BEq, Inhabited
 
 structure Input where
@@ -124,6 +122,13 @@ structure Options where
   /-- The words forwarded to the preprocessor (`-Wp,…`, `-Xpreprocessor
   …`), in order, each with the argument it came from. -/
   cppFwd : Array (String × String) := #[]
+  /-- `-fvcc-require-image-check`: a link of C compiled here whose image
+  the linked-image check cannot read (a link with the C library, outside
+  its static scope), or a final link of an executable for which the
+  invocation compiles no C, whose units the driver does not know
+  (`uncheckedFinalLink`; PR 21's ninth and tenth reviews), is refused before anything runs, instead of
+  being done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
+  requireImageCheck : Bool := false
   deriving Repr, Inhabited
 
 def Options.inputs (o : Options) : Array Input :=
@@ -221,6 +226,50 @@ def linkerWords (items : Array LinkItem) : List (String × String) := Id.run do
       else if a.startsWith "-l" then ws := ws.push (a, a)
   return ws.toList
 
+/-- The driver's own link arguments, with the operand of each that takes
+the next item (`-Xlinker`, `-T`, `-u`, `-z`), in order: `-T -r` names a
+linker script `-r`, and `-Xlinker -r` is the linker's `-r`, neither the
+driver's (PR 21's fifth review). `-Wl,…` words are single items. -/
+def driverLinkArgs (items : Array LinkItem) : List (String × Option String) := Id.run do
+  let mut out : Array (String × Option String) := #[]
+  let mut pending : Option String := none
+  for it in items do
+    match pending, it with
+    | some p, .arg v => out := out.push (p, some v); pending := none
+    | some p, _ => out := out.push (p, none); pending := none
+    | none, .arg a =>
+      if a == "-Xlinker" || a == "-T" || a == "-u" || a == "-z" then pending := some a
+      else out := out.push (a, none)
+    | none, _ => pure ()
+  if let some p := pending then out := out.push (p, none)
+  return out.toList
+
+/-- The driver's link flag `f` (one without an operand) is given, as a
+flag and not as the operand of another (`driverLinkArgs`). -/
+def hasDriverFlag (items : Array LinkItem) (f : String) : Bool :=
+  (driverLinkArgs items).any fun (a, v) => a == f && v.isNone
+
+/-- The linker's arguments, as it reads the forwarded words (`-Wl,…`,
+`-Xlinker`, inputs and `-l`; `linkerWords`), with their operands
+(`parseLdForwarded`): `-Wl,-Map,-r` is a map named `-r`, not `-r` (PR
+21's fifth review). `parse` refuses a command line whose forwarded words
+do not parse, so for its options this is never empty but for no words. -/
+def ldArgs (items : Array LinkItem) : List Arg :=
+  match parseLdForwarded (linkerWords items) with
+  | .ok as => as
+  | .error _ => []
+
+/-- GNU ld's spellings of a relocatable (partial) link: `-r`, `-i`,
+`--relocatable` (with one dash or two) and `-Ur`. -/
+def ldRelocatable : List String := ["-r", "-i", "-relocatable", "--relocatable", "-Ur", "--Ur"]
+
+/-- The forwarded words ask the linker for a relocatable link
+(`ldRelocatable`), read with their operands (`ldArgs`). -/
+def ldPartialLink (items : Array LinkItem) : Bool :=
+  (ldArgs items).any fun a => match a.name? with
+    | some n => ldRelocatable.contains n
+    | none => false
+
 /-- The words the assembler sees from `-Wa,…` and `-Xassembler …`, in
 order, each with the argument it came from. -/
 def asmWordsSrc (asmArgs : Array String) : List (String × String) := Id.run do
@@ -246,6 +295,13 @@ def parse (args : List String) : Except String Options := do
   discard <| parseLdForwarded (linkerWords o.items)
   discard <| parseAsmForwarded (asmWordsSrc o.asmArgs)
   discard <| parseCppForwarded o.cppFwd.toList
+  -- A relocatable link asked of the linker (`-Wl,-r`, `-Xlinker
+  -- --relocatable`) is the driver's `-r` too, so that GCC links in its
+  -- partial-link mode (no startup files, no default libraries) and the
+  -- driver treats it as one (PR 21's fifth review). GCC's `-r` passes
+  -- `-r` to the linker, which reads it twice as once.
+  if ldPartialLink o.items && !hasDriverFlag o.items "-r" then
+    return { o with items := o.items.push (.arg "-r") }
   return o
 where
   go : List String → Options → Option Lang → Except String Options
@@ -278,8 +334,7 @@ where
       next { o with queries := o.queries.push (.printProgName (dropS a "-print-prog-name=".length)) }
     else if a.startsWith "--time-report=" then
       next { o with timeReport := some (dropS a "--time-report=".length) }
-    else if a.startsWith "--fixture=" then
-      next { o with items := o.items.push (.input ⟨dropS a "--fixture=".length, .fixture⟩) }
+    else if a == "-fvcc-require-image-check" then next { o with requireImageCheck := true }
     -- Preprocessor.
     else if cppJoinable.contains a || cppSeparate.contains a then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v] }

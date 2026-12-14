@@ -1,0 +1,371 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Bridge.StepWait
+import VerifiedCC.Bridge.CallLemmas
+
+/-!
+# Live slot instances are the units' (`LiveNotEnv`)
+
+In every state the block semantics reaches, every live slot instance
+(`liveOf`) is a block the units own, so it is never one the environment
+allocated (`WaitStep.LiveNotEnv`, which the environment's simulation,
+`waitSim`, takes). This is a property of the block semantics alone: slot
+instances are made by `Mem.alloc` with the units as owner, and no
+operation of the block semantics changes the owner of an existing block.
+
+The invariant (`LO`): every live instance is below the memory's next
+block identifier, and is a block owned by the units. Being below `next`
+matters: the environment's allocations take `next` (`Mem.alloc`), so
+they never replace a live instance. The memory relation `OwnK` (more
+block identifiers in use, and every block below the old `next` still
+there with its owner) holds across every step.
+-/
+
+namespace VerifiedCC.Bridge.LiveOwner
+
+open C IR IR.Cfg Sem
+open VerifiedCC.Bridge
+
+variable {gs : List Cfg.Unit} {E : EnvSpec} {m₀ : Mem}
+
+/-- `m'` keeps the blocks of `m` below its `next`, with their owners,
+and uses at least as many block identifiers. -/
+structure OwnK (m m' : Mem) : Prop where
+  next : m.next ≤ m'.next
+  kept : ∀ b blk, b < m.next → m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.owner = blk.owner
+
+namespace OwnK
+
+theorem refl (m : Mem) : OwnK m m := ⟨Nat.le_refl _, fun _ blk _ h => ⟨blk, h, rfl⟩⟩
+
+theorem trans {m m₁ m₂ : Mem} (h₁ : OwnK m m₁) (h₂ : OwnK m₁ m₂) : OwnK m m₂ :=
+  ⟨Nat.le_trans h₁.next h₂.next, fun b blk hb h => by
+    obtain ⟨blk₁, h1, ho1⟩ := h₁.kept b blk hb h
+    obtain ⟨blk₂, h2, ho2⟩ := h₂.kept b blk₁ (Nat.lt_of_lt_of_le hb h₁.next) h1
+    exact ⟨blk₂, h2, ho2.trans ho1⟩⟩
+
+theorem ofGrow {m m' : Mem} (h : Grow m m') : OwnK m m' :=
+  ⟨by rw [h.next]; exact Nat.le_refl _, fun b blk _ hb => by
+    obtain ⟨_, _, _, h', -⟩ := h.same b blk hb
+    exact ⟨_, h', rfl⟩⟩
+
+theorem ofEq {m m' : Mem} (hb : m'.blocks = m.blocks) (hn : m'.next = m.next) : OwnK m m' :=
+  ⟨by rw [hn]; exact Nat.le_refl _, fun _ blk _ h => ⟨blk, by rw [hb]; exact h, rfl⟩⟩
+
+theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = some blk)
+    (ho : blk'.owner = blk.owner) : OwnK m (m.update b blk') :=
+  ⟨Nat.le_refl _, fun b' blk'' _ h => by
+    by_cases e : b' = b
+    · subst e; rw [hb] at h; cases h; exact ⟨blk', by simp [Mem.update], ho⟩
+    · exact ⟨blk'', by simp [Mem.update, e, h], rfl⟩⟩
+
+theorem alloc (m : Mem) (n al : Nat) (k : BlockKind) (o : Owner) : OwnK m (m.alloc n al k o).1 :=
+  ⟨by simp [Mem.alloc, Mem.update], fun b blk hlt h =>
+    ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h], rfl⟩⟩
+
+theorem free {m : Mem} {b : BlockId} {blk : C.Block} (hb : m.blocks b = some blk) : OwnK m (m.free b blk) :=
+  ⟨by simp [Mem.free, Mem.update], fun b' blk'' _ h => by
+    by_cases e : b' = b
+    · subst e; rw [hb] at h; cases h
+      exact ⟨{ blk with alive := false, died := some m.clock }, by simp [Mem.free, Mem.update], rfl⟩
+    · exact ⟨blk'', by simp [Mem.free, Mem.update, e, h], rfl⟩⟩
+
+theorem freeAll : ∀ (m : Mem) (bs : List BlockId), OwnK m (m.freeAll bs)
+  | m, [] => refl m
+  | m, b :: bs => by
+    simp only [Mem.freeAll]
+    split
+    · rename_i blk hb; exact (free hb).trans (freeAll _ bs)
+    · exact freeAll m bs
+
+theorem commit (m : Mem) (p : Ptr) (s : Bool) : OwnK m (m.commit p s) := by
+  unfold Mem.commit
+  split
+  · split
+    · exact ofEq rfl rfl
+    · exact refl _
+  · exact refl _
+
+theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).blocks = m.blocks := by
+  unfold Mem.commit
+  split
+  · split
+    · rfl
+    · rfl
+  · rfl
+
+theorem commitAdd (m : Mem) (p : Ptr) (k : Int) : OwnK m (m.commitAdd p k) := by
+  unfold Mem.commitAdd
+  split
+  · exact refl _
+  · exact commit _ _ _
+
+theorem store {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b : BlockId} {off : Nat} {m' : Mem}
+    (h : Mem.Store m c al p v b off m') : OwnK m m' := by
+  cases h with
+  | mk _ hb _ _ =>
+    refine (commit m p true).trans ?_
+    exact update (by rw [commit_blocks]; exact hb) (by rfl)
+
+theorem decode {m : Mem} {c : Chunk} {bs : List AByte} {m' : Mem} {v : Val} (h : Mem.Decode m c bs m' v) :
+    OwnK m m' := by
+  cases h with
+  | ptrWhole => exact refl _
+  | ptrInts _ hr _ _ => exact (ofGrow (revealFrags_grow hr)).trans (ofEq rfl rfl)
+  | int he _ => exact ofGrow (exposeFrags_grow he)
+  | bool he _ _ => exact ofGrow (exposeFrags_grow he)
+  | indet _ _ he _ => exact ofGrow (exposeFrags_grow he)
+  | ptrIndet _ hr _ => exact ofGrow (revealFrags_grow hr)
+  | fnWhole => exact refl _
+  | fnInts _ hr _ _ => exact ofGrow (revealFrags_grow hr)
+  | fnIndet _ hr _ => exact ofGrow (revealFrags_grow hr)
+
+theorem initialise {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b : BlockId} {off : Nat} {m' : Mem}
+    (h : Mem.Initialise m c al p v b off m') : OwnK m m' := by
+  cases h with
+  | mk _ hb _ =>
+    refine (commit m p true).trans ?_
+    exact update (by rw [commit_blocks]; exact hb) (by rfl)
+
+theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : Mem.Load m c al p b off m' v) : OwnK m m' := by
+  cases h with
+  | mk _ _ hd => exact (commit m p true).trans (decode hd)
+
+theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
+    OwnK m m' := by
+  cases h <;> first | exact refl _ | exact commit _ _ _
+
+theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : InstrStep X ρ i m ρ' m') : OwnK m m' := by
+  cases h with
+  | set => exact refl _
+  | load _ hL => exact load hL
+  | store _ _ hS => exact store hS
+  | init _ _ hS _ => exact initialise hS
+  | ptrAdd => exact commitAdd _ _ _
+  | ptrEq => exact ofEq rfl rfl
+  | ptrRel _ _ _ hO => exact sameObj hO
+  | ptrDiff _ _ hO => exact sameObj hO
+  | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
+  | intToPtr => exact ofEq rfl rfl
+  | ptrTruth => exact refl _
+
+theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : OwnK m m' := by
+  obtain ⟨_, _, _, _, _, he, _, hc⟩ := h
+  exact ofGrow ((exposeFrags_grow he).trans (exposeClosure_grow hc))
+
+theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : Mem.EnvOps A m ops m') : OwnK m m' := by
+  induction h with
+  | nil => exact refl _
+  | read hr _ ih => exact (readOK hr).trans ih
+  | write hs _ _ ih => exact (update hs.1 (by rfl)).trans ih
+  | alloc _ _ hb _ _ ih =>
+    refine OwnK.trans ?_ ih
+    exact (alloc _ _ _ _ _).trans (update hb (by rfl))
+  | free hb _ _ _ _ ih => exact (free hb).trans ih
+  | output _ ih => exact ih
+  | input _ ih => exact ih
+
+theorem toAbiList {m : Mem} {tvs : List (Sty × Val)} {m' : Mem} {as : List AbiVal} (h : ToAbiList m tvs m' as) :
+    OwnK m m' := by
+  induction h with
+  | nil => exact refl _
+  | cons ht _ ih => exact (ofGrow (CallStep.toAbi_grow ht)).trans ih
+
+theorem toAbiRet {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option AbiVal} (h : ToAbiRet m t v m' x) :
+    OwnK m m' := by
+  cases h with
+  | void => exact refl _
+  | val ht => exact ofGrow (CallStep.toAbi_grow ht)
+  | missing => exact refl _
+
+theorem ofAbi {m : Mem} {t : Sty} {a : AbiVal} {m' : Mem} {v : Val} (h : OfAbi m t a m' v) : OwnK m m' := by
+  cases h with
+  | int => exact refl _
+  | ptr => exact ofEq rfl rfl
+
+theorem ofAbiList {m : Mem} {ts : List Sty} {as : List AbiVal} {m' : Mem} {vs : List Val}
+    (h : OfAbiList m ts as m' vs) : OwnK m m' := by
+  induction h with
+  | nil => exact refl _
+  | cons ho _ ih => exact (ofAbi ho).trans ih
+
+theorem ofAbiRet {m : Mem} {t : Option Sty} {a : Option AbiVal} {m' : Mem} {v : Val} (h : OfAbiRet m t a m' v) :
+    OwnK m m' := by
+  cases h with
+  | void => exact refl _
+  | val ho => exact ofAbi ho
+
+end OwnK
+
+/-- Every block of `L` is below `next` and owned by the units. -/
+def Good (m : Mem) (L : List BlockId) : Prop :=
+  ∀ b ∈ L, b < m.next ∧ ∃ blk, m.blocks b = some blk ∧ blk.owner = .unit
+
+theorem good_nil (m : Mem) : Good m [] := fun _ h => by cases h
+
+theorem Good.mono {m m' : Mem} {L : List BlockId} (hk : OwnK m m') (h : Good m L) : Good m' L := by
+  intro b hb
+  obtain ⟨hlt, blk, h1, h2⟩ := h b hb
+  obtain ⟨blk', h1', h2'⟩ := hk.kept b blk hlt h1
+  exact ⟨Nat.lt_of_lt_of_le hlt hk.next, blk', h1', h2'.trans h2⟩
+
+theorem Good.append {m : Mem} {L₁ L₂ : List BlockId} (h₁ : Good m L₁) (h₂ : Good m L₂) : Good m (L₁ ++ L₂) := by
+  intro b hb
+  rcases List.mem_append.1 hb with hb | hb
+  · exact h₁ b hb
+  · exact h₂ b hb
+
+theorem Good.sub {m : Mem} {L L' : List BlockId} (hs : ∀ x ∈ L', x ∈ L) (h : Good m L) : Good m L' :=
+  fun b hb => h b (hs b hb)
+
+theorem good_alloc (m : Mem) (n al : Nat) (k : BlockKind := .object true) :
+    Good (m.alloc n al k).1 [(m.alloc n al k).2] := by
+  intro b hb
+  simp only [List.mem_singleton] at hb
+  subst hb
+  refine ⟨by simp [Mem.alloc], ?_⟩
+  simp [Mem.alloc, Mem.update]
+
+theorem allocSlots {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
+    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
+    OwnK m m' ∧ Good m' bs := by
+  induction h with
+  | nil => exact ⟨OwnK.refl _, good_nil _⟩
+  | @cons σ m s ss d σ' m' bs _ _ _ ih =>
+    obtain ⟨hk, hg⟩ := ih
+    refine ⟨(OwnK.alloc _ _ _ _ _).trans hk, ?_⟩
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align (.object d.writable)).mono hk) hg
+
+theorem bindParams {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
+    {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f σ m ps vs σ' m' bs) :
+    OwnK m m' ∧ Good m' bs := by
+  induction h with
+  | nil => exact ⟨OwnK.refl _, good_nil _⟩
+  | @cons σ m s t ps v vs d m₂ σ' m' bs _ _ hS _ ih =>
+    obtain ⟨hk, hg⟩ := ih
+    have hk' := (OwnK.initialise hS).trans hk
+    refine ⟨(OwnK.alloc _ _ _ _ _).trans hk', ?_⟩
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align (.object d.writable)).mono hk') hg
+
+theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
+    stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by
+  simp [stkLive]
+
+theorem stkLive_recordEv (stk : List Cfg.Frame) (ev : Event) : stkLive (Cfg.recordEv stk ev) = stkLive stk := by
+  match stk with
+  | [] => rfl
+  | .internal .. :: _ => rfl
+  | .pending .. :: _ => simp [Cfg.recordEv, stkLive_cons, frameAct]
+
+theorem mem_eraseEach : ∀ {l bs : List BlockId} {x : BlockId}, x ∈ eraseEach l bs → x ∈ l
+  | _, [], _, h => h
+  | _, _ :: _, _, h => List.mem_of_mem_erase (mem_eraseEach h)
+
+theorem setDst_live (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst dst v).live = a.live := by
+  cases dst <;> rfl
+
+/-- The invariant: the live instances are the units' blocks, below
+`next`. -/
+def LO (s : Cfg.State) : Prop := Good (memOf s) (liveOf s)
+
+theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Step instrSem gs E log s l s')
+    (h : LO s) : LO s' := by
+  cases hs with
+  | op _ hx => exact Good.mono (OwnK.instr hx) h
+  | opUB => exact good_nil _
+  | call hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ _ _ hbp _ =>
+      obtain ⟨hk, hg⟩ := bindParams hbp
+      show Good _ (_ ++ stkLive (_ :: _))
+      rw [stkLive_cons]
+      exact hg.append (h.mono hk)
+    | _ =>
+      rename_i hta _ hec
+      show Good _ (stkLive (_ :: _))
+      rw [stkLive_cons]
+      exact h.mono ((OwnK.toAbiList hta).trans (OwnK.ofGrow (exposeClosure_grow hec)))
+  | callUB => exact good_nil _
+  | alloc hal =>
+    obtain ⟨hk, hg⟩ := allocSlots hal
+    show Good _ ((_ ++ _) ++ _)
+    rw [List.append_assoc]
+    exact hg.append (h.mono hk)
+  | allocUB => exact good_nil _
+  | free =>
+    refine Good.sub ?_ (h.mono (OwnK.freeAll _ _))
+    intro x hx
+    rcases List.mem_append.1 hx with hx | hx
+    · exact List.mem_append_left _ (mem_eraseEach hx)
+    · exact List.mem_append_right _ hx
+  | jump ht =>
+    obtain ⟨_, _, _, _, rfl⟩ := ht
+    exact h
+  | branch _ _ ht =>
+    obtain ⟨_, _, _, _, rfl⟩ := ht
+    exact h
+  | branchUB => exact good_nil _
+  | edgeUB => exact good_nil _
+  | branchEdgeUB => exact good_nil _
+  | @retInternal r a dst body term a' stk m v _ _ =>
+    refine Good.sub ?_ (h.mono (OwnK.freeAll _ _))
+    intro x hx
+    show x ∈ a.live ++ stkLive (_ :: _)
+    rw [stkLive_cons]
+    simp only [liveOf, setDst_live] at hx
+    exact List.mem_append_right _ hx
+  | retIndetUB => exact good_nil _
+  | retOut _ _ hta hec =>
+    refine Good.sub ?_ (h.mono (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans
+      (OwnK.ofGrow (exposeClosure_grow hec))))
+    intro x hx
+    simp only [liveOf, stkLive_recordEv] at hx
+    exact List.mem_append_right _ hx
+  | retOutUB => exact good_nil _
+  | retUB => exact good_nil _
+  | extRet _ hops hor =>
+    refine Good.sub ?_ (h.mono ((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)))
+    intro x hx
+    simp only [liveOf, setDst_live] at hx
+    show x ∈ stkLive (_ :: _)
+    rw [stkLive_cons]
+    exact hx
+  | callIn _ _ hops hoa hbp _ =>
+    have hk₁ := (OwnK.envOps hops).trans (OwnK.ofAbiList hoa)
+    obtain ⟨hk, hg⟩ := bindParams hbp
+    show Good _ (_ ++ stkLive (Cfg.recordEv _ _))
+    rw [stkLive_recordEv]
+    exact hg.append (h.mono (hk₁.trans hk))
+  | callInUB => exact good_nil _
+  | exit => exact good_nil _
+  | abort => exact good_nil _
+  | envIdle => exact h
+  | envStep _ hops =>
+    refine Good.sub ?_ (h.mono (OwnK.envOps hops))
+    intro x hx
+    simpa [liveOf, stkLive_cons, frameAct] using hx
+  | envBad _ => exact good_nil _
+
+theorem lo_star {c c' : Cfg.State × List Event} {tr : List Event} (hs : Star (Cfg.lts gs E) c tr c')
+    (h : LO c.1) : LO c'.1 := by
+  induction hs with
+  | refl => exact h
+  | step h₁ _ ih => exact ih (lo_step h₁.1 h)
+
+/-- **Live slot instances are never the environment's allocations**, in
+every reachable state. -/
+theorem liveNotEnv : WaitStep.LiveNotEnv gs E m₀ := by
+  intro tr s log hs b hb blk hblk
+  have h := lo_star hs (show LO (.wait [] m₀) from fun _ hb => by simp [liveOf, stkLive] at hb)
+  obtain ⟨_, blk', h1, h2⟩ := h b hb
+  rw [hblk] at h1
+  cases h1
+  rw [h2]
+  intro he
+  cases he
+
+end VerifiedCC.Bridge.LiveOwner

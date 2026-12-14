@@ -128,7 +128,11 @@ if dt run --seeds "$SEEDS" --cc "$fcc --fault=none" --out "$d" $san > "$d.log" 2
 else fail "fault wrapper without a fault: $(grep -E '^FAIL' "$d.log" | head -2)"; fi
 for m in sub-as-add xor-as-or sar-as-shr lt-as-le stack-arg-shift clobber-rbx misalign-stack; do
   d="$out/fault-$m"
-  dt run --seeds "$SEEDS" --cc "$fcc --fault=$m" --out "$d" $san > "$d.log" 2>&1; rc=$?
+  # Stack arguments are outside the first slice (Bounds1), so the generator
+  # makes them only with +manyargs, and the slice check (which would call
+  # those programs out of slice) is off for this fault.
+  extra=""; [ "$m" = stack-arg-shift ] && extra="--features +manyargs --slice off"
+  dt run --seeds "$SEEDS" --cc "$fcc --fault=$m" --out "$d" $san $extra > "$d.log" 2>&1; rc=$?
   if [ "$rc" -eq 1 ] && summary "$d" "d['disagreements'] >= 1"; then
     pass "fault $m detected ($(field "$d" 'd["disagreements"]') of $nseeds seeds disagree)"
   else fail "fault $m not detected (exit $rc)"; fi
@@ -174,8 +178,9 @@ else fail "interpreter: inconclusive verdicts"; fi
 
 # --- Reduction of a disagreement.
 d="$out/reduce"
-dt run --seeds 0:1 --size small --cc "$fcc --fault=sub-as-add" --out "$d" --reduce --reducer builtin $SL > "$d.log" 2>&1
-case_dir="$d/cases/seed-0"
+# Seed 4 is a small program on which the sub-as-add fault disagrees.
+dt run --seeds 4:5 --size small --cc "$fcc --fault=sub-as-add" --out "$d" --reduce --reducer builtin $SL > "$d.log" 2>&1
+case_dir="$d/cases/seed-4"
 if [ -f "$case_dir/reduced.c" ] && [ "$(wc -l < "$case_dir/reduced.c")" -lt "$(wc -l < "$case_dir/prog.c")" ] \
    && dt check --meta "$case_dir/meta.json" "$case_dir/reduced.c"; then
   py -c 'import json,sys; m=json.load(open(sys.argv[1])); m["config"]["cut"]=["gcc"]; json.dump(m, open(sys.argv[2],"w"))' \

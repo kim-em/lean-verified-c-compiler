@@ -20,6 +20,13 @@ case "${1-}" in
 esac
 . scripts/main-theorems.sh
 [ "${#mt_names[@]}" -gt 0 ] || { echo "statement-deps: scripts/main-theorems.txt lists no theorem" >&2; exit 2; }
+# The statements not yet proved (definitions `…Statement`, listed in
+# scripts/main-statements.txt) are checked the same way.
+th_names=("${mt_names[@]}"); th_mods=("${mt_mods[@]}")
+mt_list=scripts/main-statements.txt; . scripts/main-theorems.sh
+for m in "${th_mods[@]}"; do case " ${mt_mods[*]} " in *" $m "*) ;; *) mt_mods+=("$m") ;; esac; done
+mt_names=("${th_names[@]}" "${mt_names[@]}")
+mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 scratch=$(mktemp -d)
 probe=VerifiedCC/StatementDepsProbe.lean
 cleanup() {
@@ -126,6 +133,18 @@ st "changed elided (compiler) body" same \
 st "new dependency of the statement" differs \
   "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
   "$base"$'\n''def probeOther (n : Nat) : Nat := n'$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile (probeOther n)) := Nat.succ_pos n'
+# A statement not yet proved, as a definition of a Prop: its value is followed.
+for v in A B; do
+  if [ $v = A ]; then sem='n > 0'; else sem='n ≥ 0'; fi
+  printf '%s\n' "def probeSem (n : Nat) : Prop := $sem" 'def probeStmt : Prop := ∀ n, probeSem n' > "$probe"
+  lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 &&
+    lake env lean --run scripts/StatementDeps.lean "$scratch/D$v" VerifiedCC.StatementDepsProbe probeStmt >/dev/null ||
+    { echo "FAIL statement-deps selftest: statement-definition probe $v"; status=1; }
+done
+if [ -r "$scratch/DA/probeStmt.txt" ] && grep -q '^probeSem def' "$scratch/DA/probeStmt.txt" &&
+    ! cmp -s "$scratch/DA/probeStmt.txt" "$scratch/DB/probeStmt.txt"; then
+  echo "PASS statement-deps selftest: a statement definition's dependencies are followed (differs)"
+else echo "FAIL statement-deps selftest: a statement definition's dependencies are not followed"; status=1; fi
 st "added redundant hypothesis (same constants)" differs \
   "$base"$'\n''theorem probeThm (n : Nat) : probeSem (probeCompile n) := Nat.succ_pos n' \
   "$base"$'\n''theorem probeThm (n : Nat) (_h : probeSem (probeCompile n)) : probeSem (probeCompile n) := Nat.succ_pos n'

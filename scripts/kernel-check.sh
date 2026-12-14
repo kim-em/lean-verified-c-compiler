@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Independent-kernel check (PLAN.md, *Proofs*, "Independent kernel";
 # *Testing*, item 11; docs/design/HYGIENE.md). Exports the full declaration
-# closure of the main theorems in scripts/main-theorems.txt with the
+# closure of the main theorems in scripts/main-theorems.txt and
+# scripts/main-proved.txt with the
 # toolchain's `leanexport` and checks the export with
 #   - nanoda (`nanoda_bin`, an independent kernel in Rust), which also
 #     refuses any axiom beyond propext, Classical.choice and Quot.sound and
@@ -33,6 +34,12 @@ v=$("$bin/nanoda_bin" --help 2>&1 | head -1)
 
 . scripts/main-theorems.sh
 [ "${#mt_names[@]}" -gt 0 ] || { echo "kernel-check: scripts/main-theorems.txt lists no theorem" >&2; exit 2; }
+# With the proved milestone-3 theorems of scripts/main-proved.txt.
+th_names=("${mt_names[@]}"); th_mods=("${mt_mods[@]}")
+mt_list=scripts/main-proved.txt mt_stmt=1; . scripts/main-theorems.sh
+for m in "${mt_mods[@]}"; do case " ${th_mods[*]} " in *" $m "*) ;; *) th_mods+=("$m") ;; esac; done
+mt_names=("${th_names[@]}" "${mt_names[@]}"); mt_mods=("${th_mods[@]}")
+mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 scratch=$(mktemp -d)
 probe=VerifiedCC/KernelProbe.lean
 cleanup() {

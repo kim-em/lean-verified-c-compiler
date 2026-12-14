@@ -1,0 +1,44 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Cfg
+import VerifiedCC.Compile.Error
+
+/-!
+# The target as an explicit parameter
+
+Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The target
+parameter*). PLAN.md (milestone 13) asks for the intermediate languages
+to stay target-neutral above instruction selection, with the target an
+explicit parameter from milestone 3. Everything above `Cfg` (the
+lowering, linearisation, the milestone-7 SSA passes and the milestone-8
+optimisations) and the memory bridge are target-neutral: they depend on
+the target only through the frontend's data layout (`CFrontend.Target`,
+sizes and alignments) and the flat layout's stack convention. A
+`Backend` is everything below `Cfg`: its machine language, selection,
+assignment and emission, and its artifact. Milestone 3 has one, `x64`
+(`Backend/X64.lean`); AArch64 (milestone 13) is a second value of this
+type, with its own correctness theorem against its own target semantics.
+
+Owner: lane G.
+-/
+
+namespace VerifiedCC.Backend
+
+open VerifiedCC.IR VerifiedCC.Compile
+
+structure Backend where
+  /-- The frontend's target name the back end compiles for. -/
+  target : String
+  /-- The machine language. -/
+  Mach : Type
+  /-- The artifact for one translation unit. -/
+  Obj : Type
+  /-- Instruction selection: total. -/
+  select : Cfg.Unit → Mach
+  /-- Register assignment and emission; fails only with internal errors
+  proved unreachable. -/
+  emit : Opts → Mach → Except CompileError Obj
+
+end VerifiedCC.Backend

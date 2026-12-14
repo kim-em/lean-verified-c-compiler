@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import Driver.CheckImage
 
 /-!
 # `lean-cc`: planning and running the build steps
@@ -93,7 +94,7 @@ def dropExt (p : String) : String :=
   | some e => (p.dropEnd (e.length + 1)).toString
   | none => p
 
-def isCompilable (i : Input) : Bool := i.lang == .c || i.lang == .cpp_output || i.lang == .fixture
+def isCompilable (i : Input) : Bool := i.lang == .c || i.lang == .cpp_output
 
 def langFlag : Lang → String
   | .asm => "assembler" | .asmCpp => "assembler-with-cpp" | .c => "c"
@@ -366,8 +367,11 @@ def planPreprocess (o : Options) (cpp : CppCommand) : Except String Plan := do
   return p
 
 /-- The plan for `-S`, `-c` and linking. `tmp` is a private temporary
-directory. -/
-def planBuild (o : Options) (cpp : CppCommand) (tmp : String) : Except String Plan := do
+directory. `linkOut`, if given, is where the link step writes instead of
+the output (`build`'s staging path, published only after the post-link
+step passes); nothing else derived from the output changes. -/
+def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option String := none) :
+    Except String Plan := do
   if o.stdinNoLang then throw "lean-cc: -E or -x required when input is from standard input"
   let ins := o.inputs
   let save := o.saveTemps.isSome
@@ -435,7 +439,7 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) : Except String Pl
           linkArgs := linkArgs.push i.path
     -- Without `-o`, gcc's own default (`a.out`) applies, and the link line
     -- is the one gcc itself would run (Meson's `-Wl,--version` probe).
-    p := p.push (.host "link" "gcc" (linkArgs ++ (match o.output with | some f => #["-o", f] | none => #[])))
+    p := p.push (.host "link" "gcc" (linkArgs ++ (match linkOut <|> o.output with | some f => #["-o", f] | none => #[])))
   return p
 
 /-- Quote one word as `-###` does. -/
@@ -579,7 +583,7 @@ def checkOutputNotInput (o : Options) : IO Unit := do
   if out == "-" || !(← System.FilePath.pathExists out) then return
   let outReal ← IO.FS.realPath out
   for i in o.inputs do
-    if i.lang != .fixture && i.path != "-" && (← System.FilePath.pathExists i.path) then
+    if i.path != "-" && (← System.FilePath.pathExists i.path) then
       if (← IO.FS.realPath i.path) == outReal then
         die s!"lean-cc: input file '{i.path}' is the same as output file"
 
@@ -721,9 +725,11 @@ Every file the build reads counts: the inputs, the files named by the
 words forwarded to the assembler and the linker (`forwardedReads`), and
 the files the host tools read for each input (`inputReads`: headers,
 `.include`d files), listed only if some file the build writes exists
-already. A file is read if it has the same real path or the same device
+already. `extra` are further files the build writes that no step names:
+the output a staged link is published to (`build`; PR 21's fifth review:
+`-o defs.h` must not replace a header a compiled source includes). A file is read if it has the same real path or the same device
 and inode (a hard link). Checked before any step runs, in every mode. -/
-def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
+def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : IO Unit := do
   let envDeps ← depEnvVars.filterMapM fun v => do
     match ← IO.getEnv v with
     | some val => if val.isEmpty then pure none else pure (some ((val.splitOn " ").headD val))
@@ -739,9 +745,12 @@ def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
     for w in writes do
       if w != "/dev/null" && (← System.FilePath.pathExists w) then
         ws := ws.push (w, ← IO.FS.realPath w)
+  for w in extra do
+    if w != "/dev/null" && (← System.FilePath.pathExists w) then
+      ws := ws.push (w, ← IO.FS.realPath w)
   if ws.isEmpty then return
   let mut named : List String := o.inputs.toList.filterMap fun i =>
-    if i.lang == .fixture || i.path == "-" then none else some i.path
+    if i.path == "-" then none else some i.path
   named := named ++ forwardedReads o
   let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-reads.XXXXXX"] }
   if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
@@ -749,9 +758,8 @@ def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
   try
     let mut n := 0
     for i in o.inputs do
-      if i.lang != .fixture then
-        named := named ++ (← inputReads o tmp n i)
-        n := n + 1
+      named := named ++ (← inputReads o tmp n i)
+      n := n + 1
   finally
     IO.FS.removeDirAll tmp
   let mut ins : Array (String × System.FilePath) := #[]
@@ -768,7 +776,7 @@ def checkWritesNotInputs (o : Options) (p : Plan) : IO Unit := do
 /-- Every input file must exist, as GCC checks before running anything. -/
 def checkInputsExist (o : Options) : IO Unit := do
   for i in o.inputs do
-    if i.lang != .fixture && i.path != "-" && !(← System.FilePath.pathExists i.path) then
+    if i.path != "-" && !(← System.FilePath.pathExists i.path) then
       die s!"lean-cc: error: {i.path}: No such file or directory"
 
 def mkTempDir : IO String := do
@@ -790,18 +798,199 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
 creating one. -/
 def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
 
+/-- The staging name in a directory: `.lean-cc-PID-N.tmp`, short and
+independent of the output's name (PR 21's ninth review: a valid output
+name near the file system's name-length limit would not fit with a
+suffix). -/
+def stagingName (pid n : Nat) : String := s!".lean-cc-{pid}-{n}.tmp"
+
+/-- The staging path of a link to `out`: a hidden file in `out`'s
+directory (so that publishing it is a `rename` within one file system),
+named after this process (`stagingName`), with the first `N` whose name
+is not taken. -/
+def stagingPath (out : String) : IO String := do
+  let fp := System.FilePath.mk out
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let pid ← IO.Process.getPID
+  let path (n : Nat) := if dir.isEmpty then stagingName pid.toNat n else (System.FilePath.mk dir / stagingName pid.toNat n).toString
+  for n in List.range 100 do
+    -- Taken: any entry, a dangling symbolic link included (not followed).
+    let taken ← match ← (System.FilePath.symlinkMetadata (path n)).toBaseIO with
+      | .ok _ => pure true
+      | .error _ => pure false
+    unless taken do return path n
+  die s!"lean-cc: {out}: no free staging name in its directory ({path 0} to {path 99} all exist)"
+
+/-- `p` is a symbolic link itself (not followed). -/
+def isSymlink (p : String) : IO Bool := do
+  match ← (System.FilePath.symlinkMetadata p).toBaseIO with
+  | .ok m => pure (m.type == .symlink)
+  | .error _ => pure false
+
+/-- The path `p` stands for, for comparing two names of one file: its
+real path if it exists; for a dangling symbolic link (PR 21's seventh
+review), the file a write through it creates, every link of the chain
+followed (`readlink -m`), and a link whose chain cannot be resolved (a
+loop) is refused; else its directory's real path with its file name (a
+file not yet created). -/
+def canonicalPath (p : String) : IO String := do
+  if ← System.FilePath.pathExists p then return (← IO.FS.realPath p).toString
+  if ← isSymlink p then
+    let out ← IO.Process.output { cmd := "readlink", args := #["-m", "--", p] }
+    -- Only `readlink`'s terminating newline is stripped: other trailing
+    -- whitespace is part of the target's name (PR 21's eighth review).
+    let r := if out.stdout.endsWith "\n" then String.ofList out.stdout.toList.dropLast else out.stdout
+    -- A loop resolves to a link of it (`readlink -m` stops there).
+    if out.exitCode != 0 || r.isEmpty || (← isSymlink r) then
+      die s!"lean-cc: {p}: a symbolic link whose target cannot be resolved; refused, as it may name the output"
+    return r
+  let fp := System.FilePath.mk p
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let dir := if dir.isEmpty then "." else dir
+  if ← System.FilePath.pathExists dir then
+    return ((← IO.FS.realPath dir) / (fp.fileName.getD "")).toString
+  return p
+
+/-- The names `p` may stand for: `canonicalPath`, and, for a symbolic
+link, the link's own place too (its directory's real path with its file
+name), which a rename replaces (PR 21's seventh review). -/
+def pathNames (p : String) : IO (List String) := do
+  let c ← canonicalPath p
+  unless ← isSymlink p do return [c]
+  let fp := System.FilePath.mk p
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let dir := if dir.isEmpty then "." else dir
+  if ← System.FilePath.pathExists dir then
+    return [c, ((← IO.FS.realPath dir) / (fp.fileName.getD "")).toString]
+  return [c, p]
+
+/-- `a` and `b` may name one file: a name in common (`pathNames`: a
+dangling symbolic link stands for the file a write through it creates;
+PR 21's seventh review), or, both existing, the same device and inode. -/
+def samePath (a b : String) : IO Bool := do
+  let nb ← pathNames b
+  if (← pathNames a).any nb.contains then return true
+  if (← System.FilePath.pathExists a) && (← System.FilePath.pathExists b) then
+    let ids ← fileIds #[a, b]
+    return ids[0]? == ids[1]?
+  return false
+
+/-- The files a staged build writes that no step of the plan names: the
+time report (`--time-report=FILE`, written after the build, whether it
+succeeded or not; PR 21's sixth review). -/
+def unplannedWrites (o : Options) : List String := o.timeReport.toList
+
+/-- The files the steps of `p` name as their outputs (`Step.writes`), and
+`unplannedWrites`: the writes known without running gcc's plan
+(`checkAuxNotFinal` adds those gcc plans for each host step). -/
+def namedWrites (o : Options) (p : Plan) : List String :=
+  p.steps.toList.flatMap Step.writes ++ unplannedWrites o
+
+/-- A staged build writes nothing at its final destination but by the
+rename after the check (PR 21's fifth and sixth reviews): any other write
+at the final output `final` would happen before the check (or, for the
+time report, after it, whatever its outcome), over an existing output,
+and stay there when the check fails. So every planned write is compared
+with `final`: of each host `gcc` step those gcc plans (`gccWrites`: a
+linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, `-save-temps`
+files), of the other steps those they name (a dependency file's copy to
+its place), and the time report (`unplannedWrites`); the staged image
+`staged` excepted. Checked before any step runs. -/
+def checkAuxNotFinal (o : Options) (p : Plan) (staged final : String) : IO Unit := do
+  let mut writes : List String := unplannedWrites o
+  for s in p.steps do
+    let ws ← match s with
+      | .host _ "gcc" args _ => do
+        match ← gccWrites args with
+        | some (fs, _) => pure fs
+        | none => pure s.writes
+      | _ => pure s.writes
+    writes := writes ++ ws
+  for w in writes do
+    unless ← samePath w staged do
+      if ← samePath w final then
+        die s!"lean-cc: {final}: the build also writes '{w}' there (an auxiliary output aliasing the output: a linker map, a dependency file, the time report); it would be written outside the linked-image check, so it is refused"
+
+/-- Why a link staged under a temporary name (`stagingPath`) cannot be
+carried out as asked (PR 21's sixth review), given which names are
+directories (`isDir`): the linker derives some of its auxiliary outputs
+from its `-o`, which is then the staging name, not the published one. A
+link map named by a directory (`-Wl,-Map=DIR`, which GNU ld writes to
+`DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
+(`--dependency-file`, whose make rule names `OUT` as its target) and
+`--force-exe-suffix` (which writes `OUT.exe`) are refused; a map named
+explicitly by a file is not affected. The forwarded words are those the
+linker reads (`linkerWords`, with their operands). -/
+def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
+  let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  as.findSome? fun
+    | .opt s (some v) ws =>
+      let src := " ".intercalate ws
+      if s.slotName == "map" && v != "-" && (v.contains '%' || isDir v) then
+        some s!"lean-cc: '{src}': the linker names this map after its output, which a checked link writes under a temporary name before publishing it; name the map file explicitly (-Wl,-Map=FILE)"
+      else if s.slotName == "deps" then
+        some s!"lean-cc: '{src}': the linker's dependency file names its output as the target, which a checked link writes under a temporary name before publishing it; not supported for a checked link"
+      else none
+    | .opt s none ws =>
+      if s.name == "--force-exe-suffix" || s.name == "-force-exe-suffix" then
+        some s!"lean-cc: '{" ".intercalate ws}': the linker would also write its output with .exe appended, under the temporary name a checked link uses; not supported for a checked link"
+      else none
+    | _ => none
+
+/-- `stagedLinkProblem`, with the file system's directories. -/
+def checkStagedLink (o : Options) : IO Unit := do
+  let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  let mut dirs : List String := []
+  for a in as do
+    if let .opt s (some v) _ := a then
+      if s.slotName == "map" && (← System.FilePath.isDir v) then dirs := v :: dirs
+  if let some e := stagedLinkProblem o (dirs.contains ·) then die e
+
+/-- How a staged link publishes its output `final` (PR 21's fifth
+review): renamed over a regular file or a new name (`.file`), discarded
+after the check for `/dev/null` (`.discard`: the image is staged in the
+private directory, as no file can be renamed over the device), refused
+for any other existing file that is not a regular one (a device, a
+directory, a FIFO: renaming over it would replace it, not write to it). -/
+inductive Publish where
+  | file
+  | discard
+  deriving BEq
+
+def publishMode (final : String) : IO Publish := do
+  unless ← System.FilePath.pathExists final do return .file
+  if (← canonicalPath final) == "/dev/null" then return .discard
+  let md ← System.FilePath.metadata final
+  if md.type == .file then return .file
+  die s!"lean-cc: {final}: not a regular file; a checked link publishes its image by renaming it over the output, so only a regular file, a new name or /dev/null is supported"
+
 /-- `-S`, `-c` and linking, with `compile` as the backend. The backend gets
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
-`placeholderRefusal`), so that none is accepted without being carried
+`verifiedRefusal`), so that none is accepted without being carried
 out. `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
 after a link has succeeded (not under `-###`), on the linked file: the
-linked-image check (`Driver/CheckImage.lean`). -/
+linked-image check (`Driver/CheckImage.lean`). It gets the path of the
+file to check and the output's name (for diagnostics).
+
+With `stage`, the link writes to a staging path in the output's
+directory (`stagingPath`), `postLink` checks that file, and only then is
+it renamed to the output: an image the check rejects (or a link or check
+that fails) is removed and never published, so a timestamp-based build
+cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
+link to the output itself. The output is a write of the build, checked
+against its inputs (`checkWritesNotInputs`), and no other write of the
+build may be it (`checkAuxNotFinal`: a linker map, a dependency file, the
+time report), nor may the linker derive an auxiliary output from the
+staging name (`checkStagedLink`; PR 21's sixth review); a link to `/dev/null` is staged
+privately, checked and discarded, and one to another non-regular file is
+refused (`publishMode`; PR 21's fifth review). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
     (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
-    (preflight : IO Unit := pure ()) (postLink : String → IO Unit := fun _ => pure ()) :
+    (preflight : IO Unit := pure ()) (postLink : String → String → IO Unit := fun _ _ => pure ())
+    (stage : Bool := false) :
     IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
@@ -816,52 +1005,245 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     | .ok p => preflight; execute ref o (compile o.codegen) p
     return
   checkInputsExist o
+  -- Without `-o`, gcc links to `a.out`.
+  let final := o.output.getD "a.out"
+  let staging := stage && o.mode == .link
+  let publish ← if staging then publishMode final else pure .file
   let tmp ← mkTempDir
+  let staged ← if !staging then pure none
+    else if publish == .discard then pure (some (tmp ++ "/discarded.out"))
+    else some <$> stagingPath final
   try
-    match planBuild o cpp tmp with
+    match planBuild o cpp tmp staged with
     | .error e => die e
     | .ok p =>
       preflight
-      checkWritesNotInputs o p
-      execute ref o (compile o.codegen) p
-      -- Without `-o`, gcc links to `a.out`.
-      if o.mode == .link then postLink (o.output.getD "a.out")
+      -- The final output is written too, by the rename (PR 21's fifth review).
+      checkWritesNotInputs o p (if staging then [final] else [])
+      if let some s := staged then
+        checkStagedLink o
+        unless publish == .discard do checkAuxNotFinal o p s final
+      let run : IO Unit := do
+        execute ref o (compile o.codegen) p
+        if o.mode == .link then
+          postLink (staged.getD final) final
+          if let some s := staged then
+            if publish == .discard then IO.FS.removeFile s else IO.FS.rename s final
+      let unstage : IO Unit := do
+        if let some s := staged then
+          if ← System.FilePath.pathExists s then IO.FS.removeFile s
+      tryCatch run fun e => do unstage; throw e
   finally
     IO.FS.removeDirAll tmp
 
-/-! ## What the placeholder backend honours -/
+/-! ## What the verified backend honours -/
 
-/-- The flags asking for code-generation settings that the placeholder
-backend (milestone 1's, which compiles the fixture inputs) does not carry
-out. Its output keeps the frame pointer, calls through the PLT, addresses
-data PC-relatively (so it is PIE-compatible, and also links without PIE),
-gives every definition default visibility in `.text`, `.data` or `.bss`,
-contains no debug information, no CFI, no `.ident` and no path but the
-fixture's own file name, and gives no library function its library
-semantics. So it honours every setting except: debug information, a
-visibility other than `default`, per-function or per-object sections,
-omitting the frame pointer, either kind of unwind tables, `-fexceptions`
-and `-fno-plt`. -/
-def placeholderUnhonoured (c : Codegen) : Array String :=
+/-- The flags asking for code-generation settings that the verified
+backend (`Compile.compileUnit`, which compiles every C input) does not
+carry out. Its output addresses code and data PC-relatively and calls
+directly (so it is PIE-compatible, and also links without PIE), keeps no
+frame pointer (frames are addressed from `%rsp`), gives every definition
+default visibility in `.text`, `.data` or `.bss`, contains no debug
+information, no CFI, no `.ident` and no path, and gives no library
+function its library semantics. So it honours every setting except: debug
+information, a visibility other than `default`, per-function or
+per-object sections, keeping the frame pointer, either kind of unwind
+tables, `-fexceptions` and `-fno-plt`. -/
+def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
     | .default => #[] | .hidden => #["-fvisibility=hidden"]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
   (if c.functionSections then #["-ffunction-sections"] else #[]) ++
   (if c.dataSections then #["-fdata-sections"] else #[]) ++
-  (if c.omitFramePointer == some true then #["-fomit-frame-pointer"] else #[]) ++
+  (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
   (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++
   (if c.asyncUnwindTables == some true then #["-fasynchronous-unwind-tables"] else #[]) ++
   (if c.exceptions then #["-fexceptions"] else #[]) ++
   (if c.plt then #[] else #["-fno-plt"])
 
-/-- The refusal of the placeholder backend: for a fixture input, the first
-setting it does not honour. C input is refused by the compilation itself
-(it needs `lean-c-frontend`), whatever the settings. -/
-def placeholderRefusal (c : Codegen) (i : Input) : Option String :=
-  if i.lang != .fixture then none else
-    (placeholderUnhonoured c)[0]?.map fun f =>
-      rejectMsg f s!"the placeholder backend that compiles '{i.path}' does not implement it (docs/DRIVER.md, Code-generation settings)"
+/-- The refusal of the verified backend: for a C input, the first setting
+it does not honour. -/
+def verifiedRefusal (c : Codegen) (i : Input) : Option String :=
+  if i.lang != .c then none else
+    (verifiedUnhonoured c)[0]?.map fun f =>
+      rejectMsg f s!"the verified backend that compiles '{i.path}' does not implement it (docs/DRIVER.md, Code-generation settings)"
+
+/-! ## The link and the linked-image check -/
+
+/-- A link without the C library: `-nostdlib` on the link line. The
+linked-image check reads such an image (static, non-PIE, every byte of it
+from our units and the user's own objects): the driver links it
+statically with its own startup code (`freestandingLink`). Any other
+link of C compiled here links the host C library dynamically
+(`hostLink`); the check is mandatory on both, unless the user asks for an
+image outside its scope (`uncheckedReason`). -/
+def isFreestanding (o : Options) : Bool := hasDriverFlag o.items "-nostdlib"
+
+/-- The driver's startup code for a freestanding link (a foreign
+component, the environment's): the loader enters at `_start`, which calls
+`main` with the stack aligned as at a call (psABI 3.4.1: `%rsp` is
+16-byte aligned at process entry), and ends the process with `main`'s
+result as the exit status (`exit_group`), as returning from `main` does
+(C11 5.1.2.2.3) when no `atexit` handler or stream needs flushing. The
+return site of the call is the environment's return label
+`__vcc_env_ret` (`CheckImage.defaultEnvRet`), the label the check asks
+for. -/
+def startupAsm : String :=
+  "\t.text\n\t.globl _start\n\t.type _start, @function\n_start:\n\tcall main\n" ++
+  "\t.globl __vcc_env_ret\n__vcc_env_ret:\n\tmovl %eax, %edi\n\tmovl $231, %eax\n\tsyscall\n\thlt\n" ++
+  "\t.size _start, .-_start\n\t.section .note.GNU-stack,\"\",@progbits\n"
+
+/-- The link arguments the driver adds in front of the user's for a
+freestanding link: a static non-PIE executable with the relocations kept
+(`--emit-relocs`, which the check reads), and the startup object `start`
+first. -/
+def freestandingArgs (start : String) : Array String :=
+  #["-static", "-no-pie", "-Wl,--emit-relocs", start]
+
+/-- The options of a freestanding link: `freestandingArgs` before the
+user's link items (as link arguments, not inputs, so that no input-derived
+name changes). -/
+def freestandingLink (o : Options) (start : String) : Options :=
+  { o with items := (freestandingArgs start).map LinkItem.arg ++ o.items }
+
+/-- The link arguments the driver adds in front of the user's for any
+other link of C compiled here (a link with the host C library): a non-PIE
+executable, with every dynamic symbol bound at load time (`-z now`, no
+lazy binding) and the relocations kept (`--emit-relocs`), the
+executables the linked-image check reads (`CheckImage.dynLinkFlags`,
+the one place these flags are set; docs/design/LINKING.md, *Dynamically
+linked executables*). The user's own arguments come later and win: a
+`-pie`, `-static` or `-z lazy` of theirs is outside the check's scope
+(`uncheckedReason`). -/
+def hostLinkArgs : Array String :=
+  CheckImage.dynLinkFlags.toArray
+
+/-- The options of a link of C compiled here with the host C library:
+`hostLinkArgs` before the user's link items (as link arguments, not
+inputs). -/
+def hostLink (o : Options) : Options :=
+  { o with items := hostLinkArgs.map LinkItem.arg ++ o.items }
+
+/-- The `-z` keywords of the user's link items: the operands of the
+driver's `-z KEYWORD` (`driverLinkArgs`), then those the linker reads
+from `-Wl,…` and `-Xlinker` (`-z KEYWORD` or `-zKEYWORD`), read with their
+operands (`ldArgs`: in `-Wl,-Map,-z,-z,now` the map is `-z`; PR 21's fifth
+review). -/
+def zKeywords (items : Array LinkItem) : List String :=
+  ((driverLinkArgs items).filterMap fun (a, v) => if a == "-z" then v else none) ++
+    (ldArgs items).filterMap fun a => if a.name? == some "-z" then a.value? else none
+
+/-- A partial (relocatable) link, `-r` (the driver's, or the linker's
+`-r`, `-i`, `--relocatable` or `-Ur`, which `parse` also makes the
+driver's): its output is an object, not an executable, so it gets no
+startup code, no C library flags and no linked-image check; the image is
+checked when it is linked into an executable (PR 21's fourth review).
+Both are read with their operands (`hasDriverFlag`, `ldPartialLink`), so
+that `-Wl,-Map,-r` (a map named `-r`) or `-T -r` (a script named `-r`)
+is a link of an executable and checked (PR 21's fifth review). -/
+def isPartialLink (o : Options) : Bool :=
+  hasDriverFlag o.items "-r" || ldPartialLink o.items
+
+/-- The effective position independence of a link: the last of the
+driver's `-pie` and `-no-pie` wins (they negate each other in GCC), so
+`-pie -no-pie` is not a PIE. `none` if neither is given. -/
+def effectivePie (items : Array LinkItem) : Option Bool :=
+  (driverLinkArgs items).foldl (fun acc it => match it with
+    | ("-pie", none) => some true
+    | ("-no-pie", none) => some false
+    | _ => acc) none
+
+/-- The effective binding of a link: the last of the `-z lazy` and
+`-z now` keywords in the order the linker reads them (`zKeywords`: the
+driver's `-z KEYWORD`s, which GCC passes before the `-Wl,…` words, then
+those), so `-Wl,-z,lazy,-z,now` binds eagerly. -/
+def effectiveLazy (items : Array LinkItem) : Bool :=
+  (zKeywords items).foldl (fun acc k => if k == "lazy" then true else if k == "now" then false else acc) false
+
+/-- Why a link of C compiled here with the host C library is outside the
+linked-image check's scope, as the user asked for: a position-independent
+executable (`-pie`), a static glibc (`-static`: IFUNC, TLS and IRELATIVE
+relocations the reader refuses) or lazy binding (`-z lazy`). Each is
+decided on the effective options of the link the driver runs (`hostLink`:
+the driver's own flags first, then the user's, in link order;
+`effectivePie`, `effectiveLazy`), so that a later `-no-pie` or `-z now`
+of the user's, which makes the image one the check reads, is checked.
+(`-static` has no negation in GCC: given anywhere, it holds.) Every other
+such link is checked (docs/TRUST.md, *The linked-image check in the
+driver*). Were one missed, the check itself refuses the image (a PIE is
+`ET_DYN`, lazy binding and a static glibc's relocations are reader
+errors), so the build fails rather than passing unchecked. -/
+def uncheckedReason (o : Options) : Option String :=
+  let items := (hostLink o).items
+  if effectivePie items == some true then some "-pie links a position-independent executable"
+  else if hasDriverFlag items "-static" then some "-static links the host C library statically"
+  else if effectiveLazy items then some "-z lazy binds the C library's functions lazily"
+  else none
+
+/-- Does the plan `p` for the options `o` link an executable: a final
+(not partial, `isPartialLink`) link step? -/
+def Plan.linksExecutable (o : Options) (p : Plan) : Bool :=
+  o.mode == .link && !isPartialLink o && p.steps.any fun
+    | .host "link" .. => true
+    | _ => false
+
+/-- The units the plan `p` compiles here (its `.compile` steps): the
+units the linked-image check runs with. -/
+def Plan.compiledUnits (p : Plan) : Nat :=
+  p.steps.foldl (fun n s => match s with | .compile .. => n + 1 | _ => n) 0
+
+/-- A final link of an executable for which the plan compiles no unit
+here (PR 21's ninth and tenth reviews), decided from the build plan, not
+from the kinds of the inputs: the driver does not know the units of what
+it links (objects compiled earlier by `lean-cc -c`, a partial link
+`lean-cc -r` of C, an archive named by `-l`, assembly made by `lean-cc
+-S`, …), so it cannot run the linked-image check on the image. The
+plan's shape (which steps compile, whether one links) does not depend on
+the preprocessor command or the scratch directory, so it is planned with
+`hostCpp` and `dryRunScratch`. An invocation that builds nothing (a
+query such as `--version` or `-print-*`, `-M`, `-fsyntax-only`, or no
+items at all: `-v`, `-###` alone) and one the planner rejects (which
+fails when built) are not such links. -/
+def uncheckedFinalLink (o : Options) : Bool :=
+  o.queries.isEmpty && !o.depsOnly && !o.syntaxOnly && !o.items.isEmpty &&
+    match planBuild o hostCpp dryRunScratch with
+    | .ok p => p.linksExecutable o && p.compiledUnits == 0
+    | .error _ => false
+
+/-- Why a link cannot go ahead, decided before anything runs: under
+`-fvcc-require-image-check`, a final link for which the plan compiles no
+unit here (`uncheckedFinalLink`, which the driver cannot check; PR 21's
+ninth and tenth reviews);
+and for a link of C compiled here, an effective `-pie` with a
+freestanding link (the check reads static non-PIE executables), and,
+under `-fvcc-require-image-check`, a link outside the check's scope
+(`uncheckedReason`). A partial link (`-r`, `isPartialLink`) is an object,
+which the check does not cover: a final link of it alone is
+`uncheckedFinalLink`. -/
+def linkRefusal (o : Options) : Option String :=
+  if o.requireImageCheck && uncheckedFinalLink o then
+    some "lean-cc: -fvcc-require-image-check: a link of an executable with no C compiled in this invocation: the driver does not know the units of what it links (objects, archives, -l libraries, assembly), so the linked-image check cannot run (docs/DRIVER.md); link the .c sources in one invocation, or check the image with lean-cc --check-image=FILE --c-unit=FILE.c..."
+  else if o.mode != .link || !o.inputs.any (·.lang == .c) || isPartialLink o then none
+  else if isFreestanding o && effectivePie o.items == some true then
+    some (rejectMsg "-pie" "a freestanding link (-nostdlib) of C is static and non-PIE, the executables the linked-image check reads")
+  else if o.requireImageCheck && !isFreestanding o then
+    (uncheckedReason o).map fun r =>
+      s!"lean-cc: -fvcc-require-image-check: {r}, an image the linked-image check cannot read (docs/DRIVER.md)"
+  else none
+
+/-- The note for a link of C compiled here that the linked-image check
+cannot read (`uncheckedReason` gives `why`): printed on standard error,
+so that the check is never skipped silently. -/
+def uncheckedNote (out why : String) : String :=
+  s!"lean-cc: note: {out}: the linked-image check was not run: {why}, outside the check's scope (docs/TRUST.md); -fvcc-require-image-check refuses such a link"
+
+/-- The note for a final link with no C compiled in this invocation
+(`uncheckedFinalLink`), which the driver does not check: printed on
+standard error, so that the check is never skipped silently (PR 21's
+ninth and tenth reviews). -/
+def uncheckedFinalNote (out : String) : String :=
+  s!"lean-cc: note: {out}: the linked-image check was not run: a link of an executable with no C compiled in this invocation (the driver does not know the units of what it links); check it with lean-cc --check-image={out} --c-unit=FILE.c...; -fvcc-require-image-check refuses such a link"
 
 /-! ## Informational queries -/
 

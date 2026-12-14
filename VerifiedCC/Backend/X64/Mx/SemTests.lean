@@ -1,0 +1,457 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Backend.X64.Mx.Sem
+
+/-!
+# Regression tests of the `Mx` semantics, independent of the proofs
+
+These import only the definitions (`Mx`, `Mx.Sem`), so that a change to a
+definition is checked here even when it also breaks a proof downstream.
+`scripts/mutation-check.sh` checks that each rejects its mutation
+(docs/design/MUTATIONS.md, *Milestone 3, lane D*):
+
+* widths (`Regs.setW`): `add32_zero_extends` (a 32-bit write clears the
+  upper half), `mov8_zero_extends` (so does an 8-bit write, without
+  sign extension);
+* division (`exec`, `.div`): `div_zero_wrong`, `sdiv_overflow_wrong` (the
+  hardware faults: undefined), `udiv_same_defined` (the same bits,
+  unsigned, are defined), `sdiv_truncates` (towards zero), `srem_sign`;
+* shifts (`shiftMask`): `shl32_masks`, `shl64_masks`, `shl8_wide` (an
+  8-bit shift by 9 is not masked to 1), `sar_fills`;
+* comparisons (`Cond.eval`): `setcc_signed`, `setcc_unsigned`;
+* addresses and memory (`addrOf`, `loadBytes`, `storeBytes`,
+  `Act.reserved`, `readOnly`): `store_slot_ok`, `store_retaddr_wrong`,
+  `store_spill_wrong`, `load_unmapped_wrong`, `store_readonly_wrong`,
+  `load_le` (little-endian), `lea_slot` (a slot at `B - off`);
+* writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
+  `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
+  `store_padding_wrong` (padding after a read-only object),
+  `store_foreign_wrong` (mapped foreign bytes),
+  `store_heap_over_rodata_wrong` (an allocation of the environment does
+  not make the units' symbols writable);
+* the boundary (`Step`): `inc_trace` (a call in, the body, the return
+  out; the environment calls `inc` at its address), `callIn_wrong_width_envBad`,
+  `callIn_unknown_envBad`, `callIn_object_addr_envBad` and
+  `callIn_unknown_impossible` (a call in at an address where no function
+  is defined is a violation after permitted operations),
+  `envStep_output`, `envStep_alloc_heap`, `envStep_retaddr_envBad`,
+  `envStep_needs_pending` (operations during a pending external call),
+  `env_write_retaddr_envBad`, `env_write_readonly_envBad`,
+  `env_write_retaddr_not_ok`, `env_alloc_unmapped_not_ok` (an
+  allocation covers mapped bytes, and the environment may not map a
+  function's address), `env_alloc_mapped_ok`, `env_scribble_alloc_kept`
+  (a live allocation of the environment is not private to it),
+  `retOut_heap` (the environment resumes with the live allocations), `callInt_fault` (a frame below the stack's
+  lowest address faults), `edge_simultaneous` (block parameters are
+  assigned simultaneously).
+-/
+
+namespace VerifiedCC.Backend.X64.Mx.SemTests
+
+open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
+open VerifiedCC.Bridge.Flat (FMem)
+
+def r (i : Nat) : VReg := ⟨i⟩
+
+/-- A frame of 24 bytes: slot 0 (8 bytes) at `B - 16`; the return
+address at `B - 8`, a spill slot at `B - 24`. -/
+def fr : FrameLayout := { size := 24, slotOff := fun s => if s = 0 then some 16 else none }
+
+/-- The body of `inc`. -/
+def incB : Block := { params := [], body := [.alu .add .b32 (r 1) (r 0) (.imm 1)], term := .ret (some (.b32, r 1)) }
+
+/-- `inc(x) = x + 1`, at 32 bits. -/
+def incF : Func :=
+  { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 8, align := 8 }], params := [(.b32, r 0)], entry := 0, blocks := [(0, incB)] }
+
+/-- `deep()` calls `inc`; its frame is large. -/
+def deepF : Func :=
+  { name := { name := "deep" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0,
+    blocks := [(0, { params := [], body := [.call { name := "inc" } [⟨.b32, true, r 0⟩] none], term := .ret none })] }
+
+/-- A read-only global `k` of 8 bytes. -/
+def kG : Lc.Global := { name := { name := "k" }, size := 8, align := 8, readOnly := true, init := some #[] }
+
+def U : Unit := { target := "x86_64-linux", globals := [kG], decls := [], funcs := [incF, deepF] }
+
+/-- `deep`'s frame: `0x2F8` bytes, no slots. -/
+def deepFr : FrameLayout := { size := 0x2F8, slotOff := fun _ => none }
+
+def FL : FlatLayout :=
+  { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else if s = ⟨none, "k"⟩ then some 0x2000 else none,
+    frame := fun s => if s = ⟨none, "inc"⟩ then some fr else if s = ⟨none, "deep"⟩ then some deepFr else none,
+    stackLo := 0x100, top := 0x400 }
+
+/-- The stack `[0x100, 0x400)` and the global `k` at `0x2000` are mapped. -/
+def mem0 : FMem := fun x =>
+  if 0x100 ≤ x ∧ x < 0x400 then some 0 else if 0x2000 ≤ x ∧ x < 0x2008 then some (BitVec.ofNat 8 (x - 0x1FF0))
+  else none
+
+def act0 (ρ : Regs) : Act := { unit := 0, fn := incF, base := 0x400, frame := fr, outSP := 0x400, regs := ρ, heap := [] }
+
+def run (ρ : Regs) (i : Instr) : Res (Regs × FMem) :=
+  exec [U] FL (act0 ρ).reserved (act0 ρ) mem0 i
+
+def regAfter (ρ : Regs) (i : Instr) (x : VReg) : Option (BitVec 64) :=
+  match run ρ i with
+  | .ok (ρ', _) => some (ρ' x)
+  | _ => none
+
+def isWrong {α : Type} : Res α → Bool
+  | .wrong => true
+  | _ => false
+
+def regs2 (a b : BitVec 64) : Regs := fun x => if x = r 0 then a else if x = r 1 then b else 0xAAAAAAAAAAAAAAAA
+
+/-! ### Widths -/
+
+theorem add32_zero_extends :
+    regAfter (regs2 0xFFFFFFFF00000005 0xFFFFFFFFFFFFFFFF) (.alu .add .b32 (r 1) (r 0) (.imm 1)) (r 1) = some 6 := by
+  decide
+
+theorem mov8_zero_extends :
+    regAfter (regs2 0x12F4 0xFFFFFFFFFFFFFFFF) (.mov .b8 (r 1) (.reg (r 0))) (r 1) = some 0xF4 := by
+  decide
+
+/-! ### Division -/
+
+theorem div_zero_wrong : isWrong (run (regs2 7 0) (.div false .b32 (some (r 2)) none (r 0) (r 1))) = true := by
+  decide
+
+theorem sdiv_overflow_wrong :
+    isWrong (run (regs2 0x80000000 0xFFFFFFFF) (.div true .b32 (some (r 2)) none (r 0) (r 1))) = true := by decide
+
+theorem udiv_same_defined :
+    regAfter (regs2 0x80000000 0xFFFFFFFF) (.div false .b32 (some (r 2)) none (r 0) (r 1)) (r 2) = some 0 := by
+  decide
+
+theorem sdiv_truncates :
+    regAfter (regs2 0xFFFFFFF9 2) (.div true .b32 (some (r 2)) none (r 0) (r 1)) (r 2) = some 0xFFFFFFFD := by
+  decide
+
+theorem srem_sign :
+    regAfter (regs2 0xFFFFFFF9 2) (.div true .b32 none (some (r 2)) (r 0) (r 1)) (r 2) = some 0xFFFFFFFF := by
+  decide
+
+/-! ### Shifts -/
+
+theorem shl32_masks : regAfter (regs2 1 33) (.shift .shl .b32 (r 2) (r 0) (.reg (r 1))) (r 2) = some 2 := by
+  decide
+
+theorem shl64_masks : regAfter (regs2 1 65) (.shift .shl .b64 (r 2) (r 0) (.reg (r 1))) (r 2) = some 2 := by
+  decide
+
+theorem shl8_wide :
+    regAfter (regs2 1 9) (.shift .shl .b8 (r 2) (r 0) (.reg (r 1))) (r 2) = some 0 := by decide
+
+theorem sar_fills :
+    regAfter (regs2 0x80000000 4) (.shift .sar .b32 (r 2) (r 0) (.reg (r 1))) (r 2) = some 0xF8000000 := by decide
+
+/-! ### Comparisons -/
+
+theorem setcc_signed :
+    regAfter (regs2 0xFFFFFFFF 1) (.setcc .b32 .l (r 2) (r 0) (.reg (r 1))) (r 2) = some 1 := by decide
+
+theorem setcc_unsigned :
+    regAfter (regs2 0xFFFFFFFF 1) (.setcc .b32 .b (r 2) (r 0) (.reg (r 1))) (r 2) = some 0 := by decide
+
+/-! ### Memory -/
+
+def memAfter (ρ : Regs) (i : Instr) (x : Nat) : Option (Option (BitVec 8)) :=
+  match run ρ i with
+  | .ok (_, m) => some (m x)
+  | _ => none
+
+theorem store_slot_ok : memAfter (regs2 0x0102 0) (.store .b16 { base := .slot 0 } (.reg (r 0))) 0x3F1 = some (some 1) := by
+  decide
+
+theorem store_retaddr_wrong :
+    isWrong (run (regs2 0 0) (.store .b8 { base := .slot 0, disp := 8 } (.imm 0))) = true := by decide
+
+theorem store_spill_wrong :
+    isWrong (run (regs2 0 0) (.store .b8 { base := .slot 0, disp := -1 } (.imm 0))) = true := by decide
+
+theorem load_unmapped_wrong :
+    isWrong (run (regs2 0x400 0) (.mov .b8 (r 1) (.mem { base := .reg (r 0) }))) = true := by decide
+
+theorem store_readonly_wrong :
+    isWrong (run (regs2 0 0) (.store .b8 { base := .sym { name := "k" }, disp := 7 } (.imm 0))) = true := by decide
+
+/-! ### Writable bytes
+
+A unit with the read-only `k` (8 bytes at `0x2000`), the writable `w` (4
+bytes at `0x2010`) and the declared external `y` (4 bytes at `0x2020`),
+over a memory that also maps the padding `[0x2008, 0x2010)` after `k`
+and foreign bytes `[0x5000, 0x5010)`. A program store may write only the
+stack, the units' objects that are not read-only, and the environment's
+live allocations outside the units' symbols (`writable`). -/
+
+def wG : Lc.Global := { name := { name := "w" }, size := 4, align := 4, readOnly := false, init := some #[] }
+def yG : Lc.Global := { name := { name := "y" }, size := 4, align := 4, readOnly := false, init := none }
+
+def UW : Unit := { target := "x86_64-linux", globals := [kG, wG, yG], decls := [], funcs := [incF] }
+
+def FLW : FlatLayout :=
+  { symAddr := fun s => if s = ⟨none, "k"⟩ then some 0x2000 else if s = ⟨none, "w"⟩ then some 0x2010
+      else if s = ⟨none, "y"⟩ then some 0x2020 else none,
+    frame := fun _ => none, stackLo := 0x100, top := 0x400 }
+
+def memW : FMem := fun x =>
+  if (0x100 ≤ x ∧ x < 0x400) ∨ (0x2000 ≤ x ∧ x < 0x2030) ∨ (0x5000 ≤ x ∧ x < 0x5010) then some 0 else none
+
+/-- A store of one byte at the address in `r 0`, by an activation with
+live allocations `h`. -/
+def storeAt (x : BitVec 64) (h : Flat.Heap) : Res (Regs × FMem) :=
+  exec [UW] FLW (fun _ => false) { act0 (regs2 x 0) with heap := h } memW
+    (.store .b8 { base := .reg (r 0) } (.imm 1))
+
+theorem store_global_ok : isWrong (storeAt 0x2013 []) = false := by decide
+theorem store_declared_ok : isWrong (storeAt 0x2020 []) = false := by decide
+theorem store_stack_ok : isWrong (storeAt 0x200 []) = false := by decide
+theorem store_rodata_wrong : isWrong (storeAt 0x2007 []) = true := by decide
+/-- Padding after a read-only object is mapped but not writable. -/
+theorem store_padding_wrong : isWrong (storeAt 0x2008 []) = true := by decide
+/-- Foreign mapped bytes are not known to be writable ... -/
+theorem store_foreign_wrong : isWrong (storeAt 0x5000 []) = true := by decide
+/-- ... unless they are a live allocation of the environment ... -/
+theorem store_heap_ok : isWrong (storeAt 0x5000 [(0x5000, 0x5010)]) = false := by decide
+/-- ... which makes no symbol of the units writable. -/
+theorem store_heap_over_rodata_wrong : isWrong (storeAt 0x2000 [(0x2000, 0x2010)]) = true := by decide
+
+theorem load_le :
+    regAfter (regs2 0 0) (.mov .b16 (r 1) (.mem { base := .sym { name := "k" }, disp := 1 })) (r 1) = some 0x1211 := by
+  decide
+
+theorem lea_slot : regAfter (regs2 0 0) (.lea (r 1) { base := .slot 0, disp := 2 }) (r 1) = some 0x3F2 := by decide
+
+/-! ### The boundary -/
+
+def L := lts [U] FL
+
+theorem scr {Pv : Nat → Prop} {lo sp : Nat} {m : FMem} : Flat.Scribble Pv lo sp m m :=
+  fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩
+
+/-- The registers of `inc` after the call in with argument 5. -/
+def ρin : Regs := fun x => if x = r 0 then 5 else 0
+
+/-- The environment calls `inc(5)`; it returns 6. -/
+theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [], .retOut (some (.mk 32 6))]
+    (.wait [] m' 0x400 []) := by
+  refine ⟨mem0, ?_⟩
+  have h1 : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] []))
+      (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) := by
+    exact Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
+      ⟨mem0, mem0, scr, .nil, scr⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
+      (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
+  have h2 : L.step (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) none
+      (.run { enter 0 incF fr 0x400 0x400 ρin [] with regs := ρin.setW .b32 (r 1) 6 } [] (.ret (some (.b32, r 1))) []
+        mem0) :=
+    Step.exec (a := enter 0 incF fr 0x400 0x400 ρin []) rfl
+  have h3 : L.step (.run { enter 0 incF fr 0x400 0x400 ρin [] with regs := ρin.setW .b32 (r 1) 6 } []
+      (.ret (some (.b32, r 1))) [] mem0) (some (.retOut (some (.mk 32 6)))) (.wait [] mem0 0x400 []) :=
+    Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩)
+  exact .step h1 (.step h2 (.step h3 (.refl _)))
+
+/-- A call in with a 64-bit argument for the 32-bit parameter breaks
+the contract. -/
+theorem callIn_wrong_width_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 64 5] [])) .envWrong :=
+  Step.envBad (Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+
+/-- A call in at an address where no unit defines a function is a contract violation, after
+permitted operations; with operations that are neither permitted nor
+rejected (a read of `k`'s first byte, which holds `0x10`, not private to
+the environment, seeing 0) the response is impossible: no violation (as
+`Cfg.EnvWrong`). -/
+theorem callIn_unknown_envBad : L.step (init FL mem0) (some (.callIn 0x3000 [] [])) .envWrong :=
+  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+
+theorem callIn_unknown_impossible :
+    ¬ L.step (init FL mem0) (some (.callIn 0x3000 [] [.read 0x2000 0])) .envWrong := by
+  intro h
+  cases h with
+  | envBad hw =>
+    have hk : (⟨none, "k"⟩, 8) ∈ symsOf [U] := by simp [symsOf, U, kG, Cfg.symOfRef]
+    have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) FL.stackLo FL.top mem0 m₁ → m₁ 0x2000 = some 0x10 :=
+      fun m₁ he => ((he 0x2000).2 (by simp [FL]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
+        by omega⟩)).trans (by simp [mem0])
+    obtain ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩ := hw
+    · cases hb with
+      | readBad h => rcases h with h | h
+                     · simp [stkReserved] at h
+                     · rw [hm mh he] at h; cases h
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases ho with
+      | read _ h => rw [hm mh he] at h; cases h
+    · cases hf
+
+/-- The state during an external call of `inc`'s activation, at its
+stack pointer `0x3E8`. -/
+def pendSt : State := .wait [.pending (act0 (regs2 0 0)) none [] (.ret none)] mem0 0x3E8 []
+
+/-- The environment writing the return address of `inc` breaks the
+contract. -/
+theorem env_write_retaddr_envBad : L.step pendSt (some (.extRet none [.write 0x3F8 0])) .envWrong :=
+  Step.envBad ⟨_, _, _, _, _, rfl, Or.inl ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+
+/-- `exit` carries the environment's operations: one that writes the
+return address of `inc` breaks the contract, one with permitted
+operations halts. -/
+theorem exit_write_retaddr_envBad : L.step pendSt (some (.exit 0 [.write 0x3F8 0])) .envWrong :=
+  Step.envBad ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩
+
+/-- The environment writing the read-only `k` breaks the contract (a
+program store there is undefined, `store_readonly_wrong`). -/
+theorem env_write_readonly_envBad : L.step (init FL mem0) (some (.exit 0 [.write 0x2000 0])) .envWrong :=
+  Step.envBad ⟨mem0, scr, .writeBad (Or.inr (Or.inl (by decide)))⟩
+
+theorem exit_halts : L.step pendSt (some (.exit 0 [])) .halted :=
+  Step.exit ⟨mem0, mem0, scr, .nil, scr⟩
+
+/-- Output and input do not touch memory. -/
+theorem exit_output_halts : L.step pendSt (some (.exit 0 [.output 1 65, .input 0 10])) .halted :=
+  Step.exit ⟨mem0, mem0, scr, .output (.input .nil), scr⟩
+
+/-- During an external call the environment may make operations and keep
+control (`envStep`): the call stays pending, with the allocations the
+operations record ... -/
+theorem envStep_output : L.step pendSt (some (.envStep [.output 1 65])) pendSt :=
+  Step.envStep ⟨mem0, mem0, scr, .output .nil, scr⟩
+
+theorem envStep_alloc_heap :
+    L.step pendSt (some (.envStep [.alloc 0x2000 8]))
+      (.wait [.pending (act0 (regs2 0 0)) none [] (.ret none)] mem0 0x3E8 [(0x2000, 0x2008)]) :=
+  Step.envStep ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩
+
+/-- ... an impermissible operation there breaks the contract ... -/
+theorem envStep_retaddr_envBad : L.step pendSt (some (.envStep [.write 0x3F8 0])) .envWrong :=
+  Step.envBad ⟨_, _, _, _, _, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+
+/-- ... and without a pending external call there is no `envStep` (as
+there is no `extRet`). -/
+theorem envStep_needs_pending (s : State) : ¬ L.step (init FL mem0) (some (.envStep [])) s := by
+  intro h
+  cases h with
+  | envBad hw => obtain ⟨_, _, _, _, _, h, _⟩ := hw; cases h
+
+/-- The environment calls by address: at the address of the object `k`
+no function is defined, a contract violation. -/
+theorem callIn_object_addr_envBad : L.step (init FL mem0) (some (.callIn 0x2000 [] [])) .envWrong :=
+  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+
+/-- ... and has no accepted effect. -/
+theorem env_write_retaddr_not_ok (m m' : FMem) :
+    ¬ EnvResp [U] FL [.pending (act0 (regs2 0 0)) none [] (.ret none)] 0x3E8 m [] [.write 0x3F8 0] m' := by
+  rintro ⟨_, _, _, h, _⟩
+  cases h with
+  | write hr _ _ _ => exact hr (by decide)
+
+/-- The address of `inc` is no byte private to the environment. -/
+theorem inc_not_private (h : Flat.Heap) : ¬ FL.Private (symsOf [U]) h 0x1000 := by
+  intro hp
+  refine hp.2.2.1 ⟨⟨none, "inc"⟩, 1, 0x1000, ?_, rfl, by decide, by decide⟩
+  simp [symsOf, U, incF, deepF, kG, Cfg.symOfRef]
+
+/-- An allocation over unmapped memory the environment may not map (here
+the address of `inc`) is impossible (the environment maps memory before
+using it): it is neither accepted ... -/
+theorem env_alloc_unmapped_not_ok (m' : FMem) :
+    ¬ EnvResp [U] FL [] 0x400 mem0 [] [.alloc 0x1000 1] m' := by
+  rintro ⟨mh, _, hm, h, _⟩
+  cases h with
+  | alloc ha _ =>
+    have h1 := (ha 0 (by decide)).2
+    have h2 : mh 0x1000 = mem0 0x1000 := (hm 0x1000).2 (by decide) (inc_not_private [])
+    rw [h2] at h1
+    exact absurd h1 (by decide)
+
+/-- ... but over mapped memory it is (`Mx` does not protect the units'
+memory from allocation: the flat semantics' violation is refinement's
+freedom). -/
+theorem env_alloc_mapped_ok : EnvResp [U] FL [] 0x400 mem0 [] [.alloc 0x2000 8] mem0 :=
+  ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩
+
+/-- `mem0` with `[0x3000, 0x3010)` mapped (an allocation of the
+environment), and with its first byte changed. -/
+def memH : FMem := fun x => if 0x3000 ≤ x ∧ x < 0x3010 then some 0 else mem0 x
+def memH' : FMem := fun x => if x = 0x3000 then some 1 else memH x
+
+/-- The bytes of a live allocation of the environment are not private to
+it: it changes them only by its listed writes. -/
+theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL [] 0x400 memH [(0x3000, 0x3010)] [] memH' := by
+  rintro ⟨m₁, m₂, h1, hops, h2⟩
+  cases hops
+  have hnp : ¬ FL.Private (symsOf [U]) [(0x3000, 0x3010)] 0x3000 :=
+    fun hp => hp.2.2.2 ⟨_, List.mem_singleton_self _, by decide, by decide⟩
+  have a1 := (h1 0x3000).2 (by decide) hnp
+  have a2 := (h2 0x3000).2 (by decide) hnp
+  rw [a1] at a2
+  simp [memH', memH] at a2
+
+/-- A return to the environment hands it the live allocations (here a
+`return;` of `inc`, which returns `int`: any bits, C11 6.9.1p12). -/
+theorem retOut_heap :
+    L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret none) [] mem0)
+      (some (.retOut (some (.mk 32 7)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
+  Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+
+/-- The same with a value. -/
+theorem retOut_value_heap :
+    L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret (some (.b32, r 1))) [] mem0)
+      (some (.retOut (some (.mk 32 0)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
+  Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+
+/-- ... and never returns no value for a non-`void` function. -/
+theorem retOut_missing_some (s : State) :
+    ¬ L.step (.run (act0 (fun _ => 0)) [] (.ret none) [] mem0) (some (.retOut none)) s := by
+  intro h
+  cases h with
+  | retOut _ hv _ => exact absurd (hv rfl) (by decide)
+
+/-- `deep`'s frame of `0x2F8` bytes, below the aligned stack pointer
+`0x3E0` of `inc`'s... here: called in at `0x400`, `deep` runs at
+`0x108`; its call of `inc` needs 24 bytes below `0x100`: a fault. -/
+def deepAct : Act :=
+  { unit := 0, fn := deepF, base := 0x400, frame := deepFr, outSP := 0x400, regs := fun _ => 0, heap := [] }
+
+theorem callInt_fault :
+    L.step (.run deepAct [.call { name := "inc" } [⟨.b32, true, r 0⟩] none] (.ret none) [] mem0) none .fault :=
+  Step.callFault (u := 0) (fn := incF) (fr := fr) rfl rfl (by decide) (by decide)
+
+/-- A function with a loop whose back edge swaps its two parameters. -/
+def swapF : Func :=
+  { name := { name := "swap" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0,
+    blocks := [(0, { params := [], body := [], term := .jmp ⟨1, [r 0, r 1]⟩ }),
+      (1, { params := [r 0, r 1], body := [], term := .jmp ⟨1, [r 1, r 0]⟩ })] }
+
+theorem edge_simultaneous :
+    (takeEdge { unit := 0, fn := swapF, base := 0, frame := fr, outSP := 0, regs := regs2 3 4, heap := [] }
+      ⟨1, [r 1, r 0]⟩).map
+      (fun (ρ, _) => (ρ (r 0), ρ (r 1))) = some (4, 3) := by decide
+
+/-- The checker accepts these functions. -/
+theorem U_ok : U.check = true := by
+  simp only [Unit.check, Func.check, U, incF, deepF, incB, List.all_cons, List.all_nil]
+  decide
+
+/-! ### An indirect external call fits its declarations (`declFits`, lane E6) -/
+
+/-- A unit declaring `int h(int)`. -/
+def UH : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, ⟨[.cint], some .cint⟩⟩], funcs := [] }
+
+/-- Through a pointer of `h`'s type the call fits, with the result taken
+or discarded; through `long (*)(long)` it does not, so `callIndWrong`
+applies (C17 6.5.2.2p9 with 6.2.7p2). A function the units do not
+declare is not constrained. -/
+theorem declFits_cases :
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] none = true ∧
+    declFits [UH] "h" [⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b64, r 1)) = false ∧
+    declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by
+  decide
+
+end VerifiedCC.Backend.X64.Mx.SemTests

@@ -810,7 +810,7 @@ def main():
                     help="run only the compile-time experiment, no workloads")
     ap.add_argument("--compile-input",
                     help="testing: in the compile-time experiment, compile this one compiler "
-                         "argument (e.g. --compile-input=--fixture=two-unit/a for lean-cc) "
+                         "argument (e.g. --compile-input=tests/fixtures/two-unit/a.c) "
                          "instead of sqlite3.c; the result is not protocol-grade")
     ap.add_argument("--update-expected", action="store_true",
                     help="record missing entries of bench/expected.tsv from this run")

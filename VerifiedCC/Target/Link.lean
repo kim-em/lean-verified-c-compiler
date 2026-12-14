@@ -150,6 +150,10 @@ structure Component where
   foreign : Bool
   pieces : List Piece
   defs : List SymDef
+  /-- For one of our units: the objects it defines or declares that its
+  code may modify (C17 6.7.3p6: not `const`), by label, with their sizes.
+  Each must lie outside the read-only data (`LinkError.readOnlyObject`). -/
+  writable : List (Label × Nat) := []
 
 namespace Component
 
@@ -213,6 +217,14 @@ inductive LinkError where
   GOT, PLT or TLS, so `Linked.exe` resolves no modifier (PR 10's third
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
+  /-- An object one of our units may modify (`Component.writable`)
+  overlaps the read-only data (the `.rodata` hull, `Linked.toImage`):
+  for instance a non-`const` declaration (C17 6.7.3p6, 6.2.7p2) that a
+  foreign `.rodata` definition satisfies, where a store the source permits
+  would fault. A declaration of a `const` object is no entry: lowering
+  marks it read-only (`Lower.global`, Integration A), so the units never
+  store to it and a foreign `.rodata` definition of it links. -/
+  | readOnlyObject (name : Label)
   deriving DecidableEq, Repr
 
 /-- The linked program the target semantics runs: the placed pieces, in
@@ -530,8 +542,9 @@ structure Stack where
 /-- **The process image of a linked program**: its executable, the
 foreign functions our units call as the boundary's externals, our
 exported functions, the environment's return label, the `.text` range as
-the code, the `.rodata` range as read-only data, and the loader's
-stack. -/
+the code, the `.rodata` range as read-only data (the hull of the
+`.rodata` pieces, gaps included: docs/C-SEMANTICS.md, *Restrictions*,
+12), and the loader's stack. -/
 def toImage (st : Stack) : Image where
   exe := L.exe
   extArity g := L.externs.lookup g
@@ -556,8 +569,9 @@ name our units mention whose winner is a foreign function has an arity
 stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
-definition loses (PR 18's third review). Fails with every error found,
-including those of `Linked.wfErrors`. -/
+definition loses (PR 18's third review). No object our units may modify
+overlaps the read-only data (`LinkError.readOnlyObject`). Fails with
+every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
   let multi := names.filterMap fun l =>
@@ -581,7 +595,14 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
     | some (i, d) =>
       if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
     | none => none
-  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env
+  let roObj := if L.ofKind .rodata = [] then [] else
+    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+      match L.addr l with
+      | some a =>
+        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
+        else some (LinkError.readOnlyObject l)
+      | none => none
+  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
   if errs.isEmpty then .ok L else .error errs
 
 /-! ## The loader assumption for a linked program -/
@@ -603,13 +624,28 @@ structure InitMem (L : Linked) (mem : Nat → Option (BitVec 8)) : Prop where
 loader assumption of its image holds (`X64.Loaded`: code unmapped as data,
 guard unmapped, stack mapped, read-only data outside the stack, the
 boundary's addresses), and the initial data memory is the linked
-program's (`InitMem`). `LinkCheck.check` establishes `InitMem` for the
+program's (`InitMem`), and its pieces lie above address 0 and apart
+from the stack (`pieces`). `LinkCheck.check` establishes `InitMem` for the
 bytes of a produced image (`check_initMem`); mapping those bytes is the
 loader's part (docs/TRUST.md). -/
 structure LinkLoaded (L : Linked) (st : Linked.Stack) (s₀ : MachineState) : Prop where
   wf : L.wfErrors = []
   loaded : Loaded (L.toImage st) s₀
   init : InitMem L (byte s₀.data.dmem)
+  /-- **The program's pieces lie above address 0 and apart from the
+  stack** (integration round 3): the loader maps the program's segments
+  apart from the stack and its guard, and maps nothing at address 0. The
+  System V x86-64 psABI (docs/SOURCES.md), §3.3.2, *Virtual Address
+  Space*: "Processes begin with three logical segments, commonly called
+  text, data, and stack"; §3.3.4, *Virtual Address Assignments*:
+  "Programs that dereference null pointers are erroneous and a process
+  should not expect 0x0 to be a valid address", and its conventional
+  segment arrangement leaves 0 unmapped. `X64.Loaded` says so of the code
+  (`codeSep`) and of the read-only data (`readOnly`) only. The static
+  half, no piece at address 0, is a property of the produced image that
+  the linked-image check verifies (`ImageCheck.zeroPieceProblems`,
+  `checkFile_nil`). -/
+  pieces : ∀ p ∈ L.pieces, 0 < p.base ∧ (p.hi ≤ st.guardLo ∨ st.top ≤ p.base)
 
 /-! ## A single unit -/
 

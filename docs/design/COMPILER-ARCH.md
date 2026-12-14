@@ -1,0 +1,1182 @@
+# The milestone-3 compiler: architecture
+
+Status: **design for milestone 3**, with a Lean skeleton (types and
+signatures only) in this commit. It fixes the passes, the intermediate
+languages, the proof shape each pass owes, the main theorem shapes and
+how they compose, and the split into parallel lanes with file ownership.
+It is designed from PLAN.md (*The compiler*, *The memory bridge*, *The
+correctness theorems*, milestones 3, 7, 8 and 13), `docs/C-SEMANTICS.md`,
+`docs/TARGET-SEMANTICS.md`, `docs/design/MEMORY-SPIKE.md`,
+`docs/design/LINKING.md` and the milestone-2 spike; no other compiler,
+semantics or paper about one was consulted.
+
+The statements in this document marked *(to prove)* are not in Lean:
+PLAN.md forbids placeholders for them, so they live here until a lane
+proves them. Lean names in them are those of the skeleton where it
+exists, and otherwise the names the owning lane must use.
+
+## 1. The pipeline
+
+```
+ CFrontend.Ast.Program            frontend's elaborated AST (trusted elaboration)
+   │  Slice1.check, Bounds1           named, decidable source predicates
+   │  lower                ─────────  Compile/Lower.lean          (lane A)
+   ▼
+ Lc.Unit                              lowered C: one evaluation order, pure typed operands,
+   │                                  structured control, slots as C blocks (block memory)
+   │  linearise            ─────────  Compile/Linearise.lean      (lane B)
+   ▼
+ Cfg.Unit  (block memory)             basic blocks with block parameters, alloc/free of slots
+   │   ┊ [milestone 7: SSA construction; milestone 8: optimisations, all Cfg → Cfg]
+   │  (memory bridge: same program,   Bridge/*                    (lane C)
+   │   blocks → flat bytes)
+   ▼
+ Cfg.Unit  (flat memory, layout FL)   ── target-neutral above this line ──
+   │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
+   ▼
+ Mx.Unit                              x86-64 operations over virtual registers, flags fused
+   │  B.emit: spillAll, frames,  ───  Backend/X64/{Alloc,Emit}    (lane E)
+   │  calls, sequences, asm check
+   ▼
+ Obj = LeanX86Asm.Program x86_64      the asm library's checked program (the artifact of
+       + its Kraken model             totality), and its sections as sized Kraken directives
+   │  print (trusted) → as → ld   ──  Driver                      (lane F)
+   ▼
+ linked ELF ──ELF reader──▶ RawImage ──LinkCheck.check L R──▶ accepted or lean-cc fails
+```
+
+`Compile.compileUnit o p = compileWith Backend.x64 o p`
+(`VerifiedCC/Compile/Pipeline.lean`) is the function both main theorems
+are about.
+
+### Decisions
+
+* **D1. Every semantics is an open semantics of a list of units.** The C
+  semantics is defined for linked units (`C.Linked`, `C.openLTS L E`),
+  with calls between units internal and silent. Every intermediate
+  semantics (`Lc`, `Cfg` over blocks, `Cfg` over flat memory, `Mx`) has
+  the same shape: a list of units, the same events (`C.Event`), the
+  environment as the rest of the process. Each pass is per unit, so its
+  simulation is stated for `units.mapM pass`, and separate compilation
+  composes by `Refines.trans` with no separate linking argument. Foreign
+  components are always the environment.
+* **D2. `Lc` and `Cfg` (block memory) reuse the C semantics' values and
+  memory** (`C.Val`, `C.Mem`, `C.Mem.Load`, `C.Mem.PtrAdd`, …) and its
+  symbol resolution, so lowering and linearisation relate equal memories
+  and equal values: no memory injection, no value relation. Every
+  automatic object stays a block until the memory bridge; promoting
+  slots to temporaries is a milestone-8 optimisation on `Cfg`, with its
+  own proof (PLAN.md lists "promotion of stack slots to registers" among
+  the optimisations).
+* **D3. The memory bridge sits at `Cfg`.** It is the refinement between
+  two semantics of the same `Cfg` program: blocks with provenance, and
+  flat bytes with a machine stack under a layout `FlatLayout`. Everything
+  above it (lowering, SSA, the provenance-based optimisations of
+  milestone 8) works in the C memory model, where moving or removing an
+  allocation is justified; everything below it works on addresses. The
+  layout is a parameter of the flat semantics and of `Mx`, proved for
+  every well-formed layout, and instantiated by the layout emission
+  produces (the spike's `L.overhead = out.frame`, generalised).
+* **D4. Flags are not `Mx` state.** Every flag consumer is fused with
+  its producer (`Mx.Instr.setcc`, `Mx.Term.br`), so no flag is live
+  across an `Mx` instruction: the "live flags" part of rule composition
+  (PLAN.md, *Instruction selection*) holds by construction, and each
+  emitted sequence may clobber flags.
+* **D5. Only `lower` rejects.** It decides the source predicates first
+  and returns `CompileError.rejected` with every reason. `linearise` and
+  `select` are total functions with no error type. `emit` has one error
+  branch: the final run of the asm library's checker, proved to pass.
+  Every other failure is unrepresentable.
+* **D6. Backward simulations throughout** (`Sem.BSim`, then
+  `BSim.refines`), as in the spike: the C side is nondeterministic
+  (evaluation order, addresses, the environment), so a forward simulation
+  would need determinism that does not hold. Each pass's relation is
+  indexed by a measure that decreases when the target steps and the
+  source stutters.
+* **D7. One event type at the target.** The X64 lifting emits the
+  spike's events (`Spike.Event`: 64-bit arguments, reads and writes). The
+  C semantics' events carry ABI-width values and the environment's
+  allocations, frees, `exit` and `abort` (`C.Event`). Lane G adds
+  `Target/Open.lean`: the same `X64.Step` for the unit's instructions,
+  with boundary steps labelled by `C.Event` (argument widths from the
+  external functions' signatures; `exit`, `abort`, the environment's
+  silent step; `EnvOp.alloc`/`free` annotations checked against the
+  mapping). The spike's lifting and theorems stay as milestone-2
+  evidence. This is a trusted-base change (`needs-human-review`).
+* **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
+  `VerifiedCC/Backend/Target.lean`): a machine language, a total
+  selection, an emission, an artifact. Above `Cfg` the target enters only
+  through the frontend's data layout (`CFrontend.Target`) and the
+  flat layout's stack convention.
+
+## 2. Intermediate languages (skeleton in this commit)
+
+| Module | Contents |
+|---|---|
+| `IR/Types.lean` | `Bits`, `Sty` (integers with width and signedness, pointers), `Temp t` (typed by index), `SlotId`/`SlotDecl`, `SymRef`, `Sig`, `Label` |
+| `IR/Expr.lean` | `Expr t`: temporaries, constants (bit patterns, representable by construction), integer operators at one type (C's, with their undefined cases), shifts, comparisons, conversions, symbol and slot addresses, null |
+| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `call`; each maps to one rule of the C semantics |
+| `IR/Lc.lean` | `Lc.Stmt` (`instr`, `seq`, `ite`, `block`, `loop`, `exit n`, `scope`, `ret`), `Func`, `Global`, `FuncDecl`, `Unit` |
+| `IR/Cfg.lean` | `Cfg.Inst` (`op`, `alloc`, `free`), `Edge`, `Term`, `Block` (with parameters), `Func`, `Unit` |
+| `Bridge/Layout.lean` | `FrameLayout`, `FlatLayout` |
+| `Backend/X64/Mx.lean` | `Mx.VReg`, `Addr`, `Opnd`, `Instr` (flags fused, fixed-register instructions as pseudo-instructions), `Term`, `Block`, `Func`, `Unit` |
+| `Backend/X64/Alloc.lean` | `Loc`, `Assignment`, `spillAll` (the milestone-3 allocator; real) |
+| `Backend/X64/Obj.lean` | `Obj` (checked asm program + model sections + symbol definitions), `Obj.component` (real) |
+| `Compile/Error.lean` | `CompileError` (`rejected`, `internal`), `Opts` (`unitTag`) |
+| `Compile/{Lower,Linearise}.lean`, `Backend/X64/{Select,Emit}.lean` | the passes' signatures with **placeholder bodies, marked `PLACEHOLDER (lane X)`** |
+| `Backend/Target.lean`, `Backend/X64.lean`, `Compile/Pipeline.lean` | `Backend`, `x64`, `compileWith`, `compileUnit` |
+
+Restricted by construction (PLAN.md, *Typed intermediate languages*):
+an ill-typed operand is unrepresentable (`Expr t`, `Temp t`); pointer
+operations exist only as instructions, so the memory model sees each;
+`Mx` has no flags, no pointer operations and no physical registers; an
+oversized displacement or immediate is representable and has a general
+lowering, so no bound on it is a premise. Not structural, and so stated
+and checked: `Cfg.Ok` (labels unique, edges to defined blocks with
+matching arity and types, slots declared, entry without parameters;
+milestone 7 adds `Cfg.Ssa`), `Mx.Ok` likewise, `FlatLayout.WF`,
+`Assignment.Valid`.
+
+The passes now have their lanes' real bodies, and the driver compiles
+every C input through `compileUnit` (section 3.6); the milestone-1
+placeholder backend is removed.
+
+## 3. The passes
+
+For each: input → output, the simulation relation, the proof shape, and
+totality. "Target" and "source" are the pass's own (the pass's output is
+the target of its simulation).
+
+### 3.1 Lowering (lane A): `lower : Ast.Program → Except CompileError Lc.Unit`
+
+* **What it does.** Decides `Slice1.check` and `Bounds1` (below) and
+  rejects with every reason. Otherwise: picks one evaluation order per
+  full expression (left to right, a call's arguments before the call);
+  flattens each full expression into instructions on fresh temporaries;
+  `&&`, `||`, `?:` into `ite`; conversions to `Expr.conv` or no-ops;
+  pointer arithmetic to `ptrAdd` with the element size; `while`/`do`/
+  `for`/`break`/`continue` to `block`/`loop`/`exit`; each C block's
+  automatic objects to a `scope`; parameters to slots; the frontend's
+  initialisers kept as `DataItem`s; internal-linkage symbols marked.
+  Structurally recursive over the AST.
+* **Semantics** (`IR/Lc/Sem.lean`, lane A): `Lc.lts (us : List Lc.Unit)
+  (E : C.EnvSpec) : LTS Lc.State C.Event`, open, with `C.Mem`, the C
+  semantics' `CallStep`-style internal and external calls (`ToAbiList`,
+  `ExposeClosure`, `extCall`), its returns (`retInternal`, `retOut`), and
+  its environment steps and contract checks reused, not restated. The
+  symbols of `us` are those of the C units in the same order, so the
+  startup memory is the same `C.InitMem`.
+* **Symbol numbering (one order for the whole chain).** Block `i` of
+  every startup memory is symbol `i` of `C.Linked.syms`: for each unit in
+  order, its globals in the frontend's order, then its functions
+  (declarations and definitions mixed) in the frontend's order, each
+  symbol at its first occurrence (`dedup` of `unitSyms`). `Lc` carries
+  this order from the C units (lane A), and `Cfg` keeps `Lc`'s (lane B:
+  `Cfg.syms` must not renumber, e.g. globals, then declared, then
+  defined functions), so "equal memories" in `Lower.Match` and in the
+  linearisation's relation is literal equality of `C.Mem`, with the same
+  `C.InitMem (srcOf units)` at both ends. The bridge (lane C) and
+  emission (lane E) map symbols to addresses by name, so they do not
+  depend on the order.
+* **Relation.** `Lower.Match i (t : Lc.State) (s : C.State)`: equal
+  memories; the Lc continuation is the lowering of the C continuation's
+  remaining statements and of the part of the current full expression
+  not yet evaluated in the chosen order; the C runtime expression has
+  `val v fp` exactly at the subexpressions already evaluated, and the Lc
+  temporaries hold those `v`; slots ↔ the C activation's blocks (equal
+  block identifiers); index `i` = the number of Lc steps left before the
+  next C step (instructions with no C step of their own, such as exits).
+* **Proof shape.** `BSim (Lc.lts lcs E) (C.openLTS (srcOf units) E)`. Each
+  Lc instruction is matched by `Plus` C steps that reduce the
+  corresponding nodes in the chosen order (`Plug` admits it). Where C
+  has undefined behaviour the Lc program need not (unsequenced conflicts,
+  `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
+  `SilentBad` disjunct. Also lane A: `C.progress1`, that an `InSlice1`
+  program's C execution is never stuck, for the no-stuck theorem.
+  *(Proved, `Proof/Progress/*`.)* Its hypotheses are `Typed1` and
+  `Scoped1` (`Proof/Progress/Scope.lean`) of each unit, not `InSlice1`:
+  neither `InSlice1` nor `Typed1` requires a local to be used inside a
+  block that binds it (`{ { int x; } x = 1; }` as an AST is stuck: no
+  binding of `x`), and `Typed1` admits an integer conversion kind between
+  identical pointer types (stuck: `Conv.int` is for integers). The
+  frontend emits neither (`ScopeTests`), so `Scoped1` is to follow from
+  the frontend's `WellTyped`, as `Typed1` is.
+* **Totality.** `Lower.total` *(to prove)*: `Accepted p → ∃ q, lower p =
+  .ok q ∧ Lc.Ok q`. Until the frontend's `WellTyped` exists
+  (lean-c-frontend milestones 5 and 6), lane A proves it from a decidable
+  typing predicate on the AST that states exactly the typing facts the
+  lowering uses (`Frontend.Typed1`), and later `WellTyped p → Typed1 p`;
+  `Typed1` is about the AST, never about the lowering's result.
+  The pinned frontend's `WellTyped` says nothing of alignments, so
+  every global's alignment, declarations included, used or not, being a
+  positive power of two (C17 6.2.8p4; the frontend's elaborator checks
+  `_Alignas` and `aligned` with `isPow2`, and the natural alignments are
+  powers of two) is not a `Typed1` fact but the source restriction
+  `Bounds1.alignPow2` (`bounds1.align`, PR 21's fourth review: an unused
+  declaration of alignment 3 passed `checkWellTyped`, `Slice1`, `Bounds1`
+  and `Names1` and was an internal error); the startup memory needs it
+  (`C.InitBlock.objEnv`, `Main/StartMem.lean`). The totality theorem
+  against the frontend's judgement is stated as
+  `Main.TotalWTStatement`, unproved: it owes `WellTyped ∧ InSlice1 ∧
+  Bounds1 ∧ Names1 → Typed1 ∧ Scoped1`.
+* **Lane A decisions (milestone 3).** *`_Bool` loads:* the first
+  slice's lowering has no `_Bool` type (`styOf?` rejects it; `Typed1`'s
+  slice types are `int` and pointers), so no `_Bool` load is emitted and
+  the bridge's exclusion costs nothing now. When `_Bool` enters, a
+  `_Bool` load is lowered as a `u8` load followed by an explicit check
+  that the value is 0 or 1, undefined otherwise. *C steps that load and
+  then compute in one step* (a compound assignment through a pointer
+  with a signed overflow, and the like): the Lc instruction rules stay
+  the shared `IR.instrSem` (lanes B to D use them unchanged), and
+  `Lower.correct` uses C-side lemmas about `C.Step`, in `Proof/Lower/`,
+  that commit the reveal choice of the combined step's load before its
+  arithmetic, so the Lc load followed by the Lc arithmetic matches one C
+  step or its undefined behaviour. Mirroring C's combined steps in Lc
+  was rejected because it would change the shared rules. *This plan
+  does not work as it stands* (lane A3, see *Open points*): the C step
+  chooses the load's reveal existentially, so the C program can have no
+  undefined behaviour where the Lc code has some.
+* **`Bounds1`** (new, `Frontend/Bounds1.lean`): every function type the
+  unit defines or calls has at most six parameters. Justification: the
+  first slice passes arguments in the six integer argument registers, and
+  the target lifting's `extCall` reads exactly those (`Boundary.arity`).
+  The varargs/ABI slice removes it. Nothing else: frame sizes and
+  displacements have a general lowering, and symbol distances are
+  premises on the link.
+
+### 3.2 Linearisation (lane B): `linearise : Lc.Unit → Cfg.Unit`
+
+* **What it does.** One `Cfg` block per straight-line run; `ite` →
+  `branch`; `loop` → back edge; `exit n` → one `free` of the slots of
+  every scope it leaves (innermost first; none if it leaves none), then
+  a `jump` to the continuation of the `n+1`-th enclosing construct;
+  `scope ss s` → `alloc ss`, `s`, `free ss` where it falls through; `ret`
+  with no `free` (the `Cfg` return ends every live instance, as C's does).
+  No block parameters. Structurally recursive. The unit's symbol list
+  (`Lc.Unit.syms`, C's per-unit order) is copied to `Cfg.Unit.syms`, and
+  `Cfg.syms` deduplicates it across units as `C.Linked.syms` does, so
+  `Cfg.syms (us.map linearise) = Lc.syms us` (`Linearise.syms_linearise`).
+* **Semantics** (`IR/Cfg/Sem.lean`, lane B): `Cfg.ltsWith R gs E` for
+  instruction rules `R`; `Cfg.lts gs E = Cfg.ltsWith IR.instrSem gs E`
+  (`IR/Cfg/Lts.lean`), lane A's rules, which `Lc` uses too. Edges
+  transfer their arguments to the target block's parameters
+  simultaneously. `free ss` removes each live instance of `ss` from the
+  activation's live list once (`Cfg.eraseEach`), which on fresh
+  allocations is the same as removing every occurrence; the flat
+  semantics (lane C) mirrors it.
+* **Statement** (`Proof/Linearise/Correct.lean`, proved):
+
+  ```lean
+  theorem Linearise.correct (us : List Lc.Unit) (E : C.EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (m₀ : C.Mem) :
+      Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀) (Lc.lts us E) (.wait [] m₀)
+  ```
+
+  For the composition (`Chain.refines`) this adds the premise
+  `∀ U ∈ lcs, Lc.Ok U`. The pipeline gets it from the lowering: lane A
+  owes `lower p = .ok q → Lc.Ok q` (or `lower` returns only checked
+  units), since Theorem 2 assumes only that compilation succeeded, not
+  `Accepted`.
+* **Relation** (`Proof/Linearise/Sim.lean`, `Linearise.Rel`). Equal
+  memories; the `Cfg` activation is the `Lc` one (`cact`: same unit,
+  linearised function, slot instances and temporaries), and its live
+  instances are the instances of the open scopes of the `Lc`
+  continuation (`Lc.Cont.scopes`); the `Cfg` code is what `go` produced
+  for the `Lc` statement and continuation (`SI`, `KI`, in
+  `Proof/Linearise/Static.lean`), and is the rest of a block of the
+  function (`Suffix`); call-stack frames correspond in the same way. The
+  `Lc` steps the code does not take (entering `seq`, `block`, `loop`,
+  falling out of `seq`/`block`, an `exit` that leaves no scope) are
+  matched by induction on the size of the statement and continuation
+  (`catchup`, `retnorm`); the index is 1 at a bare jump and 0 otherwise,
+  bounding the one `Cfg` step with no `Lc` step (a jump in front of an
+  `if` arm or after an `exit`'s `free`). No fuel.
+  Every `Cfg` step from a related state reaches a related state (where
+  `Lc` goes wrong first, the step goes wrong or the environment breaks
+  its contract, related to themselves), so every reachable state is
+  related (`Linearise.reach`).
+* **Facts for the later passes** (proved). `Linearise.ok : Lc.Ok q →
+  Cfg.Ok (linearise q)` (`Proof/Linearise/Corresp.lean`).
+  `Linearise.freshAllocs : (∀ U ∈ us, Lc.Ok U) → ∀ E m₀,
+  Bridge.FreshAllocs' (us.map linearise) E m₀`
+  (`Proof/Linearise/Fresh.lean`): an `alloc ss` of the linearised code
+  allocates distinct slots, none with a live instance. From `reach`, an
+  `alloc ss` is a scope of the body under the related enclosing scopes,
+  its slots none of theirs nor a parameter (`StmtOK`), and the live
+  instances are those of the enclosing scopes and the parameters (`KI`);
+  and in every reachable state distinct slots have distinct instances,
+  all below the memory's next block (`SV`, a property of the block
+  semantics alone).
+* **Totality.** `Linearise.ok_of_pre` (proved): `Linearise.Pre q → Cfg.Ok
+  (linearise q)`, and with lane A's `pre_of_ok`, `Lc.Ok q → Cfg.Ok
+  (linearise q)`; `Cfg.check` decides `Cfg.Ok` (`check_iff`).
+
+### 3.3 The memory bridge (lane C)
+
+* **Two semantics of one `Cfg` program.** `Cfg.lts gs E` (blocks) and
+  `Cfg.flatLTS gs FL` (`IR/Cfg/Flat.lean`): flat bytes, one machine stack
+  growing down from `Image.top`, globals at `FL.symAddr`, each
+  activation's frame at the frame base `B` (the spike's `frameBase`)
+  with slot `s` at `B - off s`, the rest of the frame reserved, values
+  64-bit patterns, pointer operations as integer operations, `alloc` and
+  `free` without effect on bytes, the environment's accesses checked
+  against the reserved regions (the spike's `EnvBadAccess`,
+  `envTop`, `StackReserved`). While it has control the environment may
+  change the free stack below its stack pointer and the bytes private to
+  it (`Flat.Scribble`, `FlatLayout.Private`: as `Target.Open.Private`,
+  canonical bytes outside the stack and the 16 bytes below it, outside
+  every symbol's extent and outside the environment's live allocations,
+  which every state records, `FAct.heap` and the heap of a wait state,
+  `Flat.heapAfter`); its output and input do not touch memory. It calls
+  a function at its address (`C.Event.callIn fa`: `Cfg.findByAddr`, the
+  function whose symbol `FL.symAddr` puts at `fa`, as `Cfg.CallInTarget`
+  is the function block revealed at `fa`), and during a pending
+  external call it may make operations and keep control
+  (`FStep.envStep`, as `Cfg.Step.envStep`) or compute silently for ever
+  (`FStep.envIdle`, as `Cfg.Step.envIdle`, whatever the contract's
+  `diverge`). A program store
+  writes only bytes known to be writable (`Cfg.writableB`): the stack,
+  the extent of an object the units define or declare that is not
+  read-only, and the environment's live allocations outside the units'
+  symbols; a store to any other byte (foreign read-only data, padding
+  inside the units' read-only data, code) is `wrong`, as the machine may
+  fault there. The block side agrees (a store needs a live writable
+  block); the bridge has to show a defined block store's bytes
+  `writableB` (slots in the stack, symbols' objects, the environment's
+  allocations in the flat heap, `HeapInv`). An initialisation
+  (`Instr.init`, lane A8) has exactly a store's flat semantics
+  (`FAct.instr`) and a store's tile (`selInstr`). This is sound because
+  the lowering emits `init` only for automatic objects (locals and
+  parameters, `const` ones included), and an automatic object is a
+  stack slot in the compiled image, writable in `Cfg.flatLTS` and `Mx`.
+  The shared rule `InstrStep.init` makes this explicit: the initialised
+  object must be the current instance of a slot of the activation
+  (`X.slot s = some b`), so an `init` of a read-only global, which the
+  flat machine would refuse, is undefined in `Lc` and `Cfg` too; the
+  bridge places such a slot in the frame (`ActRel.slotLive`,
+  `ActRel.slotAt`). Otherwise the block semantics tells `init` from `store` only on read-only
+  objects, where `init` is defined (`Mem.Initialise`) and `store` is
+  undefined, so the flat store semantics refines the block `init` on
+  every target the lowering produces. A `ret
+  none` of a non-`void` function returns any bits of the type (the
+  source's `.void`, `Cfg.ToAbiRet.missing`). The flat semantics has no `EnvSpec`: the
+  environment is unconstrained there, as on the machine; contract
+  violations are `envBad` on the block side only, which `Improves`
+  permits.
+* **Relation** (generalising `Spike/Bridge/Invariant.lean`): a target
+  address map `TA : BlockId → Option Nat` putting each block where the
+  flat machine keeps it (globals at their symbol's address, a slot
+  instance at its frame offset in its activation's frame, an
+  environment-allocated object where the environment said, a function at
+  its code address); `Inv`: every revealed block at its `TA` address,
+  `TA` a consistent placement (`C.Mem.Consistent`) satisfying every
+  recorded comparison (the spike's `Inv.cons`), live blocks disjoint and
+  outside the reserved bytes; values related (`int v` of type
+  `.int w s` ↔ `BitVec.ofInt w v`; `ptr (blk b off)` ↔ `TA b + off`;
+  `undef` ↔ any; `mixed bs` ↔ its bytes); live bytes related byte by
+  byte (pointer fragments ↔ the address's bytes); frames related as
+  `ContRel`/`PadOK` relate them in the spike.
+* **Generalisations over the spike** (MEMORY-SPIKE.md lists what is
+  fixed): per-block alignment; read-only objects; function blocks;
+  environment allocation and free (`EnvOp.alloc`/`free`) and objects the
+  environment owns; chunks of every width and signedness; static slot
+  offsets instead of objects carved by `scope`; several units and linked
+  globals; `exit`, `abort` and the environment's silent step; ABI-width
+  event values.
+* **Statement.** `Bridge.Correct gs E` (`Bridge/Correct.lean`): for
+  every `FL` with `FL.WF gs` and initial memories with
+  `Bridge.InitRel gs FL m₀ f₀`, in an environment whose image area
+  covers the layout's memory of the units and every symbol's extent
+  (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
+  environment never allocates, contains the stack, the 16 bytes below
+  it, the units' objects and functions and the symbols they declare),
+  for units with `ProgOk gs`, `FuncSymsUnique gs` and
+  `FreshAllocs' gs E m₀`,
+  `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)
+  (.wait [] m₀, [])` (`Cfg.lts` carries the trace so far, which the
+  contracts read). `Bridge.correct` (`Bridge/Main.lean`) proves it with
+  no further premise. The former gap `EnvAllocOwnedBad` (an environment
+  allocation over the units' memory or a symbol's extent, which the
+  flat machine rejects or treats as not writable by the program, and
+  which the C semantics allowed since it knows no layout and no stack) is
+  closed by the block semantics: such an allocation meets the image's
+  area, a contract violation (`Mem.EnvBadOps.allocBad`). Theorem 2
+  takes `E` with `E.imageArea` covering the loaded image's footprint
+  (`Open.footprint`), so `ImageAreaOK` is discharged from the link
+  layout (`Main.imageAreaOK_of_footprint`, with `SymsInFootprint` owed
+  by lane E). The former
+  gaps `IdleAllowed` and `CallInNamesUnambiguous` are closed by the
+  block semantics (`Step.envIdle`, unconditional since PR 21's second
+  review; the call in at an address,
+  `CallInTarget`, which the layout gives one function, `findByAddr`).
+  `FreshAllocs'` holds of linearised units
+  (`Linearise.freshAllocs`) and is discharged at composition. Its
+  invariant records the environment's live allocations in the flat
+  heap, outside every symbol's extent, and keeps every other live object
+  in the stack or a symbol's extent, every writable one writable in the
+  flat machine (`HeapInv`), so no live object is private to the
+  environment, its unlisted changes (`Flat.Scribble`) keep the memory
+  relation, and a store the source makes is one the flat machine allows
+  (`Cfg.writableB`, `HeapInv.writable`).
+  `Bridge.init` (`Bridge/Start.lean`) proves
+  `InitRel` from a start memory (`StartMem`: its blocks are of their
+  symbols' sizes, an object block is an object of the units (C11
+  6.2.7p2), and none is the environment's allocation) and a data image
+  (`DataImage`: the loaded bytes are C's initial bytes), parametric in
+  the image. The flat memory must map the stack, not the 16 bytes below
+  it (`InitInv.stackMapped`, `StackMapped`): those are the start of the
+  loader's unmapped guard (`X64.Loaded.guard`, `Open.Boundary.guard`), so
+  with that bound no loaded image had a startup relation (tests
+  `Bridge/InitTests.lean`; the 16 bytes stay free of blocks and owned,
+  `Clear`, `Owned`). Still to do (`Chain.bridge_init`, in three pieces
+  in `Main/Start.lean`): a loaded linked image (`LinkLoaded L st s₀`) of
+  the emitted units, with linking well formed on the source
+  (`C.Linked.WF`), has some `m₀` with `C.InitMem (srcOf units) m₀` and,
+  if `C.StartupOK (srcOf units) m₀`, `InitRel gs FL m₀ (flatOf s₀)` (it
+  uses lane E's `Emit.data`: our data bytes are the encodings of the
+  `DataItem`s). The relation is asked only under `StartupOK`: an
+  initialiser out of its object (`int a[2]; int *p = a + 3;`) has no flat
+  counterpart and the program is undefined from startup.
+* **Totality.** Nothing to compute: the bridge changes no program.
+
+### 3.4 Instruction selection (lane D): `select : Cfg.Unit → Mx.Unit`
+
+* **What it does.** Each temporary becomes one virtual register, each
+  block parameter an `Mx` block parameter, slots are kept. Each `Cfg`
+  instruction at each type has a baseline tile: integer operators at
+  their width (signed overflow is undefined in `Cfg`, so the wrapping
+  machine operation refines it), division as `Mx.div` (undefined cases
+  of `Cfg` are where the hardware faults), shifts as `Mx.shift` (the
+  hardware masks; in range wherever `Cfg` is defined), comparisons and
+  branches fused with their test, conversions as `movx`/`mov`, pointer
+  operations as integer ones, slot addresses as `lea` of `Base.slot`,
+  symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
+  calls as `Mx.call`. Total by exhaustive matching; milestone 7 turns
+  these tiles into the baseline rules of the rule DSL, whose coverage
+  check is then this exhaustiveness.
+* **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
+  the same flat memory and layout as `Cfg.flatLTS`, virtual registers
+  holding 64-bit values, the same events and environment rules
+  (including the private bytes, the record of live allocations, the call
+  in by address, `Mx.findByAddr`, and `envStep`), and the same writable
+  bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
+* **Relation.** Same memory, same stack and frames; each virtual
+  register holds its temporary's flat value (its low bits, at the
+  temporary's width); positions related tile by tile; index = the `Mx`
+  instructions left in the current tile.
+* **Statement.** `Select.correct` *(proved, `Proof/Select/Correct.lean`)*:
+  for units with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`, `FL.WF gs`, and an
+  `f₀` that maps the stack `[FL.stackLo, FL.top)` (`InitRel`'s
+  `stackMapped`), `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
+  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`; and `Select.slots`:
+  selection keeps every function's slots and signature. `ShapeExtra`
+  (decided by `ShapeExtra.check`, which the pipeline runs) adds to
+  `Cfg.Ok`: distinct block parameters, declared slot references, distinct
+  function names, `ptrDiff` scales in `(0, 2 ^ 63)`, calls of their
+  signature's types (`Instr.sigOk`), branch edge arguments that are
+  temporaries (`Mx.br` computes both edges' arguments first), parameter
+  slots as large as their types. The selected entry block zeroes the
+  registers of the function's temporaries (the flat semantics starts
+  every temporary at zero, `Mx` registers hold anything) before storing
+  the arguments; the relation covers only the function's temporaries.
+* **Totality.** `Select.ok` *(to prove)*: `Cfg.Ok g → Mx.Ok (select g)`.
+
+### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
+
+* **What it does.** For each function and its assignment (`spillAll`
+  in milestone 3: every virtual register its own spill slot): the frame
+  (`frameOf`: slots at their offsets, spill slots, the return address at
+  `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
+  counts the return address, a multiple of 16, so that `rsp = B - size`
+  is aligned at calls); the prologue (grow the stack, probing each new page as the
+  spike does, so exhaustion faults in the guard by a stack access); each
+  `Mx` instruction as a fixed Kraken sequence through scratch registers;
+  each block's parallel moves for its edge arguments; System V calls
+  (`rdi`…`r9`, `rax`, the stack aligned, callee-saved registers
+  untouched or saved); epilogue and `ret`. Symbols: external names as
+  is, internal-linkage symbols and local labels qualified by
+  `Opts.unitTag` (distinct labels across a link, LINKING.md). Data from
+  the `DataItem`s. Then the asm library's `Program` (sections, symbols,
+  `.size`, alignment) and the model (`ObjSection`s of sized Kraken
+  directives with the encoder's sizes), and the asm library's
+  `Program.check`, whose failure is the one internal error
+  (`checkCodeModel .nonPic` is not run: see *Open points*). The frame and call sequences move to the asm
+  library's proved frames and calls when they are on its `main`
+  (kim-em/lean-x86-64-asm#5); until then they are this lane's, behind
+  `Backend/X64/Frame.lean`, so the switch is local.
+* **Relation** (generalising `Spike/CodegenProof/Sim.lean`): at each
+  `Mx` instruction boundary `rsp` is the flat stack pointer, each
+  virtual register's value is at its location (`Assignment.loc`), the
+  machine's mapped data bytes are the flat memory's except the frame's
+  own bytes (spill slots, saved registers), the `pc` is the address of
+  the instruction's sequence, the callee-saved registers and the
+  pending boundary crossings (`ctl`) are related as in the spike; index
+  = Kraken instructions left in the current sequence.
+* **Statements** *(to prove)*: `Emit.correct`: if `emit` succeeds on
+  every unit, the objects link with foreign components into `L`, and
+  `LinkLoaded L st s₀`, then with `FL := Emit.layout L objs st`,
+  `FL.WF gs` and `Refines (Open.lts (L.toImage st) (sigsOf …)) (.wait s₀
+  []) (Mx.lts ms FL) (Mx.init FL (flatOf s₀))` for every valid
+  assignment; `Emit.data` (our data bytes are the `DataItem`s'
+  encodings at `L`'s addresses); `Assignment.Valid (spillAll f)`.
+* **Totality.** `Emit.total` *(to prove)*: `Mx.Ok m → ∃ o', emit o m
+  spillAll = .ok o'`, through `emit_check` (the asm library's checker
+  accepts every emitted program).
+
+### 3.6 Output, linking and the linked-image check (lane F)
+
+The driver compiles each `.c` input (`frontend → compileUnit`,
+`Driver/Main.lean` and `Driver/CUnit.lean`, with a unit tag from the
+file's stem, `CUnit.tagOf`), prints `Obj.asm` with the asm library's
+printer (trusted), assembles with `as` and links with the host linker,
+in link order. A unit outside the slice (the intake, or
+`CompileError.rejected`) gets its reasons and exit status 1. Then, on
+the linked executable of a freestanding link (`-nostdlib`, which the
+driver links statically without PIE, with its own startup code): an ELF reader (`Target/Elf.lean`) produces a `RawImage`; the
+placement of each of our sections is read from its start label
+(`ObjSection.start`, a local symbol kept in the symbol table); the
+foreign components are the image's other sections and symbols, opaque
+(`Link.opaquePiece`), with the arity of each foreign function our units
+call taken from our declarations; `Link.link` gives `L`, and
+`LinkCheck.check L R` must pass, or `lean-cc` fails (PLAN.md, *Testing*,
+item 6). An independent disassembler (`objdump`) is compared with the
+asm library's decoder on our code. `check_initMem` and the code checks
+discharge the parts of `LinkLoaded` that are about the image's bytes;
+what remains (the loader maps the sections as `RawImage.dataByte` says,
+the stack and guard) is in `docs/TRUST.md`. A link with the host C
+library is linked non-PIE with eager binding (`-no-pie -Wl,-z,now
+-Wl,--emit-relocs`, `Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`)
+and checked by the dynamic reader (lane D; the dynamic loader's
+assumptions are in `docs/TRUST.md`). Only the user's `-pie`, `-static`
+or `-z lazy` puts a link outside the check: the driver notes on standard
+error that the check was not run, or refuses the link under
+`-fvcc-require-image-check` (a temporary deviation from PLAN.md,
+*Testing* item 6, recorded in `docs/TRUST.md`). The placeholder backend
+(`Skeleton/Backend.lean`) and the hand-built fixture ASTs
+(`Skeleton/Fixture.lean`, `Skeleton/Ast.lean`, `--fixture=`) are removed:
+the fixtures compile from their `.c` sources.
+
+## 4. The main theorems (milestone 3)
+
+**As stated (lane G).** The statements are in `Main/Correctness.lean`
+as definitions (`TotalStatement`, `RefinesStatement`,
+`NoStuckStatement`, `SafeStatement`) until they are proved, and
+`Main/Compose.lean` proves them from the lanes' lemmas (`Chain`,
+`total_of_passes`). They differ from the sketch below in these points:
+the units are a `List (Opts × Ast.Program)` (each unit with its options,
+so no unit can be left out of the compilation by a short `opts`); the
+link premise is `LinkedFrom compileUnit units bases foreign envRet L`
+(`bases` one per object, foreign components marked foreign); the target
+is `Open.lts (Open.image L st (ifaceOf units))` from `Open.init s₀`
+under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
+addresses); `ArityAgrees` is gone, since the open semantics takes the
+widths of every boundary function from the source declarations
+(`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
+parameter of `TotalStatement` until `WellTyped` exists. The source's
+initial state is `C.openInit`'s (`∃ c₀, C.openInit (srcOf units) c₀ ∧
+…`): the open C semantics' states carry the trace so far (`State × List
+Event`), so a startup memory `m₀` gives `(.wait [] m₀, [])`, and a unit
+whose static initialisers are undefined (`¬ C.StartupOK`) starts in
+undefined behaviour; the target keeps no trace. Theorem 2' assumes the
+intake predicate `Main.Intake` of each unit (`Slice1.InSlice1 ∧
+Frontend.Typed1 ∧ Proof.Progress.Scoped1`), under which lane A proves
+progress (`C.progress1_units`); the safe-program corollary assumes `Safe`
+from every initial state of `C.openInit`. The pipeline checks between
+passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`;
+`Compile.checkLinearised`: lane D's `ShapeExtra` and the bridge's
+`progExtra`), internal errors that correctness assumes and totality owes
+(`total_of_passes`, docs/COMPLETENESS.md rows 6 to 9). The
+whole-program corollary is not stated yet: see *Open points*.
+
+In `Main/Correctness.lean` (lane G), stated over the trusted definitions
+only (`C.openLTS`, `C.closedLTS`, `C.InitMem`, `C.Linked.WF`,
+`C.EnvSpec`, `Open.lts`, `Link.link`, `Link.LinkLoaded`, `Sem.Refines`,
+`Sem.Behaves`, `Beh.Improves`, `Slice1.InSlice1`, `Bounds1`, the
+frontend's `WellTyped`) and the compiler (`compileUnit`). With
+
+```lean
+/-- The source program of a list of units. -/
+def srcOf (units : List Ast.Program) : C.Linked := { target := Target.x86_64_linux, units }
+
+/-- The totality premises: the frontend's judgement and the named source
+predicates, each decidable and independent of the compiler. -/
+structure Accepted (p : Ast.Program) : Prop where
+  wellTyped : WellTyped p          -- lean-c-frontend, milestones 5 and 6
+  slice : Slice1.InSlice1 p
+  bounds : Bounds1 p
+
+/-- A foreign component's functions take, in the target lifting, the
+number of arguments our units declare them with. -/
+def ArityAgrees (S : C.Linked) (c : Link.Component) : Prop :=
+  ∀ d ∈ c.defs, d.func = true → ∀ n, S.declArity d.name = some n → d.arity = some n
+```
+
+**Theorem 1 (totality).**
+
+```lean
+theorem compile_total (o : Opts) (p : Ast.Program) (h : Accepted p) :
+    ∃ obj, compileUnit o p = .ok obj
+```
+
+The artifact is `Obj`, which carries `obj.asm.check.isEmpty = true`: the
+asm library's checker accepts it, so the assembler does not reject it.
+The other toolchain failures are at their own boundaries (PLAN.md):
+driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`),
+final placement (relocation ranges, checked by `LinkCheck`), host
+limits.
+
+**Theorem 2 (refinement, separate compilation with foreign components:
+the primary form).**
+
+```lean
+theorem compile_refines (E : C.EnvSpec)
+    (units : List Ast.Program) (opts : List Opts) (objs : List X64.Obj)
+    (hc : (opts.zip units).mapM (fun (o, p) => compileUnit o p) = .ok objs)
+    (hwf : (srcOf units).WF)
+    (bases : List (List Nat)) (foreign : List Link.Component)
+    (hfor : ∀ c ∈ foreign, c.foreign = true ∧ ArityAgrees (srcOf units) c)
+    (envRet : Label) (L : Link.Linked)
+    (hl : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
+    (st : Link.Linked.Stack) (s₀ : MachineState) (hld : Link.LinkLoaded L st s₀) :
+    ∃ m₀, C.InitMem (srcOf units) m₀ ∧
+      Sem.Refines (Open.lts (L.toImage st) (srcOf units)) (.wait s₀ [])
+                  (C.openLTS (srcOf units) E) (.wait [] m₀)
+```
+
+Reading: every behaviour of the loaded linked image is either a
+behaviour of the linked C units in an environment that keeps the
+contracts `E`, or extends a trace prefix after which some source
+execution reaches undefined behaviour or the environment breaks its
+contract, or is a permitted stack-exhaustion fault after a source trace
+prefix (`Beh.Improves`). The foreign components are the environment:
+their ABI conformance (callee-saved registers, return to the pushed
+address, the free stack) is the target lifting's, trusted
+(TARGET-SEMANTICS.md); their behaviour is `E`, and a component that does
+not meet `E` only makes the guarantee end at its violation. Calls between
+our units, compiled separately, are Kraken calls in the image and
+internal calls in `srcOf units`: neither trace has them. The link
+premise `hl` contains the unit-tag distinctness (`duplicateLabel`) and
+symbol resolution; `hwf` is the source's linking condition (one
+definition, identical types), a premise on the link configuration.
+`E.imageArea` must contain the loaded image's footprint, a premise on
+`E` of all three statements (decision 12, option a: `∀ x,
+Open.footprint L st (ifaceOf units) x → E.imageArea x`; the footprint is
+the stack with the 16 bytes below it, the `.text` hull, our pieces of
+every kind and the symbol table's objects, `Target/Open.lean`): the
+theorems assume an environment that keeps its allocations out of our
+image (`EnvSpec.imageArea`), and an allocation inside it is the
+environment's violation. The composition discharges `ImageAreaOK` from
+it (`Main.imageAreaOK_of_footprint`: the stack directly, the units'
+symbols by `Proof.Emit.symsInFootprint_of`, from the link's placement
+and the interface against the units, `IfaceMx`, integration round 3).
+
+**Theorem 2' (no unexpected stuck states).** Under the premises of
+Theorem 2 and `∀ p ∈ units, Slice1.InSlice1 p`: the same `m₀`, and every
+target behaviour is permitted by a source behaviour that is not
+`.stuck` (the spike's `spike_no_stuck`), so a stuck target is possible
+only after a prefix at which the source is `BadAfter`. Uses lane A's
+`C.progress1`.
+
+**Corollary (safe programs).** If moreover `Sem.Safe (C.openLTS (srcOf
+units) E) (.wait [] m₀)` for every `m₀` with `C.InitMem`, every target
+behaviour is a source behaviour, or an `envBad` extension, or a
+permitted fault after a source prefix.
+
+**Corollary (whole program).** With the foreign components the C
+library and the startup files, the closed target (`Open.closedLTS`, the
+startup's one `callIn main`, `retOut v` as `exit v`; lane G) refines
+`C.closedLTS (srcOf units) E` from `.start m₀`. Proved from Theorem 2 by
+a lemma that closing both sides preserves refinement.
+
+`scripts/main-theorems.txt` then lists `compile_total` (proved for
+`TotalIntakeStatement`, listed in `scripts/main-proved.txt`),
+`compile_refines` and `compile_no_stuck` (module `Main`), replacing the
+spike's three; the statement-dependency golden files are regenerated and
+the changes to `docs/C-SEMANTICS.md`/`docs/TARGET-SEMANTICS.md` made in
+the same PR (`docs/design/HYGIENE.md`).
+
+### How they compose
+
+With `lcs = lower <$> units`, `gs = linearise <$> lcs`, `ms = select <$>
+gs`, `objs = emit …` (the components of `hc`; `compileWith` unfolds to
+them), `FL = Emit.layout L objs st` and `f₀ = flatOf s₀`:
+
+```
+Open.lts (L.toImage st)         ⊑  Mx.lts ms FL             Emit.correct     (E)
+Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct   (D)
+Cfg.flatLTS gs FL               ⊑  Cfg.lts gs E             Bridge.correct   (C), FL.WF from Emit.correct,
+                                                            InitRel and m₀ from Bridge.init
+Cfg.lts gs E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
+Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (A)
+```
+
+each a `Refines` from the related initial states, chained by
+`Sem.Refines.trans`. Theorem 2' adds `C.progress1` to the source end, as
+`spike_no_stuck` does. Totality chains `Lower.total`, `Linearise.ok`,
+`Select.ok` and `Emit.total`. The composition lives in `Main/Compose.lean`
+(lane G); each lemma's exact statement is fixed by the owning lane's
+first PR and agreed with lane G before its proof starts.
+
+## 5. What the spike contributes
+
+| Spike | Milestone 3 |
+|---|---|
+| `Sem/Behaviour.lean` (`LTS`, `Beh`, `Refines`, `BSim`, `BSim.refines`, `Refines.trans`) | used as is by every pass |
+| `Spike/Mem.lean` | already superseded by `C/Mem.lean` |
+| `Spike/Lang.lean`, `ConstProp*` | replaced: the C semantics, `Lc`, `Cfg`; constant propagation returns as milestone-8 SCCP on `Cfg` |
+| `Spike/Flat.lean` | its design promoted into `IR/Cfg/Flat.lean` (flat bytes, `frameBase`, reserved regions, `EnvMem`, `EnvSP`, `envTop`, ordered environment accesses), with static slot offsets |
+| `Spike/Bridge/*` | the invariant's shape (`TA`, `Inv`, `StateRel`, `InitRel`, `ExportReach`, `Inv.cons`) promoted into `Bridge/*`; the memory lemmas (`Ops`, `Access`, `Ptr`, `Reserved`) ported to `C.Mem` |
+| `Spike/Codegen.lean` | replaced by selection, assignment and emission; kept: `rsp` equals the flat stack pointer at instruction boundaries, a probe for each new stack extent, padding to 16 before calls, relative branch targets. Dropped: zeroing slots (C objects start indeterminate), the stubs for externals (linking puts foreign functions in the image) |
+| `Spike/CodegenProof/*` | the Kraken toolkit (`Instr`, `Exec`, `Steps`, `Wp`, `Bytes`, `Guard`, `Exhaustion`, `Env`, `React`, `Diverge`, `Trace`, `Layout`, `Compile`'s `labels_of_compile`/`extent_of_compile`) generalised into `Proof/Emit/*`, as copies; the spike's files stay untouched |
+| `Spike/EndToEnd.lean`, `LinkedSingle.lean` | milestone-2 evidence; leave `main-theorems.txt` when Theorems 1, 2, 2' arrive |
+| `Target/X64.lean`, `Loaded.lean`, `Link.lean`, `LinkCheck.lean` | kept; `Target/Open.lean` adds the `C.Event` boundary on top (D7) |
+
+## 6. Growth
+
+* **Milestone 7 (SSA, proved allocator, rule-based selection).** SSA
+  construction is a `Cfg → Cfg` pass establishing `Cfg.Ssa` (block
+  parameters already have the simultaneous-transfer semantics); there is
+  no separate destruction pass: selection keeps block parameters as
+  `Mx` block parameters, and the parallel moves on edges are emission's,
+  under the allocator's assignment. The allocator is an `Mx.Func →
+  Assignment` with `Assignment.Valid` proved, replacing `spillAll` inside
+  `Backend.x64.emit`; registers become `Loc.reg`, emission's proof is
+  already for every valid assignment. Selection's tiles become DSL rules,
+  each an IR pattern, the `Mx` sequence and side conditions, proved
+  against `Mx`'s semantics, whose instructions are proved against Kraken
+  in emission; tiling terminates structurally; coverage is a build-time
+  check.
+* **Milestone 8 (optimisations).** Each is `Cfg → Cfg` (or `Mx → Mx` for
+  back-end ones), returning `noChange` or a proved result, or a result
+  checked by a proved validator, and is proved against `Cfg`'s semantics
+  over block memory (above the bridge), where provenance-based alias
+  analysis, slot promotion and allocation removal are sound
+  (MEMORY-SPIKE.md: lazily revealed addresses). The theorem chain gains
+  one `Refines` per pass.
+* **Milestone 13 (AArch64).** A second `Backend` with its own machine
+  language, selection and emission, and its own target semantics; the
+  theorems are stated per back end, and the chain above `Cfg` is shared.
+* **Later language slices.** New `Sty`s (floats, then their registers in
+  `Mx`), new `Instr`s (volatile accesses as their own instruction, so the
+  event correspondence is by construction), aggregates lowered in `lower`
+  with the shared classifier, varargs and stack arguments (removing
+  `Bounds1`).
+
+## 7. Work breakdown
+
+Seven lanes. Each owns exactly the files listed (new files in its
+directories included); `VerifiedCC.lean`'s import list is append-only by
+any lane. Tests for a lane's modules are its own files. Changes to the
+trusted base (`C/`, `Target/`, `docs/C-SEMANTICS.md`,
+`docs/TARGET-SEMANTICS.md`, `docs/TRUST.md`, `Main/Correctness.lean`) go
+through `needs-human-review` PRs.
+
+**Lane A — Lowering and the C side.**
+Owns `VerifiedCC/IR/Types.lean`, `IR/Expr.lean`, `IR/Instr.lean`,
+`IR/Lc.lean`; new `IR/Expr/Sem.lean` (evaluation of `Expr` over `C.Val`),
+`IR/Instr/Sem.lean` (instruction rules over `C.Mem`, shared with lane B),
+`IR/Lc/Sem.lean`, `IR/Lc/SemTests.lean`; `Compile/Lower.lean`; new
+`Frontend/Bounds1.lean`, `Frontend/Typed1.lean`; new `Proof/Lower/*`,
+`Proof/Progress/*` and `Proof/CStep/*` (proofs only; no change to the C definitions).
+Delivers `Lc.lts`, `Lc.Ok`, `Lower.correct`, `Lower.total`,
+`C.progress1`.
+
+**Lane B — The CFG language and linearisation.**
+Owns `IR/Cfg.lean`; new `IR/Cfg/Sem.lean`, `IR/Cfg/Check.lean`,
+`IR/Cfg/SemTests.lean`; `Compile/Linearise.lean`; new
+`Proof/Linearise/*`. Delivers `Cfg.lts`, `Cfg.Ok`, `Cfg.check` and its
+soundness, `Linearise.correct`, `Linearise.ok`.
+
+**Lane C — The memory bridge.**
+Owns `Bridge/Layout.lean` (and `FlatLayout.WF`); new `IR/Cfg/Flat.lean`,
+`IR/Expr/Flat.lean` (flat evaluation of `Expr`, shared with lane D),
+`Bridge/*.lean` (invariant, memory lemmas ported from `Spike/Bridge`,
+`InitRel`, `init`, proof). Delivers `Cfg.flatLTS`, `FlatLayout.WF`,
+`Bridge.InitRel`, `Bridge.correct`, `Bridge.init`.
+
+**Lane D — Instruction selection.**
+Owns `Backend/X64/Mx.lean`, `Backend/X64/Select.lean`; new
+`Backend/X64/Mx/Sem.lean`, `Backend/X64/Mx/SemTests.lean`,
+`Proof/Select/*`. Delivers `Mx.lts`, `Mx.Ok`, `select`,
+`Select.correct`, `Select.slots`, `Select.ok`.
+
+**Lane E — Frames, calls and emission.**
+Owns `Backend/X64/Alloc.lean`, `Backend/X64/Emit.lean`,
+`Backend/X64/Obj.lean`, `Backend/X64.lean`; new `Backend/X64/Frame.lean`,
+`Backend/X64/Seq.lean` (the Kraken sequence of each `Mx` instruction),
+`Proof/Emit/*` (the generalised Kraken toolkit). Delivers `emit`,
+`frameOf`, `Emit.layout`, `Assignment.Valid`, `Emit.correct`,
+`Emit.data`, `emit_check`, `Emit.total`.
+
+**Lane F — Driver, output and the linked image.**
+Owns `Driver/*`, `tests/run.sh`, `tests/fixtures/`, `tests/slice1/`,
+`tests/lean/DriverTests.lean`; new `Target/Elf.lean` (ELF reader to
+`RawImage`), `Target/Foreign.lean` (placement from start labels, foreign
+components from the image), `scripts/disasm-compare.sh`; extensions of
+`Target/LinkCheck.lean` (trusted base); the removal of
+`Skeleton/Backend.lean` and, once the fixtures compile from `.c`,
+`Skeleton/Fixture.lean` and `Skeleton/Ast.lean`. Delivers `.c` → `.s` →
+`.o` → linked executable through `compileUnit`, the check in the
+delivery path, and the four-way gcc interop tests on the fixtures.
+
+**Lane G — Statements, composition and hygiene.**
+Owns `Main/Correctness.lean`, new `Main/Compose.lean`,
+`Compile/Pipeline.lean`, `Compile/Error.lean`, `Backend/Target.lean`; new
+`Target/Open.lean` (D7) with its section of `docs/TARGET-SEMANTICS.md`;
+`docs/design/COMPILER-ARCH.md`, new `docs/COMPLETENESS.md` (the failure
+census), `docs/TRUST.md`, `scripts/main-theorems.txt`,
+`tests/statement-deps/`, `lakefile.toml`, `STATUS.md`. Delivers
+`Open.lts`, `Open.closedLTS`, Theorems 1, 2, 2' and the corollaries, the
+hygiene wiring (axioms, kernels, statement dependencies) on them.
+
+### Interfaces between lanes
+
+| From → to | Interface | Where |
+|---|---|---|
+| A → B | `Lc` syntax; `Lc.lts`; the shared instruction rules | `IR/Lc.lean`, `IR/Lc/Sem.lean`, `IR/Instr/Sem.lean` |
+| A → B, C, D | `Sty`, `Temp`, `Expr`, `Instr` | `IR/Types.lean`, `IR/Expr.lean`, `IR/Instr.lean` |
+| B → C, D | `Cfg` syntax; `Cfg.lts`; `Cfg.Ok` | `IR/Cfg.lean`, `IR/Cfg/Sem.lean`, `IR/Cfg/Check.lean` |
+| C → D, E | `FlatLayout`, `FrameLayout`, `FlatLayout.WF`; `Cfg.flatLTS`; flat `Expr` evaluation | `Bridge/Layout.lean`, `IR/Cfg/Flat.lean`, `IR/Expr/Flat.lean` |
+| D → E | `Mx` syntax; `Mx.lts`; `Mx.Ok` | `Backend/X64/Mx.lean`, `Backend/X64/Mx/Sem.lean` |
+| E → F | `Obj`, `ObjSection.start`, `Obj.component` | `Backend/X64/Obj.lean` |
+| E → C | `Emit.data` (data bytes of the image) | `Proof/Emit/Data.lean` |
+| G → E, F | `Open.lts` (the target with `C.Event`) | `Target/Open.lean` |
+| all → G | the top-level lemma of each lane, statement as in section 3 | each lane's `Proof/*/Main.lean` |
+
+### Order constraints
+
+1. This skeleton first; every lane branches from it.
+2. **Semantics definitions before proofs.** Each lane's first PR is its
+   semantics (or, for E and F, its output format) with definition-only
+   tests: `Lc.lts` and the shared instruction rules (A), `Cfg.lts` (B),
+   `Cfg.flatLTS` and `FlatLayout.WF` (C), `Mx.lts` (D), `Open.lts` (G).
+   B's proof needs A's; C's needs B's; D's needs C's; E's needs D's and
+   G's. The statements of section 3 are agreed in these PRs.
+3. **Executable passes do not wait for proofs.** `lower`, `linearise`,
+   `select` and `emit` can be written in parallel against the skeleton
+   syntax; as soon as all four have real bodies, lane F wires `.c` end
+   to end (the placeholders' internal errors disappear), then the
+   linked-image check, then removes the placeholder backend.
+4. **Critical path:** the bridge (C) and the Kraken simulation (E) are
+   the largest proofs. Both start on day one with what needs no other
+   lane: C ports the spike's memory lemmas to `C.Mem`; E generalises the
+   spike's Kraken toolkit and proves each `Mx` instruction's sequence.
+5. **Trusted base early:** `Target/Open.lean` (G) and the `LinkCheck`
+   extensions (F) go to human review as soon as they are written; the
+   statements of Theorems 1 and 2 in `Main/Correctness.lean` follow when
+   the lanes' top-level lemma statements are agreed.
+6. **Waiting on other repositories:** `WellTyped` (lean-c-frontend 5, 6)
+   for the final form of Theorem 1 (lane A's `Typed1` bridges the gap);
+   the asm library's frames and calls (lean-x86-64-asm 5) for lane E's
+   switch to its building blocks; neither blocks starting.
+
+## 8. Open points
+
+* ~~`Open.lts` and callbacks: the spike's lifting has one `envRet` label
+  for every call in~~. Resolved (lane G, `Target/Open.lean`): each
+  `callIn` pushes a return address of the environment's choice in foreign
+  code, recorded in its `env` frame, and `retOut` happens when control
+  reaches it. Calls in are by address, at the entries of `Open.ifaceOf`;
+  a static function's entry is at `Open.localLabel unitTag name`, which
+  lane E must use for its label.
+* ~~The C semantics identifies callbacks by symbol name~~. Resolved (PR
+  10's fourth review, lane G3): `C.Event.callIn` carries the callee's
+  address (`C.CallInTarget`), and so does `Open.Step.callIn` (the address
+  of the entry's label). Two units' escaped static functions of one name
+  are two callees on both sides.
+* The environment's return address of a call in is no foreign function's
+  address (`Open.ForeignRet`, lane G3, found by lane E): otherwise
+  `retOut` and `extCall` both apply at it. Chosen over a priority between
+  the two steps, which would mislabel either a return or a call
+  (TARGET-SEMANTICS.md, *Known gaps*). Lane E's `RetNotExt` is
+  `ForeignRet`'s second half.
+* The target's interface ties `Image.ext` to the units' declarations
+  (lane G3): `Open.extOf` takes the prototyped declarations, and
+  `Open.extOf_lookup` proves that for well-formed units the signature
+  intercepted is every prototyped declaration's. That a compiled call's
+  argument widths are its callee's declared parameter widths is the
+  lowering's and selection's (lanes A, D, E: the chain from the C call
+  through `Mx.callExt`'s `abiArgs`).
+* `Open.LinkLoaded` now asks a guard of at least a page
+  (`Boundary.guard`, `Open.guardMin`; lane E's prologue probe) and
+  `Open.objsFit` (foreign definitions of the objects our units declare
+  are at least as large as the declarations; lane E's `Open.Private ⊆
+  FlatLayout.Private`). Both are loader/link facts the driver must
+  establish: the loader chooses the stack (`Link.Linked.Stack`), and
+  `objsFit` is a Boolean of the linked program and the units, which the
+  driver's link check runs (`ImageCheck.ifaceProblems`, given the C
+  units' interface `CUnit.ifaceOfTagged` by `postLink`). Since
+  integration round 3 it also asks `Open.declsFit` (the declared
+  objects' foreign definitions aligned, inside one foreign data piece,
+  disjoint, and the externals inside foreign code; `Iface.objs` carries
+  the declarations' alignment), another such Boolean, for the layout's
+  symbol fields and `symsCovered` of the declared symbols.
+* The whole-program corollary (`Open.closedLTS` refines `C.closedLTS`)
+  does not follow from Theorem 2 as sketched in section 4: the closed C
+  semantics has no `envBad` (its environment keeps every contract), while
+  the closed target's environment is the real C library, whose responses
+  `Open.closedLTS` does not restrict. A target behaviour permitted only by
+  a source contract violation then has no closed source counterpart. The
+  corollary needs the foreign components' `Meets` (PLAN.md: the C library
+  meets its contracts) as a restriction of the target's responses, or a
+  closed source that keeps `envBad`; lane G states it once that is
+  decided.
+* `checkCodeModel .nonPic` (lean-x86-64-asm) treats an undefined
+  symbol of default visibility as preemptible, reachable only through the
+  GOT; our link model (LINKING.md) has no GOT and resolves every
+  reference directly, so emission's calls and `rip`-relative references to
+  symbols other units define fail that check, and emission does not run
+  it. Open for lane F: either undefined references get hidden visibility
+  (which changes what LinkCheck's checks of global symbols see), or the
+  link model's no-preemption assumption is what replaces the check.
+* **Combined load-and-compute steps and reveal choices** (lane A3; needs
+  a decision on the trusted C semantics). `Red.compound`, `Red.incDec`,
+  `Red.ptrCompound` and `Red.ptrIncDec` load and compute in one step,
+  with the load's reveal or expose placement chosen existentially, and
+  `Step.exprUB` needs a `RedWrong` redex. The Lc code loads first (the
+  placement is chosen then) and computes afterwards. Counterexample in
+  slice 1: the environment calls back `void cb(int *q)` with `q == &gp`,
+  `gp` a shared `int *` global; `cb` does `gp = &z;` (`z` a static `int`,
+  not yet placed) then `*q += 4;`. The `int` load of `gp`'s pointer
+  fragments exposes `z` at a fresh address; the placement whose low 32
+  bits are `0x7FFFFFFC` makes the addition overflow, so the Lc code may
+  be undefined, while the C step is defined (other placements succeed)
+  and no `RedUB` covers the redex. Proposed fix: `RedUB` cases making
+  each combined step undefined if some result of its `Load` has no
+  completion, as `RedUB.ptrToIntRange` does for the conversion. Until
+  then `Lower.correct` cannot be proved for these steps.
+* `Bounds1` is the only new source predicate; any further one needs a
+  stated reason here and in `docs/COMPLETENESS.md`. (`Typed1` and
+  `Scoped1` are not totality premises: they are facts of the frontend's
+  output, checked by the pipeline, which `WellTyped` is to imply.
+  `Typed1` asks a positive size only of the objects a unit defines or
+  declares and uses, the ones `Lower.unit` keeps: an unused declaration
+  (not a definition) of an object of type `double` or `int[]` gets no
+  startup block and is not lowered, so it does not stop compilation;
+  PR 21's first review, `tests/slice1/accept/unused-*.c`.)
+* The closed corollary must assume that the units define `int main(void)`
+  with external linkage (the closed C semantics boots only that form,
+  `C.MainDef`; otherwise it has no boot step), as the closed target does
+  (`Open.CStep.boot` boots only `Open.mainEntry`, at the label `main`).
+* **Premises of the composition still open** (`Main/Compose.lean`):
+  the intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`,
+  `Cfg.flatLTS`, `Mx.lts`, each from `(.wait [] m₀, [])` or `Mx.init`),
+  and `Chain.refines` uses the lanes' theorems: `Proof.Lower.correct`,
+  `Linearise.correct`, `Linearise.ok`, `Bridge.correct`,
+  `Linearise.freshAllocs`, `Bridge.InitRel.stackMapped`, `Select.correct`,
+  `Select.ok_of_cfgOk`, `Proof.Emit.emitCorrect` and
+  `Proof.Iface.ifaceMx`. The one field of `Chain` left is `bridge_init`
+  (lane C's `Bridge.init` for a loaded linked image; see 3.3), which
+  `Main/Start.lean` proves from three pieces: `StartMemPiece` (a startup
+  memory of the source of the shape `StartShape`), `StartBlocksPiece`
+  (it is a `Bridge.StartMem`; proved, `Main/StartBlocks.lean`
+  `startBlocksPiece`, with the blocks' sizes in `Main/StartSize.lean`
+  `startSize`) and `DataImagePiece` (under `StartupOK`,
+  the loaded flat memory is its `Bridge.DataImage`). Its premises are
+  `LinkedFrom`'s placement facts too (one base per section, each
+  aligned), which `layout_wf` and `Emit.data` need. `StartMemPiece` is
+  proved (`Main/StartMem.lean`, `startMemPiece`): the addresses'
+  alignment comes from `FlatLayout.WF.globalAlign` (unit objects) and
+  `Open.declsFit` (environment objects, through `objsOf` for complete
+  declarations and `objAlignsOf` for incomplete ones), and the
+  environment objects' bytes are mapped by `declsFit` and
+  `Link.InitMem.mapped`. `DataImagePiece` is proved too
+  (`Main/DataImage.lean`, `dataImagePiece`), so `Main/Theorems.lean`
+  proves `compile_refines : RefinesStatement`, `compile_no_stuck :
+  NoStuckStatement` (with `C.progress1_units`) and `compile_safe :
+  SafeStatement` with no hypothesis, from `Chain.ofPieces`. They are
+  listed in `scripts/main-proved.txt` (axioms, statement type, kernels);
+  their statements stay tracked through `scripts/main-statements.txt`
+  (docs/design/HYGIENE.md).
+  - `Bridge.Correct` (lane C) takes `FL.WF gs`, `InitRel`, `ProgOk gs`,
+    `FuncSymsUnique gs` and `FreshAllocs' gs E m₀` of the linearised
+    units `gs`: `layout_wf`, `bridge_init`, `progOk_of_pipeline`,
+    `funcSymsUnique_of_pipeline` (`Proof/Lower/SymsUnique.lean`) and
+    `Linearise.freshAllocs` (`Proof/Linearise/Fresh.lean`).
+  - The semantic gaps lane C2's `Bridge.correct` (d9413b4) still takes as
+    premises are closed by the semantics and drop when lane C3 ports to
+    main: `CallInNamesUnambiguous` (call-ins by address),
+    `IdleAllowed E` (`C.Step.envIdle` needs no permission of the
+    contract, so `Open.Step.envIdle` during any external call has a
+    source counterpart), `EnvAllocOwnedBad`
+    (`C.Mem.ValidAddr` makes an environment allocation over a live
+    revealed block of the units a violation, C test
+    `env_alloc_over_unit_bad`), and `TermStep.RetNoneVoid` (lane D2: the
+    flat and `Mx` semantics leave a missing return value arbitrary).
+  - `Select.correct` (lane D2) takes `∀ g ∈ gs, Cfg.Ok g ∧
+    ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀`: `Linearise.ok`,
+    `Main.shapeExtra_of_pipeline` (the pipeline's check after
+    linearisation, `Compile.checkLinearised`), `layout_wf` and
+    `InitRel.stackMapped`. Totality likewise passes `ShapeExtra`
+    (`lin_checks`) to selection's `Mx.Ok` (`total_of_passes`'s
+    `select_ok`): `Cfg.Ok` alone does not give it.
+  - `Emit.correct` (lane E, `EmitCorrectStatement`, m3-laneE3 4bf80d2):
+    a theorem (lane E7, `Proof.Emit.emitCorrect`, `Proof/Emit/Gaps.lean`),
+    no longer a chain field; the selected units' semantics is
+    `Mx.lts`/`Mx.init`, the flat memories `Mx.FMem` and the loaded
+    image's flat memory `Proof.Emit.flatOf`. Its premise `Mx.Ok` of the
+    selected units is `Select.ok_of_cfgOk` (`Cfg.Ok ∧ ShapeExtra`), and
+    `IfaceMx` from `iface_lower`. `LinkGaps.symsCovered` is
+    `symsCovered_of` (the symbols' classification `symClass_of`), and
+    `EmitGaps` is `emitGaps_of` (`entry_of_iface`, `extDirect_of_iface`,
+    `extDecl_of_iface`). Lane E's
+    `emitCorrect_of_hyps` gives it from `EmitHyps`; `RetNotExt` is now
+    `Open.ForeignRet`'s second half and the guard size is
+    `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
+    (`layout_wf`). Lane E's obligations need `RetW` at each call in: every
+    return of the function the environment calls has the width
+    `entriesOf` gives the entry. Owed by lane G, from the lowering's
+    signature (`Lower.sigOf` of the C return type, whose width is
+    `C.abiWidth`, as `Open.abiSig` takes it), `Lc.Ok`'s return check
+    (`Stmt.check`), and linearisation and selection keeping the
+    terminators' types (lane C2's `ProgOk.rets`); not provable on this
+    branch until `Mx` and the lowering are merged.
+  - `Emit.correct`'s remaining gaps (lane E5; `EmitGaps`,
+    `Proof/Emit/Assemble.lean`, and `LinkGaps`, `Proof/Emit/PlacedLink.lean`,
+    list them with their reasons). Derived: `TermInv.frame`,
+    `CallPlaced` (`direct`, `indirect`, `noUndefInternal`, `guardRW`),
+    `ExtIntercepted.extInj`, `RetW`, at most six parameters, and the
+    link's `guard16`, `funcLabels`, `instrSized`, `zeroInert`; the last
+    three of the units' facts and the directives' sizes come from
+    emission's checks (`unitChecks`, an internal error of `emit`, owed by
+    `Emit.total'`). Not derivable from `EmitCorrectStatement`'s premises:
+    the interface `F` against the units (`ExtIntercepted.direct`,
+    `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
+    declared objects of `symsCovered`) needs a premise relating `F` to
+    `ms` in the chain's `emit_correct` (integration round 3: the premise
+    `Proof.Emit.IfaceMx`, which `Main.iface_lower` proves from the
+    lowering, lane A22, `Proof/Iface/Mx.lean`; `EntryIface.entry` is `entry_of_iface` under
+    `FindByAddr`); one base per section (`cover`)
+    is now a premise of `LinkedFrom` and `EmitCorrectStatement`
+    (lane E6, `BasesCover`); `StoreWritable` is
+    derived (lane E6, `storeWritable_of`: `Open.Ops.alloc` allocates no
+    read-only byte, `OInv` carries `HeapRO`, and the link rejects a
+    modifiable object of ours in read-only data,
+    `Link.LinkError.readOnlyObject`; a `const` declaration is read-only
+    once lowering marks it, Integration A); `ShapeStep` is
+    derived (lane E6, `shapeStep_of`: Kraken's step keeps the mapped
+    bytes, `X64.keeps_step`, and the environment keeps the guard, the
+    stack and its allocations' writability). An indirect external call at widths other than
+    the declaration's is undefined in C already (lane E6 corrects E5's
+    note): `C.ExtDefOK` checks every declaration against the definition
+    type `t` whether or not a contract gives `t` (6.2.7p2), and
+    `ExtTypeOK` the call's type against `t` (6.5.2.2p9); compatible
+    prototyped types lower to one signature
+    (`Proof.Common.sigOf?_compat`). The intermediate languages now go
+    wrong on it: `Lc.ExtSigOK` is a premise of `Lc`'s and `Cfg`'s
+    (block and flat) external call (`extSigOK_of_extCallOK` gives it
+    from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
+    `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
+    declared foreign functions of at most six parameters are `F`'s at
+    their declared widths), the one gap it shares with `.direct`, owed
+    with `F := ifaceOf units`. `ExtDecl` ranges over the declarations a
+    unit uses: lowering keeps only those (`C.usedSyms`, as `C.unitSyms`;
+    an unused declaration has no block, so no pointer to it is called),
+    and `Open.extOf` filters likewise and to at most six arguments, so an
+    unused or uncalled seven-parameter prototype does not falsify
+    `Boundary.arity`. The call's own bound is emission's `callArgsOk`
+    (at most six arguments per call), and `unitChecks` also bounds every
+    declaration to six parameters; both are owed by `Emit.total'` from
+    `Bounds1` (slice 1 has no function pointers, so every used
+    declaration is called).
+  - Where the owed chain fields can be proved (`prog_ok` and
+    `syms_unique` are now proved, see above): `prog_ok`, `syms_unique`,
+    `layout_wf` and `RetW` are about predicates that lanes C and E
+    define (`Bridge.ProgOk`, `Bridge.FuncSymsUnique`, `FlatLayout.WF`,
+    `Emit.layout`, lane E's `RetW`), applied to lanes A and B's `lower`
+    and `linearise`. On lane G's branch these are placeholders (`lower`
+    always fails, `linearise` drops the functions), so the fields could
+    only be "proved" vacuously, which proves nothing about the real
+    passes. They are proved at integration, once those branches are
+    merged and ported to main: `prog_ok` from `Lc.Ok` through
+    `Linearise.ok` and the lowering's types; `syms_unique` from
+    `C.Linked.WF.oneDef` and `Typed1`, with `localLabel` keeping static
+    symbols apart; `layout_wf` from lane E's layout facts (on m3-integrate2,
+    `Main.layout_wf` proves the stack's bounds and the frames, and
+    `Proof.Emit.LayoutGaps` the rest, the symbols' fields; since
+    integration round 3 the stack's alignment is `X64.Loaded.stackAlign`,
+    `FuncLabelsDistinct` is `funcLabelsDistinct_of` under lane E6's one
+    base per section, and `LayoutGaps` is `Proof.Emit.layoutGaps_of`
+    (`globalAlign` by `globalAlign_of`, from the aligned sections of
+    `LinkedFrom`; `symAddr`, `sym`, `oneSize`, `disjoint` from the
+    symbols' classification, `Proof/Emit/SymFields.lean`), given the
+    theorem `Main.iface_lower`); `RetW` from
+    `Lower.sigOf`, `Lc.Ok`'s return check and `ProgOk.rets` (on
+    m3-integrate2, `EmitGaps.retW` is `Proof.Emit.retW_of_progOk`, from
+    `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the
+    entries' widths against `entriesOf`, `EmitGaps.entry`, remain).
+  - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (the
+    asm library's checker accepts emission's fragment; owed upstream,
+    kim-em/lean-verified-asm#14) and `NamesOk'` of the selected unit:
+    the unit tag a plain label (`Opts.TagOk`, now a premise of
+    `TotalStatement`: the driver must choose tags such as `u1`), plain
+    symbol names without `.`, distinct symbol labels, alignments at most
+    `2 ^ 16`, object sizes below `2 ^ 63`, every referenced symbol
+    declared, and valid data-initialiser names. No frame size and no
+    immediate is bounded: emission loads every large frame offset and
+    every immediate through `ldImm`, whose second form prints `2 ^ 63`,
+    so frames of any size (`2 ^ 64` and above included, offsets modulo
+    `2 ^ 64`) emit printable code (`Proof/Emit/Tests.lean`
+    `large_offsets_printable`, `large_offsets_sweep`); that such a frame
+    runs is correctness's concern (the stack bound), not totality's.
+    `total_of_passes` takes it as `names_ok`.
+  - **Totality is proved** (lane T): `Main.compile_total :
+    TotalIntakeStatement` (`Main/Total.lean`, `Main/Theorems.lean`), no
+    hypothesis, standard axioms only. Its domain is `Intake p ∧
+    Bounds1 p ∧ Names1 p` (`Main/Correctness.lean`, trusted;
+    docs/C-SEMANTICS.md, *Implementation limits of totality*). The
+    debts: `CheckSpec` proved against the pinned checker
+    (`Proof/Asm/CheckSpec.lean`, `checkSpec`); `lin_checks`
+    (`Proof/Lower/LinChecks.lean`); `NamesOk'` of the selected unit
+    from the source (`Proof/Emit/TotalUnit.lean`, `namesOk'_of`: names
+    from `Names1`, `names1_sound`; sizes from `Bounds1`; alignments from
+    `Bounds1.alignPow2` and `Slice1.checkAlign`; references from the
+    lowered bodies, `Proof/Lower/EmitFacts.lean` and
+    `Proof/Emit/TotalSource.lean`, `select_good`); `unitChecks`
+    (`unitChecks_of_lower`: parameter counts from `Bounds1`, which bounds
+    every function the unit keeps; calls resolved and declared at their
+    widths from `Typed1.calleeCompat` and `Slice1.checkStaticDecl`, which
+    rejects every function without a body whose linkage is not external;
+    `dirPlaceable` for every unit and assignment,
+    `Proof/Emit/Placeable.lean`). `NamesOk.align` now concerns
+    initialised objects only. Three AST-only counterexamples (a used
+    declaration of seven parameters reached only through an
+    initialiser's `flat` item; a bodyless function with no linkage; a
+    bodyless static whose `definition` field claims one) were closed in
+    the trusted `Bounds1` and `Slice1`.
+* The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
+  m3-laneC2) are against the C semantics before PR 10's third review:
+  the open state without the trace, contracts without the log. They do
+  not build on m3-slice c38c71f (`IR/Cfg/Sem.lean`: `Contract.allowed`
+  now takes the log), so lane G2 has not merged them; it carries lane
+  A's definitions that the statements and the pipeline use (`Typed1`,
+  `Bounds1`, `Scoped1`, `Lc.Ok`) verbatim. Each lane's lemma is to be
+  restated with the trace (for example `Main.Progress1Units`, the shape
+  of `C.progress1_units` from `(.wait [] m₀, [])`).
+* **Entry zeroing of temporaries** (lane D). `Cfg.flatLTS` starts every
+  temporary of an activation at zero (`FTemps.zero`), so the selected
+  entry block zeroes the registers of all the function's temporaries,
+  which costs code size and time on every call. A later pass should make
+  the temporaries of `Cfg.lts` and `Cfg.flatLTS` start unconstrained
+  (any value, or indeterminate on the block side), which the lowering
+  justifies because it always writes a temporary before it reads it; then
+  `Select` can drop the entry zeroing and `Select.correct` relates only
+  temporaries written so far.
+* **Writable bytes and the environment's own objects** (lane D3). A
+  program store in `Cfg.flatLTS` and `Mx.lts` writes only `writableB`
+  bytes: the stack, the units' objects that are not read-only (also the
+  objects they only declare, writable as the declaration says), and the
+  environment's live allocations outside the units' symbols. One gap
+  remains. The environment's own static objects (`C.EnvStatic`, reached
+  through external objects at startup) have no place in the layout, so a
+  defined store to one would be `wrong` on the flat side: the bridge
+  excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
+  layout to know the foreign writable data. A declaration (not a
+  definition) of a `const` object, `const volatile` included, is
+  read-only in `Lc.Global`, as its C block is (`C.objKind`): a store to
+  it is undefined in C and refused by `Mx`, and a foreign definition in
+  read-only memory satisfies it. Only a `const` object is read-only
+  (`Lower.global`: a `const` type, `C.constObj`, and the frontend's
+  `GlobalVar.readOnly` or a declaration): the frontend's flag on an
+  object whose type is not `const` is ignored, since its C block is
+  writable and placing it in `.rodata` would fault where C is defined
+  (`Bridge.StartBlock.writable`).

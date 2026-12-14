@@ -1,0 +1,125 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.SimStmt
+
+/-!
+# Step lemmas: statements, the end of a statement
+
+The steps from a C statement state at `null` (a statement has ended),
+related by `StR.run` or `StR.ahead`: the end of the function body
+(`nullStop`), of a compound statement's statement (`nullSeq`,
+`nullSeqEnd`, C's silent steps, then the step lemmas of the next
+statement: `StmtIH`), of a block (`nullEnd`), of a `while` body (the
+target's `skipBlock`, to `StR.ahead`; then its `skipLoop`, with C's
+`nullWhile`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+
+/-- The statement step lemmas, for the C states of measure below `n`. -/
+def StmtIH (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (n : Nat) : Prop :=
+  ∀ {log i S K a' stk' m' s k a stk m l t'}, CMeas (.stmt s k a stk m) < n →
+    MS EM ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach EM ps us E i (.stmt s k a stk m, log) l t'
+
+/-- C's silent step to a statement state of smaller measure that matches
+the same target state. -/
+theorem StmtIH.via {n : Nat} (IH : StmtIH EM ps us E n) (hS : Setting ps us) {log i S K a' stk' m' s₀ s k a stk m l t'}
+    (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
+    (hms : MS EM ps us i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : Inv ps s₀)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : Reach EM ps us E i (s₀, log) l t' :=
+  Reach.prepend (cstar1 hst) (IH hlt hms (Inv.cstep hS.units hS.objs hst hinv) h)
+
+theorem skip_of_cfg_nil {S : St} {K B : Lc.Cont} (hn : ¬ Stutter S K) (h : cfg S K = ([], B)) : S = .skip ∧ K = B := by
+  rcases atom_cfg hn with ⟨rfl, -, hc⟩ | ⟨-, -, hc⟩ <;> rw [hc] at h
+  · cases h; exact ⟨rfl, rfl⟩
+  · simp at h
+
+theorem head_of_cfg {S a : St} {K B : Lc.Cont} {L : List St} (hn : ¬ Stutter S K) (h : cfg S K = (a :: L, B)) :
+    S = a ∧ kflat K = (L, B) := by
+  rcases atom_cfg hn with ⟨rfl, -, hc⟩ | ⟨-, -, hc⟩ <;> rw [hc] at h
+  · simp at h
+  · simp only [Prod.mk.injEq, List.cons.injEq] at h
+    obtain ⟨⟨rfl, h1⟩, h2⟩ := h
+    exact ⟨rfl, by rw [← h1, ← h2]⟩
+
+theorem cfg_atom {a : St} (ha : flatS a = [a]) (K : Lc.Cont) : cfg a K = (a :: (kflat K).1, (kflat K).2) := by
+  simp [cfg, ha]
+
+theorem cfg_skip (K : Lc.Cont) : cfg .skip K = kflat K := by simp [cfg, flatS]
+
+/-- The continuations of a statement state of C, in the slice: no `do`
+or `for` loop. -/
+theorem Inv.goodK {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) :
+    ∃ P B, Progress.GoodS P a B s ∧ Progress.GoodK P a B k := by
+  obtain ⟨-, -, P, B, -, hs, hk⟩ := hinv.sinv
+  exact ⟨P, B, hs, hk⟩
+
+theorem goodK_seq {P a B rest k} (h : Progress.GoodK P a B (.seq rest k)) : Progress.GoodK P a B k := h.2
+
+/-- **The end of a statement**, related by `StR.run`. -/
+theorem null_run (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
+    {i S K a' stk' m' k a stk m log l t' P X L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body) (hk : LowK X k L B)
+    (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkR EM ps us stk stk')
+    (hd : DstChain a'.fn.sig.ret stk') (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : Inv ps (.stmt .null k a stk m))
+    (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt .null k a stk m, log) l t' := by
+  obtain ⟨P₀, B₀, -, hgk⟩ := hinv.goodK
+  cases hk with
+  | stop _ _ =>
+    obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
+    cases h
+    exact reach_step .nullStop (.ret (i := 0) hA rfl (retVal_void _) hstk hd hm)
+  | @seq _ rest k' n₀ sts n₁ L' _ hsl hk' =>
+    cases hsl with
+    | nil =>
+      refine IH.via hS (s := .null) (k := k') .nullSeqEnd ?_ (.stmt hA hX hV (.run (LowS.null (n := 0)) hk' (by simpa [flatS] using hc) hm) hi
+        hstk hd) hinv h
+      simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
+    | @cons _ s₁ rest' _ st₁ n₂ sts' _ hs₁ hsl' =>
+      refine IH.via hS (s := s₁) (k := .seq rest' k') .nullSeq ?_
+        (.stmt hA hX hV (.run hs₁ (.seq hsl' hk') (by simpa using hc) hm) hi hstk hd) hinv h
+      simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
+  | @endBlock _ bs k' K₀ hk' =>
+    obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
+    cases h
+    exact reach_step .nullEnd (.stmt (i := meas .skip K₀) hA hX hV (.run (LowS.null (n := 0)) hk' (by simp [cfg_skip, flatS]) (hm.freeAll bs).2)
+      (Nat.le_refl _) hstk hd)
+  | @loopWhile X₀ c body k' n₀ test n₁ b n₂ K' K₀ hk' ht hb hK₀ =>
+    obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
+    cases h
+    exact reach_stay (.stmt hA hX hV (.ahead (.loopWhile hk' ht hb hK₀) (cfg_skip _) hm) (Nat.le_refl _) hstk hd)
+      (by have := meas_skipBlock K₀; omega)
+  | loopDo => exact hgk.elim
+  | loopForTest => exact hgk.elim
+  | loopForNone => exact hgk.elim
+
+/-- **The next iteration of a `while`**: the target leaves the loop's
+iteration (`skipLoop`), C runs the `while` again (`nullWhile`). -/
+theorem null_ahead {i S K a' stk' m' c body k a stk m log l t' P X K₀}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body)
+    (hk : LowK X (.loopWhile c body k) [] (.block K₀)) (hc : cfg S K = kflat K₀) (hm : MemEq m m')
+    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt .null (.loopWhile c body k) a stk m, log) l t' := by
+  cases hk with
+  | @loopWhile X₀ _ _ _ n₀ test n₁ b n₂ K' _ hk' ht hb hK₀ =>
+    rw [hK₀] at hc
+    obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
+    cases h
+    exact reach_step .nullWhile (.stmt (X := X₀) (i := meas (.loop (.seq test (.block b))) K') hA hX hV
+      (.run (.while ht hb) hk' (by simp [cfg, flatS]) hm) (Nat.le_refl _) hstk hd)
+
+end VerifiedCC.Proof.Lower

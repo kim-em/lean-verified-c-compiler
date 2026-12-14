@@ -31,11 +31,22 @@ semantics*):
 * `void *` round trips: `void_ptr_round_trip` (`Conv.ptrToPtr`);
 * alignment across declarations: `env_obj_align_all_decls`
   (`InitBlock.objEnv`), `def_align_unlinkable` (`Linked.WF.alignDef`);
-* forbidden silent divergence: `idle_forbidden_envBad`
-  (`Step.envIdleBad`);
+* forbidden silent divergence: `forbidden_idle_immediate_return`
+  (`Step.envIdle`: no contract violation at a pending call, the
+  environment that returns at once continues the execution);
 * call-ins by address: `callIn_by_address` (`CallInTarget`);
 * the environment's allocations over the units' objects:
-  `env_alloc_over_unit_bad` (`Mem.EnvBadOps.allocBad`, `Mem.ValidAddr`).
+  `env_alloc_over_unit_bad` (`Mem.EnvBadOps.allocBad`, `Mem.ValidAddr`);
+* the environment's allocations over the image's area (lane C4):
+  `env_alloc_over_unrevealed_bad`, `env_alloc_over_stack_bad`
+  (`EnvSpec.imageArea`, `Mem.EnvOps.alloc`, `Mem.EnvBadOps.allocBad`),
+  `env_alloc_area_violation` (`EnvViolation`),
+  `env_alloc_outside_area_ok`, and `env_alloc_over_unrevealed_any` (the
+  allocation the area rules out, which the semantics accepts without
+  it);
+* contracts do not see the definitions calls bound (lane A7):
+  `env_view_ignores_extDefs` (`Mem.envView`), `ext_pre_blind`
+  (`CallStep.external`), `main_ret_pre_blind` (`CStep.mainRet`).
 -/
 
 namespace VerifiedCC.C.SemTestsR4
@@ -347,11 +358,60 @@ theorem def_align_unlinkable : ¬ LDA.WF := by
 
 /-! ### Forbidden silent divergence -/
 
-/-- `exit` must terminate: an environment that computes for ever during
-it breaks the contract (`envBad`). -/
-theorem idle_forbidden_envBad (r : AbiVal) (a : Act) (m : Mem) :
-    Step L2 exitSpec log (.wait [exitFrame r a] m) none .envWrong :=
-  .envIdleBad (by simp [exitSpec])
+/-- `putchar('A')` must return (`diverge` is false): its contract
+forbids computing for ever. -/
+def putcharMustSpec : EnvSpec :=
+  { contract := fun f => if f = "putchar" then
+      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ => False }
+      else Contract.any }
+
+/-- A silent step of the environment during an external call keeps the
+call pending, whatever its contract (`Step.envIdle`, the only one). -/
+theorem pending_silent_step {E : EnvSpec} {log : List Event} {fr : Frame} {stk : List Frame} {m : Mem} {s' : State}
+    (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a)
+    (h : Step L2 E log (.wait (fr :: stk) m) none s') : s' = .wait (fr :: stk) m := by
+  obtain ⟨f, args, hist, rt, e, c, k, a, rfl⟩ := hp
+  cases h with
+  | envIdle => rfl
+
+/-- Silent executions of the open semantics from a pending call stay there. -/
+theorem pending_silent_star {E : EnvSpec} {fr : Frame} {stk : List Frame} {m : Mem}
+    (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a) :
+    ∀ {c tr c'}, Sem.Star (openLTS L2 E) c tr c' → tr = [] → c.1 = .wait (fr :: stk) m → c' = c := by
+  intro c tr c' hst
+  induction hst with
+  | refl => intro _ _; rfl
+  | @step s s₁ s₂ l tr hs _ ih =>
+    intro htr hc
+    obtain ⟨hl, rfl⟩ : l = none ∧ tr = [] := by cases l <;> simp_all
+    subst hl
+    obtain ⟨hs, h2⟩ := hs
+    rw [hc] at hs
+    have h1 := pending_silent_step hp hs
+    have he : s₁ = s := by
+      rcases s with ⟨x, y⟩; rcases s₁ with ⟨x₁, y₁⟩
+      simp only at hc h1 h2; subst hc h1; simp [h2]
+    subst he
+    exact ih rfl hc
+
+/-- **A forbidden divergence excuses nothing after a return** (PR 21's
+second review). `putchar` must return (its contract forbids divergence);
+during the call the source has no environment contract violation at the
+call's trace (no `Beh.envBad []`: the environment's silent steps keep the
+call pending, `pending_silent_star`), so no target continuation is
+excused there, and the environment that returns at once, as the contract
+asks, continues the source execution. -/
+theorem forbidden_idle_immediate_return (k : Cont) (m : Mem) (log : List Event) :
+    ¬ Sem.Behaves (openLTS L2 putcharMustSpec) (.wait [putcharFrame k] m, log) (.envBad []) ∧
+    ∃ s', Step L2 putcharMustSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
+      s' ≠ .envWrong := by
+  refine ⟨fun h => ?_, ⟨_, .extRet (by simp [putcharMustSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
+    (by decide) rfl)) .here, fun h => by cases h⟩⟩
+  cases h with
+  | envBad hst hb =>
+    have := pending_silent_star (stk := []) (m := m) ⟨_, _, _, _, _, _, _, _, rfl⟩ hst rfl rfl
+    subst this
+    exact hb
 
 /-! ### Call-ins by address: two units' `static void f(void)` -/
 
@@ -394,12 +454,162 @@ disjoint from it. (A block not revealed yet has no address to overlap:
 the allocation then constrains its placement, `Mem.Consistent`.) -/
 theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n : Nat) (ops : List EnvOp)
     (hb : m.blocks b = some ub) (hne : b ≠ m.next) (hlive : ub.died = none) (ha : ub.addr = some base)
-    (hov : a < base + ub.size ∧ base < a + n) : Mem.EnvBadOps m (.alloc a n :: ops) := by
-  refine .allocBad (.inr fun blk hblk hv => ?_)
+    (hov : a < base + ub.size ∧ base < a + n) : Mem.EnvBadOps EnvSpec.any.imageArea m (.alloc a n :: ops) := by
+  refine .allocBad (.inr (.inr fun blk hblk hv => ?_))
   have hsz : blk.size = n := by
     simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hblk; rw [← hblk]
   have hb' : (m.alloc n 1 (.object true) .envHeap).1.blocks b = some ub := by
     simp [Mem.alloc, Mem.update, hne, hb]
   rcases hv.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
+
+/-! ### The environment's allocations over the image's area -/
+
+/-- An unrevealed object of the units, of 4 bytes: the compiled program
+has it at 16, but the semantics has not revealed its address. -/
+def unrevUnitObj : Mem := mem1 (blk0 4 4 (.object true) .unit none false)
+
+/-- An environment whose image's area is the units' object at 16 and a
+stack `[4096, 8192)`. -/
+def areaSpec : EnvSpec := { imageArea := fun x => (16 ≤ x ∧ x < 20) ∨ (4096 ≤ x ∧ x < 8192) }
+
+/-- A placement of `unrevUnitObj` and an allocation of `n` bytes after
+it, the object at `a₀` and the allocation at `a₁`. -/
+theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
+    (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
+    Mem.Consistent (unrevUnitObj.alloc n 1 (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
+    simp [unrevUnitObj, mem1, Mem.alloc, Mem.update] at hc⟩
+  · by_cases e1 : b = 1
+    · subst e1
+      simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp only [Nat.one_ne_zero, ↓reduceIte, Nat.mod_one, true_and]
+      exact ⟨h₁, h₁', fun _ h => by cases h⟩
+    · by_cases e0 : b = 0
+      · subst e0
+        simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+          Option.some.injEq] at hb; subst hb
+        exact ⟨h₀, h₀', h₀'', fun _ h => by cases h⟩
+      · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
+  · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 (.object true) .envHeap).1.blocks c = some blk → c = 0 ∨ c = 1 :=
+      fun c blk h => by
+        by_cases e1 : c = 1
+        · exact .inr e1
+        · by_cases e0 : c = 0
+          · exact .inl e0
+          · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at h
+    have hsz : ∀ c blk, (unrevUnitObj.alloc n 1 (.object true) .envHeap).1.blocks c = some blk →
+        blk.size = if c = 0 then 4 else n := fun c blk h => by
+      rcases hb₀ c blk h with rfl | rfl
+      · simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+          Option.some.injEq] at h; subst h; rfl
+      · simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at h; subst h; rfl
+    have e := hsz b blk hb; have e' := hsz b' blk' hb'
+    rcases hb₀ b blk hb with rfl | rfl <;> rcases hb₀ b' blk' hb' with rfl | rfl
+    · exact absurd rfl hne
+    · simp only [↓reduceIte, Nat.one_ne_zero] at e e' ⊢; omega
+    · simp only [↓reduceIte, Nat.one_ne_zero] at e e' ⊢; omega
+    · exact absurd rfl hne
+
+/-- Without the image's area, the environment may allocate over a block
+of the units whose address the semantics has not revealed: the
+allocation only constrains its placement (the object then goes to 32),
+although the compiled program has the object there. -/
+theorem env_alloc_over_unrevealed_any : ∃ m', Mem.EnvOps EnvSpec.any.imageArea unrevUnitObj [.alloc 16 8] m' := by
+  refine ⟨_, .alloc (by decide) (fun _ _ h => h) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩ .nil⟩
+  · intro b' blk' a' hne hb' ha'
+    by_cases e0 : b' = 0
+    · subst e0
+      simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+        Option.some.injEq] at hb'; subst hb'; cases ha'
+    · simp only [unrevUnitObj, mem1] at hne; simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, hne] at hb'
+  · exact ⟨_, consistent_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide)
+      (.inr (by decide)), by simp [unrevUnitObj, mem1]⟩
+
+/-- **An allocation over an unrevealed object of the units is a contract
+violation** when the image's area covers it (`EnvSpec.imageArea`,
+`Mem.EnvBadOps.allocBad`): it is not permitted, and it is `envBad`. -/
+theorem env_alloc_over_unrevealed_bad :
+    (¬ ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] m') ∧
+      Mem.EnvBadOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] := by
+  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inl (by decide)⟩))⟩
+  cases h with
+  | alloc _ hnA _ _ _ => exact hnA 0 (by decide) (.inl (by decide))
+
+/-- **An allocation over the stack is a contract violation** when the
+image's area covers the stack, although the semantics knows no stack
+(no block is there). -/
+theorem env_alloc_over_stack_bad :
+    (¬ ∃ m', Mem.EnvOps areaSpec.imageArea Mem.empty [.alloc 8000 512] m') ∧
+      Mem.EnvBadOps areaSpec.imageArea Mem.empty [.alloc 8000 512] := by
+  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inr (by decide)⟩))⟩
+  cases h with
+  | alloc _ hnA _ _ _ => exact hnA 0 (by decide) (.inr (by decide))
+
+/-- **An ordinary allocation is permitted**: outside the image's area,
+the environment allocates as before, with the units' object still
+unrevealed. -/
+theorem env_alloc_outside_area_ok : ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 64 8] m' := by
+  refine ⟨_, .alloc (by decide) (fun i hi h => ?_) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩ .nil⟩
+  · simp only [areaSpec] at h; omega
+  · intro b' blk' a' hne hb' ha'
+    by_cases e0 : b' = 0
+    · subst e0
+      simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
+        Option.some.injEq] at hb'; subst hb'; cases ha'
+    · simp only [unrevUnitObj, mem1] at hne; simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, hne] at hb'
+  · exact ⟨_, consistent_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide)
+      (.inl (by decide)), by simp [unrevUnitObj, mem1]⟩
+
+/-- The step relation checks the area: the environment's response with
+an allocation over the units' unrevealed object is a contract violation
+(`EnvViolation`, so `Step.envBad` goes to `envWrong`). -/
+theorem env_alloc_area_violation :
+    EnvViolation L2 areaSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] unrevUnitObj
+      (.extRet none [.alloc 16 8]) :=
+  .inl env_alloc_over_unrevealed_bad.2
+
+/-! ### The environment does not see the definitions calls bound (lane A7)
+
+`Mem.extDefs` is the semantics' bookkeeping of the definitions of the
+external functions (`ExtDefAgrees`); the compiled IRs do not keep it. A
+contract that reads it would tell C and `Lc` apart, so the contracts see
+the memory without it (`Mem.envView`). -/
+
+/-- A precondition that would distinguish the bookkeeping: it holds only
+once a call has bound a definition of `f`. -/
+def boundSpec : EnvSpec :=
+  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
+
+/-- A precondition that holds only while no call has bound one. -/
+def unboundSpec : EnvSpec :=
+  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" = none } }
+
+/-- The view forgets the bookkeeping: changing `extDefs` does not change
+what any precondition sees. -/
+theorem env_view_ignores_extDefs (c : Contract) (vs : List Val) (m : Mem)
+    (d : String → Option (FunType × Bool)) :
+    c.pre log vs (Mem.envView { m with extDefs := d }) ↔ c.pre log vs m.envView := Iff.rfl
+
+/-- ... and has none: `boundSpec`'s precondition never holds, so no call
+to the environment is made, whatever the memory, also one in which an
+earlier call bound `f` (`CallStep.external`). -/
+theorem ext_pre_blind (L : Linked) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (abis : List AbiVal) (s' : State) :
+    ¬ CallStep L boundSpec log e c k a stk m (some (.extCall "f" abis)) s' := by
+  intro h
+  cases h with
+  | external _ _ _ _ _ _ _ _ hpre => exact hpre rfl
+
+/-- The memory after a call bound `int f(void)`. -/
+def boundMem : Mem := Mem.empty.bindExt "f" voidFty false
+
+/-- Returning 0 from `main` after a call bound `f` calls `exit` under
+`unboundSpec`: its precondition sees no binding (`CStep.mainRet`). -/
+theorem main_ret_pre_blind :
+    ∃ s', CStep L2 unboundSpec (.run (.ret (.int 0) .stop actA [] boundMem) log)
+      (some (.extCall "exit" [.mk 32 0])) s' :=
+  ⟨_, .mainRet (r := .mk 32 0) (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb))
+    (by simp [unboundSpec, Mem.envView])⟩
 
 end VerifiedCC.C.SemTestsR4

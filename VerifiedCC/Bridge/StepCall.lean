@@ -1,0 +1,312 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Bridge.CallLemmas
+
+/-!
+# The memory bridge: calls
+
+`CallSim` (`Bridge/StepCases.lean`): a flat step of a call instruction is
+matched by the source's call.
+
+* If the source has no call step, it is undefined (`Step.callUB`).
+* Otherwise the source's step decides the callee: the function block it
+  reaches is the symbol the flat machine resolves (`callee_sym`), and the
+  block's kind says whether a unit defines it, as `findDef` does
+  (`FunInv`).
+* **An internal call** (`enter_sim`): the flat frame below the caller's
+  aligned stack pointer is free of live blocks (`run_above`), so the
+  source's parameter slots can be placed at the frame's slot addresses,
+  and the flat stores of the arguments are the source's (`bind_sim`).
+  If the frame would reach the guard, the flat machine faults, which
+  the source's step permits.
+* **An external call** (`ext_sim`): the source passes the flat machine's
+  ABI values, exposing each pointer argument's block at its target
+  address (`toAbiList_exists`), then shares the closure.
+* A flat call that cannot be made (`callWrong`) has no source call step
+  either: each source step gives a flat one.
+
+Owner: lane C.
+-/
+
+namespace VerifiedCC.Bridge.CallStep
+
+open C IR Flat IR.Cfg Sem
+open VerifiedCC.Bridge
+
+variable {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem}
+
+/-- The call instruction is typed (`ProgOk.calls`). -/
+theorem call_typed (hok : ProgOk gs) {ca : Cfg.Act} {dst : Option ATemp} {g : Callee} {sig : Sig}
+    {args : List AExpr} {body : List Inst} {term : Term}
+    (hc : CodeAt gs ca.unit ca.fn (.op (.call dst g sig args) :: body) term) :
+    args.map (·.1) = sig.params := by
+  obtain ⟨hmem, l, blk, hlb, hsuf, -⟩ := hc
+  exact (hok.calls _ _ hmem l blk hlb _ (hsuf.subset List.mem_cons_self)).1
+
+theorem code_rest {u : Nat} {fn : Func} {i : Inst} {body : List Inst} {term : Term}
+    (hc : CodeAt gs u fn (i :: body) term) : CodeAt gs u fn body term := by
+  obtain ⟨hmem, l, blk, hlb, hsuf, ht⟩ := hc
+  exact ⟨hmem, l, blk, hlb, (List.suffix_cons _ _).trans hsuf, ht⟩
+
+theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
+    stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by
+  simp [stkLive]
+
+/-- **An internal call**: the flat machine stores the arguments in the
+callee's frame, and the source's step to the callee is related. -/
+theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
+    {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
+    {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
+    (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
+      (.run (.op (.call dst g sig args) :: body) term ca stk m) log)
+    {vs : List Val} {u : Nat} {fn : Func} {σ : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
+    {eb : Cfg.Block} {sym : C.Sym} {fl : FrameLayout} {fvs : List FVal}
+    (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs) (hsig : fn.sig = sig)
+    (hbp : BindParams fn (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
+    (hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
+      (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m'))
+    (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
+    (hfit : FL.stackLo + fl.size ≤ frameBase fa.sp) (hfev : fa.evalList FL args = some fvs) :
+    ∃ f', bindParams (slotAddrAt fl (frameBase fa.sp)) f fn.params fvs = some f' ∧
+      ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩ eb.body eb.term
+          (.internal fa dst body term :: fstk) f')
+        (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') (log ++ []) := by
+  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap⟩ := hI
+  obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
+  have hmem := findDef_mem hfd
+  have hfok := funcOk_of_mem hok hmem
+  obtain ⟨fl', hfr', hflwf⟩ := hwf.frame u fn hmem
+  rw [hfr] at hfr'; cases hfr'
+  have h16 := hwf.stackLo
+  have htop := hwf.top
+  have hsp := fits_sp_le hfits
+  have hstop := stkSp_le_top hnest
+  have hBle := frameBase_le fa.sp
+  -- The arguments, at the parameters' types.
+  obtain ⟨fvs', hfev', hlr, hlen⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
+  have hfev'' : fa.evalList FL args = some fvs' := hfev'
+  rw [hfev] at hfev''; cases hfev''
+  have htys : args.map (·.1) = fn.params.map (·.2) := by
+    rw [call_typed hok hcode, hfok.sig, hsig]
+  rw [htys] at hlr
+  -- The callee's frame is free.
+  have hocc : Occ fn fl (frameBase fa.sp) ta m [] := by
+    intro b blk x hb hal hx
+    rcases run_above hown ha hs hfits hnest b blk x hb hal hx with hout | hge
+    · unfold OutStack at hout; omega
+    · omega
+  obtain ⟨f', ta', hbind, hI', hext, hold, haddr', hmapeq, -, hnd, hL, hN, hσo⟩ :=
+    bind_sim hflwf (frameBase_mod _) (by omega) (by omega) (hok.slotPos u fn hmem) hbp hM hocc (by simp)
+      hfok.paramsNodup hlr (fun _ _ h => by cases h) (fun x h1 h2 => hmapped x (by omega) (by omega))
+  refine ⟨f', hbind, ta', ?_⟩
+  -- The new state.
+  have hact : ActRel FL ta' m' (Act.start u fn σ bs) ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩ :=
+    { unit := rfl, fn := rfl, frame := ⟨hfr, hflwf⟩,
+      temps := fun t x => ⟨trivial, ⟨fun i h => by simp [Cfg.Act.start, Cfg.Temps.init] at h,
+        fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h⟩⟩,
+      slots := haddr', live := fun b hb => (hL b hb).2, liveNodup := hnd
+      slotLive := fun s b hsb => by
+        rcases hσo s b hsb with h | hb
+        · cases h
+        · obtain ⟨-, -, -, blk, -, -, hblk, -⟩ := hL b hb
+          exact ⟨blk, hblk, fun _ => hb⟩ }
+  have hstk : StackRel FL ta' m' (.internal dst body term ca :: stk) (.internal fa dst body term :: fstk) :=
+    .internal (actRel_adds ha hext hold) (stackRel_adds hext hold hs)
+  have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap⟩
+      (stkSp FL (.internal fa dst body term :: fstk)) :=
+    ⟨frameBase_mod _, hfit, frameBase_le _, Nat.le_refl _⟩
+  have hnest' : Nested FL (.internal fa dst body term :: fstk) := ⟨hfits, hnest⟩
+  -- A new block lies in the callee's frame.
+  have hnew : ∀ b blk a, m'.blocks b = some blk → m.blocks b = none → ta' b = some a →
+      FL.stackLo ≤ a ∧ a + blk.size ≤ FL.top := by
+    intro b blk a hb hm hta
+    obtain ⟨-, -, -, -, -, x, hx, h1, h2⟩ := hN b blk hb hm
+    rw [hx] at hta; cases hta
+    omega
+  have hown' : StackOwn FL ta' m' ((Act.start u fn σ bs).live ++ stkLive (.internal dst body term ca :: stk)) := by
+    intro b blk x hb hal hx
+    cases hm : m.blocks b with
+    | none => exact .inr (List.mem_append_left _ (hN b blk hb hm).1)
+    | some blk₀ =>
+      have := hold b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hext.ta_eq b (by simp [hm])] at hx
+      rcases hown b blk x hm hal hx with h | h
+      · exact .inl h
+      · exact .inr (List.mem_append_right _ (by rw [stkLive_cons]; exact h))
+  have hro : Avoids ta' m' (readOnlyB gs FL) kindWritable := by
+    intro b blk a i hb hal ho hw hta hi
+    cases hm : m.blocks b with
+    | none =>
+      have := hnew b blk a hb hm hta
+      exact readOnlyB_stack hwf (by omega) (by omega)
+    | some blk₀ =>
+      have := hold b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hext.ta_eq b (by simp [hm])] at hta
+      exact hfi.readOnly b blk a i hm hal ho hw hta hi
+  have hcov : Covered ta' m' (Owned gs FL) := by
+    intro b blk a hb hal hadd hta i hi
+    cases hm : m.blocks b with
+    | none =>
+      have := hnew b blk a hb hm hta
+      exact .inl ⟨by omega, by omega⟩
+    | some blk₀ =>
+      have := hold b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hext.ta_eq b (by simp [hm])] at hta
+      exact hfi.covered b blk a hm hal hadd hta i hi
+  exact
+    { reach := reach_step ⟨tr, hreach⟩ hstep
+      rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,
+        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest', hro, hcov⟩⟩
+      geo := ⟨hfits', hnest'⟩
+      own := hown'
+      fn := funInv_adds hfun hext hold fun b blk hb hm => (hN b blk hb hm).2.1
+      code := ⟨⟨hmem, fn.entry, eb, lookup_mem' hent, List.suffix_refl _, rfl⟩, code_rest hcode, hstkc⟩
+      mapped := fun x h1 h2 => by rw [show fmemOf _ = f' from rfl, hmapeq x]; exact hmapped x h1 h2
+      heap := hheap.step fun b blk hb hal => by
+        change m'.blocks b = some blk at hb
+        cases hm : m.blocks b with
+        | none =>
+          obtain ⟨-, -, hown, -⟩ := hN b blk hb hm
+          exact .inr ⟨by rw [hown]; nofun, fun y hy => hnew b blk y hb hm hy⟩
+        | some blk₀ =>
+          have := hold b blk₀ hm
+          rw [hb] at this; cases this
+          exact .inl ⟨blk, hm, hal, rfl, rfl, rfl, hext.ta_eq b (by simp [hm])⟩ }
+
+/-- **An external call**: the source passes the flat machine's ABI
+values, and its step to the environment is related. -/
+theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
+    {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
+    {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
+    (hI : Inv gs E FL m₀ ta (.run fa (.op (.call dst g sig args) :: body) term fstk f)
+      (.run (.op (.call dst g sig args) :: body) term ca stk m) log)
+    {p : Ptr} {vs : List Val} {b : BlockId} {blk : C.Block} {sym : String} {m₁ : Mem} {abis : List AbiVal}
+    {fvs : List FVal}
+    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p))
+    (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive)
+    (hk : blk.kind = .function none sym) (hx : Lc.ExtSigOK (gs.map (·.decls)) sym sig)
+    (hpre : (E.contract sym).pre log vs m.envView)
+    (hT : ToAbiList m ((args.map (·.1)).zip vs) m₁ abis) (hfev : fa.evalList FL args = some fvs) :
+    ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp fa.heap) s' ∧
+      Plus (Cfg.lts gs E) (.run (.op (.call dst g sig args) :: body) term ca stk m, log)
+        [.extCall sym (fvs.map FVal.abi)] s' := by
+  obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap⟩ := hI
+  obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
+  obtain ⟨fvs', hfev', hlr, hlen⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
+  have hfev'' : fa.evalList FL args = some fvs' := hfev'
+  rw [hfev] at hfev''; cases hfev''
+  obtain ⟨m₁', hT', hI₁, hg₁⟩ := toAbiList_exists hM hlr (toAbiList_shape hT)
+  obtain ⟨m₂', hX, hI₂, hg₂⟩ := hI₁.exposeClosure_exists vs
+  have hg := hg₁.trans hg₂
+  have he := hg.memExt ta
+  have hk' := Keeps.ofGrow hg
+  have hlen' : (fvs.map FVal.abi).length = vs.length := by
+    have := hlr.length_eq
+    simp only [List.length_zip, List.length_map] at this
+    simp only [List.length_map, ← this, hlen, Nat.min_self]
+  have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m)
+      (some (.extCall sym (fvs.map FVal.abi)))
+      (.wait (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk) m₂') :=
+    Step.call (CallStep.external hc hev hn hb hal hk hx hpre hT' hlen' hX)
+  have hstk : StackRel FL ta m₂' (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk)
+      (.pending fa dst sig.ret sym body term :: fstk) :=
+    .pending (ha.keeps he hk') (hs.keeps he hk')
+  have hnest' : Nested FL (.pending fa dst sig.ret sym body term :: fstk) := ⟨hfits, hnest⟩
+  have hown' : StackOwn FL ta m₂' (stkLive (.pending sym (fvs.map FVal.abi) [] sig.ret dst body term ca :: stk)) := by
+    rw [stkLive_cons]; exact stackOwn_grow hown hg
+  refine ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
+  exact
+    { reach := reach_step ⟨tr, hreach⟩ hstep
+      rel := ⟨hI₂, hsr.ext he, hstk, ⟨wait_avoids hwf.stackLo.2 hown' hstk hnest',
+        hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg⟩⟩
+      geo := ⟨Nat.le_refl _, hnest'⟩
+      own := hown'
+      fn := funInv_grow hfun hg
+      code := ⟨code_rest hcode, hstkc⟩
+      mapped := hmapped
+      heap := hheap.keeps hk' }
+
+end VerifiedCC.Bridge.CallStep
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem CallStep
+
+variable {gs : List Cfg.Unit} {E : EnvSpec} {FL : FlatLayout} {m₀ : Mem}
+
+/-- **Calls**: every flat step of a call instruction is matched. -/
+theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
+  intro ta fa dst g sig args body term fstk f s log l t' hI hst
+  cases s with
+  | run body' term' ca stk m =>
+    have hrel := hI.rel
+    obtain ⟨rfl, rfl, hM, hsr, ha, hs, hfi⟩ := hrel
+    by_cases hex : ∃ l s', CallStep instrSem gs E log ca dst g sig args body term stk m l s'
+    · obtain ⟨ls, s', hcs⟩ := hex
+      cases hcs with
+      | @internal p vs b blk u x fn σ m' bs eb hc hev hn hb hal hk hfi' hsig hind hbp hent =>
+        obtain ⟨sym, hres, fn₀, hfd, hfi₀⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
+        rw [hfi'] at hfi₀; cases hfi₀
+        obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
+        have hfev' : fa.evalList FL args = some fvs := hfev
+        obtain ⟨fl, hfr, -⟩ := hwf.frame u fn (findDef_mem hfd)
+        have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
+            (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') :=
+          Step.call (CallStep.internal hc hev hn hb hal hk hfi' hsig hind hbp hent)
+        have hent' : fn.blocks.lookup fn.entry = some eb := hent
+        cases hst with
+        | call hcall =>
+          cases hcall with
+          | internal h1 h2 h3 h4 h5 h6 h7 h8 =>
+            rw [hres] at h1; cases h1
+            rw [hfd] at h2; cases h2
+            rw [hfr] at h5; cases h5
+            rw [hfev'] at h4; cases h4
+            rw [hent'] at h8; cases h8
+            obtain ⟨f', hbind, ta', hinv⟩ := enter_sim hwf hok hI hev hsig hbp hent hstep hfd hfr h6 hfev'
+            rw [hbind] at h7; cases h7
+            exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
+          | fault h1 h2 h3 h4 h5 h6 =>
+            exact .inr ⟨_, .inr (.inl rfl), plus1 hstep⟩
+          | external h1 h2 h3 h4 =>
+            rw [hres] at h1; cases h1
+            rw [hfd] at h2; cases h2
+        | callWrong hno =>
+          exfalso
+          by_cases hfit : FL.stackLo + fl.size ≤ frameBase fa.sp
+          · obtain ⟨f', hbind, -⟩ := enter_sim hwf hok hI hev hsig hbp hent hstep hfd hfr hfit hfev'
+            exact hno ⟨_, _, .internal hres hfd hsig hfev' hfr hfit hbind hent'⟩
+          · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (by omega)⟩
+        | instr h => simp [FAct.instr] at h
+        | instrWrong h _ => exact absurd rfl (h _ _ _ _)
+      | @external p vs b blk x m₁ abis m₂ hc hev hn hb hal hk hx hpre hT hlen hX =>
+        obtain ⟨sym, hres, hfd, hu, hname⟩ := callee_sym hwf hM hsr ha hI.fn hc hn hb hk
+        obtain ⟨fvs, hfev, -, -⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
+        have hfev' : fa.evalList FL args = some fvs := hfev
+        cases hst with
+        | call hcall =>
+          cases hcall with
+          | internal h1 h2 =>
+            rw [hres] at h1; cases h1
+            rw [hfd] at h2; cases h2
+          | fault h1 h2 =>
+            rw [hres] at h1; cases h1
+            rw [hfd] at h2; cases h2
+          | external h1 h2 h3 h4 h5 =>
+            rw [hres] at h1; cases h1
+            rw [hfev'] at h5; cases h5
+            rw [hname]
+            exact .inr (ext_sim hwf hI hc hev hn hb hal hk hx hpre hT hfev')
+        | callWrong hno => exact absurd ⟨_, _, .external hres hfd hu (by rw [hname]; exact hx) hfev'⟩ hno
+        | instr h => simp [FAct.instr] at h
+        | instrWrong h _ => exact absurd rfl (h _ _ _ _)
+    · exact .inl ⟨_, Star.single (l := none) (cstep (Step.callUB (R := instrSem) hex)), Or.inl trivial⟩
+  | _ => exact hI.rel.elim
+
+end VerifiedCC.Bridge

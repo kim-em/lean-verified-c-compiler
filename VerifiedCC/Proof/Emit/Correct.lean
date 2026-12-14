@@ -1,0 +1,818 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.SeqInstr
+import VerifiedCC.Proof.Emit.Names
+import VerifiedCC.Backend.X64.Mx.Sem
+import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Proof.Emit.WfSim
+
+/-!
+# The shape of `Emit.correct`
+
+`Emit.correct` (COMPILER-ARCH.md, section 3.5; `emitCorrect` in
+`Proof/Emit/Gaps.lean`, used by `Chain.refines` in `Main/Compose.lean`): the open process of the linked image of the emitted
+units (`Open.lts`) refines `Mx.lts` of the selected units, under the flat
+layout emission gives the image (`Emit.layout`).
+
+This file reduces it to per-step obligations, and proves the reduction.
+
+* **Big steps** (`Ev`). A step of `Mx` is a sequence of machine
+  instructions. From a target state `t` related to a source state `s`,
+  `Ev T S M s n t` says: every target step either completes a source
+  step (the source takes a `Plus` with the same label to some `s'`, and
+  the new target state is related to `s'` by `M`), or is silent and
+  leaves the target either in a permitted fault or again in `Ev … s (n-1)`.
+  The target makes progress unless it is final, and when it is final the
+  source silently is. `refines_of_sim` turns "every `M`-related pair is
+  `Ev` for some `n`, or the source silently goes wrong" (`Sim`) into
+  `Refines`, through the repository's backward simulation (`BSim`,
+  `BSim.refines`): the index is the bound on the remaining target steps
+  of the current source step. The target's choices (Kraken's undefined
+  flags, the environment's) need no determinism: `Ev` quantifies over
+  every target step. The source's choices (`ArgsIn`, `ResultIn`,
+  `FrameMem`: bits above a width, a returning frame's bytes) are made
+  when the source step completes, after the target has run it.
+* **The relation** (`Match`). A running source state matches a running
+  target state at one of three boundaries of the emitted code
+  (`BodyAt`: before the code of instruction `k` of block `l`, `k` the
+  body's length for the terminator; `EntryAt`: at the function's label
+  after a call in; `ContAt`: just after a call's `call` instruction, after
+  an external call returned): the program counter at the placed code
+  (`Placement`, from the link), `rsp` at the frame, every virtual
+  register's home holding its value (`HomeIn`, as `HomeVal`), the frames
+  and calls below (`Rest`/`Pend`: each frame's return address, saved
+  registers, base, the environment's calls in and the pending external
+  calls, with the callee-saved registers the environment must get back),
+  and memory equal outside the reserved bytes and the environment's
+  private ones (`MemAgree`). Waiting states match with the pending calls
+  and the same memory; faults, halts match themselves; a source that has
+  gone wrong matches anything.
+* **The obligations** (`EmitSim`): one field per kind of source state
+  (an instruction other than a call, a direct call, an indirect call,
+  `jmp`, `br`, `ret`, the environment's turn). Each is the `Ev` of the
+  matched pair; the cases with nothing to run (fault, halted, wrong) are
+  proved here (`sim_of`).
+* **The statement** (`EmitCorrectStatement`), in the shape of
+  the former chain field `emit_correct` without its `FlatLayout.WF` conjunct (stated of the
+  `Cfg` units, which this statement does not mention), and its reduction to `EmitSim` (`correct_of_sims`).
+  The initial states match (`init_match`).
+-/
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.Sem
+
+/-! ## Big steps and refinement -/
+
+section Generic
+
+variable {τ σ ε : Type} (T : LTS τ ε) (S : LTS σ ε) (M : τ → σ → Prop)
+
+/-- The target, from `t`, runs one source step from `s` in at most `n`
+steps (see the module documentation). -/
+def Ev (s : σ) : Nat → τ → Prop
+  | 0, _ => False
+  | n + 1, t =>
+      (T.final t → ∃ s', Star S s [] s' ∧ S.final s') ∧
+      (¬ T.final t → (∃ l t', T.step t l t') ∨ T.fault t) ∧
+      (∀ l t', T.step t l t' →
+        (∃ s', Plus S s l.toList s' ∧ M t' s') ∨ (l = none ∧ (T.fault t' ∨ Ev s n t')))
+
+/-- The target, from `t`, runs one source step from `s`, in finitely many
+steps on every path (`Ev` without a bound: an inductive, so every run of
+silent target steps that do not complete the source step is finite, but
+the runs need not have a common bound). -/
+inductive EvI (s : σ) : τ → Prop
+  | intro {t : τ} : (T.final t → ∃ s', Star S s [] s' ∧ S.final s') →
+      (¬ T.final t → (∃ l t', T.step t l t') ∨ T.fault t) →
+      (∀ l t', T.step t l t' → ¬ (∃ s', Plus S s l.toList s' ∧ M t' s') → ¬ (l = none ∧ T.fault t') →
+        l = none) →
+      (∀ l t', T.step t l t' → ¬ (∃ s', Plus S s l.toList s' ∧ M t' s') → ¬ (l = none ∧ T.fault t') →
+        EvI s t') →
+      EvI s t
+
+variable {T S M}
+
+theorem EvI.mk {s : σ} {t : τ} (h1 : T.final t → ∃ s', Star S s [] s' ∧ S.final s')
+    (h2 : ¬ T.final t → (∃ l t', T.step t l t') ∨ T.fault t)
+    (h3 : ∀ l t', T.step t l t' →
+      (∃ s', Plus S s l.toList s' ∧ M t' s') ∨ (l = none ∧ (T.fault t' ∨ EvI T S M s t'))) :
+    EvI T S M s t := by
+  refine .intro h1 h2 (fun l t' hs ha hb => ?_) (fun l t' hs ha hb => ?_)
+  · rcases h3 l t' hs with h | ⟨hl, -⟩
+    · exact absurd h ha
+    · exact hl
+  · rcases h3 l t' hs with h | ⟨hl, h | h⟩
+    · exact absurd h ha
+    · exact absurd ⟨hl, h⟩ hb
+    · exact h
+
+theorem EvI.final {s : σ} {t : τ} (h : EvI T S M s t) : T.final t → ∃ s', Star S s [] s' ∧ S.final s' := by
+  cases h with | intro h1 _ _ _ => exact h1
+
+theorem EvI.progress {s : σ} {t : τ} (h : EvI T S M s t) : ¬ T.final t → (∃ l t', T.step t l t') ∨ T.fault t := by
+  cases h with | intro _ h2 _ _ => exact h2
+
+theorem EvI.step {s : σ} {t : τ} (h : EvI T S M s t) : ∀ l t', T.step t l t' →
+    (∃ s', Plus S s l.toList s' ∧ M t' s') ∨ (l = none ∧ (T.fault t' ∨ EvI T S M s t')) := by
+  cases h with
+  | intro _ _ h3 h4 =>
+    intro l t' hs
+    by_cases ha : ∃ s', Plus S s l.toList s' ∧ M t' s'
+    · exact .inl ha
+    · by_cases hb : l = none ∧ T.fault t'
+      · exact .inr ⟨hb.1, .inl hb.2⟩
+      · exact .inr ⟨h3 l t' hs ha hb, .inr (h4 l t' hs ha hb)⟩
+
+/-- A bounded big step is one. -/
+theorem Ev.evI {s : σ} : ∀ {n : Nat} {t : τ}, Ev T S M s n t → EvI T S M s t
+  | 0, _, h => h.elim
+  | n + 1, _, ⟨h1, h2, h3⟩ => EvI.mk h1 h2 fun l t' hs => by
+    rcases h3 l t' hs with h | ⟨hl, h | h⟩
+    · exact .inl h
+    · exact .inr ⟨hl, .inl h⟩
+    · exact .inr ⟨hl, .inr (Ev.evI h)⟩
+
+variable (T S M)
+
+/-- Every related pair whose target meets the invariant `Inv` runs a
+source step, unless the source silently goes wrong. -/
+def Sim (Inv : τ → Prop) : Prop := ∀ t s, Inv t → M t s → SilentBad S s ∨ EvI T S M s t
+
+/-- What `refines_of_sim` needs of the target: no undefined behaviour or
+contract violation of its own, and faults that are final in the sense of
+having no step and not being final states. -/
+structure Clean : Prop where
+  noUb : ∀ t, ¬ T.ub t
+  noEnvBad : ∀ t, ¬ T.envBad t
+  faultFinal : ∀ t, T.fault t → ¬ T.final t
+  faultStep : ∀ t, T.fault t → ∀ l t', ¬ T.step t l t'
+
+variable {T S M}
+
+/-- The order of the backward simulation's index (a pair of states): a
+silent step of the target inside a source step's run that does not
+complete it. -/
+def evLt (p q : τ × σ) : Prop :=
+  p.2 = q.2 ∧ EvI T S M q.2 q.1 ∧ T.step q.1 none p.1 ∧ ¬ (∃ s', Plus S q.2 [] s' ∧ M p.1 s')
+
+theorem evLt_wf (hfs : ∀ t, T.fault t → ∀ l t', ¬ T.step t l t') :
+    WellFounded (evLt (T := T) (S := S) (M := M)) := by
+  have hno : ∀ t s, ¬ EvI T S M s t → Acc (evLt (T := T) (S := S) (M := M)) (t, s) :=
+    fun t s h => ⟨_, fun q hq => absurd hq.2.1 h⟩
+  refine ⟨fun ⟨t, s⟩ => ?_⟩
+  by_cases h : EvI T S M s t
+  · induction h with
+    | @intro t _ _ _ _ ih =>
+      refine ⟨_, fun ⟨t', s'⟩ hlt => ?_⟩
+      obtain ⟨rfl, -, hst, hna⟩ := hlt
+      by_cases hb : T.fault t'
+      · exact ⟨_, fun q hq => absurd hq.2.2.1 (hfs t' hb _ _)⟩
+      · exact ih none t' hst hna (fun h => hb h.2)
+  · exact hno t s h
+
+/-- The backward simulation of a `Sim` (with a target invariant `Inv`
+kept by every step). -/
+def simOf {Inv : τ → Prop} (hc : Clean T) (hInv : ∀ t l t', Inv t → T.step t l t' → Inv t')
+    (hs : Sim T S M Inv) : BSimW T S (τ × σ) where
+  lt := evLt (T := T) (S := S) (M := M)
+  wf := evLt_wf hc.faultStep
+  R i t s := i = (t, s) ∧ Inv t ∧ (SilentBad S s ∨ T.fault t ∨ EvI T S M s t)
+  final := by
+    intro i t s h hf
+    rcases h.2.2 with h' | h' | h'
+    · exact .inl h'
+    · exact absurd hf (hc.faultFinal _ h')
+    · exact .inr (h'.final hf)
+  ub := by
+    intro i t s _ hu
+    exact absurd hu (hc.noUb _)
+  envBad := by
+    intro i t s _ he
+    exact absurd he (hc.noEnvBad _)
+  progress := by
+    intro i t s h hnf
+    rcases h.2.2 with h' | h' | h'
+    · exact .inl h'
+    · exact .inr (.inr (.inl h'))
+    · rcases h'.progress hnf with ⟨l, t', h''⟩ | h''
+      · exact .inr (.inr (.inr ⟨l, t', h''⟩))
+      · exact .inr (.inr (.inl h''))
+  step := by
+    intro i t s l t' h hst
+    obtain ⟨rfl, hi, h⟩ := h
+    have hi' := hInv t l t' hi hst
+    rcases h with h | h | h
+    · exact .inl h
+    · exact absurd hst (hc.faultStep _ h l t')
+    · rcases h.step l t' hst with ⟨s', hp, hm⟩ | ⟨rfl, h'⟩
+      · refine .inr ⟨(t', s'), s', ⟨rfl, hi', ?_⟩, .inl hp⟩
+        rcases hs t' s' hi' hm with hb | he
+        · exact .inl hb
+        · exact .inr (.inr he)
+      · by_cases ha : ∃ s', Plus S s [] s' ∧ M t' s'
+        · obtain ⟨s', hp, hm⟩ := ha
+          refine .inr ⟨(t', s'), s', ⟨rfl, hi', ?_⟩, .inl hp⟩
+          rcases hs t' s' hi' hm with hb | he
+          · exact .inl hb
+          · exact .inr (.inr he)
+        · refine .inr ⟨(t', s), s, ⟨rfl, hi', ?_⟩, .inr ⟨Star.refl s, rfl, h, hst, ha⟩⟩
+          rcases h' with h' | h'
+          · exact .inr (.inl h')
+          · exact .inr (.inr h')
+
+theorem plus_one {L : LTS σ ε} {a b : σ} {l : Option ε} (h : L.step a l b) : Plus L a l.toList b := by
+  simpa using Plus.step h (Star.refl b)
+
+/-- **Refinement from big steps.** -/
+theorem refines_of_sim {Inv : τ → Prop} (hc : Clean T) (hInv : ∀ t l t', Inv t → T.step t l t' → Inv t')
+    (hs : Sim T S M Inv) {t : τ} {s : σ} (hi : Inv t) (h : M t s) : Refines T t S s := by
+  rcases hs t s hi h with hb | he
+  · exact (simOf hc hInv hs).refines (i := (t, s)) ⟨rfl, hi, Or.inl hb⟩
+  · exact (simOf hc hInv hs).refines (i := (t, s)) ⟨rfl, hi, Or.inr (Or.inr he)⟩
+
+end Generic
+
+/-! ## The open process is clean -/
+
+open VerifiedCC.Target in
+theorem open_clean (I : Open.Image) : Clean (Open.lts I) where
+  noUb _ h := h
+  noEnvBad _ h := h
+  faultFinal t h := by
+    cases t <;> simp_all [Open.lts]
+  faultStep t h l t' hs := by
+    cases t <;> simp [Open.lts] at h
+    cases hs
+
+/-! ## The emission context -/
+
+open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64 VerifiedCC.Compile
+
+/-- Where the link placed the emitted code: executable indices (of
+`I.base.exe.program`) of the code of instruction `k` of block `l` of
+function `fi` of unit `u` (`k` the body's length: the terminator's code),
+of a function's label, and of the code just after the `call` instruction
+of the call that is instruction `k`. That the code emission gives each
+is placed there (`PlacedAt`, `Runnable`) is the link's and emission's
+placement lemma, owed by the obligations' proofs. -/
+structure Placement where
+  body : Nat → Nat → IR.Label → Nat → Nat
+  entry : Nat → Nat → Nat
+  cont : Nat → Nat → IR.Label → Nat → Nat
+
+/-- Everything the relation refers to: the open process, the `Mx`
+units, their options (unit tags), the flat layout, the placement. -/
+structure ECtx where
+  I : Open.Image
+  P : List Mx.Unit
+  opts : Nat → Opts
+  FL : Bridge.FlatLayout
+  pl : Placement
+
+/-- The options of the `u`-th unit. -/
+def optsOf (os : List Opts) (u : Nat) : Opts := os[u]?.getD default
+
+/-- The source semantics. -/
+def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL
+
+/-- The target semantics. -/
+def ECtx.tgt (E : ECtx) : LTS Open.OState C.Event := Open.lts E.I
+
+/-- The function's number in its unit (for its labels). -/
+def fidx (E : ECtx) (a : Mx.Act) : Nat := ((E.P[a.unit]?).map fun un => un.funcs.idxOf a.fn).getD 0
+
+/-- The address of executable index `k`. -/
+def ECtx.addr (E : ECtx) (k : Nat) : Int64 := E.I.base.exe.addrOf k
+
+/-- Emission's context of the activation's function (milestone 3:
+`spillAll`). -/
+def fctx (a : Mx.Act) : FCtx := { fr := Frame.ofFunc a.fn (spillAll a.fn), a := spillAll a.fn }
+
+/-- The home of `v`, with registers `ρ`, memory `M` and stack pointer
+`sp`, holds `x` (`HomeVal` with the registers and `rsp` given apart). -/
+def HomeIn (c : FCtx) (ρ : Reg64 → BitVec 64) (M : DataMem) (sp : Nat) (v : Mx.VReg) (x : BitVec 64) : Prop :=
+  match c.a.loc v with
+  | .reg S => ρ S = x
+  | .spill k => load64 M (sp + c.fr.spillOff k) = some x
+
+theorem homeVal_iff (c : FCtx) (d : MachineData) (v : Mx.VReg) (x : BitVec 64) :
+    HomeVal c d v x ↔ HomeIn c d.regs.get64 d.dmem (d.regs.get64 .rsp).toNat v x := Iff.rfl
+
+/-- Every virtual register of the activation's function holds its value. -/
+def ActHomes (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : Prop :=
+  ∀ v ∈ a.fn.vregs, HomeIn (fctx a) ρ M a.sp v (a.regs v)
+
+/-- The activation's frame lies in the stack, which ends below `2 ^ 64`. -/
+def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
+  E.I.base.stackLo ≤ a.sp ∧ a.frame.size ≤ a.base ∧ a.base ≤ E.I.base.top ∧ E.I.base.top ≤ 2 ^ 64
+
+/-- The activation is of a function of its unit, with emission's frame,
+at a 16-byte aligned base, in the stack. -/
+def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
+  (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
+    a.frame = frameOf a.fn (spillAll a.fn) ∧ a.base % 16 = 0 ∧ FrameIn E a
+
+/-- The registers of the activation's caller, as the epilogue will
+restore them from the frame's save area: `ρ` elsewhere. -/
+def callerView (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : Reg64 → BitVec 64 := fun r =>
+  match (fctx a).fr.saves.lookup r with
+  | some o => (load64 M (a.base - o)).getD 0
+  | none => ρ r
+
+/-- The callee-saved registers recorded by a pending call or a call in. -/
+def savedView (sv : Saved) : Reg64 → BitVec 64
+  | .rbx => sv.rbx.toBitVec
+  | .rbp => sv.rbp.toBitVec
+  | .r12 => sv.r12.toBitVec
+  | .r13 => sv.r13.toBitVec
+  | .r14 => sv.r14.toBitVec
+  | .r15 => sv.r15.toBitVec
+  | _ => 0
+
+/-- `ρ` holds the callee-saved registers of `sv`. -/
+def SavedAgree (sv : Saved) (ρ : Reg64 → BitVec 64) : Prop :=
+  ∀ r ∈ allocatable, ρ r = savedView sv r
+
+/-- Instruction `k` of block `l` of `c`'s function is a call with result
+`ret`, after which `is` and `t` remain. -/
+def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Mx.VReg)) (is : List Mx.Instr)
+    (t : Mx.Term) : Prop :=
+  ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
+    ((∃ f args, b.body[k]? = some (.call f args ret)) ∨ ∃ g args, b.body[k]? = some (.callInd g args ret))
+
+/-- The return address of the call at instruction `k` of block `l`. -/
+def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
+  (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
+
+/-- The function's result has width `w` (`none`: `void`), and every
+return with a value returns one of width `w`. -/
+def RetW (a : Mx.Act) (w : Option Nat) : Prop :=
+  w = a.fn.sig.ret.map (fun t => (Mx.width t).n) ∧
+    ∀ l b w' r, a.fn.block l = some b → b.term = .ret (some (w', r)) → w = some w'.n
+
+mutual
+/-- Below the activation `a`, whose caller sees the registers `ρc`: its
+frame's return address, and its caller (an internal call: the caller's
+homes and what lies below it) or the environment (a call in: the
+callee-saved registers and `rsp` to give back, the return address in
+foreign code, the frame below the environment's stack pointer, the
+pending calls below). -/
+inductive Rest (E : ECtx) (M : DataMem) :
+    Mx.Act → (Reg64 → BitVec 64) → List Mx.Frame → List Open.Ctl → Prop
+  | internal {a ρc c ret is t stk ctl l k ra} :
+      FrameOK E a → load64 M (a.base - 8) = some ra →
+      CallSite c l k ret is t → ra = contAddr E c l k → a.base = Bridge.Flat.frameBase c.sp →
+      ActHomes c ρc M → Rest E M c (callerView c ρc M) stk ctl →
+      Rest E M a ρc (.internal c ret is t :: stk) ctl
+  | env {a ρc stk ctl sv ra w} :
+      FrameOK E a → load64 M (a.base - 8) = some ra →
+      (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
+      SavedAgree sv ρc → sv.rsp.toNat = a.base → a.outSP = Open.bound E.I ctl → RetW a w →
+      Open.ForeignRet E.I ra → a.base ≤ a.outSP →
+      Pend E M stk ctl →
+      Rest E M a ρc stk (.env sv ra w :: ctl)
+/-- The pending external calls and what lies below them. -/
+inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Prop
+  | nil : Pend E M [] []
+  | pending {c ret is t stk ctl l k g sv ra w} :
+      FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
+      (∀ p ∈ ret, w = some p.1.n) →
+      ActHomes c (savedView sv) M → Rest E M c (callerView c (savedView sv) M) stk ctl →
+      Pend E M (.pending c ret is t :: stk) (.ext g sv ra w :: ctl)
+end
+
+/-- The source's memory is mapped on the whole stack `[stackLo, top)`. -/
+def StackMapped (E : ECtx) (m : Mx.FMem) : Prop :=
+  ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → (m x).isSome
+
+/-- Memory agrees outside the reserved bytes `R`, and the source's stack
+is mapped (`StackMapped`). The environment's
+private bytes (`Open.Private`) agree too: the source's environment makes
+the same changes to them as the target's (lane D2's `Mx` change (a); until
+it lands, the `extRet` and `callIn` obligations state it as a hypothesis,
+`EnvPrivMirror`). The heap `h` is not used. -/
+structure MemAgree (E : ECtx) (h : Open.Heap) (R : Nat → Bool) (M : DataMem) (m : Mx.FMem) : Prop where
+  agree : ∀ x, R x = false → byte M x = m x
+  /-- The source's stack is mapped (the source never unmaps a stack byte). -/
+  mapped : StackMapped E m
+
+instance {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem} :
+    CoeFun (MemAgree E h R M m) (fun _ => ∀ x, R x = false → byte M x = m x) := ⟨MemAgree.agree⟩
+
+/-- Memory agrees outside the reserved bytes `R` while the environment
+has control with free stack below `sp`: on the free stack only the
+mapping (the environment may change those bytes, and the target's `call`
+has written its return address there), elsewhere the bytes. -/
+structure WaitAgree (E : ECtx) (R : Nat → Bool) (sp : Nat) (M : DataMem) (m : Mx.FMem) : Prop where
+  agree : ∀ x, R x = false → (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
+    (¬ (E.I.base.stackLo ≤ x ∧ x < sp) → byte M x = m x)
+  mapped : StackMapped E m
+
+instance {E : ECtx} {R : Nat → Bool} {sp : Nat} {M : DataMem} {m : Mx.FMem} :
+    CoeFun (WaitAgree E R sp M m) (fun _ => ∀ x, R x = false →
+      (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
+        (¬ (E.I.base.stackLo ≤ x ∧ x < sp) → byte M x = m x)) := ⟨WaitAgree.agree⟩
+
+theorem MemAgree.wait {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
+    (hA : MemAgree E h R M m) (sp : Nat) : WaitAgree E R sp M m :=
+  ⟨fun x hx => ⟨fun _ => by rw [hA x hx], fun _ => hA x hx⟩, hA.mapped⟩
+
+/-- `MemAgree` for other reserved bytes and heap, from agreement outside them. -/
+theorem MemAgree.mono {E : ECtx} {h h' : Open.Heap} {R R' : Nat → Bool} {M M' : DataMem} {m : Mx.FMem}
+    (hA : MemAgree E h R M m) (hag : ∀ x, R' x = false → byte M' x = m x) : MemAgree E h' R' M' m :=
+  ⟨hag, hA.mapped⟩
+
+/-- Before the code of instruction `k` of block `l`. -/
+def BodyAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+    (ctl : List Open.Ctl) : Prop :=
+  s.pc = E.addr (E.pl.body a.unit (fidx E a) l k) ∧ (s.data.regs.get64 .rsp).toNat = a.sp ∧
+    ActHomes a s.data.regs.get64 s.data.dmem ∧
+    Rest E s.data.dmem a (callerView a s.data.regs.get64 s.data.dmem) stk ctl
+
+/-- At the function's label, after a call in: the return address at
+`rsp`, the parameters in the argument registers (zero-extended, as the
+prologue stores them), every other home holding its value, the
+callee-saved registers the caller's. -/
+def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+    (ctl : List Open.Ctl) : Prop :=
+  k = 0 ∧ l = a.fn.entry ∧ s.pc = E.addr (E.pl.entry a.unit (fidx E a)) ∧
+    (s.data.regs.get64 .rsp).toNat + 8 = a.base ∧
+    (∀ (j : Nat) (p : Bits × Mx.VReg) (r : Reg64), a.fn.params[j]? = some p → Backend.X64.argRegs[j]? = some r →
+      a.regs p.2 = Val.zext p.1 (s.data.regs.get64 r)) ∧
+    (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
+      HomeIn (fctx a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
+    Rest E s.data.dmem a s.data.regs.get64 stk ctl
+
+/-- Just after the `call` of instruction `k - 1`, its callee returned:
+the result (zero-extended, as the code after the call stores it) in
+`rax`, every other home holding its value. -/
+def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+    (ctl : List Open.Ctl) : Prop :=
+  ∃ k' ret is t, k = k' + 1 ∧ CallSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
+    (s.data.regs.get64 .rsp).toNat = a.sp ∧
+    (∀ w r, ret = some (w, r) → a.regs r = Val.zext w (s.data.regs.get64 .rax)) ∧
+    (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ ret → p.2 ≠ v) →
+      HomeIn (fctx a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
+    Rest E s.data.dmem a (callerView a s.data.regs.get64 s.data.dmem) stk ctl
+
+/-- The machine's stack, as the loader left it: the guard unmapped, the
+stack mapped, the last byte unmapped (`X64.Loaded`'s `guard`, `stack`,
+`last`). Every step of the open process keeps it (`ShapeStep`). -/
+def MemShape (I : Open.Image) (M : DataMem) : Prop :=
+  (∀ x, I.base.guardLo ≤ x → x < I.base.stackLo → byte M x = none) ∧
+    (∀ x, I.base.stackLo ≤ x → x < I.base.top → (byte M x).isSome) ∧ byte M (2 ^ 64 - 1) = none
+
+/-- The environment's live allocations hold no read-only byte of the
+image (`Open.Ops`'s `alloc` allocates none). -/
+def HeapRO (I : Open.Image) (h : Open.Heap) : Prop :=
+  ∀ r ∈ h, ∀ x, r.1 ≤ x → x < r.2 → ¬ I.base.ReadOnlyAt x
+
+/-- The invariant of the open process's states (`MemShape`, and the
+environment's live allocations hold no read-only byte, `HeapRO`). -/
+def OInv (I : Open.Image) : Open.OState → Prop
+  | .run s _ h => MemShape I s.data.dmem ∧ HeapRO I h
+  | .wait s _ h => MemShape I s.data.dmem ∧ HeapRO I h
+  | _ => True
+
+/-- Every step of the open process keeps `OInv`: our code and the
+foreign code map and unmap nothing (a store needs a writable byte), and
+the environment's unlisted changes keep the guard and the stack mapped as
+they were (`Open.Scribble`: they are not private). A property of the
+open semantics (a hypothesis). -/
+def ShapeStep (I : Open.Image) : Prop := ∀ t l t', OInv I t → Open.Step I t l t' → OInv I t'
+
+/-- A running state that is to fault: at the label of a function whose
+frame does not fit above the stack's bottom, with `rsp` (its return
+address's slot) in the stack (below its top). The prologue's probes then fault in the
+guard. The source took its step to `fault` already (`callFault`,
+`callInFault`). -/
+def PFault (E : ECtx) (s : MachineState) (ctl : List Open.Ctl) : Prop :=
+  ∃ u un fi f, E.P[u]? = some un ∧ un.funcs[fi]? = some f ∧ s.pc = E.addr (E.pl.entry u fi) ∧
+    (∀ sv ra w ctl', ctl = .env sv ra w :: ctl' → Open.ForeignRet E.I ra) ∧
+    E.I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat ∧ (s.data.regs.get64 .rsp).toNat + 8 ≤ E.I.base.top ∧
+    (s.data.regs.get64 .rsp).toNat + 8 < E.I.base.stackLo + (Frame.ofFunc f (spillAll f)).size
+
+/-- **The simulation relation** of emission. -/
+def Match (E : ECtx) : Open.OState → Mx.State → Prop
+  | _, .wrong => True
+  | _, .envWrong => True
+  | .run s ctl h, .run a code term stk m =>
+      a.heap = h ∧ s.data.df = false ∧
+      MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m ∧
+      ∃ l b k, a.fn.block l = some b ∧ code = b.body.drop k ∧ term = b.term ∧ k ≤ b.body.length ∧
+        (BodyAt E s a l k stk ctl ∨ EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl)
+  | .wait s ctl h, .wait stk m sp hp =>
+      Pend E s.data.dmem stk ctl ∧ WaitAgree E (Mx.stkReserved stk) sp s.data.dmem m ∧ sp = Open.bound E.I ctl ∧
+        hp = h
+  | .run s ctl _, .fault => PFault E s ctl
+  | .fault, .fault => True
+  | .halted, .halted => True
+  | _, _ => False
+
+/-- The source runs one step from `s`, matched from `t`, or silently goes
+wrong. -/
+def SimAt (E : ECtx) (t : Open.OState) (s : Mx.State) : Prop :=
+  SilentBad E.src s ∨ ∃ n, Ev E.tgt E.src (Match E) s n t
+
+/-- As `SimAt`, without a bound on the target's steps. -/
+def SimAtI (E : ECtx) (t : Open.OState) (s : Mx.State) : Prop :=
+  SilentBad E.src s ∨ EvI E.tgt E.src (Match E) s t
+
+theorem SimAt.toI {E : ECtx} {t : Open.OState} {s : Mx.State} (h : SimAt E t s) : SimAtI E t s := by
+  rcases h with h | ⟨n, h⟩
+  · exact .inl h
+  · exact .inr h.evI
+
+/-! ## The obligations -/
+
+/-- **The per-step obligations of `Emit.correct`**, one per kind of
+source state (the remaining kinds are `sim_of`'s). -/
+structure EmitSim (E : ECtx) : Prop where
+  /-- An instruction other than a call (forks E: `SeqInstr.lean`). -/
+  instr : ∀ s ctl h a i is term stk m, (∀ f args ret, i ≠ .call f args ret) →
+    (∀ g args ret, i ≠ .callInd g args ret) →
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (i :: is) term stk m) → SimAtI E (.run s ctl h) (.run a (i :: is) term stk m)
+  /-- A direct call: internal (the callee's prologue, to its entry block),
+  faulting in the guard, of the wrong widths, or external (to the
+  foreign function's address, intercepted). -/
+  call : ∀ s ctl h a f args ret is term stk m,
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) →
+    SimAtI E (.run s ctl h) (.run a (.call f args ret :: is) term stk m)
+  /-- An indirect call. -/
+  callInd : ∀ s ctl h a g args ret is term stk m,
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) →
+    SimAtI E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m)
+  /-- `jmp` (fork F: `SeqTerm.lean`): the edge's moves and the jump. -/
+  jmp : ∀ s ctl h a e stk m,
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.jmp e) stk m) → SimAtI E (.run s ctl h) (.run a [] (.jmp e) stk m)
+  /-- `br` (fork F). -/
+  br : ∀ s ctl h a w c x y e₁ e₂ stk m,
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
+    SimAtI E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m)
+  /-- `ret`: the epilogue, then the caller's code after its call
+  (`retInt`) or the environment's return address (`retOut`). -/
+  ret : ∀ s ctl h a v stk m,
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.ret v) stk m) → SimAtI E (.run s ctl h) (.run a [] (.ret v) stk m)
+  /-- The environment returns from the pending external call: the
+source's `extRet` (its result's upper bits as the code after the call
+will zero-extend them), to the continuation (`ContAt`). -/
+  extRet : ∀ s g sv ra w ctl h stk m sp hp v ops t',
+    Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
+    E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet v ops)) t' →
+    ∃ s', Plus E.src (.wait stk m sp hp) [.extRet v ops] s' ∧ Match E t' s'
+  /-- The environment calls in: the source's `callIn` (or its contract
+  violation `envBad`), to the function's label (`EntryAt`). -/
+  callIn : ∀ s ctl h stk m sp hp f args ops t',
+    OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
+    E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
+    ∃ s', Plus E.src (.wait stk m sp hp) [.callIn f args ops] s' ∧ Match E t' s'
+  /-- The environment makes operations during a pending external call
+  (`envStep`): the source's `envStep` (or `envBad`), the call still
+  pending. -/
+  envStep : ∀ s g sv ra w ctl h stk m sp hp ops t',
+    Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
+    E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.envStep ops)) t' →
+    ∃ s', Plus E.src (.wait stk m sp hp) [.envStep ops] s' ∧ Match E t' s'
+  /-- The environment ends the process (`exit`, `abort`, after its
+  operations): the source's `exit`, `abort` (or `envBad`). -/
+  envEnd : ∀ s ctl h stk m sp hp l,
+    Match E (.wait s ctl h) (.wait stk m sp hp) → E.tgt.step (.wait s ctl h) l .halted →
+    ∃ s', Plus E.src (.wait stk m sp hp) l.toList s' ∧ Match E .halted s'
+  /-- A running state that is to fault (`PFault`): the prologue faults in
+  the guard. -/
+  pfault : ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault
+  /-- The open process keeps its invariant. -/
+  shape : ShapeStep E.I
+
+/-! ## The cases with nothing to run -/
+
+theorem silentBad_wrong (E : ECtx) : SilentBad E.src .wrong := ⟨_, .refl _, .inl trivial⟩
+
+theorem silentBad_envWrong (E : ECtx) : SilentBad E.src .envWrong := ⟨_, .refl _, .inr trivial⟩
+
+theorem simAt_fault (E : ECtx) : SimAt E .fault .fault := by
+  refine Or.inr ⟨1, fun h => absurd h (by simp [ECtx.tgt, Open.lts]), fun _ => .inr trivial, ?_⟩
+  intro l t' hs; cases hs
+
+theorem simAt_halted (E : ECtx) : SimAt E .halted .halted := by
+  refine Or.inr ⟨1, fun _ => ⟨_, .refl _, trivial⟩, fun h => absurd trivial h, ?_⟩
+  intro l t' hs; cases hs
+
+theorem pend_nil {E : ECtx} {M : DataMem} {stk : List Mx.Frame} (h : Pend E M stk []) : stk = [] := by
+  cases h; rfl
+
+theorem pend_ext {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {g sv ra w ctl}
+    (h : Pend E M stk (.ext g sv ra w :: ctl)) : ∃ c ret is t stk', stk = .pending c ret is t :: stk' := by
+  cases h; exact ⟨_, _, _, _, _, rfl⟩
+
+/-- **The environment's turn**, from `extRet` and `callIn`: `exit`,
+`abort` and `envIdle` are the source's own. -/
+theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp hp} (hi : OInv E.I (.wait s ctl h))
+    (hm : Match E (.wait s ctl h) (.wait stk m sp hp)) : SimAt E (.wait s ctl h) (.wait stk m sp hp) := by
+  refine Or.inr ⟨1, ?_, ?_, ?_⟩
+  · intro hf
+    cases ctl with
+    | nil => rw [pend_nil hm.1]; exact ⟨_, .refl _, trivial⟩
+    | cons _ _ => exact absurd hf (by simp [ECtx.tgt, Open.lts])
+  · intro _
+    exact .inl ⟨_, _, Open.Step.exit (st := 0) (ops := []) ⟨_, _, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil,
+      fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩⟩
+  · intro l t' hst
+    have hst' := hst
+    cases hst with
+    | extRet => exact .inl (hs.extRet _ _ _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
+    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ _ hi hm hst')
+    | exit => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
+    | abort => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
+    | envStep => exact .inl (hs.envStep _ _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
+    | envIdle =>
+      obtain ⟨c, ret, is, t, stk', rfl⟩ := pend_ext hm.1
+      exact .inl ⟨_, plus_one (L := E.src) Mx.Step.envIdle, hm⟩
+
+/-- **The obligations give the big steps.** -/
+theorem sim_of {E : ECtx} (hs : EmitSim E) : Sim E.tgt E.src (Match E) (OInv E.I) := by
+  intro t s hi h
+  cases s with
+  | wrong => exact .inl (silentBad_wrong E)
+  | envWrong => exact .inl (silentBad_envWrong E)
+  | fault =>
+    cases t with
+    | fault => exact (simAt_fault E).toI
+    | run st ctl hp => exact hs.pfault st ctl hp hi h
+    | _ => simp only [Match] at h
+  | halted =>
+    cases t <;> simp only [Match] at h
+    exact (simAt_halted E).toI
+  | wait stk m sp hp =>
+    cases t with
+    | wait st ctl hp => exact (simAt_wait hs hi h).toI
+    | _ => simp only [Match] at h
+  | run a code term stk m =>
+    cases t with
+    | run st ctl hp =>
+      cases code with
+      | nil =>
+        cases term with
+        | jmp e => exact hs.jmp st ctl hp a e stk m hi h
+        | br w c x y e₁ e₂ => exact hs.br st ctl hp a w c x y e₁ e₂ stk m hi h
+        | ret v => exact hs.ret st ctl hp a v stk m hi h
+      | cons i is =>
+        cases i with
+        | call f args ret => exact hs.call st ctl hp a f args ret is term stk m hi h
+        | callInd g args ret => exact hs.callInd st ctl hp a g args ret is term stk m hi h
+        | _ => exact hs.instr _ _ _ _ _ _ _ _ _ (by simp) (by simp) hi h
+    | _ => simp only [Match] at h
+
+/-! ## The initial states -/
+
+/-- The flat memory of a machine state: its mapped bytes. -/
+def flatOf (s : MachineState) : Mx.FMem := byte s.data.dmem
+
+/-- The initial states match: the environment in control, nothing
+pending, the same memory, the top of the stack. -/
+theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
+    (hi : MemShape E.I s₀.data.dmem) :
+    Match E (Open.init s₀) (Mx.init E.FL (flatOf s₀)) :=
+  ⟨.nil, MemAgree.wait (h := []) ⟨fun _ _ => rfl, fun x h1 h2 => hi.2.1 x h1 h2⟩ _, htop, rfl⟩
+
+/-- The context of a link of emitted units. -/
+def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)
+    (F : Open.Iface) (pl : Placement) : ECtx :=
+  { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st, pl }
+
+/-- **`Emit.correct` from its obligations**, for one context. -/
+theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
+    (hi : MemShape E.I s₀.data.dmem) :
+    Refines (Open.lts E.I) (Open.init s₀) (Mx.lts E.P E.FL) (Mx.init E.FL (flatOf s₀)) :=
+  refines_of_sim (open_clean E.I) hs.shape (sim_of hs) (show OInv E.I (Open.init s₀) from ⟨hi, fun _ hr => by cases hr⟩)
+    (init_match E htop s₀ hi)
+
+/-- The loaded machine's stack has the invariant's shape. -/
+theorem memShape_init {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
+    (h : Open.LinkLoaded L st F s₀) : MemShape (Open.image L st F) s₀.data.dmem :=
+  ⟨h.link.loaded.guard, h.link.loaded.stack, h.link.loaded.last⟩
+
+/-- The top of the stack of `Emit.layout` is the image's. -/
+theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)
+    (F : Open.Iface) (pl : Placement) : (ctxOf os ms objs L st F pl).FL.top = (ctxOf os ms objs L st F pl).I.base.top :=
+  rfl
+
+/-! ## The statement -/
+
+/-! ## The interface against the selected units
+
+`EmitCorrectStatement` lets the open process's interface `F` be any
+interface, so `EmitGaps.entry` (the environment's entries are the units'
+functions) and `ExtIntercepted.direct` (a direct call of a function no
+unit defines is a call of the interface's foreign function) are false in
+general. `IfaceMx os ms F` states, of the selected units `ms`, what these
+need of `F` (and, for the symbols' placement, what the C program's
+well-formedness says of the units' declarations); the main statements take `F := ifaceOf units`
+(`Open.ifaceOf`), and the chain owes `IfaceMx` of it from the lowering
+(`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx`), which keeps the C functions'
+names, the parameters' widths as passed (`Param.incoming`) and the
+declared functions' prototypes (intake rejects functions without one,
+`Slice1.checkFunType`).
+-/
+
+
+/-- The ABI widths of a signature (`Open.AbiSig` of `Mx.width`). -/
+def abiOfSig (s : Sig) : Open.AbiSig :=
+  ⟨s.params.map fun t => (Mx.width t).n, s.ret.map fun t => (Mx.width t).n⟩
+
+/-- **The interface `F` against the selected units `ms`** (options
+`os`): every entry is a function of a unit, at its label, with its
+parameters' and result's widths; every external function a unit declares
+and no unit defines is a foreign function of `F` with the declaration's
+widths. -/
+structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop where
+  entries : ∀ e ∈ F.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), ms[u]? = some un ∧ fn ∈ un.funcs ∧
+    e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (·.1.n) ∧
+    e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+  /-- An external function a unit declares and no unit defines, with at
+  most six parameters, is a foreign function of `F` (`Open.extOf`: the
+  units' declarations are the used ones, `C.usedSyms`). -/
+  extDecl : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls →
+    d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none → d.sig.params.length ≤ 6 →
+    F.ext.lookup d.name.name = some (abiOfSig d.sig)
+  /-- A direct call of an external function no unit defines has a
+  declaration of the function in its unit, of the call's widths (emission
+  checks it, `callDeclared`; `Lower` emits a direct call with `sigOf?` of
+  a type compatible with its declaration's, `Typed1.calleeCompat`). -/
+  callDecl : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
+    (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
+    ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
+    f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
+    ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (·.w.n) ∧ (abiOfSig d.sig).ret = ret.map (·.1.n)
+  /-- Every function a unit declares without defining it has external
+  linkage (intake rejects a `static` function the unit does not define,
+  C17 6.9p3). -/
+  declExt : ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ms[u]? = some un → d ∈ un.decls → d.name.internal = false
+  /-- An external object a unit declares and no unit defines is an object
+  of `F` with the declaration's size and alignment (`Open.objsOf`). -/
+  objDecl : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals → y.init = none →
+    y.name.internal = false →
+    (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ms[u']? = some un' → y' ∈ un'.globals → y'.name = y.name →
+      y'.init = none) →
+    (y.name.name, y.size, y.align) ∈ F.objs
+  /-- An object of internal linkage a unit declares is defined in the unit
+  (C11 6.9.2p2: its first declaration, `static`, is a tentative
+  definition). -/
+  objLocalDef : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals →
+    y.name.internal = true → ∃ y' ∈ un.globals, y'.name = y.name ∧ y'.init.isSome
+  /-- The declarations of one object have one size (`C.Linked.WF.sameObjType`). -/
+  sameSize : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size
+  /-- Every declaration's alignment is positive and divides the
+  definition's (`C.Linked.WF.alignDef`). -/
+  alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome →
+    0 < y.align ∧ y.align ∣ y'.align
+  /-- No symbol is an object of one unit and a function of another
+  (`C.Linked.WF.oneKind`). -/
+  oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
+    y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
+    Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
+
+/-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
+`WF` conjunct, for the selected units `ms` with options `os`): the units
+emit to `objs` (with `spillAll`), which, placed at `bases`, link with
+foreign components into `L`, loaded with interface `F`; then the open
+process of `L` refines `Mx.lts` of the units under `Emit.layout`, from
+the loaded machine's memory and the layout's top of the stack. -/
+def EmitCorrectStatement : Prop :=
+  ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+    (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+    (F : Open.Iface) (s₀ : MachineState),
+    (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
+    os.length = ms.length → bases.length = objs.length →
+    (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+    (∀ c ∈ foreign, c.foreign = true) →
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
+    Open.LinkLoaded L st F s₀ → IfaceMx os ms F →
+    Refines (Open.lts (Open.image L st F)) (Open.init s₀)
+      (Mx.lts ms (Emit.layout L objs st)) (Mx.init (Emit.layout L objs st) (flatOf s₀))
+
+/-- **The reduction**: `Emit.correct` follows from a placement with the
+obligations for every link of emitted units. The obligations may assume
+`WriteWZext` (`Proof/Emit/SeqInstr.lean`: `setW` zero-extends), which
+`writeWZext` proves (lane D's 6a8cbd8). -/
+theorem correct_of_sims (hw : WriteWZext)
+    (h : WriteWZext → ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+      (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+      (F : Open.Iface) (s₀ : MachineState),
+      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
+      os.length = ms.length → bases.length = objs.length →
+      (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
+      (∀ c ∈ foreign, c.foreign = true) →
+      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
+      Open.LinkLoaded L st F s₀ → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
+    EmitCorrectStatement := by
+  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
+  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
+  exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀ (memShape_init hld)
+
+end VerifiedCC.Proof.Emit

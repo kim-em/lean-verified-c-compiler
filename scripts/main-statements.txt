@@ -1,0 +1,12 @@
+# The statements of the milestone-3 main theorems, not yet proved
+# (Main/Correctness.lean: definitions `…Statement : Prop`, composed from
+# the lanes' lemmas in Main/Compose.lean), one per line as "MODULE NAME".
+# Read by scripts/statement-deps.sh only: their dependencies are tracked
+# from now on. When a statement is proved, its theorem replaces it here
+# and moves to scripts/main-theorems.txt (docs/design/HYGIENE.md).
+Main.Correctness VerifiedCC.Main.TotalStatement
+Main.Correctness VerifiedCC.Main.TotalIntakeStatement
+Main.Correctness VerifiedCC.Main.RefinesStatement
+Main.Correctness VerifiedCC.Main.NoStuckStatement
+Main.Correctness VerifiedCC.Main.SafeStatement
+Main.Correctness VerifiedCC.Main.TotalWTStatement

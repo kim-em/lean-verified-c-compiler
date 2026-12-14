@@ -1,0 +1,65 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Expr
+
+/-!
+# Instructions shared by the target-neutral intermediate languages
+
+Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`). An `Instr` is one
+atomic step of a function body that the memory model or the environment
+observes: a temporary assignment, a memory access, a pointer operation,
+or a call. `IR.Lc` composes them with structured control flow, `IR.Cfg`
+with a control-flow graph; both give each instruction the same meaning
+(over block memory before the memory bridge, over flat memory after it).
+
+Every case of each instruction maps to one rule of the C semantics
+(docs/C-SEMANTICS.md): `load`/`store` to `Mem.Load`/`Mem.Store` (an
+access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
+`Mem.PtrEq`/`Mem.SameObj`, `ptrToInt` to `Mem.PtrToInt` (exposure),
+`intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrTruth` to `truth`, `call` to
+`CallStep` (internal or external, decided by the callee's block, as in
+the C semantics, so that linking makes calls internal without changing
+the instruction).
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.IR
+
+/-- The callee of a call. Function pointers are outside the first slice;
+`indirect` is there so that the later slice does not change the type. -/
+inductive Callee where
+  | direct (f : SymRef)
+  | indirect (p : Expr .ptr)
+  deriving Repr
+
+inductive Instr where
+  /-- `x := e`. -/
+  | set {t : Sty} (x : Temp t) (e : Expr t)
+  /-- `x := *p`, an access of type `t` at alignment `align`. -/
+  | load {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat)
+  /-- `*p := v`. -/
+  | store {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
+  /-- `*p := v` as the initialisation of (a scalar subobject of) an
+  automatic object (C11 6.7.9): also into a `const` object, which only a
+  later modification may not change (6.7.3p6). -/
+  | init {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
+  /-- `x := p + k * scale` (C11 6.5.6p8; `scale` is the element size). -/
+  | ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (scale : Nat)
+  /-- `x := (p op q)` on pointers (equality 6.5.9, relational 6.5.8). -/
+  | ptrCmp (x : Temp .cint) (op : Cmp) (p q : Expr .ptr)
+  /-- `x := (p - q) / scale` (6.5.6p9). Outside the first slice. -/
+  | ptrDiff (x : Temp .offset) (p q : Expr .ptr) (scale : Nat)
+  /-- `x := (integer) p`, exposing `p`'s block (TS 6010). -/
+  | ptrToInt {w : Bits} {s : Bool} (x : Temp (.int w s)) (p : Expr .ptr)
+  /-- `x := (pointer) e` (TS 6010 PNVI-ae-udi provenance). -/
+  | intToPtr {w : Bits} {s : Bool} (x : Temp .ptr) (e : Expr (.int w s))
+  /-- `x := (p != 0)`: the truth value of a pointer (undefined if dead). -/
+  | ptrTruth (x : Temp .cint) (p : Expr .ptr)
+  /-- `dst := f(args)` with the call's signature. -/
+  | call (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr)
+  deriving Repr
+
+end VerifiedCC.IR

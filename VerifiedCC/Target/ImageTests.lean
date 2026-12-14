@@ -32,8 +32,20 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   `place_weak_anchor`: a piece is placed at its anchor's one symbol (a
   local anchor at the local symbol); an anchor naming two symbols, or
   none, or a weak symbol of the unit, is refused;
+* `model_linkedFrom_order`, `model_link_order` (PR 21's eighth review):
+  the model links our units before the foreign component, the order of
+  `Main.LinkedFrom`;
 * `symtype_object`, `symtype_func`: our winning symbols have the ELF type
   the unit declares (`STT_OBJECT`, `STT_FUNC`);
+* `iface_fit_checked` (PR 21's second review): with our units' source
+  interface, a foreign definition of a declared object that is smaller
+  than the declaration, or misaligned, is refused (`ifaceProblems`:
+  `Open.objsFit`, `Open.declsFit`);
+* `zero_piece_checked`, `arity_checked` (PR 21's third review): a piece
+  of the program at address 0 is refused (`zeroPieceProblems`, the static
+  half of `Link.LinkLoaded.pieces`), and so is a foreign function declared
+  with another arity than the units' prototype (`arityProblems`, through
+  `ifaceProblems`); the fixture and an agreeing declaration pass;
 * `boundary_fixture`, `boundary_alias`, `boundary_envret`,
   `boundary_exec`: two externals at one address, an external at the
   environment's return label, or one at a non-executable address, are
@@ -302,6 +314,99 @@ def auxAsObject : List Elf.Symbol := [{ symAt "aux" 0x401020 with type := 1 }, s
 
 theorem symtype_func : True := by
   run_tac expectEq (symTypeProblems auxAsObject (auxPlaced auxAsObject)) [.symType "aux" 1]
+  trivial
+
+/-! ### Our pieces' alignment (PR 21's first review) -/
+
+/-- `aux` with its `.data` piece needing a 16-byte alignment. -/
+def auxAligned : CompiledUnit :=
+  { ImageUnits.aux with pieces := ImageUnits.aux.pieces.map fun p => if p.kind == .data then { p with align := 16 } else p }
+
+/-- A file with `placeSecs`'s sections, `aux` at `0x401020`, `aux_data`
+at `dataAt` and the environment's return label at `0x401000`. -/
+def alignFile (dataAt : Nat) : Elf.File :=
+  { relocFile 1 with
+    sections := placeSecs
+    relocs := []
+    symbols := [symAt envRetL 0x401000, symAt "aux" 0x401020, symLocal "aux_data" dataAt] }
+
+def alignRaw : RawImage :=
+  { sections := [{ name := ".text", addr := 0x401000, size := 0x100, exec := true },
+      { name := ".data", addr := 0x403000, size := 0x200, write := true }], symbols := [] }
+
+/-- The problems `model` finds (whether or not it builds a model). -/
+def modelProblems (dataAt : Nat) : List Problem :=
+  match model (alignFile dataAt) alignRaw [auxAligned] [] envRetL with
+  | .ok (ps, _) => ps
+  | .error ps => ps
+
+def alignPlaced : List (Nat × Nat) :=
+  placements [auxAligned] (auxPlaced [symAt "aux" 0x401020, symLocal "aux_data" 0x403018])
+
+/-- The `.data` piece at `0x403010` is 16-aligned and passes; at
+`0x403018` it is not, and `model` reports it (`alignErrors` of
+`placements`); `aux`'s pieces of alignment 1 pass anywhere. -/
+theorem model_piece_align : True := by
+  run_tac expectEq ((modelProblems 0x403010).contains (.image (.misaligned 0x403010))) false
+  run_tac expectEq ((modelProblems 0x403018).contains (.image (.misaligned 0x403018))) true
+  run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
+  trivial
+
+/-! ### The model's link order (PR 21's eighth review) -/
+
+/-- **The model links in `Main.LinkedFrom`'s order**: a successful
+`model` is the link of a list of our components followed by a list of
+foreign ones (`link (ours ++ foreign) envRet = .ok L`, every component
+of `foreign` foreign), the shape of `LinkedFrom`'s last clause. `Link.link`
+keeps the order of first occurrences in `L.symbols`, so linking the
+foreign component first gives another `Linked`. -/
+theorem model_linkedFrom_order {f : Elf.File} {R : RawImage} {units : List CompiledUnit}
+    {foreign : List ForeignFn} {envRet : Label} {ps : List Problem} {L : Linked}
+    (h : model f R units foreign envRet = .ok (ps, L)) :
+    ∃ ours fcs, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧
+      (∀ c ∈ fcs, Component.foreign c = true) ∧ link (ours ++ fcs) envRet = .ok L := by
+  obtain ⟨ours, fc, hu, hf, hl⟩ := model_link h
+  exact ⟨ours, [fc], hu, by simpa using hf, hl⟩
+
+/-- `alignRaw` with a foreign function `fstart` in its `.text`. -/
+def orderRaw : RawImage :=
+  { alignRaw with symbols := [{ name := "fstart", value := 0x401004, size := 4, func := true }] }
+
+/-- The symbols of the model of `alignFile` with `orderRaw`'s foreign
+`fstart`: ours (`aux`, `tally`) first, then the foreign one, as in the link of
+our units followed by the foreign components. -/
+def orderSymbols : Option (List Label) :=
+  match model (alignFile 0x403010) orderRaw [auxAligned] [] envRetL with
+  | .ok (_, L) => some (L.symbols.map (·.name))
+  | .error _ => none
+
+theorem model_link_order : True := by
+  run_tac expectEq orderSymbols (some ["aux", "tally", "fstart"])
+  trivial
+
+/-! ### The foreign definitions of our declarations (PR 21's second review) -/
+
+/-- The fixture's library with a foreign object `y` of `size` bytes at
+offset `off` of a foreign `.data` piece of 8 bytes at `0x403100`. -/
+def libcY (size off : Nat) : Component :=
+  { libc with
+    pieces := libc.pieces ++ [opaquePiece .data 0x403100 8 [("y", off)]]
+    defs := libc.defs ++ [{ name := "y", func := false, size }] }
+
+def yL (size off : Nat) : Linked := match link [unitA, libcY size off] envRetL with
+  | .ok L => L
+  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- Our units declare `int y` without defining it: four bytes, aligned to 4. -/
+def yIface : Open.Iface := { ext := [], entries := [], objs := [("y", 4, 4)] }
+
+/-- A four-byte `y` at `0x403100` fits; a one-byte one is smaller than
+the declaration (`Open.objsFit`), and one at `0x405001` is misaligned
+(`Open.declsFit`). -/
+theorem iface_fit_checked : True := by
+  run_tac expectEq (ifaceProblems (yL 4 0) yIface) []
+  run_tac expectEq (ifaceProblems (yL 1 0) yIface) [.objsFit ["y"]]
+  run_tac expectEq (ifaceProblems (yL 4 1) yIface) [.declsFit ["y"]]
   trivial
 
 /-! ### The boundary's addresses -/
@@ -683,6 +788,31 @@ def tallyAsObject : List Elf.Symbol := [symAt "aux" 0x401020, { symAt "tally" 0x
 theorem symtype_shared_addr : True := by
   run_tac expectEq (symTypeProblems [symAt "aux" 0x401020, symAt "tally" 0x401021] [endTally, startTally]) []
   run_tac expectEq (symTypeProblems tallyAsObject [endTally, startTally]) [.symType "tally" 1]
+  trivial
+
+/-! ### PR 21's third review -/
+
+def zeroL : Linked := { fixtureL with pieces := opaquePiece .text 0 14 [] :: fixtureL.pieces }
+
+/-- The fixture's pieces lie above 0; a foreign `.text` piece placed at 0
+(as `ld -Ttext=0` places the startup code) is refused. -/
+theorem zero_piece_checked : True := by
+  run_tac expectEq (zeroPieceProblems fixtureL) []
+  run_tac expectEq (zeroPieceProblems zeroL) [.pieceAtZero true 14]
+  trivial
+
+/-- `int get(void);` in our units: the declaration `get:0` agrees with the
+prototype, `get:1` does not (also through `ifaceProblems`, with the
+foreign object fit of `yL`); an undeclared function or another name is
+not compared here. -/
+def getIface : Open.Iface := { ext := [("get", ⟨[], some 32⟩)], entries := [] }
+
+theorem arity_checked : True := by
+  run_tac expectEq (arityProblems getIface [⟨"get", 0⟩]) []
+  run_tac expectEq (arityProblems getIface [⟨"get", 1⟩]) [.arity "get" 1 0]
+  run_tac expectEq (arityProblems getIface [⟨"other", 3⟩]) []
+  run_tac expectEq (ifaceProblems (yL 4 0) getIface [⟨"get", 1⟩]) [.arity "get" 1 0]
+  run_tac expectEq (ifaceProblems (yL 4 0) getIface [⟨"get", 0⟩]) []
   trivial
 
 end VerifiedCC.Target.ImageTests

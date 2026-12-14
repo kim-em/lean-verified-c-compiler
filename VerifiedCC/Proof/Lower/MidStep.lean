@@ -1,0 +1,137 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.MidStage
+import VerifiedCC.Proof.Lower.ExprExt
+
+/-!
+# One lowered step of a combined redex between its load and its store
+
+`MidH.step`: a step of the next instruction of a `MidH` stage continues
+the stage (a `set`, a `ptrAdd`), or, at the last instruction (the
+`store`), is C's combined step from the memory before it (`C.Red`), the
+redex's value then matching the redex's lowered result, or C's redex is
+undefined (`RedWrong`). An instruction with no step makes the redex
+undefined.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Proof.CStep VerifiedCC.C.Mem
+
+theorem compStage_last {G ρ n₂ a al wl sl wc sc} {er : Expr (.int wc sc)} {x i ρ'}
+    (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) [.instr i] ρ') :
+    ∃ z, (Expr.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))).eval G ρ' = some (.int (convTo wl sl z)) := by
+  cases h with
+  | @s₄ xi z _ _ => exact ⟨z, by simp only [Expr.eval, Cfg.Temps.set, ite_true]⟩
+
+theorem snoc_tail {α : Type} {i : α} {rest pre : List α} {z : α} (h : i :: rest = pre ++ [z]) (hr : rest ≠ []) :
+    ∃ pre', rest = pre' ++ [z] := by
+  cases pre with
+  | nil => simp at h; exact absurd h.2 hr
+  | cons p pre' => simp only [List.cons_append, List.cons.injEq] at h; exact ⟨pre', h.2⟩
+
+theorem snoc_single {α : Type} {i z : α} {pre : List α} (h : [i] = pre ++ [z]) : i = z := by
+  cases pre with
+  | nil => simpa using h
+  | cons p pre' => cases pre' <;> simp at h
+
+theorem rb_tempM {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp ⟨x⟩⟩) :=
+  fun _ hv => by cases hv; exact ReadsBelow.temp h
+
+/-- What a lowered step of a `MidH` stage gives. -/
+def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.Mem) (hd : C.RExpr) (n₀ : Nat)
+    (ρ' : Cfg.Temps) (mL' : C.Mem) (rest : List St) (r₀ : Option AExpr) (n₀' : Nat) : Prop :=
+  (rest ≠ [] ∧ MidH G ρ₀ m hd n₀ ρ' mL' rest r₀ n₀') ∨
+    (rest = [] ∧ ∃ v fp mC', C.Red ⟨L, A⟩ hd m (.val v fp) mC' ∧ MemEq mC' mL' ∧ ValR G ρ' v r₀ ∧ RB n₀' r₀ ∧
+      n₀ ≤ n₀' ∧ AgreeBelow n₀ ρ₀ ρ') ∨
+    C.RedWrong ⟨L, A⟩ hd m
+
+/-- **A lowered step of a combined redex between its load and store.** -/
+theorem MidH.step {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {m : C.Mem} {hd : C.RExpr} {n₀ : Nat}
+    {ρ : Cfg.Temps} {mL : C.Mem} {i : Instr} {rest : List St} {r₀ : Option AExpr} {n₀' : Nat}
+    (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+    (h : MidH G ρ₀ m hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
+    (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → MidOut L A G ρ₀ m hd n₀ ρ' mL' rest r₀ n₀') ∧
+      ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → C.RedWrong ⟨L, A⟩ hd m) := by
+  cases h with
+  | compound hty hv hacc hnc hl har hvr hy ha hra hn₀ hst hm =>
+    refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · obtain ⟨hsC, hmC⟩ := hs.memEq hm
+      by_cases hr : rest = []
+      · subst hr
+        rcases compStage_store hT hty hw hpos hv hacc hnc hl har hvr hy ha hra hst rfl hsC with
+          ⟨rfl, v, hv', hred⟩ | hwr
+        · obtain ⟨z, hz⟩ := compStage_last hst
+          rw [hz] at hv'; cases hv'
+          refine .inr (.inl ⟨rfl, _, _, _, hred, hmC, ⟨hz, TyOK.int (intFits_convTo _ _ _)⟩, rb_tempM (by omega),
+            by omega, (compStage_agree hst).mono hn₀⟩)
+        · exact .inr (.inr hwr)
+      · obtain ⟨he, hst'⟩ := compStage_step har hvr hy hst rfl hr hsC
+        rw [he] at hmC
+        exact .inl ⟨hr, .compound hty hv hacc hnc hl har hvr hy ha hra hn₀ hst' hmC⟩
+    · exact compound_wrong hT hty hw hpos hv hacc hnc hl
+        (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn))
+  | @incDec _ inc _ _ _ _ _ _ _ _ _ n₁ _ _ wc sc _ _ _ _ _ _ _ _ _ hty hv hacc hl ha hra hn₀ hst hm =>
+    have har := incEr_arithR inc n₁ wc sc
+    refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · obtain ⟨hsC, hmC⟩ := hs.memEq hm
+      by_cases hr : rest = []
+      · subst hr
+        rcases incStage_store hT hty hw hpos hv hacc hl ha hra hst rfl hsC with ⟨rfl, v, hv', hred⟩ | hwr
+        · exact .inr (.inl ⟨rfl, _, _, _, hred, hmC, hv',
+            by split <;> exact rb_tempM (by omega), by omega, (compStage_agree hst).mono hn₀⟩)
+        · exact .inr (.inr hwr)
+      · obtain ⟨he, hst'⟩ := compStage_step har (readsBelow_const _ _) (constOf_one _ _) hst rfl hr hsC
+        rw [he] at hmC
+        exact .inl ⟨hr, .incDec hty hv hacc hl ha hra hn₀ hst' hmC⟩
+    · refine incDec_wrong hT hty hw hpos hv hacc hl ?_
+      exact compStage_stuck (f₁ := _) (f₂ := []) har (readsBelow_const _ _) (constOf_one _ _) ha hra hst rfl
+        (instrStuck_memEq hm hn)
+  | ptrCompound hv hacc hnc hl ha hra hn₀ hst hm hend hxr hn₃ =>
+    refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · obtain ⟨hsC, hmC⟩ := hs.memEq hm
+      by_cases hr : rest = []
+      · subst hr
+        rcases ptrCompound_store hT hw hpos hv hacc hnc hl ha hra hst rfl hsC with
+          ⟨rfl, xt, q', hcs, hq', hred⟩ | hwr
+        · obtain ⟨pre, hpre⟩ := hend
+          have h1 := snoc_single hpre
+          simp only [List.cons.injEq, and_true] at hcs
+          rw [h1] at hcs
+          cases hcs
+          refine .inr (.inl ⟨rfl, _, _, _, hred, hmC, ⟨hq', fun _ h => by cases h⟩,
+            fun _ hv => by cases hv; exact hxr, hn₃, (ptrStage_agree hst).mono hn₀⟩)
+        · exact .inr (.inr hwr)
+      · have hst' := ptrStage_step hst rfl hr hsC
+        obtain ⟨pre, hpre⟩ := hend
+        exact .inl ⟨hr, .ptrCompound hv hacc hnc hl ha hra hn₀ hst' hmC (snoc_tail hpre hr) hxr hn₃⟩
+    · exact ptrCompound_wrong hT hw hpos hv hacc hnc hl (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn))
+  | @ptrIncDec pre _ _ _ _ _ _ _ _ _ n₁ _ _ _ _ _ _ _ _ hv hacc hl ha hra hn₀ hst hm hend =>
+    refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · obtain ⟨hsC, hmC⟩ := hs.memEq hm
+      by_cases hr : rest = []
+      · subst hr
+        rcases ptrIncDec_store hT hw hpos hv hacc hl ha hra hst rfl hsC with
+          ⟨rfl, xt, q, q', hcs, hq', hx, hred⟩ | hwr
+        · obtain ⟨pl, hpre⟩ := hend
+          have h1 := snoc_single hpre
+          have h2 : xt = n₁ + 1 := by
+            simp only [List.cons.injEq, and_true] at hcs; rw [h1] at hcs; cases hcs; rfl
+          have hld := ptrStage_loaded hst
+          refine .inr (.inl ⟨rfl, _, _, _, hred, hmC, ?_, ?_, by omega, (ptrStage_agree hst).mono hn₀⟩)
+          · cases pre with
+            | true => subst h2; exact ⟨hq', fun _ h => by cases h⟩
+            | false => subst hx; exact ⟨hld, fun _ h => by cases h⟩
+          · cases pre <;> exact rb_tempM (by omega)
+        · exact .inr (.inr hwr)
+      · have hst' := ptrStage_step hst rfl hr hsC
+        obtain ⟨pl, hpre⟩ := hend
+        exact .inl ⟨hr, .ptrIncDec hv hacc hl ha hra hn₀ hst' hmC (snoc_tail hpre hr)⟩
+    · exact ptrIncDec_wrong hT hw hpos hv hacc hl (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn))
+
+end VerifiedCC.Proof.Lower

@@ -197,8 +197,233 @@ reject "stripped image" "no symbol table" check "$out/stripped"
 reject "undeclared foreign function" 'LinkError.noArity "helper"' "$cc" --check-image="$out/a.out" --unit=demo --unit=aux
 reject "call helper@PLT (a relocation modifier)" 'LinkError.modifier' "$cc" --check-image="$out/plt" --unit=demoPlt --unit=aux --foreign=helper:1
 reject "declared foreign function the image lacks" "declared foreign function nosuch" check "$out/a.out" --foreign=nosuch:0
-printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc "$out/dyn.c" -o "$out/dyn"
-reject "dynamically linked executable" "unsupported" "$cc" --check-image="$out/dyn" --loader-only
+# A declared object `y` defined by foreign read-only data (lane E6's
+# LinkError.readOnlyObject, Integration A's read-only const declarations):
+# `extern const int y;` links, `extern int y;` does not.
+"$cc" --emit-unit=roMain -o "$out/roMain.s" && "$cc" --emit-unit=rwMain -o "$out/rwMain.s" \
+  && as "$out/roMain.s" -o "$out/roMain.o" && as "$out/rwMain.s" -o "$out/rwMain.o" && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/yro.c" -o "$out/yro.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/roMain.o" "$out/yro.o" -o "$out/yro-const" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rwMain.o" "$out/yro.o" -o "$out/yro-mut" \
+  || fail "assemble and link the extern y fixtures"
+# The C the units stand for (tests/link-image/ro-main.c, rw-main.c): gcc's
+# yro.o puts y in .rodata, and gcc compiles and links both declarations.
+if readelf -sW "$out/yro.o" | grep -q " y$" && objdump -h "$out/yro.o" | grep -q "\.rodata" \
+  && gcc -c -O2 -fno-pic "$src/ro-main.c" -o "$out/ro-main.o" && gcc -c -O2 -fno-pic "$src/rw-main.c" -o "$out/rw-main.o" \
+  && gcc "$out/ro-main.o" "$out/yro.o" -o "$out/ro-main-gcc" && gcc "$out/rw-main.o" "$out/yro.o" -o "$out/rw-main-gcc" \
+  && { "$out/ro-main-gcc"; [ $? -eq 5 ]; } && { "$out/rw-main-gcc"; [ $? -eq 5 ]; }; then
+  pass "the extern y fixtures' C sources compile and link with gcc (y in .rodata)"
+else fail "the extern y fixtures' C sources"; fi
+if "$cc" --check-image="$out/yro-const" --unit=roMain 2>"$out/err"; then
+  pass "extern const int y against a foreign .rodata y: passes"
+else fail "extern const int y against a foreign .rodata y must pass: $(head -3 "$out/err")"; fi
+reject "extern int y against a foreign .rodata y" 'LinkError.readOnlyObject "y"' \
+  "$cc" --check-image="$out/yro-mut" --unit=rwMain
+# PR 21's first review: the same, from the verified pipeline's output on
+# rw-main.c (`lean-cc --emit-c-unit`: frontend, compileUnit; checked with
+# `--c-unit`, the compiled unit's writable objects): against the foreign
+# .rodata y the link is refused, against a foreign .data y (yrw.c) it
+# passes, and runs.
+"$cc" --emit-c-unit="$src/rw-main.c" -o "$out/rw-c.s" && as "$out/rw-c.s" -o "$out/rw-c.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/yrw.c" -o "$out/yrw.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rw-c.o" "$out/yro.o" -o "$out/rw-c-ro" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rw-c.o" "$out/yrw.o" -o "$out/rw-c-rw" \
+  || fail "compile rw-main.c through the pipeline, assemble and link"
+reject "compiled rw-main.c against a foreign .rodata y" 'LinkError.readOnlyObject "y"' \
+  "$cc" --check-image="$out/rw-c-ro" --c-unit="$src/rw-main.c"
+if "$cc" --check-image="$out/rw-c-rw" --c-unit="$src/rw-main.c" 2>"$out/err" && { "$out/rw-c-rw"; [ $? -eq 5 ]; }; then
+  pass "compiled rw-main.c against a foreign .data y: passes (and returns y)"
+else fail "compiled rw-main.c against a foreign .data y must pass and exit 5: $(head -3 "$out/err")"; fi
+# PR 21's second review: with C units the check carries their source
+# interface, so the foreign definition of the declared y must fit it
+# (Open.objsFit: at least as large; Open.declsFit: aligned).
+as "$src/ysmall.s" -o "$out/ysmall.o" && as "$src/ymis.s" -o "$out/ymis.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rw-c.o" "$out/ysmall.o" -o "$out/rw-c-small" \
+  && ld -static --emit-relocs "$out/start.o" "$out/rw-c.o" "$out/ymis.o" -o "$out/rw-c-mis" \
+  || fail "assemble and link the undersized and misaligned foreign y"
+reject "compiled rw-main.c against a 1-byte foreign y" 'Open.objsFit: the foreign definition of [y]' \
+  "$cc" --check-image="$out/rw-c-small" --c-unit="$src/rw-main.c"
+reject "compiled rw-main.c against a misaligned foreign y" 'Open.declsFit' \
+  "$cc" --check-image="$out/rw-c-mis" --c-unit="$src/rw-main.c"
+# The driver's own check after a link (Driver/Main.lean, postLink) carries
+# the same interface (CUnit.ifaceOfTagged, with the invocation's tags).
+reject "lean-cc -nostdlib rw-main.c with a 1-byte foreign y" 'Open.objsFit: the foreign definition of [y]' \
+  "$cc" -nostdlib "$src/rw-main.c" "$out/ysmall.o" -o "$out/rw-drv-small"
+reject "lean-cc -nostdlib rw-main.c with a misaligned foreign y" 'Open.declsFit' \
+  "$cc" -nostdlib "$src/rw-main.c" "$out/ymis.o" -o "$out/rw-drv-mis"
+# PR 21's fourth review: a rejected image is not published (the driver
+# links to a staging path and renames it only after the check passes).
+for f in rw-drv-small rw-drv-mis; do
+  if [ -e "$out/$f" ]; then fail "lean-cc published the rejected image $f"; else pass "the rejected image $f is not published"; fi
+done
+if ls -a "$out" | grep -q "\.lean-cc-.*\.tmp$"; then fail "a staged image is left behind"; else pass "no staged image is left behind"; fi
+# PR 21's first review: each of our pieces is placed at a multiple of its
+# alignment (UnitPiece.align, the compiled section's ObjSection.align).
+# alignedData's .data piece needs 64 but is printed without an alignment,
+# so after odd.s's byte it is misaligned; the compiled aligned-data.c
+# asks its 4 (.p2align), so the linker aligns it there.
+"$cc" --emit-unit=alignedData -o "$out/alignedData.s" && as "$out/alignedData.s" -o "$out/alignedData.o" \
+  && as "$src/odd.s" -o "$out/odd.o" \
+  && ld -static --emit-relocs "${base[@]}" "$out/odd.o" "$out/alignedData.o" -o "$out/misaligned" \
+  && "$cc" --emit-c-unit="$src/aligned-data.c" -o "$out/aligned-data.s" && as "$out/aligned-data.s" -o "$out/aligned-data.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/odd.o" "$out/aligned-data.o" -o "$out/aligned-c" \
+  || fail "assemble and link the alignment fixtures"
+reject "a piece placed off its alignment" "ImageError.misaligned" check "$out/misaligned" --unit=alignedData
+if "$cc" --check-image="$out/aligned-c" --c-unit="$src/aligned-data.c" 2>"$out/err" && { "$out/aligned-c"; [ $? -eq 7 ]; }; then
+  pass "a compiled 4-aligned .data after a foreign byte: placed aligned, passes (and runs)"
+else fail "the compiled aligned-data.c after odd.s must pass and exit 7: $(head -3 "$out/err")"; fi
+# PR 21's third review: the compiled get-main.c calls the foreign
+# get(void) (get.c). Declared get:0, the prototype's arity, it passes and
+# runs; declared get:1 it is refused (ImageCheck.arityProblems). Linked
+# with -Ttext=0, the startup code's .text lies at address 0, which the
+# loader never maps: refused (ImageCheck.zeroPieceProblems, the static half
+# of Link.LinkLoaded.pieces).
+"$cc" --emit-c-unit="$src/get-main.c" -o "$out/get-main.s" && as "$out/get-main.s" -o "$out/get-main.o" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$src/get.c" -o "$out/get.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/get-main.o" "$out/get.o" -o "$out/get-c" \
+  && ld -static --emit-relocs -Ttext=0 "$out/start.o" "$out/get-main.o" "$out/get.o" -o "$out/get-c0" \
+  || fail "compile get-main.c through the pipeline, assemble and link"
+if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0 2>"$out/err" \
+    && { "$out/get-c"; [ $? -eq 7 ]; }; then
+  pass "compiled get-main.c with get:0: passes (and returns 7)"
+else fail "compiled get-main.c with get:0 must pass and exit 7: $(head -3 "$out/err")"; fi
+reject "compiled get-main.c with get:1, against the prototype get(void)" \
+  "foreign function get is declared with 1 arguments (--foreign), but our units' prototype has 0" \
+  "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
+reject "an image linked with -Ttext=0" "piece of the program starts at address 0" \
+  "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
+# PR 21's fourth review: a static -nostdlib link with -z relro and an
+# unrelated gcc PIC object holding a const pointer in .data.rel.ro has a
+# PT_GNU_RELRO header that nothing applies (no program interpreter): the
+# image passes.
+gcc -c -O2 -fPIC -fno-asynchronous-unwind-tables "$src/relro.c" -o "$out/relro.o" \
+  && ld -static --emit-relocs -z relro "$out/start.o" "$out/get-main.o" "$out/get.o" "$out/relro.o" -o "$out/get-relro" \
+  && readelf -lW "$out/get-relro" | grep -q GNU_RELRO \
+  || fail "link get-main.c statically with -z relro and a .data.rel.ro object (with a PT_GNU_RELRO header)"
+if "$cc" --check-image="$out/get-relro" --c-unit="$src/get-main.c" --foreign=get:0 2>"$out/err" \
+    && { "$out/get-relro"; [ $? -eq 7 ]; }; then
+  pass "a static image with PT_GNU_RELRO over an unrelated .data.rel.ro object passes (and returns 7)"
+else fail "the static -z relro image must pass and exit 7: $(head -3 "$out/err")"; fi
+# PR 21's third review: a/io.c and b/io.c share a basename; their unit
+# tags (CUnit.tagOf, from the resolved path: b/io.c is emitted as
+# ./b/io.c and checked as b/io.c) differ, so their static k and their
+# section anchors have different labels, and the image passes and runs.
+"$cc" --emit-c-unit="$src/a/io.c" -o "$out/a-io.s" && as "$out/a-io.s" -o "$out/a-io.o" \
+  && (cd "$src" && "$cc" --emit-c-unit=./b/io.c -o "$out/b-io.s") && as "$out/b-io.s" -o "$out/b-io.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/a-io.o" "$out/b-io.o" -o "$out/io-c" \
+  || fail "compile a/io.c and b/io.c through the pipeline, assemble and link"
+if "$cc" --check-image="$out/io-c" --c-unit="$src/a/io.c" --c-unit="$src/b/io.c" 2>"$out/err" \
+    && { "$out/io-c"; [ $? -eq 7 ]; }; then
+  pass "compiled a/io.c and b/io.c (one basename): passes (and returns 7)"
+else fail "compiled a/io.c and b/io.c must pass and exit 7: $(head -3 "$out/err")"; fi
+# Lane D: dynamically linked executables (docs/design/LINKING.md,
+# *Dynamically linked executables*). Lazy binding is refused; with -z now
+# a gcc link against libc.so.6 passes, with the PLT entries as the
+# library's functions and the library's objects copied into the image.
+printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie "$out/dyn.c" -o "$out/dyn" \
+  && gcc -no-pie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie "$out/dyn.c" -o "$out/dyn-pie" \
+  || fail "link the dynamically linked minimal executables"
+reject "dynamically linked executable, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn" --loader-only
+reject "a PIE" "e_type (ET_EXEC = 2)" "$cc" --check-image="$out/dyn-pie" --loader-only
+if "$cc" --check-image="$out/dyn-now" --loader-only 2>"$out/err"; then pass "a dynamically linked executable (-z now): the loader's view"
+else fail "the -z now executable's loader view must pass: $(head -3 "$out/err")"; fi
+# PR 21's seventh review: the hash and version tags name their tables,
+# walkable inside them (both hash styles pass), and PT_PHDR is the
+# program-header table where the first loadable segment maps it.
+if gcc -no-pie -Wl,-z,now,--hash-style=both "$out/dyn.c" -o "$out/dyn-both" \
+  && "$cc" --check-image="$out/dyn-both" --loader-only 2>"$out/err"; then
+  pass "a -z now executable with DT_HASH and DT_GNU_HASH: the loader's view"
+else fail "the --hash-style=both executable's loader view must pass: $(head -3 "$out/err")"; fi
+corrupt_from dyn-both dyn-gnuhash dyntag 0x6ffffef5 0x400000 \
+  && reject "DT_GNU_HASH at the ELF header" "DT_GNU_HASH is not the address of the file's one allocated table" "$cc" --check-image="$out/dyn-gnuhash" --loader-only
+corrupt_from dyn-both dyn-versym dyntag 0x6ffffff0 0x400000 \
+  && reject "DT_VERSYM at the ELF header" "DT_VERSYM is not the address of the file's one allocated table" "$cc" --check-image="$out/dyn-versym" --loader-only
+corrupt_from dyn-now dyn-phdr phdrvaddr 0x1000 \
+  && reject "PT_PHDR off the mapped program headers" "PT_PHDR is not the program-header table" "$cc" --check-image="$out/dyn-phdr" --loader-only
+# PR 21's eighth review: --loader-only checks that every page of
+# PT_GNU_RELRO is mapped, and DT_NEEDED names a dynamic string.
+corrupt_from dyn-now dyn-relro-gap relro 0x100000 \
+  && reject "PT_GNU_RELRO past the mapped pages (--loader-only)" "(PT_GNU_RELRO) has a page no loadable segment maps" "$cc" --check-image="$out/dyn-relro-gap" --loader-only
+corrupt_from dyn-now dyn-needed dyntag 1 0x10000 \
+  && reject "DT_NEEDED outside the dynamic string table" "dynamic tag 0x1: an offset that names no string of the dynamic string table" "$cc" --check-image="$out/dyn-needed" --loader-only
+# PR 21's ninth review: DT_PLTREL alone, the interpreter's name not
+# mapped at PT_INTERP's p_vaddr, a DT_HASH chain cycle a bucket reaches,
+# PT_GNU_RELRO over the entry point's executable page (--loader-only).
+corrupt_from dyn-now dyn-pltrel dynadd 20 7 \
+  && reject "DT_PLTREL without DT_JMPREL and DT_PLTRELSZ" "DT_PLTREL, DT_JMPREL and DT_PLTRELSZ: all three or none" "$cc" --check-image="$out/dyn-pltrel" --loader-only
+corrupt_from dyn-now dyn-interp-va interpvaddr 0x10000000 \
+  && reject "PT_INTERP's p_vaddr unmapped" "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr" "$cc" --check-image="$out/dyn-interp-va" --loader-only
+corrupt_from dyn-both dyn-hashloop hashloop \
+  && reject "a DT_HASH chain cycle reachable from a bucket" "does not end at index 0" "$cc" --check-image="$out/dyn-hashloop" --loader-only
+corrupt_from dyn-now dyn-relro-entry relroentry \
+  && reject "PT_GNU_RELRO over the entry point (--loader-only)" "(PT_GNU_RELRO) meets our pieces, code or an object" "$cc" --check-image="$out/dyn-relro-entry" --loader-only
+"$cc" --emit-unit=dynMain -o "$out/dynMain.s" && as "$out/dynMain.s" -o "$out/dynMain.o" \
+  && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/dynMain.o" -o "$out/dynm" \
+  && gcc -no-pie -Wl,-z,now,-z,ibtplt,--emit-relocs "$out/dynMain.o" -o "$out/dynm-ibt" \
+  && gcc -no-pie -Wl,--emit-relocs "$out/dynMain.o" -o "$out/dynm-lazy" \
+  && gcc -no-pie -Wl,-z,now,--emit-relocs,-E "$out/dynMain.o" -o "$out/dynm-export" \
+  && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
+  || fail "link the dynamically linked units"
+checkd() { "$cc" --check-image="$1" --unit=dynMain --foreign=labs:1 "${@:2}"; }
+# Ends by exiting, not by a signal (dynMain's status is a byte of a pointer).
+runs() { python3 -I -c 'import subprocess, sys; sys.exit(subprocess.run([sys.argv[1]]).returncode < 0)' "$1"; }
+if checkd "$out/dynm" 2>"$out/err" && runs "$out/dynm"; then
+  pass "a unit calling libc.so.6's labs and reading its environ (gcc -no-pie -z now) passes (and runs)"
+else fail "the dynamically linked dynMain must pass and run: $(head -5 "$out/err")"; fi
+if checkd "$out/dynm-ibt" 2>"$out/err"; then pass "the same with IBT PLT entries (.plt.sec) passes"
+else fail "the dynamically linked dynMain with -z ibtplt must pass: $(head -5 "$out/err")"; fi
+if "$cc" --check-image="$out/dyndemo" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" && runs "$out/dyndemo"; then pass "demo and aux linked by gcc against libc.so.6 (-no-pie -z now) pass (and run)"
+else fail "the dynamically linked demo must pass and run: $(head -5 "$out/err")"; fi
+reject "dynMain, lazy binding" "lazy binding" checkd "$out/dynm-lazy"
+reject "dynMain without labs's contract" "foreign code label labs, which has no declared contract" \
+  "$cc" --check-image="$out/dynm" --unit=dynMain
+corrupt_from dynm dynm-plt secbyte .plt 18 \
+  && reject "a corrupted PLT byte (labs's jmp)" "declared foreign function labs is not a function defined outside our units" checkd "$out/dynm-plt"
+corrupt_from dynm-ibt dynm-pltsec secbyte .plt.sec 6 \
+  && reject "a corrupted .plt.sec byte (labs's jmp)" "declared foreign function labs is not a function defined outside our units" \
+    checkd "$out/dynm-pltsec"
+corrupt_from dynm dynm-got slotbyte .rela.plt 0 \
+  && reject "a corrupted GOT byte (labs's slot)" "does not hold its lazy stub" checkd "$out/dynm-got"
+corrupt_from dynm dynm-slot reloff .rela.plt 0 8 \
+  && reject "labs's JUMP_SLOT relocation moved off its GOT slot (onto another relocation's field)" "overlap" \
+    checkd "$out/dynm-slot"
+corrupt_from dynm dynm-lazy2 dyntag 30 0 && corrupt_from dynm-lazy2 dynm-lazy3 dyntag 0x6ffffffb 0 \
+  && reject "BIND_NOW cleared in the dynamic section" "lazy binding" checkd "$out/dynm-lazy3"
+corrupt_from dynm dynm-code code main 1 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
+corrupt_from dynm dynm-interp secbyte .interp 1 \
+  && reject "another program interpreter" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" checkd "$out/dynm-interp"
+# PR 21's fourth review: DT_RELACOUNT, and the loader's tables tied to
+# the bytes the reader decodes.
+corrupt_from dynm dynm-relacount dynadd 0x6ffffff9 1 \
+  && reject "a nonzero DT_RELACOUNT" "DT_RELACOUNT is not 0" checkd "$out/dynm-relacount"
+# PR 21's ninth review: a zero-length DT_RELA at the end of DT_JMPREL,
+# which glibc merges into an empty range (the PLT's relocations never
+# applied); gcc's own layout (.rela.dyn, then .rela.plt, adjacent) passes
+# above.
+corrupt_from dynm dynm-rela-end1 dynend 7 .rela.plt && corrupt_from dynm-rela-end1 dynm-rela-end dyntag 8 0 \
+  && reject "a zero-length DT_RELA at the end of DT_JMPREL" "DT_RELA and DT_JMPREL: a layout the loader may merge or skip" checkd "$out/dynm-rela-end"
+corrupt_from dynm dynm-relacount0 dynadd 0x6ffffff9 0 \
+  && { if checkd "$out/dynm-relacount0" 2>"$out/err"; then pass "DT_RELACOUNT 0 passes"
+       else fail "DT_RELACOUNT 0 must pass: $(head -3 "$out/err")"; fi; }
+corrupt_from dynm dynm-dynsym secunalloc .dynsym \
+  && reject ".dynsym at DT_SYMTAB's address but not allocated" "the dynamic symbol table is not loaded from its file contents" \
+    checkd "$out/dynm-dynsym"
+corrupt_from dynm dynm-dynstr secunalloc .dynstr \
+  && reject ".dynstr at DT_STRTAB's address but not allocated" "the dynamic string table is not loaded from its file contents" \
+    checkd "$out/dynm-dynstr"
+reject "our main in the dynamic symbol table (-E)" "the dynamic symbol table defines main in our pieces" checkd "$out/dynm-export"
+corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
+  && reject "a dynamic relocation writing our counter" "a dynamic relocation), which meets our pieces" \
+    "$cc" --check-image="$out/dyndemo-rel" --unit=demo --unit=aux --foreign=helper:1
+corrupt_from dyndemo dyndemo-relro relro 0x1100 \
+  && reject "PT_GNU_RELRO over our .data" "(PT_GNU_RELRO) meets our pieces" \
+    "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1
+#     glibc rounds PT_GNU_RELRO's end down to a page (PR 21's fifth
+#     review): a range ending inside the page of our .data leaves it
+#     writable, so the image passes.
+corrupt_from dyndemo dyndemo-relro-part relro 0x100 \
+  && { if "$cc" --check-image="$out/dyndemo-relro-part" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err"; then
+         pass "PT_GNU_RELRO ending inside our .data's page (a trailing partial page) passes"
+       else fail "PT_GNU_RELRO's trailing partial page must pass: $(head -3 "$out/err")"; fi; }
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
 reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
   "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1

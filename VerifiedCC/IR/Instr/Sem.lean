@@ -1,0 +1,168 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Instr
+import VerifiedCC.IR.Expr.Sem
+
+/-!
+# The instruction rules over block memory
+
+`docs/design/COMPILER-ARCH.md`, *Lowering* and *Linearisation*: the
+meaning of each instruction (`IR.Instr`) over the C semantics' memory
+(`C.Mem`), shared by `Lc` (`IR/Lc/Sem.lean`) and by `Cfg` over block
+memory (lane B). Each case is one rule of the C semantics, applied to the
+values of the instruction's operands (`docs/C-SEMANTICS.md`):
+
+| instruction | C semantics |
+|---|---|
+| `set` | the operators of `Expr.eval` (`C.intArith`, `C.intUnary`, `C.convInt`, comparisons) |
+| `load` | `Mem.Load` (`Red.load`) |
+| `store` | `Mem.Store` (`Red.assign`) |
+| `init` | `Mem.Initialise` (`Step.initV`) |
+| `ptrAdd` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.ptrAdd`) |
+| `ptrCmp` | `Mem.PtrEq` and `Mem.observe` (`Red.ptrEq`), `Mem.SameObj` (`Red.ptrRel`) |
+| `ptrDiff` | `Mem.SameObj` (`Red.ptrDiff`) |
+| `ptrToInt` | `Conv.ptrToInt` |
+| `intToPtr` | `Conv.intToPtr` |
+| `ptrTruth` | `C.truth` (`Red.logNot`, `Step.iteV`) |
+
+An instruction other than a call with no step is undefined behaviour
+(the languages' `instrUB` rules), as a redex of the C semantics with no
+`Red` step is (`Step.exprUB`): every undefined case of the C rule is an
+undefined case of the instruction.
+
+Calls are rules of each language's states (their frames differ); what
+they share is here: how a callee value designates a function
+(`CalleeBlock`), slot allocation (`AllocSlots`, as `Step.block`'s
+`AllocLocals`), and parameter binding (`BindParams`, as the C semantics'
+`BindParams`).
+
+Owner: lane A. Lane B uses these rules for `Cfg`.
+-/
+
+namespace VerifiedCC.IR
+
+open VerifiedCC.C
+
+/-- One step of an instruction other than a call, in context `X`, with
+temporaries `ρ` and memory `m`: the temporaries and the memory after
+it. -/
+inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps → Mem → Prop
+  /-- `x := e` (the operators of `Expr.eval`). -/
+  | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
+      InstrStep X ρ (.set x e) m (ρ.set ⟨_, x⟩ v) m
+  /-- `x := *p` (C11 6.3.2.1p2, 6.5.3.2p4; `Mem.Load`): undefined for a
+  dead object, out of bounds, misaligned, empty provenance, a `_Bool`
+  holding neither 0 nor 1. -/
+  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al m q b off m' v} : p.eval X ρ = some (.ptr q) →
+      m.Load (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al) m (ρ.set ⟨_, x⟩ v) m'
+  /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
+  read-only object (6.7.3p6). -/
+  | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
+      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.store p e al) m ρ m'
+  /-- The initialisation `*p := v` of an automatic object (C11 6.7.9;
+  `Mem.Initialise`, as `Step.initV` and `BindParams`): a `const` object's
+  too. The object must be the current instance of one of the
+  activation's slots (`X.slot s = some b`); an `init` of any other
+  object is undefined. The lowering emits `init` only for the
+  function's own automatic objects, so this costs nothing, and it is what
+  makes the compiled `init` sound: a slot is in the stack, writable in
+  `Cfg.flatLTS` and `Mx`, where `init` is a plain store (`FAct.instr`),
+  whereas an `init` of a read-only global would be defined here and
+  fault there. -/
+  | init {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} {s : SlotId} : p.eval X ρ = some (.ptr q) →
+      e.eval X ρ = some v → m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →
+      InstrStep X ρ (.init p e al) m ρ m'
+  /-- `x := p + k * scale` (C11 6.5.6p8; `Mem.PtrAdd`): the result must
+  point into the object or one past its end. -/
+  | ptrAdd {x p k m q n q'} {scale : Nat} : p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) →
+      m.PtrAdd (m.norm q) (n * scale) q' →
+      InstrStep X ρ (.ptrAdd x p k scale) m (ρ.set ⟨_, x⟩ (.ptr q')) (m.commitAdd q (n * scale))
+  /-- Pointer equality (C11 6.5.9p6; `Mem.PtrEq`): an unspecified outcome
+  is recorded as a placement constraint. -/
+  | ptrEq {x op p q m pv qv} {r : Bool} : (op = .eq ∨ op = .ne) → p.eval X ρ = some (.ptr pv) →
+      q.eval X ρ = some (.ptr qv) → m.PtrEq (m.norm pv) (m.norm qv) r →
+      InstrStep X ρ (.ptrCmp x op p q) m (ρ.set ⟨_, x⟩ (.int (if r = (op == .eq) then 1 else 0)))
+        (m.observe (m.norm pv) (m.norm qv) r)
+  /-- Relational comparison (C11 6.5.8p5; `Mem.SameObj`): within one
+  object only. -/
+  | ptrRel {x op p q m pv qv m' bk} {o₁ o₂ : Nat} : (op = .lt ∨ op = .gt ∨ op = .le ∨ op = .ge) →
+      p.eval X ρ = some (.ptr pv) → q.eval X ρ = some (.ptr qv) →
+      m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ →
+      InstrStep X ρ (.ptrCmp x op p q) m (ρ.set ⟨_, x⟩ (.int (if cmpNum op.op (o₁ : Int) (o₂ : Int) then 1 else 0))) m'
+  /-- `x := (p - q) / scale` (C11 6.5.6p9): within one object, the
+  distance a multiple of `scale`, the result representable. -/
+  | ptrDiff {x p q m pv qv m' bk} {scale o₁ o₂ : Nat} : p.eval X ρ = some (.ptr pv) →
+      q.eval X ρ = some (.ptr qv) → m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ → 0 < scale →
+      ((o₁ : Int) - o₂) % (scale : Int) = 0 → FitsSigned 64 (((o₁ : Int) - o₂) / scale) →
+      InstrStep X ρ (.ptrDiff x p q scale) m (ρ.set ⟨_, x⟩ (.int (((o₁ : Int) - o₂) / scale))) m'
+  /-- Pointer to integer (C11 6.3.2.3p6; `Conv.ptrToInt`): exposes the
+  block (TS 6010); undefined for a dead pointer, and if *some* consistent
+  placement of a block it reveals gives an address the type cannot
+  represent (as the C semantics' `RedUB.ptrToIntRange`), even when
+  another placement fits. -/
+  | ptrToInt {w : Bits} {s : Bool} {x : Temp (.int w s)} {p m pv m' a} : p.eval X ρ = some (.ptr pv) →
+      m.LivePtr (m.norm pv) → m.PtrToInt (m.norm pv) m' a →
+      (∀ m'' a', m.PtrToInt (m.norm pv) m'' a' → Sty.IntFits w s a'.toNat) →
+      InstrStep X ρ (.ptrToInt x p) m (ρ.set ⟨_, x⟩ (.int a.toNat)) m'
+  /-- Integer to pointer (C11 6.3.2.3p5; TS 6010 PNVI-ae-udi;
+  `Conv.intToPtr`). -/
+  | intToPtr {w : Bits} {s : Bool} {x : Temp .ptr} {e : Expr (.int w s)} {m v q} : e.eval X ρ = some (.int v) →
+      m.IntToPtr (BitVec.ofInt 64 v) q → InstrStep X ρ (.intToPtr x e) m (ρ.set ⟨_, x⟩ (.ptr q)) m.bumpAmb
+  /-- The truth value of a pointer (C11 6.3.2.3p3, 6.8.4.1p2; `C.truth`):
+  undefined for a pointer to a dead object. -/
+  | ptrTruth {x p m v b} : p.eval X ρ = some v → truth m v = some b →
+      InstrStep X ρ (.ptrTruth x p) m (ρ.set ⟨_, x⟩ (.int (if b then 1 else 0))) m
+
+/-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
+`Expr.eval`, every instruction other than a call by `InstrStep`.
+`Cfg.lts` is `Cfg.ltsWith instrSem`; `Lc`'s semantics uses the same
+evaluation and steps. -/
+def instrSem : Cfg.InstrSem where
+  eval X ρ _ e := e.eval X ρ
+  exec X ρ m i ρ' m' := InstrStep X ρ i m ρ' m'
+
+/-! ### Shared parts of calls -/
+
+/-- A callee value designates the function block `b`, of kind `k`: a
+pointer to the start of a live function block (C11 6.5.2.2p1,
+6.3.2.3p8), as the C semantics' `CallStep` requires. -/
+def CalleeBlock (m : Mem) (v : Val) (b : BlockId) (kind : BlockKind) : Prop :=
+  ∃ p blk, v = .ptr p ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
+
+/-- The current instances of a function's slots. -/
+abbrev Slots := SlotId → Option BlockId
+
+/-- Make `b` the current instance of slot `s`. -/
+def Slots.bind (σ : Slots) (s : SlotId) (b : BlockId) : Slots := fun s' => if s' = s then some b else σ s'
+
+/-- The declaration of slot `s`. -/
+def slotDecl (decls : List SlotDecl) (s : SlotId) : Option SlotDecl := decls.find? (·.id == s)
+
+/-- Allocate new instances of slots `ss`, in order (C11 6.2.4p6: each
+entry into a block creates new instances, indeterminate, 6.7.9p10): the
+C semantics' `AllocLocals`, with the kind of the slot's object (`SlotDecl.writable`,
+C's `localKind`). An object no placement can hold is undefined
+(explicit restriction, "object too large to place"). -/
+inductive AllocSlots (decls : List SlotDecl) : Slots → Mem → List SlotId → Slots → Mem → List BlockId → Prop
+  | nil {σ m} : AllocSlots decls σ m [] σ m []
+  | cons {σ m s ss d σ' m' bs} : slotDecl decls s = some d →
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
+      AllocSlots decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) (m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →
+      AllocSlots decls σ m (s :: ss) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
+
+/-- Allocate the parameter slots and initialise them with the arguments,
+one parameter after the other (C11 6.9.1p10, 6.5.2.2p4; `Mem.Initialise`,
+also into a `const` parameter): the C semantics' `BindParams`. -/
+inductive BindParams (decls : List SlotDecl) : Slots → Mem → List (SlotId × Sty) → List Val → Slots → Mem →
+    List BlockId → Prop
+  | nil {σ m} : BindParams decls σ m [] [] σ m []
+  | cons {σ m s t ps v vs d m₂ σ' m' bs} : slotDecl decls s = some d →
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
+      (m.alloc d.size d.align (.object d.writable)).1.Initialise (Cfg.chunkOf t) d.align (.blk (m.alloc d.size d.align (.object d.writable)).2 0) v
+        (m.alloc d.size d.align (.object d.writable)).2 0 m₂ →
+      BindParams decls (σ.bind s (m.alloc d.size d.align (.object d.writable)).2) m₂ ps vs σ' m' bs →
+      BindParams decls σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
+
+end VerifiedCC.IR

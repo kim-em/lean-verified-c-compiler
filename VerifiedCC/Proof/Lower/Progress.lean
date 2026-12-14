@@ -1,0 +1,155 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ProgressCodeOK
+
+/-!
+# The target's progress
+
+`StmtFacts.progress`: at every related state that is not final, C has
+gone wrong, or C is stuck, or `Lc` has a step.
+
+* `lc_stmt_step`: an `Lc` statement has a step (possibly to undefined
+  behaviour) unless it is an `exit` with no enclosing construct to leave
+  or a `scope` with an undeclared slot, which the first statement of
+  the code still to run is not (`CodeOK`): for a statement match from
+  `StR.allOK`, for an expression match from `ExprFacts.codeOK`;
+* a returning activation steps unless what the environment would be
+  given cannot be shared (no `ExposeClosure`); C then has no step either
+  (it passes the same value at the related type), so it is stuck;
+* the environment, with a call pending, computes silently (or breaks
+  the call's contract); with an internal caller on top it may always
+  terminate the process (`exit`, no operations).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
+
+variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+/-- **An `Lc` statement has a step** when the first statement of the
+code it runs is `CodeOK`. -/
+theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {m : C.Mem}
+    (hc : CodeOK a.fn (cfg S K).1 (cfg S K).2) : ∃ l t, Lc.Step us E log (.stmt S K a stk m) l t := by
+  cases S with
+  | skip =>
+    cases K with
+    | stop => exact ⟨_, _, .skipStop⟩
+    | seq => exact ⟨_, _, .skipSeq⟩
+    | block => exact ⟨_, _, .skipBlock⟩
+    | loop => exact ⟨_, _, .skipLoop⟩
+    | scope => exact ⟨_, _, .skipScope⟩
+  | instr i =>
+    cases hi : Cfg.isCall i with
+    | true =>
+      by_cases h : ∃ l s, Lc.CallStep us E log a K stk m i l s
+      · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
+      · exact ⟨_, _, .callUB hi h⟩
+    | false =>
+      by_cases h : ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m'
+      · obtain ⟨ρ', m', h⟩ := h; exact ⟨_, _, .instr h⟩
+      · exact ⟨_, _, .instrUB hi h⟩
+  | seq => exact ⟨_, _, .seq⟩
+  | ite c s₁ s₂ =>
+    by_cases h : ∃ v b, c.eval (a.ctx us) a.temps = some v ∧ C.truth m v = some b
+    · obtain ⟨v, b, hv, hb⟩ := h; exact ⟨_, _, .ite hv hb⟩
+    · refine ⟨_, _, .iteUB fun v hv => ?_⟩
+      cases hb : C.truth m v with
+      | none => rfl
+      | some b => exact absurd ⟨v, b, hv, hb⟩ h
+  | block => exact ⟨_, _, .block⟩
+  | loop => exact ⟨_, _, .loop⟩
+  | exit n =>
+    have h : ((kflat K).2.exitOut n).isSome := hc (.exit n) (kflat K).1 rfl
+    rw [← exitOut_kflat] at h
+    obtain ⟨⟨bs, k'⟩, he⟩ := Option.isSome_iff_exists.1 h
+    exact ⟨_, _, .exit he⟩
+  | scope ss b =>
+    by_cases h : ∃ σ' m' bs, AllocSlots a.fn.slots a.slots m ss σ' m' bs
+    · obtain ⟨σ', m', bs, h⟩ := h; exact ⟨_, _, .scope h⟩
+    · exact ⟨_, _, .scopeUB (hc (.scope ss b) (kflat K).1 rfl) h⟩
+  | ret v =>
+    cases v with
+    | none => exact ⟨_, _, .retNone⟩
+    | some e =>
+      cases he : e.2.eval (a.ctx us) a.temps with
+      | none => exact ⟨_, _, .retSomeUB he⟩
+      | some v => exact ⟨_, _, .retSome he⟩
+
+/-- A returning activation with no step: C, at the related state, is
+stuck. -/
+theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
+    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) :
+    (C.openLTS (srcL ps) E).Stuck (.ret v k a stk m, log) ∨ ∃ l t, Lc.Step us E log (.ret v K a' stk' m') l t := by
+  by_cases hin : ∃ dst k' a'' stk₀, stk' = .internal dst k' a'' :: stk₀
+  · obtain ⟨dst, k', a'', stk₀, rfl⟩ := hin
+    by_cases hv : v.Indet
+    · exact .inr ⟨_, _, .retIndetUB hv⟩
+    · exact .inr ⟨_, _, .retInternal hv⟩
+  have hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀ := fun dst k' a'' stk₀ h =>
+    hin ⟨dst, k', a'', stk₀, h⟩
+  by_cases hr : ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r
+  · by_cases hx : ∃ m₁ r m₃, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧ (m₁.freeAll K.scopes).ExposeClosure [v] m₃
+    · obtain ⟨m₁, r, m₃, h₁, h₂⟩ := hx
+      exact .inr ⟨_, _, .retOut hn h₁ h₂⟩
+    · refine .inl ⟨id, id, id, id, fun l s' hst => ?_⟩
+      cases hms with
+      | ret hA hk _ hsk _ hm =>
+        have hrt := hR _ _ _ _ _ hA.prog hA.fn
+        obtain ⟨s₂, l₂⟩ := s'
+        obtain ⟨hs', -⟩ := hst
+        dsimp only at hs'
+        cases hs' with
+        | retInternal => exact hsk.notInternal hn _ _ _ _ _ rfl
+        | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
+        | retOut _ h₁ h₂ =>
+          have h₁' := (toAbiRet_c hrt h₁).ext m'.extDefs
+          rw [hm] at h₁'
+          have h₂' := h₂.ext m'.extDefs
+          rw [freeAll_ext, hk] at h₂'
+          exact hx ⟨_, _, _, h₁', h₂'⟩
+        | retOutUB _ hno =>
+          obtain ⟨m₁, r, h⟩ := hr
+          refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
+          rw [hm.eq_withExt]; exact toAbiRet_lc hrt (h.ext _)
+  · exact .inr ⟨_, _, .retOutUB hn hr⟩
+
+/-- The environment in control, with a frame on the stack, has a step. -/
+theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
+    ∃ l t, Lc.Step us E log (.wait stk' m') l t := by
+  match stk', hne with
+  | .pending f args hist rt dst k a :: stk₀, _ => exact ⟨_, _, .envIdle⟩
+  | .internal dst k a :: stk₀, _ => exact ⟨_, _, .exit_ (s := 0) trivial .nil⟩
+
+/-- **Progress of a matching state.** -/
+theorem ms_progress (hR : RetsOK ps)
+    (hcode : ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
+    {i t s₁} (hms : MS EM ps us i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
+    (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ ∃ l t', Lc.Step us E log t l t' := by
+  cases hms with
+  | stmt hA hX _ hs => exact .inr (lc_stmt_step ((hs.allOK (hA.slotsDecl hX)).codeOK))
+  | expr hA hX _ hc => exact .inr (lc_stmt_step (hcode hA hX hc))
+  | ret hA hk hrv hs hdc hm => exact ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm)
+  | @wait _ _ _ stk' => exact .inr (wait_progress fun h => hf (by subst h; trivial))
+  | halted => exact absurd trivial hf
+
+/-- **The target's progress** (`StmtFacts.progress`). -/
+theorem rel_progress (F : ExprFacts) {ps us} (hS : Setting ps us) {E : C.EnvSpec} {i t s}
+    (h : Rel (F.EM ps us) ps us E i t s) (hf : ¬ (Lc.lts us E).final t) :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
+      ∃ l t', (Lc.lts us E).step t l t' := by
+  obtain ⟨t, log⟩ := t
+  obtain ⟨hlog, hb | ⟨s₁, hs, hms, -⟩⟩ := h
+  · exact .inl hb
+  · dsimp only at hlog; subst hlog
+    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hf with hst | ⟨l, t', ht⟩
+    · exact .inr (.inl ⟨_, hs, hst⟩)
+    · exact .inr (.inr ⟨l, (t', s.2 ++ l.toList), ht, rfl⟩)
+
+end VerifiedCC.Proof.Lower

@@ -1,0 +1,278 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Progress.Frames
+
+/-!
+# Every step keeps the progress invariant
+
+`SInv.step`: for units of the first slice (`Units`), every step of
+`C.Step` from a state satisfying `SInv` leads to one that does, and so
+every state reachable from a startup memory does (`SInv.star`,
+`sInv_init`).
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.Proof.Progress
+
+open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
+
+variable {L : Linked} {E : EnvSpec}
+
+theorem goodS_null {P : Program} {a : Act} {B : List String} : GoodS P a B .null :=
+  ⟨rfl, rfl, by simp [Typed1.blockVars], by simp [Typed1.blockVars], by simp [stmtRefs]⟩
+
+/-- A new full expression: `Typed1`-typed, scoped, using the unit's
+globals. -/
+theorem src_ok (hU : Units L) {P : Program} {a : Act} {B : List String} {k : Cont}
+    (hP : L.units[a.unit]? = some P) (hk : GoodK P a B k) {e : Ast.Expr}
+    (h : Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) :
+    GR L a (.src e) ∧ (RExpr.src e).holes = 0 ∧ NotLv (.src e) :=
+  ⟨.src (ge_expr (sctx hU hP hk) e h.1 h.2.1 h.2.2), rfl, notLv_of_expr h.1⟩
+
+theorem funDefIn_unit {u : Nat} {sym : String} {x : FunctionDecl × FunctionBody} (h : L.funDefIn u sym = some x) :
+    ∃ P, L.units[u]? = some P := by
+  unfold Linked.funDefIn at h
+  split at h
+  · exact ⟨_, by assumption⟩
+  · cases h
+
+/-- **Entering a function** of the units, by a call or a callback. -/
+theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOK L m [] stk)
+    {vs : List Val} {a' : Act} {bs : List BlockId}
+    (hb : BindParams L (Act.start u d body) m body.params.toList vs a' m' bs) :
+    SInv L (.stmt body.body (.endBlock bs .stop) a' stk m') := by
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have facts := defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd
+  obtain ⟨hnames, hsizes, hnd, hst⟩ := func_facts facts.func
+  have hlv : ∀ p ∈ body.params.toList, (Act.start u d body).localVar p.var.name = some p.var := fun p hp =>
+    find_name hnames (List.mem_append_left _ (List.mem_map_of_mem hp))
+  have af := bindParams_facts hb hm.1 hlv
+  have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
+  have hbody : a'.body = body := af.body
+  have hfn : a'.fn = d := af.fn
+  have hunit : a'.unit = u := af.unit
+  refine ⟨hm', ⟨?_, af.boundOK fun _ _ h => by cases h⟩, P, pnames body, by rw [hunit]; exact hP, ?_, ?_⟩
+  · rw [hbody, hU.target]; exact hsizes
+  · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
+      (List.nodup_append.1 hnd).2.1, facts.refs⟩
+    unfold ctxOf; rw [hbody, hfn]; exact hst
+  · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, rfl⟩
+
+theorem GoodStep.store {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
+    {e : Ast.Expr} {off : Nat} (h : GoodStep P a B ty (.store path e))
+    (hs : subobject Target.x86_64_linux ty path.toList = some (off, sty)) :
+    (Slice1.QualType.slice? sty).isSome = true ∧
+      (Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) := by
+  obtain ⟨h₁, h₂, h₃⟩ := h
+  simp only [Typed1.initStep] at h₁
+  have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+  rw [hT, hs] at h₁
+  simp only [Bool.and_eq_true] at h₁
+  exact ⟨h₁.1.1, h₁.1.2, by simpa [scStep] using h₂, by simpa [stepRefs] using h₃⟩
+
+/-- **Preservation.** -/
+theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInv L s) :
+    SInv L s' := by
+  cases h with
+  -- Statements.
+  | nullSeq =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, hk.1 _ (List.mem_cons_self ..), fun s hs => hk.1 s (List.mem_cons_of_mem _ hs), hk.2⟩
+  | nullSeqEnd =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, goodS_null, hk.2⟩
+  | nullEnd =>
+    obtain ⟨hm, hact, P, B, hP, -, xs, B', rfl, -, hk⟩ := hs
+    obtain ⟨hm', hsk⟩ := MemOK.freeAll hm
+    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, hk⟩
+  | nullWhile =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, hk.1, hk.2⟩
+  | nullDo => obtain ⟨-, -, -, -, -, -, ⟨⟩⟩ := hs
+  | nullForStep => obtain ⟨-, -, -, -, -, -, ⟨⟩⟩ := hs
+  | nullFor => obtain ⟨-, -, -, -, -, -, ⟨⟩⟩ := hs
+  | nullStop => exact hs.1
+  | exprS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨h₁, h₂, -⟩ := src_ok hU hP hk hg.expr
+    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inl rfl, trivial, hk⟩
+  | @block xs body k a stk m a' m' bs hal =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨hfresh, -, hbody⟩ := hg.block
+    have af := allocLocals_facts hal hm.1
+    have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
+    refine ⟨hm', ⟨by rw [af.body]; exact hact.sizes, af.boundOK (hact.bound)⟩, P, xs.toList ++ B,
+      by rw [af.unit]; exact hP, goodS_null, fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
+      af.bound, hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx⟩
+  | blockUB => trivial
+  | @initS x steps k a stk m b lv hb hlv =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨hx, ty, hty, hsteps⟩ := hg.init
+    obtain ⟨lv', hlv', hty'⟩ := varTy_localVar hty
+    rw [hlv] at hlv'; cases hlv'
+    exact ⟨hm, hact, P, B, hP, goodS_null, fun st hst => hty' ▸ hsteps st hst, ⟨x, lv, hx, hb, hlv, rfl⟩, hk⟩
+  | initNil =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, goodS_null, hk.2.2⟩
+  | @initStore b ty steps i path e k a stk m off sty hi hsub =>
+    obtain ⟨hm, hact, P, B, hP, -, hsteps, hb, hk⟩ := hs
+    have hst := hsteps _ (List.mem_of_getElem? hi)
+    rw [hU.target] at hsub
+    obtain ⟨hsl, he⟩ := hst.store hsub
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk he
+    refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩
+    show (accessOf L.target sty).isSome = true
+    rw [hU.target]; exact (scalar_access hsl).2
+  | @initZero b ty steps i path k a stk m off sty n blk hi hsub hn hblk hal hoff =>
+    obtain ⟨hm, hact, P, B, hP, -, hsteps, hb, hk⟩ := hs
+    obtain ⟨hm', hkp⟩ := hm.pres (pres_update (blk' := Mem.setBytes blk off (List.replicate n (.int 0))) hblk
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null,
+      fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩
+  | iteS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨hc, ht, he⟩ := hg.ite
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hc
+    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨ht, he⟩, hk⟩
+  | whileS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.while.1
+    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
+  | doS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | forS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | forNone => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | breakS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | continueS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | retNone => exact hs.1
+  | retSome =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.ret
+    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, trivial, hk⟩
+  -- Expressions.
+  | exprStep _ hp hred =>
+    obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
+    obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
+    obtain ⟨hr, hr'⟩ := plug_GR hp he
+    have h₁ := hp.holes; have h₂ := red_holes hred; have h₃ := hp.holes_zero hh
+    refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, hr' (red_GR hred hr), by omega, ?_, hc, hk⟩
+    rcases hl with hl | hl
+    · exact .inl hl
+    · exact .inr (plug_notLv hp hl (red_notLv hred))
+  | exprUB => trivial
+  | exprUBSome => trivial
+  | exprConflictUB => trivial
+  | callUB => trivial
+  | call _ hc =>
+    obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
+    cases hc with
+    | internal hp _ _ _ _ _ _ hdef _ _ _ hbind =>
+      have hsusp := suspend hp hP hact he hh hl hgc hk
+      have hm₁ : MemOK L _ [] (.internal _ _ _ _ :: _) :=
+        ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
+          fun f hf => by
+            rcases List.mem_cons.1 hf with rfl | hf
+            · exact hsusp
+            · exact hm.2.2 f hf⟩
+      exact enter_fun hU hdef hm₁ hbind
+    | external hp _ _ _ _ _ _ _ _ hto _ hcl =>
+      have hsusp := suspend hp hP hact he hh hl hgc hk
+      obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _))
+      exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
+        fun f hf => by
+          rcases List.mem_cons.1 hf with rfl | hf
+          · exact hsusp.sk (Keep.sizeKeep hkp)
+          · exact hm'.2.2 f hf⟩
+  -- Full expressions.
+  | discardV =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+  | discardL =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+  | iteV =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, ⟨ht, he⟩, hk⟩ := hs
+    rename_i b _
+    exact ⟨hm, hact, P, B, hP, by cases b <;> assumption, hk⟩
+  | whileV =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
+    split
+    · exact ⟨hm, hact, P, B, hP, hw.while.2, hw, hk⟩
+    · exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+  | doV => obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
+  | forV => obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
+  | forStepV => obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
+  | condUB => trivial
+  | retV => exact hs.1
+  | retMissingUB => trivial
+  | initV _ hst =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
+    obtain ⟨hm', hkp⟩ := hm.pres (initialise_pres hst)
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, hk⟩
+  | initUB => trivial
+  -- Returns.
+  | retInternal _ hp =>
+    obtain ⟨hw, hsc, hfr⟩ := hs
+    have hframe := hfr _ (List.mem_cons_self ..)
+    have hm₁ : MemOK L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
+      fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
+    obtain ⟨hm', hsk⟩ := MemOK.freeAll hm₁
+    obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
+    exact ⟨hm', hact.sk hsk, P, B, hP, rest⟩
+  | retIndetUB => trivial
+  | retOut _ hto hcl =>
+    obtain ⟨hm₁, -⟩ := MemOK.pres hs (toAbiRet_pres hto)
+    obtain ⟨hm₂, -⟩ := MemOK.freeAll (bs := _) (cur := []) (by simpa using hm₁)
+    obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
+    exact hm₃.recordEv _
+  | retOutUB => trivial
+  -- The environment.
+  | extRet _ hops hof hp =>
+    obtain ⟨hw, hsc, hfr⟩ := hs
+    have hframe := hfr _ (List.mem_cons_self ..)
+    have hm₁ : MemOK L _ _ _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
+      fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
+    obtain ⟨hm', hkp⟩ := hm₁.pres ((envOps_pres hops).trans (ofAbiRet_pres hof))
+    obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
+    exact ⟨hm', hact.sk (Keep.sizeKeep (by
+      obtain ⟨-, hk⟩ := ((envOps_pres hops).trans (ofAbiRet_pres hof)) hw; exact hk)), P, B, hP, rest⟩
+  | callIn _ ht hops hof hbind =>
+    obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
+    obtain ⟨hm', -⟩ := hs.pres ((envOps_pres hops).trans (ofAbiList_pres hof))
+    exact enter_fun hU hdef (hm'.recordEv _) hbind
+  | callInUB => trivial
+  | exit => trivial
+  | abort => trivial
+  | envIdle => exact hs
+  | envStep _ hops =>
+    obtain ⟨hm', -⟩ := hs.pres (envOps_pres hops)
+    exact hm'.recordEv (stk := .pending _ _ _ _ _ _ _ _ :: _) (.envStep _)
+  | envBad => trivial
+
+/-- Every state reachable from one satisfying the invariant satisfies
+it. -/
+theorem SInv.star (hU : Units L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
+    (hs : SInv L s.1) : SInv L s'.1 := by
+  induction h with
+  | refl => exact hs
+  | step h₁ _ ih => exact ih (SInv.step hU h₁.1 hs)
+
+/-- A startup memory satisfies the invariant. -/
+theorem sInv_init {m₀ : Mem} (h : InitMem L m₀) : SInv L (.wait [] m₀) := by
+  refine ⟨⟨h.noOther, fun b blk hb hal => ?_, h.placed⟩, ⟨List.nodup_nil, fun _ h => by cases h⟩,
+    fun _ h => by cases h⟩
+  by_cases hs : b < L.syms.length
+  · obtain ⟨s, hs'⟩ := Option.isSome_iff_exists.1 (by simpa using hs : (L.syms[b]?).isSome)
+    obtain ⟨blk', hb', -, -, -, hd⟩ := h.blocks b s hs'
+    rw [hb] at hb'; cases hb'; exact hd
+  · by_cases hn : b < m₀.next
+    · obtain ⟨blk', hb', -, -, -, -, hd, -⟩ := h.envStatic b (Nat.le_of_not_lt hs) hn
+      rw [hb] at hb'; cases hb'; exact hd
+    · rw [h.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
+
+end VerifiedCC.Proof.Progress

@@ -892,6 +892,53 @@ new text of `WriteClash` and `CallStep.external`. `scripts/mutation-check.sh
 | `c-r1-main-exit` | C/Closed | CStep.mainRet: returning from main terminates at once, with no exit processing | C/SemTestsR1 `main_return_calls_exit` | none |
 | `c-r1-exit-returns` | C/Closed | CStep.step: the closing environment may return from exit | C/SemTestsR1 `exit_never_returns` | none |
 
+### Milestone 3, lane B
+
+The `Cfg` semantics (`IR/Cfg/Sem.lean`, `IR/Cfg/Lts.lean`) and
+linearisation (`Compile/Linearise.lean`), against their definitions-only
+tests (`IR/Cfg/SemTests.lean`, `IR/Cfg/LtsTests.lean`,
+`Compile/LineariseTests.lean`). The `cfg-*` blocks before
+`cfg-free-noerase` and the `lin-*` blocks before `lin-syms-dropped` are
+the first round's; `lin-exit-depth` and `lin-exit-order` were adapted
+when an `exit` came to free its scopes with one `free`.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `lin-syms-dropped` | Compile/Linearise | linearise: the unit's symbol list is not copied | Compile/LineariseTests `lin_syms_order` | Proof/Linearise (`syms_linearise`) |
+| `cfg-syms-old-order` | IR/Cfg/Sem | Cfg.syms: globals, declared, then defined functions, not the source order | Compile/LineariseTests `lin_syms_order` | Proof/Linearise (`syms_linearise`) |
+| `cfg-free-noerase` | IR/Cfg/Sem | eraseEach: a freed instance stays live, so the return frees it again | IR/Cfg/SemTests `free_kills` | Proof/Linearise (`eraseEach_append`) |
+| `lin-exit-nofree` | Compile/Linearise | freeOf: an exit frees none of the scopes it leaves | Compile/LineariseTests `lin_exit_frees` | Proof/Linearise (`step_run`) |
+| `cfg-lts-rules` | IR/Cfg/Lts | Cfg.lts: no instruction steps (not lane A's rules) | IR/Cfg/LtsTests `lts_set_step` | Proof/Linearise |
+
+All 24 lane B blocks are killed by their named tests.
+
+### Milestone 3, lane A
+
+The `Lc` semantics (`IR/Expr/Sem.lean`, `IR/Instr/Sem.lean`,
+`IR/Lc.lean`'s `Lc.Ok`, `IR/Lc/Sem.lean`) and their definitions-only
+tests (`IR/Lc/SemTests.lean`).
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `lc-bin-unsigned` | IR/Expr/Sem | Expr.eval: binary operators ignore the type's signedness (signed overflow is defined) | IR/Lc/SemTests `lc_add_overflow_ub` | none |
+| `lc-const-unsigned` | IR/Expr/Sem | constVal: a constant is read unsigned whatever its type | IR/Lc/SemTests `lc_const_signedness` | none |
+| `lc-conv-nowrap` | IR/Expr/Sem | convTo: a conversion to a signed type keeps an out-of-range value | IR/Lc/SemTests `lc_conv_wraps` | none |
+| `lc-indet-zero` | IR/Expr/Sem | asInt: an indeterminate operand reads as 0 | IR/Lc/SemTests `lc_indet_operand_ub` | none |
+| `lc-shift-countsign` | IR/Expr/Sem | Expr.eval: a shift uses the count's signedness | IR/Lc/SemTests `lc_shift_count_type` | none |
+| `lc-ptradd-unscaled` | IR/Instr/Sem | InstrStep.ptrAdd: the offset is not scaled | IR/Lc/SemTests `lc_ptrAdd_scaled` | none |
+| `lc-store-chunk` | IR/Instr/Sem | InstrStep.store: every store writes a pointer chunk | IR/Lc/SemTests `lc_store_load` | none |
+| `lc-exit-nofree` | IR/Lc/Sem | Cont.exitOut: an exit does not free the scopes it leaves | IR/Lc/SemTests `lc_exit_frees` | none |
+| `lc-exit-depth` | IR/Lc/Sem | Cont.exitOut: an exit passes through blocks | IR/Lc/SemTests `lc_exit_frees` | none |
+| `lc-scopes-order` | IR/Lc/Sem | Cont.scopes: a return frees the outer scopes first | IR/Lc/SemTests `lc_scopes_order` | none |
+| `lc-falloff-undef` | IR/Lc/Sem | Step.skipStop: falling off a non-void function returns an indeterminate value (undefined in its caller) | IR/Lc/SemTests `lc_fall_off_void` | none |
+| `lc-symref-global` | IR/Lc/Sem | symOfRef: every reference is global | IR/Lc/SemTests `lc_resolve` | none |
+| `lc-ok-exit` | IR/Lc | Stmt.check: an exit may leave one construct too many | IR/Lc/SemTests `lc_ok_exit_depth` | none |
+| `lc-ok-bound-once` | IR/Lc | Func.check: a slot may be bound twice | IR/Lc/SemTests `lc_ok_slot_once` | none |
+| `lc-ok-callsig` | IR/Lc | Instr.sigOk: argument types need not match | IR/Lc/SemTests `lc_ok_accepts` | none |
+
+All 15 are killed by their named tests. The span rules needed `resolve`
+in `CONT_WORDS`.
+
 PR 10, second review, target side. `GuardFault` now admits a refused
 write only if no byte of its span is read-only, so the hunk of
 `x64-fault-kind` follows its new text. `scripts/mutation-check.sh -j 4` on
@@ -930,8 +977,116 @@ on the whole list kills 171/171 mutants by their named tests.
 | `c-r2-extern-array-size` | C/Program | InitBlock.objEnv: an external incomplete array may have any size (one byte for extern int a[]) | C/SemTestsR2 `extern_array_size` | none |
 | `c-r2-local-def` | C/Program | Linked.WF.localDef: a used internal-linkage function need not be defined in its unit | C/SemTestsR2 `static_fn_undefined_unlinkable` | none |
 | `c-r2-impossible-read` | C/Step | EnvViolation: a return the contract forbids is a violation even if a read in it disagrees with memory | C/SemTestsR2 `impossible_read_not_envbad` | none |
-| `c-r2-idle-contract` | C/Step | Step.envIdle: the environment may compute forever whatever the contract says, so exit may never terminate | C/SemTestsR2 `exit_contract_no_idle` | none |
+| `c-r2-idle-contract` | C/Step | Step.envIdle needs the contract's `diverge` (reverted rule; PR 21 round 2: idling is unconditional) | C/SemTestsR2 `exit_idle_stays` | none |
 | `c-r2-io-output` | C/Env | EnvOps.output: an output operation is not a valid environment operation, so no I/O can be observed | C/SemTestsR2 `putchar_output_checked` | none |
+
+### Milestone 3, lane A3: Lc and Cfg after the C semantics' second review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the second review of the C semantics: `exit` and `abort` carry
+the environment's operations, `envIdle` needs the call's contract
+(`Contract.diverge`), `callInUB` has its event, `EnvViolation` has C's
+shape, and a function that returns no value (falling off its end, or
+`return;`) returns `.void`, as C's `nullStop` does, which the
+environment receives as any bits of the result's width
+(`Cfg.ToAbiRet.missing`). Two earlier blocks were inverted:
+`lc-falloff-void` is now `lc-falloff-undef` and `cfg-retval-void` is
+now `cfg-retval-undef` (each mutates the semantics back to the old,
+indeterminate value). `scripts/mutation_check.py -j 4` on the four
+blocks kills 4/4.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cfg-retval-undef` | IR/Cfg/Sem | retVal: `ret none` returns an indeterminate value from a function with a result | IR/Cfg/SemTests `ret_none_nonvoid_defined` | none |
+| `lc-idle-free` | IR/Lc/Sem | Step.envIdle needs the contract's `diverge` (reverted rule; PR 21 round 2) | IR/Lc/SemTests `lc_idle_needs_contract` | none |
+| `cfg-idle-free` | IR/Cfg/Sem | Step.envIdle needs the contract's `diverge` (reverted rule; PR 21 round 2) | IR/Cfg/SemTests `idle_needs_contract` | none |
+
+### Milestone 3, lane A3: pointer-to-integer conversion in every placement
+
+`InstrStep.ptrToInt` (`IR/Instr/Sem.lean`, shared by `Lc` and by `Cfg`
+through `instrSem`) is undefined when *some* consistent placement of a
+block the conversion reveals gives an address the integer type cannot
+represent, even when another placement fits, as the C semantics'
+`RedUB.ptrToIntRange`. Before, it was defined when the placement it chose
+fitted. `Cfg`'s own tests use their own instruction rules, so the shared
+rule is tested in `IR/Lc/SemTests`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-ptrtoint-some-placement` | IR/Instr/Sem | InstrStep.ptrToInt: only the chosen placement must fit (the old rule) | IR/Lc/SemTests `lc_ptrToInt_high_placement_ub` | none |
+| `lc-ptrtoint-never` | IR/Instr/Sem | InstrStep.ptrToInt: never defined | IR/Lc/SemTests `lc_ptrToInt_placed` | none |
+### Milestone 3, lane D
+
+The `Mx` semantics (`Backend/X64/Mx/Sem.lean`) and instruction selection
+(`Backend/X64/Select.lean`), against their definitions-only tests
+(`Backend/X64/Mx/SemTests.lean`, `Backend/X64/Mx/SelectTests.lean`).
+`sel-ptrdiff-no-mask` came with the exact `ptrDiff` tile (lane C's flat
+`ptrDiff` divides the integer distance `p - q`); `mx-noaddr-stuck` with
+the change that makes an undeclared slot or a symbol without an address
+undefined in `Mx` rather than stuck (lane E's request). Whether
+`Proof/Select` (`Select.correct`) also rejects each mutant was not
+measured.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `mx-write32-keeps` | Backend/X64/Mx/Sem | Regs.setW: a 32-bit write keeps the upper half instead of zero-extending | Backend/X64/Mx/SemTests `add32_zero_extends` | not measured |
+| `mx-write8-keeps` | Backend/X64/Mx/Sem | Regs.setW: an 8- or 16-bit write keeps the other bits (x86's own partial writes) | Backend/X64/Mx/SemTests `mov8_zero_extends` | not measured |
+| `mx-write8-sext` | Backend/X64/Mx/Sem | Regs.setW: a write sign-extends | Backend/X64/Mx/SemTests `mov8_zero_extends` | not measured |
+| `mx-div-zero` | Backend/X64/Mx/Sem | exec .div: division by zero is defined | Backend/X64/Mx/SemTests `div_zero_wrong` | not measured |
+| `mx-sdiv-overflow` | Backend/X64/Mx/Sem | exec .div: the overflowing signed quotient is defined | Backend/X64/Mx/SemTests `sdiv_overflow_wrong` | not measured |
+| `mx-shift-mask` | Backend/X64/Mx/Sem | shiftMask: counts are masked modulo the width (not modulo 32 below 64 bits) | Backend/X64/Mx/SemTests `shl8_wide` | not measured |
+| `mx-cond-l-unsigned` | Backend/X64/Mx/Sem | Cond.eval: `l` compares unsigned | Backend/X64/Mx/SemTests `setcc_signed` | not measured |
+| `mx-reserved-slots` | Backend/X64/Mx/Sem | Act.reserved: the slots are reserved too | Backend/X64/Mx/SemTests `store_slot_ok` | not measured |
+| `mx-reserved-none` | Backend/X64/Mx/Sem | Act.reserved: nothing is reserved (the return address is the program's) | Backend/X64/Mx/SemTests `store_retaddr_wrong` | not measured |
+| `mx-readonly-none` | Backend/X64/Mx/Sem | readOnly: no byte is read-only | Backend/X64/Mx/SemTests `env_write_readonly_envBad` (since lane D3: `readOnly` guards the environment's writes; a program store needs `writable`) | not measured |
+| `mx-ofbytes-be` | Backend/X64/Mx/Sem | ofBytes: big-endian | Backend/X64/Mx/SemTests `load_le` | not measured |
+| `mx-slot-above` | Backend/X64/Mx/Sem | baseVal: a slot is at B + off instead of B - off | Backend/X64/Mx/SemTests `lea_slot` | not measured |
+| `mx-argsfit-width` | Backend/X64/Mx/Sem | argsFit: argument widths are not checked | Backend/X64/Mx/SemTests `callIn_wrong_width_envBad` | not measured |
+| `mx-env-write-reserved-bad` | Backend/X64/Mx/Sem | EnvRespBad: the reserved bytes are not protected from the environment (no violation) | Backend/X64/Mx/SemTests `env_write_retaddr_envBad` | not measured |
+| `mx-env-write-reserved-ok` | Backend/X64/Mx/Sem | EnvResp: the environment may write a reserved byte | Backend/X64/Mx/SemTests `env_write_retaddr_not_ok` | not measured |
+| `mx-callfault-guard` | Backend/X64/Mx/Sem | Step.callFault: the guard below stackLo is not counted | Backend/X64/Mx/SemTests `callInt_fault` | not measured |
+| `mx-retout-value` | Backend/X64/Mx/Sem | Step.retOut: the returned value is not the register's | Backend/X64/Mx/SemTests `inc_trace` | not measured |
+| `sel-cmp-lt-unsigned` | Backend/X64/Select | cmpCond: a signed < is selected as an unsigned comparison | Backend/X64/Mx/SelectTests `cmp_signed_l` | not measured |
+| `sel-shr-logical` | Backend/X64/Select | selExpr: a signed >> is selected as a logical shift | Backend/X64/Mx/SelectTests `shr_signed_sar` | not measured |
+| `sel-conv-zero` | Backend/X64/Select | selExpr: a widening conversion of a signed value zero-extends | Backend/X64/Mx/SelectTests `conv_widen_sign` | not measured |
+| `sel-div-rem-swapped` | Backend/X64/Select | selExpr: division keeps the remainder | Backend/X64/Mx/SelectTests `div_tile` | not measured |
+| `sel-ptradd-unscaled` | Backend/X64/Select | selInstr .ptrAdd: the offset is not scaled | Backend/X64/Mx/SelectTests `ptrAdd_scales` | not measured |
+| `sel-ptrcmp-signed` | Backend/X64/Select | selInstr .ptrCmp: pointers compare signed | Backend/X64/Mx/SelectTests `ptrCmp_unsigned` | not measured |
+| `sel-entry-store-width` | Backend/X64/Select | entryBlock: an argument is stored as one byte | Backend/X64/Mx/SelectTests `inc_select` | not measured |
+| `sel-tempreg-untyped` | Backend/X64/Select | tempReg: temporaries of different types share a register | Backend/X64/Mx/SelectTests `regs_disjoint` | not measured |
+| `sel-entry-label-clash` | Backend/X64/Select | entryLabel: the new entry block reuses the highest label | Backend/X64/Mx/SelectTests `all_select_ok` | not measured |
+| `sel-arg-unsigned` | Backend/X64/Select | selArgs: every call argument is marked unsigned, so emission zero-extends a signed char | Backend/X64/Mx/SelectTests `call_args_signedness` | not measured |
+| `mx-env-alloc-owned` | Backend/X64/Mx/Sem | EnvResp: an environment allocation over the units' memory is refused (Mx is permissive there) | Backend/X64/Mx/SemTests `env_alloc_mapped_ok` | not measured |
+| `sel-ptrdiff-no-mask` | Backend/X64/Select | selInstr .ptrDiff: the distance is divided without the sign mask (wrong for p < q) | Backend/X64/Mx/SelectTests `ptrDiff_tile_floor` | not measured |
+| `mx-noaddr-stuck` | Backend/X64/Mx/Sem | Res.ofOption: an undeclared slot or a symbol without an address is stuck, not undefined | Backend/X64/Mx/SelectTests `undeclared_slot_wrong` | not measured |
+
+### Milestone 3, lane D2: the environment's memory and missing return values
+
+The flat (`IR/Cfg/Flat.lean`, `Bridge/FlatMem.lean`, `Bridge/Layout.lean`)
+and `Mx` semantics, changed together: the environment's private bytes
+and its live allocations (`FlatLayout.Private`, `Flat.Scribble`,
+`heapAfter`, the heap of a run and of a wait state, as `Target.Open`),
+`exit` and `abort` with operations in `Mx` (as lane C2 made them in
+flat), the environment's output and input, and a `ret none` of a
+non-`void` function returning any bits. Against `Bridge/FlatTests.lean`
+and `Backend/X64/Mx/SemTests.lean`; `Proof/Select` was not measured.
+
+| id | file | mutation | test | also rejected by |
+|---|---|---|---|---|
+| `flat-private-heap` | Bridge/Layout | FlatLayout.Private: the environment's live allocations are private to it | Bridge/FlatTests `env_scribble_alloc_kept` | not measured |
+| `flat-heap-norecord` | Bridge/FlatMem | heapAfter: an allocation is not recorded | Bridge/FlatTests `heap_records` | not measured |
+| `flat-scribble-none` | Bridge/FlatMem | Scribble: the environment may not change its private bytes | Bridge/FlatTests `env_scribble_private_ok` | not measured |
+| `mx-retout-noheap` | Backend/X64/Mx/Sem | Step.retOut: the environment resumes with no live allocation | Backend/X64/Mx/SemTests `retOut_value_heap` | not measured |
+| `mx-envresp-noheap` | Backend/X64/Mx/Sem | EnvResp: the live allocations are private to the environment | Backend/X64/Mx/SemTests `env_scribble_alloc_kept` | not measured |
+| `mx-exit-ops-unchecked` | Backend/X64/Mx/Sem | EnvWrong: an exit or abort with impermissible operations is not a violation | Backend/X64/Mx/SemTests `exit_write_retaddr_envBad` | not measured |
+| `flat-envops-no-output` | Bridge/FlatMem | EnvOps: the environment's output is never permitted | Bridge/FlatTests `exit_output_halts` | not measured |
+| `flat-envbadops-no-output` | Bridge/FlatMem | EnvBadOps: a violation after output is not a violation | Bridge/FlatTests `output_read_reserved_bad` | not measured |
+| `flat-ret-missing-wrong` | IR/Cfg/Flat | FStep.retWrong: a `ret none` of a non-void function is undefined | Bridge/FlatTests `ret_missing_not_wrong` | not measured |
+| `flat-ret-missing-zero` | IR/Cfg/Flat | FStep.retOutMissing: a `ret none` of a non-void function returns 0 | Bridge/FlatTests `ret_missing_any` | not measured |
+| `mx-ret-missing-none` | Backend/X64/Mx/Sem | Step.retOut: a `ret none` of a non-void function returns no value | Backend/X64/Mx/SemTests `retOut_missing_some` | not measured |
+| `mx-ret-missing-zero` | Backend/X64/Mx/Sem | Step.retOutMissing: a `ret none` of a non-void function returns 0 | Backend/X64/Mx/SemTests `retOut_heap` | not measured |
+
+All 30 lane D blocks are killed by their named tests.
 
 ### PR 10 review 3, C semantics
 
@@ -964,6 +1119,66 @@ parameter test `const_param_readonly` guards the same definition as
 | `c-r3-main-type` | C/Closed | MainDef: main's return type is not checked, so int *main(void) boots | C/SemTestsR3 `ptr_main_not_booted` | none |
 | `c-r3-placed-ub` | C/Expr | RedUB.placed: a step that picks a placement and then computes is defined if some placement gives it a result (x += 4 overflowing for one placement of the exposed block is defined) | C/SemTestsR3 `compound_placement_ub` | none |
 
+### Milestone 3, lane G
+
+The open target semantics with the C events (`VerifiedCC/Target/Open.lean`,
+docs/TARGET-SEMANTICS.md, *The open semantics with the C events*) has the
+last block of the list. Each mutation breaks one rule of the boundary and
+is killed by a definitions-only test in `VerifiedCC/Target/OpenTests.lean`
+(on meaning: an equation evaluating to `false`, a case analysis left
+open, or a step whose premise no longer holds). The run `-j 4` of the
+block kills 27/27 in their named tests (lane G2, after the C semantics'
+second and third reviews: the operations of `exit` and `abort`,
+`envStep`, the I/O operations, and the boot of `int main(void)`; the
+hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The span rules needed `byte` in
+`CONT_WORDS`.
+
+| Mutation | File | Change | Killed by |
+|---|---|---|---|
+| `open-arg-width` | Target/Open | abiOf: an ABI value is not the register's low bits | OpenTests `argVals_low_bits` |
+| `open-extcall-width` | Target/Open | Step.extCall: every argument is passed as 64 bits | OpenTests `extCall_widths` |
+| `open-ret-width` | Target/Open | Step.extRet: the result is all of `rax`, also for `void` | OpenTests `extRet_void` |
+| `open-retout-anywhere` | Target/Open | Step.retOut: return to the environment at any address | OpenTests `retOut_only_at_ra` |
+| `open-callin-ra` | Target/Open | Step.callIn: the return address need not be in foreign code | OpenTests `callIn_foreign_ra` |
+| `open-intercept-ra` | Target/Open | Intercepted: the unit may execute at the innermost return address | OpenTests `ra_intercepted` |
+| `open-alloc-unmapped` | Target/Open | Ops.alloc: unmapped bytes may be allocated | OpenTests `alloc_needs_mapped` |
+| `open-alloc-unrecorded` | Target/Open | Ops.alloc: the allocation is not recorded | OpenTests `alloc_needs_mapped` |
+| `open-unrecord` | Target/Open | unrecord: a free does not end the allocation | OpenTests `free_unrecords` |
+| `open-private-visible` | Target/Open | Private: the units' bytes are private to the environment | OpenTests `scribble_keeps_visible` |
+| `open-private-heap` | Target/Open | Private: live allocations are private to the environment | OpenTests `scribble_keeps_heap` |
+| `open-scribble-none` | Target/Open | Scribble: private bytes may not change unlisted | OpenTests `scribble_changes_private` |
+| `open-exit-toplevel` | Target/Open | Step.exit: only with nothing pending | OpenTests `exit_pending` |
+| `open-idle-any` | Target/Open | Step.envIdle: also with nothing pending | OpenTests `idle_needs_pending` |
+| `open-boot-name` | Target/Open | CStep.boot: the startup call's event is at address 0, not `main`'s | OpenTests `boot_calls_main` |
+| `open-mainret` | Target/Open | CStep.mainRet: the return of `main` is not a call of `exit` | OpenTests `mainRet_exits` |
+| `open-exit-returns` | Target/Open | CStep.step: a call of `exit` may return | OpenTests `exit_never_returns` |
+| `open-foreign-code` | Target/Open | image: every text piece is foreign code | OpenTests `fixture_open_image` |
+| `open-local-label` | Target/Open | entriesOf: a static function's entry at its bare name | OpenTests `iface_two_units` |
+| `open-ext-defined` | Target/Open | extOf: a function another unit defines is foreign | OpenTests `iface_two_units` |
+| `open-output-writes` | Target/Open | Ops.output: an output writes its byte into memory | OpenTests `output_no_memory` |
+| `open-exit-ops` | Target/Open | Step.exit: the operations of `exit` are not checked against memory | OpenTests `exit_ops_checked` |
+| `open-abort-ops` | Target/Open | Step.abort: the operations of `abort` are not checked against memory | OpenTests `exit_ops_checked` |
+| `open-envstep-any` | Target/Open | Step.envStep: also with no external call pending | OpenTests `envStep_needs_pending` |
+| `open-envstep-pops` | Target/Open | Step.envStep: the operations end the pending call | OpenTests `envStep_stays_pending` |
+| `open-boot-addr` | Target/Open | CStep.boot: any entry named `main` may be booted, not the label `main` | OpenTests `boot_calls_main` |
+| `open-boot-int` | Target/Open | mainEntry: the booted `main` returns 64 bits, not an `int` | OpenTests `boot_calls_main` |
+
+### Milestone 3, lane A4: Lc after the C semantics' third review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the third review of the C semantics: their open semantics carry
+the trace so far, which the contracts see (`allowed log`, `diverge log`,
+`ContractOK E log`, `EnvViolation log`), with states `State × List
+Event` as `C.openLTS`'s; the environment may make operations during an
+external call and keep control (`Step.envStep`, `Event.envStep`, a
+violation when no call is pending or the contract forbids it). The two
+`*-idle-free` blocks follow the new rule text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-envstep-free` | IR/Lc/Sem | Step.envStep: the environment may make operations during a call whatever its contract says | IR/Lc/SemTests `lc_envStep_needs_contract` | none |
+| `lc-extret-no-log` | IR/Lc/Sem | Step.extRet: the contract sees an empty trace, not the execution's | IR/Lc/SemTests `lc_contract_sees_log` | none |
+
 ### PR 10 review 4, C semantics and linking
 
 The fixes of the fourth review (PR 10, round 4), and the requests of the
@@ -976,7 +1191,8 @@ identifies the callee by its address), `c-r1-ext-type` (the declarations
 are checked in `ExtDefOK`), `c-r1-conv-align` (a conversion from `void *`
 is not checked) and `c-r2-ext-def-type` (`ExtCallOK` also asks
 `ExtDefAgrees`); `exit_contract_no_idle` now shows that the only silent
-step during `exit` is the violation `envIdleBad`, and a few earlier tests
+step during `exit` is the violation `envIdleBad` (PR 21's second round:
+now the step that keeps the call pending), and a few earlier tests
 take the mutated premise either way (`first | ... | trivial`) so that
 the new mutants are rejected by their own test, not before it.
 
@@ -999,10 +1215,144 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-void-round-trip` | C/Value | Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a misaligned int * is undefined | C/SemTestsR4 `void_ptr_round_trip` | none |
 | `c-r4-env-align` | C/Program | InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another declaration is ignored | C/SemTestsR4 `env_obj_align_all_decls` | none |
 | `c-r4-def-align` | C/Program | Linked.WF.alignDef: a definition less aligned than another unit's declaration links | C/SemTestsR4 `def_align_unlinkable` | none |
-| `c-r4-idle-bad` | C/Step | Step.envIdleBad: silent divergence the contract forbids is no contract violation | C/SemTestsR4 `idle_forbidden_envBad` | none |
+| `c-r4-idle-bad` | C/Step | Step.envIdleBad restored: a forbidden silent divergence is a finite violation, excusing a later return (PR 21 round 2) | C/SemTestsR2 `exit_contract_no_idle` | C/SemTestsR4 `pending_silent_step` |
 | `c-r4-callin-addr` | C/Step | CallInTarget: the callee is not identified by its address, so a call-in at one static f's address may run another unit's f | C/SemTestsR4 `callIn_by_address` | none |
 | `c-r4-env-alloc-overlap` | C/Mem | ValidAddr: an allocation of the environment may overlap a live revealed block of the units | C/SemTestsR4 `env_alloc_over_unit_bad` | none |
 | `link-r4-no-arity` | Link | link: a foreign function our units call may have no ABI arity (it is then no external, and the call gets stuck) | C/LinkTests `no_arity_rejected` | none |
+
+### Milestone 3, lane G3
+
+The open target semantics after PR 10's fourth review (call-ins by
+address) and lane E's findings (the environment's return addresses, the
+guard size, the fit of foreign objects, old-style declarations) has the
+last block of the list, each killed by a definitions-only test in
+`VerifiedCC/Target/OpenTests.lean`. The hunk of `open-boot-name` follows
+the new boot event (the address of `main`).
+
+| Mutation | File | Change | Killed by |
+|---|---|---|---|
+| `open-callin-addr` | Target/Open | Step.callIn: the event carries address 0, not the entry's address | OpenTests `callIn_by_address` |
+| `open-ra-ext` | Target/Open | ForeignRet: the environment's return address may be a foreign function's address | OpenTests `callIn_ra_not_ext` |
+| `open-guard-min` | Target/Open | guardMin: no guard below the stack is required | OpenTests `boundary_guard` |
+| `open-objs-fit` | Target/Open | objsFit: a foreign object smaller than the declaration fits | OpenTests `objs_too_small` |
+| `open-loaded-objs` | Target/Open | LinkLoaded: the fit of the declared objects is not assumed | OpenTests `linkLoaded_objsFit` |
+| `open-ext-proto` | Target/Open | extOf: an old-style declaration gives a signature with no arguments | OpenTests `iface_old_decl` |
+| `open-objs-none` | Target/Open | ifaceOf: the declared objects are not listed | OpenTests `iface_used_decl` (since PR 21: `iface_old_decl`'s object is unused) |
+
+### Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review
+
+`Lc` (`IR/Lc/Sem.lean`) and `Cfg` over block memory (`IR/Cfg/Sem.lean`)
+follow the fourth review of the C semantics: the precondition of a
+contract sees the trace (`pre log`, so `CallStep` takes it); the
+environment calls an address (`Event.callIn fa`, `CallInTarget` matches
+the block revealed at `fa`); silent divergence the contract forbids is a
+contract violation (`Step.envIdleBad`; removed in PR 21's second round,
+where idling became unconditional). Neither records the environment's
+definition of an external function (`Mem.extDefs`): they have no C types
+to check a call against it (`IR/Lc/Sem.lean`, `CallStep.external`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-r4-idle-bad` | IR/Lc/Sem | Step.envIdleBad restored: a forbidden silent divergence is a finite violation (PR 21 round 2) | IR/Lc/SemTests `lc_idle_forbidden_envBad` | none |
+| `lc-r4-callin-addr` | IR/Lc/Sem | CallInTarget: the callee is not identified by its address | IR/Lc/SemTests `lc_callIn_by_address` | none |
+| `cfg-r4-idle-bad` | IR/Cfg/Sem | Step.envIdleBad restored: a forbidden silent divergence is a finite violation (PR 21 round 2) | IR/Cfg/SemTests `idle_forbidden_envBad` | none |
+
+### Milestone 3, lane D3: flat and Mx after the C semantics' fourth review
+
+The flat `Cfg` semantics (`IR/Cfg/Flat.lean`) and `Mx`
+(`Backend/X64/Mx/Sem.lean`) follow lane A5's port: the environment calls
+an address (`Event.callIn fa`; `findByAddr`, the function whose symbol
+the layout puts at `fa`), and during a pending external call it may make
+operations and keep control (`Event.envStep`). Neither has an `EnvSpec`,
+so neither checks `pre` or `diverge`: their environment is the more
+permissive side, and a divergence the contract forbids is a silent
+divergence on both sides (PR 21's second round).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `flat-callin-any-addr` | IR/Cfg/Flat | findByAddr: the call in ignores the address | Bridge/FlatTests `callIn_decl_addr_bad` | not measured |
+| `mx-callin-any-addr` | Backend/X64/Mx/Sem | findByAddr: the call in ignores the address | Backend/X64/Mx/SemTests `callIn_object_addr_envBad` | not measured |
+| `flat-envstep-heap` | IR/Cfg/Flat | FStep.envStep: the operations' allocations are not recorded | Bridge/FlatTests `envStep_alloc_heap` | not measured |
+| `mx-envstep-heap` | Backend/X64/Mx/Sem | Step.envStep: the operations' allocations are not recorded | Backend/X64/Mx/SemTests `envStep_alloc_heap` | not measured |
+| `flat-envstep-bad-unchecked` | IR/Cfg/Flat | EnvWrong: impermissible operations of an envStep are no violation | Bridge/FlatTests `envStep_read_reserved_bad` | not measured |
+| `mx-envstep-bad-unchecked` | Backend/X64/Mx/Sem | EnvWrong: impermissible operations of an envStep are no violation | Backend/X64/Mx/SemTests `envStep_retaddr_envBad` | not measured |
+
+A program store writes only bytes known to be writable (`Mx.writable`,
+`Cfg.writableB`: the stack, the units' objects that are not read-only,
+including the objects they declare, and the environment's live
+allocations outside the units' symbols), so that `Mx` is no more defined
+than the machine, which faults on foreign read-only data and on padding
+inside the units' `.rodata`. `readOnly` (`readOnlyB`) now guards the
+environment's writes only, so `mx-readonly-none` is killed by
+`env_write_readonly_envBad`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mx-store-mapped` | Backend/X64/Mx/Sem | exec .store: every mapped byte that is not read-only is writable | Backend/X64/Mx/SemTests `store_padding_wrong` | not measured |
+| `mx-writable-heap-syms` | Backend/X64/Mx/Sem | writable: an allocation of the environment makes the units' symbols writable | Backend/X64/Mx/SemTests `store_heap_over_rodata_wrong` | not measured |
+| `mx-writable-no-heap` | Backend/X64/Mx/Sem | writable: the environment's live allocations are not writable | Backend/X64/Mx/SemTests `store_heap_ok` | not measured |
+| `mx-writable-no-globals` | Backend/X64/Mx/Sem | writable: the units' writable objects are not writable | Backend/X64/Mx/SemTests `store_global_ok` | not measured |
+| `mx-writable-defs-only` | Backend/X64/Mx/Sem | writable: an object the units only declare is not writable | Backend/X64/Mx/SemTests `store_declared_ok` | not measured |
+| `mx-writable-readonly` | Backend/X64/Mx/Sem | writable: read-only objects are writable | Backend/X64/Mx/SemTests `store_rodata_wrong` | not measured |
+| `mx-writable-no-stack` | Backend/X64/Mx/Sem | writable: the stack is not writable | Backend/X64/Mx/SemTests `store_stack_ok` | not measured |
+| `flat-store-mapped` | IR/Cfg/Flat | FStep.instrWrong: every mapped byte that is not read-only is writable | Bridge/FlatTests `store_padding_wrong` | not measured |
+| `flat-store-heap-ignored` | IR/Cfg/Flat | FStep.instr: the activation's live allocations are not passed | Bridge/FlatTests `store_heap_ok` | not measured |
+| `flat-writable-heap-syms` | IR/Cfg/Flat | writableB: an allocation of the environment makes the units' symbols writable | Bridge/FlatTests `store_heap_over_rodata_wrong` | not measured |
+| `flat-writable-no-globals` | IR/Cfg/Flat | writableB: the units' writable objects are not writable | Bridge/FlatTests `store_global_ok` | not measured |
+| `flat-writable-defs-only` | IR/Cfg/Flat | writableB: an object the units only declare is not writable | Bridge/FlatTests `store_declared_ok` | not measured |
+| `flat-writable-no-stack` | IR/Cfg/Flat | writableB: the stack is not writable | Bridge/FlatTests `store_stack_ok` | not measured |
+
+### Milestone 3, lane C4: the image's area
+
+The environment never allocates over the loaded program
+(`EnvSpec.imageArea`: its stack and static storage, fixed at link time):
+an allocation meeting the area is a contract violation, also over a block
+of the units whose address the semantics has not revealed, and over the
+stack, which the semantics does not know (docs/C-SEMANTICS.md, *The
+environment*). The hunks of `c-env-alloc-unshared`, `c-contract-extret`,
+`c-r2-impossible-read`, `c-r2-io-output` and `lc-extret-no-log` follow
+the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-c4-area-allocbad` | C/Env | EnvBadOps.allocBad: an allocation meeting the image's area is no contract violation | C/SemTestsR4 `env_alloc_over_unrevealed_bad` | not measured |
+| `c-c4-area-envops` | C/Env | EnvOps.alloc: the environment may allocate over the image's area | C/SemTestsR4 `env_alloc_over_stack_bad` | not measured |
+| `c-c4-area-step` | C/Step | EnvViolation: the environment's operations are checked without the image's area | C/SemTestsR4 `env_alloc_area_violation` | not measured |
+
+### Milestone 3, lane A8: `const` objects in `Lc`
+
+The C semantics allocates a `const` automatic object read-only
+(`localKind`) and writes its initial value by initialisation
+(`Mem.Initialise`, which a read-only object admits). `Lc` follows it: a
+slot declaration records whether its object may be modified
+(`SlotDecl.writable`, from `C.constObj`), `AllocSlots` allocates the
+block of that kind, parameters are initialised (`BindParams`), and the
+lowering emits an initialiser as an `init` instruction
+(`InstrStep.init`, `Mem.Initialise`), not a `store`. The memories of the
+two semantics therefore stay equal on `const` objects.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-slot-kind` | IR/Instr/Sem | AllocSlots: a slot is allocated writable whatever its declaration | IR/Lc/SemTests `lc_slot_readonly` | Proof/Lower/SimAlloc |
+| `lc-init-store` | IR/Instr/Sem | InstrStep.init: an initialisation is a store (undefined on a read-only object) | IR/Lc/SemTests `lc_init_const` | none |
+| `lower-slot-writable` | Compile/Lower | Lower.func: a `const` object's slot is declared writable | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeFunc, Proof/Lower/Total |
+| `lower-init-as-store` | Compile/Lower | Lower.initStep: an initialiser is lowered to a store | IR/Lc/LowerTests `lower_const_local` | Proof/Lower/CodeStmt |
+
+### Milestone 3, lane A7: contracts do not see `Mem.extDefs`
+
+The precondition of a contract is given the memory with the definitions
+the execution's calls bound erased (`Mem.envView`), in C (`CallStep.external`,
+`CStep.mainRet`, `CStep.mainRetUB`), `Lc` and `Cfg`: the bookkeeping is
+the semantics', which the IRs do not keep (docs/C-SEMANTICS.md, *External
+contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
+`c-r4-mainret-ub` follow the new argument.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-a7-pre-view-call` | C/Step | CallStep.external: the precondition sees the definitions earlier calls bound | C/SemTestsR4 `ext_pre_blind` | not measured |
+| `c-a7-pre-view-mainret` | C/Closed | CStep.mainRet: the precondition of the implicit exit sees the definitions calls bound | C/SemTestsR4 `main_ret_pre_blind` | not measured |
+| `lc-a7-pre-view` | IR/Lc/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Lc/SemTests `lc_ext_pre_blind` | not measured |
+| `cfg-a7-pre-view` | IR/Cfg/Sem | CallStep.external: the precondition sees `Mem.extDefs` | IR/Cfg/SemTests `ext_pre_blind` | not measured |
 
 ### Milestone 3, the linked file
 
@@ -1027,7 +1377,7 @@ Run of 2026-12-13 (`scripts/mutation-check.sh -j 4`, the whole list:
 | `elf-pages` | Elf | Segment.pages: segments are compared by bytes, not pages, so two sharing a page load | ElfTests `elf_page_overlap` | none |
 | `elf-offset` | Elf | File.rawSection: a section's file offset is not checked against its segment's mapping | ElfTests `elf_offset` | none |
 | `elf-nobits` | Elf | File.rawSection: a SHT_NOBITS section may lie in its segment's file part | ElfTests `elf_nobits_in_file` | none |
-| `elf-interp` | Elf | File.staticErrors: a program interpreter (a dynamic executable) is accepted | ElfTests `elf_interp` | none |
+| `elf-interp` | Elf | File.isDynamic: a program interpreter alone does not make the file dynamic, so it is read as static (lane D; before it, File.staticErrors refused every interpreter) | ElfTests `elf_interp` | none |
 | `elf-locals` | Elf | File.rawSymbols: local symbols are taken as the image's global symbols | ElfTests `elf_ok_syms` | none |
 | `img-reloc-got` | ImageCheck | staticRelocTypes: R_X86_64_GOTPCREL is taken as a static relocation | ImageTests `reloc_gotpcrel` | none |
 | `img-subtract` | ImageCheck | subtract: a piece inside an earlier one moves the cursor back, so foreign pieces overlap ours | ImageTests `subtract_nested` | none |
@@ -1208,3 +1558,698 @@ The driver's refusal of `-D`/`-U` of the frontend's feature macros
 (`Driver.reservedMacroArg?`) is not a trusted definition and its string
 functions do not reduce in the kernel; it is tested by `#guard`s in
 `tests/lean/DriverTests.lean` and by `tests/run.sh`.
+
+### Integration round 2, the loaded image's footprint
+
+The footprint the main statements ask the environment's image area to
+cover (decision 12, `Target/Open.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `open-footprint-red` | Target/Open | Open.footprint: the 16 bytes below the stack are not in the footprint | OpenTests `footprint_below_stack` | not measured |
+| `open-footprint-code` | Target/Open | Open.footprint: the `.text` hull is not in the footprint | OpenTests `footprint_code` | not measured |
+
+
+## Milestone 3, lane A15: the facts of the first slice
+
+`Lower.func` rejects a function returning a function pointer
+(`retFnPtr`), so that a lowered function's C result type lowers to its
+own (`RetsOK`). Every object of the startup memory has a positive size
+(C17 6.2.6.1p2): the environment's own static storage (`EnvStatic`) and
+its external objects (`InitBlock.objEnv`), and, by `Typed1`, the units'
+objects (C17 6.7.6.2p1: `int a[0]` is a constraint violation).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-ret-fnptr` | Compile/Lower | Lower.func: a function returning a function pointer is lowered | IR/Lc/LowerTests `lower_fnptr_ret` | Proof/Lower/Total, Proof/Lower/CodeFunc |
+| `c-env-static-size` | C/Program | EnvStatic: the environment's own static storage may have size 0 | C/SemTestsR1 `env_static_zero_size` | Proof/Lower/SliceFacts |
+| `typed1-global-size` | Frontend/Typed1 | Typed1.check: a global needs only a size, so `int a[0]` is accepted | IR/Lc/LowerTests `typed1_global_size` | Proof/Lower/SliceFacts |
+
+## Milestone 3, integration A: the unit's declarations
+
+`Lower.unit` keeps a bodiless function in the unit's `decls` only if the
+unit uses it (`C.usedSyms`, as `Lower.unitRefs`), so that an unused
+prototype from a header does not reach the unit's interface.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-unused-decl` | Compile/Lower | Lower.unit: an unused function declaration is kept in `decls` | IR/Lc/LowerTests `lower_unused_decl` | |
+
+## Milestone 3, integration A: `const` declarations
+
+`Lower.global` makes a declaration of a `const` object read-only
+(`C.constObj`), as its C block is (`C.objKind`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-const-decl` | Compile/Lower | Lower.global: a `const` declaration keeps the frontend's flag (writable) | IR/Lc/LowerTests `lower_const_decl` | |
+
+## Milestone 3, integration A: initialisations target slots
+
+`InstrStep.init` requires the initialised object to be the current
+instance of one of the activation's slots, since the compiled `init` is a
+plain store (`FAct.instr`), sound only in the stack.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-init-slot` | IR/Instr/Sem | InstrStep.init: any object, not only a current slot instance, may be initialised | IR/Lc/SemTests `lc_init_not_slot` | |
+
+## Milestone 3, integration J: prototyped declarations and calls
+
+`Lc.CallStep.external` checks a call's signature against every
+declaration of the callee in the units (`Lc.ExtSigOK`, lane E6). C's
+check of the call (`C.ExtCallOK`) implies it for prototyped types only
+(`Proof.Common.extSigOK_of_extCallOK`), so `Typed1` asks every function
+type of the slice to be prototyped (`funTypeOk`, also a call's type) and
+every declaration the unit uses (`check`), as `Slice1.checkFunType` does;
+`Proof.Lower.decls_proto` gives the lowered declarations' premise.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-decl-proto` | Frontend/Typed1 | check: a used declaration need not be prototyped | IR/Lc/LowerTests `typed1_decl_proto` | Proof/Lower/Syms |
+| `typed1-funtype-proto` | Frontend/Typed1 | funTypeOk: a function type need not be prototyped | IR/Lc/LowerTests `typed1_funType_proto` | Proof/Lower/SimCall (after the E6 thread) |
+
+### Milestone 3, lane E5: emission's checks
+
+`emit` refuses, with an internal error, a unit that fails `unitChecks`
+(`Backend/X64/Emit.lean`): a function of more than six parameters, a
+return of another width than the result type's, a direct call of an
+internal function the unit does not define, or a model directive that
+is not placeable (an instruction of size zero, that is an encoding
+failure, or a non-inert directive of size zero). Emission's correctness
+assumes each (`Proof/Emit/EmitChecks.lean`); `Emit.total` owes them.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-params-seven` | Backend/X64/Emit | unitChecks: seven parameters pass | Proof/Emit/Tests `seven_params_unchecked` | not measured |
+| `emit-ret-width` | Backend/X64/Emit | retWidthOk: a return's width is not checked | Proof/Emit/Tests `ret_width_unchecked` | not measured |
+| `emit-internal-call` | Backend/X64/Emit | callResolved: an undefined internal callee passes | Proof/Emit/Tests `undef_internal_unchecked` | not measured |
+| `emit-instr-size0` | Backend/X64/Emit | dirPlaceable: an instruction of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-bytes-size0` | Backend/X64/Emit | dirPlaceable: nonempty data of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-word-size0` | Backend/X64/Emit | dirPlaceable: a nonzero-width word of size zero passes | Proof/Emit/Tests `placeable_cases` | not measured |
+| `emit-sections-unchecked` | Backend/X64/Emit | unitChecks: the model's directives are not checked | Proof/Emit/Tests `placeable_cases` | not measured |
+
+### Integration round 3, the foreign definitions of the declarations
+
+The link-time check of the open loader assumption (`Open.declsFit`,
+`Target/Open.lean`), killed by `decide` tests on a hand-built linked
+program (`declsL`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `decls-align` | Target/Open | declsFit: a declared object's address need not be a multiple of its alignment | OpenTests `decls_misaligned` | not measured |
+| `decls-size` | Target/Open | declsFit: a declared object need only start inside a foreign piece | OpenTests `decls_too_large` | not measured |
+| `decls-kind` | Target/Open | declsFit: a declared object may lie in foreign code | OpenTests `decls_in_text` | not measured |
+| `decls-func` | Target/Open | declsFit: a declared object's symbol may be a function | OpenTests `decls_func_symbol` | not measured |
+| `decls-disjoint` | Target/Open | declsFit: two declared objects may overlap | OpenTests `decls_overlap` | not measured |
+| `decls-extern` | Target/Open | declsFit: an external may lie outside foreign code | OpenTests `decls_extern_not_text` | not measured |
+| `decls-ext` | Target/Open | declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code | OpenTests `decls_ext_not_text` | not measured |
+| `decls-loaded` | Target/Open | LinkLoaded: the placement of the declarations' foreign definitions is not assumed | OpenTests `linkLoaded_declsFit` | not measured |
+
+### Integration round 3, the pieces apart from the stack
+
+The loader assumption of a linked program (`Link.LinkLoaded.pieces`,
+`Target/Link.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `link-pieces-zero` | Target/Link | LinkLoaded.pieces: a piece may lie at address 0 | LinkTests `atZero_not_loaded` | not measured |
+| `link-pieces-stack` | Target/Link | LinkLoaded.pieces: a piece may overlap the stack | LinkTests `onStack_not_loaded` | not measured |
+
+### Integration round 3, the stack's alignment
+
+The loader assumption's stack alignment (`X64.Loaded.stackAlign`,
+`Target/X64.lean`: the psABI's page size and process-entry `%rsp`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `loaded-top-align8` | Target/X64 | Loaded.stackAlign: `top` need only be 8-byte aligned | Spike/TargetTests `unaligned_stack_not_loaded` | not measured |
+| `loaded-lo-align8` | Target/X64 | Loaded.stackAlign: `stackLo` need only be 8-byte aligned | Spike/TargetTests `unaligned_stackLo_not_loaded` | not measured |
+
+### Integration round 3: the sections' alignment
+
+Emission records each section's alignment (`secAlign`, the largest
+`2 ^ Nat.log2 g.align` of the objects it defines there, in
+`ObjSection.align`), and `unitChecks` asks every defined object's
+alignment to be a positive power of two (`globalAlignOk`), so that a
+section placed at a multiple of its alignment aligns its objects
+(`Proof/Emit/SecAlign.lean`, `linked_global_aligned`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-secalign-one` | Backend/X64/Emit | secAlign: every section has alignment 1 | Proof/Emit/Tests `secAlign_cases` | not measured |
+| `emit-global-align-unchecked` | Backend/X64/Emit | globalAlignOk: a defined object of any alignment passes | Proof/Emit/Tests `global_align_cases` | not measured |
+
+### Integration round 3: aligned sections in the link premise
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `main-bases-aligned` | Main/Correctness | LinkedFrom: a section may be placed off its alignment | Main/Compose `Chain.refines` | not measured |
+| `linkcheck-align-unchecked` | Target/LinkCheck | alignErrors: a misaligned section passes | Target/LinkTests `misaligned_section_rejected` | not measured |
+
+### Integration round 3: the interface intercepts only used, callable functions
+
+The interface's foreign functions (`Open.extOf`, `Target/Open.lean`):
+only used declarations with at most six parameters, so the loader
+assumption `Boundary.arity` is not vacuous for an unused header
+declaration.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `extof-unused` | Target/Open | extOf: an unused declaration is intercepted | Target/OpenTests `iface_two_units` | not measured |
+| `extof-arity` | Target/Open | extOf: a declaration with more than six parameters is intercepted | Target/OpenTests `iface_seven_params` | not measured |
+
+
+The first-slice intake's rule that a function with internal linkage is
+defined in its unit (`Slice1.checkStaticDecl`, C17 6.9p3; integration
+round 3).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-static-decl` | Frontend/Slice1 | Slice1.checkStaticDecl: a static function declared and never defined is accepted | Slice1Tests `static_undefined_rejected` | tests/slice1 `reject/staticdecl.c` (not measured) |
+
+Lane E7: `Emit.symName` names a symbol of internal linkage only if its
+unit defines the label (5fc22a0).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-e7-symname-undefined` | Backend/X64/Emit | Emit.symName: an internal symbol is named `tag.name` whether or not its unit defines the label | Proof/Emit/Tests `symName_internal_defined` | not measured |
+
+## Milestone 3, integration J: the linked-image check passes `writable`
+
+`ImageCheck.place` (and `CompiledUnit.toProgram`) give each of our units'
+components its `writable` objects (`CompiledUnit.writable`), so the link
+model's `LinkError.readOnlyObject` (lane E6, mutation
+`link-e6-readonly-object`) applies to a checked file. That plumbing has
+no block: it is covered by `tests/link-image.sh` only (`roMain` against a
+foreign `.rodata` `y` passes, `rwMain` is rejected with
+`readOnlyObject "y"`), since no Lean test builds a linked file. The
+compiled unit's side (emission's and `Obj.component`'s writable lists)
+has blocks since PR 21's first review (below).
+
+## Milestone 3, lane A22: a call's type is its callee's declaration's
+
+`Typed1` asks a call's function type to be compatible with the unit's
+declaration of the callee (`Typed1.calleeCompat`; C17 6.5.2.2p2, p9 and
+6.7.6.3p15), so that the signature the lowering gives a direct call
+(`sigOf?` of the call's type) is that of the callee's lowered
+declaration (emission's `callDeclared`, `IfaceMx.callDecl`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-callee-compat` | Frontend/Typed1 | calleeCompat: any declaration of the callee is accepted | IR/Lc/LowerTests `typed1_callee_compat` | not measured |
+
+The lowered unit's globals are the objects it defines, or declares and
+uses (`Lower.unit`, as `unitRefs` and `decls`): an unused declaration is
+no symbol of the linked program, so `C.Linked.WF` (its compatible types,
+its definition in its unit for internal linkage) says nothing of it, and
+`IfaceMx.sameSize` and `objLocalDef` would not hold of it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-unused-obj-decl` | Compile/Lower | Lower.unit: every object declaration is a global | IR/Lc/LowerTests `lower_unused_obj_decl` | not measured |
+
+Emission checks that a direct call of an external function the unit does
+not define has a declaration of the call's widths (`callDeclared` in
+`unitChecks`, internal error otherwise, owed by `Emit.total`; true of
+the lowering since `Typed1.calleeCompat`), which `IfaceMx.callDecl`
+takes.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-call-declared` | Backend/X64/Emit | callDeclared: an undeclared external call is accepted | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
+| `emit-call-declared-widths` | Backend/X64/Emit | callDeclared: the parameters' widths are not compared | Proof/Emit/Tests `undeclared_call_unchecked` | not measured |
+
+### Milestone 3, the bridge's startup
+
+The bridge's startup relation (`Bridge.InitInv.stackMapped`) and its
+invariant (`Bridge.StackMapped`) ask the loaded flat memory to map the
+stack `[stackLo, top)`, not the 16 bytes below it: in a loaded image those
+are the start of the guard, which the loader leaves unmapped
+(`X64.Loaded.guard`, with `Open.Boundary.guard`), so with the bound
+`stackLo - 16` no loaded image would have a startup relation and
+`bridge_init` would be false.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `bridge-init-guard16` | Bridge/Init | InitInv.stackMapped: from `stackLo - 16` | Bridge/InitTests `guard_unmapped_init` | not measured |
+| `bridge-inv-guard16` | Bridge/Inv | StackMapped: from `stackLo - 16` | Bridge/InitTests `guard_unmapped_stackMapped` | not measured |
+
+### Milestone 3, StartBlocksPiece: only a `const` object is read-only
+
+`Lower.global` makes an object read-only only if its type is `const`
+(`C.constObj`): the frontend's `GlobalVar.readOnly` on an object of a
+type that is not `const` is ignored, as the C semantics' block of it is
+writable (`C.objKind`), so the bridge's startup (`Bridge.StartBlock.writable`)
+holds for every input AST.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lower-readonly-nonconst` | Compile/Lower | Lower.global: the frontend's flag makes any object read-only | IR/Lc/LowerTests `lower_readonly_nonconst` | |
+
+### Milestone 3, StartBlocksPiece: used declarations are of the slice
+
+`Typed1.usedDeclsOk` (an intake rule) asks every function declaration a
+unit uses (`C.usedSyms`) and does not define to have a function type of
+a signature of the slice (`Typed1.sliceSig`), so that `Lower.unit` keeps it in `decls`
+and the startup block of a function the environment defines is a
+declaration of the lowered units (`Bridge.StartBlock.size`, `func`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-used-decl-slice` | Frontend/Typed1 | usedDeclsOk: a used declaration may have any type | IR/Lc/LowerTests `typed1_usedDecl_slice` | |
+
+`Bounds1` asks every global of a unit, declarations included and used or
+not, to have a positive power-of-two alignment (`Bounds1.alignPow2`,
+`bounds1.align`; C17 6.2.8p4, so no valid program is rejected; moved from
+`Typed1` in PR 21's fourth review, as the frontend's `WellTyped` does not
+state it): the startup block of an object
+the units only declare has an alignment every declaration's divides
+(`C.InitBlock.objEnv`), the largest of them.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-align-pow2` | Frontend/Bounds1 | checkAlign: any alignment passes | IR/Lc/LowerTests `typed1_align_pow2` | not measured |
+## PR 21, round 1: `Typed1`'s sizes are those of the kept objects
+
+`Typed1.check` asks a type of positive size only of the objects a unit
+defines, or declares and uses (`C.usedSyms`, as `Lower.unit` keeps
+them): an unused declaration gets no startup block and is not lowered, so
+`double unused;` or `int unused[];` declared and never used does not stop
+compilation (`tests/slice1/accept/unused-double.c`,
+`unused-incomplete.c`, compiled by `Compile.PipelineTests`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `typed1-size-all-globals` | Frontend/Typed1 | Typed1.check: every global needs a positive size | IR/Lc/LowerTests `typed1_unused_decl_unsized` | Compile/PipelineTests (the `unused-*.c` sources; not measured) |
+
+## PR 21, round 1: the environment's objects are the live symbols'
+
+`Open.objsOf` lists the declarations (external linkage, no definition)
+of a symbol of the linked program (`C.Linked.syms`: some unit declares
+it and uses it), every declaration of it, used in its own unit or not,
+as `C.InitBlock.objEnv` asks of the environment's block; an object only
+declared, used by no unit, is not listed, so a normal link does not
+fail `declsFit` on it (as `extOf` intercepts used declarations only).
+The declarations of such an object that have no size (an array of
+unknown length) give their alignments (`Iface.objAligns`,
+`Open.objAlignsOf`), which `declsFit` checks against the object's
+address: `objEnv` aligns the block to every declaration's alignment.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `objsof-unused-decl` | Target/Open | objsOf: an unused declaration is listed | Target/OpenTests `iface_old_decl` | not measured |
+| `declsfit-objaligns` | Target/Open | declsFit: `objAligns` is not checked against the address | Target/OpenTests `decls_incomplete_misaligned` | not measured |
+| `ifaceof-objaligns` | Target/Open | ifaceOf: `objAligns := []` | Target/OpenTests `iface_incomplete_align` | not measured |
+
+## PR 21, round 1: the compiled unit's writable objects reach the link
+
+`tests/link-image/rw-main.c` compiled by `compileUnit` lists `y` in
+`Obj.writable`, and its `Obj.component` linked with a foreign `.rodata`
+`y` fails with `readOnlyObject "y"`, with a foreign `.data` `y` links
+(`Compile/LinkPipelineTests.lean`); `tests/link-image.sh` runs the same
+source end to end (`lean-cc --emit-c-unit`, `--check-image --c-unit`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `emit-drop-writable` | Backend/X64/Emit | emit: `writable := []` | Compile/LinkPipelineTests `rw_main_writable_link` | tests/link-image.sh (not measured) |
+| `obj-component-writable` | Backend/X64/Obj | Obj.component: `writable := []` | Compile/LinkPipelineTests `rw_main_writable_link` | tests/link-image.sh (not measured) |
+
+## PR 21, round 1: our pieces' alignment on the delivery path
+
+`ImageCheck.model` runs `LinkCheck.alignErrors` on `placements`: each of
+our units' pieces (`UnitPiece.align`, carried from the compiled
+section's `ObjSection.align` by `CUnit.unitOfObj`) with the base the
+image places it at. `tests/link-image.sh` refuses `alignedData` (a piece
+needing 64, printed without an alignment, after `odd.s`'s byte) with
+`ImageError.misaligned`, and passes the compiled `aligned-data.c` there.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagecheck-no-align` | Target/ImageCheck | model: no `alignErrors` of `placements` | Target/ImageTests `model_piece_align` | tests/link-image.sh (not measured) |
+| `cunit-drop-align` | Driver/CUnit | unitOfObj: the sections' alignment is dropped | tests/lean/DriverTests `unitOfObj_align` | not measured |
+
+## Lane T: large frame offsets through `ldImm`
+
+`ldRsp`, `stRsp` and `leaRsp` load an offset that does not fit 32 bits
+with `ldImm`, whose second form (`mov R, ~v; not R`) prints `2 ^ 63`
+(`Int64.minValue`, which the asm library cannot print). Frames of any
+size, `2 ^ 64` and above included (offsets modulo `2 ^ 64`), so emit
+code the checker accepts, and `NamesOk` bounds no frame and no immediate.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `frame-ldrsp-movimm` | Backend/X64/Frame | ldRsp: a large offset by one `movImm` | Proof/Emit/Tests `large_offsets_printable` | Proof/Emit/Home (proof), not measured |
+| `frame-strsp-movimm` | Backend/X64/Frame | stRsp: a large offset by one `movImm` | Proof/Emit/Tests `large_offsets_sweep` | Proof/Emit/Home (proof), not measured |
+
+## Lane T: the source limits of totality (`Names1`, `Bounds1`, static functions)
+
+`Main.TotalIntakeStatement` asks that every unit of the intake that is
+within the first slice's symbol names (`Frontend.Names1`) and bounds
+(`Frontend.Bounds1`) compiles. `Names1` rejects a used symbol that is not
+an ASCII identifier, `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
+reserves both; an `__asm__` label is outside C17), and two entities of
+the unit with one symbol. `Bounds1` rejects an object of the unit of
+`2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
+are no symbols or objects of the unit and are not checked. The slice
+rejects every static function without a body, whatever its `definition`
+field says.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-static-bodyless` | Frontend/Slice1 | checkStaticDecl: only a static function with `definition = .none` and no body is rejected | Slice1Tests `static_bodyless_rejected` | not measured |
+| `names1-reserved` | Frontend/Names1 | nameOk: `_GLOBAL_OFFSET_TABLE_` accepted | Slice1Tests `names1_got_rejected` | not measured |
+| `names1-ident` | Frontend/Names1 | nameOk: any label accepted | Slice1Tests `names1_label_rejected` | not measured |
+| `names1-prefix` | Frontend/Names1 | nameOk: `__vcc_…` accepted | Slice1Tests `names1_vcc_rejected` | not measured |
+| `names1-distinct` | Frontend/Names1 | check: no distinctness rejection | Slice1Tests `names1_distinct_rejected` | not measured |
+| `names1-init` | Frontend/Names1 | names: initialisers' address symbols not checked | Slice1Tests `names1_init_rejected` | not measured |
+| `names1-kept` | Frontend/Names1 | keptFunctions: every function checked | Slice1Tests `names1_unused_decl_accepted` | not measured |
+| `bounds1-size` | Frontend/Bounds1 | maxObjSize: `2 ^ 62 + 1` | Slice1Tests `bounds1_size_rejected` | not measured |
+| `bounds1-init` | Frontend/Bounds1 | checkGlobal: initialiser length not bounded | Slice1Tests `bounds1_init_rejected` | not measured |
+| `bounds1-kept` | Frontend/Bounds1 | checkGlobal: unused declarations bounded | Slice1Tests `bounds1_unused_decl_accepted` | not measured |
+| `bounds1-used-decl` | Frontend/Bounds1 | check: a used declaration never called is not bounded | Slice1Tests `bounds1_used_decl_rejected` | not measured |
+| `s1-nolink-bodyless` | Frontend/Slice1 | checkStaticDecl: only internal linkage, not no linkage (C17 6.2.2) | Slice1Tests `nolink_bodyless_rejected` | not measured |
+
+## PR 21, round 2: idling during an external call is unconditional
+
+`C.Step.envIdle` (and `Lc`'s, `Cfg`'s) needs no permission of the
+call's contract, and `envIdleBad` is gone: a finite step to `envWrong`
+at a pending call let the source excuse every continuation of the trace,
+a return the environment then makes included. A forbidden infinite idle
+is the source's silent divergence, which permits only a silently
+diverging target (`SemTestsR4.forbidden_idle_immediate_return`). The
+earlier blocks `c-r2-idle-contract`, `lc-idle-free`, `cfg-idle-free`
+(now: idling needs `diverge`) and `c-r4-idle-bad`, `lc-r4-idle-bad`,
+`cfg-r4-idle-bad` (now: `envIdleBad` restored) are rewritten in place.
+
+## PR 21, round 2: the statements' initial states match the loaded image
+
+The statements choose the source's initial state among `Main.ImageStart`
+(`C.openInit` with a startup memory matching the image, `Main.ImageMem`),
+and the safe-program corollary asks safety of those only. The startup
+memory `SemTestsR1.mE`, with a block of the environment's own static
+storage, is a `C.InitMem` but no `ImageMem` (`tests/lean/ImageStartTests.lean`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagemem-envstatic` | Main/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+
+## PR 21, round 2: the linked-image check of C units checks the fit of the foreign definitions
+
+`lean-cc --check-image --c-unit` carries the C units' source interface
+(`CUnit.ifaceOfC`, `Open.ifaceOf`) to `ImageCheck.checkFile`, which reports
+`ifaceProblems` (`Open.objsFit`, `Open.declsFit`; `checkFile_nil` gives
+both). Disabling the decision in `ifaceProblems` breaks `ifaceProblems_nil`
+(a proof), so the blocks below mutate what it decides and what it is
+given. `tests/link-image.sh` refuses the compiled `rw-main.c` against a
+1-byte (`ysmall.s`) and a misaligned (`ymis.s`) foreign `y`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `objsfit-size-image` | Target/Open | objsFit: any size fits | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as `objsfit-size`), tests/link-image.sh (not measured) |
+| `declsfit-align-image` | Target/Open | declsFit: no alignment | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as the declsFit block), tests/link-image.sh (not measured) |
+| `cunit-iface-empty` | Driver/CUnit | ifaceOfC: no units | tests/lean/DriverTests `ifaceOfC_objs` | tests/link-image.sh (not measured) |
+
+## PR 21, round 2: the statements' premises are satisfiable
+
+`Compile/LinkPipelineTests.lean` `id_unit_premises`: `int f(int x) {
+return x; }` compiled by `compileUnit`, placed and linked before a
+foreign startup component, satisfies the computable parts of the
+premises (`LinkedFrom`'s clauses, `wfErrors`, `Open.objsFit`,
+`Open.declsFit`, the entry `f` at the address of its label), checked by
+the interpreter (the kernel does not evaluate the asm library's checker,
+so `compileUnit`). `tests/lean/ImageStartTests.lean`
+`image_start_witness`: an initial state of the statements
+(`Main.ImageStart`) against the loaded fixture `LinkTests.fixtureL`, with
+a defined start (`StartupOK`), from which `main` is called in and
+returns 0 (a nonempty call/return trace).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagelabel-external-none` | Main/Correctness | imageLabel: no label for external linkage | tests/lean/ImageStartTests `mU_image` | statement-deps (golden) |
+| `entries-external-local` | Target/Open | entriesOf: external functions at the unit-qualified label | Compile/LinkPipelineTests `id_unit_premises` | not measured |
+
+## Milestone 3, lane F: C input through the verified pipeline in the driver
+
+The driver compiles C with `compileUnit` (`Driver/CUnit.lean`): unit tags
+from the file's stem, sanitized to the plain labels `Opts.TagOk` asks
+and distinct within an invocation; the foreign functions' contracts for
+the linked-image check from the units' prototyped declarations
+(`Open.extOf`); `compileUnit`'s rejections reported with their reasons.
+`Driver/Build.lean` states what the verified backend does not carry out
+(`verifiedUnhonoured`) and which links of C it refuses (`linkRefusal`:
+`-nostdlib -pie`, and a link with the C library under
+`-fvcc-require-image-check`). `tests/run.sh` covers the same behaviours
+end to end (not measured).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cunit-tag-chars` | Driver/CUnit | sanitizeTag keeps every character | tests/lean/DriverTests `tag_sanitized` | tests/run.sh (unit tags; not measured) |
+| `cunit-tag-prefix` | Driver/CUnit | sanitizeTag adds no `u_` prefix | tests/lean/DriverTests `tag_sanitized` | tests/run.sh (not measured) |
+| `cunit-unique-tag` | Driver/CUnit | uniqueTag keeps a used tag | tests/lean/DriverTests `unique_tag` | tests/run.sh (not measured) |
+| `cunit-foreign-arity` | Driver/CUnit | foreignOf: every arity 0 | tests/lean/DriverTests `foreign_arities` | tests/run.sh (freestanding links; not measured) |
+| `cunit-reject-reasons` | Driver/CUnit | errorMessage drops the reasons | tests/lean/DriverTests `rejection_reported` | tests/run.sh (bounds1.params; not measured) |
+| `build-frame-pointer` | Driver/Build | refuse `-fomit-frame-pointer` instead of `-fno-omit-frame-pointer` | tests/lean/DriverTests `verified_refusals` | tests/driver/flags.sh (not measured) |
+| `build-require-check` | Driver/Build | `-fvcc-require-image-check` refuses nothing | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
+| `build-free-pie` | Driver/Build | `-nostdlib -pie` not refused | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
+| `build-freestanding` | Driver/Build | `-nostdlib` not recognised as a freestanding link | tests/lean/DriverTests `link_refusals` | tests/run.sh (not measured) |
+
+## Integration K: one intake decision for `-fsyntax-only` and compilation
+
+`Compile.sourceCheck` (the first slice, `Bounds1`, `Names1`, `Typed1`,
+`Scoped1`) is called by `lower` and by the driver's `-fsyntax-only`
+(`Driver.frontendSlice1`), and accepts exactly the units of
+`TotalIntakeStatement` (`Main.sourceCheck_ok_iff`, a proof). Both report
+a rejection with `intakeMessage`; tests/run.sh runs `-fsyntax-only` and
+`-S` on `tests/slice1/reject/names1.c`. The driver's check after a link
+carries the C units' interface (`CUnit.ifaceOfTagged`), as
+`--check-image --c-unit` does; tests/link-image.sh links `rw-main.c`
+against an undersized and a misaligned foreign `y` (not measured).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cunit-error-differs` | Driver/CUnit | errorMessage: not `intakeMessage path` | tests/lean/DriverTests `intake_agrees` | tests/run.sh (not measured) |
+
+## PR 21, round 3
+
+The top-level caller's contract (`C.EnvSpec.topLevel`, checked by
+`ContractOK` with nothing pending); foreign static storage exposed through
+a call, announced by the response's operations (`Step.extRet` decodes the
+result after them; `Target/ForeignStaticTests.lean`); the linked-image
+check's refusal of pieces at address 0 (`ImageCheck.zeroPieceProblems`)
+and of declared arities that disagree with the units' prototypes
+(`ImageCheck.arityProblems`); the C units' tags from their paths
+(`CUnit.tagOf`); unused static prototypes (`Slice1.checkStaticDecl`); the
+foreign objects' loaded bytes (`Main.ImageMem`). The checker's decisions
+`zeroPieceProblems` and `arityProblems` have soundness proofs
+(`zeroPieceProblems_nil`, `arityProblems_nil`, carried by
+`checkFile_nil`), so a mutation that weakens them breaks a proof; the
+blocks below mutate them in the other direction (refusing good images)
+and what they are given. `tests/link-image.sh` refuses `get-main.c`
+linked with `ld -Ttext=0`, and checked with `--foreign=get:1`, and
+passes `a/io.c` with `b/io.c`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `toplevel-contract` | C/Step | ContractOK: no top-level caller's contract | C/SemTestsR5 `toplevel_zero_envBad` | not measured |
+| `extret-decode-before-ops` | C/Step | Step.extRet: the result decoded before the operations | Target/ForeignStaticTests `announce_step` | not measured |
+| `img-zero-piece` | Target/ImageCheck | zeroPieceProblems: low pieces refused too | Target/ImageTests `zero_piece_checked` | tests/link-image.sh (not measured) |
+| `img-arity-zero` | Target/ImageCheck | arityProblems: arity 0 refused | Target/ImageTests `arity_checked` | tests/link-image.sh (not measured) |
+| `img-arity-ignored` | Target/ImageCheck | ifaceProblems: arities not compared | Target/ImageTests `arity_checked` | tests/link-image.sh (not measured) |
+| `cunit-tag-stem` | Driver/CUnit | tagOf: the stem only | tests/lean/DriverTests `tagOf_distinct` | tests/link-image.sh (not measured) |
+| `s1-static-unused` | Frontend/Slice1 | checkStaticDecl: unused static prototypes rejected | tests/lean/Slice1Tests `static_unused_accepted` | tests/slice1 `accept/static-unused.c` (not measured) |
+| `imagemem-foreign-bytes` | Main/Correctness | ImageMem: foreign objects need not hold the loaded bytes | tests/lean/ImageStartTests `foreign_bytes_checked` | statement-deps (golden) |
+
+## Lane D: dynamically linked executables
+
+The reader's dynamic checks (`Elf.File.dynamicErrors`, `dynRelocErrors`,
+`pltSlot`, `pltSymbols`, `dynMeta`, `versionedDynName`), the loader's
+writes in the image (`ImageCheck.dynamicProblems`) and the open
+semantics' return addresses outside the image (`Open.EnvCode` in
+`Open.ForeignRet`; docs/design/LINKING.md, *Dynamically linked
+executables*). `open-ra-ext`'s, `elf-locals`' and `elf-dup-seen`'s hunks follow the
+changed code (`ForeignRet`'s new first conjunct; `rawSymbols` leaves out
+versioned dynamic names and records the dynamic and PLT names too). Run
+of 2026-12-13 (`-j 4`, the whole list): 550/550 killed (the two updated
+`elf-` hunks rerun after the first pass reported them `NOPATCH`). `tests/link-image.sh` also rejects the corresponding
+corrupted gcc-linked images (not measured as mutation kills).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `open-ra-envcode` | Target/Open | ForeignRet: return addresses only in the image's foreign code | OpenTests `fixture_libc_ret` | not measured |
+| `open-envcode-code` | Target/Open | EnvCode: may lie in the code range | OpenTests `fixture_libc_ret` | not measured |
+| `elf-dyn-bindnow` | Elf | dynamicErrors: lazy binding accepted | ElfTests `dyn_lazy` | tests/link-image.sh (not measured) |
+| `elf-dyn-interp` | Elf | dynamicErrors: any interpreter | ElfTests `dyn_interp` | tests/link-image.sh (not measured) |
+| `elf-dyn-symtab` | Elf | dynamicErrors: DT_SYMTAB unchecked | ElfTests `dyn_tables` | not measured |
+| `elf-dyn-jmprel` | Elf | dynamicErrors: DT_RELA/DT_JMPREL need name no section | ElfTests `dyn_tables` | not measured |
+| `elf-dyn-tags` | Elf | dynamicErrors: unknown tags accepted | ElfTests `dyn_tables` | not measured |
+| `elf-dynreloc-type` | Elf | dynRelocErrors: R_X86_64_RELATIVE accepted | ElfTests `dyn_relocs` | not measured |
+| `elf-dynreloc-field` | Elf | dynRelocErrors: a field in a section that is not writable | ElfTests `dyn_relocs` | not measured |
+| `elf-plt-disp` | Elf | pltSlot: displacement from the jmp's start | ElfTests `plt_symbols` | tests/link-image.sh (not measured) |
+| `elf-plt-gotcheck` | Elf | pltSymbols: GOT slot not checked against the lazy stub | ElfTests `plt_got` | tests/link-image.sh (not measured) |
+| `elf-dyn-meta` | Elf | dynMeta: `.dynsym` part of the program | ElfTests `dyn_meta` | not measured |
+| `elf-dyn-versioned` | Elf | versionedDynName: at any address | ElfTests `dyn_meta` | not measured |
+| `img-dyn-reloc` | ImageCheck | dynamicProblems: a relocation field in our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
+| `img-dyn-export` | ImageCheck | dynamicProblems: a dynamic symbol in our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
+| `img-dyn-relro` | ImageCheck | dynamicProblems: RELRO over our pieces | ElfTests `dyn_problems` | tests/link-image.sh (not measured) |
+
+## PR 21, round 6
+
+A foreign object no unit declares is private to the environment
+(`Open.image`'s visible ranges are our pieces and the objects the
+interface declares; `Open.footprint` still reserves every object symbol;
+`Target/ForeignPrivateTests.lean`); the synthetic `exit` frame records the
+entry stack pointer of the call (`Open.exitCtl`); the full open loader
+assumption with a resolved import and a call out
+(`Compile/OpenLoadedTests.lean`, `tc_loaded`, `tc_call_out`); no dynamic
+relocation into the loader's metadata (`Elf.File.loaderMeta`); every
+page of `PT_GNU_RELRO` mapped (`ImageCheck.relroCovered`); the driver's
+freestanding `main` from a unit compiled here (`CLinkCheck.mainProblem`),
+every staged write compared with the output (`checkAuxNotFinal`), and
+the linker outputs named after the staging name refused
+(`stagedLinkProblem`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r6-visible-all-objects` | Target/Open | image: every object symbol visible | Target/ForeignPrivateTests `count_private` | not measured |
+| `r6-visible-no-decls` | Target/Open | image: the declared foreign objects not visible | Target/ForeignPrivateTests `count_declared_visible` | Proof/Emit/Gaps (not measured) |
+| `r6-footprint-decls-only` | Target/Open | footprint: only the visible objects reserved | Target/ForeignPrivateTests `count_footprint` | statement-deps (golden) |
+| `r6-exit-frame-rsp` | Target/Open | exitCtl: the post-`main` rsp recorded | Target/OpenTests `exit_bound` | not measured |
+| `r6-boundary-unsat-import` | Target/Open | Boundary: unsatisfiable with an import | Compile/OpenLoadedTests `tc_loaded` | not measured |
+| `r6-extcall-no-slot` | Target/Open | Step.extCall: 16 bytes above rsp needed | Compile/OpenLoadedTests `tc_call_out` | not measured |
+| `r6-dyn-meta-reloc` | Target/Elf | dynRelocErrors: a field may meet the loader's metadata | Target/ElfTests `dyn_reloc_meta` | not measured |
+| `r6-dyn-meta-tags` | Target/Elf | loaderMeta: the DT_STRTAB range left out | Target/ElfTests `dyn_reloc_meta` | not measured |
+| `r6-relro-unmapped` | Target/ImageCheck | dynamicProblems: RELRO pages need not be mapped | Target/ElfTests `dyn_relro_unmapped` | not measured |
+| `r6-relro-gap` | Target/ImageCheck | relroCovered: gaps skipped | Target/ElfTests `dyn_relro_unmapped` | not measured |
+| `r6-drv-main-foreign` | Driver/CLinkCheck | mainProblem: units defining no `main` pass | tests/lean/DriverTests `freestanding_main` | tests/run.sh (not measured) |
+| `r6-drv-main-static` | Driver/CLinkCheck | mainProblem: a static `main` counts | tests/lean/DriverTests `freestanding_main` | not measured |
+| `r6-drv-timereport` | Driver/Build | unplannedWrites: the time report not compared with the output | tests/lean/DriverTests `staged_writes_named` | not measured |
+| `r6-drv-map-dir` | Driver/Build | stagedLinkProblem: `-Map=DIR` accepted | tests/lean/DriverTests `staged_link_derived` | tests/run.sh (not measured) |
+| `r6-drv-depfile` | Driver/Build | stagedLinkProblem: `--dependency-file` accepted | tests/lean/DriverTests `staged_link_derived` | tests/run.sh (not measured) |
+
+## PR 21, round 7
+
+The hash and version tags must name the allocated tables of their types
+inside loaded memory, whose walks stay in their tables and in the dynamic
+symbol table, and their ranges are loader metadata
+(`Elf.lookupTableErrors`, `Elf.File.loaderMeta`); the program-header
+table is mapped by the first loadable segment, and a `PT_PHDR` gives its
+address (`Elf.dynamicErrors`); an empty loadable segment covers no RELRO
+page (`ImageCheck.relroCovered`); the driver's alias check resolves
+dangling symlinks and refuses symlink loops (`Build.canonicalPath`); the
+freestanding startup calls the compiled `main` (`CheckImage.startCallProblemOf`);
+and one compiled unit with a resolved import meets `Main.LinkedFrom` and
+`Open.LinkLoaded` and takes a call/return trace with a call out
+(`tests/lean/CompiledLoadedTests.lean`). A mutation of `Open.Step.extRet`'s
+stack pointer (16 above the saved one) is rejected first by
+`Proof/Emit/SimEnv`, so it is not listed; the trace's other steps are
+fixed by the same proofs.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r7-dyn-tag-section` | Target/Elf | dynamicErrors: a lookup tag may name another address than its table | Target/ElfTests `dyn_lookup_tags` | tests/link-image.sh (not measured) |
+| `r7-dyn-meta-lookup` | Target/Elf | loaderMeta: the hash and version tables left out | Target/ElfTests `dyn_lookup_meta` | not measured |
+| `r7-dyn-hash-entry` | Target/Elf | lookupTableErrors: a DT_HASH entry may name no dynamic symbol | Target/ElfTests `dyn_lookup_walk` | not measured |
+| `r7-dyn-gnu-chain-end` | Target/Elf | lookupTableErrors: the GNU hash chain need not end in the table | Target/ElfTests `dyn_lookup_walk` | not measured |
+| `r7-dyn-versym-ndx` | Target/Elf | lookupTableErrors: a DT_VERSYM index may name no version | Target/ElfTests `dyn_lookup_walk` | not measured |
+| `r7-dyn-verneed-len` | Target/Elf | lookupTableErrors: the verneed chain may run past DT_VERNEEDNUM | Target/ElfTests `dyn_lookup_walk` | not measured |
+| `r7-dyn-phdr-mapped` | Target/Elf | dynamicErrors: the program headers need not be mapped | Target/ElfTests `dyn_phdr_mapped` | not measured |
+| `r7-dyn-pt-phdr` | Target/Elf | dynamicErrors: a PT_PHDR may give another address than AT_PHDR | Target/ElfTests `dyn_phdr_mapped` | tests/link-image.sh (not measured) |
+| `r7-relro-empty` | Target/ImageCheck | relroCovered: an empty segment covers its page | Target/ElfTests `dyn_relro_empty` | not measured |
+| `r7-drv-dangling` | Driver/Build | canonicalPath: a dangling symlink stands for its own name | tests/lean/DriverTests `aliases_dangling` | tests/run.sh (not measured) |
+| `r7-drv-symlink-loop` | Driver/Build | canonicalPath: a symlink loop resolves to a link of it | tests/lean/DriverTests `aliases_dangling` | not measured |
+| `r7-drv-start-dest` | Driver/CheckImage | startCallProblemOf: the startup may call another address than `main` | tests/lean/DriverTests `start_calls_main` | tests/run.sh (not measured) |
+| `r7-drv-start-ret` | Driver/CheckImage | startCallProblemOf: the return label need not follow the startup call | tests/lean/DriverTests `start_calls_main` | not measured |
+| `r7-cc-foreign-in-code` | Target/Open | Boundary.foreignInCode: the foreign code ends before the code's end | tests/lean/CompiledLoadedTests `cc_loaded'` | Compile/OpenLoadedTests (not measured) |
+| `r7-cc-iface-ext` | Target/Open | ifaceOf: no import listed | tests/lean/CompiledLoadedTests `cc_compiled` | not measured |
+| `r7-cc-linked-foreign` | Main/Correctness | LinkedFrom: the foreign components must be marked ours | tests/lean/CompiledLoadedTests `cc_linkedFrom` | not measured |
+
+## PR 21, round 8
+
+The image check's model links our units before the foreign component,
+the order of `Main.LinkedFrom` (`ImageCheck.model`, `model_link`,
+`checkFile_nil`); the driver's alias check keeps a symlink target's
+trailing whitespace (`Build.canonicalPath`); the reader checks that
+`DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH` name strings of the dynamic
+string table, bounds `DT_VERNEEDNUM`/`DT_VERDEFNUM` by their tables
+before walking them, asks a writable `.dynamic` with `DT_DEBUG`, and a
+power-of-two GNU hash Bloom word count (`Elf.dynamicErrors`,
+`Elf.lookupTableErrors`); an empty rounded RELRO range meets nothing, and
+`--loader-only` checks RELRO's page coverage (`ImageCheck.dynamicProblems`,
+`relroMapProblems`, `loaderFileProblems`). The existing mutations
+`imagecheck-no-align`, `r6-relro-unmapped` and `img-loader-start` were
+updated for the moved text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r8-model-order` | Target/ImageCheck | model: the foreign component linked before our units (`fc :: ours`) | Target/ImageTests `model_linkedFrom_order` | Target/ImageTests `model_link_order` (not measured) |
+| `r8-drv-readlink-trim` | Driver/Build | canonicalPath: readlink's output trimmed of all whitespace | tests/lean/DriverTests `aliases_trailing_space` | tests/run.sh (not measured) |
+| `r8-elf-name-offsets` | Target/Elf | dynamicErrors: DT_NEEDED/DT_RPATH/DT_RUNPATH offsets unchecked | Target/ElfTests `dyn_name_offsets` | tests/link-image.sh (not measured) |
+| `r8-elf-vernum-bound` | Target/Elf | lookupTableErrors: version counts not bounded by the table | Target/ElfTests `dyn_version_count` | not measured |
+| `r8-elf-debug-write` | Target/Elf | dynamicErrors: DT_DEBUG with a read-only `.dynamic` | Target/ElfTests `dyn_debug_writable` | not measured |
+| `r8-elf-bloom-pow2` | Target/Elf | lookupTableErrors: any positive Bloom word count | Target/ElfTests `dyn_gnu_bloom` | not measured |
+| `r8-relro-empty-range` | Target/ImageCheck | dynamicProblems: an empty rounded RELRO range checked for collisions | Target/ElfTests `dyn_relro_empty_range` | not measured |
+| `r8-loader-relro` | Target/ImageCheck | loaderFileProblems: RELRO page coverage not checked | Target/ElfTests `loader_relro_unmapped` | tests/link-image.sh (not measured) |
+
+## PR 21, round 9
+
+The reader accepts only `DT_RELA`/`DT_JMPREL` layouts glibc's range
+merging applies whole (`Elf.File.relaLayoutOk`: an empty `DT_RELA` at
+the end of `DT_JMPREL` is refused), requires `DT_PLTREL`, `DT_JMPREL` and
+`DT_PLTRELSZ` together, the interpreter's name mapped and readable at
+`PT_INTERP`'s `p_vaddr`, and every `DT_HASH` chain a bucket reaches to
+end at index 0 (`Elf.dynamicErrors`, `Elf.lookupTableErrors`);
+`--loader-only` refuses `PT_GNU_RELRO` over an executable segment with
+the test the full check applies (`ImageCheck.relroMeetsExec`,
+`relroExecProblems`, `loaderFileProblems`); the driver refuses a final
+link of objects alone under `-fvcc-require-image-check`
+(`Build.linkRefusal`, `objectOnlyLink`) and stages links under a short
+name independent of the output's (`Build.stagingName`, `stagingPath`).
+The existing mutations `r5-relro-seg-code` and `r8-loader-relro` were
+updated for the moved text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r9-elf-rela-layout` | Target/Elf | dynamicErrors: any DT_RELA/DT_JMPREL layout | Target/ElfTests `dyn_rela_layout` | tests/link-image.sh (not measured) |
+| `r9-elf-rela-empty-end` | Target/Elf | relaLayoutOk: an empty range at the end of the other accepted | Target/ElfTests `dyn_rela_layout` | tests/link-image.sh (not measured) |
+| `r9-elf-pltrel-alone` | Target/Elf | dynamicErrors: DT_PLTREL without DT_JMPREL and DT_PLTRELSZ | Target/ElfTests `dyn_pltrel_tags` | tests/link-image.sh (not measured) |
+| `r9-elf-interp-vaddr` | Target/Elf | dynamicErrors: PT_INTERP's p_vaddr unchecked | Target/ElfTests `dyn_interp_mapped` | tests/link-image.sh (not measured) |
+| `r9-elf-interp-read` | Target/Elf | dynamicErrors: the name at p_vaddr in an unreadable segment | Target/ElfTests `dyn_interp_mapped` | not measured |
+| `r9-elf-hash-cycle` | Target/Elf | lookupTableErrors: a DT_HASH chain may cycle | Target/ElfTests `dyn_hash_chains` | tests/link-image.sh (not measured) |
+| `r9-loader-relro-exec` | Target/ImageCheck | loaderFileProblems: RELRO over an executable segment not checked | Target/ElfTests `loader_relro_exec` | tests/link-image.sh (not measured) |
+| `r9-drv-object-only` | Driver/Build | linkRefusal: an object-only final link accepted under -fvcc-require-image-check | tests/lean/DriverTests `object_only_links` | tests/run.sh (not measured) |
+| `r9-drv-staging-name` | Driver/Build | stagingPath: the staging name includes the output's | tests/lean/DriverTests `staging_name_short` | tests/run.sh (not measured) |
+
+## PR 21, round 10
+
+Under `-fvcc-require-image-check` the driver refuses every final link of
+an executable for which the build plan compiles no C in the invocation
+(`Build.uncheckedFinalLink`, `Plan.linksExecutable`,
+`Plan.compiledUnits`; it was `objectOnlyLink`, which recognised only
+`.o` and `.a` inputs, so an `-l` archive or `lean-cc -S` assembly
+passed unchecked). The reader asks that no loadable segment but the
+first map `e_phoff` from the file (`Elf.File.phdrLoads`, `phdrAddr`:
+Linux passes the last such mapping as `AT_PHDR`), and a `DT_VERSYM`
+whenever `DT_VERNEED` or `DT_VERDEF` is present (`Elf.File.lookupTableErrors`;
+the converse was already checked), and refuses `DT_JMPREL` as the tail
+of `DT_RELA` (`Elf.File.relaLayoutOk`; GNU ld never emits it). The
+`DT_HASH` chain walk is a structural recursion with no list of `nc`
+steps per bucket (`Elf.File.hashWalk`, `hashBuckets`,
+`hashUnendedBucket`); the existing mutation `r9-elf-hash-cycle` was
+updated for the moved text. An empty executable segment meets no
+`PT_GNU_RELRO` range (`ImageCheck.relroMeetsExec`); the existing
+mutation `r5-relro-seg-code` was updated for the changed text. The existing mutation
+`r9-drv-object-only` was updated for the renamed predicate.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r10-drv-plan-unchecked` | Driver/Build | uncheckedFinalLink: decided by input kinds (objects, archives) again | tests/lean/DriverTests `object_only_links` | tests/run.sh (not measured) |
+| `r10-elf-phdr-unique` | Target/Elf | dynamicErrors: a second loadable segment may map e_phoff | Target/ElfTests `dyn_phdr_unique` | not measured |
+| `r10-elf-phdr-addr` | Target/Elf | phdrAddr: the first loadable segment's mapping, whatever else maps e_phoff | Target/ElfTests `dyn_phdr_unique` | not measured |
+| `r10-elf-versym-needed` | Target/Elf | lookupTableErrors: DT_VERNEED/DT_VERDEF without DT_VERSYM accepted | Target/ElfTests `dyn_versym_needed` | not measured |
+| `r10-elf-verdef-versym` | Target/Elf | lookupTableErrors: DT_VERDEF alone does not ask for DT_VERSYM | Target/ElfTests `dyn_versym_needed` | not measured |
+| `r10-elf-rela-tail` | Target/Elf | relaLayoutOk: DT_JMPREL as DT_RELA's tail accepted | Target/ElfTests `dyn_rela_tail` | not measured |
+| `r10-elf-hash-known-end` | Target/Elf | hashBuckets: a walk stopping at a known end taken for a cycle | Target/ElfTests `dyn_hash_many` | not measured |
+| `r10-elf-hash-last-bucket` | Target/Elf | hashUnendedBucket: the last bucket not walked | Target/ElfTests `dyn_hash_many` | not measured |
+| `r10-elf-hash-walk-bound` | Target/Elf | hashBuckets: a chain walked for fewer steps than its length | Target/ElfTests `dyn_hash_many` | not measured |
+| `r10-relro-empty-exec` | Target/ImageCheck | relroMeetsExec: an empty executable segment meets RELRO | Target/ElfTests `loader_relro_empty_exec` | not measured |

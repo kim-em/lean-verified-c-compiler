@@ -1,0 +1,319 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Select.Env
+
+/-!
+# The entry block
+
+The flat semantics enters a function with its temporaries zero and its
+arguments stored into their parameter slots (`Cfg.bindParams`); the `Mx`
+callee's registers hold anything but the arguments (`Mx.ArgsIn`). The
+selected entry block zeroes the temporaries' registers (`zeroTemps_ok`) and
+stores the arguments (`paramStores_ok`): to the same memory as
+`bindParams`, since the parameter slots lie in the new frame, outside
+every reserved and read-only byte.
+
+The arguments' widths: `ofAbiList_fit`, `argsFit_of_types`,
+`argsIn_exists`.
+
+Owner: lane D.
+-/
+
+namespace VerifiedCC.Backend.X64.Select
+
+open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
+open VerifiedCC.Bridge.Flat (touches writeBytes)
+
+/-- The parameter registers of the parameters `ps`, numbered from `k`. -/
+def pparams (ps : List (SlotId × Sty)) (k : Nat) : List (Bits × VReg) :=
+  (ps.zipIdx k).map fun p => (Mx.width p.1.2, paramReg p.2)
+
+theorem selFunc_params (f : Cfg.Func) : (selFunc f).params = pparams f.params 0 := rfl
+
+theorem argsIn_head {t : Sty} {r : VReg} {ρ : Regs} {x : BitVec t.width} :
+    (∃ h : t.width = (Mx.width t).n, low (Mx.width t) (ρ r) = h ▸ x) ↔ low (Mx.width t) (ρ r) = toW x := by
+  cases t <;> exact ⟨fun ⟨_, h⟩ => h, fun h => ⟨rfl, h⟩⟩
+
+theorem ofAbi_eq {t : Sty} {a : C.AbiVal} {v : BitVec t.width} (h : Cfg.ofAbi t a = some v) :
+    a = Cfg.FVal.abi ⟨t, v⟩ := by
+  obtain ⟨w, x⟩ := a
+  simp only [Cfg.ofAbi] at h
+  by_cases hw : w = t.width
+  · subst hw; simp only [↓reduceDIte, Option.some.injEq] at h; subst h; rfl
+  · simp [hw] at h
+
+theorem ofAbiList_fit : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C.AbiVal} {vs : List FVal},
+    Cfg.ofAbiList (ps.map (·.2)) args = some vs →
+      argsFit (pparams ps k) args = true ∧ args = vs.map Cfg.FVal.abi ∧ vs.map (·.1) = ps.map (·.2)
+  | [], _, [], vs, h => by simp only [List.map_nil, Cfg.ofAbiList, Option.some.injEq] at h; subst h; exact ⟨rfl, rfl, rfl⟩
+  | [], _, _ :: _, _, h => by simp [Cfg.ofAbiList] at h
+  | _ :: _, _, [], _, h => by simp [Cfg.ofAbiList] at h
+  | (s, t) :: ps, k, a :: args, vs, h => by
+      simp only [List.map_cons, Cfg.ofAbiList, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq] at h
+      obtain ⟨v, hv, vs', hvs, rfl⟩ := h
+      obtain ⟨h1, h2, h3⟩ := ofAbiList_fit ps (k + 1) hvs
+      have ha := ofAbi_eq hv
+      subst ha
+      refine ⟨?_, by simp [h2], by simp [h3]⟩
+      simp only [pparams, List.zipIdx_cons, List.map_cons, argsFit, Cfg.FVal.abi, Bool.and_eq_true, beq_iff_eq]
+      exact ⟨by cases t <;> rfl, h1⟩
+
+theorem argsFit_of_types : ∀ (ps : List (SlotId × Sty)) (k : Nat) {vs : List FVal},
+    vs.map (·.1) = ps.map (·.2) → argsFit (pparams ps k) (vs.map Cfg.FVal.abi) = true
+  | [], _, [], _ => rfl
+  | [], _, _ :: _, h => by simp at h
+  | _ :: _, _, [], h => by simp at h
+  | (s, t) :: ps, k, ⟨t', v⟩ :: vs, h => by
+      simp only [List.map_cons, List.cons.injEq] at h
+      obtain ⟨rfl, h⟩ := h
+      simp only [pparams, List.zipIdx_cons, List.map_cons, argsFit, Cfg.FVal.abi, Bool.and_eq_true, beq_iff_eq]
+      exact ⟨by cases t' <;> rfl, argsFit_of_types ps (k + 1) h⟩
+
+theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C.AbiVal},
+    argsFit (pparams ps k) args = true → ∃ vs, Cfg.ofAbiList (ps.map (·.2)) args = some vs
+  | [], _, [], _ => ⟨[], rfl⟩
+  | [], _, _ :: _, h => by simp [pparams, argsFit] at h
+  | _ :: _, _, [], h => by simp [pparams, argsFit] at h
+  | (s, t) :: ps, k, ⟨n, x⟩ :: args, h => by
+      simp only [pparams, List.zipIdx_cons, List.map_cons, argsFit, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨hn, h⟩ := h
+      obtain ⟨vs, hvs⟩ := argsFit_ofAbiList ps (k + 1) h
+      have hw : n = t.width := by rw [hn]; cases t <;> rfl
+      subst hw
+      exact ⟨⟨t, x⟩ :: vs, by simp [Cfg.ofAbiList, Cfg.ofAbi, hvs]⟩
+
+theorem ArgsIn.congr : ∀ {ps : List (Bits × VReg)} {vs : List C.AbiVal} {ρ ρ' : Regs},
+    (∀ p ∈ ps, ρ' p.2 = ρ p.2) → ArgsIn ps vs ρ → ArgsIn ps vs ρ'
+  | [], [], _, _, _, h => h
+  | (w, r) :: ps, ⟨n, x⟩ :: vs, ρ, ρ', he, ⟨h1, h2, h3⟩ => by
+      refine ⟨h1, ?_, ArgsIn.congr (fun p hp => he p (List.mem_cons_of_mem _ hp)) h3⟩
+      rw [he (w, r) (List.mem_cons_self ..)]; exact h2
+  | [], _ :: _, _, _, _, h | _ :: _, [], _, _, _, h => h.elim
+
+theorem mem_pparams {ps : List (SlotId × Sty)} {k : Nat} {p : Bits × VReg} (h : p ∈ pparams ps k) :
+    ∃ i, k ≤ i ∧ p.2 = paramReg i := by
+  simp only [pparams, List.mem_map] at h
+  obtain ⟨⟨q, i⟩, hq, rfl⟩ := h
+  exact ⟨i, (List.mem_zipIdx hq).1, rfl⟩
+
+theorem paramReg_inj {i j : Nat} (h : paramReg i = paramReg j) : i = j := by
+  have := congrArg VReg.id h; simp only [paramReg] at this; omega
+
+theorem argsIn_exists : ∀ (ps : List (SlotId × Sty)) (k : Nat) {vs : List FVal},
+    vs.map (·.1) = ps.map (·.2) → ∃ ρ, ArgsIn (pparams ps k) (vs.map Cfg.FVal.abi) ρ
+  | [], _, [], _ => ⟨fun _ => 0, trivial⟩
+  | [], _, _ :: _, h => by simp at h
+  | _ :: _, _, [], h => by simp at h
+  | (s, t) :: ps, k, ⟨t', v⟩ :: vs, h => by
+      simp only [List.map_cons, List.cons.injEq] at h
+      obtain ⟨rfl, h⟩ := h
+      obtain ⟨ρ, hρ⟩ := argsIn_exists ps (k + 1) h
+      refine ⟨ρ.set (paramReg k) ((toW v).setWidth 64), ?_⟩
+      simp only [pparams, List.zipIdx_cons, List.map_cons, Cfg.FVal.abi, ArgsIn]
+      obtain ⟨hh, hl⟩ := (argsIn_head (t := t') (r := paramReg k) (ρ := ρ.set (paramReg k) ((toW v).setWidth 64))
+        (x := v)).2 (by simp [Regs.set_same, low_setWidth])
+      refine ⟨hh, hl, ?_⟩
+      · refine ArgsIn.congr (fun p hp => ?_) hρ
+        obtain ⟨i, hi, he⟩ := mem_pparams hp
+        rw [he, Regs.set_other _ _ (fun e => by have := paramReg_inj e; omega)]
+
+/-! ### Zeroing the temporaries -/
+
+theorem tempReg_ne_paramReg {t : Sty} (x : Temp t) (i : Nat) : tempReg x ≠ paramReg i := by
+  intro h; have := congrArg VReg.id h; simp only [tempReg, paramReg] at this; omega
+
+theorem setW_zero (ρ : Regs) (w : Bits) (r : VReg) : ρ.setW w r (low w 0) = ρ.set r 0 := by
+  simp [Regs.setW, low]
+
+section
+
+variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem}
+
+theorem zeroList_ok : ∀ (L : List (Nat × Sty)) (a : Act),
+    ∃ ρ', execs P FL R a m (L.map fun p => .mov (Mx.width p.2) (tempReg (⟨p.1⟩ : Temp p.2)) (.imm 0)) = .ok (ρ', m) ∧
+      (∀ p ∈ L, ρ' (tempReg (⟨p.1⟩ : Temp p.2)) = 0) ∧
+      ∀ r, (∀ p ∈ L, r ≠ tempReg (⟨p.1⟩ : Temp p.2)) → ρ' r = a.regs r
+  | [], a => ⟨a.regs, rfl, by simp, fun _ _ => rfl⟩
+  | (i, t) :: L, a => by
+      obtain ⟨ρ', he, h0, hu⟩ := zeroList_ok L { a with regs := a.regs.set (tempReg (⟨i⟩ : Temp t)) 0 }
+      refine ⟨ρ', ?_, ?_, ?_⟩
+      · simp only [List.map_cons, execs, exec, readOp, Res.ok_bind, Res.pure_eq, setW_zero]
+        exact he
+      · intro p hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · by_cases hin : ∃ q ∈ L, tempReg (⟨i⟩ : Temp t) = tempReg (⟨q.1⟩ : Temp q.2)
+          · obtain ⟨q, hq, he⟩ := hin; rw [he]; exact h0 q hq
+          · rw [hu _ (fun q hq he => hin ⟨q, hq, he⟩)]; exact Regs.set_same _ _ _
+        · exact h0 p hp
+      · intro r hr
+        rw [hu r (fun p hp => hr p (List.mem_cons_of_mem _ hp))]
+        exact Regs.set_other _ _ (hr (i, t) (List.mem_cons_self ..))
+
+theorem ofFTemps_zero (t : Sty) (x : Temp t) : ofFTemps FTemps.zero t x = 0 := by
+  cases t <;> rfl
+
+theorem zeroTemps_ok (f : Cfg.Func) (a : Act) :
+    ∃ ρ', execs P FL R a m (zeroTemps f) = .ok (ρ', m) ∧ RegsOn (funcTemps f) (ofFTemps FTemps.zero) ρ' ∧
+      ∀ i, ρ' (paramReg i) = a.regs (paramReg i) := by
+  obtain ⟨ρ', he, h0, hu⟩ := zeroList_ok (P := P) (FL := FL) (R := R) (m := m) (funcTemps f) a
+  refine ⟨ρ', he, fun t x hx => ?_, fun i => hu _ fun p _ e => tempReg_ne_paramReg _ i e.symm⟩
+  rw [ofFTemps_zero]
+  have := h0 _ hx
+  simp only at this
+  rw [show (⟨x.idx⟩ : Temp t) = x from rfl] at this
+  rw [this]; simp [low]
+
+end
+
+/-! ### Storing the arguments -/
+
+theorem addrOf_slot {FL : FlatLayout} {a : Act} {s : SlotId} {o : Nat} (ho : a.frame.slotOff s = some o)
+    (hB : a.base < 2 ^ 64) : addrOf FL a { base := .slot s } = some (a.base - o) := by
+  simp only [addrOf, baseVal, ho, Option.map_some, Option.some.injEq]
+  simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ _) hB)]
+
+theorem touches_false {R : Nat → Bool} {a n : Nat} (h : ∀ i, i < n → R (a + i) = false) : touches R a n = false := by
+  unfold touches
+  rw [Bool.eq_false_iff]
+  intro h'
+  obtain ⟨i, hi, hr⟩ := List.any_eq_true.mp h'
+  rw [h i (List.mem_range.mp hi)] at hr
+  cases hr
+
+theorem length_mxBytesOf (w : Bits) (v : BitVec 64) : (Mx.bytesOf w v).length = w.bytes := by
+  simp [Mx.bytesOf]
+
+/-- A store of an argument into its parameter slot does what
+`bindParams`'s write does: the slot lies in the frame, outside every
+reserved byte, and the frame's bytes writable (`hro`). -/
+theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
+    {fl : FrameLayout} (hslots : a.fn.slots = fn.slots) (hfr : a.frame = fl) (hfl : fl.WF fn)
+    (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
+    (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true) :
+    ∀ (ps : List (SlotId × Sty)) (k : Nat) {m m' : FMem} {vs : List FVal}, (∀ p ∈ ps, paramOkB fn p = true) →
+      ArgsIn (pparams ps k) (vs.map Cfg.FVal.abi) a.regs →
+      Cfg.bindParams (Cfg.slotAddrAt fl a.base) m ps vs = some m' →
+      execs P FL (fun x => a.reserved x || stkR x) a m
+        ((ps.zipIdx k).map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2))) =
+        .ok (a.regs, m')
+  | [], _, m, m', vs, _, _, hb => by
+      cases vs with
+      | nil => simp only [Cfg.bindParams, Option.some.injEq] at hb; subst hb; rfl
+      | cons => simp [Cfg.bindParams] at hb
+  | (s, t) :: ps, k, m, m', vs, hp, hin, hb => by
+      cases vs with
+      | nil => simp [Cfg.bindParams] at hb
+      | cons v vs =>
+      obtain ⟨t', x⟩ := v
+      simp only [Cfg.bindParams] at hb
+      split at hb
+      · rename_i htt
+        subst htt
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Cfg.slotAddrAt, Option.map_eq_some_iff] at hb
+        obtain ⟨_, ⟨o, ho, rfl⟩, m₁, hw, hb⟩ := hb
+        simp only [pparams, List.zipIdx_cons, List.map_cons, ArgsIn, Cfg.FVal.abi] at hin
+        obtain ⟨hh, hl, hin⟩ := hin
+        have hl' := (argsIn_head (t := t') (r := paramReg k) (ρ := a.regs) (x := x)).1 ⟨hh, hl⟩
+        obtain ⟨d, hd, hdp⟩ := List.any_eq_true.mp (hp (s, t') (List.mem_cons_self ..))
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hdp
+        obtain ⟨hid, hsz⟩ := hdp
+        subst hid
+        obtain ⟨o', ho', hdo, hof, -⟩ := hfl.slot d hd
+        rw [ho] at ho'
+        obtain rfl : o = o' := Option.some.inj ho'
+        have hoB : o ≤ a.base := by omega
+        have hbytes := bytesOf_low t' (a.regs (paramReg k)) x hl'
+        have hlen : (Mx.bytesOf (width t') (a.regs (paramReg k))).length = (width t').bytes := length_mxBytesOf _ _
+        have hin_slot : ∀ i, i < (width t').bytes → a.inSlot (a.base - o + i) = true := by
+          intro i hi
+          refine List.any_eq_true.mpr ⟨d, hslots ▸ hd, ?_⟩
+          rw [hfr, ho]
+          simp only [Bool.and_eq_true, decide_eq_true_eq]
+          omega
+        have hR : touches (fun x => a.reserved x || stkR x) (a.base - o) (Mx.bytesOf (width t') (a.regs (paramReg k))).length
+            = false := by
+          rw [hlen]
+          refine touches_false fun i hi => ?_
+          simp only [Act.reserved, hin_slot i hi, Bool.not_true, Bool.and_false, Bool.false_or]
+          rw [Bool.eq_false_iff]
+          intro h'
+          have := hstk _ h'
+          omega
+        have hW : touches (fun x => !writable P FL a.heap x) (a.base - o)
+            (Mx.bytesOf (width t') (a.regs (paramReg k))).length = false := by
+          rw [hlen]
+          refine touches_false fun i hi => ?_
+          rw [hro _ (by omega) (by omega)]; rfl
+        have hst : Mx.storeBytes (fun x => a.reserved x || stkR x) (fun x => !writable P FL a.heap x) m (a.base - o)
+            (Mx.bytesOf (width t') (a.regs (paramReg k))) = .ok m₁ := by
+          unfold Mx.storeBytes
+          rw [hR, hW, hbytes]
+          simp only [Bool.or_false, Bool.false_eq_true, ↓reduceIte, hw]
+        have hao : addrOf FL a { base := .slot d.id } = some (a.base - o) := addrOf_slot (hfr ▸ ho) hB
+        simp only [List.zipIdx_cons, List.map_cons, execs, exec, readOp, Res.ok_bind, hao, Res.ofOption_some, hst,
+          Res.pure_eq]
+        exact paramStores_ok hslots hfr hfl hB hsize hstk hro ps (k + 1) (fun q hq => hp q (List.mem_cons_of_mem _ hq))
+          hin hb
+      · cases hb
+
+/-- The entry block's code: the temporaries' registers zero, the
+arguments in their parameter slots, as `bindParams` stores them. -/
+theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
+    {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc fn) (hfr : a.frame = fl)
+    (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
+    (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true)
+    (hpar : ∀ p ∈ fn.params, paramOkB fn p = true)
+    (hin : ArgsIn (selFunc fn).params (vs.map Cfg.FVal.abi) a.regs)
+    (hb : Cfg.bindParams (Cfg.slotAddrAt fl a.base) m fn.params vs = some m') :
+    ∃ ρ', execs P FL (fun x => a.reserved x || stkR x) a m (entryBlock fn).body = .ok (ρ', m') ∧
+      RegsOn (funcTemps fn) (ofFTemps FTemps.zero) ρ' := by
+  obtain ⟨ρz, hz, hon, hpr⟩ := zeroTemps_ok (P := P) (FL := FL) (R := fun x => a.reserved x || stkR x) (m := m) fn a
+  refine ⟨ρz, ?_, hon⟩
+  simp only [entryBlock]
+  rw [execs_append hz]
+  have hin' : ArgsIn (pparams fn.params 0) (vs.map Cfg.FVal.abi) ρz :=
+    ArgsIn.congr (fun p hp => by obtain ⟨i, -, he⟩ := mem_pparams hp; rw [he]; exact hpr i) hin
+  have hsl : ({ a with regs := ρz } : Act).fn.slots = fn.slots := by simp [hfn, selFunc]
+  exact paramStores_ok (a := { a with regs := ρz }) hsl hfr hfl hB hsize hstk hro fn.params 0 hpar hin' hb
+
+theorem writeBytes_some {m : FMem} {a : Nat} {bs : List (BitVec 8)} (h : ∀ i, i < bs.length → (m (a + i)).isSome) :
+    ∃ m', writeBytes m a bs = some m' := by
+  unfold writeBytes
+  have hall : ((List.range bs.length).all fun i => (m (a + i)).isSome) = true :=
+    List.all_eq_true.mpr fun i hi => h i (List.mem_range.mp hi)
+  simp only [hall, ↓reduceIte]
+  exact ⟨_, rfl⟩
+
+theorem length_flatBytesOf {w : Nat} (v : BitVec w) (n : Nat) : (Flat.bytesOf v n).length = n := by
+  simp [Flat.bytesOf]
+
+/-- With the stack mapped, `bindParams` stores the arguments of a call in
+(their types the parameters'). -/
+theorem bindParams_some {FL : FlatLayout} {fn : Cfg.Func} {fl : FrameLayout} {B : Nat} (hfl : fl.WF fn)
+    (hlo : FL.stackLo + fl.size ≤ B) (htop : B ≤ FL.top) :
+    ∀ (ps : List (SlotId × Sty)) {m : FMem} {vs : List FVal}, (∀ p ∈ ps, paramOkB fn p = true) →
+      vs.map (·.1) = ps.map (·.2) → Mapped FL m → ∃ m', Cfg.bindParams (Cfg.slotAddrAt fl B) m ps vs = some m'
+  | [], m, [], _, _, _ => ⟨m, rfl⟩
+  | [], _, _ :: _, _, h, _ => by simp at h
+  | _ :: _, _, [], _, h, _ => by simp at h
+  | (s, t) :: ps, m, ⟨t', x⟩ :: vs, hp, h, hm => by
+      simp only [List.map_cons, List.cons.injEq] at h
+      obtain ⟨rfl, h⟩ := h
+      obtain ⟨d, hd, hdp⟩ := List.any_eq_true.mp (hp (s, t') (List.mem_cons_self ..))
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hdp
+      obtain ⟨hid, hsz⟩ := hdp
+      subst hid
+      obtain ⟨o, ho, hdo, hof, -⟩ := hfl.slot d hd
+      have hw8 : t'.width / 8 = (width t').bytes := (width_bytes t').symm
+      obtain ⟨m₁, hw⟩ := writeBytes_some (m := m) (a := B - o) (bs := Flat.bytesOf x (t'.width / 8)) (by
+        intro i hi
+        rw [length_flatBytesOf, hw8] at hi
+        exact hm _ (by omega) (by omega))
+      obtain ⟨m', hb⟩ := bindParams_some hfl hlo htop ps (fun q hq => hp q (List.mem_cons_of_mem _ hq)) h
+        (hm.dom (writeBytes_dom hw))
+      exact ⟨m', by simp [Cfg.bindParams, Cfg.slotAddrAt, ho, hw, hb]⟩
+
+end VerifiedCC.Backend.X64.Select

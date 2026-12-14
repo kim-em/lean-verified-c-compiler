@@ -1,0 +1,134 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Progress.Stmt
+import VerifiedCC.Proof.CStep.Alloc
+
+/-!
+# The invariant of memory, scopes and frames under the steps
+
+How `MemOK` (the memory invariant, the scopes, the suspended frames) and
+`ActOK` follow a step: a memory operation that keeps the invariant and
+the blocks (`MemOK.pres`), leaving scopes (`MemOK.freeAll`), entering a
+block (`MemOK.enter`), suspending a full expression at a call
+(`suspend`), and resuming one (`resume`).
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.Proof.Progress
+
+open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+
+variable {L : Linked}
+
+/-- Every block of `m` is a block of `m'` of the same size. -/
+def SizeKeep (m m' : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size
+
+theorem Keep.sizeKeep {m m' : Mem} (h : Keep m m') : SizeKeep m m' := fun b blk hb => by
+  obtain ⟨blk', h1, h2, -⟩ := h b blk hb; exact ⟨blk', h1, h2⟩
+
+theorem ActOK.sk {a : Act} {m m' : Mem} (h : ActOK L a m) (hk : SizeKeep m m') : ActOK L a m' := by
+  refine ⟨h.sizes, fun x b hx => ?_⟩
+  obtain ⟨lv, blk, hlv, hb, hs⟩ := h.bound x b hx
+  obtain ⟨blk', hb', hs'⟩ := hk b blk hb
+  exact ⟨lv, blk', hlv, hb', by rw [hs']; exact hs⟩
+
+theorem SuspOK.sk {m m' : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} (h : SuspOK L m e c k a)
+    (hk : SizeKeep m m') : SuspOK L m' e c k a := ⟨h.1.sk hk, h.2⟩
+
+theorem FrameOK.sk {m m' : Mem} {f : Frame} (h : FrameOK L m f) (hk : SizeKeep m m') : FrameOK L m' f := by
+  cases f with
+  | internal => exact SuspOK.sk h hk
+  | pending => exact SuspOK.sk h hk
+
+theorem ScopesOK.keep {m m' : Mem} {bs : List BlockId} (h : ScopesOK m bs) (hk : Keep m m') : ScopesOK m' bs :=
+  ⟨h.1, fun b hb => keep_alive_unit hk (h.2 b hb)⟩
+
+/-- A memory change that keeps the invariant and the blocks. -/
+theorem MemOK.pres {m m' : Mem} {cur : List BlockId} {stk : List Frame} (h : MemOK L m cur stk) (hp : Pres m m') :
+    MemOK L m' cur stk ∧ Keep m m' := by
+  obtain ⟨hw', hk⟩ := hp h.1
+  exact ⟨⟨hw', h.2.1.keep hk, fun f hf => (h.2.2 f hf).sk (Keep.sizeKeep hk)⟩, hk⟩
+
+/-- Leaving scopes. -/
+theorem MemOK.freeAll {m : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOK L m (bs ++ cur) stk) :
+    MemOK L (m.freeAll bs) cur stk ∧ SizeKeep m (m.freeAll bs) := by
+  obtain ⟨hw, ⟨hnd, hal⟩, hfr⟩ := h
+  rw [List.append_assoc] at hnd hal
+  obtain ⟨hnd₁, hnd₂, hdis⟩ := List.nodup_append.1 hnd
+  have hld : LiveDistinct m bs := ⟨hnd₁, fun b hb => by
+    obtain ⟨blk, h1, h2, -⟩ := hal b (List.mem_append_left _ hb); exact ⟨blk, h1, h2⟩⟩
+  obtain ⟨hw', hrest, hsz⟩ := freeAll_pres bs hw hld
+  have hsk : SizeKeep m (m.freeAll bs) := fun b blk hb => by
+    obtain ⟨x', h1, h2, -⟩ := hsz b blk hb; exact ⟨x', h1, h2⟩
+  refine ⟨⟨hw', ⟨hnd₂, fun b hb => ?_⟩, fun f hf => (hfr f hf).sk hsk⟩, hsk⟩
+  obtain ⟨blk, h1, h2, h3⟩ := hal b (List.mem_append_right _ hb)
+  exact ⟨blk, hrest b blk (fun h' => hdis b h' b hb rfl) h1, h2, h3⟩
+
+/-- Entering a block, or a function: new scopes of fresh blocks. -/
+theorem MemOK.enter {m m' : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOK L m cur stk)
+    (hw' : MInv m') (hk : Keep m m') (hnd : bs.Nodup) (hfresh : ∀ b ∈ bs, m.next ≤ b)
+    (hlive : ∀ b ∈ bs, ∃ blk, m'.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit) :
+    MemOK L m' (bs ++ cur) stk := by
+  obtain ⟨hw, ⟨hnd₀, hal⟩, hfr⟩ := h
+  refine ⟨hw', ⟨?_, fun b hb => ?_⟩, fun f hf => (hfr f hf).sk (Keep.sizeKeep hk)⟩
+  · rw [List.append_assoc]
+    refine List.nodup_append.2 ⟨hnd, hnd₀, fun x hx y hy hxy => ?_⟩
+    subst hxy
+    obtain ⟨blk, h1, -⟩ := hal x hy
+    exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (hw.lt_next h1) (hfresh x hx))
+  · rw [List.append_assoc] at hb
+    rcases List.mem_append.1 hb with hb | hb
+    · exact hlive b hb
+    · exact keep_alive_unit hk (hal b hb)
+
+/-! ### Frames -/
+
+theorem stkScopes_cons (f : Frame) (stk : List Frame) : stkScopes (f :: stk) = Frame.scopes f ++ stkScopes stk := rfl
+
+theorem recordEv_scopes : ∀ (stk : List Frame) (ev : Event), stkScopes (recordEv stk ev) = stkScopes stk
+  | [], _ => rfl
+  | .internal .. :: _, _ => rfl
+  | .pending .. :: _, _ => rfl
+
+theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f ∈ stk, FrameOK L m f) →
+    ∀ f ∈ recordEv stk ev, FrameOK L m f
+  | [], _, h => h
+  | .internal .. :: _, _, h => h
+  | .pending f₀ args hist rt e c k a :: stk, _, h => fun f hf => by
+    rcases List.mem_cons.1 hf with rfl | hf
+    · exact h (.pending f₀ args hist rt e c k a) (List.mem_cons_self ..)
+    · exact h f (List.mem_cons_of_mem _ hf)
+
+theorem MemOK.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev : Event) (h : MemOK L m cur stk) :
+    MemOK L m cur (recordEv stk ev) :=
+  ⟨h.1, by rw [recordEv_scopes]; exact h.2.1, recordEv_frames ev h.2.2⟩
+
+/-- Suspending the current full expression at a call. -/
+theorem suspend {e fe e' : RExpr} {fps : Footprint} {c : ExprCont} {a : Act} {m : Mem} {P : Program}
+    {B : List String} {k : Cont} (hp : Plug e fe (.hole fps) e') (hP : L.units[a.unit]? = some P)
+    (hact : ActOK L a m) (he : GR L a e) (hh : e.holes = 0) (hl : c = .discard ∨ NotLv e) (hc : GoodC L P a B c)
+    (hk : GoodK P a B k) : SuspOK L m e' c k a := by
+  refine ⟨hact, P, B, hP, (plug_GR hp he).2 .hole, ?_, ?_, hc, hk⟩
+  · have h₁ := hp.holes; have h₂ := hp.holes_le
+    simp only [RExpr.holes] at h₁; omega
+  · rcases hl with hl | hl
+    · exact .inl hl
+    · exact .inr (plug_notLv hp hl fun _ => trivial)
+
+/-- Resuming a suspended full expression with a value. -/
+theorem resume {e e' : RExpr} {fp : Footprint} {v : Val} {fp' : Footprint} {c : ExprCont} {a : Act} {m : Mem}
+    {k : Cont} (hp : Plug e (.hole fp) (.val v fp') e') (h : SuspOK L m e c k a) :
+    ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e' ∧ e'.holes = 0 ∧ (c = .discard ∨ NotLv e') ∧
+      GoodC L P a B c ∧ GoodK P a B k := by
+  obtain ⟨hact, P, B, hP, he, hh, hl, hc, hk⟩ := h
+  refine ⟨hact, P, B, hP, (plug_GR hp he).2 .val, ?_, ?_, hc, hk⟩
+  · have h₁ := hp.holes; simp only [RExpr.holes] at h₁; omega
+  · rcases hl with hl | hl
+    · exact .inl hl
+    · exact .inr (plug_notLv hp hl fun _ => trivial)
+
+end VerifiedCC.Proof.Progress

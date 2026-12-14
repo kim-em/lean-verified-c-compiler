@@ -44,6 +44,7 @@ printf '#include <inc.h>\n#include "missing.h"\n\t.text\n' > "$tmpl/mg.S"
 printf '#define INC 1\n' > "$tmpl/inc/inc.h"
 printf '#warning probe\n\t.text\n' > "$tmpl/warn.S"
 printf '#include "hdr.h"\nint x = RESULT + 41;\n' > "$tmpl/t.c"
+printf 'int fa(int v) { return v + 1; }\n' > "$tmpl/a.c"
 printf '/* c */ X Y __FILE__ __OPTIMIZE__\n' > "$tmpl/macros.S"
 cp "$tmpl/f.s" "$tmpl/notes.txt"
 printf '{ global: *; };\n' > "$tmpl/vers.map"
@@ -186,24 +187,24 @@ else fail "unknown -f flag: $(head -1 "$out/e")"; fi
 echo "# code-generation settings reach the backend"
 # The settings are passed to the backend with each input; one it does not
 # carry out is refused before anything runs, never accepted unseen
-# (docs/DRIVER.md, Code-generation settings). The fixture inputs go
-# through the placeholder backend.
+# (docs/DRIVER.md, Code-generation settings). C inputs go through the
+# verified backend (compileUnit).
 for f in -fvisibility=hidden -fvisibility=protected -ffunction-sections -fdata-sections -g -g3 \
-         -fexceptions -funwind-tables -fasynchronous-unwind-tables -fno-plt -fomit-frame-pointer \
+         -fexceptions -funwind-tables -fasynchronous-unwind-tables -fno-plt -fno-omit-frame-pointer \
          "-funwind-tables -fno-asynchronous-unwind-tables" "-fasynchronous-unwind-tables -fno-unwind-tables"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" $f -c --fixture=two-unit/a -o fx.o 2>"$out/cg.err"); then
-    fail "$f with the placeholder backend: accepted although it is not carried out"
-  elif ! grep -qF -- "'${f%% *}'" "$out/cg.err"; then fail "$f with the placeholder backend: $(head -1 "$out/cg.err")"
-  elif [ -e "$work/fx.o" ]; then fail "$f with the placeholder backend: an output was written"
-  else pass "$f refused by the placeholder backend, which does not carry it out"; fi
+  if (cd "$work" && "$cc" $f -c a.c -o fx.o 2>"$out/cg.err"); then
+    fail "$f with the verified backend: accepted although it is not carried out"
+  elif ! grep -qF -- "'${f%% *}' is not supported: the verified backend" "$out/cg.err"; then fail "$f with the verified backend: $(head -1 "$out/cg.err")"
+  elif [ -e "$work/fx.o" ]; then fail "$f with the verified backend: an output was written"
+  else pass "$f refused by the verified backend, which does not carry it out"; fi
 done
-for f in -O2 -fno-omit-frame-pointer -fpie -fno-pie -fno-builtin -ffreestanding -fno-unwind-tables \
+for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables \
          -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
-  (cd "$work" && "$cc" "$f" -c --fixture=two-unit/a -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \
-    && pass "$f honoured by the placeholder backend" || fail "$f with the placeholder backend: $(head -1 "$out/cg.err")"
+  (cd "$work" && "$cc" "$f" -c a.c -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \
+    && pass "$f honoured by the verified backend" || fail "$f with the verified backend: $(head -1 "$out/cg.err")"
 done
 
 echo "# machine (-m)"
@@ -354,7 +355,7 @@ grep -q '^\. hdr.h' "$out/hg.err" && grep -q '^\. hdr.h' "$out/hl.err" \
 rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/f.s" "$work/a.s"
 # gcc carries this out, overwriting the input a.s with the saved assembly
 # of the other input and then assembling that; lean-cc refuses it.
-if (cd "$work" && "$cc" -c -save-temps --fixture=two-unit/a a.s 2>"$out/ow.err"); then
+if (cd "$work" && "$cc" -c -save-temps a.c a.s 2>"$out/ow.err"); then
   fail "-c -save-temps: a saved intermediate overwrote an input"
 elif cmp -s "$tmpl/f.s" "$work/a.s" && grep -q "input file 'a.s'" "$out/ow.err" && [ ! -e "$work/a.o" ]; then
   pass "-c -save-temps: an intermediate named like another input is refused, the input intact"
@@ -389,7 +390,7 @@ refused_overwrite "-MM -Wp,-MF naming the input" main.S -MM -Wp,-MF,main.S main.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 refused_overwrite "-c -MD on assembly with -Wp,-MD naming an input" f.s -c -Wp,-MD,f.s main.S f.s
 rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-S of a fixture whose output names an input" a.s -S --fixture=two-unit/a a.s
+refused_overwrite "-S of C whose output names an input" a.s -S a.c a.s
 rm -rf "$work"; cp -a "$tmpl" "$work"
 refused_overwrite "-Wl,-Map naming an input" lib.o main.S lib.o -Wl,-Map,lib.o -o prog
 rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -425,7 +426,7 @@ rm -f "$work/tools/used"
   && pass "-Btools/custom: lean-cc assembles with tools/customas" || fail "-Btools/custom: $(head -1 "$out/ow.err")"
 rm -rf "$work"; cp -a "$tmpl" "$work"; mv "$work/a.s" "$work/input.s"; ln "$work/input.s" "$work/a.s"
 cp "$work/input.s" "$out/input.s.orig"
-if (cd "$work" && "$cc" -c -save-temps --fixture=two-unit/a input.s 2>"$out/ow.err"); then
+if (cd "$work" && "$cc" -c -save-temps a.c input.s 2>"$out/ow.err"); then
   fail "-save-temps writing a hard link of an input: accepted"
 elif cmp -s "$out/input.s.orig" "$work/input.s" && grep -q "input file 'input.s'" "$out/ow.err"; then
   pass "-save-temps writing a hard link of an input: refused, the input intact"
@@ -567,8 +568,12 @@ for q in -print-prog-name=ld -print-prog-name=ld.gold -print-file-name=libc.so; 
   [ "$("$cc" -fuse-ld=gold "$q")" == "$(gcc -fuse-ld=gold "$q")" ] \
     && pass "-fuse-ld=gold $q as gcc" || fail "-fuse-ld=gold $q: $("$cc" -fuse-ld=gold "$q") vs $(gcc -fuse-ld=gold "$q")"
 done
-(cd "$work" && "$cc" -B tools/ -c --fixture=two-unit/a -o fx.o) && [ -s "$work/tools/used" ] \
-  && pass "-B: the selected assembler assembles generated code too" || fail "-B: generated code assembled by another assembler"
+# With C input, -B is refused (lean-c-frontend's preprocessor cannot be
+# selected with it), so the generated code is never assembled by a tool
+# the frontend did not see; nothing is written.
+(cd "$work" && "$cc" -B tools/ -c a.c -o fx.o 2>"$out/b.err") && fail "-B with C input: accepted" \
+  || { grep -q "is not supported with C input" "$out/b.err" && [ ! -e "$work/fx.o" ] && [ ! -e "$work/tools/used" ] \
+       && pass "-B with C input: refused before anything runs" || fail "-B with C input: $(head -1 "$out/b.err")"; }
 rm -f "$work/tools/used"
 (cd "$work" && "$cc" -B tools/ -c f.s -o l.o) && [ -s "$work/tools/used" ] \
   && pass "-B: the selected assembler assembles user assembly" || fail "-B: user assembly"
@@ -707,13 +712,13 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -### main.S f.s -o prog 2>"$out/dry.err") && [ ! -e "$work/prog" ] \
   && grep -q '^ "gcc" .*"-o" "prog"$' "$out/dry.err" && pass "-### prints the steps and runs none" || fail "-###"
-(cd "$work" && "$cc" -### --fixture=two-unit/a -c -o fx.o 2>"$out/dry2.err") && [ ! -e "$work/fx.o" ] \
-  && grep -q '"lean-cc" "-cc1" "two-unit/a"' "$out/dry2.err" && pass "-### shows the in-process compilation" || fail "-### compile"
+(cd "$work" && "$cc" -### a.c -c -o fx.o 2>"$out/dry2.err") && [ ! -e "$work/fx.o" ] \
+  && grep -q '"lean-cc" "-cc1" "a.c"' "$out/dry2.err" && pass "-### shows the in-process compilation" || fail "-### compile"
 same_as_gcc "-### -c of a missing input prints the plan" -### -c missing.c
 same_as_gcc "-### -E of a missing input prints the plan" -### -E missing.c
 rm -rf "$work"; cp -a "$tmpl" "$work"
 # With nowhere to make a scratch directory, a dry run still prints its plan.
-(cd "$work" && TMPDIR="$out/no-such-dir" "$cc" -### --fixture=two-unit/a -c -o fx.o 2>"$out/dry3.err") \
+(cd "$work" && TMPDIR="$out/no-such-dir" "$cc" -### a.c -c -o fx.o 2>"$out/dry3.err") \
   && grep -q '"-cc1"' "$out/dry3.err" && [ ! -e "$out/no-such-dir" ] \
   && pass "-### makes no scratch directory" || fail "-### needs a scratch directory: $(tail -1 "$out/dry3.err")"
 

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
+import VerifiedCC.Target.Open
 import LeanX86Asm.Program.Print
 import LeanX86Asm.Program.Check
 
@@ -63,10 +64,18 @@ units and the declared foreign components:
    pieces, and the startup symbol's (`entryProblems`); our direct
    branches, resolved at their addresses, reach a declared foreign
    function's address or the start of an instruction of ours
-   (`callTargetProblems`).
+   (`callTargetProblems`);
+8. with the source interface of our units (`iface`: `Open.ifaceOf` of the
+   C units, which `lean-cc --check-image --c-unit` passes), the foreign
+   definitions of their declarations fit (`ifaceProblems`: the loader
+   assumption's `Open.objsFit` and `Open.declsFit`; PR 21's second
+   review).
 
 Our symbols' ELF types are those of the units' winning definitions
-(`symTypeProblems`, part of `model`).
+(`symTypeProblems`, part of `model`), and each of our pieces is placed
+at a multiple of its alignment (`UnitPiece.align`, the compiled
+section's `ObjSection.align`: `LinkCheck.alignErrors` of `placements`,
+part of `model`; PR 21's first review).
 
 A weak definition of ours that loses to a weak foreign one is refused
 (`weakTie`): the image's linker chose by link order, and the
@@ -76,8 +85,9 @@ A declared foreign function must be a function the image defines outside
 our pieces (`foreignMissing`).
 
 `checkFile_nil`: a file passing the check parses, its image is `R`, `L`
-is exactly `model`'s result (the link of a foreign component and our
-units as `place` puts them), every problem list is empty, `L.wfErrors =
+is exactly `model`'s result (the link of our units as `place` puts them
+and then a foreign component, `ours ++ [fc]`: the order of `Main.LinkedFrom`,
+compiled units before the foreign components; PR 21's eighth review), every problem list is empty, `L.wfErrors =
 []` (the `wf` part of `Link.LinkLoaded`), the data the loader maps from
 the file is `L`'s initial memory (`InitMem`, the `init` part), none of
 `L`'s code is mapped as data by a section or a segment (the image's part
@@ -99,6 +109,11 @@ directives, the first a label (the anchor). -/
 structure UnitPiece where
   kind : SecKind
   dirs : List SDir
+  /-- The alignment the piece needs (an input section's `sh_addralign`,
+  `ObjSection.align`: its objects are aligned relative to its start), so
+  the image must place it at a multiple of it (`placements`, checked by
+  `LinkCheck.alignErrors` in `model`). -/
+  align : Nat := 1
 
 /-- A compiled unit, as the code generator produces it. -/
 structure CompiledUnit where
@@ -106,6 +121,10 @@ structure CompiledUnit where
   pieces : List UnitPiece
   /-- Its global and weak symbols; every other label is local to it. -/
   defs : List SymDef
+  /-- The objects it defines or declares that its code may modify, with
+  their sizes (`Component.writable`, as `Obj.writable`): the link refuses
+  one that lies in the read-only data (`LinkError.readOnlyObject`). -/
+  writable : List (Label × Nat) := []
 
 /-- A declared foreign function: its name and its number of integer
 arguments (its contract). -/
@@ -181,6 +200,48 @@ inductive Problem where
   | link (e : LinkError)
   /-- The image disagrees with the model. -/
   | image (e : ImageError)
+  /-- The foreign definitions of the objects our units declare are not at
+  least as large as the declarations (`Open.objsFit`, the loader
+  assumption `Open.LinkLoaded.objsFit`); `names` are the objects that
+  fail it. -/
+  | objsFit (names : List Label)
+  /-- The foreign definitions of what our units declare are not where the
+  declarations say (`Open.declsFit`: aligned, inside one foreign data
+  piece, disjoint, functions in foreign code; `Open.LinkLoaded.declsFit`);
+  `names` are the objects that fail its first part (none: another part
+  fails). -/
+  | declsFit (names : List Label)
+  /-- A piece of the program starts at address 0 (`Link.LinkLoaded.pieces`:
+  the loader maps nothing there); `foreign` says whose, `hi` is its end. -/
+  | pieceAtZero (foreign : Bool) (hi : Nat)
+  /-- A foreign function our units call is declared (`ForeignFn`, its
+  contract) with `declared` integer arguments, but the units' prototype
+  (`Open.Iface.ext`, the signature the boundary intercepts it with) has
+  `proto`. -/
+  | arity (name : Label) (declared proto : Nat)
+  /-- The dynamic loader writes the field `[lo, hi)` of a dynamic
+  relocation, which meets our pieces (lane D: our bytes would not be the
+  file's once loaded). -/
+  | dynReloc (lo hi : Nat)
+  /-- The executable's dynamic symbol table defines `name` inside our
+  pieces: a shared library could bind to our definition, which the
+  model does not cover (interposition by our units; lane D). -/
+  | dynExport (name : Label)
+  /-- The range the loader makes read-only after relocation
+  (`PT_GNU_RELRO`, which the model maps writable) meets our pieces or an
+  object symbol's extent (lane D). -/
+  | relro (lo hi : Nat)
+  /-- The dynamic section `[lo, hi)` meets our pieces: the loader writes
+  in it (the `DT_DEBUG` entry's value, which glibc sets to its debugger
+  interface), so our bytes there would not be the file's once loaded
+  (PR 21's fourth review). -/
+  | dynSection (lo hi : Nat)
+  /-- A page of the range the loader makes read-only after relocation
+  (`PT_GNU_RELRO`, `[lo, hi)` rounded down to pages) is in no loadable
+  segment's pages: glibc's `_dl_protect_relro` `mprotect`s the whole
+  range, which fails on an unmapped page, and the loader then aborts
+  before `e_entry` (PR 21's sixth review). -/
+  | relroUnmapped (lo hi : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -210,6 +271,20 @@ instance : ToString Problem where
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
     | .link e => s!"link: {reprStr e}"
     | .image e => s!"image: {reprStr e}"
+    | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
+    | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
+    | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) has a page no loadable segment maps"
+    | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
+    | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces, code or an object"
+    | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
+    | .declsFit ns =>
+      s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++
+        "misaligned, outside one foreign data piece, not an object, overlapping, or a function outside foreign code)"
+    | .pieceAtZero f hi =>
+      s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
+        "the loader maps nothing there"
+    | .arity n d p =>
+      s!"foreign function {n} is declared with {d} arguments (--foreign), but our units' prototype has {p}"
 
 /-- The label that places a piece: its first directive, a label of size 0. -/
 def UnitPiece.anchor? (p : UnitPiece) : Option Label :=
@@ -244,7 +319,7 @@ def place (secs : List Elf.Section) (syms : List Elf.Symbol) (u : CompiledUnit) 
       | none => throw (.anchorSection u.name l)
     | [] => throw (.anchorMissing u.name l)
     | _ => throw (.anchorAmbiguous u.name l)
-  pure { foreign := false, pieces, defs := u.defs }
+  pure { foreign := false, pieces, defs := u.defs, writable := u.writable }
 
 /-- `[lo, hi)` minus the intervals `ours` (sorted by start). -/
 def subtract (lo hi : Nat) (ours : List (Nat × Nat)) : List (Nat × Nat) :=
@@ -333,6 +408,12 @@ def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Proble
       else none
     | _, _ => none
 
+/-- Our units' pieces with the bases `place` gave them: each piece's
+alignment with its base (`LinkCheck.alignErrors` checks them; the
+statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
+def placements (units : List CompiledUnit) (ours : List Component) : List (Nat × Nat) :=
+  (units.zip ours).flatMap fun (u, c) => (u.pieces.zip c.pieces).map fun (p, q) => (p.align, q.base)
+
 /-- **The model of the linked file, from our units and the declared
 foreign functions** (see the module documentation), or the problems
 found building it. -/
@@ -370,8 +451,9 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
-    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours)
-  match link (fc :: ours) envRet with
+    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
+    (alignErrors (placements units ours)).map .image
+  match link (ours ++ [fc]) envRet with
   | .ok L => pure (missing, L)
   | .error es => throw (missing ++ es.map .link)
 
@@ -537,41 +619,211 @@ def callTargetProblems (L : Linked) : List Problem :=
         | none => some (.callTarget a (branchTargets i) none)
     | _ => []
 
+/-- **No piece of the program at address 0** (PR 21's third review): the
+static half of `Link.LinkLoaded.pieces` (the loader maps nothing at 0,
+psABI §3.3.4). An image linked with `ld -Ttext=0` puts the startup code's
+`.text` there. -/
+def zeroPieceProblems (L : Linked) : List Problem :=
+  L.pieces.filterMap fun p => if p.base = 0 then some (.pieceAtZero p.foreign p.hi) else none
+
+theorem zeroPieceProblems_nil {L : Linked} (h : zeroPieceProblems L = []) : ∀ p ∈ L.pieces, 0 < p.base := by
+  intro p hp
+  unfold zeroPieceProblems at h
+  rw [List.filterMap_eq_nil_iff] at h
+  have := h p hp
+  split at this
+  · simp at this
+  · omega
+
+/-- The loadable segments' pages (`Elf.Segment.pages`) cover `[lo, hi)`:
+sweeping them in order of their starts, the covered prefix `[lo, c)`
+reaches `hi`. A segment with `p_memsz = 0` maps nothing (Linux maps no
+page for it), though `pages` rounds its address out to one, so it covers
+nothing (PR 21's seventh review). -/
+def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
+  let c := (Link.sortBy (·.1) ((f.loads.filter (·.memsz > 0)).map (·.pages))).foldl
+    (fun c (a, b) => if a ≤ c then max c b else c) lo
+  hi ≤ c
+
+/-- **The ranges the dynamic loader makes read-only after relocation**:
+each `PT_GNU_RELRO`'s, when a dynamic loader runs (a `PT_INTERP`; PR 21's
+fourth review: a static file's startup applies no `PT_GNU_RELRO`,
+docs/TRUST.md), from the page holding `p_vaddr` to the page holding its
+end, exclusive. -/
+def relroRanges (f : Elf.File) : List (Nat × Nat) :=
+  (f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)).map fun g =>
+    -- The loader protects the pages from the one holding `p_vaddr` up
+    -- to the one holding the end, exclusive: glibc's `_dl_protect_relro`
+    -- rounds both ends down (PR 21's fifth review), so a trailing
+    -- partial page stays writable.
+    let lo := g.vaddr / 4096 * 4096
+    let hi := (g.vaddr + g.memsz) / 4096 * 4096
+    (lo, hi)
+
+/-- **Every page the loader protects is mapped** (PR 21's sixth review):
+the loadable segments' pages (`Segment.pages`, as the kernel maps them),
+in order of their starts, cover each of `relroRanges` without a gap
+(`relroCovered`): glibc's `mprotect` of an unmapped page fails and the
+loader aborts before `e_entry`. It depends on the file alone, so the
+loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
+`dynamicProblems` (PR 21's eighth review). -/
+def relroMapProblems (f : Elf.File) : List Problem :=
+  (relroRanges f).filterMap fun (lo, hi) => if relroCovered f lo hi then none else some (.relroUnmapped lo hi)
+
+/-- The range `[lo, hi)` the loader makes read-only meets an executable
+loadable segment: glibc's `mprotect(PROT_READ)` takes execute permission
+away from its pages there before `e_entry` (PR 21's fifth review). An
+empty segment (`p_memsz = 0`) maps nothing, so it meets nothing, as in
+`relroCovered` (PR 21's tenth review). -/
+def relroMeetsExec (f : Elf.File) (lo hi : Nat) : Bool :=
+  f.loads.any fun s => s.exec && s.memsz > 0 && lo < s.vaddr + s.memsz && s.vaddr < hi
+
+/-- **No page the loader makes read-only is executable** (PR 21's ninth
+review): every nonempty range of `relroRanges` meets no executable
+loadable segment (`relroMeetsExec`). It depends on the file alone, so the
+loader's view (`loaderFileProblems`, `--loader-only`) checks it as
+`dynamicProblems` does, with the same test. -/
+def relroExecProblems (f : Elf.File) : List Problem :=
+  ((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
+    if relroMeetsExec f lo hi then some (.relro lo hi) else none
+
+/-- **The dynamic loader's writes and permissions** (lane D;
+docs/TRUST.md, *The dynamic loader*): the fields the dynamic relocations
+write (`Elf.File.dynTargets`) meet none of our pieces, so our bytes are
+the file's once loaded; no dynamic symbol the executable defines lies in
+our pieces (a shared library binding to a definition of ours is not
+modelled); the dynamic section, whose `DT_DEBUG` value the loader
+writes, meets none of our pieces (`.dynamic` is foreign; PR 21's fourth
+review); and, when a dynamic loader runs (a `PT_INTERP`; PR 21's fourth
+review: a static file's startup applies no `PT_GNU_RELRO`, docs/TRUST.md),
+the range the loader makes read-only after relocation
+(`PT_GNU_RELRO`, its ends rounded down to pages as glibc does, which the
+model maps writable) meets none of our pieces, no code (a `.text` piece
+or an executable segment, which `PROT_READ` would make unexecutable)
+and no object symbol's extent, so a store there is to no object of the
+source and every fetch the check allows is executable (an empty range,
+both ends rounded to one page, protects nothing and is skipped; PR 21's
+eighth review); and every page of that range is mapped by a loadable
+segment (`relroMapProblems`: glibc's `mprotect` of an unmapped page
+fails and the loader aborts; PR 21's sixth review). Empty for a static
+file. -/
+def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
+  let ours := L.pieces.filter (!·.foreign)
+  let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
+  let objs := L.symbols.filterMap fun d => if d.func then none else
+    (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
+  (f.dynTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
+  (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
+  ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
+    if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
+  -- An empty range (both ends on one page) protects nothing: glibc
+  -- calls no `mprotect`, so nothing can collide with it (PR 21's eighth
+  -- review).
+  (((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
+    -- `PROT_READ` takes execute permission away too: no code, ours or
+    -- foreign (a `.text` piece, an executable segment), may lie there
+    -- (PR 21's fifth review).
+    let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
+    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi)
+    else none) ++
+  -- Every page of it is mapped (PR 21's sixth review).
+  relroMapProblems f
+
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
-addresses, the segments in our code range, the entry point and our
-branches' destinations (our symbols' ELF types are checked in `model`,
-which knows the winners). -/
+addresses, the segments in our code range, the entry point, our
+branches' destinations and the dynamic loader's writes (our symbols' ELF
+types are checked in `model`, which knows the winners). -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
-    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L
+    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L ++
+    zeroPieceProblems L ++ dynamicProblems f L
+
+/-- **The declared arities agree with the units' prototypes** (PR 21's
+third review): every foreign function of the interface (`Open.Iface.ext`,
+the signature the open semantics intercepts a call with: the C
+prototype's) that is declared (`ForeignFn`, the arity of its contract,
+which the link model's externals carry) is declared with as many
+arguments as the prototype has. `--foreign=get:1` against the units'
+`int get(void);` is refused: the contract describes another calling
+convention than the one the units' calls follow. -/
+def arityProblems (F : Open.Iface) (foreign : List ForeignFn) : List Problem :=
+  F.ext.flatMap fun (g, sig) => (foreign.filter (·.name == g)).filterMap fun d =>
+    if d.arity = sig.args.length then none else some (.arity g d.arity sig.args.length)
+
+theorem arityProblems_nil {F : Open.Iface} {foreign : List ForeignFn} (h : arityProblems F foreign = []) :
+    ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length := by
+  intro g sig hg d hd hn
+  unfold arityProblems at h
+  rw [List.flatMap_eq_nil_iff] at h
+  have h1 := h _ hg
+  rw [List.filterMap_eq_nil_iff] at h1
+  have h2 := h1 d (List.mem_filter.2 ⟨hd, by simp [hn]⟩)
+  split at h2 <;> simp_all
+
+/-- **The loader assumption's fit of the foreign definitions** (PR 21's
+second review), with the source interface `F` of our units: the problems
+unless `Open.objsFit L F` and `Open.declsFit L F` hold (the decisions are
+those functions; the names only say which objects fail). -/
+def ifaceProblems (L : Linked) (F : Open.Iface) (foreign : List ForeignFn := []) : List Problem :=
+  arityProblems F foreign ++
+  (if Open.objsFit L F then [] else
+    [.objsFit ((F.objs.filter fun (l, n, _) =>
+      !(L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size))).map (·.1))]) ++
+  (if Open.declsFit L F then [] else
+    let one (x : Label × Nat × Nat) : Open.Iface := { F with objs := [x], ext := [], objAligns := [] }
+    [.declsFit ((F.objs.filter fun x => !(Open.declsFit L (one x))).map (·.1))])
+
+theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {foreign : List ForeignFn}
+    (h : ifaceProblems L F foreign = []) :
+    Open.objsFit L F = true ∧ Open.declsFit L F = true ∧
+      ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length := by
+  unfold ifaceProblems at h
+  simp only [List.append_eq_nil_iff] at h
+  obtain ⟨⟨h0, h1⟩, h2⟩ := h
+  refine ⟨?_, ?_, arityProblems_nil h0⟩
+  · cases h' : Open.objsFit L F
+    · rw [h'] at h1; simp at h1
+    · rfl
+  · cases h' : Open.declsFit L F
+    · rw [h'] at h2; simp at h2
+    · rfl
 
 /-- **The linked-image check of a file** `b`, with `objdump`'s listing of
 it and the startup symbol `start` the entry point must be (none: no
 startup contract): every problem found; `[]` when the image is the linked program of our
-units and the declared foreign components. -/
+units and the declared foreign components. With the source interface
+`iface` of our units (`Open.ifaceOf`, given for C units, `--c-unit`), the
+foreign definitions of their declarations fit (`ifaceProblems`). -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) (start : Option Label) : List Problem :=
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) : List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) =>
     match model f R units foreign envRet with
     | .error ps => ps
     | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L ++ readBackProblems L R listing ++
-        imageProblems f R L start
+        imageProblems f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
+
+/-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
+def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
+  (R.sections.filterMap fun s => if s.write && s.exec then some (.image (.writeExec s.name)) else none) ++
+    startProblems f.definedSymbols f.header.entry start ++ relroMapProblems f ++ relroExecProblems f
 
 /-- **The loader's view alone** (`lean-cc --check-image --loader-only`):
 the file is a static executable the reader accepts and turns into the
 loader's view (`Elf.File.toRawImage`), no section is writable and
-executable, and, with a startup contract, the entry point is the startup
-symbol. No model is built (so no environment return label is needed) and
+executable, with a startup contract the entry point is the startup
+symbol, and, for a dynamically linked file, every page the loader makes
+read-only after relocation is mapped (`relroMapProblems`, which depends
+on the file alone; PR 21's eighth review) and meets no executable
+segment (`relroExecProblems`, the test `dynamicProblems` applies; PR 21's
+ninth review: `_start` there would lose its execute permission). No model is built (so no environment return label is needed) and
 nothing is disassembled (so no `objdump`): with no unit of ours, there is
 nothing to compare (PR 18's third review). -/
 def loaderProblems (b : ByteArray) (start : Option Label) : List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
-  | .ok (f, R) =>
-    (R.sections.filterMap fun s => if s.write && s.exec then some (.image (.writeExec s.name)) else none) ++
-      startProblems f.definedSymbols f.header.entry start
+  | .ok (f, R) => loaderFileProblems f R start
 
 /-! ## What a passing check establishes -/
 
@@ -592,7 +844,7 @@ theorem link_wf {cs : List Component} {envRet : Label} {L : Linked} (h : link cs
   unfold link at h
   obtain ⟨he, rfl⟩ := ite_ok h
   simp only [List.append_eq_nil_iff] at he
-  exact he.1.2
+  exact he.1.1.2
 
 theorem link_error_ne_nil {cs : List Component} {envRet : Label} {es : List LinkError}
     (h : link cs envRet = .error es) : es ≠ [] := by
@@ -614,12 +866,14 @@ theorem model_error_ne_nil {f : Elf.File} {R : RawImage} {units : List CompiledU
       · rename_i hl; intro h; cases h; have := link_error_ne_nil hl; simp_all
     · intro h; cases h; simp
 
-/-- A successful model is the link of a foreign component and the
-placement of our units (`place`), in that order. -/
+/-- A successful model is the link of the placement of our units
+(`place`) and a foreign component, in that order (`ours ++ [fc]`): the
+order `Main.LinkedFrom` links the compiled units and the foreign
+components in (PR 21's eighth review). -/
 theorem model_link {f : Elf.File} {R : RawImage} {units : List CompiledUnit} {foreign : List ForeignFn}
     {envRet : Label} {ps : List Problem} {L : Linked} (h : model f R units foreign envRet = .ok (ps, L)) :
     ∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
-      link (fc :: ours) envRet = .ok L := by
+      link (ours ++ [fc]) envRet = .ok L := by
   unfold model at h
   cases hu : units.mapM (place f.sections f.definedSymbols) with
   | error e => simp [hu, bind, Except.bind, Except.mapError] at h
@@ -794,8 +1048,9 @@ theorem entryProblems_nil {syms : List Elf.Symbol} {R : RawImage} {L : Linked} {
 
 /-- **A file passing the check** parses to `f`, its image is `R`, and `L`
 is the model of the file built from our units and the declared foreign
-components (`model`, with no problem): the link of a foreign component
-and our units placed in the image (`place`). Every other check passed:
+components (`model`, with no problem): the link of our units placed in
+the image (`place`) and then a foreign component (`ours ++ [fc]`, the
+order of `Main.LinkedFrom`). Every other check passed:
 `LinkCheck.check` (so the loader's data from the file is `L`'s initial
 memory, the `init` part of `Link.LinkLoaded`, `LinkCheck.check_initMem`,
 and `L`'s code is not mapped as data by the sections,
@@ -809,11 +1064,11 @@ entry point is in an executable section, outside our pieces, and (with a
 startup contract) at the startup symbol. `L.wfErrors = []` is the `wf`
 part of `Link.LinkLoaded`. -/
 theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
-    {foreign : List ForeignFn} {envRet : Label} {start : Option Label}
-    (h : checkFile b listing units foreign envRet start = []) :
+    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    (h : checkFile b listing units foreign envRet start iface = []) :
     ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
-        link (fc :: ours) envRet = .ok L) ∧
+        link (ours ++ [fc]) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
       imageProblems f R L start = [] ∧
       L.wfErrors = [] ∧ InitMem L R.dataByte ∧
@@ -826,7 +1081,10 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (∀ st f, (L.toImage st).exported f → ∃ pc, (L.toImage st).addr f = some pc ∧ Fetch (L.toImage st) pc) ∧
       (R.codeByte f.header.entry).isSome ∧
       (∀ p ∈ L.pieces, p.foreign = false → ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)) ∧
-      (∀ l, start = some l → ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) := by
+      (∀ l, start = some l → ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) ∧
+      (∀ p ∈ L.pieces, 0 < p.base) ∧
+      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧
+        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) := by
   unfold checkFile at h
   cases hp : Elf.parse b with
   | error e => simp [hp, bind, Except.bind] at h
@@ -840,17 +1098,18 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩ := h
+        obtain ⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩ := h
         subst hps
         obtain ⟨ours, fc, hu, hf, hl⟩ := model_link hm
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,
-          boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3⟩
+          boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3, zeroPieceProblems_nil hz,
+          fun F hF => ifaceProblems_nil (by subst hF; exact hif)⟩
 
 /-! ## The unit as assembly source -/
 
@@ -869,7 +1128,7 @@ def CompiledUnit.toProgram (u : CompiledUnit) : Program x86_64 :=
     | .label l => some l
     | _ => none
   let comp : Component :=
-    { foreign := false, defs := u.defs,
+    { foreign := false, defs := u.defs, writable := u.writable,
       pieces := u.pieces.map fun p => { foreign := false, kind := p.kind, base := 0, dirs := p.dirs } }
   let undefs := comp.refs.eraseDups
   let locals := labels.filter fun l => !Names.isLocalLabel l && !u.defs.any (·.name == l)

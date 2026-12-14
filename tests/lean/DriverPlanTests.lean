@@ -5,11 +5,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Build
 
 /-! Unit tests for the flag catalogue and the build planner of `lean-cc`,
-checked at build time. The planner decides names that cannot be compared
-against gcc until the backend compiles C (the dependency files and
-`-save-temps` names of compiled C), so they are fixed here, from the
-behaviour of gcc 11 on the same command lines with assembly inputs
-(tests/driver/flags.sh compares those against gcc directly). -/
+checked at build time. The names the planner decides for compiled C (the
+dependency files and `-save-temps` names) are fixed here, from the
+behaviour of gcc 11 on the same command lines (tests/driver/flags.sh
+compares those of assembly inputs against gcc directly). -/
 
 open Driver
 
@@ -231,8 +230,8 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard quoteWord "a \"b\"\\" == "\"a \\\"b\\\"\\\\\""
 
 -- The files a plan writes, which are checked against its inputs.
-#guard (steps ["-c", "-save-temps", "--fixture=two-unit/a", "a.s"]).map (·.toList.flatMap Step.writes) ==
-  some ["a.s", "a.o", "a.o"]
+#guard (steps ["-c", "-save-temps", "a.c", "a.s"]).map (·.toList.flatMap Step.writes) ==
+  some ["a.i", "a.s", "a.o", "a.o"]
 #guard (steps ["-c", "-MD", "x.c"]).map (·.toList.flatMap Step.writes) == some ["/T/0-x.d", "/T/0-x.i", "/T/0-x.s", "x.o", "x.d"]
 
 -- The tool-selection options reach the assembly of generated code.
@@ -244,27 +243,56 @@ private def copies (args : List String) : Option (Array (String × String)) :=
   some (false, #["memcpy"])
 #guard (cg ["-fhosted", "-ffreestanding", "x.c"]).map (fun c => (c.freestanding, c.noBuiltin)) == some (true, true)
 
--- What the placeholder backend refuses, for fixture inputs only.
+-- What the verified backend refuses, for C inputs only.
 private def refusal (args : List String) : Option String :=
-  (ok args).bind fun o => o.inputs.findSome? (placeholderRefusal o.codegen)
-#guard refusal ["--fixture=f", "-O2", "-fno-omit-frame-pointer", "-fno-builtin", "-fpie", "-fvisibility=default", "-g0"] == none
-#guard (refusal ["--fixture=f", "-fvisibility=hidden"]).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported") == some true
-#guard (refusal ["--fixture=f", "-ffunction-sections"]).map (·.startsWith "lean-cc: '-ffunction-sections' is not supported") == some true
-#guard (refusal ["--fixture=f", "-fdata-sections"]).isSome
-#guard (refusal ["--fixture=f", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
-#guard (refusal ["--fixture=f", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
-#guard (refusal ["--fixture=f", "-fasynchronous-unwind-tables"]).isSome
+  (ok args).bind fun o => o.inputs.findSome? (verifiedRefusal o.codegen)
+#guard refusal ["f.c", "-O2", "-fomit-frame-pointer", "-fno-builtin", "-fpie", "-fno-pie", "-fvisibility=default", "-g0"] == none
+#guard (refusal ["f.c", "-fvisibility=hidden"]).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported: the verified backend") == some true
+#guard (refusal ["f.c", "-ffunction-sections"]).map (·.startsWith "lean-cc: '-ffunction-sections' is not supported") == some true
+#guard (refusal ["f.c", "-fdata-sections"]).isSome
+#guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
+#guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
+#guard (refusal ["f.c", "-fasynchronous-unwind-tables"]).isSome
 -- The two kinds of unwind tables are separate requests, as in gcc.
-#guard (refusal ["--fixture=f", "-funwind-tables", "-fno-asynchronous-unwind-tables"]).map (·.startsWith "lean-cc: '-funwind-tables'") == some true
-#guard (refusal ["--fixture=f", "-fasynchronous-unwind-tables", "-fno-unwind-tables"]).map (·.startsWith "lean-cc: '-fasynchronous-unwind-tables'") == some true
-#guard refusal ["--fixture=f", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"] == none
+#guard (refusal ["f.c", "-funwind-tables", "-fno-asynchronous-unwind-tables"]).map (·.startsWith "lean-cc: '-funwind-tables'") == some true
+#guard (refusal ["f.c", "-fasynchronous-unwind-tables", "-fno-unwind-tables"]).map (·.startsWith "lean-cc: '-fasynchronous-unwind-tables'") == some true
+#guard refusal ["f.c", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"] == none
 #guard (cg ["-funwind-tables", "-fno-asynchronous-unwind-tables", "x.c"]).map (fun c => (c.unwindTables, c.asyncUnwindTables)) == some (some true, some false)
--- The placeholder always keeps the frame pointer.
-#guard (refusal ["--fixture=f", "-fomit-frame-pointer"]).map (·.startsWith "lean-cc: '-fomit-frame-pointer'") == some true
-#guard refusal ["--fixture=f", "-fno-omit-frame-pointer"] == none
-#guard (refusal ["--fixture=f", "-fexceptions"]).isSome
-#guard (refusal ["--fixture=f", "-fno-plt"]).isSome
-#guard refusal ["x.c", "-fvisibility=hidden", "-g"] == none
+-- The verified backend's frames are addressed from %rsp: no frame pointer.
+#guard (refusal ["f.c", "-fno-omit-frame-pointer"]).map (·.startsWith "lean-cc: '-fno-omit-frame-pointer'") == some true
+#guard (refusal ["f.c", "-fexceptions"]).isSome
+#guard (refusal ["f.c", "-fno-plt"]).isSome
+-- Other inputs are not compiled by it.
+#guard refusal ["x.s", "lib.o", "-fvisibility=hidden", "-g"] == none
+
+-- The link of C compiled here: freestanding with -nostdlib (static,
+-- non-PIE, the driver's startup first, relocations kept), refused with
+-- -pie; outside the check's scope otherwise, refused under
+-- -fvcc-require-image-check.
+private def linkRef (args : List String) : Option String := (ok args).bind linkRefusal
+#guard (ok ["-nostdlib", "a.c"]).map isFreestanding == some true
+#guard (ok ["a.c", "-Wl,-nostdlib"]).map isFreestanding == some false
+#guard (ok ["-nostdlib", "a.c", "-lfoo"]).map (fun o => (freestandingLink o "/S/start.o").items) ==
+  some #[.arg "-static", .arg "-no-pie", .arg "-Wl,--emit-relocs", .arg "/S/start.o", .arg "-nostdlib",
+    .input ⟨"a.c", .c⟩, .arg "-lfoo"]
+#guard linkRef ["-nostdlib", "a.c"] == none
+#guard linkRef ["-nostdlib", "-fvcc-require-image-check", "a.c"] == none
+#guard linkRef ["a.c"] == none
+#guard linkRef ["-fvcc-require-image-check", "a.c"] == none
+#guard (linkRef ["-fvcc-require-image-check", "-pie", "a.c"]).map (·.startsWith "lean-cc: -fvcc-require-image-check: -pie") == some true
+#guard (linkRef ["-nostdlib", "-pie", "a.c"]).map (·.startsWith "lean-cc: '-pie' is not supported") == some true
+-- Only links of C compiled here are concerned, and, under
+-- -fvcc-require-image-check, a final link with no C compiled here, which
+-- the driver cannot check, is refused (PR 21's ninth and tenth reviews).
+#guard (linkRef ["-fvcc-require-image-check", "a.o"]).map (·.startsWith "lean-cc: -fvcc-require-image-check: a link of an executable with no C compiled") == some true
+#guard (linkRef ["-fvcc-require-image-check", "-lfoo"]).isSome
+#guard (linkRef ["-fvcc-require-image-check", "x.s"]).isSome
+#guard linkRef ["a.o"] == none
+#guard linkRef ["-fvcc-require-image-check", "-c", "a.c"] == none
+#guard linkRef ["-pie", "-nostdlib", "-S", "a.c"] == none
+#guard (ok ["a.c", "-pie"]).map (fun o => (hostLink o).items) ==
+  some #[.arg "-no-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-pie"]
+#guard (uncheckedNote "prog" "-pie links a position-independent executable").startsWith "lean-cc: note: prog: the linked-image check was not run: -pie"
 
 -- Standard input's default dependency target under -E is `-`, as gcc's.
 #guard (match parse ["-E", "-MD", "-x", "c", "-", "-o", "out.i"] with

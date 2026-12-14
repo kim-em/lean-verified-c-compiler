@@ -6,6 +6,7 @@ import Driver.Args
 import CFrontend.Frontend
 import CFrontend.Check.Checker
 import VerifiedCC.Frontend.Slice1
+import VerifiedCC.Compile.Lower
 
 /-!
 # C input through `lean-c-frontend`
@@ -13,7 +14,12 @@ import VerifiedCC.Frontend.Slice1
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
 (`CFrontend.elaborateFile`, with the host `gcc` as its external
 preprocessor), and the elaborated program is then checked against the
-first slice (`VerifiedCC.Frontend.Slice1.check`). Before that, the
+source domain: the decidable source predicates that `lower` itself
+decides (`Compile.sourceCheck`: the first slice, `Slice1.check`, its
+bounds, `Bounds1.check`, its symbol names, `Names1.check`, and the facts
+`Typed1` and `Scoped1`; exactly the accepted set of
+`Main.TotalIntakeStatement`, `Main.sourceCheck_ok_iff`), so that
+`-fsyntax-only` accepts exactly what compilation does not reject. Before that, the
 frontend's own checker (`CFrontend.Check.checkWellTyped`, the `WellTyped`
 judgement that `lean-cfront` runs on every output) must accept it.
 
@@ -144,6 +150,17 @@ def shownDiagnostics (noWarnings : Bool) (ds : Array Diagnostic) : Array Diagnos
     | .error => inWarning := false; out := out.push d
   return out
 
+/-- The diagnostic of a unit the intake's decision (`Compile.sourceCheck`)
+does not accept: every rejection (each `file:line:col: error: message
+[id]`) and the summary line, or the internal error, which is a bug of
+lean-cc. -/
+def intakeMessage (path : String) : VerifiedCC.Compile.CompileError → String
+  | .rejected rs =>
+    "\n".intercalate (rs.toList.map (·.render) ++
+      [s!"lean-cc: {path}: outside the first slice ({rs.size} {if rs.size == 1 then "reason" else "reasons"} above)"])
+  | .internal pass msg =>
+    s!"lean-cc: {path}: internal compiler error in {pass}: {msg} (a bug in lean-cc: this error branch is unreachable for units in the first slice, docs/COMPLETENESS.md)"
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
 when it is in the slice, and an error otherwise. -/
@@ -179,13 +196,17 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
     return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
-  let (q, rs) := VerifiedCC.Frontend.Slice1.intake r.systemFiles.contains p
+  -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,
+  -- the one function both call, so the two cannot drift apart): exactly
+  -- the accepted set of `TotalIntakeStatement`, Intake ∧ Bounds1 ∧ Names1
+  -- (`Main.sourceCheck_ok_iff`).
+  let q := VerifiedCC.Frontend.Slice1.prune r.systemFiles.contains p
   -- `WellTyped` is a premise of the theorems for the unit compiled: check
   -- it of the pruned unit too (removing unused definitions should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
-  if rs.isEmpty then return .ok q
-  for r in rs do IO.eprintln r.render
-  return .error s!"lean-cc: {path}: outside the first slice ({rs.size} {if rs.size == 1 then "reason" else "reasons"} above)"
+  match VerifiedCC.Compile.sourceCheck q with
+  | .ok () => return .ok q
+  | .error e => return .error (intakeMessage path e)
 
 end Driver

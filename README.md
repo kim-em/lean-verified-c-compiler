@@ -5,9 +5,10 @@
 A verified optimising compiler from C to x86-64 Linux, written in Lean 4.
 See `PLAN.md` for the goal and the plan, and `STATUS.md` for progress.
 
-**Current state: milestone 1 (skeleton).** The driver and the test
-harnesses exist; code generation is an unverified placeholder that compiles
-only hand-built fixture ASTs. Nothing is verified yet.
+**Current state: milestone 3 (first slice), in progress.** `lean-cc`
+compiles C in the first language slice through the milestone-3 pipeline
+(`Compile.compileUnit`), the function the main theorems are about; see
+`STATUS.md` for what is proved.
 
 ## Building
 
@@ -24,21 +25,29 @@ The driver is `.lake/build/bin/lean-cc`; its options are documented in
 ## Using
 
 ```bash
-lean-cc --fixture=two-unit/a --fixture=two-unit/b -o fixture && ./fixture
-lean-cc -S --fixture=two-unit/a -o a.s
-lean-cc -c --fixture=two-unit/b -o b.o --time-report=times.jsonl
+cd tests/fixtures/two-unit
+lean-cc a.c b.c -o fixture && ./fixture             # linked with the C library, linked-image check
+lean-cc -S a.c -o a.s
+lean-cc -c b.c -o b.o --time-report=times.jsonl
+gcc -c -ffreestanding -fno-pic ../../freestanding/putchar.c -o putchar.o
+lean-cc -nostdlib -fvcc-require-image-check a.c b.c putchar.o -o free && ./free   # linked-image check
 ```
 
-C source input is elaborated by `lean-c-frontend` and checked against the
+C source input is elaborated by `lean-c-frontend`, checked against the
 first language slice (`int`, pointers, functions, `if`/`while`, globals
-and external calls): `lean-cc -fsyntax-only file.c` reports whether it is
-in the slice, with the reasons if not. Code generation for C is not
-implemented yet. Preprocessing (`-E`, `-M`, `-MM`) uses the host preprocessor.
+and external calls) and compiled by `compileUnit`; a program outside the
+slice is rejected with the reasons (`lean-cc -fsyntax-only file.c`
+checks only). The linked-image check runs on every link of C the driver
+makes, freestanding (`-nostdlib`) and with the host C library; only a
+user's `-pie`, `-static` or `-z lazy` link is not checked, and the driver
+says so (`docs/DRIVER.md`). Preprocessing (`-E`, `-M`, `-MM`) uses the
+host preprocessor.
 
 ## Testing and auditing
 
 ```bash
-tests/run.sh               # end-to-end fixture (all lean-cc/gcc combinations), driver tests,
+tests/run.sh               # end-to-end fixtures and slice-1 programs (all lean-cc/gcc combinations,
+                           # freestanding links with the linked-image check), driver tests,
                            # and the quick modes of the differential and ABI harnesses
 python3 -I tests/difftest/difftest.py run --seeds 0:1000   # differential testing (docs/TESTING.md)
 python3 -I tests/difftest/difftest.py corpus --c-testsuite  # in-slice c-testsuite cases (bench/fetch.sh c-testsuite)

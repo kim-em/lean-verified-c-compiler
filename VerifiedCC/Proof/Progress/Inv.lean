@@ -1,0 +1,175 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Progress.Scope
+import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.Proof.CStep.Plug
+
+/-!
+# The progress invariant
+
+The invariant of the reachable states of `C.openLTS` for units of the
+first slice (`SInv`), from which `C.progress1` follows:
+
+* **expressions** (`GE`, on source expressions; `GR`, on runtime ones):
+  every local named is bound in the activation, every global resolves,
+  every node is one of the slice (`NodeInSlice`) or a call, and every
+  operand, evaluated or not, is too; the current full expression has no
+  call hole and each suspended one exactly one (`RExpr.holes`); a full
+  expression whose value is used, not discarded, is not a designator
+  (`NotLv`);
+* **statements** (`GoodS`), **continuations** (`GoodK`) and **expression
+  contexts** (`GoodC`): the typing facts of `Typed1`, scoping (`scS`)
+  with the names in scope `B`, block names fresh for `B`, and the globals
+  used by the unit; each `endBlock` of a continuation binds its names to
+  its blocks;
+* **activations** (`ActOK`): every bound local's block exists, with the
+  size of the local's type;
+* **memory** (`CStep.MInv`) and **scopes** (`ScopesOK`): the blocks the
+  activations will free are distinct, alive, and the units'.
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.Proof.Progress
+
+open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+
+/-! ### Expressions -/
+
+/-- A node the semantics has a rule for, or undefinedness for: one of the
+slice (`NodeInSlice`, whose redexes are then `RedInSlice`), or a call
+(whose rules are `CallStep` and `Step.callUB`). -/
+def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
+  NodeInSlice T n ty ∨ ∃ f args fty, n = .call f args fty
+
+/-- The operands a sequenced operator evaluates after its first. -/
+def seqRest : ExprNode → List Ast.Expr
+  | .logAnd _ b | .logOr _ b | .comma _ b => [b]
+  | .cond _ t e => [t, e]
+  | _ => []
+
+/-- A source expression every part of which has a rule: locals bound in
+`a`, globals resolved in `a`'s unit, nodes `NodeOK`. -/
+inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
+  | localVar {x ty cat loc} : (a.locals x).isSome → GE L a (.mk (.var (.local x)) ty cat loc)
+  | globalVar {s ty cat loc} : (L.resolve a.unit s).isSome → GE L a (.mk (.var (.global s)) ty cat loc)
+  | intConst {v ty cat loc} : GE L a (.mk (.intConst v) ty cat loc)
+  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target n ty → (∀ e ∈ es, GE L a e) →
+      (∀ e ∈ seqRest n, GE L a e) → GE L a (.mk n ty cat loc)
+
+/-- A runtime expression every part of which has a rule. -/
+inductive GR (L : Linked) (a : Act) : RExpr → Prop
+  | src {e} : GE L a e → GR L a (.src e)
+  | val {v fp} : GR L a (.val v fp)
+  | loc {p fp} : GR L a (.loc p fp)
+  | hole {fp} : GR L a (.hole fp)
+  | op {n ty kids} : NodeOK L.target n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
+      GR L a (.op n ty kids)
+  | seqd {n ty fp r} : GR L a r → GR L a (.seqd n ty fp r)
+
+/-- A runtime expression that does not evaluate to a designator: not a
+designator, a variable or an indirection. -/
+def NotLv : RExpr → Prop
+  | .loc _ _ => False
+  | .src (.mk (.var _) _ _ _) => False
+  | .src (.mk (.deref _) _ _ _) => False
+  | .op (.deref _) _ _ => False
+  | _ => True
+
+/-! ### Statements, continuations and expression contexts -/
+
+/-- The typing context of `Typed1` for the activation's function in
+unit `P`. -/
+def ctxOf (P : Program) (a : Act) : Typed1.Ctx :=
+  { P, vars := a.body.params.toList.map (·.var) ++ a.body.locals.toList }
+
+/-- The globals an initialisation step uses. -/
+def stepRefs : InitStep → List String
+  | .store _ e => exprRefs e
+  | _ => []
+
+/-- A statement of the activation `a` (of a function of unit `P`) with
+the names `B` in scope. -/
+def GoodS (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
+  Typed1.stmt (ctxOf P a) a.fn.type.ret s = true ∧ scS B s = true ∧ (∀ x ∈ Typed1.blockVars s, x ∉ B) ∧
+    (Typed1.blockVars s).Nodup ∧ ∀ r ∈ stmtRefs s, r ∈ usedSyms P
+
+/-- An initialisation step of an object of type `ty`. -/
+def GoodStep (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
+  Typed1.initStep (ctxOf P a) ty st = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+
+/-- A continuation of the activation `a`, with the names `B` in scope at
+its top. -/
+def GoodK (P : Program) (a : Act) : List String → Cont → Prop
+  | B, .stop => B = []
+  | B, .seq rest k => (∀ s ∈ rest, GoodS P a B s) ∧ GoodK P a B k
+  | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧ GoodK P a B' k
+  | B, .loopWhile c body k => GoodS P a B (.while c body) ∧ GoodK P a B k
+  | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStep P a B ty st) ∧
+      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodK P a B k
+  | _, .loopDo .. | _, .loopFor .. => False
+
+/-- An expression context of the activation `a`. -/
+def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
+  | .discard | .ret => True
+  | .ite t e => GoodS P a B t ∧ GoodS P a B e
+  | .whileCond c body => GoodS P a B (.while c body)
+  | .init _ _ ty => (accessOf L.target ty).isSome
+  | .doCond .. | .forCond .. | .forStep .. => False
+
+/-! ### Activations, frames and scopes -/
+
+/-- The objects of the activation's function have sizes, and every local
+the activation binds has a block of its type's size. -/
+structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
+  sizes : ∀ v ∈ a.body.params.toList.map (·.var) ++ a.body.locals.toList, (sizeOf L.target v.type.ty).isSome
+  bound : ∀ x b, a.locals x = some b → ∃ lv blk, a.localVar x = some lv ∧ m.blocks b = some blk ∧
+    sizeOf L.target lv.type.ty = some blk.size
+
+/-- A suspended full expression, with one call hole. -/
+def SuspOK (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
+  ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
+    GoodC L P a B c ∧ GoodK P a B k
+
+def FrameOK (L : Linked) (m : Mem) : Frame → Prop
+  | .internal e c k a => SuspOK L m e c k a
+  | .pending _ _ _ _ e c k a => SuspOK L m e c k a
+
+/-- The blocks a suspended activation frees when it returns. -/
+def Frame.scopes : Frame → List BlockId
+  | .internal _ _ k _ | .pending _ _ _ _ _ _ k _ => k.scopes
+
+def stkScopes (stk : List Frame) : List BlockId := stk.flatMap Frame.scopes
+
+/-- The blocks of scopes not yet left are distinct, alive, and the
+units'. -/
+def ScopesOK (m : Mem) (bs : List BlockId) : Prop :=
+  bs.Nodup ∧ ∀ b ∈ bs, ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit
+
+/-- The memory, scopes and suspended frames of a state. -/
+def MemOK (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
+  MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOK L m f
+
+/-! ### The invariant -/
+
+/-- **The progress invariant.** -/
+def SInv (L : Linked) : State → Prop
+  | .stmt s k a stk m => MemOK L m k.scopes stk ∧ ActOK L a m ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ GoodS P a B s ∧ GoodK P a B k
+  | .expr e c k a stk m => MemOK L m k.scopes stk ∧ ActOK L a m ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
+        GoodC L P a B c ∧ GoodK P a B k
+  | .ret _ k _ stk m => MemOK L m k.scopes stk
+  | .wait stk m => MemOK L m [] stk
+  | .wrong | .envWrong | .halted => True
+
+/-- The units: in the first slice, with the typing facts of `Typed1` and
+the scoping of `Scoped1`, for the target of the slice. -/
+structure Units (L : Linked) : Prop where
+  target : L.target = Target.x86_64_linux
+  typed : ∀ P ∈ L.units, Typed1 P
+  scope : ∀ P ∈ L.units, Scoped1 P
+
+end VerifiedCC.Proof.Progress

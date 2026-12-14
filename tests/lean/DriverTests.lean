@@ -4,6 +4,12 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.Frontend
+import Driver.CUnit
+import Driver.Build
+import Driver.CheckImage
+import Driver.CLinkCheck
+import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.Target.ImageTests
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -150,3 +156,466 @@ private def feOk (args : List String) : Bool :=
 #guard !feOk ["-D__has_builtin", "x.c"]
 #guard feOk ["-D__has_builtinX=1", "-DFOO(x)=x", "-UBAR", "x.c"]
 #guard macroName "F(x)=1" == "F" && macroName "G=2" == "G" && macroName "H" == "H"
+
+/-! PR 21's first review: the compiled unit given to the linked-image check
+(`CUnit.unitOfObj`) carries each section's alignment, which the check
+asks of its placement (`ImageCheck.placements`). -/
+
+/-- The pieces' kinds and alignments of a compiled unit with a 4-aligned
+`.data` object. -/
+def alignedPieces : Option (List (VerifiedCC.Target.Link.SecKind × Nat)) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse "int g = 7; int main(void) { return g; }" with
+  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al" } p with
+    | .ok o => some ((CUnit.unitOfObj "al" o).pieces.map fun q => (q.kind, q.align))
+    | .error _ => none
+  | .error _ => none
+
+open Lean Elab Tactic in
+def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+theorem unitOfObj_align : True := by
+  run_tac expectEq alignedPieces (some [(.text, 1), (.data, 4)])
+  trivial
+
+/-! PR 21's second review: `--check-image --c-unit` carries the C units'
+source interface (`CUnit.ifaceOfC`, `Open.ifaceOf`), so the check asks
+the foreign definition of a declared object to fit it
+(`ImageCheck.ifaceProblems`; tests/link-image.sh runs it on an
+undersized and a misaligned foreign `y`). -/
+
+/-- The declared objects of `rw-main.c`'s source: `y`, four bytes,
+aligned to 4. -/
+def rwMainObjs : IO (Option (List (String × Nat × Nat))) := do
+  let src ← IO.FS.readFile "tests/link-image/rw-main.c"
+  return match VerifiedCC.IR.Lc.LowerTests.parse src with
+    | .ok p => some (CUnit.ifaceOfC [("rw-main.c", p)]).objs
+    | .error _ => none
+
+theorem ifaceOfC_objs : True := by
+  run_tac do expectEq (← rwMainObjs) (some [("y", 4, 4)])
+  trivial
+
+/-! Milestone 3, lane F: C input through the verified pipeline in the
+driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
+
+/-- A unit through the intake's parser and `compileUnit`, with the tag of
+the file name `path` (`CUnit.tagOf`). -/
+def compiledAs (path src : String) : Option VerifiedCC.Backend.X64.Obj :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) p).toOption
+  | .error _ => none
+
+/-- Unit tags are plain labels the asm library accepts (`Opts.TagOk`),
+whatever the file is called; a unit with an internal function, named
+`d-x.c` or `9x.c`, compiles (its tag is `d_x`, `u_9x`). -/
+theorem tag_sanitized : True := by
+  run_tac expectEq (CUnit.sanitizeTag "d-x") "d_x"
+  run_tac expectEq (CUnit.sanitizeTag "9x") "u_9x"
+  run_tac expectEq (CUnit.sanitizeTag "__vcc_a") "u___vcc_a"
+  run_tac expectEq (CUnit.sanitizeTag "") "u_"
+  run_tac expectEq (CUnit.sanitizeTag "a.b c") "a_b_c"
+  run_tac expectEq ((CUnit.tagOf "sub/two-unit.c").startsWith "two_unit_") true
+  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c"].map fun f =>
+    let t := CUnit.tagOf f
+    LeanX86Asm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
+  run_tac expectEq (["d-x.c", "9x.c"].map fun f =>
+    (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
+  trivial
+
+/-- The tags of one invocation are distinct: a file given a second time
+gets its tag with `_2`, a third time `_3`; files of one stem in different
+directories already differ (`tagOf_distinct`). -/
+def tagA : String := CUnit.tagOf "/x/a.c"
+
+theorem unique_tag : True := by
+  run_tac expectEq (CUnit.uniqueTag [] "/x/a.c" == tagA) true
+  run_tac expectEq (CUnit.uniqueTag [tagA] "/x/a.c" == tagA ++ "_2") true
+  run_tac expectEq (CUnit.uniqueTag [tagA, tagA ++ "_2"] "/x/a.c" == tagA ++ "_3") true
+  run_tac expectEq (CUnit.uniqueTag [tagA] "/y/a.c" == CUnit.tagOf "/y/a.c") true
+  trivial
+
+/-- A unit `compileUnit` rejects (`Bounds1`: seven parameters) gets every
+reason, rendered as the intake's, and the summary line. -/
+def rejectionMsg : String :=
+  match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
+    | .ok p => match CUnit.compileProgram "s.c" "s" p with
+      | .error e => e
+      | .ok _ => ""
+    | .error _ => ""
+
+theorem rejection_reported : True := by
+  run_tac expectEq ((rejectionMsg.splitOn "[bounds1.params]").length,
+    (rejectionMsg.splitOn "lean-cc: s.c: outside the first slice (1 reason above)").length) (2, 2)
+  trivial
+
+/-- The foreign functions of the units, with their contracts' arities
+(`CUnit.foreignOf`, from `Open.extOf`): `putchar` called with one
+argument; `bump`, defined by the other unit, is not foreign. -/
+def foreignUnits : List CFrontend.Ast.Program :=
+  ["int putchar(int c);\nint bump(int x);\nint main(void) { return putchar(bump(64)); }",
+             "int bump(int x) { return x + 1; }"].filterMap fun s =>
+    (VerifiedCC.IR.Lc.LowerTests.parse s).toOption
+
+theorem foreign_arities : True := by
+  run_tac expectEq (foreignUnits.length, CUnit.foreignOf foreignUnits) (2, [{ name := "putchar", arity := 1 }])
+  trivial
+
+/-- The verified backend's refusals (`verifiedRefusal`): its frames are
+addressed from `%rsp`, so `-fno-omit-frame-pointer` is refused and
+`-fomit-frame-pointer` honoured; `-g` and `-fno-plt` are refused; none
+applies to assembly. -/
+def cRefusal (args : List String) : Option String :=
+  match parse args with
+  | .ok o => o.inputs.findSome? (verifiedRefusal o.codegen)
+  | .error _ => some "parse"
+
+theorem verified_refusals : True := by
+  run_tac expectEq ((cRefusal ["-fno-omit-frame-pointer", "f.c"]).isSome, (cRefusal ["-fomit-frame-pointer", "f.c"]).isSome) (true, false)
+  run_tac expectEq ((cRefusal ["-g", "f.c"]).isSome, (cRefusal ["-fno-plt", "f.c"]).isSome, (cRefusal ["-g", "f.s"]).isSome) (true, true, false)
+  run_tac expectEq ((cRefusal ["-fpie", "f.c"]).isSome, (cRefusal ["-fno-pie", "f.c"]).isSome) (false, false)
+  trivial
+
+/-- The link of C compiled here (`linkRefusal`, `isFreestanding`,
+`uncheckedReason`): `-fvcc-require-image-check` refuses only a link the
+check cannot read (the user's `-pie`, `-static`, `-z lazy` in any of its
+spellings) and accepts a default link with the C library and a
+freestanding one; `-nostdlib -pie` is refused. -/
+def linkRef (args : List String) : Option String :=
+  match parse args with
+  | .ok o => linkRefusal o
+  | .error _ => some "parse"
+
+def unchecked (args : List String) : Bool :=
+  match parse args with
+  | .ok o => (uncheckedReason o).isSome
+  | .error _ => false
+
+def uncheckedCases : List (List String) :=
+  [["-pie"], ["-static"], ["-Wl,-z,lazy"], ["-Wl,-zlazy"], ["-z", "lazy"],
+   ["-Xlinker", "-z", "-Xlinker", "lazy"], ["-Wl,-z,now"], ["-no-pie"], []]
+-- (The driver's `-z lazy` is not among them: GCC passes it to the linker
+-- before every `-Wl,` word, so the driver's own `-Wl,-z,now` wins.)
+
+theorem link_refusals : True := by
+  run_tac expectEq ((linkRef ["-fvcc-require-image-check", "a.c"]).isSome,
+    (linkRef ["-fvcc-require-image-check", "-nostdlib", "a.c"]).isSome) (false, false)
+  run_tac expectEq (["-pie", "-static", "-Wl,-z,lazy"].map (fun a =>
+    (linkRef ["-fvcc-require-image-check", a, "a.c"]).isSome)) [true, true, true]
+  run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [true, true, true, true, false, true, false, false, false]
+  run_tac expectEq ((linkRef ["-nostdlib", "-pie", "a.c"]).isSome, (linkRef ["a.c"]).isSome,
+    (linkRef ["a.o"]).isSome) (true, false, false)
+  trivial
+
+def objectOnly (args : List String) : Option Bool := (ok args).map uncheckedFinalLink
+
+/-- **A final link with no C compiled here under
+`-fvcc-require-image-check`** (PR 21's ninth and tenth reviews), decided
+from the build plan: the driver does not know the units of what it links
+(objects, an object of `lean-cc -r`, archives, `-l` libraries, assembly
+of `lean-cc -S`), so it cannot check the image and refuses the link;
+without the flag it links (with a note, `uncheckedFinalNote`). A link
+with a C source, a partial link, `-c`, `-S`, `-E`, the queries and an
+invocation with no items link no unchecked executable. -/
+theorem object_only_links : True := by
+  run_tac (expectEq ([["a.o"], ["partial.o", "-o", "app"], ["lib.a"], ["-nostdlib", "a.o"], ["a.o", "-lm"],
+      ["x.s"], ["x.S"], ["-lfoo"], ["-L.", "-lfoo", "-o", "app"], ["lib.so"], ["-nostdlib", "x.s"]].map fun a =>
+    (linkRef ("-fvcc-require-image-check" :: a)).isSome)
+    [true, true, true, true, true, true, true, true, true, true, true])
+  run_tac (expectEq ([["a.c", "b.o"], ["a.c", "-lfoo"], ["a.c", "x.s"], ["-r", "a.o"], ["-r", "x.s"],
+      ["-c", "a.o"], ["-c", "x.s"], ["-S", "a.c"], ["-E", "x.S"], ["--version"], ["-dumpversion"],
+      ["-print-file-name=libc.so"], ["-print-search-dirs", "-lfoo"], ["-v"], ["-Wl,-r", "x.s"]].map fun a =>
+    (linkRef ("-fvcc-require-image-check" :: a)).isSome)
+    [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false])
+  run_tac (expectEq ([["a.o"], ["a.c", "b.o"], ["-r", "a.o"], ["-c", "a.o"], ["x.s"], ["-lfoo"], ["-S", "x.c"]].map objectOnly)
+    [some true, some false, some false, some false, some true, some true, some false])
+  trivial
+
+/-- The effective link options decide (`uncheckedReason`, PR 21's fourth
+review): the last of `-pie` and `-no-pie` wins, and the last of the
+linker's `-z lazy` and `-z now`; `-static` holds wherever it is. A
+partial link (`-r`) is neither refused nor checked (`isPartialLink`). -/
+def effectiveCases : List (List String) :=
+  [["-pie", "-no-pie"], ["-no-pie", "-pie"], ["-Wl,-z,lazy,-z,now"], ["-Wl,-z,now", "-Wl,-z,lazy"],
+   ["-Wl,-z,lazy", "-Xlinker", "-z", "-Xlinker", "now"], ["-static", "-no-pie"], ["-no-pie", "-static"]]
+
+theorem effective_link_options : True := by
+  run_tac expectEq (effectiveCases.map (fun a => unchecked (a ++ ["a.c"]))) [false, true, false, true, false, true, true]
+  run_tac expectEq (["-pie", "-no-pie"].map (fun a =>
+    (linkRef ["-fvcc-require-image-check", "-pie", a, "a.c"]).isSome)) [true, false]
+  run_tac expectEq ((linkRef ["-nostdlib", "-pie", "-no-pie", "a.c"]).isSome,
+    (linkRef ["-nostdlib", "-no-pie", "-pie", "a.c"]).isSome) (false, true)
+  run_tac expectEq ((linkRef ["-fvcc-require-image-check", "-r", "-pie", "a.c"]).isSome,
+    (ok ["-r", "a.c"]).map isPartialLink, (ok ["-Wl,-r", "a.c"]).map isPartialLink,
+    (ok ["a.c"]).map isPartialLink) (false, some true, some true, some false)
+  trivial
+
+/-- The link options are read with their operands (PR 21's fifth
+review): `-Wl,-Map,-r` is a map named `-r` and `-T -r` a script named
+`-r`, so neither is a partial link; a map named `-z` takes the `-z`, so
+the `lazy` after it is no keyword. A partial link forwarded to the linker
+(`-Wl,-r`, `-Xlinker --relocatable`, `-Wl,-Ur`) is the driver's `-r`
+too, so that GCC links in its partial-link mode. -/
+def driverR (args : List String) : Option Bool := (ok args).map (hasDriverFlag ·.items "-r")
+
+theorem link_operands : True := by
+  run_tac expectEq ((ok ["-Wl,-Map,-r", "a.c"]).map isPartialLink, (ok ["-T", "-r", "a.c"]).map isPartialLink,
+    (ok ["-Xlinker", "-Map", "-Xlinker", "-r", "a.c"]).map isPartialLink) (some false, some false, some false)
+  run_tac expectEq (unchecked ["-Wl,-Map,-z,-Wl,lazy", "a.c"], unchecked ["-Wl,-zlazy", "a.c"]) (false, true)
+  run_tac expectEq (driverR ["-Wl,-r", "a.c"], driverR ["-Xlinker", "--relocatable", "a.c"], driverR ["-Wl,-Ur", "a.c"],
+    driverR ["-Wl,-Map,-r", "a.c"], driverR ["a.c"]) (some true, some true, some true, some false, some false)
+  run_tac expectEq ((ok ["-Wl,-r", "a.c"]).map isPartialLink) (some true)
+  trivial
+
+/-- The freestanding startup calls `main` with no arguments
+(`CLinkCheck.mainProblem`, PR 21's fifth review): `int main(void)` and
+`int main()` pass, a `main` with parameters does not; nor do units that
+define no `main` of external linkage (the startup would call a foreign
+object's `main`, unchecked; PR 21's sixth review). -/
+def mainProblems : Option (List Bool) :=
+  ["int main(void) { return 0; }", "int main() { return 0; }", "int main(int argc, int **argv) { return argc; }",
+   "int f(int x) { return x; }", "static int main(void) { return 0; }"].mapM fun src =>
+    (VerifiedCC.IR.Lc.LowerTests.parse src).toOption.map fun p => (CLinkCheck.mainProblem [p]).isSome
+
+theorem freestanding_main : True := by
+  run_tac expectEq mainProblems (some [false, false, true, true, true])
+  trivial
+
+/-- The link of C compiled here with the host C library (`hostLink`): a
+non-PIE executable with eager binding and its relocations kept, the
+driver's arguments before the user's so that the user's (`-pie`,
+`-Wl,-z,lazy`) win. -/
+def hostItems (args : List String) : Array String :=
+  match parse args with
+  | .ok o => (hostLink o).items.filterMap fun | .arg a => some a | _ => none
+  | .error _ => #["parse"]
+
+theorem host_link_args : True := by
+  run_tac expectEq (hostItems ["a.c", "-pie"]) #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs", "-pie"]
+  trivial
+
+/-! The intake's one decision (`Compile.sourceCheck`, which both the
+driver's `-fsyntax-only` and `lower` call; `Main.sourceCheck_ok_iff`):
+a `Names1` rejection is reported by both with the same reason
+(tests/run.sh runs `-fsyntax-only` and `-S` on
+`tests/slice1/reject/names1.c`). -/
+
+/-- The intake's verdict and diagnostic of `src`, and `compileUnit`'s. -/
+def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p =>
+    let i := VerifiedCC.Compile.sourceCheck p
+    let c := CUnit.compileProgram "n.c" "n" p
+    some (i.toBool, (match i with | .error e => intakeMessage "n.c" e | .ok _ => ""),
+      c.toBool, (match c with | .error e => e | .ok _ => ""))
+  | .error _ => none
+
+theorem intake_agrees : True := by
+  run_tac do
+    let some (iok, imsg, cok, cmsg) := intakeAndCompile "int __vcc_f(void) { return 0; }\nint g(void) { return __vcc_f(); }"
+      | throwError "parse"
+    expectEq (iok, cok, imsg == cmsg, decide ((imsg.splitOn "[names1.symbol]").length > 1)) (false, false, true, true)
+  run_tac do
+    let some (iok, _, cok, _) := intakeAndCompile "int g(void) { return 1; }" | throwError "parse"
+    expectEq (iok, cok) (true, true)
+  trivial
+
+/-! PR 21's third review: C units of one basename get different tags
+(`CUnit.tagOf` hashes the path), each one the asm library accepts
+(`Opts.TagOk`); tests/link-image.sh links `a/io.c` with `b/io.c`. -/
+
+def tagOkB (t : String) : Bool :=
+  LeanX86Asm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_"
+
+theorem tagOf_distinct : True := by
+  run_tac expectEq (CUnit.tagOf "/src/a/io.c" == CUnit.tagOf "/src/b/io.c") false
+  run_tac expectEq (CUnit.tagOf "/src/a/io.c" == CUnit.tagOf "/src/a/io.c") true
+  run_tac expectEq ((CUnit.tagOf "/src/a/io.c").startsWith "io_") true
+  run_tac expectEq ([CUnit.tagOf "/src/a/io.c", CUnit.tagOf "/t/rw-main.c", CUnit.tagOf "/t/1x.c",
+    CUnit.tagOf "/t/__vcc_x.c"].all tagOkB) true
+  trivial
+
+/-! The standalone check replays the frontend options of `--c-unit`s
+(`CheckImage.frontendArg`, PR 21's fourth review): `-DVAL=2` and the
+other frontend options are taken, other words are not. -/
+def frontendArgCases : List Bool :=
+  ["-DVAL=2", "-UX", "-Iinc", "-std=c11", "-w", "-D", "-O2", "--unit=x"].map CheckImage.frontendArg
+
+def replayedMacros : Option Nat :=
+  match parse ["-DVAL=2"] with
+  | .ok o => (frontendOptions o).toOption.map (·.macros.size)
+  | .error _ => none
+
+theorem check_image_frontend_args : True := by
+  run_tac expectEq frontendArgCases [true, true, true, true, true, false, false, false]
+  run_tac expectEq replayedMacros (some 1)
+  trivial
+
+/-! The post-link gate's check that the C units link
+(`CLinkCheck.problem`, `C.Linked.WF`; PR 21's fourth review): a unit
+declaring `int a[4]` does not link with one defining `int a[1]`, and does
+with one defining `int a[4]`. -/
+
+/-- The unit `src`, its objects made declarations. -/
+def declsOnly (src : String) : Option CFrontend.Ast.Program :=
+  (VerifiedCC.IR.Lc.LowerTests.parse src).toOption.map fun p =>
+    { p with globals := p.globals.map ({ · with status := .declaration }) }
+
+def linkProblems : Option (Bool × Bool) := do
+  let a ← declsOnly "int a[4]; int main(void) { return a[0]; }"
+  let b1 ← (VerifiedCC.IR.Lc.LowerTests.parse "int a[1];").toOption
+  let b4 ← (VerifiedCC.IR.Lc.LowerTests.parse "int a[4];").toOption
+  pure ((CLinkCheck.problem [a, b1]).isSome, (CLinkCheck.problem [a, b4]).isSome)
+
+theorem c_units_link : True := by
+  run_tac expectEq linkProblems (some (true, false))
+  trivial
+
+/-- The gate's initialiser check (`CLinkCheck.initOKB`) counts the
+items' lengths (`itemLen`), without expanding zero runs (PR 21's fifth
+review): a 2 GiB tentative array is checked in time linear in its items
+(none; expanded, as `C.initBytes` does, it would take a list cell per
+byte), as is a 4 KiB array with one initialised element; an
+initialiser one byte short of its object (its zero run shortened by
+hand) is refused. -/
+def bigInitProblems : Option (Bool × Bool × Bool) := do
+  let big ← (VerifiedCC.IR.Lc.LowerTests.parse "int big[536870912]; int main(void) { return big[0]; }").toOption
+  let one ← (VerifiedCC.IR.Lc.LowerTests.parse "int one[1024] = {1}; int main(void) { return one[0]; }").toOption
+  let short := { one with globals := one.globals.map fun g => { g with init := g.init.map fun i =>
+    { i with flat := i.flat.map fun | .zeros n => .zeros (n - 1) | it => it } } }
+  pure ((CLinkCheck.problem [big]).isSome, (CLinkCheck.problem [one]).isSome, (CLinkCheck.problem [short]).isSome)
+
+theorem init_lengths_linear : True := by
+  run_tac expectEq bigInitProblems (some (false, false, true))
+  trivial
+
+/-! PR 21's sixth review (lane R6): a staged link's other writes. -/
+
+/-- Whether the linker would derive an auxiliary output from the staging
+name (`stagedLinkProblem`), with `maps` a directory: a map named by a
+directory or with `%`, the linker's dependency file and
+`--force-exe-suffix` are refused; a map named by a file, or written to
+standard output, is not. -/
+def stagedProblems : List Bool :=
+  [["-Wl,-Map=maps", "a.c", "-o", "app"], ["-Xlinker", "-Map", "-Xlinker", "maps", "a.c"],
+   ["-Wl,-Map,%.map", "a.c"], ["-Wl,--dependency-file=app.d", "a.c", "-o", "app"],
+   ["-Wl,--force-exe-suffix", "a.c"],
+   ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"]].map fun args =>
+    match ok args with
+    | some o => (stagedLinkProblem o (· == "maps")).isSome
+    | none => false
+
+theorem staged_link_derived : True := by
+  run_tac expectEq stagedProblems [true, true, true, true, true, false, false, false]
+  trivial
+
+/-- The writes of a staged link's plan that are compared with the final
+output (`namedWrites`, before gcc's own plan is added): the dependency
+file of `-MD -MF app` (its copy to its place) and the time report of
+`--time-report=app` are among them. -/
+def namedFor (args : List String) : Option (List String) := do
+  let o ← ok args
+  let p ← (planBuild o hostCpp "/scratch" (some ".app.lean-cc-1.tmp")).toOption
+  pure (namedWrites o p)
+
+theorem staged_writes_named : True := by
+  run_tac expectEq (((namedFor ["-MD", "-MF", "app", "a.c", "-o", "app"]).map (·.contains "app")),
+    ((namedFor ["--time-report=app", "a.c", "-o", "app"]).map (·.contains "app")),
+    ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
+  trivial
+
+/-- PR 21's ninth review: the staging name is short and independent of
+the output's, in the output's directory. For an output named by 244
+bytes (a valid name, too long for a suffix), with the process's first
+staging name taken: whether the staging path is in the directory, its
+name `.lean-cc-PID-1.tmp`, shorter than 40 bytes. -/
+def longStaging : IO (Bool × Bool × Bool) := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-stage.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  try
+    IO.FS.writeFile (d ++ "/" ++ stagingName (← IO.Process.getPID).toNat 0) ""
+    let p ← stagingPath (d ++ "/" ++ String.ofList (List.replicate 244 'x'))
+    let fp := System.FilePath.mk p
+    let name := fp.fileName.getD ""
+    return (fp.parent.map (·.toString) == some d, name.startsWith ".lean-cc-" && name.endsWith "-1.tmp", name.utf8ByteSize < 40)
+  finally
+    IO.FS.removeDirAll d
+
+theorem staging_name_short : True := by
+  run_tac do expectEq (← longStaging) (true, true, true)
+  trivial
+
+/-! PR 21's seventh review: the alias check of every auxiliary write
+resolves symbolic links, dangling ones included (`samePath`). -/
+
+/-- In a scratch directory, with no `app` yet: `t → app`, a chain
+`u → v → app`, `w → other`, a loop `l1 → l2 → l1`; whether each names
+`app` (`none`: refused). -/
+def danglingAliases : IO (List (Option Bool)) := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  try
+    for (l, t) in [("t", "app"), ("u", "v"), ("v", "app"), ("w", "other"), ("l1", "l2"), ("l2", "l1")] do
+      discard <| IO.Process.output { cmd := "ln", args := #["-s", t, d ++ "/" ++ l] }
+    let app := d ++ "/app"
+    let q (p : String) : IO (Option Bool) := do
+      try some <$> samePath (d ++ "/" ++ p) app catch _ => pure none
+    return [← q "t", ← q "u", ← q "w", ← q "l1", ← (try some <$> samePath app (d ++ "/t") catch _ => pure none)]
+  finally
+    IO.FS.removeDirAll d
+
+theorem aliases_dangling : True := by
+  run_tac do expectEq (← danglingAliases) [some true, some true, some false, none, some true]
+  trivial
+
+/-- PR 21's eighth review: a dangling link `s → "app "` names `app `
+(the trailing space is the target's, not `readlink`'s terminator), not
+`app`. -/
+def spaceAliases : IO (List (Option Bool)) := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  try
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "app ", d ++ "/s"] }
+    let q (p o : String) : IO (Option Bool) := do
+      try some <$> samePath (d ++ "/" ++ p) (d ++ "/" ++ o) catch _ => pure none
+    return [← q "s" "app ", ← q "s" "app"]
+  finally
+    IO.FS.removeDirAll d
+
+theorem aliases_trailing_space : True := by
+  run_tac do expectEq (← spaceAliases) [some true, some false]
+  trivial
+
+/-! PR 21's seventh review: the freestanding startup's call reaches the
+checked `main` (`CheckImage.startCallProblemOf`), in the linking
+fixture's model (`LinkTests.fixtureL`, `main` at `0x401000`). -/
+
+/-- The driver's startup code at `0x405000`, its call's displacement
+`d` (to `main`: `0x401000 - 0x405005`), its tail `tail`, and the return
+label `__vcc_env_ret` at `ret`. -/
+def startFile (d : Nat := 2 ^ 32 - 0x4005) (tail : List Nat := CheckImage.startTail) (ret : Nat := 0x405005) :
+    VerifiedCC.Target.Elf.File :=
+  let bytes := [0xe8] ++ (List.range 4).map (fun i => (d / 256 ^ i % 256).toUInt8) ++ tail.map (·.toUInt8)
+  let sym (i : Nat) (n : String) (v : Nat) : VerifiedCC.Target.Elf.Symbol :=
+    { index := i, name := n, value := v, size := 0, bind := 1, type := 2, shndx := 1 }
+  { bytes := ⟨bytes.toArray⟩
+    header := { type := 2, entry := 0x405000, phoff := 0, shoff := 0, phnum := 0, shnum := 2, shstrndx := 0 }
+    segments := []
+    sections := [VerifiedCC.Target.ImageTests.sec0,
+      { VerifiedCC.Target.ImageTests.sec0 with index := 1, name := ".start", type := 1, flags := 6, addr := 0x405000, size := 15 }]
+    symbols := [{ sym 0 "" 0 with shndx := 0 }, sym 1 "_start" 0x405000, sym 2 "__vcc_env_ret" ret]
+    hasSymtab := true
+    relocs := [] }
+
+def startProblemOf (f : VerifiedCC.Target.Elf.File) : Option String :=
+  CheckImage.startCallProblemOf f VerifiedCC.Target.LinkTests.fixtureL "__vcc_env_ret"
+
+/-- The startup calling `main` passes; calling `0x401010` instead (a
+`--wrap=main` wrapper), with another tail, or with the return label
+elsewhere, is refused. -/
+theorem start_calls_main : True := by
+  run_tac expectEq (startProblemOf (startFile)) none
+  run_tac expectEq ((startProblemOf (startFile (d := 2 ^ 32 - 0x4005 + 0x10))).map (·.startsWith "the startup code calls 0x401010")) (some true)
+  run_tac expectEq ((startProblemOf (startFile (tail := [0x89, 0xc7, 0xc3]))).isSome) true
+  run_tac expectEq ((startProblemOf (startFile (ret := 0x405006))).isSome) true
+  trivial

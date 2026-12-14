@@ -1,0 +1,1038 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.Placement
+import VerifiedCC.Proof.Emit.SeqTerm
+import VerifiedCC.Proof.Emit.SeqDiv
+
+/-!
+# The `instr` obligation of `EmitSim`
+
+* **What the frames below read** (`Rest.congr`, `Pend.congr`): the frames
+  and calls below an activation `a` read memory at `a.base - 8` and above
+  only (the return address, then the callers' frames and the stack above
+  the environment's calls in), and registers only through the
+  callee-saved ones. Under `spillAll` no register is a home, so the save
+  area is empty and `callerView` is the identity (`callerView_eq`), and
+  homes do not depend on the registers (`homeIn_regs`).
+* **An instruction at a body position** (`simAt_body_run`): from a
+  matched state before the code of instruction `k`, the code of the
+  instruction, placed (`Placed`), runs to the next body position; if
+  every end state of its `SeqWp` matches the source's next state, the
+  pair is `SimAt`.
+* **Instruction code is instructions only** (`allI_instr`, `allI_divCore`),
+  so it spans executable code (`spans_of_instrs`).
+* **One-register instructions** (`simAt_write`, `match_after_dst`), and
+  the invariant between stores (`Inv`, `Inv.stored`, `Inv.regEffect`).
+* **The instructions**: `simAt_straight` (`mov`, `movx`, `alu`, `shift`,
+  `setcc` with register or immediate operands; `neg`, `not`),
+  `simAt_lea` (defined address), `simAt_div`; together `simAt_instr_body`
+  at body positions. Not covered: memory operands and `store` (the
+  environment's private bytes, and stores into callers' slots, which
+  `Rest.congr` does not allow), and the `EntryAt` and `ContAt` positions.
+-/
+
+set_option linter.unusedSimpArgs false
+set_option linter.unusedVariables false
+
+namespace VerifiedCC.Proof.Emit
+
+open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
+  VerifiedCC.Compile
+
+/-! ## Homes and saved registers under `spillAll` -/
+
+theorem usedSaved_spillAll (f : Mx.Func) : usedSaved f (spillAll f) = [] := by
+  simp [usedSaved, spillAll]
+
+theorem saves_spillAll (f : Mx.Func) : (Frame.ofFunc f (spillAll f)).saves = [] := by
+  simp [Frame.ofFunc, usedSaved_spillAll]
+
+theorem callerView_eq (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : callerView a ρ M = ρ := by
+  funext r
+  simp [callerView, fctx, saves_spillAll]
+
+theorem homeIn_spill (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) (sp : Nat) (v : Mx.VReg) (x : BitVec 64) :
+    HomeIn (fctx a) ρ M sp v x ↔ load64 M (sp + (fctx a).fr.spillOff v.id) = some x := by
+  simp [HomeIn, fctx, spillAll]
+
+theorem homeIn_regs {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64} {M : DataMem} {sp : Nat} {v : Mx.VReg}
+    {x : BitVec 64} (h : HomeIn (fctx a) ρ M sp v x) : HomeIn (fctx a) ρ' M sp v x := by
+  rw [homeIn_spill] at h ⊢; exact h
+
+/-- The bytes of a home are at or above the stack pointer. -/
+theorem homeIn_mem {a : Mx.Act} {ρ : Reg64 → BitVec 64} {M M' : DataMem} {sp : Nat} {v : Mx.VReg}
+    {x : BitVec 64} (hM : ∀ y, sp ≤ y → byte M' y = byte M y) (h : HomeIn (fctx a) ρ M sp v x) :
+    HomeIn (fctx a) ρ M' sp v x := by
+  rw [homeIn_spill] at h ⊢
+  rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact h
+
+theorem actHomes_congr {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64} {M M' : DataMem}
+    (hM : ∀ y, a.sp ≤ y → byte M' y = byte M y) (h : ActHomes a ρ M) : ActHomes a ρ' M' :=
+  fun v hv => homeIn_regs (homeIn_mem hM (h v hv))
+
+/-! ## What the frames below read -/
+
+theorem frameBase_le (sp : Nat) : Bridge.Flat.frameBase sp ≤ sp := by
+  unfold Bridge.Flat.frameBase; exact Nat.div_mul_le_self sp 16
+
+theorem FrameOK.size8 {E : ECtx} {a : Mx.Act} (h : FrameOK E a) : 8 ≤ a.frame.size := by
+  rw [h.2.1, frameOf_size]; exact size_ge8 _ _
+
+theorem sp_le_ra {E : ECtx} {a : Mx.Act} (h : FrameOK E a) : a.sp ≤ a.base - 8 := by
+  have := h.size8; unfold Mx.Act.sp; omega
+
+theorem Rest.frameOK {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) : FrameOK E a := by
+  cases h <;> assumption
+
+theorem bound_ext (I : Open.Image) (g : _root_.Label) (sv : Saved) (ra : BitVec 64) (w : Option Nat)
+    (ctl : List Open.Ctl) : Open.bound I (.ext g sv ra w :: ctl) = sv.rsp.toNat + 8 := rfl
+
+mutual
+/-- The frames below `a` read memory at `a.base - 8` and above, and the
+callee-saved registers. -/
+theorem Rest.congr {E : ECtx} {M M' : DataMem} {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Rest E M a ρ stk ctl) (hM : ∀ y, a.base - 8 ≤ y → byte M' y = byte M y)
+    (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) : Rest E M' a ρ' stk ctl := by
+  cases h with
+  | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
+    have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hr.frameOK
+    refine .internal hok ?_ hcs hra' hb (actHomes_congr (fun y hy => hM y (by omega)) hh) ?_
+    · rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact hra
+    · rw [callerView_eq] at hr ⊢
+      exact Rest.congr hr (fun y hy => hM y (by omega)) hρ
+  | env hok hra hni hsv hsp hout hw hfr hbo hp =>
+    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hw hfr hbo
+      (Pend.congr hp (fun y hy => hM y (by rw [← hout] at hy; omega)))
+    rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact hra
+
+/-- The pending calls and the frames below them read memory at the
+bound of the boundary's calls and above. -/
+theorem Pend.congr {E : ECtx} {M M' : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (hM : ∀ y, Open.bound E.I ctl ≤ y → byte M' y = byte M y) : Pend E M' stk ctl := by
+  cases h with
+  | nil => exact .nil
+  | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
+    rw [bound_ext] at hM
+    refine .pending hok hcs hra hsp hw (actHomes_congr (fun y hy => hM y (by omega)) hh) ?_
+    rw [callerView_eq] at hr ⊢
+    exact Rest.congr hr (fun y hy => hM y (by omega)) (fun _ _ => rfl)
+end
+
+/-! ## An instruction at a body position -/
+
+theorem getElem?_of_drop {α : Type _} {xs : List α} {k : Nat} {x : α} {rest : List α}
+    (h : xs.drop k = x :: rest) : xs[k]? = some x := by
+  have : (xs.drop k)[0]? = some x := by rw [h]; rfl
+  rwa [List.getElem?_drop, Nat.add_zero] at this
+
+/-- **The code of an instruction at a body position runs to the next
+one**: if every end state of its `SeqWp` (with no faults) matches the
+source's next state, the matched pair is `SimAt`. -/
+theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat} {un : Mx.Unit} {fi : Nat}
+    (hu : E.P[a.unit]? = some un) (hf : un.funcs[fi]? = some a.fn) (hfi : fidx E a = fi)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is)
+    (hpc : s.pc = E.addr (E.pl.body a.unit (fidx E a) l k)) (henv : EnvForeign E.I ctl)
+    (hne : ∃ c i', (sized ((ectxOf E a.unit fi a.fn).instr i))[0]? = some c ∧ c.directive = .instr i')
+    {Q : MachineData → Prop}
+    (hw : SeqWp E.I.base (fun _ => False) Q (E.addr (E.pl.body a.unit fi l k))
+      (sized ((ectxOf E a.unit fi a.fn).instr i)) s.data)
+    (hQ : ∀ d, Q d → ∃ s', Plus E.src (.run a (i :: is) term stk m) [] s' ∧
+      Match E (.run ⟨d, E.addr (E.pl.body a.unit fi l (k + 1))⟩ ctl h) s') :
+    SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  subst hfi
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  have hpl1 := hpl.append.1
+  have hrun1 := hrun.append.1
+  have hk : b.body[k]? = some i := getElem?_of_drop hdrop
+  have hend : E.pl.body a.unit (fidx E a) l k + (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)).length =
+      E.pl.body a.unit (fidx E a) l (k + 1) := by
+    rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ hk, sized_length]
+    simp [ectxOf]; omega
+  refine Or.inr (ev_of_seqWp hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
+  obtain ⟨s', hs', hm⟩ := hQ t.data hq
+  refine ⟨s', hs', ?_⟩
+  have ht' : t = ⟨t.data, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ := by
+    cases t; simp only at ht ⊢; rw [ht, hend]; rfl
+  rw [ht']; exact hm
+
+/-! ## The state after an instruction that writes one register -/
+
+theorem FrameOK.frameIn {E : ECtx} {a : Mx.Act} (h : FrameOK E a) : FrameIn E a := h.2.2.2
+
+theorem vregs_of_block {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : f.block l = some b)
+    {i : Mx.Instr} (hi : i ∈ b.body) {v : Mx.VReg} (hv : v ∈ i.vregs) : v ∈ f.vregs := by
+  unfold Mx.Func.block at hb
+  obtain ⟨lb, hlb, rfl⟩ := Option.map_eq_some_iff.mp hb
+  have hm := List.mem_of_find?_eq_some hlb
+  simp only [Mx.Func.vregs, List.mem_append, List.mem_flatMap, List.mem_map]
+  exact .inr ⟨lb, hm, by simp only [Mx.Block.vregs, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨i, hi, hv⟩)⟩
+
+/-- The bytes of a spill slot of the activation are reserved. -/
+theorem spill_reserved {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (hin : FrameIn E a) {v : Mx.VReg}
+    (hv : v ∈ a.fn.vregs) {x : Nat} (h1 : a.sp + (fctx a).fr.spillOff v.id ≤ x)
+    (h2 : x < a.sp + (fctx a).fr.spillOff v.id + 8) : a.reserved x = true := by
+  have hlt : v.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hv rfl
+  have hin8 := spill_in (a := spillAll a.fn) hlt
+  have hfr := hok.2.1
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hfr]; rfl
+  simp only [fctx, Frame.spillOff, Frame.rspOff] at h1 h2
+  have hb := hin.2.1
+  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
+  unfold Mx.Act.sp at h1 h2 ⊢
+  refine ⟨⟨by omega, by omega⟩, ?_⟩
+  simp only [Mx.Act.inSlot, List.any_eq_false]
+  intro d _
+  split
+  · rename_i off hoff
+    rw [hfr] at hoff
+    have := spill_disjoint_slot (k := v.id) (a := spillAll a.fn) hoff
+    simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Nat.not_lt]
+    intro hx; omega
+  · simp
+
+theorem Rest.withRegs {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} (r : Mx.Regs) (h : Rest E M a ρ stk ctl) : Rest E M { a with regs := r } ρ stk ctl := by
+  cases h with
+  | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
+  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
+
+theorem Rest.withRegsHeap {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} (r : Mx.Regs) (hp : Bridge.Flat.Heap) (h : Rest E M a ρ stk ctl) :
+    Rest E M { a with regs := r, heap := hp } ρ stk ctl := by
+  cases h with
+  | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
+  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
+
+theorem not_mem_scratchRegs_of_allocatable {r : Reg64} (h : r ∈ allocatable) : r ∉ scratchRegs := by
+  simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [scratchRegs]
+
+/-- **The match after an instruction that writes `X` to `dst`** (and
+memory only in `dst`'s spill slot): the next body position, with the
+source's registers `a.regs.set dst X` and the same memory. -/
+theorem match_after_dst {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act}
+    {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat} {e : MachineData} {dst : Mx.VReg} {X : BitVec 64}
+    (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (hdst : dst ∈ a.fn.vregs)
+    (hpost : InstrPost (fctx a) s.data e dst X) :
+    Match E (.run ⟨e, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ ctl h)
+      (.run { a with regs := a.regs.set dst X } is term stk m) := by
+  obtain ⟨hpc, hsp, hhomes, hrest⟩ := hbody
+  have hok := hrest.frameOK
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hok.2.1]; rfl
+  have hfit : HomesFit (fctx a) (s.data.regs.get64 .rsp) a.fn.vregs := by
+    refine homesFit_of_valid (spillAll_valid a.fn) ?_
+    rw [hsp, ← hsz]; unfold Mx.Act.sp; have := hin.2.1; have := hin.2.2; omega
+  have hrsp : e.regs.get64 .rsp = s.data.regs.get64 .rsp := hpost.rsp hfit.safe hdst
+  -- the bytes `e` changed are in `dst`'s spill slot
+  have hout : ∀ x, ¬ (a.sp + (fctx a).fr.spillOff dst.id ≤ x ∧ x < a.sp + (fctx a).fr.spillOff dst.id + 8) →
+      byte e.dmem x = byte s.data.dmem x := by
+    intro x hx
+    refine hpost.byte_out hfit hdst x fun k hk => ?_
+    have : k = dst.id := by simp [fctx, spillAll] at hk; exact hk.symm
+    subst this; rw [hsp]; exact hx
+  have hlt : dst.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hdst rfl
+  have h8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) dst.id
+  have hin8 := spill_in (a := spillAll a.fn) hlt
+  refine ⟨hhp, by rw [hpost.df]; exact hdf, hmem.mono fun x hx => ?_, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, ?_, ?_, ?_⟩⟩
+  · rw [hout x ?_]
+    · exact hmem x hx
+    · intro hxs
+      have := spill_reserved hok hin hdst hxs.1 hxs.2
+      simp only [Bool.or_eq_false_iff] at hx
+      have h1 : a.reserved x = false := hx.1
+      rw [h1] at this; exact Bool.false_ne_true this
+  · rw [← List.drop_drop, hdrop]; rfl
+  · have : (b.body.drop k).length = b.body.length - k := List.length_drop ..
+    rw [hdrop] at this; simp at this; omega
+  · show (e.regs.get64 .rsp).toNat = a.sp
+    rw [hrsp, hsp]
+  · intro v hv
+    show HomeIn (fctx a) e.regs.get64 e.dmem a.sp v ((a.regs.set dst X) v)
+    have hsp' : (e.regs.get64 .rsp).toNat = a.sp := by rw [hrsp, hsp]
+    by_cases hvd : v = dst
+    · subst hvd
+      have := hpost.homeVal hfit hv
+      rw [homeVal_iff, hsp'] at this
+      simpa [Mx.Regs.set] using this
+    · have hy : HomeVal (fctx a) s.data v (a.regs v) := by rw [homeVal_iff, hsp]; exact hhomes v hv
+      have := hpost.homeVal_other hfit hdst hv hvd hy
+      rw [homeVal_iff, hsp'] at this
+      simpa [Mx.Regs.set, hvd] using this
+  · rw [callerView_eq] at hrest ⊢
+    refine (Rest.withRegs _ hrest).congr (fun y hy => hout y ?_) (fun r hr => ?_)
+    · have hy' : a.base - 8 ≤ y := hy
+      simp only [fctx, Frame.spillOff, Frame.rspOff]
+      unfold Mx.Act.sp; have := hin.2.1; rw [hsz] at this ⊢; omega
+    · exact hpost.regs_keep r (not_mem_scratchRegs_of_allocatable hr) (fun S hS => by simp [fctx, spillAll] at hS)
+
+/-! ## Instruction code is instructions only -/
+
+/-- Every directive of `code` is an instruction. -/
+def AllI (code : Code) : Prop := ∀ d ∈ code, ∃ i, d = .instr i
+
+theorem AllI.nil : AllI [] := fun _ h => absurd h List.not_mem_nil
+theorem AllI.append {a b : Code} (ha : AllI a) (hb : AllI b) : AllI (a ++ b) := fun d hd =>
+  (List.mem_append.mp hd).elim (ha d) (hb d)
+theorem AllI.one {w : Width} (op : Operation w) : AllI [i64 op] := fun d hd => by
+  simp only [List.mem_singleton] at hd; exact ⟨_, hd⟩
+theorem AllI.two {w w' : Width} (op : Operation w) (op' : Operation w') : AllI [i64 op, i64 op'] := fun d hd => by
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
+
+theorem allI_ldImm (R : Reg64) (v : BitVec 64) : AllI (ldImm R v) := by
+  unfold ldImm; split
+  · exact AllI.two _ _
+  · exact AllI.one _
+theorem allI_ldRsp (R : Reg64) (n : Nat) : AllI (ldRsp R n) := by
+  unfold ldRsp; split
+  · exact AllI.one _
+  · exact (allI_ldImm _ _).append (AllI.one _)
+theorem allI_stRsp (n : Nat) (R : Reg64) : AllI (stRsp n R) := by
+  unfold stRsp; split
+  · exact AllI.one _
+  · exact (allI_ldImm _ _).append (AllI.one _)
+theorem allI_leaRsp (R : Reg64) (n : Nat) : AllI (leaRsp R n) := by
+  unfold leaRsp; split
+  · exact AllI.one _
+  · exact (allI_ldImm _ _).append (AllI.one _)
+theorem allI_ldV (c : FCtx) (R : Reg64) (v : Mx.VReg) : AllI (c.ldV R v) := by
+  unfold FCtx.ldV; split
+  · exact AllI.one _
+  · exact allI_ldRsp _ _
+theorem allI_stV (c : FCtx) (v : Mx.VReg) (R : Reg64) : AllI (c.stV v R) := by
+  unfold FCtx.stV; split
+  · exact AllI.one _
+  · exact allI_stRsp _ _
+theorem allI_zext (w : Bits) (R : Reg64) : AllI (zext w R) := by
+  cases w
+  all_goals first | exact AllI.one _ | exact AllI.nil
+theorem allI_loadAt (w : Bits) (R : Reg64) : AllI (loadAt w R) := by
+  cases w <;> exact AllI.one _
+theorem allI_storeAt (w : Bits) : AllI (storeAt w) := by
+  cases w <;> exact AllI.one _
+theorem allI_sextRax (w : Bits) : AllI (sextRax w) := by
+  cases w
+  all_goals first | exact AllI.one _ | exact AllI.nil
+theorem allI_zextSmall (w : Bits) : AllI (aluCore.zextSmall w) := by
+  unfold aluCore.zextSmall; split
+  all_goals first | exact AllI.one _ | exact AllI.nil | exact allI_zext _ _
+theorem allI_aluCore (op : Mx.Alu) (w : Bits) : AllI (aluCore op w) := by
+  unfold aluCore
+  split
+  all_goals first
+    | exact (AllI.one _).append (allI_zext _ _)
+    | exact (AllI.one _).append (allI_zextSmall _)
+    | skip
+theorem allI_shiftCore (op : Mx.ShiftOp) (w : Bits) : AllI (shiftCore op w) := by
+  unfold shiftCore
+  cases op <;> exact (AllI.one _).append (allI_zextSmall _)
+theorem allI_addr (c : SCtx) (a : Mx.Addr) : AllI (c.addr a) := by
+  unfold SCtx.addr
+  refine (AllI.append ?_ ?_).append ?_
+  · split
+    · exact allI_ldV _ _ _
+    · exact allI_leaRsp _ _
+    · exact AllI.one _
+  · split
+    · exact (allI_ldV _ _ _).append (AllI.one _)
+    · exact AllI.nil
+  · split
+    · exact AllI.nil
+    · split
+      · exact AllI.one _
+      · exact (allI_ldImm _ _).append (AllI.one _)
+theorem allI_ldOp (c : SCtx) (w : Bits) (R : Reg64) (o : Mx.Opnd) : AllI (c.ldOp w R o) := by
+  cases o
+  · exact allI_ldV _ _ _
+  · exact allI_ldImm _ _
+  · exact (allI_addr _ _).append (allI_loadAt _ _)
+
+/-- The code of every instruction other than calls and division is
+instructions only. -/
+theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f args ret)
+    (hci : ∀ g args ret, i ≠ .callInd g args ret) (hd : ∀ sg w q r x y, i ≠ .div sg w q r x y) :
+    AllI (c.instr i) := by
+  cases i with
+  | mov => exact ((allI_ldOp _ _ _ _).append (allI_zext _ _)).append (allI_stV _ _ _)
+  | store => exact ((allI_ldOp _ _ _ _).append (allI_addr _ _)).append (allI_storeAt _)
+  | movx e =>
+    refine ((allI_ldOp _ _ _ _).append ?_).append (allI_stV _ _ _)
+    cases e
+    · exact allI_zext _ _
+    · exact allI_sextRax _
+  | lea => exact (allI_addr _ _).append (allI_stV _ _ _)
+  | alu => exact (((allI_ldOp _ _ _ _).append (allI_ldV _ _ _)).append (allI_aluCore _ _)).append (allI_stV _ _ _)
+  | neg => exact (((allI_ldV _ _ _).append (AllI.one _)).append (allI_zextSmall _)).append (allI_stV _ _ _)
+  | not => exact (((allI_ldV _ _ _).append (AllI.one _)).append (allI_zextSmall _)).append (allI_stV _ _ _)
+  | div => exact absurd rfl (hd _ _ _ _ _ _)
+  | shift => exact (((allI_ldOp _ _ _ _).append (allI_ldV _ _ _)).append (allI_shiftCore _ _)).append (allI_stV _ _ _)
+  | setcc => exact (((((allI_ldOp _ _ _ _).append (allI_ldV _ _ _)).append (AllI.one _)).append (AllI.one _)).append
+      (allI_zext _ _)).append (allI_stV _ _ _)
+  | call => exact absurd rfl (hc _ _ _)
+  | callInd => exact absurd rfl (hci _ _ _)
+
+
+/-! ## A straight-line instruction at a body position -/
+
+theorem spans_of_instrs {I : Open.Image} {ctl : List Open.Ctl} (hG : ExeGood I.base) {code : List (Kraken.Sized Directive)}
+    {j : Nat} (hP : PlacedAt I.base j code) (hR : ORunnable I ctl j code)
+    (hi : ∀ c ∈ code, ∃ i, c.directive = .instr i) : Spans I.base (I.base.exe.addrOf j) code := by
+  refine spans_of_placed code j hP hR fun c hc => ?_
+  obtain ⟨m, hm, hcm⟩ := List.getElem_of_mem hc
+  have hprog := hP m hm
+  rw [List.getElem?_eq_getElem hm, hcm] at hprog
+  obtain ⟨i, hi⟩ := hi c hc
+  exact hG.instrSized c (List.mem_of_getElem? hprog) i hi
+
+theorem sized_allI {code : Code} (h : AllI code) : ∀ c ∈ sized code, ∃ i, c.directive = .instr i := by
+  intro c hc
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hc
+  exact h d hd
+
+theorem fidx_spec {E : ECtx} {a : Mx.Act} {un : Mx.Unit} (hu : E.P[a.unit]? = some un) (hm : a.fn ∈ un.funcs) :
+    un.funcs[fidx E a]? = some a.fn := by
+  have hlt := List.idxOf_lt_length_of_mem hm
+  have : fidx E a = un.funcs.idxOf a.fn := by simp [fidx, hu]
+  rw [this, List.getElem?_eq_getElem hlt, List.getElem_idxOf hlt]
+
+/-- At a body position, every virtual register's home holds its value. -/
+theorem homeVal_of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) {v : Mx.VReg}
+    (hv : v ∈ a.fn.vregs) : HomeVal (fctx a) s.data v (a.regs v) := by
+  rw [homeVal_iff, hbody.2.1]; exact hbody.2.2.1 v hv
+
+/-- At a body position, every virtual register's home is writable. -/
+theorem homeWritable_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label}
+    {k : Nat} {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl)
+    (hin : FrameIn E a) {v : Mx.VReg} (hv : v ∈ a.fn.vregs) : HomeWritable (fctx a) E.I.base s.data v := by
+  intro j hj
+  have : j = v.id := by simp [fctx, spillAll] at hj; exact hj.symm
+  subst this
+  have hok := hbody.2.2.2.frameOK
+  rw [hbody.2.1]
+  refine ⟨?_, fun x h1 h2 => ?_⟩
+  · have hh := hbody.2.2.1 v hv
+    rw [homeIn_spill, load64_cat8] at hh
+    cases hr : readBytes (byte s.data.dmem) (a.sp + (fctx a).fr.spillOff v.id) 8 with
+    | none => rw [hr] at hh; exact absurd hh (by simp)
+    | some _ => rfl
+  · have hres := spill_reserved hok hin hv h1 h2
+    simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hres
+    exact hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)
+
+/-- **A straight-line instruction writing one register, at a body
+position**: if the source's step sets `dst` to `X` (memory unchanged) and
+the instruction's code, wherever it is placed, ends in `InstrPost` of `X`,
+the pair is `SimAt`. -/
+theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
+    (hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr i))
+    (hne : (ectxOf E a.unit (fidx E a) a.fn).instr i ≠ [])
+    {dst : Mx.VReg} {X : BitVec 64} (hdst : dst ∈ i.vregs)
+    (hexec : Mx.exec E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m i = .ok (a.regs.set dst X, m))
+    (hw : ∀ Q : MachineData → Prop,
+      Spans E.I.base (E.addr (E.pl.body a.unit (fidx E a) l k)) (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) →
+      (∀ e, InstrPost (fctx a) s.data e dst X → Q e) →
+      SeqWp E.I.base (fun _ => False) Q (E.addr (E.pl.body a.unit (fidx E a) l k))
+        (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) s.data) :
+    SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  have hok := hbody.2.2.2.frameOK
+  obtain ⟨un, hu, hmf⟩ := hok.1
+  have hf := fidx_spec hu hmf
+  have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hdst' : dst ∈ a.fn.vregs := vregs_of_block hb hib hdst
+  -- the spans of the code
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
+  have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i))[0]? = some c ∧ c.directive = .instr i' := by
+    obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
+    obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
+    exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
+    (hw (fun e => InstrPost (fctx a) s.data e dst X) hS fun _ h => h) fun e he => ?_
+  refine ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), ?_⟩
+  exact match_after_dst hhp hdf hmem hb hdrop hterm hbody hin hdst' he
+
+/-! ## The straight-line instructions -/
+
+/-- The value of a register or immediate operand. -/
+def opv (a : Mx.Act) : Mx.Opnd → BitVec 64
+  | .reg r => a.regs r
+  | .imm v => v
+  | .mem _ => 0
+
+/-- Not a memory operand. -/
+def NoMem : Mx.Opnd → Prop
+  | .mem _ => False
+  | _ => True
+
+/-- The instructions this file simulates: the straight-line ones other
+than `div`, `lea` and `store`, with register or immediate operands. -/
+def Straight : Mx.Instr → Prop
+  | .mov _ _ o | .movx _ _ _ o => NoMem o
+  | .alu _ _ _ _ o | .shift _ _ _ _ o | .setcc _ _ _ _ o => NoMem o
+  | .neg .. | .not .. => True
+  | _ => False
+
+theorem readOp_noMem (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bool) (a : Mx.Act) (m : Mx.FMem)
+    (w : Bits) {o : Mx.Opnd} (ho : NoMem o) : Mx.readOp FL R a m w o = .ok (opv a o) := by
+  cases o with
+  | reg => rfl
+  | imm => rfl
+  | mem => exact absurd ho id
+
+theorem opVal_of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) (c : SCtx)
+    (hc : c.toFCtx = fctx a) (w : Bits) {o : Mx.Opnd} (ho : NoMem o) (hv : ∀ v ∈ o.vregs, v ∈ a.fn.vregs) :
+    OpVal c E.I.base s.data w o (opv a o) := by
+  cases o with
+  | reg r => show HomeVal c.toFCtx s.data r (a.regs r); rw [hc]; exact homeVal_of_body hbody (hv r (by simp [Mx.Opnd.vregs]))
+  | imm => rfl
+  | mem => exact absurd ho id
+
+
+theorem stV_ne_nil (c : FCtx) (v : Mx.VReg) (R : Reg64) : c.stV v R ≠ [] := by
+  unfold FCtx.stV; split
+  · simp
+  · unfold stRsp; split <;> simp
+
+/-- The instructions of `simAt_straight`: `mov`, `movx`, `alu`, `shift`,
+`setcc`, `neg`, `not`. -/
+def StraightK : Mx.Instr → Prop
+  | .mov .. | .movx .. | .alu .. | .shift .. | .setcc .. | .neg .. | .not .. => True
+  | _ => False
+
+/-- The operand a `StraightK` instruction reads, with its width. -/
+def opndOf : Mx.Instr → Bits × Mx.Opnd
+  | .mov w _ o | .movx _ w _ o | .alu _ w _ _ o | .setcc w _ _ _ o => (w, o)
+  | .shift _ _ _ _ o => (.b8, o)
+  | _ => (.b64, .imm 0)
+
+/-- **The straight-line instructions at a body position** (`StraightK`),
+whose operand the source reads as `v` (`hrd`) and the code loads as `v`
+(`hov`): the matched pair is `SimAt`. -/
+theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
+    (hi : StraightK i) {v : BitVec 64}
+    (hrd : Mx.readOp E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m (opndOf i).1 (opndOf i).2 = .ok v)
+    (hov : OpVal (ectxOf E a.unit (fidx E a) a.fn) E.I.base s.data (opndOf i).1 (opndOf i).2 v) :
+    SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ i.vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr i) :=
+    allI_instr _ i (fun f args ret he => by subst he; exact hi) (fun g args ret he => by subst he; exact hi)
+      (fun sg w q r x y he => by subst he; exact hi)
+  have hne : (ectxOf E a.unit (fidx E a) a.fn).instr i ≠ [] := by
+    cases i <;> first | exact absurd hi id | exact List.append_ne_nil_of_right_ne_nil _ (stV_ne_nil _ _ _)
+  have hW := fun {v} (hv : v ∈ a.fn.vregs) => homeWritable_of_body hP hbody hin hv
+  have hV := fun {v} (hv : v ∈ a.fn.vregs) => homeVal_of_body hbody hv
+  cases i with
+  | mov w dst o =>
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.zext w v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [mov_mx_of writeWZext w (a.regs dst)]; rfl
+    · exact instr_mov hS hsafe hvs hov
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | movx e w dst o =>
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := extVal e w v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [extVal_mx]; rfl
+    · exact instr_movx hS hsafe hvs hov
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | alu op w dst x o =>
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.aluW op w (a.regs x) v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [alu_mx_of writeWZext op w (a.regs dst)]; rfl
+    · exact instr_alu hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
+        hov
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | shift op w dst x o =>
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.shiftW op w (a.regs x) v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [shift_mx_of writeWZext op w (a.regs dst)]; rfl
+    · exact instr_shift hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
+        hov
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | setcc w cc dst x o =>
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := if Val.cond cc w (a.regs x) v then 1 else 0) (by simp [Mx.Instr.vregs]) ?_
+      fun Q hS hQ => ?_
+    · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [setcc_mx cc w (a.regs dst)]; rfl
+    · exact instr_setcc hS hsafe hvs (hV (hvs x (by simp [Mx.Instr.vregs])))
+        hov
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | neg w dst x =>
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.negW w (a.regs x)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [Mx.exec]; rw [neg_mx_of writeWZext w (a.regs dst)]; rfl
+    · exact instr_neg hS (hV (hvs x (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | not w dst x =>
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.notW w (a.regs x)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [Mx.exec]; rw [not_mx_of writeWZext w (a.regs dst)]; rfl
+    · exact instr_not hS (hV (hvs x (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+  | _ => exact absurd hi id
+
+
+/-! ## `lea` -/
+
+theorem scale_bytes (sc : Mx.Scale) : BitVec.ofNat 64 (scaleW sc).bytes = BitVec.ofNat 64 sc.n := by
+  cases sc <;> rfl
+
+/-- At a body position, an address the source computes is the address
+the code computes. -/
+theorem addrVal_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a)
+    {x : Mx.Addr} (hv : ∀ v ∈ x.vregs, v ∈ a.fn.vregs) {p : Nat} (hp : Mx.addrOf E.FL a x = some p) :
+    AddrVal (ectxOf E a.unit (fidx E a) a.fn) E.I.base s.data x (BitVec.ofNat 64 p) := by
+  unfold Mx.addrOf at hp
+  obtain ⟨bv, hbv, rfl⟩ := Option.map_eq_some_iff.mp hp
+  refine ⟨bv, match x.index with | none => 0 | some (r, sc) => a.regs r * BitVec.ofNat 64 sc.n, ?_, ?_, ?_⟩
+  · cases hx : x.base with
+    | reg r =>
+      rw [hx] at hbv; simp only [Mx.baseVal, Option.some.injEq] at hbv; subst hbv
+      exact homeVal_of_body hbody (hv r (by simp [Mx.Addr.vregs, hx]))
+    | slot sl =>
+      rw [hx] at hbv
+      simp only [Mx.baseVal] at hbv
+      obtain ⟨off, hoff, rfl⟩ := Option.map_eq_some_iff.mp hbv
+      have hok := hbody.2.2.2.frameOK
+      rw [hok.2.1] at hoff
+      obtain ⟨sd, -, -, hle, -⟩ := slotOff_at hoff
+      have hlk : (Frame.ofFunc a.fn (spillAll a.fn)).slots.lookup sl = some off := hoff
+      have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hok.2.1]; rfl
+      have hsb : Frame.saveBase a.fn ≤ (Frame.ofFunc a.fn (spillAll a.fn)).size := by
+        have L := ofFunc_layout a.fn (spillAll a.fn)
+        have := L.spillBase; have := L.edgeBase; have := L.edgeEnd; omega
+      show BitVec.ofNat 64 (a.base - off) = s.data.regs.get64 .rsp +
+        BitVec.ofNat 64 ((Frame.ofFunc a.fn (spillAll a.fn)).rspOff
+          (((Frame.ofFunc a.fn (spillAll a.fn)).slots.lookup sl).getD 0))
+      rw [hlk, Option.getD_some, Frame.rspOff]
+      have hrsp : s.data.regs.get64 .rsp = BitVec.ofNat 64 a.sp := by
+        rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+      rw [hrsp, ← BitVec.ofNat_add]
+      congr 1
+      unfold Mx.Act.sp; have := hin.2.1; omega
+    | sym g =>
+      rw [hx] at hbv
+      simp only [Mx.baseVal] at hbv
+      obtain ⟨A, hA, rfl⟩ := Option.map_eq_some_iff.mp hbv
+      obtain ⟨ad, had, hadv⟩ := hP.sym _ _ _ hA
+      exact ⟨ad, had, hadv.symm⟩
+  · cases hx : x.index with
+    | none => rfl
+    | some p' =>
+      obtain ⟨r, sc⟩ := p'
+      refine ⟨a.regs r, homeVal_of_body hbody (hv r (by simp [Mx.Addr.vregs, hx])), ?_⟩
+      rw [scale_bytes]
+  · exact (BitVec.ofNat_toNat 64 _).trans (BitVec.setWidth_eq _)
+
+/-- **`lea` at a body position**, when the source's address is defined
+(an undeclared slot or a symbol without an address leaves the source
+stuck). -/
+theorem simAt_lea {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {dst : Mx.VReg} {x : Mx.Addr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame}
+    {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .lea dst x :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl)
+    (hA : (Mx.addrOf E.FL a x).isSome) : SimAt E (.run s ctl h) (.run a (.lea dst x :: is) term stk m) := by
+  obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp hA
+  have hib : Mx.Instr.lea dst x ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ (Mx.Instr.lea dst x).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv
+    (allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h))
+    (List.append_ne_nil_of_right_ne_nil _ (stV_ne_nil _ _ _)) (dst := dst) (X := BitVec.ofNat 64 p)
+    (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+  · simp only [Mx.exec, hp]; rfl
+  · exact instr_lea hS hsafe hvs
+      (addrVal_of_body hP hbody hin (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hp)
+      (homeWritable_of_body hP hbody hin (hvs dst (by simp [Mx.Instr.vregs]))) hQ
+
+
+/-! ## The invariant between the stores of an instruction -/
+
+/-- What `Match` requires of a body position apart from the `pc`: the
+direction flag clear, memory agreeing, `rsp` the activation's stack
+pointer, the homes holding the registers' values, the frames below. -/
+structure Inv (E : ECtx) (d : MachineData) (a : Mx.Act) (stk : List Mx.Frame) (ctl : List Open.Ctl)
+    (h : Open.Heap) (m : Mx.FMem) : Prop where
+  df : d.df = false
+  mem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m
+  rsp : (d.regs.get64 .rsp).toNat = a.sp
+  homes : ActHomes a d.regs.get64 d.dmem
+  rest : Rest E d.dmem a (callerView a d.regs.get64 d.dmem) stk ctl
+
+theorem Inv.of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hbody : BodyAt E s a l k stk ctl) : Inv E s.data a stk ctl h m :=
+  ⟨hdf, hmem, hbody.2.1, hbody.2.2.1, hbody.2.2.2⟩
+
+/-- The invariant at the next instruction's position is `Match`. -/
+theorem Inv.toMatch {E : ECtx} {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hhp : a.heap = h) {l : IR.Label} {b : Mx.Block}
+    {k : Nat} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term}
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term) :
+    Match E (.run ⟨d, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ ctl h) (.run a is term stk m) := by
+  refine ⟨hhp, hv.df, hv.mem, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, hv.rsp, hv.homes, hv.rest⟩⟩
+  · rw [← List.drop_drop, hdrop]; rfl
+  · have : (b.body.drop k).length = b.body.length - k := List.length_drop ..
+    rw [hdrop] at this; simp at this; omega
+
+/-- Changing only scratch registers keeps the invariant. -/
+theorem Inv.regEffect {E : ECtx} {d d' : MachineData} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (he : RegEffect d d' scratchRegs) :
+    Inv E d' a stk ctl h m := by
+  have hrsp : d'.regs.get64 .rsp = d.regs.get64 .rsp := he.regs .rsp (by simp [scratchRegs])
+  refine ⟨by rw [he.df]; exact hv.df, by rw [he.dmem]; exact hv.mem, by rw [hrsp]; exact hv.rsp,
+    actHomes_congr (fun y _ => by rw [he.dmem]) hv.homes, ?_⟩
+  have hr := hv.rest
+  rw [callerView_eq] at hr ⊢
+  exact hr.congr (fun y _ => by rw [he.dmem])
+    (fun r hr => he.regs r (not_mem_scratchRegs_of_allocatable hr))
+
+/-- Storing `X` to `dst`'s home keeps the invariant, for the source's
+registers with `dst` set to `X`. -/
+theorem Inv.stored {E : ECtx} {d e : MachineData} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
+    {dst : Mx.VReg} {X : BitVec 64} (hdst : dst ∈ a.fn.vregs) (hst : StoredHome (fctx a) d e dst X) :
+    Inv E e { a with regs := a.regs.set dst X } stk ctl h m := by
+  have hpost : InstrPost (fctx a) d e dst X := ⟨d, RegEffect.rfl', hst⟩
+  have hok := hv.rest.frameOK
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hok.2.1]; rfl
+  have hfit : HomesFit (fctx a) (d.regs.get64 .rsp) a.fn.vregs := by
+    refine homesFit_of_valid (spillAll_valid a.fn) ?_
+    rw [hv.rsp, ← hsz]; unfold Mx.Act.sp; have := hin.2.1; have := hin.2.2; omega
+  have hrsp : e.regs.get64 .rsp = d.regs.get64 .rsp := hpost.rsp hfit.safe hdst
+  have hout : ∀ x, ¬ (a.sp + (fctx a).fr.spillOff dst.id ≤ x ∧ x < a.sp + (fctx a).fr.spillOff dst.id + 8) →
+      byte e.dmem x = byte d.dmem x := by
+    intro x hx
+    refine hpost.byte_out hfit hdst x fun k hk => ?_
+    have : k = dst.id := by simp [fctx, spillAll] at hk; exact hk.symm
+    subst this; rw [hv.rsp]; exact hx
+  have hsp' : (e.regs.get64 .rsp).toNat = a.sp := by rw [hrsp, hv.rsp]
+  refine ⟨by rw [hpost.df]; exact hv.df, hv.mem.mono fun x hx => ?_, hsp', fun v hvv => ?_, ?_⟩
+  · rw [hout x ?_]
+    · exact hv.mem x hx
+    · intro hxs
+      have := spill_reserved hok hin hdst hxs.1 hxs.2
+      simp only [Bool.or_eq_false_iff] at hx
+      have h1 : a.reserved x = false := hx.1
+      rw [h1] at this; exact Bool.false_ne_true this
+  · show HomeIn (fctx a) e.regs.get64 e.dmem a.sp v ((a.regs.set dst X) v)
+    by_cases hvd : v = dst
+    · subst hvd
+      have := hpost.homeVal hfit hvv
+      rw [homeVal_iff, hsp'] at this
+      simpa [Mx.Regs.set] using this
+    · have hy : HomeVal (fctx a) d v (a.regs v) := by rw [homeVal_iff, hv.rsp]; exact hv.homes v hvv
+      have := hpost.homeVal_other hfit hdst hvv hvd hy
+      rw [homeVal_iff, hsp'] at this
+      simpa [Mx.Regs.set, hvd] using this
+  · have hrest := hv.rest
+    rw [callerView_eq] at hrest ⊢
+    refine (Rest.withRegs _ hrest).congr (fun y hy => hout y ?_) (fun r hr => ?_)
+    · have hy' : a.base - 8 ≤ y := hy
+      simp only [fctx, Frame.spillOff, Frame.rspOff]
+      have hlt : dst.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hdst rfl
+      have h8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) dst.id
+      have hin8 := spill_in (a := spillAll a.fn) hlt
+      have e1 : a.sp = a.base - a.frame.size := rfl; have := hin.2.1; omega
+    · exact hpost.regs_keep r (not_mem_scratchRegs_of_allocatable hr) (fun S hS => by simp [fctx, spillAll] at hS)
+
+/-- Every home is writable under the invariant. -/
+theorem Inv.homeWritable {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
+    {v : Mx.VReg} (hvv : v ∈ a.fn.vregs) : HomeWritable (fctx a) E.I.base d v := by
+  intro j hj
+  have : j = v.id := by simp [fctx, spillAll] at hj; exact hj.symm
+  subst this
+  have hok := hv.rest.frameOK
+  rw [hv.rsp]
+  refine ⟨?_, fun x h1 h2 => ?_⟩
+  · have hh := hv.homes v hvv
+    rw [homeIn_spill, load64_cat8] at hh
+    cases hr : readBytes (byte d.dmem) (a.sp + (fctx a).fr.spillOff v.id) 8 with
+    | none => rw [hr] at hh; exact absurd hh (by simp)
+    | some _ => rfl
+  · have hres := spill_reserved hok hin hvv h1 h2
+    simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hres
+    exact hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)
+
+theorem Inv.homeVal {E : ECtx} {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m)
+    {v : Mx.VReg} (hvv : v ∈ a.fn.vregs) : HomeVal (fctx a) d v (a.regs v) := by
+  rw [homeVal_iff, hv.rsp]; exact hv.homes v hvv
+
+
+/-! ## Division -/
+
+
+theorem zext_eq_setWidth (w : Bits) (x : BitVec 64) : Val.zext w x = (Mx.low w x).setWidth 64 := by
+  simp [Val.zext, Mx.low, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth]
+
+theorem quot_mx (sg : Bool) (w : Bits) (old a b : BitVec 64)
+    (hov : sg = true → ¬(Mx.low w a = BitVec.intMin w.n ∧ Mx.low w b = BitVec.allOnes w.n)) :
+    Val.quotW sg w a b =
+      writeW w old (if sg then (Mx.low w a).sdiv (Mx.low w b) else (Mx.low w a).udiv (Mx.low w b)) := by
+  cases sg
+  · simp only [Val.quotW, Bool.false_eq_true, ite_false, writeW, zext_eq_setWidth]
+    congr 1
+    have hA := (Mx.low w a).isLt
+    have h64 : 2 ^ w.n ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (Bits.n_le w)
+    have hq : (Mx.low w a).toNat / (Mx.low w b).toNat < 2 ^ w.n := Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hA
+    apply BitVec.eq_of_toNat_eq
+    have hB' := (Mx.low w b).isLt
+    generalize Mx.low w a = A at *
+    generalize Mx.low w b = B at *
+    have e1 : (A.setWidth 64).toNat = A.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+    have e2 : (B.setWidth 64).toNat = B.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+    rw [e1, e2, show A.udiv B = A / B from rfl, BitVec.toNat_udiv]
+    simp only [Mx.low, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (show A.toNat / B.toNat < 2 ^ 64 by omega), Nat.mod_eq_of_lt hq]
+  · simp only [Val.quotW, ite_true, writeW, zext_eq_setWidth]
+    congr 1
+    rw [sext_toInt, sext_toInt]
+    have hne : Mx.low w a ≠ BitVec.intMin w.n ∨ Mx.low w b ≠ -1#w.n := by
+      rw [BitVec.neg_one_eq_allOnes]
+      by_cases h1 : Mx.low w a = BitVec.intMin w.n
+      · exact .inr fun h2 => hov rfl ⟨h1, h2⟩
+      · exact .inl h1
+    have := BitVec.toInt_sdiv_of_ne_or_ne _ _ hne
+    simp only [Mx.low, BitVec.truncate_eq_setWidth] at this ⊢
+    rw [← this, setWidth_ofInt (Bits.n_le w), BitVec.ofInt_toInt]
+
+theorem rem_mx (sg : Bool) (w : Bits) (old a b : BitVec 64) :
+    Val.remW sg w a b =
+      writeW w old (if sg then (Mx.low w a).srem (Mx.low w b) else (Mx.low w a).umod (Mx.low w b)) := by
+  cases sg
+  · simp only [Val.remW, Bool.false_eq_true, ite_false, writeW, zext_eq_setWidth]
+    congr 1
+    have hB := (Mx.low w a).isLt
+    have h64 : 2 ^ w.n ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (Bits.n_le w)
+    have hq : (Mx.low w a).toNat % (Mx.low w b).toNat < 2 ^ w.n := Nat.lt_of_le_of_lt (Nat.mod_le _ _) hB
+    apply BitVec.eq_of_toNat_eq
+    have hB' := (Mx.low w b).isLt
+    generalize Mx.low w a = A at *
+    generalize Mx.low w b = B at *
+    have e1 : (A.setWidth 64).toNat = A.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+    have e2 : (B.setWidth 64).toNat = B.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+    rw [e1, e2, show A.umod B = A % B from rfl, BitVec.toNat_umod]
+    simp only [Mx.low, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (show A.toNat % B.toNat < 2 ^ 64 by omega), Nat.mod_eq_of_lt hq]
+  · simp only [Val.remW, ite_true, writeW, zext_eq_setWidth]
+    congr 1
+    rw [sext_toInt, sext_toInt]
+    have := BitVec.toInt_srem (Mx.low w a) (Mx.low w b)
+    simp only [Mx.low, BitVec.truncate_eq_setWidth] at this ⊢
+    rw [← this, setWidth_ofInt (Bits.n_le w), BitVec.ofInt_toInt]
+def isInstrB : Directive → Bool
+  | .instr _ => true
+  | _ => false
+theorem AllI.of_all {code : Code} (h : code.all isInstrB = true) : AllI code := by
+  intro d hd
+  have := List.all_eq_true.mp h d hd
+  cases d <;> simp_all [isInstrB]
+theorem allI_divCore (sg : Bool) (w : Bits) : AllI (divCore sg w) :=
+  AllI.of_all (by cases w <;> cases sg <;> rfl)
+
+/-- Set an optional register. -/
+def optSet (ρ : Mx.Regs) : Option Mx.VReg → BitVec 64 → Mx.Regs
+  | some q, X => ρ.set q X
+  | none, _ => ρ
+
+/-- An optional store. -/
+def optStV (c : FCtx) : Option Mx.VReg → Reg64 → Code
+  | some q, R => c.stV q R
+  | none, _ => []
+
+/-- An optional store of `R` to `q`'s home keeps the invariant, with `q`
+set to `R`'s value; only `r11` changes on the way. -/
+theorem seq_optSt {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
+    (q : Option Mx.VReg) (hq : ∀ q', q = some q' → q' ∈ a.fn.vregs) {R : Reg64} (hR : R ≠ .r11)
+    {X : BitVec 64} (hX : d.regs.get64 R = X) {pc : Int64} {Q : MachineData → Prop}
+    (hS : Spans E.I.base pc (sized (optStV (fctx a) q R)))
+    (hQ : ∀ e, Inv E e { a with regs := optSet a.regs q X } stk ctl h m → RegsKeep d e [.r11] → Q e) :
+    SeqWp E.I.base (fun _ => False) Q pc (sized (optStV (fctx a) q R)) d := by
+  cases q with
+  | none => exact SeqWp.nil (hQ d hv (RegsKeep.refl _ _))
+  | some q =>
+    have hqv := hq q rfl
+    refine seq_stV hS hR (hv.homeWritable hP hin hqv) fun e hst => ?_
+    rw [hX] at hst
+    refine hQ e (hv.stored hin hqv hst) ?_
+    have := hst.2
+    simp only [fctx, spillAll] at this
+    exact this.1
+
+/-- The registers after `div`: the quotient to `q`, then the remainder to
+`r`. -/
+def divRegs (ρ : Mx.Regs) (sg : Bool) (w : Bits) (q r : Option Mx.VReg) (x y : Mx.VReg) : Mx.Regs :=
+  optSet (optSet ρ q (Val.quotW sg w (ρ x) (ρ y))) r (Val.remW sg w (ρ x) (ρ y))
+
+theorem seq_div {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
+    {sg : Bool} {w : Bits} {q r : Option Mx.VReg} {x y : Mx.VReg}
+    (hvs : ∀ v ∈ (Mx.Instr.div sg w q r x y).vregs, v ∈ a.fn.vregs)
+    (h0 : (a.regs y).truncate w.n ≠ 0)
+    (hov : sg = true → ¬((a.regs x).truncate w.n = BitVec.intMin w.n ∧ (a.regs y).truncate w.n = BitVec.allOnes w.n))
+    {pc : Int64} (hS : Spans E.I.base pc (sized ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y)))) :
+    SeqWp E.I.base (fun _ => False)
+      (fun e => Inv E e { a with regs := divRegs a.regs sg w q r x y } stk ctl h m)
+      pc (sized ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y))) d := by
+  have hx : x ∈ a.fn.vregs := hvs x (by simp [Mx.Instr.vregs])
+  have hy : y ∈ a.fn.vregs := hvs y (by simp [Mx.Instr.vregs])
+  have hq : ∀ q', q = some q' → q' ∈ a.fn.vregs := fun q' e => hvs q' (by subst e; simp [Mx.Instr.vregs])
+  have hr : ∀ r', r = some r' → r' ∈ a.fn.vregs := fun r' e => hvs r' (by subst e; simp [Mx.Instr.vregs])
+  let c := ectxOf E a.unit (fidx E a) a.fn
+  let X := Val.quotW sg w (a.regs x) (a.regs y)
+  let Y := Val.remW sg w (a.regs x) (a.regs y)
+  have heq : c.instr (.div sg w q r x y) = c.ldV .rax x ++ c.ldV .rcx y ++ divCore sg w ++
+      optStV (fctx a) q .rax ++ optStV (fctx a) r .rdx := by
+    cases q <;> cases r <;> rfl
+  rw [heq] at hS ⊢
+  refine seq_then (P := fun e => Inv E e { a with regs := optSet a.regs q X } stk ctl h m ∧ e.regs.get64 .rdx = Y)
+    hS (fun hS1 hk => ?_) fun e1 ⟨hv1, hrdx⟩ hSR => seq_optSt hP hv1 hin r hr (by decide) hrdx hSR fun e he _ => he
+  refine seq_then (P := fun e => Inv E e a stk ctl h m ∧ e.regs.get64 .rax = X ∧ e.regs.get64 .rdx = Y)
+    hS1 (fun hS2 hk3 => ?_) fun e ⟨hve, hrax, hrdx⟩ hSQ =>
+      seq_optSt hP hve hin q hq (by decide) hrax hSQ fun e1 he1 hk1 =>
+        hk e1 ⟨he1, by rw [hk1 .rdx (by simp)]; exact hrdx⟩
+  refine seq_then (P := fun e => RegEffect d e [.rax, .rcx] ∧ e.regs.get64 .rax = a.regs x ∧
+      e.regs.get64 .rcx = a.regs y) hS2 (fun hS3 hk2 => ?_) fun e ⟨he, hex, hey⟩ hSd =>
+    SeqWp.mono (fun f ⟨h1, h2, h3⟩ => hk3 f ⟨hv.regEffect
+      (RegEffect.comp he h3 (mem_scratchRegs_of (by simp)) (mem_scratchRegs_of (by simp))), h1, h2⟩)
+      (divCore_ok sg w _ _ e _ hex hey h0 hov hSd)
+  refine seq_then (P := fun e => RegEffect d e [.rax] ∧ e.regs.get64 .rax = a.regs x) hS3
+    (fun hS4 hk4 => seq_ldV' hS4 (by decide) (hv.homeVal hx) fun e h1 h2 => hk4 e ⟨h1, h2⟩)
+    fun e ⟨h1, h2⟩ hS5 => seq_ldV' hS5 (by decide)
+      ((hv.regEffect (h1.widen (mem_scratchRegs_of (by simp)))).homeVal hy) fun f g1 g2 =>
+        hk2 f ⟨RegEffect.comp h1 g1 (by simp) (by simp), by rw [g1.regs .rax (by simp)]; exact h2, g2⟩
+
+theorem ldV_ne_nil (c : FCtx) (R : Reg64) (v : Mx.VReg) : c.ldV R v ≠ [] := by
+  unfold FCtx.ldV; split
+  · simp
+  · unfold ldRsp; split <;> simp
+
+theorem div_code (c : SCtx) (sg : Bool) (w : Bits) (q r : Option Mx.VReg) (x y : Mx.VReg) :
+    c.instr (.div sg w q r x y) = c.ldV .rax x ++ c.ldV .rcx y ++ divCore sg w ++
+      optStV c.toFCtx q .rax ++ optStV c.toFCtx r .rdx := by
+  cases q <;> cases r <;> rfl
+
+theorem allI_optStV (c : FCtx) (q : Option Mx.VReg) (R : Reg64) : AllI (optStV c q R) := by
+  cases q
+  · exact AllI.nil
+  · exact allI_stV _ _ _
+
+/-- **`div` at a body position**: a zero divisor or the signed overflow
+`INT_MIN / -1` makes the source go wrong; otherwise the code stores the
+quotient and the remainder. -/
+theorem simAt_div {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {sg : Bool} {w : Bits} {q r : Option Mx.VReg} {x y : Mx.VReg} {is : List Mx.Instr}
+    {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .div sg w q r x y :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (henv : EnvForeign E.I ctl) :
+    SimAt E (.run s ctl h) (.run a (.div sg w q r x y :: is) term stk m) := by
+  by_cases h0 : Mx.low w (a.regs y) = 0
+  · refine Or.inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong ?_) (Star.refl _), Or.inl trivial⟩
+    simp [Mx.exec, h0]
+  by_cases hov : sg = true ∧ Mx.low w (a.regs x) = BitVec.intMin w.n ∧ Mx.low w (a.regs y) = BitVec.allOnes w.n
+  · refine Or.inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong ?_) (Star.refl _), Or.inl trivial⟩
+    simp [Mx.exec, h0, hov]
+  have hov' : sg = true → ¬(Mx.low w (a.regs x) = BitVec.intMin w.n ∧ Mx.low w (a.regs y) = BitVec.allOnes w.n) :=
+    fun hs hc => hov ⟨hs, hc⟩
+  have hexec : Mx.exec E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m (.div sg w q r x y) =
+      .ok (divRegs a.regs sg w q r x y, m) := by
+    simp only [Mx.exec, h0, hov, if_false, divRegs, quot_mx sg w 0 _ _ hov', rem_mx sg w 0]
+    cases q <;> cases r <;> rfl
+  have hib : Mx.Instr.div sg w q r x y ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ (Mx.Instr.div sg w q r x y).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hok := hbody.2.2.2.frameOK
+  obtain ⟨un, hu, hmf⟩ := hok.1
+  have hf := fidx_spec hu hmf
+  have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y)) := by
+    rw [div_code]
+    exact ((((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (allI_divCore _ _)).append
+      (allI_optStV _ _ _)).append (allI_optStV _ _ _)
+  have hne : (ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y) ≠ [] := by
+    rw [div_code, List.append_assoc, List.append_assoc, List.append_assoc]
+    exact List.append_ne_nil_of_left_ne_nil (ldV_ne_nil _ _ _) _
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  rw [hdrop, List.flatMap_cons, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
+  have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr (.div sg w q r x y)))[0]? = some c ∧
+      c.directive = .instr i' := by
+    obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
+    obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
+    exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
+    (seq_div hP (Inv.of_body hhp hdf hmem hbody) hin hvs h0 hov' hS) fun e he => ?_
+  exact ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), he.toMatch hhp hb hdrop hterm⟩
+
+/-! ## The `instr` field at body positions -/
+
+/-- The instructions simulated at body positions: `Straight` ones, `lea`
+with a defined address, and `div`. -/
+def BodyInstr (E : ECtx) (a : Mx.Act) (i : Mx.Instr) : Prop :=
+  Straight i ∨ (∃ dst x, i = .lea dst x ∧ (Mx.addrOf E.FL a x).isSome) ∨
+    ∃ sg w q r x y, i = .div sg w q r x y
+
+/-- **The `instr` obligation at a body position**: a matched pair whose
+match is at a body position (not `EntryAt`, before the prologue, nor
+`ContAt`, after a call) and whose instruction is `BodyInstr` is `SimAt`,
+given that the activation's frame lies in the stack (`FrameIn`) and the
+innermost call in returns to foreign code (`EnvForeign`). -/
+theorem simAt_instr_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    (hM : Match E (.run s ctl h) (.run a (i :: is) term stk m))
+    (hnb : ∀ l k, ¬ EntryAt E s a l k stk ctl) (hnc : ∀ l k, ¬ ContAt E s a l k stk ctl)
+    (hin : FrameIn E a) (henv : EnvForeign E.I ctl) (hi : BodyInstr E a i) :
+    SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  obtain ⟨hhp, hdf, hmem, l, b, k, hb, hcode, hterm, -, hpos⟩ := hM
+  have hbody : BodyAt E s a l k stk ctl := by
+    rcases hpos with h1 | h2 | h3
+    · exact h1
+    · exact absurd h2 (hnb l k)
+    · exact absurd h3 (hnc l k)
+  have hdrop : b.body.drop k = i :: is := hcode.symm
+  rcases hi with hs | ⟨dst, x, rfl, hA⟩ | ⟨sg, w, q, r, x, y, rfl⟩
+  · have hk : StraightK i := by cases i <;> first | exact absurd hs id | trivial
+    have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+    have hnm : NoMem (opndOf i).2 := by cases i <;> first | exact absurd hs id | exact hs | trivial
+    exact simAt_straight hP hhp hdf hmem hb hdrop hterm hbody hin henv hk
+      (readOp_noMem E.P E.FL _ a m _ hnm)
+      (opVal_of_body hbody _ rfl _ hnm fun v hv => vregs_of_block hb hib (by
+        cases i <;> first | exact absurd hs id | simp_all [opndOf, Mx.Instr.vregs, Mx.Opnd.vregs]))
+  · exact simAt_lea hP hhp hdf hmem hb hdrop hterm hbody hin henv hA
+  · exact simAt_div hP hhp hdf hmem hb hdrop hterm hbody hin henv
+
+end VerifiedCC.Proof.Emit

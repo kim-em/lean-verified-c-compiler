@@ -11,3 +11,9 @@
 # `compile` produces for `tinyProg` (`CodegenProof.tinyOut`).
 VerifiedCC.Spike.EndToEnd.spike_correct VerifiedCC.Spike.Codegen.compile
 VerifiedCC.Spike.EndToEnd.spike_no_stuck VerifiedCC.Spike.Codegen.compile
+# Milestone 3: the statements mention the compiler only in the success
+# hypothesis (`LinkedFrom compileUnit …`, `compileUnit o p = .ok obj`).
+VerifiedCC.Main.TotalStatement VerifiedCC.Compile.compileUnit
+VerifiedCC.Main.RefinesStatement VerifiedCC.Compile.compileUnit
+VerifiedCC.Main.NoStuckStatement VerifiedCC.Compile.compileUnit
+VerifiedCC.Main.SafeStatement VerifiedCC.Compile.compileUnit

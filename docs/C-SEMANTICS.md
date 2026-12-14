@@ -77,6 +77,58 @@ subtraction). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
 
+The intake also rejects a function declared with internal linkage
+(`static`), never defined in its unit and used by it (`C.usedSyms`;
+`slice1.static`, `Slice1.checkStaticDecl`). C17 6.9p3 makes a used one a
+constraint violation; the back end's symbol placement has no case for an
+internal symbol without a definition. An unused one (`static int
+unused(void);`) is accepted (PR 21's third review): the lowering keeps a
+body-less declaration only when `C.usedSyms` has it (`Lower.unit`), so it
+takes no part in the program (`tests/slice1/accept/static-unused.c`). The check runs on the unit the intake keeps, after an
+unused header definition is pruned; since the frontend records one
+declaration per symbol, merged with its definition, a static prototype
+whose definition was pruned goes with it.
+
+The intake rejects every static function without a body, whatever its
+`definition` field says (the frontend gives none such; the AST admits
+one), and so every function without a body whose linkage is not
+external: a function has internal or external linkage (C17 6.2.2p3,
+p5), so no linkage is an AST the frontend never gives. A static forward declaration followed by its definition is one
+entity with a body (`tests/slice1/accept/staticfwd.c`).
+
+**Implementation limits of totality.** The totality theorem
+(`Main.TotalIntakeStatement`) asks that every unit within the intake
+and two further decidable source predicates compiles. Both are limits of
+this implementation, not of C:
+
+* `Frontend.Names1` (`VerifiedCC/Frontend/Names1.lean`): every symbol of
+  the unit (the objects and functions it defines, or declares and uses,
+  and the symbols its initialisers take the address of) is an ASCII
+  identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
+  `__vcc_`, and no two objects or functions of the unit share a symbol.
+  Identifiers beginning with an underscore and an uppercase letter, or
+  with two underscores, are reserved (C17 7.1.3), so a strictly
+  conforming program declares neither name; the assembler gives the GOT
+  symbol a meaning and the compiler's own labels start with `__vcc_`.
+  Other symbols are restricted only through `__asm__` labels (a GNU
+  extension outside C17): a label starting with `.L` is an assembler
+  local label, one with a `.` collides with section names and with the
+  compiler's `tag.name` labels of internal symbols. The frontend gives
+  one entity per symbol (C17 6.2.2), so distinctness costs a C program
+  nothing. Unused declarations are not symbols of the unit and are not
+  checked.
+* `Frontend.Bounds1` (`VerifiedCC/Frontend/Bounds1.lean`): no function
+  the unit defines, or declares and uses, and no call, has more than six parameters (all in
+  registers, until the ABI slice), and no object the unit defines, or
+  declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
+  5.2.4.1 only bounds what an implementation must support (65535 bytes
+  in an object), and no such object fits the `2 ^ 47` user address space
+  (`Mem.addrBound`). And every global's alignment, declarations
+  included, used or not, is a positive power of two (`Bounds1.alignPow2`,
+  `bounds1.align`): C17 6.2.8p4 allows no other, but the frontend's
+  `WellTyped` does not state it, so it is a named restriction rather than
+  a typing fact (PR 21's fourth review).
+
 TODO (later slices): structs and unions, bit-fields, `switch`/`goto`,
 floating point, varargs, volatile, string literals, compound literals,
 statement expressions, builtins, TLS, atomics.
@@ -584,7 +636,14 @@ A call node whose operands are all evaluated is either:
   parameters (`ExtTypeOK`, 6.5.2.2p6, p9). Compatibility is not
   transitive, so the call is not checked against the declarations:
   `int f(int (*)[]) { ... }` declared as `int f(int (*)[2]);` may be
-  called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`). Without
+  called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`).
+  Since every declaration is checked against `t` with or without a
+  contract, a call whose lowered signature differs from a prototyped
+  declaration's (an indirect call through a pointer type of other
+  widths, say) is undefined (`Step.callUB`): compatible prototyped types
+  lower to one signature (`Proof.Common.sigOf?_compat`), which the
+  intermediate languages check as `Lc.ExtSigOK`
+  (`Proof.Common.extSigOK_of_extCallOK`; lane E6, no new rule). Without
   a contract type, the first call is defined if some definition type
   would make it so, which is more defined than C, and so only restricts
   the compiler; the definition it found (type and old-style status) is
@@ -592,7 +651,8 @@ A call node whose operands are all evaluated is either:
   the call, `Mem.bindExt`; `ExtDefAgrees`), since the environment defines
   the function once: with only `int f();` declared, `f()` and then
   `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`).
-  The contract's precondition, given the trace so far, must hold. The arguments become ABI values
+  The contract's precondition, given the trace so far and the memory as
+  the environment sees it (`Mem.envView`), must hold. The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
   pointer has none), everything reachable from them is shared
   (`ExposeClosure`), and the event `extCall f args` hands control to the
@@ -634,12 +694,17 @@ environment has control (`State.wait`), it may:
   correctness theorems*; `callIn_ub_has_event`);
 * terminate the process (`exit status ops`, `abort ops`), after its
   operations `ops`;
-* compute silently for ever during an external call (`envIdle`), so that
-  a call that never returns is a divergence, if the call's contract
-  allows it at that point (`Contract.diverge`); computing silently where
-  the contract forbids it is a contract violation (`envIdleBad`, to
-  `envWrong`, like any other breach of a contract;
-  `idle_forbidden_envBad`);
+* compute silently during an external call, for a while or for ever
+  (`envIdle`), so that a call that never returns is a divergence,
+  whatever the call's contract says (`exit_idle_stays`). Computing for
+  a while before responding breaks no contract; computing for ever where
+  the contract forbids it (`Contract.diverge`) is the environment's
+  breach, but only of the infinite execution, so it is not a step to
+  `envWrong` (a finite violation would excuse any continuation of the
+  trace, a return the environment then makes included: PR 21's second
+  review). Its behaviour is the silent divergence `Beh.diverge tr`,
+  which permits only a target that diverges silently after the same
+  trace (`forbidden_idle_immediate_return`, `exit_contract_no_idle`);
 * make operations during an external call and keep control
   (`envStep ops`, an event; the call stays pending), as the call's
   contract allows: a function that writes a byte and then computes for
@@ -668,10 +733,41 @@ violation makes the response impossible (the spike's rule). An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
-(`env_alloc_over_unit_bad`); a block of the units not revealed yet has no
-address for the allocation to overlap, and the allocation only
-constrains its placement (`Mem.Consistent`: some placement must keep the
-two disjoint). An
+(`env_alloc_over_unit_bad`). Neither is an allocation that meets the
+image's area (`EnvSpec.imageArea`, `env_alloc_area_violation`): the
+addresses the program occupies once linked and loaded, its stack and the
+static storage and code of the image (the units' objects and functions,
+and those of the environment they declare), fixed at link time and given
+with the environment's contracts. The main theorems assume an
+environment that keeps its allocations out of our image: `E.imageArea`
+covers the loaded image's footprint (`Open.footprint`, a premise of
+`RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
+allocations knowing where the program is (C11 7.22.3p1: an allocation is
+disjoint from every other object; System V: `mmap` and `brk` never
+return a range already mapped, so never the stack or a loaded segment),
+but the semantics reveals addresses lazily and knows no stack: without
+the area, an allocation over a block of the units not revealed yet
+would only constrain that block's placement (`env_alloc_over_unrevealed_any`,
+`Mem.Consistent`: some
+placement must keep the two disjoint), and one over the stack would be
+accepted, although the compiled program has that block, or its frames,
+there. The area makes both a violation, whether or not the block is
+revealed (`env_alloc_over_unrevealed_bad`, `env_alloc_over_stack_bad`),
+and restricts nothing else: an allocation outside it is as before
+(`env_alloc_outside_area_ok`), the units' blocks are placed as before,
+and `EnvSpec.any` sets nothing aside. Choosing the area is not
+observable by the program: the C library never allocates in it, so for
+the real area it removes no behaviour of a correct environment (an area
+larger than the image only ends the guarantee earlier, at more of the
+environment's allocations), with one exception, a known restriction: an
+object the environment places on its own part of the stack and shares
+(*Restrictions*, 6). The alternatives were weaker or not
+faithful: excluding every placement some consistent placement could
+give an unrevealed block would make almost every allocation a violation
+(the placement is the implementation's, so the environment's choice
+would have to avoid all of them), and revealing every block at each
+allocation would fix addresses the program never observes (the
+compiler's freedom to keep objects out of memory). An
 impossible response is no contract violation either, whatever else is
 wrong with it (`EnvViolation`: every other violation, of the contract,
 of the stack or of the ABI, needs the operations to be permitted), so a
@@ -723,6 +819,23 @@ Each external function is specified by a `Contract`:
   `exit` that returning from `main` is is checked too
   (`CStep.mainRet`, `CStep.mainRetUB`: `main_ret_pre_checked`,
   `main_ret_pre_ub`).
+
+  The memory `pre` receives is the environment's view of it,
+  `Mem.envView`: the memory with `Mem.extDefs` erased. `extDefs` records
+  which definition of each external function the execution's calls
+  found (`ExtDefAgrees`); it is the semantics' bookkeeping of a fact
+  about the environment, not state of the program. Nothing the units do
+  reads it, no `EnvOp` observes it, and the environment cannot observe
+  it either: the definitions are its own, fixed before the execution, so
+  a contract that wanted to depend on them can state them in `type` and
+  `knr`. Letting `pre` read it would also let a contract tell C from the
+  compiled IRs, which do not keep it (`Lc` and `Cfg` give their
+  preconditions the same view): a call could then be defined in C and
+  undefined in `Lc`, which no compiler can preserve. With the view, a
+  precondition that reads `extDefs` sees none bound, at every call and
+  in every IR (`env_view_ignores_extDefs`, `ext_pre_blind`,
+  `main_ret_pre_blind`; IR/Lc/SemTests `lc_ext_pre_blind`, IR/Cfg/SemTests
+  `ext_pre_blind`).
 * `knr : Bool`, with `type`: the definition is old-style, and `type` is
   the prototype of its promoted parameter types (the exceptions of
   6.5.2.2p6 apply to a call without a prototype, `ExtTypeOK`).
@@ -735,18 +848,23 @@ Each external function is specified by a `Contract`:
   the call (`hist`: its earlier responses, and the units' returns from
   its callbacks). A response that is not allowed is a contract violation.
 * `diverge : List Event → List AbiVal → List Event → Prop`, whether, after `log` and `hist`, the
-  environment may compute silently for ever instead of responding
-  (`Step.envIdle`). Divergence is not an event, so it cannot be a
-  response that `allowed` rejects: without this predicate, a contract
-  could not tell a function that never returns but computes for ever
-  from one that must respond. The contract of `exit` allowing only
-  `exit 0 []` and no divergence leaves the environment no silent step
-  during the `exit` that returning from `main` is
-  (`exit_contract_no_idle`), so closing tells a terminating `exit` from
-  a non-returning function. An environment that diverges where its
-  contract does not allow it breaks the contract (`Step.envIdleBad`:
-  `envWrong`, `Beh.envBad`), so a target environment that idles there is
-  matched by an `envBad` behaviour.
+  environment may compute silently for ever instead of responding: the
+  environment's obligation (a contract can so tell a function that never
+  returns but computes for ever from one that must respond, as `exit`,
+  which terminates). It is part of the contract format shared with the
+  frontend interpreter's libc model (PLAN.md, *External functions*), and
+  the semantics does not check it: `Step.envIdle` needs no permission,
+  and the theorems' guarantee does not depend on `diverge`. Divergence is
+  not an event, and a forbidden one is the environment's breach only of
+  an infinite execution: it shows as the source's silent divergence
+  `Beh.diverge tr`, which `Beh.Improves` matches only with a target that
+  diverges silently after the same trace (the environment never
+  returning), never with one that returns and goes on. A finite step to
+  `envWrong` (the former `Step.envIdleBad`) would have excused every
+  continuation after the call, even one in which the environment returns
+  at once (PR 21's second review; `forbidden_idle_immediate_return`).
+  During the `exit` that returning from `main` is, the environment's only
+  silent step keeps the call pending (`exit_contract_no_idle`).
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to
@@ -760,6 +878,52 @@ exit processing is in the operations of the `exit` event); non-return (a
 contract allowing no `extRet`, `exit`/`abort`, and whether silent
 divergence is allowed, `diverge`). A function with no specific contract
 has `Contract.any`, which allows any response and divergence.
+
+**The top-level caller's contract** (`EnvSpec.topLevel`, PR 21's third
+review). While no external call is pending, the environment's responses
+(its calls into the units, `exit`, `abort`) are checked against
+`EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
+the responses during a call are against the call's `allowed`: a response
+it forbids is the environment's contract violation (`Step.envBad`, to
+`envWrong`, so `Beh.envBad`), never undefined behaviour of the units and
+never a stuck state. The default allows everything, so `EnvSpec.any` is
+unchanged. So an exported `int f(int x) { return 1 / x; }` is safe in an
+environment whose top-level caller never passes `0`
+(`SemTestsR5.toplevel_zero_envBad`: the call `f(0)` steps only to
+`envWrong`; `toplevel_zero_any`: in `EnvSpec.any` it enters the body,
+whose division is undefined), as PLAN.md (*The correctness theorems*,
+*Safety*) asks: safety *in an environment*, the top-level caller
+included. `Lc` and `Cfg` check their top-level responses the same way
+(`Lc.ContractOK`, `Cfg.ContractOK`).
+
+**Foreign static storage exposed through a call** (PR 21's third
+review). A foreign function that hands the units the address of storage
+of its own that the units do not declare (GCC's `int *get(void) {
+static int x = 7; return &x; }`) exposes an object the source has no
+block for: the startup memory has only the symbols' blocks
+(`Main.ImageMem`), and the private static is no symbol of the link
+model (a local symbol), so not in the image's area either. The contract
+describes it as an *announcement*: the response that first hands out
+the address allocates the object (`EnvOp.alloc a n`) and writes its
+current bytes (`EnvOp.write`), in its operations. `Step.extRet` applies
+the operations before it decodes the result (`OfAbiRet` in the memory
+after them), so the returned address designates the new block, shared,
+exposed and writable, holding the bytes written, and `*get()` is
+defined. At the target the same operations are listed operations of the
+environment over the mapped, writable bytes of `x`, which they leave as
+they were (`Open.Ops`), recording the allocation: the real execution,
+read with these operations in its trace, is a target behaviour. A
+contract for `get` should require the announcement in its first return
+and none in later ones (the object is live, and a second allocation over
+it has no valid address, `Mem.ValidAddr`); under such a contract a
+return without it is the environment's violation, not undefined
+behaviour of the units, so the safe-program corollary can apply.
+`Target/ForeignStaticTests.lean`: `announce_source`, `announce_step`,
+`unannounced_no_provenance`, `announce_allowed`, `unannounced_envBad`,
+`announce_target`. Under `Contract.any` (or any contract allowing the
+return without the announcement) the pointer has empty provenance, its
+dereference is undefined, and the guarantee ends after that return. What
+an announcement cannot describe is restriction 8.
 
 TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
@@ -892,6 +1056,9 @@ static storage duration are initialised before program startup):
   `int x`). They are shared and exposed, so integer bytes of `p`
   decode, by `Mem.IntToPtr`, to a pointer into the block of `x`, and
   `*p` in `main` is defined before any call (`env_static_startup`).
+  Every object the environment owns at startup has a positive size, an
+  external one and its own static storage alike (C17 6.2.6.1p2, 6.7.6.2p1:
+  an object is one or more bytes; `env_static_zero_size`).
 
 Every address in a static initialiser must be within its object, one
 past the end included (`InitAddrsOK`: an address constant `&x + n`, 6.6p9,
@@ -992,6 +1159,136 @@ justified*):
 5. **A call with more arguments than the parameters of a variadic
    definition of the units** (`Step.BindParams` binds the named
    parameters only). Temporary, until the varargs slice.
+6. **An object of the environment on the stack** (restricting the
+   environment, not the units): an allocation (`EnvOp.alloc`) meeting
+   the image's area is a contract violation, and the bridge
+   (`Bridge.Correct`, `ImageAreaOK`) asks the area to cover the whole
+   stack, so a foreign function's automatic object that it shares with
+   the units (passing its address to a callback) ends the guarantee at
+   that allocation, although System V lets the environment use the
+   stack below the stack pointer. TODO: an area that follows the stack
+   pointer (the units' frames only), with the flat machine's `Owned` to
+   match.
+7. **A pointer that a foreign component stores in its data at startup**
+   (restricting the guarantee, not the semantics; PR 21's second
+   review). The semantics lets a foreign object's startup bytes hold a
+   whole pointer with its provenance, and the foreign component's
+   private static storage be blocks (`EnvBytes`, `EnvStatic`), but the
+   main theorems choose the source's initial state among those matching
+   the loaded image (`Main.ImageStart`, `Main.ImageMem`): no block but
+   the symbols', and every byte of a foreign object the loaded byte as
+   an integer. So with a foreign `static int x = 7; int *p = &x;`, a
+   `*p` in our units is undefined in the source the theorems compare
+   with (the integer has no provenance, and `x` has no block), and the
+   guarantee ends there: foreign pointers in foreign data are outside
+   the slice-1 guarantee. Preserving them needs the relocations and the
+   local symbols of the foreign pieces, which the link model does not
+   have (its foreign pieces are opaque).
+8. **Foreign storage that an announcement cannot describe** (restricting
+   the guarantee; PR 21's third review; see *External contracts*,
+   *Foreign static storage exposed through a call*). A foreign function
+   exposing its own writable static storage announces it
+   (`EnvOp.alloc` and `EnvOp.write` of its bytes in the response), but:
+   (a) *read-only* foreign data (a pointer into the foreign `.rodata`,
+   `const char *name(void) { return "abc"; }`, `strerror`) cannot be
+   announced: an allocation at the target names no read-only byte
+   (`Open.Ops.alloc`, `alloc_not_readOnly`), and the source's allocation
+   is always writable (`.object true`); (b) foreign data inside the
+   `.text` hull is in the loaded image's footprint, which the image's
+   area covers, so its allocation is a violation (`allocBad`); (c) the
+   announced bytes are integers (`EnvOp.write`), so a pointer stored in
+   the announced object has its provenance only through the
+   integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) a foreign
+   object *with a symbol* that no unit declares (a GCC unit's global
+   `int count;`, or one only foreign code names) is in the loaded
+   image's footprint too (`Open.footprint` reserves every object
+   symbol's extent, PR 21's sixth review), so a foreign function
+   returning `&count` cannot announce it either: the allocation is a
+   violation (`EnvSpec.imageArea`), and without it the pointer has empty
+   provenance (PR 21's seventh review; the checked image runs normally,
+   the source is undefined at the dereference). A unit that declares the
+   object (`extern int count;`) makes it one of the environment's
+   objects with a block from startup (`Open.Iface.objs`,
+   `C.InitBlock.objEnv`), which avoids the restriction. With such
+   storage the pointer has empty provenance in the source and the
+   guarantee ends after the return that hands it out. TODO: a read-only
+   allocation operation (`EnvOp.alloc` with a writability flag, a
+   `.object false` block at the source, read-only bytes allowed at the
+   target), and an announcement of existing foreign storage distinct
+   from an allocation (an `EnvOp` that gives a block to bytes of the
+   footprint that no block of the units holds, matched at the target by
+   the object symbol's extent; FOLLOWUP-6).
+9. **The placement of unrevealed internal blocks** (restricting the
+   guarantee; PR 21's fourth review, deferred to issue #29). The
+   statements' startup memory (`Main.ImageStart`, `Main.ImageMem`)
+   fixes the addresses of the revealed blocks only (those the
+   environment can reach). A block of an internal-linkage object or
+   function stays unrevealed, and a placement of the memory
+   (`Mem.Consistent`) may put it anywhere consistent, not where the
+   image has it. So the source may take an outcome of an unspecified
+   comparison (`&a + 1 == &b` of two `static int`s,
+   `Mem.PtrEq.unknownMay`) or reveal an address (a conversion to an
+   integer) that the image cannot have, and reach undefined behaviour
+   there: `compile_safe` then does not apply to the image, and the
+   refinement may excuse later target behaviour by that source
+   execution. The fix pins the placement of every symbol's block to its
+   link address through recorded placement facts (`Main.pin`,
+   `Main.pins`, `tests/lean/ImageStartTests.lean`,
+   `pinned_image_placement`), which the statements do not use yet:
+   starting the chain of lemmas from the pinned memory (`Bridge.Start`,
+   `Proof.Lower.correct`, `Linearise.correct` take a memory with no
+   recorded facts) is the follow-up's work.
+10. **The environment's activity between top-level calls** (restricting
+   the guarantee; PR 21's seventh review). Both semantics give the
+   environment's memory operations and observable I/O an event only
+   during an external call (`envStep`, `extRet`) or as the operations of
+   the event that ends its turn with nothing pending: its next call in
+   (`callIn fa args ops`), `exit` or `abort`. With nothing pending
+   (before the first call in, between top-level calls, after the last
+   return) there is no `envStep`, and the state is final (`Open.lts`,
+   `C.openLTS`). So an environment that, at the top level, makes
+   operations and then never calls in or ends the process (a host that
+   calls an exported function and then reads its exported state for
+   ever, or writes output for ever) has those operations in no trace:
+   the behaviour the theorems relate ends at the last top-level return
+   (`Beh.term`), and they say nothing about the later reads, writes and
+   output. Interactions at the top level are covered only when a call
+   in, `exit` or `abort` follows and carries them. TODO: top-level
+   environment steps governed by `EnvSpec.topLevel`, in the C semantics,
+   every intermediate language and the target (FOLLOWUP-7).
+11. **Linux's grow-down main stack** (restricting the guarantee; PR 21's
+   eighth review). The statements take the stack as a parameter
+   (`Link.Linked.Stack`): `[stackLo, top)` mapped at startup, and below
+   it an unmapped guard `[guardLo, stackLo)` (`Open.LinkLoaded`), into
+   which a stack access is exhaustion (`Open.Step.guard`, final: the
+   behaviour `fault`). The real initial state has that shape with
+   `stackLo` the bottom of the main stack's initial mapping, but Linux
+   does not treat the pages below it as a fixed guard: an access there
+   (the code generator's probe of a new stack extent, say) extends the
+   mapping, up to `RLIMIT_STACK`, and succeeds. So a real execution is
+   covered **only up to its first access below the initial
+   mapping**: up to there the model's states are the machine's, and at
+   that access the model ends the behaviour in `fault`, which the
+   theorems allow after any source trace prefix (stack exhaustion);
+   what the real program does after its stack grows is not covered.
+   Programs whose stack stays within the initial mapping (Linux's
+   `setup_arg_pages` maps 128 KiB beyond the arguments and environment,
+   less if `RLIMIT_STACK` is smaller) are covered in full. TODO: a startup that runs our units on a fixed
+   stack with a mapped-out guard, or a model of growth (FOLLOWUP-2).
+12. **Allocations in gaps of the read-only data** (restricting the
+   guarantee; PR 21's eighth review). The target image takes as
+   read-only one range, the hull of the image's `.rodata` pieces
+   (`Link.Linked.toImage`), and an environment allocation touching it is
+   no `Open.Ops.alloc` step. When the read-only data lies in two
+   loadable segments with unmapped pages between them (a far read-only
+   section, `-Wl,--section-start`), Linux leaves those pages free, and
+   an allocator that maps writable storage there and hands it out has
+   a response outside the target's traces: such an execution is not
+   covered from that allocation on. The pages of the hull are the
+   environment's to keep free (a condition on the environment of
+   images with such gaps; images from the default `ld` layout have one
+   read-only data segment, and no gap). TODO: the read-only data as its
+   loaded ranges, or the image check refusing gaps (FOLLOWUP-3).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,
@@ -1025,13 +1322,23 @@ checked for compatibility (*Type compatibility*).
   C17 6.3.2.3p7 defines that round trip when the intermediate pointer is
   aligned: the semantics does not record the type a pointer value came
   from.
-* The target lifting (`docs/TARGET-SEMANTICS.md`) must carry the new
-  `EnvOp.alloc`/`EnvOp.free` annotations and the silent environment step,
-  the callee address of `Event.callIn` (PR 10's fourth review),
-  the environment's operations with a call pending (`Event.envStep`),
-  the ABI-width events, the I/O operations (`EnvOp.output`,
-  `EnvOp.input`), the operations of `exit` and `abort`, and the event of
-  a callback whose parameters cannot be placed.
+* The target lifting (`Target/Open.lean`, docs/TARGET-SEMANTICS.md)
+  carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
+  annotations and the silent environment step, the callee address of
+  `Event.callIn`, the environment's operations with a call pending
+  (`Event.envStep`), the ABI-width events, the I/O operations, and the
+  operations of `exit` and `abort`. A callback whose parameters cannot
+  be placed (`Step.callInUB`) has the ordinary `callIn` event at the
+  target. The target produces no `EnvOp.output`/`EnvOp.input` of its own:
+  they are the environment's listed operations, unconstrained there.
+  The image's area (`EnvSpec.imageArea`, lane C4) is a field of the
+  environment's specification: the target does not produce it. The main
+  theorems assume an environment that keeps its allocations out of our
+  image: their premise `∀ x, Open.footprint L st (ifaceOf units) x →
+  E.imageArea x` (the loaded image's footprint: the stack with the 16
+  bytes below it, the `.text` hull, our pieces and the symbol table's
+  objects), from which the composition gives `Bridge.ImageAreaOK`
+  (`Main.imageAreaOK_of_footprint`).
 * The startup bytes of an explicitly initialised object come from the
   frontend's flattened items alone, which give padding as zero. That is
   exact for the first slice (no padding: *The startup state*), but the

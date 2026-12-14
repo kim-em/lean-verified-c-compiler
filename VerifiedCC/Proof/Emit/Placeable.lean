@@ -1,0 +1,612 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.TotalText
+
+/-!
+# Every emitted directive is placeable
+
+`unitChecks`' clause `dirPlaceable` asks that every instruction of the
+model has a positive size, that is, that the asm library's encoder
+(`LeanX86Asm.Encode.encode`, near form) encodes it (`instrSize` is `0` on
+failure; a successful encoding has an opcode). This file proves it of
+every unit and every assignment (`emitUnit_placeable`), with no premise:
+
+* the instructions with a number or a label in them, symbolically: `mov`
+  of a 64-bit immediate (`movImm`), the `rsp`-relative accesses with a
+  32-bit displacement (`leaRsp`, `ldRsp`, `stRsp`, which route every
+  larger offset through `ldImm`), an address's displacement
+  (`SCtx.addr`), the stack steps (`growStep`, `shrink`: below `2 ^ 31`),
+  and the `rip`-relative `lea` and the direct `call` of a label;
+* every other instruction by evaluating the encoder (`decide`), over
+  every register, width, operation and condition emission can use;
+* then each sequence of `Seq.lean` and `Frame.lean`, the functions, and
+  the sections, where a directive other than an instruction is always
+  placeable (`dirPlaceable` of a label, of data of its own size, and of
+  blank fill).
+
+The one register premise of a sequence is that `rsp` is not the register
+a large `ldRsp` indexes with; emission's registers (scratch, argument and
+callee-saved ones) never are.
+
+Owner: lane T (totality).
+-/
+
+namespace VerifiedCC.Proof.Emit.Placeable
+
+open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Target LeanX86Asm.Encode
+
+set_option maxRecDepth 10000
+
+/-! ## The encoder -/
+
+/-- An encoding with an opcode. -/
+def posB : Except EncodeError Encoding → Bool
+  | .ok e => !e.opcode.isEmpty
+  | .error _ => false
+
+@[simp] theorem posB_ok (e : Encoding) : posB (.ok e) = !e.opcode.isEmpty := rfl
+@[simp] theorem posB_err (e : EncodeError) : posB (.error e) = false := rfl
+@[simp] theorem bind_ok' {ε α β : Type} (a : α) (f : α → Except ε β) :
+    ((Except.ok a : Except ε α) >>= f) = f a := rfl
+@[simp] theorem bind_err' {ε α β : Type} (e : ε) (f : α → Except ε β) :
+    ((Except.error e : Except ε α) >>= f) = .error e := rfl
+@[simp] theorem map_ok' {ε α β : Type} (a : α) (f : α → β) : (f <$> (Except.ok a : Except ε α)) = .ok (f a) := rfl
+@[simp] theorem map_err' {ε α β : Type} (e : ε) (f : α → β) :
+    (f <$> (Except.error e : Except ε α)) = .error e := rfl
+
+/-- An instruction whose normal form encodes with an opcode has a positive size. -/
+theorem size_pos {i : _root_.Instr} (n : NormInstr Value) (hl : lower i = .ok n)
+    (h : posB (encodeNorm .near n) = true) : 0 < instrSize i := by
+  unfold instrSize encode
+  cases he : encodeNorm .near n false with
+  | error e => rw [he] at h; simp at h
+  | ok e =>
+    rw [he] at h
+    rw [hl]; simp only [bind_ok', he]
+    simp only [posB_ok, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
+    show 0 < (Encoding.serialize e).size
+    simp only [Encoding.serialize, Fragment.size, Encoding.head, List.length_append]
+    have := List.length_pos_iff.2 h
+    omega
+
+/-- Evaluate the encoder of a normal form, symbolically. -/
+macro "enc_simp" : tactic => `(tactic| simp (config := {decide := true}) [encodeNorm, moffs?, gprOf, encodeRm,
+  encodeMem, withModRM, rexOf, disp32, Reg64.num, Arg.isMem, NormInstr.notrackOk, NormInstr.hasMem,
+  Mnem.sizeless, Mnem.usesAddrSize, Mnem.lockable, sizeBits, opc8, RegField.ofReg, regInfo, Arg.hasSeg, rmOf,
+  immZ, imm8s, checkImm, Value.fitsI8, Value.constIn, symField, List.filter_cons, List.filter_nil, withOpReg,
+  plain, relField, isAcc, immRange, RelocKind.withModifier] at *)
+
+macro "enc_tac" : tactic =>
+  `(tactic| (enc_simp; repeat (first | rfl | (exfalso; omega) | (split <;> enc_simp))))
+
+/-- Evaluate the lowering to the normal form, symbolically. -/
+macro "low_simp" : tactic => `(tactic| simp (config := {decide := true}) [lower, lowerOp, lowerRm, lowerOperand,
+  lowerImm, lowerMem, lowerTarget, cexpr, Value.ofConstExpr, lin, Lin.add, Lin.scale, normAddr, atReg, r64,
+  immKind, noPcModifier, NormInstr.hasMem, Mnem.usesAddrSize, signed, i64, relTo] at *)
+
+macro "low_tac" : tactic => `(tactic| (low_simp; all_goals first | rfl | exact bmod_self (by omega) (by omega)))
+
+theorem bmod_self {c : Int} (h1 : -2 ^ 63 ≤ c) (h2 : c < 2 ^ 63) : c.bmod Int64.size = c :=
+  Int.bmod_eq_of_le h1 h2
+
+/-! ### The instructions with a number or a label -/
+
+/-- `mov R, x` at 64 bits, for any 64-bit `x`. -/
+theorem norm_movImm (R : Reg64) (x : Int) (h1 : -2 ^ 63 ≤ x) (h2 : x < 2 ^ 63) :
+    posB (encodeNorm .near ({ mnem := .mov, args := [.reg ⟨.W64, .low R .W64⟩, .imm (Value.const x)] } :
+      NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `rsp + c`, for a 32-bit `c`. -/
+abbrev atRsp (c : Int) : Mem Value := Mem.mk (some (.reg .rsp)) none (Value.const c) none
+
+/-- `mov R, [rsp + c]`, for a 32-bit `c`. -/
+theorem norm_load (R : Reg64) (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .mov, args := [.reg ⟨.W64, .low R .W64⟩, .mem (atRsp c)] } :
+      NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `mov [rsp + c], R`, for a 32-bit `c`. -/
+theorem norm_store (R : Reg64) (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .mov, args := [.mem (atRsp c), .reg ⟨.W64, .low R .W64⟩] } :
+      NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `lea R, [rsp + c]`, for a 32-bit `c`. -/
+theorem norm_leaRsp (R : Reg64) (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .lea, args := [.reg ⟨.W64, .low R .W64⟩, .mem (atRsp c)] } :
+      NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `lea rcx, [rcx + c]`, for a 32-bit `c`. -/
+theorem norm_leaRcx (c : Int) (h1 : -2 ^ 31 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .lea, args := [.reg ⟨.W64, .low .rcx .W64⟩,
+      .mem (Mem.mk (some (.reg .rcx)) none (Value.const c) none)] } : NormInstr Value)) = true := by
+  enc_tac
+
+/-- `add rsp, c` and `sub rsp, c`, for a nonnegative 31-bit `c`. -/
+theorem norm_aluRsp (op : AluOp) (c : Int) (h1 : 0 ≤ c) (h2 : c < 2 ^ 31) :
+    posB (encodeNorm .near ({ mnem := .alu op, args := [.reg ⟨.W64, .low .rsp .W64⟩, .imm (Value.const c)] } :
+      NormInstr Value)) = true := by
+  cases op <;> enc_tac
+
+/-- `lea R, [rip + l]` (to the end of the instruction). -/
+theorem norm_leaLabel (R : Reg64) (l : Kraken.Label) :
+    posB (encodeNorm .near ({ mnem := .lea, args := [.reg ⟨.W64, .low R .W64⟩,
+      .mem (Mem.mk (some .rip) none (Value.sym l 0 (some .finish) none) none)] } : NormInstr Value)) = true := by
+  cases R <;> enc_tac
+
+/-- `call l`. -/
+theorem norm_call (l : Kraken.Label) :
+    posB (encodeNorm .near ({ mnem := .call, args := [.imm (Value.sym l 0 (some .finish) none)] } :
+      NormInstr Value)) = true := by
+  enc_tac
+
+/-! ## Placeable code -/
+
+/-- A directive is placeable as code: an instruction encodes. -/
+def encB : Directive → Bool
+  | .instr i => decide (0 < instrSize i)
+  | _ => true
+
+/-- Every instruction of `code` encodes. -/
+def Enc (code : Code) : Prop := ∀ d ∈ code, encB d = true
+
+theorem Enc.nil : Enc [] := fun _ h => nomatch h
+theorem Enc.append {a b : Code} (ha : Enc a) (hb : Enc b) : Enc (a ++ b) := fun d hd =>
+  (List.mem_append.mp hd).elim (ha d) (hb d)
+theorem Enc.cons {d : Directive} {a : Code} (hd : encB d = true) (ha : Enc a) : Enc (d :: a) := by
+  intro d' h; rcases List.mem_cons.1 h with rfl | h
+  · exact hd
+  · exact ha d' h
+theorem Enc.one {d : Directive} (hd : encB d = true) : Enc [d] := Enc.cons hd Enc.nil
+theorem Enc.of_all {a : Code} (h : a.all encB = true) : Enc a := fun d hd => List.all_eq_true.1 h d hd
+theorem Enc.flatMap {α : Type} {l : List α} {f : α → Code} (h : ∀ x ∈ l, Enc (f x)) : Enc (l.flatMap f) := by
+  intro d hd
+  obtain ⟨x, hx, hd⟩ := List.mem_flatMap.1 hd
+  exact h x hx d hd
+theorem Enc.label (l : Kraken.Label) : encB (.label l) = true := rfl
+
+theorem encB_instr {i : _root_.Instr} (h : 0 < instrSize i) : encB (.instr i) = true := by
+  simp [encB, h]
+
+/-- An instruction whose normal form encodes is placeable. -/
+theorem encB_of (i : _root_.Instr) (n : NormInstr Value) (hl : lower i = .ok n)
+    (h : posB (encodeNorm .near n) = true) : encB (.instr i) = true := encB_instr (size_pos n hl h)
+
+theorem fits32_iff {d : Int} (h : fits32 d = true) : -2 ^ 31 ≤ d ∧ d < 2 ^ 31 := by
+  unfold fits32 at h; simpa using h
+
+theorem toInt_ofInt32 {d : Int} (h : fits32 d = true) : (Int64.ofInt d).toInt = d := by
+  have := fits32_iff h
+  exact Int64.toInt_ofInt_of_le (by omega) (by omega)
+
+/-! ### The instructions with a number or a label -/
+
+theorem encB_movImm (R : Reg64) (v : BitVec 64) : encB (movImm R v) = true := by
+  have h1 := Int64.le_toInt (Int64.ofBitVec v)
+  have h2 := Int64.toInt_lt (Int64.ofBitVec v)
+  refine encB_of _ { mnem := .mov, args := [.reg ⟨.W64, .low R .W64⟩, .imm (Value.const (Int64.ofBitVec v).toInt)] }
+    ?_ (norm_movImm R _ (by simpa using h1) (by simpa using h2))
+  low_simp
+  exact bmod_self (by simpa using h1) (by simpa using h2)
+
+theorem encB_not (R : Reg64) : encB (i64 (.not (.reg (r64 R)))) = true := by
+  cases R <;> decide +kernel
+
+theorem enc_ldImm (R : Reg64) (v : BitVec 64) : Enc (ldImm R v) := by
+  unfold ldImm; split
+  · exact Enc.cons (encB_movImm _ _) (Enc.one (encB_not R))
+  · exact Enc.one (encB_movImm _ _)
+
+theorem encB_movReg (R S : Reg64) : encB (movReg R S) = true := by
+  cases R <;> cases S <;> decide +kernel
+
+theorem encB_addReg (R S : Reg64) : encB (i64 (.add (.reg (r64 R)) (.reg (r64 S)))) = true := by
+  cases R <;> cases S <;> decide +kernel
+
+/-- `mov R, [rsp + R]` (not with `rsp` as the index). -/
+theorem encB_ldIdx (R : Reg64) (hR : R ≠ .rsp) :
+    encB (i64 (.mov (.reg (r64 R)) (.mem (atRegIdx .rsp R)))) = true := by
+  cases R <;> first | exact absurd rfl hR | decide +kernel
+
+theorem encB_stIdx (R : Reg64) :
+    encB (i64 (.mov (.mem (atRegIdx .rsp storeScratch)) (.reg (r64 R)))) = true := by
+  cases R <;> decide +kernel
+
+theorem enc_leaRsp (R : Reg64) (n : Nat) : Enc (leaRsp R n) := by
+  unfold leaRsp; split
+  · rename_i h
+    have := fits32_iff h
+    refine Enc.one (encB_of _ { mnem := .lea, args := [.reg ⟨.W64, .low R .W64⟩, .mem (atRsp n)] } ?_
+      (norm_leaRsp R n this.1 this.2))
+    low_simp
+    exact bmod_self (by omega) (by omega)
+  · exact (enc_ldImm _ _).append (Enc.one (encB_addReg _ _))
+
+theorem enc_ldRsp (R : Reg64) (hR : R ≠ .rsp) (n : Nat) : Enc (ldRsp R n) := by
+  unfold ldRsp; split
+  · rename_i h
+    have := fits32_iff h
+    refine Enc.one (encB_of _ { mnem := .mov, args := [.reg ⟨.W64, .low R .W64⟩, .mem (atRsp n)] } ?_
+      (norm_load R n this.1 this.2))
+    low_simp
+    exact bmod_self (by omega) (by omega)
+  · exact (enc_ldImm _ _).append (Enc.one (encB_ldIdx _ hR))
+
+theorem enc_stRsp (n : Nat) (R : Reg64) : Enc (stRsp n R) := by
+  unfold stRsp; split
+  · rename_i h
+    have := fits32_iff h
+    refine Enc.one (encB_of _ { mnem := .mov, args := [.mem (atRsp n), .reg ⟨.W64, .low R .W64⟩] } ?_
+      (norm_store R n this.1 this.2))
+    low_simp
+    exact bmod_self (by omega) (by omega)
+  · exact (enc_ldImm _ _).append (Enc.one (encB_stIdx _))
+
+theorem toInt_ofNat31 {k : Nat} (hk : k < 2 ^ 31) : (Int64.ofNat k).toInt = k :=
+  Int64.toInt_ofNat_of_lt (by omega)
+
+theorem encB_subRsp {k : Nat} (hk : k < 2 ^ 31) :
+    encB (i64 (.sub (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat k))))) = true := by
+  refine encB_of _ { mnem := .alu .sub, args := [.reg ⟨.W64, .low .rsp .W64⟩, .imm (Value.const k)] } ?_
+    (norm_aluRsp .sub k (by omega) (by omega))
+  have := toInt_ofNat31 hk
+  low_simp
+  exact bmod_self (by omega) (by omega)
+
+theorem encB_addRsp {k : Nat} (hk : k < 2 ^ 31) :
+    encB (i64 (.add (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat k))))) = true := by
+  refine encB_of _ { mnem := .alu .add, args := [.reg ⟨.W64, .low .rsp .W64⟩, .imm (Value.const k)] } ?_
+    (norm_aluRsp .add k (by omega) (by omega))
+  have := toInt_ofNat31 hk
+  low_simp
+  exact bmod_self (by omega) (by omega)
+
+theorem enc_growStep {k : Nat} (hk : k ≤ guardSize) : Enc (growStep k) := by
+  unfold guardSize at hk
+  refine Enc.cons (encB_subRsp (by omega)) (Enc.one ?_)
+  decide +kernel
+
+theorem enc_grow : ∀ n, Enc (grow n)
+  | n => by
+    rw [grow]; split
+    · split
+      · exact Enc.nil
+      · exact enc_growStep (by omega)
+    · exact (enc_growStep (Nat.le_refl _)).append (enc_grow _)
+termination_by n => n
+decreasing_by unfold guardSize at *; omega
+
+theorem enc_shrink : ∀ n, Enc (shrink n)
+  | n => by
+    rw [shrink]; split
+    · split
+      · exact Enc.nil
+      · exact Enc.one (encB_addRsp (by unfold shrinkMax at *; omega))
+    · exact Enc.cons (encB_addRsp (by unfold shrinkMax; omega)) (enc_shrink _)
+termination_by n => n
+decreasing_by unfold shrinkMax at *; omega
+
+theorem encB_leaLabel (R : Reg64) (l : Kraken.Label) : encB (leaLabel R l) = true := by
+  refine encB_of _ { mnem := .lea, args := [.reg ⟨.W64, .low R .W64⟩,
+      .mem (Mem.mk (some .rip) none (Value.sym l 0 (some .finish) none) none)] } ?_ (norm_leaLabel R l)
+  low_tac
+
+theorem encB_call (l : Kraken.Label) : encB (i64 (w := .W64) (.call (relTo l) false)) = true := by
+  refine encB_of _ { mnem := .call, args := [.imm (Value.sym l 0 (some .finish) none)] } ?_ (norm_call l)
+  low_simp
+
+/-! ### Frame sequences -/
+
+theorem enc_ldV (c : FCtx) (R : Reg64) (hR : R ≠ .rsp) (v : Mx.VReg) : Enc (c.ldV R v) := by
+  unfold FCtx.ldV; split
+  · exact Enc.one (encB_movReg _ _)
+  · exact enc_ldRsp R hR _
+
+theorem enc_stV (c : FCtx) (v : Mx.VReg) (R : Reg64) : Enc (c.stV v R) := by
+  unfold FCtx.stV; split
+  · exact Enc.one (encB_movReg _ _)
+  · exact enc_stRsp _ R
+
+theorem enc_zext (w : Bits) (R : Reg64) : Enc (zext w R) :=
+  Enc.of_all (by cases w <;> cases R <;> decide +kernel)
+
+theorem enc_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) : Enc (prologue c ps) := by
+  unfold prologue
+  refine ((enc_grow _).append (Enc.flatMap fun x _ => enc_stRsp _ _)).append (Enc.flatMap fun x _ => ?_)
+  exact Enc.cons (encB_movReg _ _) ((enc_zext _ _).append (enc_stV _ _ _))
+
+theorem encB_ret : encB (i64 (w := .W64) .ret) = true := by decide +kernel
+
+theorem enc_epilogue (c : FCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) : Enc (epilogue c) := by
+  unfold epilogue
+  exact ((Enc.flatMap fun p hp => enc_ldRsp _ (hs p hp) _).append (enc_shrink _)).append (Enc.one encB_ret)
+
+theorem enc_argExt (a : Mx.Arg) (R : Reg64) : Enc (argExt a R) := by
+  obtain ⟨w, sg, v⟩ := a
+  unfold argExt
+  cases w <;> cases sg <;> dsimp only <;>
+    first | exact enc_zext _ _ | exact Enc.nil | exact Enc.of_all (by cases R <;> decide +kernel)
+
+theorem argRegs_ne {r : Reg64} (h : r ∈ argRegs) : r ≠ .rsp := by
+  simp only [argRegs, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+
+theorem enc_argMoves (c : FCtx) (args : List Mx.Arg) : Enc (argMoves c args) := by
+  unfold argMoves
+  exact Enc.flatMap fun x hx => (enc_ldV _ _ (argRegs_ne (List.of_mem_zip hx).2) _).append (enc_argExt _ _)
+
+theorem enc_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : Enc (callRet c r) := by
+  unfold callRet; split
+  · exact (enc_zext _ _).append (enc_stV _ _ _)
+  · exact Enc.nil
+
+theorem enc_callSeq (c : FCtx) (l : Kraken.Label) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
+    Enc (callSeq c l args r) :=
+  ((enc_argMoves c args).append (Enc.one (encB_call l))).append (enc_callRet c r)
+
+theorem enc_callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
+    Enc (callIndSeq c f args r) :=
+  (((enc_argMoves c args).append (enc_ldV _ _ (by decide) _)).append (Enc.one (by decide +kernel))).append
+    (enc_callRet c r)
+
+/-! ### Instruction sequences -/
+
+theorem encB_leaRcx {d : Int} (h : fits32 d = true) : encB (i64 (.lea (r64 .rcx) (atReg .rcx d))) = true := by
+  have := fits32_iff h
+  refine encB_of _ { mnem := .lea, args := [.reg ⟨.W64, .low .rcx .W64⟩,
+      .mem (Mem.mk (some (.reg .rcx)) none (Value.const d) none)] } ?_ (norm_leaRcx d this.1 this.2)
+  have := toInt_ofInt32 h
+  low_simp
+  exact bmod_self (by omega) (by omega)
+
+theorem enc_addr (c : SCtx) (a : Mx.Addr) : Enc (c.addr a) := by
+  unfold SCtx.addr
+  refine (Enc.append ?_ ?_).append ?_
+  · split
+    · exact enc_ldV _ _ (by decide) _
+    · exact enc_leaRsp _ _
+    · exact Enc.one (encB_leaLabel _ _)
+  · split
+    · rename_i v sc _
+      exact (enc_ldV _ _ (by decide) _).append (Enc.one (by cases sc <;> decide +kernel))
+    · exact Enc.nil
+  · split
+    · exact Enc.nil
+    · split
+      · exact Enc.one (encB_leaRcx (by assumption))
+      · exact (enc_ldImm _ _).append (Enc.one (encB_addReg _ _))
+
+theorem enc_loadAt (w : Bits) (R : Reg64) : Enc (loadAt w R) :=
+  Enc.of_all (by cases w <;> cases R <;> decide +kernel)
+
+theorem enc_ldOp (c : SCtx) (w : Bits) (R : Reg64) (hR : R ≠ .rsp) (o : Mx.Opnd) : Enc (c.ldOp w R o) := by
+  cases o with
+  | reg v => exact enc_ldV _ _ hR _
+  | imm v => exact enc_ldImm _ _
+  | mem a => exact (enc_addr _ _).append (enc_loadAt _ _)
+
+theorem enc_storeAt (w : Bits) : Enc (storeAt w) := Enc.of_all (by cases w <;> decide +kernel)
+theorem enc_sextRax (w : Bits) : Enc (sextRax w) := Enc.of_all (by cases w <;> decide +kernel)
+theorem enc_zextSmall (w : Bits) : Enc (aluCore.zextSmall w) := Enc.of_all (by cases w <;> decide +kernel)
+theorem enc_aluCore (op : Mx.Alu) (w : Bits) : Enc (aluCore op w) :=
+  Enc.of_all (by cases op <;> cases w <;> decide +kernel)
+theorem enc_divCore (sg : Bool) (w : Bits) : Enc (divCore sg w) :=
+  Enc.of_all (by cases sg <;> cases w <;> decide +kernel)
+theorem enc_shiftCore (op : Mx.ShiftOp) (w : Bits) : Enc (shiftCore op w) :=
+  Enc.of_all (by cases op <;> cases w <;> decide +kernel)
+theorem enc_cmpCore (w : Bits) : Enc (cmpCore w) := Enc.of_all (by cases w <;> decide +kernel)
+
+theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
+  have ha : Reg64.rax ≠ .rsp := by decide
+  have hc : Reg64.rcx ≠ .rsp := by decide
+  cases i with
+  | mov w d s => exact ((enc_ldOp _ _ _ ha _).append (enc_zext _ _)).append (enc_stV _ _ _)
+  | store w a s => exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (enc_storeAt _)
+  | movx e w d s =>
+    refine ((enc_ldOp _ _ _ ha _).append ?_).append (enc_stV _ _ _)
+    cases e
+    · exact enc_zext _ _
+    · exact enc_sextRax _
+  | lea d a => exact (enc_addr _ _).append (enc_stV _ _ _)
+  | alu op w d a b =>
+    exact (((enc_ldOp _ _ _ hc _).append (enc_ldV _ _ ha _)).append (enc_aluCore _ _)).append (enc_stV _ _ _)
+  | neg w d a =>
+    exact (((enc_ldV _ _ ha _).append (Enc.of_all (by cases w <;> decide +kernel))).append
+      (enc_zextSmall _)).append (enc_stV _ _ _)
+  | not w d a =>
+    exact (((enc_ldV _ _ ha _).append (Enc.of_all (by cases w <;> decide +kernel))).append
+      (enc_zextSmall _)).append (enc_stV _ _ _)
+  | div sg w q r a b =>
+    refine ((((enc_ldV _ _ ha _).append (enc_ldV _ _ hc _)).append (enc_divCore _ _)).append ?_).append ?_
+    · cases q
+      · exact Enc.nil
+      · exact enc_stV _ _ _
+    · cases r
+      · exact Enc.nil
+      · exact enc_stV _ _ _
+  | shift op w d a n =>
+    exact (((enc_ldOp _ _ _ hc _).append (enc_ldV _ _ ha _)).append (enc_shiftCore _ _)).append (enc_stV _ _ _)
+  | setcc w cc d a b =>
+    exact (((((enc_ldOp _ _ _ hc _).append (enc_ldV _ _ ha _)).append (enc_cmpCore _)).append
+      (Enc.of_all (by cases cc <;> decide +kernel))).append (enc_zext _ _)).append (enc_stV _ _ _)
+  | call f args ret => exact enc_callSeq _ _ _ _
+  | callInd f args ret => exact enc_callIndSeq _ _ _ _
+
+theorem enc_jumpTo (l : Kraken.Label) : Enc (jumpTo l) :=
+  Enc.cons (encB_leaLabel _ _) (Enc.one (by decide +kernel))
+
+theorem enc_edgeMoves (c : SCtx) (e : Mx.Edge) : Enc (c.edgeMoves e) := by
+  unfold SCtx.edgeMoves
+  exact (Enc.flatMap fun _ _ => (enc_ldV _ _ (by decide) _).append (enc_stRsp _ _)).append
+    (Enc.flatMap fun _ _ => (enc_ldRsp _ (by decide) _).append (enc_stV _ _ _))
+
+theorem enc_edge (c : SCtx) (e : Mx.Edge) : Enc (c.edge e) := (enc_edgeMoves c e).append (enc_jumpTo _)
+
+theorem enc_term (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (n : Nat) (t : Mx.Term) :
+    Enc (c.term n t).1 ∧ Enc (c.term n t).2 := by
+  cases t with
+  | jmp e => exact ⟨enc_edge _ _, Enc.nil⟩
+  | br w cc a b t f =>
+    have tr : ∀ (e : Mx.Edge) (k : Nat),
+        Enc (if e.args.isEmpty then [] else (.label (trampLabel c.o c.fi k) : _root_.Directive) :: c.edge e) := by
+      intro e k; split
+      · exact Enc.nil
+      · exact Enc.cons (Enc.label _) (enc_edge _ _)
+    refine ⟨?_, (tr t n).append (tr f (n + 1))⟩
+    refine (((((Enc.cons (encB_leaLabel _ _) (Enc.one (encB_leaLabel _ _))).append
+      (enc_ldOp _ _ _ (by decide) _)).append (enc_ldV _ _ (by decide) _)).append (enc_cmpCore _)).append ?_)
+    exact Enc.cons (by cases cc <;> decide +kernel) (Enc.one (by decide +kernel))
+  | ret v =>
+    refine ⟨Enc.append ?_ (enc_epilogue _ hs), Enc.nil⟩
+    split
+    · exact enc_ldV _ _ (by decide) _
+    · exact Enc.nil
+
+/-! ### Functions -/
+
+theorem saves_ne (f : Mx.Func) (a : Assignment) : ∀ p ∈ (Frame.ofFunc f a).saves, p.1 ≠ .rsp := by
+  intro p hp
+  have : p.1 ∈ usedSaved f a := by
+    simp only [Frame.ofFunc] at hp
+    obtain ⟨⟨r, i⟩, hm, rfl⟩ := List.mem_map.1 hp
+    show r ∈ _
+    exact List.fst_mem_of_mem_zipIdx hm
+  have : p.1 ∈ allocatable := (List.mem_filter.1 this).1
+  simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at this
+  rcases this with h | h | h | h | h | h <;> rw [h] <;> decide
+
+theorem enc_blocks (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (o : Opts) (fi : Nat) :
+    ∀ (bl : List (IR.Label × Mx.Block)) (acc : Code × Code × Nat), Enc acc.1 → Enc acc.2.1 →
+      Enc (bl.foldl (fun (acc : Code × Code × Nat) (l, b) =>
+        let (bs, ts, n) := acc
+        let (tc, tt) := c.term n b.term
+        (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) acc).1 ∧
+      Enc (bl.foldl (fun (acc : Code × Code × Nat) (l, b) =>
+        let (bs, ts, n) := acc
+        let (tc, tt) := c.term n b.term
+        (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) acc).2.1
+  | [], _, h1, h2 => ⟨h1, h2⟩
+  | (l, b) :: bl, ⟨bs, ts, n⟩, h1, h2 => by
+    rw [List.foldl_cons]
+    have ht := enc_term c hs n b.term
+    exact enc_blocks c hs o fi bl _
+      (((h1.append (Enc.one (Enc.label _))).append (Enc.flatMap fun i _ => enc_instr c i)).append ht.1)
+      (h2.append ht.2)
+
+/-- The context `emitFunc` emits a function in. -/
+def fnCtx (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
+  { fr := Frame.ofFunc f a, a := a, o := o, fi := fi,
+    params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+
+theorem enc_emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : Enc (emitFunc o fi f a) := by
+  unfold emitFunc
+  have hs := saves_ne f a
+  have hb := enc_blocks (fnCtx o fi f a) hs o fi f.blocks ([], [], 0) Enc.nil Enc.nil
+  exact (((((Enc.one (Enc.label _)).append (enc_prologue _ _)).append (enc_jumpTo _)).append hb.1).append
+    hb.2).append (Enc.one (Enc.label _))
+
+/-! ## Sections -/
+
+/-- An item whose directive, if an instruction, encodes. -/
+def EOk : EItem → Prop
+  | .dir d => encB d = true
+  | _ => True
+
+theorem dirPlaceable_dir {d : Directive} (h : encB d = true) : dirPlaceable ⟨d, dirSize d⟩ = true := by
+  cases d with
+  | instr i => exact decide_eq_true (by simpa [encB, dirSize] using h)
+  | label l => rfl
+  | byteArray b =>
+    simp only [dirPlaceable, dirSize, bne_iff_ne, ne_eq, Bool.or_eq_true]
+    by_cases hb : b.size = 0
+    · right; simp [ByteArray.isEmpty, hb]
+    · left; exact hb
+  | word n e => simp only [dirPlaceable, dirSize]; cases n <;> rfl
+
+theorem dirPlaceable_blank (n : Nat) : dirPlaceable (Link.blank n) = true := by
+  simp only [dirPlaceable, Link.blank]; cases n <;> rfl
+
+theorem lower_placeable : ∀ (pos : Nat) (es : List EItem), (∀ e ∈ es, EOk e) →
+    ∀ d ∈ (EItem.lower pos es).2, dirPlaceable d = true
+  | _, [], _, d, hd => nomatch hd
+  | pos, e :: es, h, d, hd => by
+    have he := h e (List.mem_cons_self ..)
+    have hes := fun e' he' => h e' (List.mem_cons_of_mem _ he')
+    cases e with
+    | dir d' =>
+      simp only [EItem.lower, List.mem_cons] at hd
+      rcases hd with rfl | hd
+      · exact dirPlaceable_dir he
+      · exact lower_placeable _ es hes d hd
+    | zero n =>
+      simp only [EItem.lower, List.mem_cons] at hd
+      rcases hd with rfl | hd
+      · exact dirPlaceable_blank n
+      · exact lower_placeable _ es hes d hd
+    | align k =>
+      simp only [EItem.lower, List.mem_cons] at hd
+      rcases hd with rfl | hd
+      · exact dirPlaceable_blank _
+      · exact lower_placeable _ es hes d hd
+
+theorem ofCode_ok {c : Code} (h : Enc c) : ∀ e ∈ EItem.ofCode c, EOk e := by
+  intro e he
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.1 he
+  exact h d hd
+
+theorem emitGlobal_ok (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) (bss : Bool) :
+    ∀ e ∈ emitGlobal o u g items bss, EOk e := by
+  intro e he
+  simp only [emitGlobal, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at he
+  rcases he with ((rfl | rfl) | he) | he
+  · trivial
+  · rfl
+  · split at he
+    · simp only [List.mem_singleton] at he; subst he; trivial
+    · obtain ⟨x, -, rfl⟩ := List.mem_map.1 he
+      cases x <;> first | trivial | rfl
+  · split at he
+    · simp only [List.mem_singleton] at he; subst he; trivial
+    · nomatch he
+
+/-- **Every directive emission produces is placeable**, for every unit
+and every assignment: every instruction encodes (`instrSize` is
+positive). -/
+theorem emitUnit_placeable' (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    (emitUnit o m alloc).sections.all (fun s => s.dirs.all dirPlaceable) = true := by
+  simp only [List.all_eq_true]
+  intro s hs d hd
+  simp only [emitUnit, List.mem_map] at hs
+  obtain ⟨⟨k, its, sds⟩, hk, rfl⟩ := hs
+  obtain ⟨⟨k', es⟩, hp, he⟩ := hk
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, he⟩ := he
+  have hes : ∀ e ∈ (.dir (.label (startLabel o k')) :: es : List EItem), EOk e := by
+    intro e he'
+    rcases List.mem_cons.1 he' with rfl | he'
+    · rfl
+    have hp := (List.mem_filter.1 hp).1
+    simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hp
+    rcases hp with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · obtain ⟨⟨f, c⟩, hfc, he'⟩ := List.mem_flatMap.1 he'
+      obtain ⟨⟨f', fi⟩, -, hfc⟩ := List.mem_map.1 hfc
+      simp only [Prod.mk.injEq] at hfc
+      obtain ⟨rfl, rfl⟩ := hfc
+      exact ofCode_ok (enc_emitFunc o fi f' (alloc f')) e he'
+    all_goals
+      obtain ⟨⟨g, items, kd⟩, -, he'⟩ := List.mem_flatMap.1 he'
+      exact emitGlobal_ok o m g items _ e he'
+  have := lower_placeable 0 _ hes d
+  rw [he] at this
+  exact this hd
+
+/-- `unitChecks`' clause `dirPlaceable`, as `Emit.total'` takes it. -/
+theorem emitUnit_placeable {o : Opts} {m : Mx.Unit} (_hm : Mx.Unit.Ok m) (_hn : NamesOk' o m) :
+    (emitUnit o m spillAll).sections.all (fun s => s.dirs.all dirPlaceable) = true :=
+  emitUnit_placeable' o m spillAll
+
+end VerifiedCC.Proof.Emit.Placeable

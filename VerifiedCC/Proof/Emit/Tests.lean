@@ -1,0 +1,454 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Backend.X64
+import LeanX86Asm.Program.Print
+
+/-!
+# Emission tests
+
+Hand-built `Mx` units (selection is lane D's) emitted with `spillAll`:
+the asm library's checker accepts the program, every instruction
+encodes with a nonzero size, and the model's directives agree with the
+program's items. `tests/emit/` (the shell harness) assembles the printed
+programs, links them with a C driver and runs them.
+-/
+
+namespace VerifiedCC.Proof.Emit.Tests
+
+open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64
+
+def v (n : Nat) : Mx.VReg := ⟨n⟩
+
+/-- `int add3(int a, int b, int c) { return a + b * c; }` -/
+def add3 : Mx.Func where
+  name := { name := "add3" }
+  sig := { params := [.cint, .cint, .cint], ret := some .cint }
+  slots := []
+  params := [(.b32, v 0), (.b32, v 1), (.b32, v 2)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .imul .b32 (v 3) (v 1) (.reg (v 2)),
+    .alu .add .b32 (v 4) (v 0) (.reg (v 3))], term := .ret (some (.b32, v 4)) })]
+
+/-- A loop with block parameters, a slot, a global, a call and an internal
+function:
+```
+static int counter = 7;
+static int twice(int x) { return x + x; }
+int sumto(int n) {      // sum of twice(i) for i < n, plus counter, via a slot
+  int acc_slot;          // slot 0
+  i = 0; acc = 0;
+  loop(i, acc): if i < n { acc' = acc + twice(i); loop(i + 1, acc') }
+  acc_slot = acc; return acc_slot + counter;
+}
+``` -/
+def twice : Mx.Func where
+  name := { name := "twice", internal := true }
+  sig := { params := [.cint], ret := some .cint }
+  slots := []
+  params := [(.b32, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .add .b32 (v 1) (v 0) (.reg (v 0))], term := .ret (some (.b32, v 1)) })]
+
+def sumto : Mx.Func where
+  name := { name := "sumto" }
+  sig := { params := [.cint], ret := some .cint }
+  slots := [{ id := 0, size := 4, align := 4 }]
+  params := [(.b32, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.mov .b32 (v 1) (.imm 0), .mov .b32 (v 2) (.imm 0)],
+          term := .jmp { target := 1, args := [v 1, v 2] } }),
+    (1, { params := [v 3, v 4], body := [],
+          term := .br .b32 .l (v 3) (.reg (v 0)) { target := 2, args := [] } { target := 3, args := [v 4] } }),
+    (2, { params := [], body := [.call { name := "twice", internal := true } [⟨.b32, true, v 3⟩] (some (.b32, v 5)),
+            .alu .add .b32 (v 6) (v 4) (.reg (v 5)), .alu .add .b32 (v 7) (v 3) (.imm 1)],
+          term := .jmp { target := 1, args := [v 7, v 6] } }),
+    (3, { params := [v 8], body := [.store .b32 { base := .slot 0 } (.reg (v 8)),
+            .mov .b32 (v 9) (.mem { base := .slot 0 }),
+            .mov .b32 (v 10) (.mem { base := .sym { name := "counter", internal := true } }),
+            .alu .add .b32 (v 11) (v 9) (.reg (v 10))],
+          term := .ret (some (.b32, v 11)) })]
+
+/-- Division, shifts, comparisons and extensions at every width, calling
+an external `ext_check(long, ...)`, and 8- and 16-bit arguments of both
+signednesses, which the callee reads as `int`s (`ext_small`). -/
+def opsBody : List Mx.Instr :=
+  [.div true .b32 (some (v 2)) (some (v 3)) (v 0) (v 1),
+   .div false .b8 (some (v 4)) none (v 0) (v 1),
+   .shift .sar .b16 (v 5) (v 0) (.imm 17),
+   .shift .shl .b64 (v 6) (v 0) (.reg (v 1)),
+   .setcc .b64 .b (v 7) (v 0) (.reg (v 1)),
+   .movx .sign .b8 (v 8) (.reg (v 0)),
+   .neg .b16 (v 9) (v 0), .not .b64 (v 10) (v 0),
+   .lea (v 11) { base := .reg (v 0), index := some (v 1, .s8), disp := 5000000000 },
+   .call { name := "ext_check" } [⟨.b64, true, v 2⟩, ⟨.b64, true, v 3⟩, ⟨.b64, true, v 4⟩, ⟨.b64, true, v 5⟩, ⟨.b64, true, v 6⟩, ⟨.b64, true, v 7⟩] none,
+   .call { name := "ext_check" } [⟨.b64, true, v 8⟩, ⟨.b64, true, v 9⟩, ⟨.b64, true, v 10⟩, ⟨.b64, true, v 11⟩, ⟨.b64, true, v 0⟩, ⟨.b64, true, v 1⟩]
+     none,
+   .call { name := "ext_small" } [⟨.b8, true, v 0⟩, ⟨.b16, false, v 0⟩, ⟨.b16, true, v 0⟩, ⟨.b8, false, v 0⟩] none]
+
+def ops : Mx.Func where
+  name := { name := "ops" }
+  sig := { params := [.int .b64 true, .int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0), (.b64, v 1)]
+  entry := 0
+  blocks := [(0, { params := [], body := opsBody, term := .ret (some (.b64, v 2)) })]
+
+def unit1 : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "counter", internal := true }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 7] },
+    { name := { name := "table" }, size := 24, align := 8, readOnly := true,
+      init := some #[.addr "counter" 0, .addr "sumto" 0, .int 8 0x1122334455667788] },
+    { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] }]
+  -- Of the calls' widths (`callDeclared`).
+  decls := [{ name := { name := "ext_check" }, sig := { params := List.replicate 6 (.int .b64 true), ret := none } },
+            { name := { name := "ext_small" },
+              sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none } }]
+  funcs := [add3, twice, sumto, ops]
+
+def opts1 : Opts := { unitTag := "u1" }
+
+def emitted1 := emitUnit opts1 unit1 spillAll
+
+-- The checker accepts the program.
+#guard emitted1.asm.check.isEmpty
+
+-- So `emit` succeeds.
+#guard (emit opts1 unit1 spillAll).toOption.isSome
+
+-- Every instruction of the model has a nonzero size (the encoder
+-- encodes it).
+#guard emitted1.sections.all fun s => s.dirs.all fun d =>
+  match d.directive with | .instr _ => d.size > 0 | _ => true
+
+-- The frame of `sumto`: one 4-byte slot below the return address, then
+-- the spill slots; a multiple of 16.
+#guard (Frame.ofFunc sumto (spillAll sumto)).size % 16 = 0
+#guard (Frame.ofFunc sumto (spillAll sumto)).slots = [(0, 12)]
+
+-- Internal names are qualified by the encoded tag.
+#guard symLabel opts1 { name := "twice", internal := true } = "u1.twice"
+
+-- The label of an internal symbol carries the tag verbatim (lane G's
+-- `Open.localLabel`), so a tag that is not a plain label makes the checker
+-- reject a unit with internal symbols, and `emit` fail.
+#guard (emit { unitTag := "unit-1" } unit1 spillAll).toOption.isNone
+#guard encTag "a_b" ≠ encTag "a.b"
+
+end VerifiedCC.Proof.Emit.Tests
+
+namespace VerifiedCC.Proof.Emit.Tests
+
+open VerifiedCC.Backend.X64
+
+-- The general lowerings of large frame offsets and displacements encode.
+#guard ((ldRsp .rax (2 ^ 33)) ++ stRsp (2 ^ 33) .rax ++ leaRsp .rcx (2 ^ 40) ++ ldRsp .rcx 8 ++ stRsp 8 .rdx).all
+  fun d => match d with | .instr i => instrSize i > 0 | _ => false
+#guard (grow (3 * 4096 + 5)).length = 8
+
+-- An offset of `2 ^ 63` (`Int64.minValue`, which the asm library cannot
+-- print) and offsets at and above `2 ^ 64` (taken modulo `2 ^ 64`) go
+-- through `ldImm`: every instruction passes the checker's instruction
+-- checks and encodes. Emission needs no bound on frame sizes.
+def imm63Ok (c : Code) : Bool := c.all fun d => match d with
+  | .instr i => LeanX86Asm.X86.instrIssues i == [] && instrSize i > 0 | _ => false
+
+open Lean Elab Tactic in
+/-- Fail (an elaboration error) unless `a == b`. -/
+def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+theorem large_offsets_printable : True := by
+  run_tac expectEq (imm63Ok (ldRsp .rax (2 ^ 63) ++ stRsp (2 ^ 63) .rax ++ leaRsp .rcx (2 ^ 63) ++
+    ldRsp .rax (2 ^ 64 + 2 ^ 63) ++ stRsp (2 ^ 65) .rax ++ leaRsp .rcx (2 ^ 64))) true
+  run_tac expectEq (imm63Ok [movImm .rax immSpecial]) false
+  trivial
+
+-- Every frame offset near `2 ^ 63` and beyond `2 ^ 64`, as each of the
+-- three frame accesses: a frame of any size emits printable code. (A whole
+-- unit with such a frame is not built here: its prologue probes every page.)
+theorem large_offsets_sweep : True := by
+  run_tac expectEq ((((List.range 9).map fun k => 2 ^ 63 - 32 + 8 * k) ++ [2 ^ 64, 2 ^ 64 + 2 ^ 63]).all fun n =>
+    imm63Ok (ldRsp .rax n ++ stRsp n .rax ++ leaRsp .rcx n)) true
+  trivial
+#guard (shrink (2 ^ 31 + 7)).length = 3
+
+-- Data words with negative and positive offsets, symbols defined elsewhere,
+-- and a function name the checker rejects (not plain: `$`), so `emit`
+-- fails with its one internal error rather than producing a bad program:
+-- a call to a name that is not plain (Kraken's printer does not quote names
+-- in instructions; `emit_check` needs a predicate on names, see the report).
+def callBlock (fname : String) : Mx.Block :=
+  { params := [], body := [.call { name := fname } [] none], term := .ret none }
+
+def unit2 (fname : String) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [{ name := { name := "p" }, size := 16, align := 8, readOnly := false,
+                init := some #[.addr "q" (-4), .addr "q" 12] },
+              { name := { name := "q" }, size := 8, align := 8, readOnly := false, init := none }]
+  decls := [{ name := { name := fname }, sig := { params := [], ret := none } }]
+  funcs := [{ name := { name := "f" }, sig := { params := [], ret := none }, slots := [], params := [],
+              entry := 0, blocks := [(0, callBlock fname)] }]
+
+#guard (emitUnit opts1 (unit2 "g") spillAll).asm.check.isEmpty
+#guard !(emitUnit opts1 (unit2 "g$x") spillAll).asm.check.isEmpty
+#guard (emit opts1 (unit2 "g$x") spillAll).toOption.isNone
+
+-- An indirect call through a parameter (lane D's `callInd`): the program
+-- checks and every instruction encodes.
+def indBlock : Mx.Block :=
+  { params := [], body := [.callInd (v 0) [⟨.b64, true, v 1⟩, ⟨.b32, true, v 1⟩] (some (.b16, v 2))], term := .ret none }
+
+def unit3 : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "h" }, sig := { params := [.int .b64 true, .int .b64 true], ret := none },
+              slots := [], params := [(.b64, v 0), (.b64, v 1)], entry := 0, blocks := [(0, indBlock)] }]
+
+#guard (emitUnit opts1 unit3 spillAll).asm.check.isEmpty
+#guard (emitUnit opts1 unit3 spillAll).sections.all fun s => s.dirs.all fun d =>
+  match d.directive with | .instr _ => d.size > 0 | _ => true
+
+-- The immediate `2^63`, which the asm library cannot print, as an operand
+-- and as a displacement (`ldImm`): the program checks.
+def immBlock : Mx.Block :=
+  { params := [], body := [.mov .b64 (v 1) (.imm immSpecial),
+      .lea (v 2) { base := .reg (v 0), disp := 2 ^ 63 }, .lea (v 3) { base := .reg (v 0), disp := -2 ^ 63 }],
+    term := .ret none }
+
+def unit4 : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "k" }, sig := { params := [.int .b64 true], ret := none },
+              slots := [], params := [(.b64, v 0)], entry := 0, blocks := [(0, immBlock)] }]
+
+#guard (emitUnit opts1 unit4 spillAll).asm.check.isEmpty
+
+
+/-! ### Emission's checks (`unitChecks`)
+
+The hand-built units pass them; a unit that breaks one of them still
+passes the asm library's checker but is refused by `emit` with its
+internal error (and correctness may assume each check). -/
+
+#guard unitChecks unit1 emitted1.sections
+#guard unitChecks unit3 (emitUnit opts1 unit3 spillAll).sections
+#guard unitChecks (unit2 "g") (emitUnit opts1 (unit2 "g") spillAll).sections
+
+/-- A function of `n` parameters, returning its first. -/
+def manyParams (n : Nat) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "many" }, sig := { params := List.replicate n .cint, ret := some .cint },
+              slots := [], params := (List.range n).map fun i => (.b32, v i), entry := 0,
+              blocks := [(0, { params := [], body := [], term := .ret (some (.b32, v 0)) })] }]
+
+-- Six parameters emit; seven are refused (no stack-passed arguments),
+-- although the asm library's checker accepts the program.
+#guard (emit opts1 (manyParams 6) spillAll).toOption.isSome
+#guard (emitUnit opts1 (manyParams 7) spillAll).asm.check.isEmpty
+#guard (emit opts1 (manyParams 7) spillAll).toOption.isNone
+
+/-- A function whose return has the wrong width for its result type
+(`b64` for `int`), or calls `callee`. -/
+def badUnit (retW : VerifiedCC.IR.Bits) (body : List Mx.Instr) (decls : List VerifiedCC.IR.Lc.FuncDecl := []) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls
+  funcs := [{ name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
+              slots := [], params := [(.b32, v 0)], entry := 0,
+              blocks := [(0, { params := [], body, term := .ret (some (retW, v 0)) })] }]
+
+#guard (emit opts1 (badUnit .b32 []) spillAll).toOption.isSome
+#guard (emitUnit opts1 (badUnit .b64 []) spillAll).asm.check.isEmpty
+#guard (emit opts1 (badUnit .b64 []) spillAll).toOption.isNone
+
+-- A direct call of an internal function the unit declares but does not
+-- define (C17 6.9p3 forbids it; the link could not resolve its
+-- unit-qualified label) is refused; of an external one, accepted.
+def nothere (internal : Bool) : VerifiedCC.IR.SymRef := { name := "nothere", internal }
+def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothere internal, sig := { params := [], ret := none } }
+#guard (emitUnit opts1 (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) spillAll).asm.check.isEmpty
+#guard (emit opts1 (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.call (nothere false) [] none] [nothereDecl false]) spillAll).toOption.isSome
+#guard callResolved { (badUnit .b32 []) with funcs := (badUnit .b32 []).funcs.map fun f =>
+  { f with name := { name := "r", internal := true } } } (.call { name := "r", internal := true } [] none)
+
+-- A directive is placeable: an instruction of size zero (an encoding
+-- failure) is not; zero-size data and words are inert, a zero-size label
+-- is fine, nonempty data of size zero is not.
+#guard !dirPlaceable ⟨movReg .rax .rcx, 0⟩
+#guard dirPlaceable ⟨movReg .rax .rcx, dirSize (movReg .rax .rcx)⟩
+#guard dirPlaceable ⟨.label "x", 0⟩
+#guard dirPlaceable ⟨.byteArray ByteArray.empty, 0⟩
+#guard !dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩
+#guard dirPlaceable ⟨.word 0 (.int64 0), 0⟩
+#guard !dirPlaceable ⟨.word 8 (.int64 0), 0⟩
+#guard dirPlaceable ⟨.word 8 (.int64 0), 8⟩
+
+
+/-- Seven parameters fail emission's checks; six pass (named, for the
+mutation check). -/
+theorem seven_params_unchecked : unitChecks (manyParams 7) [] = false ∧ unitChecks (manyParams 6) [] = true := by
+  decide
+
+/-- A return of the wrong width fails emission's checks. -/
+theorem ret_width_unchecked : unitChecks (badUnit .b64 []) [] = false ∧ unitChecks (badUnit .b32 []) [] = true := by
+  decide
+
+/-- A call of an undefined internal function fails emission's checks; of
+an external one, or of the unit's own internal function, passes. -/
+theorem undef_internal_unchecked :
+    unitChecks (badUnit .b32 [.call (nothere true) [] none] [nothereDecl true]) [] = false ∧
+      unitChecks (badUnit .b32 [.call (nothere false) [] none] [nothereDecl false]) [] = true ∧
+      callResolved { (badUnit .b32 []) with funcs := (badUnit .b32 []).funcs.map fun f =>
+        { f with name := { name := "r", internal := true } } } (.call { name := "r", internal := true } [] none) = true := by
+  decide
+
+/-- An instruction of size zero, nonempty data of size zero and a
+nonzero-width word of size zero are not placeable; labels, empty data and
+zero-width words of size zero are; a model section of them fails
+emission's checks. -/
+theorem placeable_cases :
+    dirPlaceable ⟨movReg .rax .rcx, 0⟩ = false ∧ dirPlaceable ⟨movReg .rax .rcx, 3⟩ = true ∧
+      dirPlaceable ⟨.label "x", 0⟩ = true ∧ dirPlaceable ⟨.byteArray ByteArray.empty, 0⟩ = true ∧
+      dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩ = false ∧ dirPlaceable ⟨.word 0 (.int64 0), 0⟩ = true ∧
+      dirPlaceable ⟨.word 8 (.int64 0), 0⟩ = false ∧ dirPlaceable ⟨.word 8 (.int64 0), 8⟩ = true ∧
+      unitChecks (manyParams 1) [{ kind := .text, start := "s", dirs := [⟨movReg .rax .rcx, 0⟩] }] = false := by
+  decide
+
+/-! `Obj.component` drops the sections without a base: with one base
+fewer than sections, a section of the unit is not linked. The statements
+ask for one base per section (`Main.LinkedFrom`, lane E6). -/
+#guard match emit opts1 unit1 spillAll with
+  | .ok o => 2 ≤ o.sections.length &&
+      (o.component (o.sections.map fun _ => 0)).pieces.length == o.sections.length &&
+      (o.component (o.sections.map fun _ => 0).dropLast).pieces.length + 1 == o.sections.length
+  | .error _ => false
+
+/-! ### The sections' alignment (integration round 3) -/
+
+/-- Two `.data` objects, aligned to 8 and to 16, and a `.rodata` one
+aligned to 4. -/
+def alignUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "a8" }, size := 8, align := 8, readOnly := false, init := some #[.int 8 1] },
+    { name := { name := "a16" }, size := 16, align := 16, readOnly := false, init := some #[.int 8 2] },
+    { name := { name := "r4" }, size := 4, align := 4, readOnly := true, init := some #[.int 4 3] },
+    { name := { name := "d32" }, size := 4, align := 32, readOnly := false, init := none }]
+  decls := []
+  funcs := []
+
+/-- **A section's alignment is its objects' largest**: 16 for `.data`, 4
+for `.rodata`, 1 for `.text` and `.bss` (no objects; a declaration does
+not count). -/
+theorem secAlign_cases :
+    secAlign alignUnit .data = 16 ∧ secAlign alignUnit .rodata = 4 ∧ secAlign alignUnit .text = 1 ∧
+      secAlign alignUnit .bss = 1 := by
+  decide +kernel
+
+-- The emitted `.data` section records it.
+#guard (emitUnit opts1 alignUnit spillAll).sections.map (fun s => (s.kind == .data, s.align)) ==
+  [(false, 4), (true, 16)]
+
+/-- **A defined object's alignment must be a power of two**: 12 and 0
+fail emission's checks, 16 and a declaration of any alignment pass. -/
+theorem global_align_cases :
+    globalAlignOk { name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] } = false ∧
+      globalAlignOk { name := { name := "x" }, size := 4, align := 0, readOnly := false, init := some #[] } = false ∧
+      globalAlignOk { name := { name := "x" }, size := 16, align := 16, readOnly := false, init := some #[] } = true ∧
+      globalAlignOk { name := { name := "x" }, size := 4, align := 12, readOnly := false, init := none } = true ∧
+      unitChecks { alignUnit with globals := [{ name := { name := "x" }, size := 12, align := 12, readOnly := false, init := some #[] }] } [] = false := by
+  decide +kernel
+
+/-! Every call passes at most six arguments and every declaration has at
+most six parameters (`callArgsOk`, lane E6): seven are refused, directly
+or indirectly, although the asm library's checker accepts the program. -/
+def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0⟩
+def declN (n : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
+  { name := { name := "ext7" }, sig := { params := List.replicate n .cint, ret := none } }
+
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) spillAll).toOption.isSome
+#guard (emitUnit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).asm.check.isEmpty
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 6]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 7) none]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 6) none]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [] [declN 7]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [] [declN 6]) spillAll).toOption.isSome
+
+/-- Seven arguments to a call, direct or indirect, or a declaration of
+seven parameters fail emission's checks; six pass (named, for the
+mutation check). -/
+theorem seven_args_unchecked :
+    unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 6]) [] = false ∧
+      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 7) none]) [] = false ∧
+      unitChecks (badUnit .b32 [.callInd (v 0) (argsN 6) none]) [] = true ∧
+      unitChecks (badUnit .b32 [] [declN 7]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
+  decide
+
+/-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
+if its unit defines the label `tag.name`; an internal declaration the unit
+does not define (`static int ghost;` without a definition, unused) has
+none, so no address, whatever labels other components define. A symbol
+of external linkage is named by its name. -/
+def namesUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "kept", internal := true }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 7] },
+    { name := { name := "ghost", internal := true }, size := 4, align := 4, readOnly := false, init := none }]
+  decls := []
+  funcs := []
+
+-- Emission labels `kept` and not `ghost`.
+#guard ((emit { unitTag := "t" } namesUnit spillAll).toOption.map Obj.labels).any
+  fun ls => ls.contains "t.kept" && !ls.contains "t.ghost"
+
+/-- An object of tag `t` defining the label `t.kept` (as `namesUnit`'s
+does), and a foreign-looking `ghost` label elsewhere in its code. -/
+def namesObj : Obj where
+  asm := { sections := [], symbols := [] }
+  checked := by decide
+  sections := [{ kind := .data, start := "t.data", dirs := [⟨.label "t.data", 0⟩, ⟨.label "t.kept", 0⟩] },
+    { kind := .text, start := "t.text", dirs := [⟨.label "ghost", 0⟩] }]
+  defs := []
+  frames := []
+  tag := "t"
+
+/-- **An internal symbol is named only if its unit defines its label**:
+`kept` of unit 0 is `t.kept`; `ghost` of unit 0 has no name although
+`ghost` is a label (C11 6.9p3: an unused internal declaration need not be
+defined); a unit that does not exist names nothing; the external `ghost`
+is `ghost`. -/
+theorem symName_internal_defined :
+    Emit.symName [namesObj] ⟨some 0, "kept"⟩ = some "t.kept" ∧
+      Emit.symName [namesObj] ⟨some 0, "ghost"⟩ = none ∧
+      Emit.symName [namesObj] ⟨some 1, "kept"⟩ = none ∧
+      Emit.symName [namesObj] ⟨none, "ghost"⟩ = some "ghost" := by
+  decide +kernel
+
+/-! A direct call of an external function the unit does not define has a
+declaration of its widths (`callDeclared`, lane A22: `IfaceMx.callDecl`,
+the environment intercepts it at the declaration's widths): a call with
+no declaration, or one of other argument or result widths, fails
+emission's checks; a call of the unit's own function, or of an internal
+one, needs none. -/
+theorem undeclared_call_unchecked :
+    unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none] [declN 2]) [] = true ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 2) none] [declN 3]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } [⟨.b64, true, v 0⟩] none] [declN 1]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 1) (some (.b32, v 1))] [declN 1]) [] = false ∧
+      unitChecks (badUnit .b32 [.call { name := "r" } (argsN 1) (some (.b32, v 1))]) [] = true := by
+  decide
+
+end VerifiedCC.Proof.Emit.Tests
