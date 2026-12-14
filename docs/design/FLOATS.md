@@ -40,7 +40,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F3 | Operations | each one is `lean-hardware-float`'s C view. Any result its `Permitted` predicates allow may be chosen nondeterministically at the producing operation, **except** that `-x`, `fabs` and same-format casts are exact even on signalling NaNs: an explicit override of the predicates (section 4) |
 | F4 | Evaluation method | `FLT_EVAL_METHOD == 0`: every operation is evaluated in its own type, so there is no excess precision and no x87 |
 | F5 | Contraction | `FP_CONTRACT` off: no fused multiply–add is ever formed (C17 6.5p8; F.7) |
-| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default at every point of every covered execution: round to nearest even, all exceptions masked, FTZ and DAZ off. The status flags are unobservable |
+| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). The status flags are unobservable, to the unit and to the foreign code it interacts with (section 3) |
 | F7 | Overflow, division by zero and invalid operations | defined, by the IEEE 754 rules this dialect adopts **as its own rules** (F.3's operations, stated in `docs/C-SEMANTICS.md` without relying on `__STDC_IEC_559__`), so they are **not** undefined behaviour. This replaces the generic UB of C17 6.5p5 and 6.5.5p5, and of 6.3.1.5p1 for out-of-range demotion |
 | F8 | Float→integer out of range | **undefined behaviour**, citing 6.3.1.4p1 (PROFILE.md). So the dialect does **not** claim Annex F (F.1) conformance: `__STDC_IEC_559__` must not be predefined (profile change P1 and request R5b, section 3) |
 | F9 | NaNs | payloads are chosen at the producing operation within `Permitted`, and are preserved bit for bit by every copy, load, store, `memcpy`, cast to the same type, `-x`, `fabs` and the ABI |
@@ -195,66 +195,98 @@ it is conforming: an implementation may always decline to contract.
     code (process entry, a return from foreign code, a callback from
     it), the MXCSR control bits are `0x1F80`'s and the x87 control word
     is `0x037F`; the theorems say nothing about executions where this
-    fails*. It is the same kind of premise as "the loader maps the image
+    fails*. Since compiled code never writes them (below), they then
+    hold at every point where compiled code has control, which is the
+    scope of F6. In between, foreign code may change them, as the psABI
+    allows a callee to do if it restores them before returning; such
+    executions are covered. This changes the wording of PROFILE.md's
+    *MXCSR* entry (profile change P2, confirmed in R6). It is the same kind of premise as "the loader maps the image
     as stated": it relates the model to the hardware. Request R3 asks
     for the Kraken-side counterpart; if Kraken ever models the control
     bits, the premise becomes a hypothesis of the theorem instead.
-  - **The unit's own use of `<fenv.h>` is source-side UB, never
-    `envBad`.** C17 7.6.1p2: "If part of a program tests floating-point
-    status flags, sets floating-point control modes, or runs under
-    non-default mode settings, but was translated with the state for the
-    `FENV_ACCESS` pragma 'off', the behavior is undefined." This holds
-    however the unit reached the function, by name or through a pointer
-    the environment handed it, and also when the mode set is the
-    default one (`fesetround(FE_TONEAREST)` *sets* a control mode, so it
-    is undefined too, although it changes nothing). Classifying any
-    of it as `envBad` would let such executions pass the safety premise,
-    which excludes environment violations (`docs/C-SEMANTICS.md`,
-    *Safety*). So:
-    - **the semantics** makes a call undefined (`Step.callUB`, citing
-      7.6.1p2) when its resolved callee, direct or indirect, is one of
-      these `<fenv.h>` functions:
-      - setting control modes: `fesetround`, `fesetenv`, `feupdateenv`,
-        `feholdexcept` (7.6.4.2: it installs non-stop exception
-        handling, a mode setting, as well as saving the environment and
-        clearing the flags), and C23's `fesetmode`;
-      - testing status flags: `fetestexcept`, `fegetexceptflag`, and
-        `fegetenv` (it stores the flags into memory the program can
-        read, so the flags would reach externally visible memory even
-        when no return value is used). `feholdexcept` and `feupdateenv`
-        are also in this group, since they save the flags.
+  - **The unit's own use of `<fenv.h>`: UB where C17 says so, plus a
+    documented restriction; never `envBad`.** C17 7.6.1p2: "If part of
+    a program tests floating-point status flags, sets floating-point
+    control modes, or runs under non-default mode settings, but was
+    translated with the state for the `FENV_ACCESS` pragma 'off', the
+    behavior is undefined." This holds however the unit reached the
+    function, by name or through a pointer, and also when the mode set
+    is the current one (`fesetround(FE_TONEAREST)` *sets* a control
+    mode). Classifying any of it as `envBad` would let such executions
+    pass the safety premise, which excludes environment violations
+    (`docs/C-SEMANTICS.md`, *Safety*).
 
-      This is the existing pattern of `exit` and `abort`, which the
-      semantics recognises by symbol. It covers every call whose callee
-      the semantics can name: direct calls, and indirect calls through
-      a pointer to a function some unit declares (the pointer resolves
-      to that declaration's symbol). One case remains where it cannot:
-      a pointer the environment supplies to a function no unit
-      declares. That case is excluded from the supported domain as an
-      explicit, documented restriction ("the units do not call, through
-      a pointer from the environment, an undeclared function that tests
-      floating-point flags or sets control modes", `docs/C-SEMANTICS.md`,
-      *Restrictions*), and is not classified as `envBad`;
-    - **the intake** additionally rejects every unit that declares or
-      names one of them (`[floats.fenv]`, a named, decidable predicate),
-      so the direct case gets a diagnostic rather than a compiled
-      program with a UB call. The semantics rule is what makes the
-      indirect case sound;
-    - allowed: `feclearexcept`, `feraiseexcept` and `fesetexceptflag`.
-      They write status flags only, neither setting modes nor testing
-      flags, and the flags are unobservable. `fegetround` reads a
-      control mode, which 7.6.1p2 does not cover: its contract returns
-      `FE_TONEAREST`.
+    7.6.1p2 covers actually testing flags or setting modes, not every
+    call of these functions: `fesetround(-1)` changes nothing (7.6.3.2p2:
+    "If the argument is not equal to the value of a rounding direction
+    macro, the rounding direction is not changed"), and `fegetenv` only
+    saves the environment; it tests nothing until the saved bytes are
+    read. Narrowing the rule to exactly those cases would need the
+    semantics to know glibc's macro values and to treat `fenv_t`'s
+    layout as observable, for calls of no practical use. So the design
+    keeps one simple rule and is explicit that it is stricter than C:
+    - **the rejected calls** (a denylist): `fesetround`, `fesetenv`,
+      `feupdateenv`, `feholdexcept` (7.6.4.2: it installs non-stop
+      exception handling, a mode setting), C23's `fesetmode`, and the
+      flag readers `fetestexcept`, `fegetexceptflag` and `fegetenv`;
+    - **the semantics** makes a call whose resolved callee, direct or
+      indirect, is on the denylist undefined (`Step.callUB`). For the
+      calls that test flags or set a mode it cites 7.6.1p2. For the
+      rest (`fesetround` with an argument that is not a rounding
+      direction macro, `fegetenv` and `feholdexcept`'s saving of an
+      environment whose bytes are never read) it is an **explicit
+      restriction of the supported source domain**, listed in
+      `docs/C-SEMANTICS.md`, *Restrictions*, as PLAN.md (*Undefined
+      behaviour must be justified*) requires. This is the existing
+      pattern of `exit` and `abort`, which the semantics recognises by
+      symbol. It covers every call whose callee the semantics can name:
+      direct calls, and indirect calls through a pointer to a function
+      some unit declares. One case remains where it cannot: a pointer
+      the environment supplies to a function no unit declares. That is
+      a second explicit restriction ("the units do not call, through a
+      pointer from the environment, an undeclared function on the
+      denylist"), also not `envBad`;
+    - **the intake** rejects a unit whose definitions *refer* to a
+      function on the denylist: a call or an address taken, in a
+      function body or a static initialiser (`[floats.fenv]`, a named,
+      decidable predicate). A declaration alone is not a reference: a
+      unit that includes `<fenv.h>` to call `fegetround` or
+      `feclearexcept` declares every function on the denylist and must
+      still compile. This is the intake's policy for unused
+      declarations (`docs/C-SEMANTICS.md`, *Unused declarations*:
+      only symbols the definitions refer to are symbols of the
+      program). The rejection gives the direct case a diagnostic; the
+      semantics rule is what makes the indirect case sound;
+    - allowed: `feclearexcept`, `feraiseexcept` and `fesetexceptflag`
+      (they write status flags only: they neither set modes nor test
+      flags), and `fegetround`, which reads a control mode, not covered
+      by 7.6.1p2; its contract returns `FE_TONEAREST`.
 
     `envBad` is left for what the model can see a foreign component do
-    wrong (memory, events). A foreign component that changes the modes
-    is outside the premise above.
+    wrong (memory, events).
   - **The unit itself:** the compiled code never writes MXCSR or the x87
     control word. This holds by construction, since the selection
     subset (section 9) has no `ldmxcsr`, `fldcw`, `fxrstor` or `xrstor`,
     and Kraken does not even have them.
-  - **Status flags:** they are sticky and change freely. Neither
-    semantics has them, so they need no argument.
+  - **Status flags are a second premise, on foreign code.** They are
+    sticky and change freely, and neither semantics has them. Within the
+    unit that is enough. But a SysV-conforming foreign function may read
+    them (the psABI makes the status bits caller-saved, not hidden): a
+    foreign helper could return the invalid bit after a compiled
+    callback evaluated an unused `0.0/0.0`, and that return would change
+    if section 6 deletes the operation. External contracts constrain
+    returns, memory and I/O (`docs/C-SEMANTICS.md`, *External
+    functions*), but they cannot mention flags the model does not have.
+    So `docs/TRUST.md` states, with the control-bit premise: *in a
+    covered execution, no foreign component's observable behaviour
+    (its results, its memory effects, its events and its I/O) depends
+    on the MXCSR status flags or the x87 status word as they are when
+    compiled code transfers control to it*. A foreign component that
+    reads flags the unit raised is outside the covered executions, the
+    same way a unit that reads them is UB under 7.6.1p2. Modelling the
+    flags instead would cost a flag state in Kraken (R3) and flag
+    effects in every float rule, for programs C already leaves
+    undefined on the unit's side.
 **Annex F is not claimed (F7, F8).** C17 F.1: an implementation that
 defines `__STDC_IEC_559__` conforms to Annex F. F.4 then makes an
 out-of-range float→integer conversion raise "invalid" with an
@@ -606,7 +638,17 @@ an exact and therefore valid upper bound).
   The compiler's intake (`Bounds1`'s `[bounds1.params]`) and the
   interface construction use the same predicate (imported, not
   restated), so a signature the intake admits always has a boundary
-  step. A test with 6 `long` and 8 `double` parameters, called in both
+  step. **So do emission's checks.** `Backend/X64/Emit.lean` caps, by
+  the total count against `argRegs.length` (six), the arguments of
+  every call (`callArgsOk`), the parameters of every defined function
+  and the parameters of every declaration (`unitChecks`). Left alone,
+  they would make `emit` return an internal error on the planned
+  eight-`double` test. All three move to the classifier's per-bank
+  counts (the same `fitsRegs`, applied to the `Mx` signature with its
+  register classes), and `Emit.total`'s proof that the checks pass on
+  every admitted unit (`Proof/Emit/EmitChecks.lean`) is updated with
+  them: its premise becomes the intake's per-bank predicate instead of
+  `Bounds1`'s six. A test with 6 `long` and 8 `double` parameters, called in both
   directions, pins it, and a mutation that reverts any one of the five
   uses to the total count is killed by it.
 
@@ -846,6 +888,8 @@ New trusted content, each item in a TRUSTED commit with its reason:
     the x87 control word are at their defaults at every transfer into
     compiled code (psABI §3.4.1 at entry, §3.2.1 across calls; section
     3);
+  - the premise that no foreign component's observable behaviour
+    depends on the status flags compiled code leaves (section 3);
   - Kraken's scalar SSE semantics, which are `lean-hardware-float`'s
     default-environment functions, as part of trusting Kraken;
   - `lean-hardware-float` itself, whose C view and x86 functions both
@@ -860,8 +904,9 @@ New trusted content, each item in a TRUSTED commit with its reason:
     that the dialect does not claim Annex F (section 3);
   - *Restrictions*: F8; the `__int128` rejections (conversions with
     floats, and in signatures); unprototyped calls; the
-    `[floats.fenv]` rejection of the flag-testing and mode-setting
-    `<fenv.h>` functions (with their UB rule in the semantics) and the
+    `[floats.fenv]` rejection of references to the denylisted `<fenv.h>`
+    functions; their UB rule in the semantics, with the cases where it
+    is stricter than 7.6.1p2 listed as restrictions; and the
     restriction on undeclared ones reached through environment pointers;
     and, until R5b lands, "`__STDC_IEC_559__` is still predefined";
   - a note that default control modes at every entry into compiled
@@ -890,7 +935,7 @@ excludes.
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists, unpinned) |
 | stepping each selected instruction | `Proof/Emit` | **missing in Kraken**: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
 | f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held |
-| intake, interface and boundary use one arity predicate | `Proof/Iface` | `AbiSig.fitsRegs` imported by `Bounds1` and `extOf` (section 8) |
+| intake, interface, boundary and emission use one arity predicate | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | `AbiSig.fitsRegs` imported by `Bounds1`, `extOf` and emission's `callArgsOk`/`unitChecks`; `Emit.total` re-proved from the per-bank premise (section 8) |
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (new) | `X86Asm.Call.Properties` (exists, unpinned) |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
@@ -926,61 +971,84 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
   a range test, `(d > -2147483649.0 && d < 2147483648.0) ? (int)d : 0`,
   so that generated programs stay defined. The guard's own comparisons
   exercise the unordered cases.
-- **Observation:** a `rt.c` helper `dt_obs_f64(id, double)` and its
-  `f32` twin print the exact bits, plus `dt_obs_bits(id, unsigned
-  long)` after a `memcpy`. `id` names the *producer*: the generator
-  knows, for every observation, which producing operation the value
-  comes from and which exact operations (copy, store and reload,
-  `memcpy`, same-type cast, argument passing, `-x`, `fabs`, `signbit`
-  through a union) were applied to it since. The harness checks two
-  things, per run and across runs, as PLAN.md (*Testing* 1) requires:
-  - **within one run, one choice per producer.** All observations of
-    one producer must be consistent with a single bit pattern `v`, the
-    one first observed in that run: a copy must equal `v` bit for bit,
-    `-x` must be `v` with the sign flipped, `fabs` `v` with the sign
-    cleared, `signbit` the sign of `v`. This is what enforces payload
-    stability: two different quiet NaNs, one before and one after a
-    copy, fail here although each is permitted on its own;
-  - **across runs (lean-cc against gcc and the interpreter), exact
-    equality only for observations that are unique across all permitted
-    choices** (PLAN.md, *Testing* 1). A deterministic last operation is
-    not enough: after `r = sNaN + 1.0`, `r` may be anything, so `r ==
-    0.0` may be true or false although the comparison is deterministic.
-    The harness therefore tracks nondeterministic dependencies. Every
-    producer is marked *free* when its result is not fixed by its
-    operands: arithmetic, `sqrt` or format conversion with a NaN result,
-    or any producer with a signalling-NaN operand (or a free operand that
-    may be one). Freedom propagates through data flow and control flow
-    (a branch on a free value makes everything it controls free). An
-    observation is unique exactly when nothing free reaches it. The
-    generator knows the data and control flow of what it writes, so it
-    emits this marking with each observation. When the interpreter is
-    connected, its uniqueness verdict replaces the generator's, and the
-    two are cross-checked (a generator marking "unique" where the
-    interpreter finds several observations is a generator bug). For a
-    free producer whose result is a NaN from quiet operands, the
-    cross-run check is membership only: `v` is a quiet NaN. Its sign and payload, and
-    therefore `signbit` of it and the bits of its copies, are compared
-    only against the same run's `v`, never against gcc. (The NaN of
-    `0.0/0.0` is not unique: GCC folds static data to `+NaN` but
-    computes `-NaN` at run time; section 13.) A producer with a
-    signalling-NaN operand permits any result, so only the within-run
-    check applies to it.
+- **Observation:** a `rt.c` helper `dt_obs_f64(id, k, double)` and its
+  `f32` twin print the exact bits, plus `dt_obs_bits(id, k, unsigned
+  long)` after a `memcpy`. `id` names the static *producer* and `k` its
+  *dynamic execution*: a producer in a loop, or in a function called
+  more than once, executes many times with different inputs, and each
+  execution is its own choice. The generator gives every float variable
+  a shadow `unsigned` instance number. The producer sets it from a
+  per-run counter it increments, and every exact operation (copy,
+  store and reload, `memcpy`, same-type cast, argument passing, `-x`,
+  `fabs`, `signbit` through a union) copies it with the value. So all
+  observations derived from one execution share `(id, k)`, and no
+  others do. The harness then checks:
+  - **within one run, one choice per execution.** All observations with
+    one `(id, k)` must be consistent with a single bit pattern `v`, the
+    first observed: a copy must equal `v` bit for bit, `-x` must be `v`
+    with the sign flipped, `fabs` `v` with the sign cleared, `signbit`
+    the sign of `v`. This enforces payload stability (two different
+    quiet NaNs, one before and one after a copy, fail here although
+    each is permitted on its own) without anchoring later executions to
+    the first;
+  - **across runs, a relational check or an inconclusive verdict.**
+    Exact equality is required only for observations that are unique
+    across all permitted choices (PLAN.md, *Testing* 1). The
+    references, gcc and the frontend interpreter, are each **one
+    witness**: both compute the deterministic x86 results, so neither
+    can establish that an observation is unique over `Permitted`. After
+    `r = sNaN + 1.0`, both give one answer for `r == 0.0`, although
+    either is allowed. The harness therefore classifies each
+    observation itself, from what the generator emits with it:
+    - *determined*: no *free* producer execution reaches it through
+      data or control flow. A producer execution is free when its
+      result is not fixed by its operands: arithmetic, `sqrt` or format
+      conversion with a NaN result, or any producer with a
+      signalling-NaN or free operand. Then the observation is unique,
+      and exact equality with every reference is required;
+    - *directly free, decidable*: the observation is the bits, or an
+      exact function of the bits, of a free execution with quiet
+      operands. The harness checks the full permitted set itself: `v`
+      must be a quiet NaN (any sign, any payload), plus the within-run
+      consistency above. The references' sign and payload are never
+      compared;
+    - *otherwise*: freedom reaches the observation through further
+      operations (`r == r`, `r + 1.0 > 0`, a branch on `r`, anything
+      computed from a signalling NaN). Reachability does not mean
+      variability (`r == r` is false for every quiet NaN `r`), but the
+      harness has no relational oracle for an arbitrary computation, so
+      it reports the observation as **inconclusive**: shown and
+      counted, never counted as a pass (PLAN.md, *Testing* 1).
+      Programs are generated so that this class stays small: signalling
+      NaNs reach arithmetic only in a dedicated feature, and free
+      values are mostly observed directly.
+
+    (The NaN of `0.0/0.0` is not unique: GCC folds static data to `+NaN`
+    but computes `-NaN` at run time; section 13.) When the interpreter
+    is connected, it adds a witness and its own all-orders exploration,
+    which settles evaluation-order nondeterminism, not NaN choices.
 - **References:**
   - `gcc -O0` and `-O2`, with `-std=c11 -ffp-contract=off
     -fexcess-precision=standard -fno-fast-math -fno-math-errno` (SSE2 is
-    the x86-64 default). `-fno-math-errno` matters: without it, GCC
-    lowers a non-constant `__builtin_sqrt(x)` to a call of libm's `sqrt`
-    (to set `errno` for negative inputs), and a test without `-lm` fails
-    to link (checked with GCC 11.5). The dialect's `__builtin_sqrt` is
-    the pure `sqrtsd` (the frontend's `Builtin.sqrt`), which does not
-    set `errno`, so the reference must be built the same way.
-    `docs/C-SEMANTICS.md` says so. Calls of the C library's `sqrt` are
-    tested separately, as external calls under their contract;
+    the x86-64 default), and the dialect's Annex F macro policy
+    (section 3): `-U__GCC_IEC_559 -D__GCC_IEC_559=0
+    -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0`, the same flags
+    the driver's own preprocessing uses. Without them, a program or
+    header that branches on `__STDC_IEC_559__` would take different
+    paths under gcc and `lean-cc` once R5b lands, a false disagreement
+    before any floating-point operation runs. Until R5b lands, the
+    frontend still defines the macro, so the harness reports any
+    program whose preprocessed output differs under the two macro
+    settings as outside the comparison domain rather than comparing it.
+    `-fno-math-errno` matters: without it, GCC lowers a non-constant
+    `__builtin_sqrt(x)` to a call of libm's `sqrt` (to set `errno` for
+    negative inputs), and a test without `-lm` fails to link (checked
+    with GCC 11.5). The dialect's `__builtin_sqrt` is the pure `sqrtsd`
+    (the frontend's `Builtin.sqrt`), which does not set `errno`, so the
+    reference must be built the same way. `docs/C-SEMANTICS.md` says
+    so. Calls of the C library's `sqrt` are tested separately, as
+    external calls under their contract;
   - the frontend interpreter, once repinned after #41.
-
-  The interpreter's x86-deterministic NaNs are one member of the
-  permitted set.
 - **Corpora:**
   - c-testsuite's floating-point programs;
   - `lean-c-frontend`'s float programs (`tests/emitc/progs`);
@@ -1034,9 +1102,11 @@ These probes are UB-classification probes, not value oracles.
 - `-x` against `0 - x` at `+0`;
 - the compound-assignment cases of section 9, including `x += f()`
   with `f` writing `x`, and the integer lvalue `i *= 1.75`;
-- a call of each `<fenv.h>` function in the `[floats.fenv]` list is
-  undefined, directly and through a declared function pointer, and
-  `feclearexcept` and `fegetround` are not;
+- a call of each function on the `<fenv.h>` denylist is undefined,
+  directly and through a declared function pointer, and
+  `feclearexcept` and `fegetround` are not; a unit that includes
+  `<fenv.h>` and calls only `fegetround` passes the intake (the
+  declarations alone are not references);
 - a signalling-NaN operand: `sNaN + 1.0` may give any result, so a test
   enumerates that both `== 0.0` outcomes are reachable.
 
@@ -1292,9 +1362,15 @@ Title: `[from lean-verified-c-compiler] Confirm the floating-point entries of th
 >    undefined (C11 6.3.1.4p1), not F.4's unspecified value. (The last
 >    clause is our entry; the macro clause is yours, as part of the
 >    dialect.)
-> 2. **MXCSR:** the control bits are the default (`0x1F80`) at every
->    point of every covered execution, and the status flags are
->    unobservable.
+> 2. **MXCSR (wording changed from v0):** the control bits are the
+>    default (`0x1F80`'s) whenever compiled code has control; foreign
+>    code may change them while it runs if it restores them before
+>    control returns, as psABI §3.2.1 allows (v0 said "at every point of
+>    every covered execution", which would wrongly exclude such foreign
+>    code). The status flags are unobservable, both to the unit (C11
+>    7.6.1p2) and, by premise, to the foreign code it interacts with:
+>    no foreign component's observable behaviour depends on the flags
+>    compiled code leaves.
 > 3. **NaN results:** each producing operation (`+ - * /`, `sqrt`,
 >    conversions between formats) may yield exactly the bit patterns
 >    your C view's `Permitted` predicates allow, and loads, stores,
