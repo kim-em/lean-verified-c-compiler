@@ -51,9 +51,15 @@ def idle_problem(host):
     """Why HOST's recorded load averages break the idle rule (None if they don't)."""
     def readings(key):
         v = host.get(key)
-        ok = (isinstance(v, list) and len(v) == 3
-              and all(isinstance(x, (int, float)) and not isinstance(x, bool)
-                      and math.isfinite(x) and x >= 0 for x in v))
+        def reading(x):
+            # An integer is checked without converting it to a float (a huge
+            # one would overflow); no real load average exceeds 10^6.
+            if isinstance(x, bool):
+                return False
+            if isinstance(x, int):
+                return 0 <= x <= 10**6
+            return isinstance(x, float) and math.isfinite(x) and 0 <= x <= 1e6
+        ok = isinstance(v, list) and len(v) == 3 and all(reading(x) for x in v)
         return v if ok else None
     start, end = readings("loadavg_start"), readings("loadavg_end")
     if start is None or end is None:
@@ -798,7 +804,7 @@ def host_info(cpu):
     # The exact C library package (the version alone, "2.34", does not
     # change with a distribution update).
     try:
-        r = subprocess.run(["rpm", "-q", "glibc.x86_64"], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["rpm", "-q", "--queryformat", "%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n", "glibc.x86_64"], capture_output=True, text=True, timeout=30)
         info["libc_release"] = r.stdout.strip() if r.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         info["libc_release"] = None
