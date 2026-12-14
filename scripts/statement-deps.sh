@@ -235,4 +235,11 @@ pd M 'probeStmt probeCompile\n' "$(neg 'def probeSem (n : Nat) : Prop := ¬ prob
 if [ -r "$scratch/M/probeTop.txt" ] && grep -q '^probeCompile def' "$scratch/M/probeTop.txt"; then
   echo "PASS statement-deps selftest: an unelided statement lists every body (no wrapper guard)"
 else echo "FAIL statement-deps selftest: an unelided statement was refused or elided"; status=1; fi
+# PR #43's third review: an inherited elision does not cover a direct
+# use of the elided constant in the wrapper's argument (N, the reviewer's
+# Top := Inner (fun _ => impl 0 = 0)).
+pd N "$rows" "$(wrap 'n + 1' 'n > 0' | sed 's/^def probeTop .*/def probeTop : Prop := probeStmt (fun _ => probeCompile 0 = 0)/')"
+grep -q "the elided constant probeCompile, inherited from the statement wrapper probeStmt, occurs directly in probeTop" "$scratch/N.out" \
+  && echo "PASS statement-deps selftest: a direct use of an inherited elided constant is refused" \
+  || { echo "FAIL statement-deps selftest: a direct use of an inherited elided constant was elided"; status=1; }
 exit $status

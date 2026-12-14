@@ -379,6 +379,17 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
       unless k == want do
         throw s!"the statement wrapper {w} occurs in {n} other than as the head of its value, so what {w} elides is part of the statement's meaning"
   exact thm chain[0]?
+  -- An elided constant that a wrapper elides (inherited, PR #43's third
+  -- review) is elided only as that wrapper uses it: it may not occur
+  -- directly in the statement, nor in a wrapper before the first that
+  -- elides it (`Top := Inner (fun _ => impl 0 = 0)` uses `impl`
+  -- semantically, in the argument). A constant no wrapper elides is the
+  -- statement's own elision, which it may use directly.
+  for c in elide.toList do
+    let some i := chain.findIdx? (fun w => ((elideAll.find? w).getD {}).contains c) | continue
+    for n in [thm] ++ (chain.toList.take i) do
+      unless (exprsOf n).all (constCount c · == 0) do
+        throw s!"the elided constant {c}, inherited from the statement wrapper {chain[i]!}, occurs directly in {n}, so its body is part of the statement's meaning"
   let mut seen : NameSet := {}
   let mut work : Array Name := start
   let mut out : Array (String × String) := #[]

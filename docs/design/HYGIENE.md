@@ -174,7 +174,11 @@ binder type or another definition is refused (PR #43's second review;
 self-tested with two wrapper levels, `probeMid (¬ probeStmt …)`, and a
 binder type). The wrappers are only those up to the last that elides
 something the statement elides: a statement that elides nothing lists
-every body and inherits nothing, so it is not refused. If any other
+every body and inherits nothing, so it is not refused. An inherited
+elided constant (one a wrapper elides) may not occur directly in the
+statement, nor in a wrapper before the first that elides it: such a use
+is semantic, so the listing is refused (PR #43's third review:
+`Top := Inner (fun _ => impl 0 = 0)`, self-tested). If any other
 listed definition uses it, its body matters and the listing fails
 (self-tested, also for the semantic arguments of a wrapper, which are
 followed). The wrapper case is a statement that unfolds to another
