@@ -19,6 +19,10 @@ trap 'rm -rf "$t"' EXIT
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+# Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
+# (exit 141) when grep stops at a match while the producer still writes.
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 
 fake() { # name body: a fake cerberus that runs BODY (sh)
   printf '#!/bin/sh\n%s\n' "$2" > "$t/$1"; chmod +x "$t/$1"
@@ -549,7 +553,7 @@ rm -rf "$fr/VerifiedCC" "$fr/VerifiedCC.lean"
 # C11 program it rejects (no EXPECTED entries, so 1, each row NEW).
 opam=${OPAM:-$HOME/.local/bin/opam}
 if { [ -x "$opam" ] || opam=$(command -v opam); } &&
-   "$opam" switch list --short 2>/dev/null | grep -qxF "${CERB_OPAM_SWITCH:-cerberus}"; then
+   "$opam" switch list --short 2>/dev/null | has -xF "${CERB_OPAM_SWITCH:-cerberus}"; then
   "$root/scripts/cerberus-witness.sh" -t 2 --no-lean-check "$probe" > "$t/out" 2>&1; rc=$?
   expect "real cerberus, infinite loop, 2s bound: exhausted" 1 $rc '^p90_loop +none +exhausted '
   "$root/scripts/cerberus-witness.sh" --no-lean-check "$st/p92_order_some.c" > "$t/out" 2>&1; rc=$?

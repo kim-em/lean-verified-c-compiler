@@ -33,6 +33,10 @@ rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0; skips=0
 pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+# Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
+# (exit 141) when grep stops at a match while the producer still writes.
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 skip() { skips=$((skips+1)); echo "SKIP $1"; }
 
 tables=$(cd "$root" && lake env lean --run tests/driver/ToolTables.lean) \
@@ -128,8 +132,8 @@ probe() {
 # Was the probe read as an input? For as, g.s was assembled in (it defines
 # g); for ld, the missing nosuch-probe.o was reported (so the link fails).
 probe_read() {
-  if [ "$1" = as ]; then [ "$rc" -eq 0 ] && nm "$work/t.o" 2>/dev/null | grep -q ' T g$'
-  elif [ -n "${QUIET[$1:$2]:-}" ]; then [ "$rc" -eq 0 ] && nm "$work/prog" 2>/dev/null | grep -q ' A h$'
+  if [ "$1" = as ]; then [ "$rc" -eq 0 ] && nm "$work/t.o" 2>/dev/null | has ' T g$'
+  elif [ -n "${QUIET[$1:$2]:-}" ]; then [ "$rc" -eq 0 ] && nm "$work/prog" 2>/dev/null | has ' A h$'
   else [ "$rc" -ne 0 ] && grep -q "cannot find nosuch-probe.o" "$out/err"; fi
 }
 # What a run produced: the output (or, for an option that exits, what it

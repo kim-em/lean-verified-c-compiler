@@ -17,6 +17,10 @@ rm -rf "$t"; mkdir -p "$t"
 fails=0; passes=0
 pass() { passes=$((passes+1)); echo "PASS bench: $1"; }
 fail() { fails=$((fails+1)); echo "FAIL bench: $1"; }
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+# Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
+# (exit 141) when grep stops at a match while the producer still writes.
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 py() { python3 -I "$@"; }
 json_has() { # file python-expression-over-d
   py -c 'import json,sys
@@ -123,7 +127,7 @@ EOF
 gen_manifest "$t/MANIFEST"
 export BENCH_MANIFEST="$t/MANIFEST" BENCH_CACHE="$rel/cache"
 
-bench/fetch.sh --help | grep -q "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
+bench/fetch.sh --help | has "verify-only" && pass "fetch.sh --help" || fail "fetch.sh --help"
 bench/fetch.sh > "$t/fetch.log" 2>&1 && pass "fetch.sh unpacks a cached record offline" \
   || { fail "fetch.sh (offline)"; cat "$t/fetch.log"; }
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only on a good cache" \
@@ -533,7 +537,7 @@ no_verdict hugeload new "three finite numbers" "an out-of-range integer load ave
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O1.json" --targets > "$t/cpub.txt"; rc=$?
 if [ $rc -eq 0 ] && grep -q "PASS  runtime geomean" "$t/cpub.txt"; then
   pass "compare.py --targets: the checked-in gcc -O1 baseline, unmodified, is protocol-grade"
-elif [ $rc -eq 2 ] && ! grep '^  - ' "$t/cpub.txt" | grep -qv "input fingerprints"; then
+elif [ $rc -eq 2 ] && ! grep '^  - ' "$t/cpub.txt" | has -v "input fingerprints"; then
   pass "compare.py --targets: the checked-in baseline is protocol-grade except for stale input fingerprints"
 else fail "compare.py --targets on the checked-in baseline (rc=$rc): $(grep '^  - ' "$t/cpub.txt" | head -3)"; fi
 no_verdict startload base "host not idle (load average up to 1.20 at the start" "a start load above 1"
