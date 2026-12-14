@@ -167,7 +167,14 @@ definition named in `elided.txt`) of which the statement is an
 application, the wrapper occurring only as the head (or one such wrapper
 is, in turn; `StatementDeps.wrapped`), and used by no listed definition
 that is not a wrapper (PR #43's first review: `¬ S`, or `S` reached
-through a semantic predicate, is not a wrapper path). If any other
+through a semantic predicate, is not a wrapper path). Each wrapper may
+occur exactly once in the listing, as the head of the value of the
+statement or of the wrapper before it: an occurrence in an argument, a
+binder type or another definition is refused (PR #43's second review;
+self-tested with two wrapper levels, `probeMid (¬ probeStmt …)`, and a
+binder type). The wrappers are only those up to the last that elides
+something the statement elides: a statement that elides nothing lists
+every body and inherits nothing, so it is not refused. If any other
 listed definition uses it, its body matters and the listing fails
 (self-tested, also for the semantic arguments of a wrapper, which are
 followed). The wrapper case is a statement that unfolds to another

@@ -167,13 +167,14 @@ elif ! out=$(lake env lean --run scripts/StatementDeps.lean "$scratch/C" Verifie
 else echo "FAIL statement-deps selftest: elided body used by a semantic definition was accepted"; status=1; fi
 # Issue #27 and PR #43's first review: a statement that wraps another
 # tracked statement (is an application of it) may elide what that one
-# elides; only on the wrapper path. pd ID ELIDE-ROWS SOURCE: list
-# probeTop and probeStmt; the output (or the error) in $scratch/ID.
+# elides; only on the wrapper path. pd ID ELIDE-ROWS SOURCE [NAME...]:
+# list probeTop, probeStmt and the NAMEs; the output (or the error) in
+# $scratch/ID.
 pd() {
   printf '%s\n' "$3" > "$probe"; printf "$2" > "$scratch/elide-$1"
   lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe $1 did not build"; status=1; return 1; }
   lake env lean --run scripts/StatementDeps.lean "$scratch/$1" VerifiedCC.StatementDepsProbe \
-    --elide="$scratch/elide-$1" probeTop probeStmt > "$scratch/$1.out" 2>&1
+    --elide="$scratch/elide-$1" probeTop probeStmt "${@:4}" > "$scratch/$1.out" 2>&1
 }
 rows='probeTop probeCompile\nprobeStmt probeCompile\n'
 wrap() { printf '%s\n' "def probeCompile (n : Nat) : Nat := $1" "def probeSem2 (n : Nat) : Prop := $2" \
@@ -207,4 +208,31 @@ pd I "$rows" "$(neg 'def probeSem (n : Nat) : Prop := ¬ probeStmt n')"$'\n''def
 grep -q "is used by probeSem, which is not a statement wrapper\|elided constant probeCompile is used by probeStmt" "$scratch/I.out" \
   && echo "PASS statement-deps selftest: a wrapper also used by a semantic definition is refused" \
   || { echo "FAIL statement-deps selftest: a wrapper used by a semantic definition was accepted"; status=1; }
+# PR #43's second review: inherited elision applies only to the exact
+# wrapper occurrence. Two wrapper levels (probeTop wraps probeMid, which
+# wraps probeStmt): accepted alone (J), refused when the inner wrapper
+# also occurs in an argument (K, the reviewer's probeMid (¬ probeStmt …))
+# or a binder type (L).
+rows3='probeTop probeCompile\nprobeMid probeCompile\nprobeStmt probeCompile\n'
+two() { printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeSem2 (n : Nat) : Prop := n > 0' \
+  'def probeStmt (P : Nat → Prop) : Prop := ∀ n, P (probeCompile n)' \
+  'def probeMid (P : Nat → Prop) : Prop := probeStmt P' "$1"; }
+pd J "$rows3" "$(two 'def probeTop : Prop := probeMid probeSem2')" probeMid
+if [ -r "$scratch/J/probeTop.txt" ] && grep -q '^probeCompile elided' "$scratch/J/probeTop.txt"; then
+  echo "PASS statement-deps selftest: two wrapper levels elide what the innermost elides"
+else echo "FAIL statement-deps selftest: two wrapper levels"; status=1; fi
+pd K "$rows3" "$(two 'def probeTop : Prop := probeMid (fun _ => ¬ probeStmt (fun n => n = 1))')" probeMid
+grep -q "the statement wrapper probeStmt occurs in probeTop other than as the head" "$scratch/K.out" \
+  && echo "PASS statement-deps selftest: an inner wrapper also in an argument is refused" \
+  || { echo "FAIL statement-deps selftest: an inner wrapper in an argument inherited the elision"; status=1; }
+pd L "$rows3" "$(two 'def probeTop (_h : probeStmt (fun _ => False)) : Prop := probeMid probeSem2')" probeMid
+grep -q "the statement wrapper probeStmt occurs in probeTop other than as the head" "$scratch/L.out" \
+  && echo "PASS statement-deps selftest: a wrapper in a binder type is refused" \
+  || { echo "FAIL statement-deps selftest: a wrapper in a binder type inherited the elision"; status=1; }
+# A statement that elides nothing inherits nothing, so a semantic use of
+# the tracked statement it applies is no refusal: every body is listed (M).
+pd M 'probeStmt probeCompile\n' "$(neg 'def probeSem (n : Nat) : Prop := ¬ probeStmt n')"$'\n''def probeTop : Prop := probeStmt (@ite _ (probeSem 0) (Classical.propDecidable _) 0 1)'
+if [ -r "$scratch/M/probeTop.txt" ] && grep -q '^probeCompile def' "$scratch/M/probeTop.txt"; then
+  echo "PASS statement-deps selftest: an unelided statement lists every body (no wrapper guard)"
+else echo "FAIL statement-deps selftest: an unelided statement was refused or elided"; status=1; fi
 exit $status
