@@ -1453,26 +1453,32 @@ violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
 shows the overflow and `InitExprsOK` cannot see it; `lean-cc` rejects
 the file at intake instead, with or without `-w`, except inside a
-system header, whose warnings the frontend drops); a `%` that the
-frontend evaluates at translation time (in an array bound, a static
-initialiser, an enumerator, a `case` label, the operand of `sizeof`):
-its fold does not check that the quotient is representable (6.5.5p6),
-so `1 + (LLONG_MIN % -1L)` folds to `1` with no warning and the
-elaborated program hides the undefined behaviour; `lean-cc` refuses
-every `%` token that the elaborated unit does not keep as a remainder
-(`Driver/FoldedRem.lean`, issue #48), but for one written in a system
-header (a file the preprocessor enters as one): one expanded from a
-system header's macro into user code is refused too (PR #53), also the
-defined `int a[10 % 3];` and a `%` of a user header marked `#pragma GCC
-system_header` (TODO: the check in lean-c-frontend's
-`ConstEval.foldIntArith`, then a repin, lifts this); a static `_Bool`
-(or array of them) whose initialiser could form a pointer (an
-identifier, a string literal, a compound literal or a pointer cast;
-`Driver/BoolInit.lean`, PR #53): the frontend folds a pointer's
-conversion to `_Bool` without checking its arithmetic (6.5.6p8) or its
-index's overflow and keeps only the 0 or 1, so `int a[2]; _Bool f = a +
-100;` would hide undefined behaviour; this also refuses the defined
-`_Bool f = a;` (TODO: the frontend keeps the converted operand, as it
+system header, whose warnings the frontend drops; the system headers are
+the files the preprocessor enters as such, so a user file expanding a
+system macro such as `<stdbool.h>`'s `true` keeps its warnings,
+`Driver/SysFiles.lean`, PR #53); a `%` or `%=` that the elaborated
+program does not evaluate at run time: one the frontend folds (in an
+array bound, a static initialiser, an enumerator, a `case` label) could
+hide undefined behaviour, as its fold does not check that the quotient is
+representable (6.5.5p6: `1 + (LLONG_MIN % -1L)` folds to `1` with no
+warning), and one in an operand that is never evaluated (`sizeof (1 %
+0)`, 6.5.3.4p2) is discarded, not evaluated; `lean-cc` refuses both, every
+`%` and `%=` token of the preprocessed unit, system headers included,
+that is no remainder node of an elaborated function body
+(`Driver/FoldedRem.lean`, issue #48, PR #53), also the defined
+`int a[10 % 3];` (TODO: the check in lean-c-frontend's
+`ConstEval.foldIntArith`, then a repin, lifts the folded case); a static
+initialiser of an integer object outside an allowlist of tokens
+(`Driver/BoolInit.lean`, PR #53): the frontend folds a pointer's
+conversion to `_Bool` there without checking its arithmetic (6.5.6p8) or
+its index's overflow and keeps only the 0 or 1, so `int a[2]; _Bool f =
+a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
+behaviour; a `_Bool`'s initialiser may have only integer and character
+constants, operators, parentheses, commas and one outer pair of braces,
+another integer object's no identifier and no `_Bool` outside the
+operand of `sizeof`, which is not evaluated (this also refuses the defined
+`_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
+enumerator; TODO: the frontend keeps the converted operand, as it
 does for a pointer converted to an integer, then a repin); a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
 frontend's elaboration erases: `lean-cc` rejects it from the syntax

@@ -5067,13 +5067,14 @@ MUTATIONS += [
          what="FoldedRem.foldedRems: no '%' token is taken for a folded remainder, so a constant "
               "expression hiding INT_MIN % -1 (C17 6.5.5p6) is accepted",
          file="Driver/FoldedRem.lean",
-         hunks=[("if t.kind == .punct .percent && !t.sysHeader", "if false && !t.sysHeader")],
+         hunks=[("if (t.kind == .punct .percent || t.kind == .punct .modAssign) && !kept.contains t.pos",
+                 "if false && !kept.contains t.pos")],
          test=(DTESTS, "folded_rems")),
     dict(id="m4b-folded-rem-kept",
          what="FoldedRem.exprRems: a remainder node of a function body is not counted, so every "
               "run-time '%' is refused",
          file="Driver/FoldedRem.lean",
-         hunks=[("loc :: (exprRems a ++ exprRems b)", "exprRems a ++ exprRems b")],
+         hunks=[("    | .arith .rem _ a b => loc :: (exprRems a ++ exprRems b)", "    | .arith .rem _ a b => exprRems a ++ exprRems b")],
          test=(DTESTS, "folded_rems")),
     dict(id="m4b-argext-signed",
          what="argExt: a signed 8-bit call argument is zero-extended to 32 bits, so a foreign callee "
@@ -5145,38 +5146,92 @@ MUTATIONS += [
 ]
 
 
-# --- Milestone 4, lane A2, PR #53 review 1: folded remainders from
-# system-header macros, pointers in static _Bool initialisers, and the
-# null pointer's conversion to _Bool.
+# --- Milestone 4, lane A2, PR #53 reviews 1 and 2: folded remainders
+# (no system-header exemption, '%=' too), the system headers given to the
+# elaborator, the allowlist of static integer initialisers, and the null
+# pointer's conversion to _Bool.
+SYSF = "Driver/SysFiles.lean"
+BINIT = "Driver/BoolInit.lean"
+FREM = "Driver/FoldedRem.lean"
 MUTATIONS += [
-    dict(id="m4b-folded-rem-sysflag",
-         what="FoldedRem.foldedRems: every token flagged as in a system header is exempt, also one of "
-              "a system-header macro expanded into user code",
-         file="Driver/FoldedRem.lean",
-         hunks=[("!(t.sysHeader && sys.contains t.pos.file)", "!t.sysHeader")],
-         test=(DTESTS, "folded_rems_sys_macro")),
-    dict(id="m4b-folded-rem-anymark",
-         what="FoldedRem.entersSysHeader: any line marker with flag 3 makes its file a system header, "
-              "also the marker of a system-header macro's expansion in a user file",
-         file="Driver/FoldedRem.lean",
-         hunks=[("fs.contains \"3\" && (fs.contains \"1\" || fs.contains \"2\")", "fs.contains \"3\"")],
-         test=(DTESTS, "folded_rems_sys_macro")),
+    dict(id="m4b-folded-rem-sysexempt",
+         what="FoldedRem.foldedRems: a '%' token flagged as in a system header is exempt (also one of "
+              "a system macro expanded into user code, or of a user header after a nested include)",
+         file=FREM,
+         hunks=[("(t.kind == .punct .percent || t.kind == .punct .modAssign) && !kept.contains t.pos",
+                 "(t.kind == .punct .percent || t.kind == .punct .modAssign) && !t.sysHeader && !kept.contains t.pos")],
+         test=(DTESTS, "folded_rems_sys")),
+    dict(id="m4b-folded-rem-modassign",
+         what="FoldedRem.foldedRems: a '%=' token is not checked, so a discarded or folded one passes",
+         file=FREM,
+         hunks=[("(t.kind == .punct .percent || t.kind == .punct .modAssign)", "(t.kind == .punct .percent)")],
+         test=(DTESTS, "folded_rems_assign")),
+    dict(id="m4b-folded-rem-modassign-kept",
+         what="FoldedRem.exprRems: a '%=' node evaluated at run time is not counted, so it is refused",
+         file=FREM,
+         hunks=[("    | .compoundAssign .rem _ a b _ _ _ => loc :: (exprRems a ++ exprRems b)\n", "")],
+         test=(DTESTS, "folded_rems_assign")),
+    dict(id="m4b-sysfiles-return",
+         what="SysFiles.entersSysHeader: a return marker (flags 2 3) makes its file a system header, "
+              "also a user header marked #pragma GCC system_header",
+         file=SYSF,
+         hunks=[("fs.contains \"1\" && fs.contains \"3\"", "(fs.contains \"1\" || fs.contains \"2\") && fs.contains \"3\"")],
+         test=(DTESTS, "sys_files_entered")),
+    dict(id="m4b-sysfiles-any3",
+         what="SysFiles.entersSysHeader: any marker with flag 3 makes its file a system header, also a "
+              "user file expanding a system macro (whose overflows are then dropped)",
+         file=SYSF,
+         hunks=[("fs.contains \"1\" && fs.contains \"3\"", "fs.contains \"3\"")],
+         test=(DTESTS, "sys_files_entered")),
     dict(id="m4b-boolinit-ident",
-         what="BoolInit.pointerish: an identifier in a static _Bool initialiser is not taken for a "
-              "possible pointer, so `_Bool f = a + 100;` is accepted",
-         file="Driver/BoolInit.lean",
-         hunks=[("  | .ident _ | .str _ => true", "  | .str _ => true")],
+         what="BoolInit.intInitBad: an identifier in an integer object's static initialiser is accepted, "
+              "so `int x = (B)(a + 100);` through a typedef B of _Bool passes, and an enumerator too",
+         file=BINIT,
+         hunks=[("      | .ident _ | .kw .bool => some t.pos", "      | .kw .bool => some t.pos")],
          test=(DTESTS, "bool_init_ptrs")),
-    dict(id="m4b-boolinit-cast",
-         what="BoolInit.pointerish: a pointer declarator in a cast is not taken for a possible pointer, "
-              "so `_Bool f = (int *)0 + 1;` is accepted",
-         file="Driver/BoolInit.lean",
-         hunks=[("    | some (.kw _) | some (.punct .lparen) | some (.punct .star) => true", "    | some (.punct .star) => true")],
+    dict(id="m4b-boolinit-boolkw",
+         what="BoolInit.intInitBad: a _Bool cast in an integer object's static initialiser is accepted, "
+              "so `int x = (_Bool)(a + 100);` passes",
+         file=BINIT,
+         hunks=[("      | .ident _ | .kw .bool => some t.pos", "      | .ident _ => some t.pos")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-boolinit-kw",
+         what="BoolInit.boolOk: keywords (casts, sizeof) are in the _Bool allowlist, so "
+              "`_Bool f = (int *)0 + 1;` passes",
+         file=BINIT,
+         hunks=[("  | .punct p => boolPunct p\n  | _ => false", "  | .punct p => boolPunct p\n  | .kw _ => true\n  | _ => false")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-boolinit-array",
-         what="BoolInit.cHasBool: an array of _Bool is not checked",
-         file="Driver/BoolInit.lean",
-         hunks=[("  | .array e _ => qHasBool e\n", "")],
+         what="BoolInit.cHasInt: an array of integers is not checked",
+         file=BINIT,
+         hunks=[("  | .array (.mk t _ _) _ => cHasInt t\n", "")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-boolinit-qcomma",
+         what="BoolInit.initToks: a comma in the middle operand of '?:' ends the initialiser, so the "
+              "arm after it is not checked",
+         file=BINIT,
+         hunks=[("    else if d == 0 && t.kind == .punct .comma && q == 0 then []",
+                 "    else if d == 0 && t.kind == .punct .comma then []")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-boolinit-sizeof",
+         what="BoolInit.intInitBad: the operand of sizeof is checked too, so "
+              "`sizeof(g) / sizeof(g[0])` is refused",
+         file=BINIT,
+         hunks=[("      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1\n      | .ident _ | .kw .bool",
+                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 0\n      | .ident _ | .kw .bool")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-boolinit-postfix",
+         what="BoolInit.intInitBad: the operand of an unparenthesised sizeof never ends, so everything "
+              "after `sizeof g[0]` is skipped (`int q = sizeof g[0] + (_Bool)g;` passes)",
+         file=BINIT,
+         hunks=[("        | .punct .inc | .punct .dec => intInitBad ts 0 2\n        | _ => ordinary",
+                 "        | .punct .inc | .punct .dec => intInitBad ts 0 2\n        | _ => intInitBad ts 0 2")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-boolinit-braces",
+         what="BoolInit.boolInitBad: the outer braces of a _Bool initialiser are refused",
+         file=BINIT,
+         hunks=[("  let inner : List Token := if braced then (ts.drop 1).take (ts.length - 2) else ts",
+                 "  let inner : List Token := ts")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-tobool-ptr-one",
          what="Lower: a pointer converted to _Bool is 1 whatever its truth, so a null pointer converts "

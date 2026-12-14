@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Args
 import Driver.FoldedRem
 import Driver.BoolInit
+import Driver.SysFiles
 import CFrontend.Frontend
 import CFrontend.Check.Checker
 import VerifiedCC.Frontend.Slice1
@@ -36,9 +37,10 @@ restriction, docs/C-SEMANTICS.md.) The fold does not check that a
 remainder's quotient is representable (C17 6.5.5p6), so `INT_MIN % -1`
 folds to 0 with no warning: `lean-cc` refuses every `%` that the
 frontend folded (`Driver.FoldedRem`, issue #48). The fold of a pointer
-converted to a static `_Bool` checks neither its arithmetic nor its
-index's overflow, so `lean-cc` refuses a static `_Bool` initialiser that
-could form a pointer (`Driver.BoolInit`, PR #53).
+converted to `_Bool` in a static initialiser checks neither its
+arithmetic nor its index's overflow, so `lean-cc` checks the static
+initialisers of integer objects against an allowlist of tokens
+(`Driver.BoolInit`, PR #53).
 
 The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
@@ -313,8 +315,13 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
     | some text =>
-      let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
-      { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
+      -- The system headers are the files entered as such, not every file
+      -- with a token flagged as in one (a system macro expanded into user
+      -- code is flagged too, which would hide the user's overflows;
+      -- `Driver.SysFiles`, PR #53).
+      let (tu, ds, _) := Syntax.parseTextFull fo'.dialect (displayName path) text
+      { diagnostics := pdiags ++ ds, tu := some tu,
+        systemFiles := SysFiles.entered fo'.dialect (displayName path) text }
   let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
     | some tu =>
       if r.diagnostics.any (·.severity == Severity.error) then (r.diagnostics, none) else
@@ -344,11 +351,11 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
   -- A remainder the frontend folded may hide an unrepresentable quotient
   -- (C17 6.5.5p6), which its fold does not check (`Driver.FoldedRem`).
   if let some pos := (FoldedRem.foldedRemsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error s!"lean-cc: {pos}: a '%' that the frontend evaluates at translation time (in a constant expression, or an operand that is not evaluated) is outside the verified subset: its fold does not check that the quotient is representable (C17 6.5.5p6), so it could hide undefined behaviour"
-  -- A pointer converted to a static `_Bool` is folded without checking
-  -- its arithmetic (`Driver.BoolInit`).
+    return .error s!"lean-cc: {pos}: a '%' (or '%=') that the program does not evaluate at run time is outside the verified subset: one the frontend folds in a constant expression could hide undefined behaviour (its fold does not check that the quotient is representable, C17 6.5.5p6), and this conservative check also refuses one in an operand that is never evaluated (as of sizeof), which is discarded"
+  -- A pointer converted to `_Bool` in a static initialiser is folded
+  -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error s!"lean-cc: {pos}: the initialiser of a static _Bool may convert a pointer, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset"
+    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier or _Bool outside sizeof)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

@@ -679,15 +679,29 @@ theorem folded_rems : True := by
   run_tac expectEq (foldedRemLines "int f(int x, int y) { return x % y + (y % x); }") (some [])
   trivial
 
-/-- PR #53, review 1: a `%` of a system header's macro expanded into user
-code (GCC flags those tokens as in a system header, `# 2 "m.c" 3`) is
-checked; one written in the system header itself is not, nor one of a
-user header after `#pragma GCC system_header` (entered without flag 3)
-is exempt. -/
-theorem folded_rems_sys_macro : True := by
-  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint a[\n# 2 \"m.c\" 3\n (1 + ((-2147483647 - 1) % -1))\n# 2 \"m.c\"\n ];\n") (some [2])
-  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint b;\n") (some [])
-  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint b;\n") (some [2])
+/-- PR #53, reviews 1 and 2: no `%` is exempt for being in a system header:
+one of a system header's macro expanded into user code (GCC flags those
+tokens as in a system header, `# 2 "m.c" 3`), one in a system header
+itself, and one in a user header marked `#pragma GCC system_header` after
+a return from a nested include (flags `2 3`) are all checked. -/
+theorem folded_rems_sys : True := by
+  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint a[\n# 2 \"m.c\" 3\n (1 + ((-2147483647 - 1) % -1))\n# 2 \"m.c\"\n ];\n") (some [1, 2])
+  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\n# 1 \"e.h\" 1 3\n# 3 \"h.h\" 2 3\nint a[1 + ((-2147483647 - 1) % -1)];\n# 2 \"m.c\" 2\nint b;\n") (some [3])
+  trivial
+
+/-- A `%=` is checked like a `%`: kept when evaluated at run time,
+refused when discarded (the operand of `sizeof`). -/
+theorem folded_rems_assign : True := by
+  run_tac expectEq (foldedRemLines "int f(int x, int y) {\n  x %= y;\n  return x;\n}") (some [])
+  run_tac expectEq (foldedRemLines "unsigned long f(int x) {\n  return sizeof (x %= 3);\n}") (some [2])
+  trivial
+
+/-- PR #53, review 2: the system headers given to the elaborator are the
+files entered as such (`Driver.SysFiles`): not a user file that expands a
+system macro (flag 3 without 1), nor a user header returned to with flags
+`2 3`. -/
+theorem sys_files_entered : True := by
+  run_tac expectEq ((SysFiles.entered ({} : CFrontend.Options).dialect "m.c" "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n_Bool b =\n# 2 \"m.c\" 3 4\n 1\n# 2 \"m.c\"\n;\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\n# 1 \"e.h\" 1 3\n# 3 \"h.h\" 2 3\nint c;\n").toList.mergeSort (· ≤ ·)) ["/usr/include/stdbool.h", "e.h"]
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
@@ -701,13 +715,17 @@ def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
       fun q => (q.line, q.col))
   | .error _ => none
 
-/-- An object, a string, a compound literal or a pointer cast in a static
-`_Bool` initialiser (also an element of a `_Bool` array, also a
-block-scope static) is refused; integer initialisers, and pointers in
-other initialisers, are not. -/
+/-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
+also a block-scope static) may have only integer and character
+constants, operators, parentheses, commas and one outer pair of braces;
+another integer object's no identifier or `_Bool` outside `sizeof`
+(PR #53, reviews 1 and 2). Pointer objects are not checked. -/
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
-  run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };") (some [(1, 16)])
-  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 26), (2, 17)])
-  run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 38)])
+  run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
+  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
+  run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
+  run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
   trivial

@@ -605,7 +605,7 @@ printf 'int main(void) { long a[1 + ((-9223372036854775807L - 1L) %% -1L)]; a[0]
 for f in frem1 frem2 frem3 frem4; do
   for w in "" "-w"; do
     if "$cc" -fsyntax-only $w "$out/$f.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder ($f.c) must be refused ${w:-(no -w)}"
-    else grep -q "^lean-cc: $out/$f.c:1:[0-9]*: a '%' that the frontend evaluates at translation time" "$out/s1.err" \
+    else grep -q "^lean-cc: $out/$f.c:1:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
       && pass "slice1: a folded remainder ($f.c) refused ${w:-(no -w)}" || fail "slice1: folded remainder $f.c: $(head -3 "$out/s1.err")"; fi
   done
 done
@@ -616,13 +616,27 @@ done
 printf '#pragma GCC system_header\n#define FREM_N (1 + ((-2147483647 - 1) %% -1))\n' > "$out/fremh.h"
 printf '#include "fremh.h"\nint a[FREM_N];\nint main(void) { return 0; }\n' > "$out/frem5.c"
 if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder from a system-header macro (frem5.c) must be refused"
-else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' that the frontend evaluates at translation time" "$out/s1.err" \
+else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
   && pass "slice1: a folded remainder from a system-header macro, expanded in user code, refused" || fail "slice1: frem5.c: $(head -3 "$out/s1.err")"; fi
+# PR #53, review 2: also after a nested include returns into a user header
+# marked as a system header (flags "2 3"); and an overflow in a user
+# initialiser that expands <stdbool.h>'s true (flagged as a system-header
+# token) is still refused (Driver/SysFiles.lean).
+: > "$out/frem-empty.h"
+printf '#pragma GCC system_header\n#include "frem-empty.h"\nint fa[1 + ((-2147483647 - 1) %% -1)];\n' > "$out/fremh2.h"
+printf '#include "fremh2.h"\nint main(void) { return 0; }\n' > "$out/frem6.c"
+if "$cc" -fsyntax-only "$out/frem6.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder after a nested include (frem6.c) must be refused"
+else grep -q "^lean-cc: $out/fremh2.h:3:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
+  && pass "slice1: a folded remainder in a system-marked user header after a nested include refused" || fail "slice1: frem6.c: $(head -3 "$out/s1.err")"; fi
+printf '#include <stdbool.h>\n_Bool b = true + 2147483647;\nint main(void) { return b; }\n' > "$out/booltrue.c"
+if "$cc" -fsyntax-only -w "$out/booltrue.c" 2>"$out/s1.err"; then fail "slice1: an overflow beside a system macro (booltrue.c) must be refused"
+else grep -q "a constant expression overflows" "$out/s1.err" \
+  && pass "slice1: an overflow in a user initialiser expanding <stdbool.h>'s true refused" || fail "slice1: booltrue.c: $(head -3 "$out/s1.err")"; fi
 # PR #53, review 1: a pointer converted to a static _Bool is folded by
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
 printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "slice1: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
-else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: the initialiser of a static _Bool may convert a pointer" "$out/s1.err" \
+else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "slice1: a pointer in a static _Bool initialiser refused" || fail "slice1: boolinit.c: $(head -3 "$out/s1.err")"; fi
 printf 'int f(int a, int b) { int x = a %% b; x %%= 3; return x + (a %% 7); }\nint main(void) { return f(10, 3); }\n' > "$out/frem-ok.c"
 "$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; "$out/frem-ok"; rc=$?
