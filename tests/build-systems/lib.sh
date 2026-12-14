@@ -71,9 +71,10 @@ prepare_outdir() {
   if [ -e "$d" ] || [ -L "$d" ]; then
     if ! { [ -d "$d" ] && [ ! -L "$d" ]; }; then echo "build-systems: OUTDIR $1 is not a real directory; refusing it" >&2; return 1; fi
     # Emptiness is shown, not assumed: a directory that cannot be listed
-    # (no read or search permission, or ls failing) is refused (PR 50's
-    # third review).
-    if ! { [ -r "$d" ] && [ -x "$d" ]; } || ! listing=$(ls -A -- "$d") || [ -n "$listing" ]; then
+    # (no read or search permission, or find failing) is refused (PR 50's
+    # third review), and each entry prints one `x`, whatever its name (a
+    # name of newlines included: the fourth review).
+    if ! { [ -r "$d" ] && [ -x "$d" ]; } || ! listing=$(find "$d" -mindepth 1 -maxdepth 1 -printf x) || [ -n "$listing" ]; then
       echo "build-systems: OUTDIR $1 is not shown to be empty (not empty, or not listable); refusing it (nothing is deleted)" >&2; return 1; fi
   else
     mkdir -- "$d" || return 1
@@ -89,16 +90,20 @@ q="'"
 # (A source path may contain spaces: PR 50's third review.)
 # The lean-cc lines a clean failure may have: the summary of a slice
 # rejection, -fsyntax-only's count, a frontend rejection, a refused
-# option with its reason, and notes.
-clean_line="^lean-cc: note: |^lean-cc: .+: outside the first slice \\([0-9]+ reasons? above\\)$|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: [0-9]+ of [0-9]+ C inputs? rejected$|^lean-cc: ${q}[^${q}]+${q} is not supported[: ]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\("
-rejection_line="^lean-cc: .+: outside the first slice \\(|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: ${q}[^${q}]+${q} is not supported[: ]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\("
+# option with its reason (some text, not just the prefix: PR 50's fourth
+# review), and notes.
+clean_line="^lean-cc: note: |^lean-cc: .+: outside the first slice \\([0-9]+ reasons? above\\)$|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: [0-9]+ of [0-9]+ C inputs? rejected$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
+rejection_line="^lean-cc: .+: outside the first slice \\(|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
 # Lines that are a bug of lean-cc, or a failure of its infrastructure
 # (the external preprocessor stopped, crashed or could not be probed;
 # the host gcc failing a query), wherever they appear and whatever the
 # exit status (PR 50's second review): never a rejection. That includes
 # a host tool's crash or signal, which lean-cc reports with its own exit
-# status 1 (PR 50's third review).
-bug_line="internal compiler error|a bug (in|of) lean-cc|this is a bug|uncaught exception|PANIC|\\[(cpp\\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\\.[a-z0-9.-]+)\\]|preprocessor probe failed|the host gcc failed to answer|^lean-cc: '[^']+' failed with exit status ([02-9]|[1-9][0-9]+)$"
+# status 1 (PR 50's third review), and any crash or signal marker of a
+# nested tool, such as collect2's for a crashed ld, which gcc reports
+# with status 1 (crash_marker; PR 50's fourth review).
+crash_marker="Segmentation fault|core dumped|terminated by signal|terminated with signal|collect2: fatal error: ld terminated|internal compiler error|Killed$|Aborted$|Bus error"
+bug_line="$crash_marker|a bug (in|of) lean-cc|this is a bug|uncaught exception|PANIC|\\[(cpp\\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\\.[a-z0-9.-]+)\\]|preprocessor probe failed|the host gcc failed to answer|^lean-cc: '[^']+' failed with exit status ([02-9]|[1-9][0-9]+)$"
 # A host tool (the assembler, the linker through gcc) failing normally:
 # status 1, as a link with an undefined symbol does. Any other status is
 # a crash or a signal of the tool (bug_line; PR 50's third review).
@@ -145,7 +150,7 @@ check_invocations() {
   local name=$1 dir=$2 mode=$3 allow=${4:-} rc r err p
   CI_TOTAL=0; CI_FAILED=0; CI_BAD=""
   for r in "$dir"/inv.*; do
-    case $r in *.args|*.err|*.rc|*.cwd) continue ;; esac
+    case $r in *.args|*.err|*.rc|*.cwd|*.out) continue ;; esac
     [ -e "$r" ] || continue
     CI_TOTAL=$((CI_TOTAL+1)); err="$r.err"
     if ! [ -f "$r.rc" ]; then CI_BAD="$CI_BAD; $(basename "$r"): killed (no exit status)"; continue; fi
@@ -223,48 +228,84 @@ clean_failure() {
   [ -z "$feids" ] || note "$name: lean-c-frontend's errors: $feids"
 }
 
-# produced_by_lean DIR...: the real paths of the outputs (-o, with -c or
-# -S) of the invocations recorded in the DIRs that exited 0, one per
-# line, resolved against each invocation's working directory.
+# produced_by_lean DIR...: the outputs of the invocations recorded in
+# the DIRs that exited 0, as the wrapper hashed them when lean-cc left
+# them ("SHA256 REAL-PATH", REC.out), one per line.
 produced_by_lean() {
-  local dir r a prev o c cwd
+  local dir r
   for dir in "$@"; do
-    for r in "$dir"/inv.*.args; do
+    for r in "$dir"/inv.*.out; do
       [ -e "$r" ] || continue
-      r=${r%.args}
-      [ "$(cat "$r.rc" 2>/dev/null)" = 0 ] || continue
-      cwd=$(cat "$r.cwd" 2>/dev/null) || continue
-      o=""; c=0; prev=""
-      while IFS= read -r -d '' a; do
-        [ "$prev" = -o ] && o=$a
-        case $a in -c|-S) c=1 ;; -o) ;; -o*) o=${a#-o} ;; esac
-        prev=$a
-      done < "$r.args"
-      [ "$c" -eq 1 ] && [ -n "$o" ] || continue
-      case $o in /*) ;; *) o="$cwd/$o" ;; esac
-      realpath -m -- "$o"
+      [ "$(cat "${r%.out}.rc" 2>/dev/null)" = 0 ] && cat -- "$r"
     done
   done
 }
 
-# objects_by_lean NAME TREE MIN DIR...: every object under TREE (*.o,
-# under .libs too) was compiled by lean-cc, shown positively (PR 50's
-# second review): it is the output of an invocation recorded in one of
-# the DIRs that exited 0, and it carries the verified backend's section
-# anchors (`__vcc_` symbols). At least MIN objects (the expected count,
-# or 1 after a successful build).
+# is_elf FILE: FILE (followed) starts with the ELF magic.
+is_elf() { [ "$(head -c 4 -- "$1" 2>/dev/null | od -An -c | tr -d ' ')" = '177ELF' ]; }
+
+# objects_by_lean NAME TREE MIN DIR...: provenance by construction (PR 50's
+# second and fourth reviews). Every object (*.o) and every other ELF file
+# (an executable, a configure-time a.out) under TREE, a symbolic link
+# included (resolved with realpath -e), is, with its current contents, an
+# output of an invocation recorded in one of the DIRs that exited 0 (an
+# object at that path; another ELF file anywhere, since CMake copies the
+# executables of its try_compile checks), and
+# every object also carries the verified backend's section anchors
+# (`__vcc_` symbols). At least MIN objects (the expected count, 1 after a
+# successful build, or 0).
 objects_by_lean() {
   local name=$1 tree=$2 min=$3; shift 3
-  local made o n=0 bad="" list=""
+  local made f rp sha n=0 e=0 bad="" list=""
   made=$(produced_by_lean "$@")
-  while IFS= read -r o; do
-    n=$((n+1)); list="$list ${o#"$tree"/}"
-    if ! grep -qxF -- "$(realpath -m -- "$o")" <<< "$made"; then bad="$bad ${o#"$tree"/}(not an output of lean-cc)"
-    elif ! nm -- "$o" 2>/dev/null | grep -q ' __vcc_'; then bad="$bad ${o#"$tree"/}(no __vcc_ anchors)"; fi
-  done < <(find "$tree" -name '*.o' -type f | sort)
-  if [ -n "$bad" ]; then fail "$name: objects not shown to be lean-cc's:$bad"
+  while IFS= read -r -d '' f; do
+    case $f in *.o) ;; *) is_elf "$f" || continue ;; esac
+    case $f in *.o) n=$((n+1)); list="$list ${f#"$tree"/}" ;; *) e=$((e+1)) ;; esac
+    if ! rp=$(realpath -e -- "$f" 2>/dev/null) || ! [ -f "$rp" ]; then bad="$bad ${f#"$tree"/}(not a file)"; continue; fi
+    sha=$(sha256sum -- "$rp" | cut -d' ' -f1)
+    if { [[ $f == *.o ]] && ! grep -qxF -- "$sha $rp" <<< "$made"; } || ! grep -q -- "^$sha " <<< "$made"; then
+      bad="$bad ${f#"$tree"/}$([ -L "$f" ] && echo "(a link to $rp)")(not an output of lean-cc as recorded)"
+    elif [[ $f == *.o ]] && ! nm -- "$rp" 2>/dev/null | grep -q ' __vcc_'; then bad="$bad ${f#"$tree"/}(no __vcc_ anchors)"; fi
+  done < <(find "$tree" \( -type f -o -type l \) -print0 | sort -z)
+  if [ -n "$bad" ]; then fail "$name: files not shown to be lean-cc's:$bad"
   elif [ "$n" -lt "$min" ]; then fail "$name: $n objects in the build tree, expected at least $min"
-  else pass "$name: every object in the build tree is lean-cc's ($n:$list)"; fi
+  else pass "$name: every object and ELF file in the tree is lean-cc's ($n objects:$list; $e other ELF files)"; fi
+}
+
+# no_links NAME TREE: TREE has no symbolic link (a tree a build or a
+# fixture uses is a private copy, made with cp -RL: PR 50's fourth
+# review). Returns 1 (a failure) if it has.
+no_links() {
+  local l; l=$(find "$2" -type l -print -quit)
+  [ -z "$l" ] || { fail "$1: the tree has a symbolic link: $l"; return 1; }
+}
+
+# tool_logs_ok NAME DIR...: no log of the build tools (*.log, meson-log.txt)
+# under the DIRs shows a crash or a signal (crash_marker): a job outside
+# the wrapper, such as a sub-make, crashing (PR 50's fourth review).
+tool_logs_ok() {
+  local name=$1 hit; shift
+  hit=$(grep -rHE --include='*.log' --include='meson-log.txt' -m1 "$crash_marker" -- "$@" 2>/dev/null | head -1)
+  if [ -n "$hit" ]; then fail "$name: a build tool's log shows a crash: $hit"
+  else pass "$name: no build tool's log shows a crash"; fi
+}
+
+# make_shim: a directory (make_scratch, under TMPDIR or /tmp, whichever
+# path has no whitespace, so that CC is one word) holding only copies of
+# the wrapper, as cc, gcc, c99 and clang: put first in PATH for the
+# lean-cc builds, so that a build that looks a C compiler up finds only
+# the wrapper (PR 50's fourth review). Sets SHIM and exports LEANCC_SHIM.
+make_shim() {
+  local base n
+  for base in "${TMPDIR:-/tmp}" /tmp; do
+    case $base in *[[:space:]]*) continue ;; esac
+    [ -d "$base" ] && break
+  done
+  case $base in *[[:space:]]*) echo "build-systems: no temporary directory without whitespace" >&2; return 1 ;; esac
+  make_scratch "$base" vcc-shim || return 1
+  SHIM=$SCRATCH
+  for n in cc gcc c99 clang; do cp -- "$wrap" "$SHIM/$n" && chmod 755 "$SHIM/$n" || return 1; done
+  export LEANCC_SHIM=$SHIM
 }
 
 # demo_output NAME EXE OUTFILE: EXE prints the expected text, within

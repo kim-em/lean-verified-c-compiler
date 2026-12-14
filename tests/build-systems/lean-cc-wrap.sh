@@ -2,21 +2,66 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Lean FRO, LLC.
 #
-# The compiler the build-system harness gives the build tools as CC
-# (tests/build-systems/run.sh): it runs lean-cc ($LEANCC_REAL) with its
-# arguments, unchanged, and records the invocation in a new file of the
-# directory $LEANCC_INVOCATIONS: REC.args (the arguments, NUL-separated),
-# REC.cwd (the working directory, against which -o is read), REC.err (lean-cc's standard error, which is then passed on) and REC.rc
-# (its exit status, written last: a record without one was killed). So
-# the harness judges every invocation by its own exit status and
-# diagnostics, not by a build log in which one job's expected rejection
-# could hide another's crash (PR 50's first review).
+# The compiler the build-system harness gives the build tools
+# (tests/build-systems/run.sh copies it into a directory first in PATH,
+# as cc, gcc, c99 and clang, and passes that cc as CC). It runs lean-cc
+# ($LEANCC_REAL) with its arguments, unchanged, and nothing else: a
+# LEANCC_REAL that is not lean-cc is refused (PR 50's fourth review). It
+# records the invocation in a new file REC of the directory
+# $LEANCC_INVOCATIONS: REC.args (the arguments, NUL-separated), REC.cwd
+# (the working directory), REC.err (lean-cc's standard error, which is
+# then passed on), REC.out (after a success, each output file as
+# "SHA256 REAL-PATH", hashed as lean-cc left it) and REC.rc (its exit
+# status, written last: a record without one was killed). So the harness
+# judges every invocation by its own exit status and diagnostics (PR 50's
+# first review), and every object by its record.
+#
+# lean-cc runs with $LEANCC_SHIM (the wrapper's own directory) removed
+# from PATH, so that the host gcc it drives for preprocessing, assembly
+# and the link is the host's, not this wrapper.
 set -u
+[ -n "${LEANCC_INVOCATIONS:-}" ] && [ -n "${LEANCC_REAL:-}" ] \
+  || { echo "lean-cc-wrap.sh: LEANCC_INVOCATIONS and LEANCC_REAL must be set" >&2; exit 99; }
 rec=$(mktemp "$LEANCC_INVOCATIONS/inv.XXXXXXXX") || exit 99
 printf '%s\0' "$@" > "$rec.args"
 pwd -P > "$rec.cwd"
-"$LEANCC_REAL" "$@" 2> "$rec.err"
+real=$(realpath -e -- "$LEANCC_REAL" 2>/dev/null)
+if [ -z "$real" ] || [ "$(basename -- "$real")" != lean-cc ]; then
+  echo "lean-cc-wrap.sh: refusing to run '$LEANCC_REAL': the only compiler this wrapper runs is lean-cc" | tee "$rec.err" >&2
+  echo 99 > "$rec.rc"; exit 99
+fi
+if [ -n "${LEANCC_SHIM:-}" ]; then
+  p=":$PATH:"; p=${p//":$LEANCC_SHIM:"/:}; p=${p#:}; PATH=${p%:}
+fi
+"$real" "$@" 2> "$rec.err"
 rc=$?
 cat "$rec.err" >&2
+if [ "$rc" -eq 0 ]; then
+  # The outputs: -o FILE (or -oFILE); without -o, gcc's defaults (BASE.o
+  # or BASE.s in the working directory for -c or -S, a.out for a link).
+  o=""; c=""; nolink=""; prev=""; ins=()
+  for a in "$@"; do
+    case $prev in
+      -o) o=$a; prev=""; continue ;;
+      -I|-D|-U|-include|-imacros|-isystem|-iquote|-idirafter|-MF|-MT|-MQ|-x|-L|-l|-u|-T|-Xlinker|-Xassembler|-Xpreprocessor|-z) prev=""; continue ;;
+    esac
+    case $a in
+      -c) c=o ;; -S) c=s ;; -E|-M|-MM|-fsyntax-only) nolink=1 ;;
+      -o?*) o=${a#-o} ;;
+      -*) ;;
+      *.c|*.s|*.S|*.i) ins+=("$a") ;;
+    esac
+    prev=$a
+  done
+  outs=()
+  if [ -n "$o" ]; then [ "$o" = - ] || outs+=("$o")
+  elif [ -n "$c" ]; then for i in "${ins[@]}"; do b=$(basename -- "$i"); outs+=("${b%.*}.$c"); done
+  elif [ -z "$nolink" ]; then outs+=(a.out); fi
+  : > "$rec.out"
+  for f in "${outs[@]}"; do
+    [ -f "$f" ] || continue
+    printf '%s %s\n' "$(sha256sum -- "$f" | cut -d' ' -f1)" "$(realpath -e -- "$f")" >> "$rec.out"
+  done
+fi
 printf '%s\n' "$rc" > "$rec.rc"
 exit "$rc"

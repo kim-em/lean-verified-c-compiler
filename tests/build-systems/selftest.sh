@@ -3,13 +3,16 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 #
 # Self-tests of the build-system harness (tests/build-systems/run.sh and
-# lib.sh), run by tests/run.sh: the regression tests of PR 50's first and
-# second reviews. Each feeds a helper, or the harness, an input that must
+# lib.sh, and lean-cc-wrap.sh), run by tests/run.sh: the regression
+# tests of PR 50's first four reviews. Each feeds a helper, or the harness, an input that must
 # be refused or failed: a caller's directory to delete, a crash or an
 # infrastructure failure beside expected rejections, a killed or
 # timed-out invocation, a rejection without its reasons, an unexpected
 # rejection where only some are allowed, an object not shown to be
-# lean-cc's, a negative probe that never reached the linker, a changed
+# lean-cc's (a gcc object, a copy, a symbolic link to one, an executable
+# no invocation made), a wrapper asked to run another compiler, a crash
+# marker in a record or a build log, a tree with a link, a reasonless
+# refusal, a negative probe that never reached the linker, a changed
 # pinned file, a demo that hangs, a cache verified against an overriding
 # manifest, and required parts that do not run. Fast: no build tool runs.
 #
@@ -72,6 +75,9 @@ mkdir "$base/unlisted"; echo keep > "$base/unlisted/precious"; chmod 300 "$base/
 prepare_outdir "$base/unlisted" 2>/dev/null && bad "prepare_outdir accepts a non-empty directory it cannot list" \
   || ok "prepare_outdir refuses a directory it cannot list (write and search, no read permission)"
 chmod 700 "$base/unlisted"
+mkdir "$base/nlname"; : > "$base/nlname/"$'\n'
+prepare_outdir "$base/nlname" 2>/dev/null && bad "prepare_outdir accepts a directory whose one entry is named by a newline" \
+  || ok "prepare_outdir refuses a directory whose one entry is named by a newline"
 echo x > "$base/file"; prepare_outdir "$base/file" 2>/dev/null && bad "prepare_outdir accepts a file" || ok "prepare_outdir refuses a file"
 prepare_outdir "$base/no/such/parent" 2>/dev/null && bad "prepare_outdir accepts a missing parent" || ok "prepare_outdir refuses a missing parent"
 prepare_outdir "$base/fresh/" && [ "$OUTDIR_RESOLVED" = "$(realpath "$base")/fresh" ] && [ -d "$base/fresh" ] \
@@ -97,12 +103,16 @@ done
 
 # --- Failures judged per invocation (lean-cc-wrap.sh records them).
 printf 'int f(int n) { int s = 0; for (; n > 0; n--) s += n; return s; }\n' > "$out/for.c"
-printf '#!/usr/bin/env bash\nkill -SEGV $$\n' > "$out/crash.sh"; chmod +x "$out/crash.sh"
+# Stand-ins for lean-cc (the wrapper runs nothing not named lean-cc): one
+# that crashes, one that fails silently.
+mkdir "$out/crashing" "$out/silent"
+printf '#!/usr/bin/env bash\nkill -SEGV $$\n' > "$out/crashing/lean-cc"; chmod +x "$out/crashing/lean-cc"
+printf '#!/bin/sh\nexit 1\n' > "$out/silent/lean-cc"; chmod +x "$out/silent/lean-cc"
 rej() { "$wrap" -c "$out/for.c" -o "$out/for.o" 2>/dev/null; }
 inv() { new_invocations "$out" "$1"; I=$LEANCC_INVOCATIONS; }
 inv clean; rej
 clean_failure "clean" "$I" 2; expect pass "clean_failure: a build whose one failure is a slice rejection is clean"
-inv mixed; rej; LEANCC_REAL="$out/crash.sh" "$wrap" -c x.c 2>/dev/null
+inv mixed; rej; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null
 clean_failure "mixed" "$I" 2; expect fail "clean_failure: a crash (SIGSEGV) beside an expected rejection fails"
 grep -q "^139$" "$I"/inv.*.rc && ok "lean-cc-wrap.sh records a crash's exit status (139)" || bad "lean-cc-wrap.sh: no 139 recorded"
 inv killed; rej; fake_rec "$I" - ""
@@ -116,20 +126,26 @@ configure_ok "ice" "$I"; expect fail "configure_ok: an internal compiler error d
 inv cpp; rej; fake_rec "$I" 1 "x.c: error: the external preprocessor exited with status 139 [cpp.failed]\nlean-cc: x.c: rejected by lean-c-frontend\n"
 clean_failure "cpp" "$I" 2; expect fail "clean_failure: a preprocessor failure ([cpp.failed]) is not a frontend rejection"
 configure_ok "cpp" "$I"; expect fail "configure_ok: a preprocessor failure during configure fails"
-inv norej; LEANCC_REAL=/bin/false "$wrap" -c x.c 2>/dev/null
+inv norej; LEANCC_REAL="$out/silent/lean-cc" "$wrap" -c x.c 2>/dev/null
 clean_failure "norej" "$I" 2; expect fail "clean_failure: a failing invocation with no rejection fails"
 configure_ok "norej" "$I"; expect fail "configure_ok: a probe that fails with no recognised reason fails"
 inv linkfail; fake_rec "$I" 1 "/usr/bin/ld: x.o: in function \`main':\n(.text+0x2e): undefined reference to \`nosuch'\ncollect2: error: ld returned 1 exit status\nlean-cc: 'gcc' failed with exit status 1\n"
 configure_ok "linkfail" "$I"; expect pass "configure_ok: a probe that compiled and failed at the link (status 1) is not a failure"
 inv noinput; fake_rec "$I" 1 "lean-cc: no input files\n"
 configure_ok "noinput" "$I"; expect pass "configure_ok: an invocation without input (CMake's identification) is gcc's answer, not a failure"
+inv ldcrash; fake_rec "$I" 1 "collect2: fatal error: ld terminated with signal 11 [Segmentation fault], core dumped\ncompilation terminated.\nlean-cc: 'gcc' failed with exit status 1\n"
+configure_ok "ldcrash" "$I"; expect fail "configure_ok: ld's crash, which collect2 reports with status 1, fails"
+inv segv0; fake_rec "$I" 0 "Segmentation fault (core dumped)\n"
+build_ok "segv0" "$I"; expect fail "build_ok: a crash marker in a record that exits 0 fails"
+inv noreason; fake_rec "$I" 1 "lean-cc: '-fPIC' is not supported:  \n"
+clean_failure "noreason" "$I" 1; expect fail "clean_failure: a refusal without its reason fails"
 inv hostcrash; fake_rec "$I" 1 "lean-cc: 'gcc' failed with exit status 139\n"
 configure_ok "hostcrash" "$I"; expect fail "configure_ok: a host tool's crash (status 139), reported with lean-cc's status 1, fails"
 inv cfgfe; fake_rec "$I" 1 "lean-cc: conftest.c: rejected by lean-c-frontend\n"
 configure_ok "cfgfe" "$I"; expect fail "configure_ok: a probe's frontend rejection without its error fails"
 inv spaces; fake_rec "$I" 1 "/a b/y.c:3:4: error: a for statement [slice1.stmt]\nlean-cc: /a b/y.c: outside the first slice (1 reason above)\n"
 clean_failure "spaces" "$I" 2; expect pass "clean_failure: a rejection of a source whose path has a space is recognised"
-inv crashcfg; LEANCC_REAL="$out/crash.sh" "$wrap" -c x.c 2>/dev/null
+inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null
 configure_ok "crashcfg" "$I"; expect fail "configure_ok: a crash during configure fails"
 inv lost; rej; fake_rec "$I" 1 "lean-cc: y.c: outside the first slice (2 reasons above)\n"
 clean_failure "lost" "$I" 2; expect fail "clean_failure: an invocation whose rejection lost its reasons fails, beside a complete one"
@@ -163,8 +179,40 @@ objects_by_lean "gcc" "$tg" 0 "$L"; expect fail "objects_by_lean: a gcc -fno-ide
 newdir tree-copy; tc=$D; cp "$tl/g.o" "$tc/g.o"
 objects_by_lean "copy" "$tc" 0 "$L"; expect fail "objects_by_lean: a lean-cc object that no recorded invocation produced there fails"
 newdir tree-fake; tf=$D; inv fake-objs
-(cd "$tf" && LEANCC_REAL=gcc "$wrap" -fno-ident -c "$out/g.c" -o g.o)
-objects_by_lean "fake" "$tf" 0 "$I"; expect fail "objects_by_lean: gcc behind the wrapper (no __vcc_ anchors) fails"
+(cd "$tf" && LEANCC_REAL="$(command -v gcc)" "$wrap" -fno-ident -c "$out/g.c" -o g.o 2>/dev/null); rc=$?
+[ "$rc" -eq 99 ] && ! [ -e "$tf/g.o" ] && grep -q "refusing to run" "$I"/inv.*.err \
+  && ok "lean-cc-wrap.sh refuses to run a compiler that is not lean-cc (gcc), and records the refusal" || bad "lean-cc-wrap.sh ran gcc (exit $rc)"
+if check_invocations "fake" "$I" build; then bad "check_invocations: the wrapper's refusal passed"; else ok "check_invocations: the wrapper's refusal (exit 99) fails the build"; fi
+newdir tree-link; tk=$D
+ln -s "$tg/g.o" "$tk/g.o"
+objects_by_lean "link" "$tk" 0 "$L"; expect fail "objects_by_lean: a symbolic link to a gcc object fails"
+ln -sf "$tl/g.o" "$tk/g.o"
+objects_by_lean "link2" "$tk" 1 "$L"; expect pass "objects_by_lean: a symbolic link is resolved (realpath): one to a recorded lean-cc output passes"
+newdir tree-exe; te=$D; gcc -o "$te/prog" "$out/g.c" -nostartfiles -e g 2>/dev/null
+objects_by_lean "exe" "$te" 0 "$L"; expect fail "objects_by_lean: an executable that no lean-cc invocation made fails"
+newdir tree-lexe; tx=$D; inv lean-exe; printf 'int main(void) { return 0; }\n' > "$out/m.c"
+(cd "$tx" && "$wrap" "$out/m.c" -o prog 2>/dev/null && "$wrap" -c "$out/m.c" 2>/dev/null)
+objects_by_lean "lexe" "$tx" 1 "$I"; expect pass "objects_by_lean: lean-cc's executable and its default-named object (m.o) pass"
+echo tamper >> "$tx/prog"
+objects_by_lean "lexe2" "$tx" 1 "$I"; expect fail "objects_by_lean: lean-cc's executable changed after its link fails"
+
+# --- Shim PATH: a C compiler looked up is the wrapper, and lean-cc's own
+# host gcc is the host's.
+make_shim || bad "make_shim"
+[ "$(PATH="$SHIM:$PATH" command -v gcc)" = "$SHIM/gcc" ] && [ "$(PATH="$SHIM:$PATH" command -v cc)" = "$SHIM/cc" ] \
+  && ok "make_shim: gcc and cc in PATH are the wrapper" || bad "make_shim: gcc is $(PATH="$SHIM:$PATH" command -v gcc)"
+inv shim; (cd "$out" && PATH="$SHIM:$PATH" gcc -c "$out/g.c" -o "$out/shim.o" 2>/dev/null) \
+  && [ -n "$(cat "$I"/inv.*.out 2>/dev/null)" ] && nm "$out/shim.o" | grep -q ' __vcc_' \
+  && ok "the shim's gcc is lean-cc through the wrapper (recorded, with __vcc_ anchors), whose host gcc is the host's" || bad "the shim's gcc"
+remove_created "$SHIM"; unset LEANCC_SHIM
+
+# --- Trees without links, and build logs without crashes.
+newdir linked; mkdir "$D/t"; echo x > "$D/t/f"; ln -s f "$D/t/l"
+no_links "linked" "$D/t"; expect fail "no_links: a tree with a symbolic link fails"
+rm "$D/t/l"; no_links "unlinked" "$D/t" && ok "no_links: a tree without links passes" || bad "no_links: a tree without links"
+newdir logs; printf 'make[2]: *** [Makefile:12: example] Segmentation fault (core dumped)\nmake: *** [all] Error 2\n' > "$D/build.log"
+tool_logs_ok "crashlog" "$D"; expect fail "tool_logs_ok: a sub-make's crash in the build log fails"
+printf 'ok\n' > "$D/build.log"; tool_logs_ok "cleanlog" "$D"; expect pass "tool_logs_ok: a log without a crash passes"
 newdir tree-empty
 objects_by_lean "empty" "$D" 1 "$L"; expect fail "objects_by_lean: no objects where at least one is expected fails"
 
@@ -180,8 +228,11 @@ inv probe-cc; fake_rec "$I" 1 "lean-cc: conftest.c: outside the first slice (1 r
 probe_reached_linker "cc" "$I" mini_no_such_function; expect fail "probe_reached_linker: a probe refused by the compiler fails"
 
 # --- A pinned file changed by the build.
-newdir pinned; tar -C "$root/.cache/bench/expat/unpacked" -cf - expat-2.6.4/configure 2>/dev/null | tar -C "$D" -xf - 2>/dev/null
-if [ -f "$D/expat-2.6.4/configure" ]; then
+# The fixture is a new regular file (cat, never a copy of a link), so the
+# append below changes only it (PR 50's fourth review).
+newdir pinned; mkdir "$D/expat-2.6.4"
+pc="$root/.cache/bench/expat/unpacked/expat-2.6.4/configure"
+if [ -f "$pc" ] && [ ! -L "$pc" ] && cat -- "$pc" > "$D/expat-2.6.4/configure" && [ ! -L "$D/expat-2.6.4/configure" ]; then
   pinned_unchanged "same" "$D/expat-2.6.4/configure" expat-2.6.4/configure; expect pass "pinned_unchanged: the pinned configure passes"
   echo "# regenerated" >> "$D/expat-2.6.4/configure"
   pinned_unchanged "changed" "$D/expat-2.6.4/configure" expat-2.6.4/configure; expect fail "pinned_unchanged: a regenerated configure fails"
