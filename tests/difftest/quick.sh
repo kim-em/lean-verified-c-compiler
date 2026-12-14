@@ -99,12 +99,14 @@ else fail "feature ints: generator or lexical check"; fi
 printf 'unsigned u;\nint f(void) { return *(int *)&u; }\n' > "$out/ptrcast.c"
 printf 'unsigned u;\nint f(void) { return (_Bool)(int *)&u; }\n' > "$out/ptrcast2.c"
 printf 'int (*g)(int);\nint f(int x) { return (int)(unsigned char)x; }\n' > "$out/intcast2.c"
+printf 'int f(int c) { if (c) (_Bool *)c; return c; }\n' > "$out/ptrcast3.c"
 printf 'unsigned long f(int x) { return (long)x + (unsigned char)x + sizeof (int *) + sizeof(unsigned long); }\n' > "$out/intcast.c"
 if ! py "$here/check_slice1.py" --allow ints "$out/ptrcast.c" > "$out/ptrcast.log" && grep -q "cast to a pointer or void type" "$out/ptrcast.log" \
    && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast2.c" > "$out/ptrcast2.log" && grep -q "cast to a pointer or void type" "$out/ptrcast2.log" \
+   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast3.c" > "$out/ptrcast3.log" && grep -q "cast to a pointer or void type" "$out/ptrcast3.log" \
    && py "$here/check_slice1.py" --allow ints "$out/intcast.c" > /dev/null \
    && py "$here/check_slice1.py" --allow ints,fnptr "$out/intcast2.c" > /dev/null
-then pass "feature ints: the lexical check admits integer casts (also chained) and sizeof of a pointer type, and still refuses pointer casts (also after an integer cast)"
+then pass "feature ints: the lexical check admits integer casts (also chained) and sizeof of a pointer type, and still refuses pointer casts (also after an integer cast or an if condition)"
 else fail "feature ints: the lexical check on casts: $(head -2 "$out/ptrcast.log")"; fi
 ok=1
 for s in $(seq 0 49); do py "$here/gen_ints.py" "$s" > /dev/null 2> "$out/gen-ints.err" || { ok=0; break; }; done
