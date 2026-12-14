@@ -59,10 +59,15 @@ remove_created() {
 # empty real directory; never deleted or emptied. Trailing slashes are
 # stripped first (`DIR/` of a symbolic link would name its target), and
 # the parent is resolved with realpath -e. A symbolic link, a file, a
-# non-empty directory or a missing parent is refused (returns 1). The
-# resolved path is in OUTDIR_RESOLVED.
+# non-empty directory, a missing parent or a path with a newline is
+# refused (returns 1). The resolved path is in OUTDIR_RESOLVED. Nothing is
+# built in it: the harness builds in a private workspace (make_workspace)
+# and copies its logs into OUTDIR at the end (publish_results).
 prepare_outdir() {
   local d=$1 parent base listing
+  # A newline in the path is refused before anything (command
+  # substitution would strip a trailing one: PR 50's fifth review).
+  case $d in *$'\n'*) echo "build-systems: refusing OUTDIR with a newline in its path" >&2; return 1 ;; esac
   while [ "${#d}" -gt 1 ] && [ "${d%/}" != "$d" ]; do d=${d%/}; done
   if [ -z "$d" ] || [ "$d" = / ]; then echo "build-systems: refusing OUTDIR '$1'" >&2; return 1; fi
   parent=$(dirname -- "$d"); base=$(basename -- "$d")
@@ -102,7 +107,11 @@ rejection_line="^lean-cc: .+: outside the first slice \\(|^lean-cc: .+: rejected
 # status 1 (PR 50's third review), and any crash or signal marker of a
 # nested tool, such as collect2's for a crashed ld, which gcc reports
 # with status 1 (crash_marker; PR 50's fourth review).
-crash_marker="Segmentation fault|core dumped|terminated by signal|terminated with signal|collect2: fatal error: ld terminated|internal compiler error|Killed$|Aborted$|Bus error"
+# Make reports a recipe killed by a signal as `*** [TARGET] SIGNAL-TEXT`,
+# and a shell's signal-encoded status (126 and above) as `Error N` (PR 50's
+# fifth review).
+make_signal="\\*\\*\\* \\[[^]]*\\] (Terminated|Killed|Interrupt|Hangup|Aborted|Quit|Alarm clock|Bus error|Illegal instruction|Floating point exception|Broken pipe|Trace/breakpoint trap|User defined signal [12]|CPU time limit exceeded|File size limit exceeded|Profiling timer expired|Segmentation fault)|\\*\\*\\* .*Error (12[6-9]|1[3-9][0-9]|2[0-9][0-9])( |$)"
+crash_marker="Segmentation fault|core dumped|terminated by signal|terminated with signal|collect2: fatal error: ld terminated|internal compiler error|Killed$|Aborted$|Bus error|$make_signal"
 bug_line="$crash_marker|a bug (in|of) lean-cc|this is a bug|uncaught exception|PANIC|\\[(cpp\\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\\.[a-z0-9.-]+)\\]|preprocessor probe failed|the host gcc failed to answer|^lean-cc: '[^']+' failed with exit status ([02-9]|[1-9][0-9]+)$"
 # A host tool (the assembler, the linker through gcc) failing normally:
 # status 1, as a link with an undefined symbol does. Any other status is
@@ -241,6 +250,21 @@ produced_by_lean() {
   done
 }
 
+# marked FILE: the ELF file FILE carries lean-cc's mark (its __vcc_
+# symbols, or lean-cc's empty object for a unit that defines nothing): the
+# rule of lean-cc-wrap.sh, which checks each output as it is made (a copy:
+# the wrapper is copied into the shim directory, so it sources nothing).
+marked() {
+  local syms
+  syms=$(nm -a -- "$1" 2>/dev/null)
+  grep -q ' __vcc_' <<< "$syms" && return 0
+  [ -z "$syms" ] && [ "$(head -c 18 -- "$1" | tail -c 2 | od -An -tu1 | tr -d ' ')" = 10 ] || return 1
+  readelf -SW -- "$1" 2>/dev/null | awk '
+    /^ *\[ *[0-9]+\]/ { sub(/^ *\[ *[0-9]+\] */, ""); n=$1; t=$2; z=$5
+      if ((t == "PROGBITS" || t == "NOBITS") && n !~ /^\.note/ && z !~ /^0+$/) bad=1 }
+    END { exit bad }'
+}
+
 # is_elf FILE: FILE (followed) starts with the ELF magic.
 is_elf() { [ "$(head -c 4 -- "$1" 2>/dev/null | od -An -c | tr -d ' ')" = '177ELF' ]; }
 
@@ -265,7 +289,7 @@ objects_by_lean() {
     sha=$(sha256sum -- "$rp" | cut -d' ' -f1)
     if { [[ $f == *.o ]] && ! grep -qxF -- "$sha $rp" <<< "$made"; } || ! grep -q -- "^$sha " <<< "$made"; then
       bad="$bad ${f#"$tree"/}$([ -L "$f" ] && echo "(a link to $rp)")(not an output of lean-cc as recorded)"
-    elif [[ $f == *.o ]] && ! nm -- "$rp" 2>/dev/null | grep -q ' __vcc_'; then bad="$bad ${f#"$tree"/}(no __vcc_ anchors)"; fi
+    elif [[ $f == *.o ]] && ! marked "$rp"; then bad="$bad ${f#"$tree"/}(no __vcc_ anchors)"; fi
   done < <(find "$tree" \( -type f -o -type l \) -print0 | sort -z)
   if [ -n "$bad" ]; then fail "$name: files not shown to be lean-cc's:$bad"
   elif [ "$n" -lt "$min" ]; then fail "$name: $n objects in the build tree, expected at least $min"
@@ -280,29 +304,55 @@ no_links() {
   [ -z "$l" ] || { fail "$1: the tree has a symbolic link: $l"; return 1; }
 }
 
-# tool_logs_ok NAME DIR...: no log of the build tools (*.log, meson-log.txt)
-# under the DIRs shows a crash or a signal (crash_marker): a job outside
-# the wrapper, such as a sub-make, crashing (PR 50's fourth review).
+# tool_logs_ok NAME PATH...: no log of the build tools under the PATHs
+# (every *.log and *.yaml, such as CMake's CMakeConfigureLog.yaml, and
+# every *.txt under CMakeFiles or meson-logs) shows a crash or a signal
+# (crash_marker): a job outside the wrapper, such as a sub-make, crashing
+# (PR 50's fourth and fifth reviews).
 tool_logs_ok() {
   local name=$1 hit; shift
-  hit=$(grep -rHE --include='*.log' --include='meson-log.txt' -m1 "$crash_marker" -- "$@" 2>/dev/null | head -1)
+  hit=$(find "$@" -type f \( -name '*.log' -o -name '*.yaml' -o \( \( -path '*/CMakeFiles/*' -o -path '*/meson-logs/*' \) -name '*.txt' \) \) -print0 2>/dev/null \
+    | xargs -0 -r grep -HE -m1 -- "$crash_marker" 2>/dev/null | head -1)
   if [ -n "$hit" ]; then fail "$name: a build tool's log shows a crash: $hit"
   else pass "$name: no build tool's log shows a crash"; fi
 }
 
-# make_shim: a directory (make_scratch, under TMPDIR or /tmp, whichever
-# path has no whitespace, so that CC is one word) holding only copies of
-# the wrapper, as cc, gcc, c99 and clang: put first in PATH for the
-# lean-cc builds, so that a build that looks a C compiler up finds only
-# the wrapper (PR 50's fourth review). Sets SHIM and exports LEANCC_SHIM.
+# make_workspace: the private directory every build and fixture is made
+# in (PR 50's fifth review): mktemp -d (mode 0700) under TMPDIR (or /tmp),
+# resolved first with realpath -e, so that the path is absolute and has no
+# symbolic link (a relative TMPDIR would name another place after a cd);
+# a TMPDIR with whitespace (CC must be one word) or a newline is refused.
+# Sets WORK.
+make_workspace() {
+  local t=${TMPDIR:-/tmp}
+  case $t in *$'\n'*|*[[:space:]]*) echo "build-systems: TMPDIR has whitespace or a newline; refusing it" >&2; return 1 ;; esac
+  t=$(realpath -e -- "$t") && [ -d "$t" ] && [ -w "$t" ] || { echo "build-systems: TMPDIR $t is not a writable directory" >&2; return 1; }
+  case $t in *[[:space:]]*) echo "build-systems: TMPDIR resolves to a path with whitespace; refusing it" >&2; return 1 ;; esac
+  make_scratch "$t" vcc-build-systems || return 1
+  chmod 700 "$SCRATCH" || return 1
+  WORK=$SCRATCH
+}
+
+# publish_results WORK OUTDIR: the logs of WORK (every regular *.log,
+# *.yaml and meson-log.txt, as plain files, no link followed or copied)
+# copied into a new directory OUTDIR/logs.XXXXXX, written from inside it
+# (the shell's working directory), so that an entry another process adds
+# to OUTDIR cannot redirect a write. Sets RESULTS.
+publish_results() {
+  RESULTS=$(mktemp -d "$2/logs.XXXXXX") || return 1
+  (cd -- "$1" && find . -type f \( -name '*.log' -o -name '*.yaml' -o -name meson-log.txt \) -print0 \
+     | tar --null -T - -cf -) \
+    | (cd -- "$RESULTS" && tar -xf - --no-same-owner --no-same-permissions)
+}
+
+# make_shim PARENT: a directory (make_scratch, under PARENT, the
+# workspace) holding only copies of the wrapper, as cc, gcc, c99 and
+# clang: put first in PATH for the lean-cc builds, so that a build that
+# looks a C compiler up finds only the wrapper (PR 50's fourth review).
+# Sets SHIM and exports LEANCC_SHIM.
 make_shim() {
-  local base n
-  for base in "${TMPDIR:-/tmp}" /tmp; do
-    case $base in *[[:space:]]*) continue ;; esac
-    [ -d "$base" ] && break
-  done
-  case $base in *[[:space:]]*) echo "build-systems: no temporary directory without whitespace" >&2; return 1 ;; esac
-  make_scratch "$base" vcc-shim || return 1
+  local n
+  make_scratch "$1" shim || return 1
   SHIM=$SCRATCH
   for n in cc gcc c99 clang; do cp -- "$wrap" "$SHIM/$n" && chmod 755 "$SHIM/$n" || return 1; done
   export LEANCC_SHIM=$SHIM

@@ -67,7 +67,8 @@
 #
 # OUTDIR must not exist (it is created) or be an empty real directory;
 # anything else is refused, exit 2. Nothing the caller supplies is ever
-# deleted or emptied (lib.sh, *Deletion*).
+# deleted or emptied (lib.sh, *Deletion*). The builds run in a private
+# workspace under TMPDIR; OUTDIR gets their logs, in OUTDIR/logs.XXXXXX.
 #
 # Usage: tests/build-systems/run.sh LEAN-CC OUTDIR
 set -uo pipefail
@@ -84,16 +85,24 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 note() { echo "# $1"; }
 # shellcheck source=tests/build-systems/lib.sh
 . "$here/lib.sh"
+case $cc in *$'\n'*) echo "build-systems: refusing a LEAN-CC path with a newline" >&2; exit 2 ;; esac
 prepare_outdir "$out" || exit 2
-out=$OUTDIR_RESOLVED
+outdir=$OUTDIR_RESOLVED
+# Everything is built in a private workspace (lib.sh, make_workspace),
+# and only its logs are copied into OUTDIR, at the end, as plain files
+# (publish_results; PR 50's fifth review). The workspace is then removed.
+case ${BENCH_CACHE:-} in ''|/*) ;; *) BENCH_CACHE="$PWD/$BENCH_CACHE" ;; esac
+make_workspace || exit 2
+out=$WORK
+cd -- "$WORK" || exit 2
 export LEANCC_REAL=$cc
 # The lean-cc builds look C compilers up in a PATH whose first directory
 # holds only the wrapper (cc, gcc, c99, clang; lib.sh, make_shim), and
 # get its cc as CC: one word, whatever the checkout's path (PR 50's fourth
 # review). The gcc controls run with the original PATH.
 origpath=$PATH
-make_shim || exit 2
-trap 'remove_created "$SHIM"' EXIT
+trap 'cd /; publish_results "$WORK" "$outdir"; remove_created "$WORK"' EXIT
+make_shim "$WORK" || exit 2
 lcc="$SHIM/cc"
 export PATH="$SHIM:$PATH"
 ctl() { PATH=$origpath "$@"; }

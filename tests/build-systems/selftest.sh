@@ -4,7 +4,7 @@
 #
 # Self-tests of the build-system harness (tests/build-systems/run.sh and
 # lib.sh, and lean-cc-wrap.sh), run by tests/run.sh: the regression
-# tests of PR 50's first four reviews. Each feeds a helper, or the harness, an input that must
+# tests of PR 50's first five reviews. Each feeds a helper, or the harness, an input that must
 # be refused or failed: a caller's directory to delete, a crash or an
 # infrastructure failure beside expected rejections, a killed or
 # timed-out invocation, a rejection without its reasons, an unexpected
@@ -41,8 +41,17 @@ note() { :; }
 # shellcheck source=tests/build-systems/lib.sh
 . "$here/lib.sh"
 prepare_outdir "$2" || exit 2
-make_scratch "$OUTDIR_RESOLVED" selftest || exit 2
+outdir=$OUTDIR_RESOLVED
+# The fixtures are made in a private workspace (as run.sh's), which is
+# also the working directory, and with core dumps off, so that the
+# deliberate crashes below leave nothing outside it (PR 50's fifth
+# review); OUTDIR gets the logs at the end.
+make_workspace || exit 2
+trap 'cd /; publish_results "$WORK" "$outdir"; remove_created "$WORK"' EXIT
+make_scratch "$WORK" selftest || exit 2
 out=$SCRATCH
+cd -- "$out" || exit 2
+ulimit -c 0
 export LEANCC_REAL=$cc
 
 # expect WANT NAME: the last helper verdict starts with WANT (pass/fail).
@@ -78,6 +87,16 @@ chmod 700 "$base/unlisted"
 mkdir "$base/nlname"; : > "$base/nlname/"$'\n'
 prepare_outdir "$base/nlname" 2>/dev/null && bad "prepare_outdir accepts a directory whose one entry is named by a newline" \
   || ok "prepare_outdir refuses a directory whose one entry is named by a newline"
+prepare_outdir "$base/chosen"$'\n' 2>/dev/null && bad "prepare_outdir accepts a path ending in a newline" \
+  || { [ ! -e "$base/chosen" ] && ok "prepare_outdir refuses a path with a newline, and creates nothing" || bad "prepare_outdir created chosen for chosen<newline>"; }
+mkdir "$base/reltmp"
+(cd "$base" && TMPDIR=reltmp make_workspace && [ "$WORK" = "$(realpath "$base")/reltmp/${WORK##*/}" ] && [ "$(stat -c %a "$WORK")" = 700 ]) \
+  && ok "make_workspace resolves a relative TMPDIR to an absolute path (a private 0700 directory)" || bad "make_workspace: a relative TMPDIR"
+(TMPDIR="$base/with space" make_workspace 2>/dev/null) && bad "make_workspace accepts a TMPDIR with a space" || ok "make_workspace refuses a TMPDIR with whitespace"
+mkdir -p "$base/pubwork/sub" "$base/pubout"; echo log > "$base/pubwork/sub/a.log"; echo secret > "$base/secret"; ln -s "$base/secret" "$base/pubwork/b.log"
+publish_results "$base/pubwork" "$base/pubout"
+[ -f "$RESULTS/sub/a.log" ] && [ ! -L "$RESULTS/sub/a.log" ] && ! [ -e "$RESULTS/b.log" ] \
+  && ok "publish_results copies the logs as plain files, and no link" || bad "publish_results: $(ls -laR "$RESULTS" | head -5 | tr '\n' ' ')"
 echo x > "$base/file"; prepare_outdir "$base/file" 2>/dev/null && bad "prepare_outdir accepts a file" || ok "prepare_outdir refuses a file"
 prepare_outdir "$base/no/such/parent" 2>/dev/null && bad "prepare_outdir accepts a missing parent" || ok "prepare_outdir refuses a missing parent"
 prepare_outdir "$base/fresh/" && [ "$OUTDIR_RESOLVED" = "$(realpath "$base")/fresh" ] && [ -d "$base/fresh" ] \
@@ -139,6 +158,17 @@ inv segv0; fake_rec "$I" 0 "Segmentation fault (core dumped)\n"
 build_ok "segv0" "$I"; expect fail "build_ok: a crash marker in a record that exits 0 fails"
 inv noreason; fake_rec "$I" 1 "lean-cc: '-fPIC' is not supported:  \n"
 clean_failure "noreason" "$I" 1; expect fail "clean_failure: a refusal without its reason fails"
+newdir gccfake; printf '#!/bin/sh\nexec gcc "$@"\n' > "$D/lean-cc"; chmod +x "$D/lean-cc"
+inv gccout; LEANCC_REAL="$D/lean-cc" "$wrap" -fno-ident -c "$out/for.c" -o "$out/gccout.o" 2>/dev/null; rc=$?
+[ "$rc" -eq 99 ] && grep -q "is not lean-cc's; failing the compile" "$I"/inv.*.err && ! grep -q . "$I"/inv.*.out 2>/dev/null \
+  && ok "lean-cc-wrap.sh fails a compile whose object has no __vcc_ symbols (exit 99), before the build can use it" || bad "lean-cc-wrap.sh accepted a gcc object (exit $rc)"
+printf '/* only comments, as Automake'"'"'s dependency probes */\n' > "$out/empty.c"
+inv emptyout; "$wrap" -c "$out/empty.c" -o "$out/empty.o" 2>/dev/null && grep -q . "$I"/inv.*.out \
+  && ok "lean-cc-wrap.sh accepts lean-cc's empty object (a unit that defines nothing)" || bad "lean-cc-wrap.sh refused lean-cc's empty object"
+inv gccempty; LEANCC_REAL="$D/lean-cc" "$wrap" -fno-ident -c "$out/empty.c" -o "$out/gccempty.o" 2>/dev/null; rc=$?
+[ "$rc" -eq 99 ] && ok "lean-cc-wrap.sh fails gcc's empty object (its FILE symbol), exit 99" || bad "lean-cc-wrap.sh accepted gcc's empty object (exit $rc)"
+inv gccexe; LEANCC_REAL="$D/lean-cc" "$wrap" "$out/for.c" -nostartfiles -e f -o "$out/gccexe" 2>/dev/null; rc=$?
+[ "$rc" -eq 99 ] && ok "lean-cc-wrap.sh fails a link whose executable has no __vcc_ symbols (exit 99)" || bad "lean-cc-wrap.sh accepted a gcc executable (exit $rc)"
 inv hostcrash; fake_rec "$I" 1 "lean-cc: 'gcc' failed with exit status 139\n"
 configure_ok "hostcrash" "$I"; expect fail "configure_ok: a host tool's crash (status 139), reported with lean-cc's status 1, fails"
 inv cfgfe; fake_rec "$I" 1 "lean-cc: conftest.c: rejected by lean-c-frontend\n"
@@ -198,7 +228,7 @@ objects_by_lean "lexe2" "$tx" 1 "$I"; expect fail "objects_by_lean: lean-cc's ex
 
 # --- Shim PATH: a C compiler looked up is the wrapper, and lean-cc's own
 # host gcc is the host's.
-make_shim || bad "make_shim"
+make_shim "$out" || bad "make_shim"
 [ "$(PATH="$SHIM:$PATH" command -v gcc)" = "$SHIM/gcc" ] && [ "$(PATH="$SHIM:$PATH" command -v cc)" = "$SHIM/cc" ] \
   && ok "make_shim: gcc and cc in PATH are the wrapper" || bad "make_shim: gcc is $(PATH="$SHIM:$PATH" command -v gcc)"
 inv shim; (cd "$out" && PATH="$SHIM:$PATH" gcc -c "$out/g.c" -o "$out/shim.o" 2>/dev/null) \
@@ -212,6 +242,17 @@ no_links "linked" "$D/t"; expect fail "no_links: a tree with a symbolic link fai
 rm "$D/t/l"; no_links "unlinked" "$D/t" && ok "no_links: a tree without links passes" || bad "no_links: a tree without links"
 newdir logs; printf 'make[2]: *** [Makefile:12: example] Segmentation fault (core dumped)\nmake: *** [all] Error 2\n' > "$D/build.log"
 tool_logs_ok "crashlog" "$D"; expect fail "tool_logs_ok: a sub-make's crash in the build log fails"
+printf 'make[2]: *** [Makefile:12: example] Terminated\nmake: *** [all] Error 2\n' > "$D/build.log"
+tool_logs_ok "termlog" "$D"; expect fail "tool_logs_ok: a recipe Make reports as Terminated (a signal) fails"
+printf 'make[1]: *** [Makefile:5: gen] Error 139\n' > "$D/build.log"
+tool_logs_ok "statuslog" "$D"; expect fail "tool_logs_ok: a signal-encoded status (Error 139) fails"
+printf 'make[1]: *** [Makefile:5: gen] Error 1\n' > "$D/build.log"
+tool_logs_ok "err1log" "$D"; expect pass "tool_logs_ok: an ordinary Error 1 is not a crash"
+mkdir -p "$D/CMakeFiles"; rm "$D/build.log"; printf -- '- kind: "try_compile-v1"\n  stdout: |\n    Segmentation fault (core dumped)\n' > "$D/CMakeFiles/CMakeConfigureLog.yaml"
+tool_logs_ok "yamllog" "$D"; expect fail "tool_logs_ok: a crash in CMake's CMakeConfigureLog.yaml fails"
+rm "$D/CMakeFiles/CMakeConfigureLog.yaml"; printf 'Segmentation fault\n' > "$D/CMakeFiles/CMakeOutput.txt"
+tool_logs_ok "txtlog" "$D"; expect fail "tool_logs_ok: a crash in a .txt under CMakeFiles fails"
+rm "$D/CMakeFiles/CMakeOutput.txt"
 printf 'ok\n' > "$D/build.log"; tool_logs_ok "cleanlog" "$D"; expect pass "tool_logs_ok: a log without a crash passes"
 newdir tree-empty
 objects_by_lean "empty" "$D" 1 "$L"; expect fail "objects_by_lean: no objects where at least one is expected fails"

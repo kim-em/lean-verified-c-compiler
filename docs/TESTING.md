@@ -904,15 +904,24 @@ lean-cc, and nothing else (it refuses any other compiler), with that
 directory removed from `PATH` (so lean-cc's own host gcc is the host's),
 and records each invocation's arguments, working directory, diagnostics,
 exit status and, after a success, the SHA-256 of each output as lean-cc
-left it. Each invocation is judged on its own record, after a successful
+left it. It checks each output while it still exists, before the build
+system can read or delete it: an object or an executable without
+lean-cc's `__vcc_` symbols (assembly without its `__vcc_` labels) fails
+that compile, with status 99; the one exception is lean-cc's empty object
+for a unit that defines nothing (Automake's dependency probes), which has
+no symbol at all (gcc's has its file symbol) and no contents beyond notes. Each invocation is judged on its own record, after a successful
 build as well as a failed one: a crash, a signal, a timeout, an internal
 error, a preprocessor-subprocess failure (`[cpp.failed]` and the other
 `cpp.*` infrastructure diagnostics), a host tool's crash that lean-cc
 reports with its own status 1 (`'gcc' failed with exit status 139`) or any
 crash marker (`Segmentation fault`, `core dumped`, `terminated by signal`,
-collect2's `ld terminated`, `internal compiler error`), whatever the exit
-status, fails, whatever expected rejections the same build has; the build
-tools' own logs must show no crash marker either (a sub-make's crash).
+collect2's `ld terminated`, `internal compiler error`, and Make's report
+of a recipe killed by a signal, `*** [TARGET] Terminated` and the like, or
+a signal-encoded `Error N`, N >= 126), whatever the exit status, fails,
+whatever expected rejections the same build has; the build tools' own
+logs must show no crash marker either (a sub-make's crash): every `*.log`
+and `*.yaml` (CMake's `CMakeConfigureLog.yaml`) and every `*.txt` under
+`CMakeFiles` or `meson-logs`.
 Every invocation that exits 1 needs a recognised reason: a clean
 rejection, whose slice reasons match its own intake-id lines, whose
 frontend rejection has its error with an id, and whose refused option
@@ -943,6 +952,15 @@ against `tests/MANIFEST` afterwards, so a regenerated script fails. After
 `mini.h` is touched, Autoconf's `make check` and Meson's `ninja` must
 rebuild every object (all four include it).
 
+Everything is built in a private workspace, a `mktemp -d` directory (mode
+0700) under `TMPDIR` resolved with `realpath -e` (absolute, no symbolic
+link; one with whitespace or a newline is refused), which is the working
+directory, too; the self-tests run their deliberate crashes there, with
+core dumps off. Only at the end are the workspace's logs copied into
+`OUTDIR`, as plain files, into a new `OUTDIR/logs.XXXXXX` written from
+inside it; the workspace is then removed. So nothing is built in `OUTDIR`,
+and another process adding an entry to it cannot redirect a write.
+
 Deletion is safe by construction (PR 50's second review): the harness
 and the self-tests remove only directories they made with `mktemp -d` in
 the same run (one helper, which refuses any other path). A caller's
@@ -950,13 +968,13 @@ the same run (one helper, which refuses any other path). A caller's
 created) or be an empty real directory, checked after stripping trailing
 slashes and resolving its parent; a symbolic link (with or without a
 trailing slash), a file, a non-empty directory (whatever its entries'
-names) or one that cannot be listed is refused. The harness verifies the
+names), one that cannot be listed, or a path with a newline is refused. The harness verifies the
 pinned trees against the checked-in `tests/MANIFEST` whatever
 `BENCH_MANIFEST` says, pins CMake's generator (`Unix Makefiles`), bounds
 the demonstration programs with a timeout, and, under
 `BUILD_SYSTEMS_REQUIRE=toy` (CI) or `toy,real` (nightly), fails a part
 that cannot run instead of skipping it. `tests/build-systems/selftest.sh`
-(run by `tests/run.sh`) tests each of these (PR 50's first four reviews).
+(run by `tests/run.sh`) tests each of these (PR 50's first five reviews).
 
 There is no fallback to another compiler (PLAN.md, *Goal*: "There is no
 fallback path that would hide a failure"; *Testing* item 7: zero
