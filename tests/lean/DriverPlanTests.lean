@@ -281,8 +281,11 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard linkRef ["-fvcc-require-image-check", "a.c"] == none
 #guard (linkRef ["-fvcc-require-image-check", "-pie", "a.c"]).map (·.startsWith "lean-cc: -fvcc-require-image-check: -pie") == some true
 #guard (linkRef ["-nostdlib", "-pie", "a.c"]).map (·.startsWith "lean-cc: '-pie' is not supported") == some true
--- Only links of C compiled here are concerned.
-#guard linkRef ["-fvcc-require-image-check", "a.o"] == none
+-- Only links of C compiled here are concerned, and, under
+-- -fvcc-require-image-check, a final link of objects alone, which the
+-- driver cannot check, is refused (PR 21's ninth review).
+#guard (linkRef ["-fvcc-require-image-check", "a.o"]).map (·.startsWith "lean-cc: -fvcc-require-image-check: a link of objects with no C source") == some true
+#guard linkRef ["a.o"] == none
 #guard linkRef ["-fvcc-require-image-check", "-c", "a.c"] == none
 #guard linkRef ["-pie", "-nostdlib", "-S", "a.c"] == none
 #guard (ok ["a.c", "-pie"]).map (fun o => (hostLink o).items) ==

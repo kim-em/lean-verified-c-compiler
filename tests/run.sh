@@ -182,6 +182,28 @@ if "$cc" -fvcc-require-image-check -r "$fx/a.c" "$fx/b.c" -o "$out/stage/comb.o"
    && readelf -h "$out/stage/comb.o" 2>/dev/null | grep -q "Type: *REL" && ! nm "$out/stage/comb.o" | grep -q " _start$"; then
   gcc "$out/stage/comb.o" -o "$out/stage/comb" && check_run "-r of C: a relocatable object (unchecked), linked by gcc, runs" "$out/stage/comb"
 else fail "-r of C: $(head -3 "$out/stage.err")"; fi
+#     PR 21's ninth review: the final link of that partial object alone
+#     cannot be checked (the driver does not know its units), so
+#     -fvcc-require-image-check refuses it, before anything runs (no
+#     disassembler needed), and publishes nothing; without the flag it
+#     links, with a note.
+if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$out/stage/comb.o" -o "$out/stage/comb-app" 2>"$out/stage.err"; then
+  fail "delivery: a final link of a partial object alone must be refused under -fvcc-require-image-check"
+elif grep -q "a link of objects with no C source in this invocation" "$out/stage.err" && [ ! -e "$out/stage/comb-app" ]; then
+  pass "delivery: a final link of objects alone (a lean-cc -r object) is refused under -fvcc-require-image-check"
+else fail "delivery: object-only link: $(head -3 "$out/stage.err")"; fi
+"$cc" "$out/stage/comb.o" -o "$out/stage/comb-app" 2>"$out/stage.err" \
+  && grep -q "note: .*comb-app: the linked-image check was not run: a link of objects" "$out/stage.err" \
+  && check_run "delivery: a final link of objects alone links, with a note that it is not checked" "$out/stage/comb-app" \
+  || fail "delivery: object-only link without the flag: $(head -3 "$out/stage.err")"
+#     PR 21's ninth review: the staging name is short, so an output name
+#     of 244 bytes (valid, too long for a suffix) is checked and published.
+long=$(printf 'x%.0s' $(seq 1 244))
+"$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$out/stage/$long" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
+  && ! ls -a "$out/stage" | grep -q "lean-cc" \
+  && check_run "delivery: an output name of 244 bytes is checked and published" "$out/stage/$long" \
+  || fail "delivery: a 244-byte output name: $(head -3 "$out/stage.err")"
+rm -f "$out/stage/$long"
 #     The standalone check replays the unit's frontend options.
 printf '#ifndef VAL\n#define VAL 1\n#endif\nint main(void) { return VAL; }\n' > "$out/stage/val.c"
 "$cc" -c -DVAL=2 "$out/stage/val.c" -o "$out/stage/val.o" && ld -static --emit-relocs "$out/start.o" "$out/stage/val.o" -o "$out/stage/val"

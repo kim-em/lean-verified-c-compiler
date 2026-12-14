@@ -304,7 +304,24 @@ theorem link_refusals : True := by
     (linkRef ["-fvcc-require-image-check", a, "a.c"]).isSome)) [true, true, true]
   run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [true, true, true, true, false, true, false, false, false]
   run_tac expectEq ((linkRef ["-nostdlib", "-pie", "a.c"]).isSome, (linkRef ["a.c"]).isSome,
-    (linkRef ["-fvcc-require-image-check", "a.o"]).isSome) (true, false, false)
+    (linkRef ["a.o"]).isSome) (true, false, false)
+  trivial
+
+def objectOnly (args : List String) : Option Bool := (ok args).map objectOnlyLink
+
+/-- **A final link of objects alone under `-fvcc-require-image-check`**
+(PR 21's ninth review): the driver does not know their units (an object
+of `lean-cc -r` among them), so it cannot check the image and refuses
+the link; without the flag it links (with a note, `objectOnlyNote`). A
+link with a C source, a partial link, `-c`, and a link of assembly or of
+libraries alone are not such links. -/
+theorem object_only_links : True := by
+  run_tac expectEq ([["a.o"], ["partial.o", "-o", "app"], ["lib.a"], ["-nostdlib", "a.o"], ["a.o", "-lm"]].map fun a =>
+    (linkRef ("-fvcc-require-image-check" :: a)).isSome) [true, true, true, true, true]
+  run_tac expectEq ([["a.c", "b.o"], ["-r", "a.o"], ["-c", "a.o"], ["x.s"], ["-lm"]].map fun a =>
+    (linkRef ("-fvcc-require-image-check" :: a)).isSome) [false, false, false, false, false]
+  run_tac (expectEq ([["a.o"], ["a.c", "b.o"], ["-r", "a.o"], ["-c", "a.o"], ["x.s"]].map objectOnly)
+    [some true, some false, some false, some false, some false])
   trivial
 
 /-- The effective link options decide (`uncheckedReason`, PR 21's fourth
@@ -498,6 +515,27 @@ theorem staged_writes_named : True := by
   run_tac expectEq (((namedFor ["-MD", "-MF", "app", "a.c", "-o", "app"]).map (·.contains "app")),
     ((namedFor ["--time-report=app", "a.c", "-o", "app"]).map (·.contains "app")),
     ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
+  trivial
+
+/-- PR 21's ninth review: the staging name is short and independent of
+the output's, in the output's directory. For an output named by 244
+bytes (a valid name, too long for a suffix), with the process's first
+staging name taken: whether the staging path is in the directory, its
+name `.lean-cc-PID-1.tmp`, shorter than 40 bytes. -/
+def longStaging : IO (Bool × Bool × Bool) := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-stage.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  try
+    IO.FS.writeFile (d ++ "/" ++ stagingName (← IO.Process.getPID).toNat 0) ""
+    let p ← stagingPath (d ++ "/" ++ String.ofList (List.replicate 244 'x'))
+    let fp := System.FilePath.mk p
+    let name := fp.fileName.getD ""
+    return (fp.parent.map (·.toString) == some d, name.startsWith ".lean-cc-" && name.endsWith "-1.tmp", name.utf8ByteSize < 40)
+  finally
+    IO.FS.removeDirAll d
+
+theorem staging_name_short : True := by
+  run_tac do expectEq (← longStaging) (true, true, true)
   trivial
 
 /-! PR 21's seventh review: the alias check of every auxiliary write

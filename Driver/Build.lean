@@ -798,16 +798,28 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
 creating one. -/
 def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
 
+/-- The staging name in a directory: `.lean-cc-PID-N.tmp`, short and
+independent of the output's name (PR 21's ninth review: a valid output
+name near the file system's name-length limit would not fit with a
+suffix). -/
+def stagingName (pid n : Nat) : String := s!".lean-cc-{pid}-{n}.tmp"
+
 /-- The staging path of a link to `out`: a hidden file in `out`'s
 directory (so that publishing it is a `rename` within one file system),
-named after this process. -/
+named after this process (`stagingName`), with the first `N` whose name
+is not taken. -/
 def stagingPath (out : String) : IO String := do
   let fp := System.FilePath.mk out
   let dir := (fp.parent.map (·.toString)).getD ""
-  let name := fp.fileName.getD "a.out"
   let pid ← IO.Process.getPID
-  let staged := s!".{name}.lean-cc-{pid}.tmp"
-  return if dir.isEmpty then staged else (System.FilePath.mk dir / staged).toString
+  let path (n : Nat) := if dir.isEmpty then stagingName pid.toNat n else (System.FilePath.mk dir / stagingName pid.toNat n).toString
+  for n in List.range 100 do
+    -- Taken: any entry, a dangling symbolic link included (not followed).
+    let taken ← match ← (System.FilePath.symlinkMetadata (path n)).toBaseIO with
+      | .ok _ => pure true
+      | .error _ => pure false
+    unless taken do return path n
+  die s!"lean-cc: {out}: no free staging name in its directory ({path 0} to {path 99} all exist)"
 
 /-- `p` is a symbolic link itself (not followed). -/
 def isSymlink (p : String) : IO Bool := do
@@ -1169,13 +1181,27 @@ def uncheckedReason (o : Options) : Option String :=
   else if effectiveLazy items then some "-z lazy binds the C library's functions lazily"
   else none
 
-/-- Why a link of C compiled here cannot go ahead, decided before anything
-runs: an effective `-pie` with a freestanding link (the check reads
-static non-PIE executables), and, under `-fvcc-require-image-check`, a
-link outside the check's scope (`uncheckedReason`). A partial link
-(`-r`, `isPartialLink`) is an object, checked when it is linked. -/
+/-- A final link of objects (or archives) with no C source in this
+invocation (PR 21's ninth review): the driver does not know the objects'
+units (objects compiled earlier by `lean-cc -c`, or a partial link
+`lean-cc -r` of C), so it cannot run the linked-image check on the
+image. -/
+def objectOnlyLink (o : Options) : Bool :=
+  o.mode == .link && !isPartialLink o && !o.inputs.any (·.lang == .c) &&
+    o.inputs.any fun i => i.lang == .object || i.lang == .archive
+
+/-- Why a link cannot go ahead, decided before anything runs: under
+`-fvcc-require-image-check`, a final link of objects with no C source
+(`objectOnlyLink`, which the driver cannot check; PR 21's ninth review);
+and for a link of C compiled here, an effective `-pie` with a
+freestanding link (the check reads static non-PIE executables), and,
+under `-fvcc-require-image-check`, a link outside the check's scope
+(`uncheckedReason`). A partial link (`-r`, `isPartialLink`) is an object,
+which the check does not cover: a final link of it is `objectOnlyLink`. -/
 def linkRefusal (o : Options) : Option String :=
-  if o.mode != .link || !o.inputs.any (·.lang == .c) || isPartialLink o then none
+  if o.requireImageCheck && objectOnlyLink o then
+    some "lean-cc: -fvcc-require-image-check: a link of objects with no C source in this invocation: the driver does not know the units they were compiled from (an object of lean-cc -c or -r included), so the linked-image check cannot run (docs/DRIVER.md); link the .c sources in one invocation, or check the image with lean-cc --check-image=FILE --c-unit=FILE.c..."
+  else if o.mode != .link || !o.inputs.any (·.lang == .c) || isPartialLink o then none
   else if isFreestanding o && effectivePie o.items == some true then
     some (rejectMsg "-pie" "a freestanding link (-nostdlib) of C is static and non-PIE, the executables the linked-image check reads")
   else if o.requireImageCheck && !isFreestanding o then
@@ -1188,6 +1214,13 @@ cannot read (`uncheckedReason` gives `why`): printed on standard error,
 so that the check is never skipped silently. -/
 def uncheckedNote (out why : String) : String :=
   s!"lean-cc: note: {out}: the linked-image check was not run: {why}, outside the check's scope (docs/TRUST.md); -fvcc-require-image-check refuses such a link"
+
+/-- The note for a final link of objects with no C source in this
+invocation (`objectOnlyLink`), which the driver does not check: printed on
+standard error, so that the check is never skipped silently (PR 21's
+ninth review). -/
+def objectOnlyNote (out : String) : String :=
+  s!"lean-cc: note: {out}: the linked-image check was not run: a link of objects with no C source in this invocation (the driver does not know their units); check it with lean-cc --check-image={out} --c-unit=FILE.c...; -fvcc-require-image-check refuses such a link"
 
 /-! ## Informational queries -/
 
