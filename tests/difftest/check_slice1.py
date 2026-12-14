@@ -49,7 +49,7 @@ TOKEN = re.compile(r"""
 INT_LIT = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)$")
 # With --allow ints: the integer types, casts to them, sizeof and
 # suffixed constants (the integer-types slice).
-INT_KEYWORDS = {"char", "short", "long", "signed", "unsigned", "sizeof"}
+INT_KEYWORDS = {"_Bool", "char", "short", "long", "signed", "unsigned", "sizeof"}
 INT_LIT_SUFFIX = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)([uU](l|L|ll|LL)?|(l|L|ll|LL)[uU]?)?$")
 
 

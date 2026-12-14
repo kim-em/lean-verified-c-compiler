@@ -30,6 +30,7 @@ char n_ret_c(long v);
 short n_ret_s(unsigned v);
 unsigned short n_ret_us(long v);
 unsigned n_ret_u(long v);
+_Bool n_ret_b(long v);
 int n_calls(void);
 int n_out(int k);
 
@@ -97,6 +98,11 @@ int main(int argc, char **argv) {
           "n_ret_sc result through the probe");
     check((unsigned short)call6((void *)n_ret_us, -f, 0, 0, 0, 0, 0) == (unsigned short)-f,
           "n_ret_us result through the probe");
+    /* A _Bool result: the whole low byte is 0 or 1 (psABI: bits 1 to 7
+       are zero), for an argument nonzero only above its low 32 bits too. */
+    check(n_ret_b(v) == (_Bool)v && n_ret_b((long)f << 40) == (_Bool)((long)f << 40), "n_ret_b result");
+    check((unsigned char)call6((void *)n_ret_b, (long)v << 32, 0, 0, 0, 0, 0) == (_Bool)((long)v << 32),
+          "n_ret_b result through the probe: bits 1 to 7 zero");
   }
   check(n_calls() == 0, "n_calls: narrow results with garbage above their width, widened by the caller");
   int out = n_out(0);

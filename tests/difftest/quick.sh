@@ -89,7 +89,7 @@ py "$here/gen_slice1.py" --seed 3 > "$out/noints.c"
 if grep -q 'unsigned long long' "$out/ints.c" && ! py "$here/check_slice1.py" "$out/ints.c" >/dev/null \
    && py "$here/check_slice1.py" --allow ints "$out/ints.c" >/dev/null \
    && [ "$(grep -c '^static void dt_ints' "$out/ints.c")" -ge 1 ] \
-   && diff <(sed '/^static void dt_ints/,/^}/d' "$out/ints.c" | grep -v -E '^(static [a-z ]+ dt_h[0-9]+|  dt_ints[0-9]+\(\);|/\*|   generator)') \
+   && diff <(sed '/^static void dt_ints/,/^}/d' "$out/ints.c" | grep -v -E '^(static [A-Za-z_ ]+ dt_h[0-9]+|  dt_ints[0-9]+\(\);|/\*|   generator)') \
            <(grep -v -E '^(/\*|   generator)' "$out/noints.c") > /dev/null
 then pass "feature ints: the integer types, admitted lexically only with --allow ints, the rest of the program unchanged"
 else fail "feature ints: generator or lexical check"; fi

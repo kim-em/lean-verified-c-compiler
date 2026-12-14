@@ -545,7 +545,14 @@ operands promote to `int`, so `65535 * 65535` overflows (p21,
 `UB51b_shift_too_large`); `LLONG_MIN / -1` (p23,
 `UB045c_quotient_not_representable`); `unsigned char` operands add in
 `int`, so `255 + 1 == 256` (p24, `Specified(1)`); `unsigned long` wraps
-(p25, `Specified(15)`).
+(p25, `Specified(15)`). Probes p31 and p32 (milestone 4, `_Bool`) are outside
+the overlap for the same reason: a conversion to `_Bool` compares with 0
+rather than truncating, so `(_Bool)256 + (_Bool)-1 + (_Bool)0 + 10` is
+12 (p31, `Specified(12)`; the semantics' `toBool`), and a byte 2 stored
+into a `_Bool` through `unsigned char` and read back as `_Bool` is not a
+representation of a `_Bool` value (C17 6.2.6.1p5), so the read is
+undefined (p32, `UB012_lvalue_read_trap_representation`; the semantics
+has no `Decode.bool` rule for it).
 
 ## The probes
 
@@ -581,12 +588,14 @@ allocator puts the objects.
 | p28_switch_indet | `switch` on an uninitialised `int` | outside the overlap; C11 expectation every (6.7.9p10; `Step.switchUB`) | every | `UB_CERB004_unspecified__switch` | outside the overlap, not counted |
 | p29_goto_back_reenter | backward `goto` out of a block and in again | outside the overlap; C11 expectation none, 3 (6.8.6.1, 6.2.4p6) | none | `Specified(3)` | outside the overlap, not counted |
 | p30_switch_continue | `continue`/`break` in a `switch` in a `for` loop | outside the overlap; C11 expectation none, 312 (6.8.6.2, 6.8.6.3) | none | `Specified(312)` | outside the overlap, not counted |
+| p31_bool_conv | conversions to `_Bool` of 256, -1 and 0 | outside the overlap; C11 expectation none, 12 (6.3.1.2; `toBool`) | none | `Specified(12)` | outside the overlap, not counted |
+| p32_bool_trap_byte | byte 2 stored through `unsigned char`, read as `_Bool` | outside the overlap; C11 expectation every (6.2.6.1p5; no `Decode.bool` rule) | every | `UB012_lvalue_read_trap_representation` | outside the overlap, not counted |
 
-Summary (also printed by the script): 30 probes, 18 in the overlap. Of
+Summary (also printed by the script): 32 probes, 18 in the overlap. Of
 those, 15 agree on the category (p15 and p17 permit different values) and
 3 are known disagreements: p04 (Cerberus explores one placement) and p07,
 p09 (Cerberus more permissive than C11). p18 is outside the overlap; its
-C11 expectation (`every`) differs from Cerberus's `none`. p20-p30 are
+C11 expectation (`every`) differs from Cerberus's `none`. p20-p32 are
 outside the overlap; each C11 expectation is Cerberus's category. None was
 unsupported or hit the bound, and every result matches
 `tests/cerberus/EXPECTED`.

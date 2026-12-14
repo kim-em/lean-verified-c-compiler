@@ -43,4 +43,16 @@ x_ext2:
 	want	%ecx, -1, 8
 	ret
 	.size	x_ext2, .-x_ext2
+/* int x_extb(_Bool a, _Bool b, _Bool c), called with (1, 0, 1): each 0
+   or 1 in its low 32 bits (the psABI fixes bits 1 to 7; GCC callers
+   extend to 32 bits, and Clang callees rely on it). */
+	.globl	x_extb
+	.type	x_extb, @function
+x_extb:
+	xorl	%eax, %eax
+	want	%edi, 1, 1
+	want	%esi, 0, 2
+	want	%edx, 1, 4
+	ret
+	.size	x_extb, .-x_extb
 	.section	.note.GNU-stack,"",@progbits
