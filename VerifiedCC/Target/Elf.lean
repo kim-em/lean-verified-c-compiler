@@ -1088,15 +1088,17 @@ def dynamicErrors : R Unit := do
       let some s := f.tagSection t ty
         | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
       unless f.loadBacked s do throw (.dynamic s!"the table {nm} names is not loaded from its file contents")
-  f.lookupTableErrors strs
   -- The loader reads the names `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH`
   -- give at their offsets in the dynamic string table: each must be a
-  -- NUL-terminated string of it (PR 21's eighth review).
+  -- NUL-terminated string of it (PR 21's eighth review);
+  -- checked before the version requirements, which name `DT_NEEDED`
+  -- entries (PR 21's eleventh review).
   for (t, v) in f.dynamic do
     if t == 1 || t == 15 || t == 29 then
       match str f.bytes strs.index strs v with
       | .ok _ => pure ()
       | .error _ => throw (.dynamic s!"dynamic tag {hex t}: an offset that names no string of the dynamic string table")
+  f.lookupTableErrors strs
   -- The program-header table, which the loader reads at `AT_PHDR` (the
   -- kernel's address for `e_phoff`: in the first loadable segment), is
   -- mapped from the file there; a `PT_PHDR`, from which glibc computes
