@@ -618,7 +618,7 @@ theorem dyn_reloc_meta : True := by
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400118 }) (sections := dynSecsWith 4 fun s => { s with flags := 3 }))) (some (.dynReloc 8 0 "its field at 0x400118 meets the dynamic loader's metadata"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400140 }) (sections := dynSecsWith 7 fun s => { s with flags := 0x43 }))) (some (.dynReloc 8 0 "its field at 0x400140 meets the dynamic loader's metadata"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400130 }) (sections := dynSecsWith 5 fun s => { s with flags := 3 }))) (some (.dynReloc 8 0 "its field at 0x400130 meets the dynamic loader's metadata"))
-  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400130 }) (sections := dynSections.map fun s =>
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.filter (·.1 != 1)) (dynRel := { copy5 with type := 6, offset := 0x400130 }) (sections := dynSections.map fun s =>
     if s.index == 4 then { s with size := 24 } else if s.index == 5 then { s with flags := 3, type := 1 } else s))) (some (.dynReloc 8 0 "its field at 0x400130 meets the dynamic loader's metadata"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400178 }) (sections := dynSections ++ [dsec 10 ".gnu.hash" 0x6ffffff6 3 0x400178 8]))) (some (.dynReloc 8 0 "its field at 0x400178 meets the dynamic loader's metadata"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400178 }) (sections := dynSections ++ [dsec 10 ".gnu.version" 0x6fffffff 3 0x400178 8]))) (some (.dynReloc 8 0 "its field at 0x400178 meets the dynamic loader's metadata"))
@@ -879,6 +879,81 @@ unaligned address would round out to one. -/
 theorem dyn_relro_empty : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x405000 0x1000, emptySeg])) [.relroUnmapped 0x405000 0x407000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405000 (relroSz := 0x2000) (loads := [seg 2 0x405000 0x1000, { emptySeg with memsz := 1 }])) []
+  trivial
+
+/-! ### PR 21's eighth review -/
+
+/-- `dynF`'s bytes with its dynamic string table (`0x400128`, 20 bytes)
+all `'a'` but byte `nul`. -/
+def strBytes (nul : Nat) : ByteArray :=
+  ⟨(dynBytes).toList.toArray.mapIdx fun i b =>
+    if 0x128 ≤ i && i < 0x13c then (if i == 0x128 + nul then 0 else 0x61) else b⟩
+
+/-- `dynTagsOk` with its `DT_NEEDED` at offset `v`. -/
+def neededAt (v : Nat) : List (Nat × Nat) := dynTagsOk.filter (·.1 != 1) ++ [(1, v)]
+
+/-- **The dependency and search-path names are strings of the dynamic
+string table**: `DT_NEEDED` at the table's last byte (a NUL) passes, past
+its end it is refused; with the table's only NUL at offset 5, `DT_NEEDED`
+at 1 passes and at 6 runs past the table (not NUL-terminated); a
+`DT_RPATH` or `DT_RUNPATH` past the table is refused, inside it passes. -/
+theorem dyn_name_offsets : True := by
+  run_tac expectEq (dynErr (dynF (tags := neededAt 19))) none
+  run_tac expectEq (dynErr (dynF (tags := neededAt 20))) (some (.dynamic "dynamic tag 0x1: an offset that names no string of the dynamic string table"))
+  run_tac expectEq (dynErr (dynF (bytes := strBytes 5) (tags := neededAt 1))) none
+  run_tac expectEq (dynErr (dynF (bytes := strBytes 5) (tags := neededAt 6))) (some (.dynamic "dynamic tag 0x1: an offset that names no string of the dynamic string table"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(15, 3)]))) none
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(15, 0x1000)]))) (some (.dynamic "dynamic tag 0xf: an offset that names no string of the dynamic string table"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(29, 0)]))) none
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(29, 20)]))) (some (.dynamic "dynamic tag 0x1d: an offset that names no string of the dynamic string table"))
+  trivial
+
+/-- **An oversized version count is refused before it is walked**: a
+`DT_VERNEEDNUM` of 32 (the table's size) is walked, 33 is larger than
+the table, and so are `2 ^ 40` and a `DT_VERDEFNUM` of `2 ^ 48`: these
+would exhaust memory or time if the reader built the list of entries
+first (the small counts come first, so that a reader without the bound
+fails there, not by exhausting memory). -/
+theorem dyn_version_count : True := by
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.map fun (t, v) => if t == 0x6fffffff then (t, 32) else (t, v)))) (some (.dynamic "DT_VERNEED: the chain of entries is not DT_VERNEEDNUM long"))
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.map fun (t, v) => if t == 0x6fffffff then (t, 33) else (t, v)))) (some (.dynamic "DT_VERNEEDNUM is larger than the table"))
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.map fun (t, v) => if t == 0x6fffffff then (t, 2 ^ 40) else (t, v)))) (some (.dynamic "DT_VERNEEDNUM is larger than the table"))
+  run_tac (expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffff0) ++ [(0x6ffffffc, 0x400258), (0x6ffffffd, 2 ^ 48)])
+    (sections := dynSections ++ (lkSections.filter (·.index < 12)) ++ [dsec 13 ".gnu.version_d" 0x6ffffffd 2 0x400258 32 5 1 0])))
+    (some (.dynamic "DT_VERDEFNUM is larger than the table")))
+  trivial
+
+/-- `dynF` with `DT_DEBUG` and its loadable segment read-only. -/
+def debugRo : Elf.File :=
+  { dynF (tags := dynTagsOk ++ [(21, 0)]) with
+    segments := (dynF).segments.map fun (g : Elf.Segment) => if g.type == Elf.PT_LOAD then { g with flags := 4 } else g }
+
+/-- **`DT_DEBUG` needs a writable dynamic section**: the loader writes
+the debugger's pointer there. `dynF`'s dynamic section is in its
+writable loadable segment and passes with `DT_DEBUG`; in a read-only
+one it is refused with `DT_DEBUG`, and passes without. -/
+theorem dyn_debug_writable : True := by
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(21, 0)]))) none
+  run_tac expectEq (dynErr debugRo) (some (.dynamic "DT_DEBUG: the dynamic section is not in a writable loadable segment"))
+  run_tac expectEq (dynErr { debugRo with dynamic := dynTagsOk }) none
+  trivial
+
+/-- A GNU hash table at `0x400210` with `bloom` Bloom words (one
+bucket, `labs` and `environ` hashed), and its section. -/
+def ghBytes (bloom : Nat) : List UInt8 :=
+  pad (le 4 1 ++ le 4 1 ++ le 4 bloom ++ le 4 6 ++ (List.range bloom).flatMap (fun _ => le 8 0xff) ++
+    le 4 1 ++ le 4 2 ++ le 4 3) 0x68
+
+def ghF (bloom : Nat) : Elf.File :=
+  lkF (bytes := ghBytes bloom) (tags := dynTagsOk ++ [(0x6ffffef5, 0x400210)])
+    (sections := dynSections ++ [dsec 11 ".gnu.hash" 0x6ffffff6 2 0x400210 (28 + 8 * bloom) 4 0 0])
+
+/-- **The GNU hash Bloom word count is a power of two** (glibc's
+`_dl_setup_hash` asserts it): 1, 2 and 4 words pass, 3 and 6 are
+refused. -/
+theorem dyn_gnu_bloom : True := by
+  run_tac expectEq (([1, 2, 4, 3, 6] : List Nat).map fun n => dynErr (ghF n)) ([none, none, none, some (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two"),
+      some (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two")])
   trivial
 
 end VerifiedCC.Target.ElfTests

@@ -630,6 +630,12 @@ asks the loader for no more than that (`dynamicErrors`):
   and `DT_VERDEF` the one section of their table's type, loaded from its
   contents, and what the loader walks there stays inside it
   (`lookupTableErrors`; PR 21's seventh review);
+* the names the loader reads by offset in the dynamic string table
+  (`DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`) are NUL-terminated strings of
+  it (PR 21's eighth review);
+* with `DT_DEBUG`, whose value the loader writes before `e_entry`, the
+  dynamic section is in a writable loadable segment (PR 21's eighth
+  review);
 * the program-header table, which the loader reads at `AT_PHDR`, is
   mapped from the file by the first loadable segment (readable), and a
   `PT_PHDR` is that table at that address (PR 21's seventh review);
@@ -820,7 +826,8 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
   and `nchain` (the dynamic symbol count), then exactly the buckets and
   chains, each entry a symbol index below `nchain`;
 * `DT_GNU_HASH` (`SHT_GNU_HASH`): `nbuckets` and the Bloom filter's word
-  count nonzero, the shift below 64, `symoffset` at most the symbol
+  count nonzero, the word count a power of two (glibc's `_dl_setup_hash`
+  asserts it; PR 21's eighth review), the shift below 64, `symoffset` at most the symbol
   count, then the filter, the buckets and the chain, a word per hashed
   symbol from `symoffset` on, none past the last dynamic symbol; a
   bucket is 0 or the index of a hashed symbol, and the last chain word
@@ -830,7 +837,8 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
   defines (the loader indexes its version array, of that size, with it;
   a `DT_VERSYM` without either is refused);
 * `DT_VERNEED` (`SHT_GNU_VERNEED`) and `DT_VERDEF` (`SHT_GNU_VERDEF`),
-  with their counts `DT_VERNEEDNUM` and `DT_VERDEFNUM`: the loader
+  with their counts `DT_VERNEEDNUM` and `DT_VERDEFNUM` (at most the
+  table's size, checked before the walk; PR 21's eighth review): the loader
   follows `vn_next`/`vd_next` and `vna_next`/`vda_next` until one is 0;
   the reader follows exactly the count of entries (`vn_cnt`/`vd_cnt`
   auxiliary entries each, at least one), each inside the table, the last
@@ -861,6 +869,10 @@ def lookupTableErrors (strs : Section) : R Unit := do
     unless nb > 0 && bloom > 0 && f.secWord s 12 4 < 64 && chain ≤ s.size && (s.size - chain) % 4 == 0 &&
         off + nc ≤ nsyms do
       throw (.dynamic "DT_GNU_HASH: the header is not the table's filter, buckets and chain")
+    -- glibc's `_dl_setup_hash` asserts the Bloom word count is a power of
+    -- two (it masks indices with it; PR 21's eighth review).
+    unless bloom &&& (bloom - 1) == 0 do
+      throw (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two")
     for i in List.range nb do
       let v := f.secWord s (16 + 8 * bloom + 4 * i) 4
       unless v == 0 || (off ≤ v && v < off + nc) do throw (.dynamic s!"DT_GNU_HASH: bucket {i} is no hashed symbol")
@@ -876,6 +888,10 @@ def lookupTableErrors (strs : Section) : R Unit := do
     let some s := f.tagSection tag ty | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
     let some n := f.tag numTag | throw (.dynamic s!"{nm} without {nm}NUM")
     if n == 0 then throw (.dynamic s!"{nm}NUM is 0")
+    -- Each entry starts past the last (a nonzero link) and ends inside the
+    -- table, so there are at most `s.size` of them: a larger count is
+    -- refused before it is walked (PR 21's eighth review).
+    unless n ≤ s.size do throw (.dynamic s!"{nm}NUM is larger than the table")
     let mut p := 0
     let mut hi := 0
     for i in List.range n do
@@ -928,6 +944,12 @@ def dynamicErrors : R Unit := do
   unless ds.alloc && dg.vaddr == ds.addr && dg.filesz == ds.size do
     throw (.dynamic "PT_DYNAMIC is not the dynamic section")
   unless f.loadBacked ds do throw (.dynamic "the dynamic section is not loaded from its file contents")
+  -- With `DT_DEBUG`, the loader writes the debugger's pointer into the
+  -- dynamic section before the program starts: a loadable segment that
+  -- maps it must be writable (PR 21's eighth review).
+  if f.dynamic.any (·.1 == 21) then
+    unless f.loads.any (fun g => g.write && g.vaddr ≤ ds.addr && ds.addr + ds.size ≤ g.vaddr + g.memsz) do
+      throw (.dynamic "DT_DEBUG: the dynamic section is not in a writable loadable segment")
   for (t, _) in f.dynamic do
     unless knownTags.contains t do throw (.dynamic s!"unsupported dynamic tag {hex t}")
   for t in readTags do
@@ -960,6 +982,14 @@ def dynamicErrors : R Unit := do
         | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
       unless f.loadBacked s do throw (.dynamic s!"the table {nm} names is not loaded from its file contents")
   f.lookupTableErrors strs
+  -- The loader reads the names `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH`
+  -- give at their offsets in the dynamic string table: each must be a
+  -- NUL-terminated string of it (PR 21's eighth review).
+  for (t, v) in f.dynamic do
+    if t == 1 || t == 15 || t == 29 then
+      match str f.bytes strs.index strs v with
+      | .ok _ => pure ()
+      | .error _ => throw (.dynamic s!"dynamic tag {hex t}: an offset that names no string of the dynamic string table")
   -- The program-header table, which the loader reads at `AT_PHDR` (the
   -- kernel's address for `e_phoff`: in the first loadable segment), is
   -- mapped from the file there; a `PT_PHDR`, from which glibc computes

@@ -626,7 +626,9 @@ executables*) passes the linked-image check when the reader
     included, binds to the copy; an `R_X86_64_64` writes `S + A`;
   - writes no other byte of the image, except the `DT_DEBUG` entry of
     `.dynamic` (foreign data: the check refuses a `.dynamic` that meets
-    our pieces, `ImageCheck.dynamicProblems`, PR 21's fourth review);
+    our pieces, `ImageCheck.dynamicProblems`, PR 21's fourth review; with
+    `DT_DEBUG` the reader requires `.dynamic` to be in a writable
+    loadable segment, so the write succeeds, PR 21's eighth review);
   - reads the dynamic section, the dynamic symbol and string tables and
     the relocation tables at the addresses the dynamic section gives,
     which the reader requires to be loaded from the file bytes it decodes
@@ -650,7 +652,12 @@ executables*) passes the linked-image check when the reader
     GNU hash chain ending inside the table, one version index per dynamic
     symbol and each defined by `DT_VERNEED` or `DT_VERDEF`, the version
     chains exactly `DT_VERNEEDNUM`/`DT_VERDEFNUM` long; PR 21's seventh
-    review);
+    review; the GNU hash Bloom word count a power of two, as glibc's
+    `_dl_setup_hash` asserts; PR 21's eighth review);
+  - reads the names of the needed libraries and the search paths
+    (`DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`) at their offsets in the
+    dynamic string table, which the reader requires to be NUL-terminated
+    strings of it (PR 21's eighth review);
   - reads the program headers at `AT_PHDR`, which the kernel gives as
     `e_phoff` in the first loadable segment's mapping: the reader
     requires that segment to be readable and to map the whole table from
