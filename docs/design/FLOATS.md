@@ -214,15 +214,13 @@ it is conforming: an implementation may always decline to contract.
     scope of F6. In between, foreign code may change them, as the psABI
     allows a callee to do if it restores them before returning; such
     executions are covered. This changes the wording of PROFILE.md's
-    *MXCSR* entry (profile change P2, confirmed in R6), and narrows
-    two lines this note does not own: PLAN.md's shared decision
-    ("MXCSR at its default for every covered execution") and
-    PROFILE.md's *Floating point at external calls* row ("external
-    contracts may not change the rounding mode"). The proposed wording
-    for both is in Q4; until it is adopted, the plan's narrower scope
-    governs, and executions in which foreign code changes and restores
-    the control bits are not covered. A callback entered with non-default
-    control bits violates this premise; it is not `envBad`. It is the
+    *MXCSR* entry (profile change P2, confirmed in R6), and widens
+    two lines this note does not own: PLAN.md's shared decision (it
+    said "MXCSR at its default for every covered execution") and
+    PROFILE.md's *Floating point at external calls* row (it said
+    "external contracts may not change the rounding mode"). Both now
+    carry the wording in Q4 (ledger decision 16). A callback entered
+    with non-default control bits violates this premise; it is not `envBad`. It is the
     same kind of premise as "the loader maps the image
     as stated": it relates the model to the hardware. Request R3 asks
     for the Kraken-side counterpart; if Kraken ever models the control
@@ -1608,8 +1606,9 @@ it to be closed.
   doing it). Then the frontend repin, once #41 merges and one float
   library revision builds with both Kraken and the frontend (R7 if
   Kraken must move).
-- **Q4. The scope of the MXCSR premise (PLAN.md and PROFILE.md; not
-  edited here).** Section 3 covers executions in which foreign code
+- **Q4. The scope of the MXCSR premise (PLAN.md and PROFILE.md).**
+  **Resolved: the wider scope was adopted (ledger decision 16), with
+  the wording below.** Section 3 covers executions in which foreign code
   changes the MXCSR control bits and restores them before control
   returns to compiled code, as psABI §3.2.1 allows. PLAN.md and
   PROFILE.md are narrower. **Recommendation: adopt the wider scope**,
