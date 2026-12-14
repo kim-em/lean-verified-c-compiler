@@ -5,7 +5,7 @@ defaultTargets = ["VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
 [[require]]
 name = "Kraken"
 git = "https://github.com/kim-em/kraken"
-rev = "b20d11486cdf6d99aa35d95b69d41e90d2d63a5f"
+rev = "46dc5a28c60e9c4aac5813993d90a1f2a57d3f7d"
 
 [[require]]
 name = "CFrontend"
@@ -13,9 +13,9 @@ git = "https://github.com/kim-em/lean-c-frontend"
 rev = "16f7e47fa58359fba654218f4d0b6c52bb685c57"
 
 [[require]]
-name = "lean-x86-64-asm"
+name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm"
-rev = "49b9461f08014fa88b5c657edb57d7acb6ca33f7"
+rev = "7fc52d3d2848009c479399a951cf7dcad8bf6f31"
 
 [leanOptions]
 autoImplicit = false

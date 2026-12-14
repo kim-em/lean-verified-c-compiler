@@ -4,8 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.Link
 import VerifiedCC.Bridge.Layout
-import LeanX86Asm.Program.Check
-import LeanX86Asm.Program.X86
+import VerifiedAsm.Program.Check
+import X86Asm.Program.X86
 
 /-!
 # The compiled unit: the artifact of the totality theorem
@@ -43,7 +43,7 @@ structure ObjSection where
 
 structure Obj where
   /-- The assembly program the asm library prints. -/
-  asm : LeanX86Asm.Program LeanX86Asm.x86_64
+  asm : VerifiedAsm.Program X86Asm.x86_64
   /-- The asm library's checker accepts it. -/
   checked : asm.check.isEmpty = true
   /-- The same code and data, as the target semantics sees it. -/

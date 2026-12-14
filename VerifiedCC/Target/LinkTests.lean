@@ -238,8 +238,8 @@ def farImage : RawImage where
   symbols := []
 
 theorem reloc_out_of_range :
-    [LeanX86Asm.Encode.BranchSize.near, .short].all (fun bs =>
-      match LeanX86Asm.Encode.encode farCall bs with
+    [X86Asm.Encode.BranchSize.near, .short].all (fun bs =>
+      match X86Asm.Encode.encode farCall bs with
       | .ok f => (f.resolve farL.symValue 0x401000 farL.modValue).toOption.isNone
       | .error _ => true) = true ∧
     (check farL farImage).contains (.code 0x401000) = true := by
@@ -388,6 +388,26 @@ def unitPlt : Component := { unitA with pieces := unitA.pieces.map fun p =>
 `call helper@PLT` needs a PLT, which milestone 3 does not have, so
 `Linked.exe` would leave it unresolved. -/
 theorem plt_call_rejected : errors (link [unitPlt, libc] envRetL) = [.modifier 0x401000 .plt "helper"] := by
+  decide +kernel
+
+/-- `[rip + counter@GOTPCREL]`. -/
+def gotCounter : AddrExpr := { base := some .rip, idx := none, disp := .sym .got "counter", seg := none }
+
+/-- The fixture's unit with its load replaced by `i`. -/
+def unitLoad (i : Instr) : Component := { unitA with pieces := unitA.pieces.map fun p =>
+  { p with dirs := p.dirs.map fun d => if d.directive == .instr loadI then ⟨.instr i, 7⟩ else d } }
+
+/-- **The memory operands of Kraken's scalar SSE, SSE bitwise and FMA3
+operations are checked for relocation modifiers** (the repin to Kraken
+`46dc5a28c`, which added them to `AvxOperation`): `addsd`, `xorpd`,
+`cvtsi2sd` and `vfmadd231sd` from `counter@GOTPCREL(%rip)` need a GOT,
+which milestone 3 does not have, and are rejected. -/
+theorem sse_got_rejected :
+    ([Instr.avx .W64 .W128 (.addsd (.xmm .mm0) (.mem gotCounter)),
+      .avx .W64 .W128 (.xorpd (.avx (.xmm .mm0)) (.mem gotCounter)),
+      .avx .W64 .W128 (.cvtsi2sd .W64 (.xmm .mm0) (.mem gotCounter)),
+      .avx .W64 .W128 (.vfmadd231sd (.xmm .mm0) (.xmm .mm1) (.mem gotCounter))].map
+        fun i => errors (link [unitLoad i, libc] envRetL)) = List.replicate 4 [.modifier 0x401000 .got "counter"] := by
   decide +kernel
 
 /-- A `.data` word holding `counter@tpoff` is rejected too. -/

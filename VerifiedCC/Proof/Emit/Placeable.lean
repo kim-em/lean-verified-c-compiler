@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Emit.TotalText
 
 `unitChecks`' clause `dirPlaceable` asks that every instruction of the
 model has a positive size, that is, that the asm library's encoder
-(`LeanX86Asm.Encode.encode`, near form) encodes it (`instrSize` is `0` on
+(`X86Asm.Encode.encode`, near form) encodes it (`instrSize` is `0` on
 failure; a successful encoding has an opcode). This file proves it of
 every unit and every assignment (`emitUnit_placeable`), with no premise:
 
@@ -35,7 +35,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Emit.Placeable
 
-open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Target LeanX86Asm.Encode
+open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Target X86Asm.Encode
 
 set_option maxRecDepth 10000
 
@@ -76,7 +76,10 @@ macro "enc_simp" : tactic => `(tactic| simp (config := {decide := true}) [encode
   encodeMem, withModRM, rexOf, disp32, Reg64.num, Arg.isMem, NormInstr.notrackOk, NormInstr.hasMem,
   Mnem.sizeless, Mnem.usesAddrSize, Mnem.lockable, sizeBits, opc8, RegField.ofReg, regInfo, Arg.hasSeg, rmOf,
   immZ, imm8s, checkImm, Value.fitsI8, Value.constIn, symField, List.filter_cons, List.filter_nil, withOpReg,
-  plain, relField, isAcc, immRange, RelocKind.withModifier] at *)
+  plain, relField, isAcc, immRange, RelocKind.withModifier, encodeChecks, encodeBody, modifierCheck,
+  Arg.pcTls, Value.pcTls, NormInstr.pushGot, List.findSome?_cons, List.findSome?_nil, Mem.segGot, encodeMemBody,
+  baseDisp]
+  at *)
 
 macro "enc_tac" : tactic =>
   `(tactic| (enc_simp; repeat (first | rfl | (exfalso; omega) | (split <;> enc_simp))))
@@ -84,7 +87,8 @@ macro "enc_tac" : tactic =>
 /-- Evaluate the lowering to the normal form, symbolically. -/
 macro "low_simp" : tactic => `(tactic| simp (config := {decide := true}) [lower, lowerOp, lowerRm, lowerOperand,
   lowerImm, lowerMem, lowerTarget, cexpr, Value.ofConstExpr, lin, Lin.add, Lin.scale, normAddr, atReg, r64,
-  immKind, noPcModifier, NormInstr.hasMem, Mnem.usesAddrSize, signed, i64, relTo] at *)
+  immKind, noPcModifier, NormInstr.hasMem, Mnem.usesAddrSize, signed, i64, relTo, unanchoredPcTls, modifierCheck,
+  Arg.pcTls, Value.pcTls, NormInstr.pushGot, List.findSome?_cons, List.findSome?_nil, fitsImm] at *)
 
 macro "low_tac" : tactic => `(tactic| (low_simp; all_goals first | rfl | exact bmod_self (by omega) (by omega)))
 

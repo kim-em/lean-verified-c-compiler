@@ -400,7 +400,7 @@ units** and **the declared foreign components**:
   fifth reviews);
 * finally our code is read back (`Target/Disasm.lean`), each reading
   compared with the model's instruction normalised and resolved at its
-  address (`LeanX86Asm.Decode.normalise`): by the asm library's decoder
+  address (`X86Asm.Decode.normalise`): by the asm library's decoder
   on the image's bytes (`decodeErrors`: one instruction of the layout's
   size, equal to the model's), and by `objdump -d -z -w --insn-width=16`,
   the independent disassembler (`disasmErrors`: an instruction starts at

@@ -36,7 +36,7 @@ open VerifiedCC.Frontend
 /-! ### `Names1` gives the checker's name conditions -/
 
 section names
-open LeanX86Asm.Names
+open VerifiedAsm.Names
 
 theorem identChar_plain {x : Char} (h : Names1.isIdentChar x = true) : isPlainChar x = true := by
   simp only [Names1.isIdentChar, Names1.isIdentStart, Bool.or_eq_true] at h
@@ -69,7 +69,7 @@ theorem nameOk_sound {s : String} (h : Names1.nameOk s = true) : NameOk s := by
       simp only [isAsciiAlpha, Bool.or_eq_true]
       exact .inl hc
     · intro hm
-      simp only [LeanX86Asm.Check.reservedNames, List.mem_singleton] at hm
+      simp only [VerifiedAsm.Check.reservedNames, List.mem_singleton] at hm
       subst hm; revert hr; decide
     · intro hL
       rw [startsWith_iff, dotL_tl, hs] at hL
@@ -452,7 +452,7 @@ theorem dataNames_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .o
 /-- **`NamesOk.dataRefs`.** -/
 theorem dataRefs_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → ∀ s off,
-      DataItem.addr s off ∈ items.toList → s ∉ LeanX86Asm.Check.reservedNames :=
+      DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames :=
   fun g hg items hi s off hs => (dataNames_of hn hu g hg items hi s off hs).2.1
 
 /-! #### References -/

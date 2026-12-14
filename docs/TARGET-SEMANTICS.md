@@ -31,6 +31,7 @@ relation "tree `e` can end in outcome `o` under permissions `P`":
 | `require_write_access span k` | `k ()` if `P.write span`, else fault `noWrite` |
 | `require_exec_access span k` | `k ()` if `P.exec span`, else fault `noExec` |
 | `gp_unaligned`, `divide_error`, `invalid_opcode`, `halt`, `unaligned_sp` | faults `gpUnaligned`, `divide`, `invalidOpcode`, `halt`, `unalignedSp` |
+| `breakpoint imm`, `pac_fail` | faults `breakpoint imm`, `pacFail` (Kraken's AArch64 `BRK` and pointer-authentication failure; no x86-64 instruction produces them) |
 | `nonmem_load dmem addr bits`, `nonmem_store dmem addr v` | faults `unmappedLoad dmem addr bits`, `unmappedStore dmem addr bits` (no MMIO), keeping the memory, base address and width (under the open process's permissions, which refuse every access touching an unmapped byte first, these do not arise) |
 | `unimplemented msg` | `unimplemented msg`, kept apart from faults |
 

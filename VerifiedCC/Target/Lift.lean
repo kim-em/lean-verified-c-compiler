@@ -46,6 +46,11 @@ inductive Fault where
   /-- The processor halted (Kraken's `halt`). -/
   | halt
   | unalignedSp (sp : BitVec 64)
+  /-- A breakpoint instruction (Kraken's `breakpoint`; only AArch64's `BRK`
+  produces it, never an x86-64 instruction). -/
+  | breakpoint (imm : BitVec 16)
+  /-- A pointer-authentication failure (Kraken's `pac_fail`; AArch64 only). -/
+  | pacFail
   | noRead (span : Std.Rco AddressBound)
   | noWrite (span : Std.Rco AddressBound)
   | noExec (span : Std.Rco Int64)
@@ -75,6 +80,8 @@ inductive Out {Data : Type} (P : Perms) : Effects Data → Outcome Data → Prop
   | invalidOpcode : Out P .invalid_opcode (.fault .invalidOpcode)
   | halt : Out P .halt (.fault .halt)
   | unalignedSp (sp : BitVec 64) : Out P (.unaligned_sp sp) (.fault (.unalignedSp sp))
+  | breakpoint (imm : BitVec 16) : Out P (.breakpoint imm) (.fault (.breakpoint imm))
+  | pacFail : Out P .pac_fail (.fault .pacFail)
   | nonmemLoad (dmem : DataMem) (addr : BitVec 64) (bits : Nat) (ret) :
       Out P (.nonmem_load dmem addr bits ret) (.fault (.unmappedLoad dmem addr bits))
   | nonmemStore (dmem : DataMem) (addr : BitVec 64) {bits : Nat} (v : BitVec bits) (ret) :
@@ -101,6 +108,8 @@ theorem Out.exists {Data : Type} (P : Perms) : ∀ e : Effects Data, ∃ o, Out 
   | .invalid_opcode => ⟨_, .invalidOpcode⟩
   | .halt => ⟨_, .halt⟩
   | .unaligned_sp sp => ⟨_, .unalignedSp sp⟩
+  | .breakpoint imm => ⟨_, .breakpoint imm⟩
+  | .pac_fail => ⟨_, .pacFail⟩
   | .nonmem_load d a b r => ⟨_, .nonmemLoad d a b r⟩
   | .nonmem_store d a v r => ⟨_, .nonmemStore d a v r⟩
   | @Effects.undefined _ α _ ret =>
@@ -129,8 +138,8 @@ theorem Out.all_of {Data : Type} {post : MachineState Data → Prop} :
   intro e he o ho
   induction ho with
   | done s => intro s' h; cases h; simpa [Effects.All] using he
-  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp | nonmemLoad | nonmemStore
-  | readBad h | writeBad h | execBad h => intro _ h; cases h
+  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp | breakpoint | pacFail
+  | nonmemLoad | nonmemStore | readBad h | writeBad h | execBad h => intro _ h; cases h
   | undefined ret a _ ih => exact ih (by simp [Effects.All] at he; exact he a)
   | readOk _ _ ih | writeOk _ _ ih | execOk _ _ ih => exact ih (by simpa [Effects.All] using he)
 

@@ -650,7 +650,7 @@ theorem weak_tie : True := by
 register with itself: `xchg %ax,%ax` passes, `xchg %ax,%bx` does not; a
 `nopw` is not concerned, nor an `xchg` of an instruction that is not a
 `nop` (`checkText` compares those operands). -/
-def nop2 : LeanX86Asm.Encode.NormInstr Int := { mnem := .nop 2 }
+def nop2 : X86Asm.Encode.NormInstr Int := { mnem := .nop 2 }
 
 theorem nop_xchg : True := by
   run_tac expectEq (nopXchgOk nop2 "xchg" [.reg "ax", .reg "ax"]) true

@@ -218,7 +218,7 @@ theorem tag_sanitized : True := by
   run_tac expectEq ((CUnit.tagOf "sub/two-unit.c").startsWith "two_unit_") true
   run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c"].map fun f =>
     let t := CUnit.tagOf f
-    LeanX86Asm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
+    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
   run_tac expectEq (["d-x.c", "9x.c"].map fun f =>
     (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
   trivial
@@ -425,7 +425,7 @@ theorem intake_agrees : True := by
 (`Opts.TagOk`); tests/link-image.sh links `a/io.c` with `b/io.c`. -/
 
 def tagOkB (t : String) : Bool :=
-  LeanX86Asm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_"
+  VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_"
 
 theorem tagOf_distinct : True := by
   run_tac expectEq (CUnit.tagOf "/src/a/io.c" == CUnit.tagOf "/src/b/io.c") false

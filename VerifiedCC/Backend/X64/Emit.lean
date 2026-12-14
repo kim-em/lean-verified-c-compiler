@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Backend.X64.Obj
-import LeanX86Asm.Encode.Lower
+import X86Asm.Encode.Lower
 
 /-!
 # Emission: the asm library's program and its Kraken model
@@ -42,7 +42,7 @@ are bytes, little-endian; an address is an 8-byte word `sym + offset`.
 namespace VerifiedCC.Backend.X64
 
 open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Target
-open LeanX86Asm (Item Symbol Section SectionName)
+open VerifiedAsm (Item Symbol Section SectionName)
 
 /-! ### Items -/
 
@@ -58,7 +58,7 @@ inductive EItem where
 emitted instruction encodes, `Proof/Emit` tests; a failure would make
 the linked-image check reject the image, never a wrong model). -/
 def instrSize (i : _root_.Instr) : Nat :=
-  match LeanX86Asm.Encode.encode i .near with
+  match X86Asm.Encode.encode i .near with
   | .ok f => f.size
   | .error _ => 0
 
@@ -70,10 +70,10 @@ def dirSize : Directive → Nat
 
 /-- The program items and the model's directives of a list of items, from
 section offset `pos`. -/
-def EItem.lower : Nat → List EItem → List (Item LeanX86Asm.x86_64) × List Link.SDir
+def EItem.lower : Nat → List EItem → List (Item X86Asm.x86_64) × List Link.SDir
   | _, [] => ([], [])
   | pos, e :: es =>
-    let (it, sd, n) : Item LeanX86Asm.x86_64 × Link.SDir × Nat := match e with
+    let (it, sd, n) : Item X86Asm.x86_64 × Link.SDir × Nat := match e with
       | .dir d => (.kraken d, ⟨d, dirSize d⟩, dirSize d)
       | .zero n => (.zero n, Link.blank n, n)
       | .align k =>
@@ -122,9 +122,9 @@ def refLabel (o : Opts) (u : Mx.Unit) (n : String) : String :=
 
 def dataItem (o : Opts) (u : Mx.Unit) : CFrontend.Ast.DataItem → EItem
   | .zeros n => .zero n
-  | .int w v => .dir (.byteArray (LeanX86Asm.Item.leBytes w v))
-  | .float32 b => .dir (.byteArray (LeanX86Asm.Item.leBytes 4 b))
-  | .float64 b => .dir (.byteArray (LeanX86Asm.Item.leBytes 8 b))
+  | .int w v => .dir (.byteArray (VerifiedAsm.Item.leBytes w v))
+  | .float32 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 4 b))
+  | .float64 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 8 b))
   | .addr s off =>
     let e : ConstExpr := if off < 0 then .sub (.label (refLabel o u s)) (.int64 (Int64.ofInt (-off)))
       else .add (.label (refLabel o u s)) (.int64 (Int64.ofInt off))
@@ -163,7 +163,7 @@ def secTag : Link.SecKind → String
 the unit's tag. -/
 def startLabel (o : Opts) (k : Link.SecKind) : String := s!"__vcc_{secTag k}.Lv{encTag o.unitTag}"
 
-def binding (g : SymRef) : LeanX86Asm.Binding := if g.internal then .local else .global
+def binding (g : SymRef) : VerifiedAsm.Binding := if g.internal then .local else .global
 
 /-- The alignment of the unit's section of kind `k`: the largest
 `2 ^ Nat.log2 g.align` (the padding `emitGlobal` emits) of the objects
@@ -174,7 +174,7 @@ def secAlign (u : Mx.Unit) (k : Link.SecKind) : Nat :=
 
 /-- The emitted unit, before the check. -/
 structure Emitted where
-  asm : LeanX86Asm.Program LeanX86Asm.x86_64
+  asm : VerifiedAsm.Program X86Asm.x86_64
   sections : List ObjSection
   defs : List Link.SymDef
   frames : List (String × Bridge.FrameLayout)
@@ -190,7 +190,7 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     [(.text, text), (.rodata, dataOf .rodata), (.data, dataOf .data), (.bss, dataOf .bss)].filter
       (!·.2.isEmpty)
   let lowered := parts.map fun (k, es) => (k, EItem.lower 0 (.dir (.label (startLabel o k)) :: es))
-  let sections : List (Section LeanX86Asm.x86_64) := lowered.map fun (k, (its, _)) => { name := secName k, items := its }
+  let sections : List (Section X86Asm.x86_64) := lowered.map fun (k, (its, _)) => { name := secName k, items := its }
   let model : List ObjSection := lowered.map fun (k, (_, sds)) =>
     { kind := k, start := startLabel o k, dirs := sds, align := secAlign u k }
   let funSyms : List Symbol := u.funcs.zipIdx.map fun (f, fi) =>

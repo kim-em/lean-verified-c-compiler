@@ -631,6 +631,23 @@ def AvxOperation.addrs {w : AvxWidth} : AvxOperation w → List AddrExpr
   | .vinserti64x4 d m₁ m₂ _ => AvxRegOrMem.addrs d ++ AvxRegOrMem.addrs m₁ ++ AvxRegOrMem.addrs m₂
   | .vmovIn _ _ m | .movIn _ _ m => RegOrMem.addrs m
   | .vmovOut _ d _ | .movOut _ d _ => RegOrMem.addrs d
+  | .andps d m | .andpd d m | .andnps d m | .andnpd d m | .orps d m | .orpd d m
+  | .xorps d m | .xorpd d m | .pand d m | .pandn d m | .por d m | .pxor d m =>
+      AvxRegOrMem.addrs d ++ AvxRegOrMem.addrs m
+  | .addss _ m | .addsd _ m | .subss _ m | .subsd _ m | .mulss _ m | .mulsd _ m
+  | .divss _ m | .divsd _ m | .sqrtss _ m | .sqrtsd _ m | .minss _ m | .minsd _ m
+  | .maxss _ m | .maxsd _ m | .cvtss2sd _ m | .cvtsd2ss _ m | .ucomiss _ m | .ucomisd _ m
+  | .comiss _ m | .comisd _ m
+  | .cvttss2si _ _ m | .cvttsd2si _ _ m =>
+      AvxRegOrMem.addrs m
+  | .cvtsi2ss _ _ m | .cvtsi2sd _ _ m => RegOrMem.addrs m
+  | .vfmadd132ss _ _ m | .vfmadd132sd _ _ m | .vfmadd213ss _ _ m | .vfmadd213sd _ _ m
+  | .vfmadd231ss _ _ m | .vfmadd231sd _ _ m | .vfmsub132ss _ _ m | .vfmsub132sd _ _ m
+  | .vfmsub213ss _ _ m | .vfmsub213sd _ _ m | .vfmsub231ss _ _ m | .vfmsub231sd _ _ m
+  | .vfnmadd132ss _ _ m | .vfnmadd132sd _ _ m | .vfnmadd213ss _ _ m | .vfnmadd213sd _ _ m
+  | .vfnmadd231ss _ _ m | .vfnmadd231sd _ _ m | .vfnmsub132ss _ _ m | .vfnmsub132sd _ _ m
+  | .vfnmsub213ss _ _ m | .vfnmsub213sd _ _ m | .vfnmsub231ss _ _ m | .vfnmsub231sd _ _ m =>
+      AvxRegOrMem.addrs m
   | .vmovq _ _ | .movq _ _ | .vzeroupper => []
 
 /-- The register of a bit test `bt`, `bts`, `btr` or `btc [m], r`

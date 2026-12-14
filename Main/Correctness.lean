@@ -9,7 +9,7 @@ import VerifiedCC.Frontend.Typed1
 import VerifiedCC.Frontend.Bounds1
 import VerifiedCC.Frontend.Names1
 import VerifiedCC.Proof.Progress.Scope
-import LeanX86Asm.Program.Names
+import VerifiedAsm.Program.Names
 import CFrontend.Check.WellTyped
 
 /-!
@@ -147,12 +147,12 @@ def LinkedFrom (compile : Opts → Ast.Program → Except CompileError Backend.X
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L
 
 /-- A unit tag the asm library accepts as the prefix of the labels
-`tag.name` of internal symbols: a plain name (`LeanX86Asm.Names.isPlain`)
+`tag.name` of internal symbols: a plain name (`VerifiedAsm.Names.isPlain`)
 starting with a letter or `_`, not with the compiler's reserved prefix
 `__vcc_` (lane E's `NamesOk.tag`). The driver chooses such tags (`u1`,
 `u2`, …). -/
 def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
-  LeanX86Asm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
+  VerifiedAsm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
     ¬ o.unitTag.startsWith "__vcc_"
 
 /-- The label of the symbol `s` of the source units in the link: its name

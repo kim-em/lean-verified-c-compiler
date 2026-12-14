@@ -17,7 +17,7 @@ the asm library). This file
 * states, declaratively, a sufficient condition `CheckOk p` for
   `p.check = []` on the fragment of programs emission produces, read off
   the checker's code and its module documentation
-  (`LeanX86Asm/Program/Check.lean`): standard sections only, no `.loc`,
+  (`X86Asm/Program/Check.lean`): standard sections only, no `.loc`,
   CFI, common symbols, thread-local symbols or relocation modifiers;
 * states the name and size conditions on the source unit, `NamesOk`;
 * proves `Emit.total_of_spec`: given the checker's specification on the
@@ -37,7 +37,8 @@ the asm library). This file
 namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Backend.X64 VerifiedCC.Compile VerifiedCC.IR
-open LeanX86Asm (Item Symbol Section SectionName Program x86_64 Pos)
+open VerifiedAsm (Item Symbol Section SectionName Program Pos)
+open X86Asm (x86_64)
 
 /-! ## The checker's conditions on emission's fragment -/
 
@@ -77,17 +78,17 @@ def StdSection (s : SectionName) : Prop :=
 emission's fragment. -/
 def ItemOk (p : Program x86_64) (sec : SectionName) : Item x86_64 → Prop
   | .kraken (.instr i) =>
-    sec = .text ∧ LeanX86Asm.X86.instrIssues i = [] ∧ LeanX86Asm.X86.instrModRefs i = [] ∧
-      LeanX86Asm.X86.instrPltRefs i = [] ∧ LeanX86Asm.X86.instrDiffs i = [] ∧
-      ∀ l ∈ LeanX86Asm.X86.instrRefs i, LeanX86Asm.Names.isPlain l = true ∧ Known p l ∧
-        l ∉ LeanX86Asm.Check.reservedNames
+    sec = .text ∧ X86Asm.X86.instrIssues i = [] ∧ X86Asm.X86.instrModRefs i = [] ∧
+      X86Asm.X86.instrPltRefs i = [] ∧ X86Asm.X86.instrDiffs i = [] ∧
+      ∀ l ∈ X86Asm.X86.instrRefs i, VerifiedAsm.Names.isPlain l = true ∧ Known p l ∧
+        l ∉ VerifiedAsm.Check.reservedNames
   | .kraken (.label _) => True
   | .kraken (.byteArray _) => sec ≠ .bss
   | .kraken (.word n e) =>
-    sec ≠ .bss ∧ ∃ l a, LeanX86Asm.X86.wordShape n e = some (.abs l a) ∧ Known p l ∧
-      l ∉ LeanX86Asm.Check.reservedNames
+    sec ≠ .bss ∧ ∃ l a, X86Asm.X86.wordShape n e = some (.abs l a) ∧ Known p l ∧
+      l ∉ VerifiedAsm.Check.reservedNames
   | .zero n => n < 2 ^ 63
-  | .align k => k ≤ LeanX86Asm.maxLog2Align
+  | .align k => k ≤ VerifiedAsm.maxLog2Align
   | .loc .. | .cfi _ => False
 
 /-- The section names a label or symbol may not take. -/
@@ -96,15 +97,15 @@ def sectionNames (p : Program x86_64) : List String :=
 
 /-- What the checker requires of one symbol, on emission's fragment. -/
 def SymbolOk (p : Program x86_64) (s : Symbol) : Prop :=
-  LeanX86Asm.Names.validName s.name = true ∧ s.name ∉ LeanX86Asm.Check.reservedNames ∧
-    LeanX86Asm.Names.isLocalLabel s.name = false ∧ s.name ∉ sectionNames p ∧
+  VerifiedAsm.Names.validName s.name = true ∧ s.name ∉ VerifiedAsm.Check.reservedNames ∧
+    VerifiedAsm.Names.isLocalLabel s.name = false ∧ s.name ∉ sectionNames p ∧
     s.visibility = .default ∧ s.type ≠ .tlsObject ∧
     match s.definition with
     | none => s.binding ≠ .local
     | some (.common ..) => False
     | some (.atLabel size k) =>
       (∃ sec, (s.name, sec) ∈ labelsOf p ∧ (s.type = .function → sec = .text)) ∧
-        k ≤ LeanX86Asm.maxLog2Align ∧ AlignedAt p s.name k ∧
+        k ≤ VerifiedAsm.maxLog2Align ∧ AlignedAt p s.name k ∧
         match size with
         | .bytes b => b < 2 ^ 64
         | .untilLabel e => LaterIn p s.name e
@@ -118,9 +119,9 @@ structure CheckOk (p : Program x86_64) : Prop where
   files : p.files = []
   items : ∀ s ∈ p.sections, ∀ it ∈ s.items, ItemOk p s.name it
   labelsNodup : ((labelsOf p).map (·.1)).Nodup
-  labels : ∀ l ∈ (labelsOf p).map (·.1), LeanX86Asm.Names.validName l = true ∧
-    l ∉ LeanX86Asm.Check.reservedNames ∧ l ∉ p.sections.map (·.name.name) ++ SectionName.standardNames ∧
-    (LeanX86Asm.Names.isLocalLabel l = false →
+  labels : ∀ l ∈ (labelsOf p).map (·.1), VerifiedAsm.Names.validName l = true ∧
+    l ∉ VerifiedAsm.Check.reservedNames ∧ l ∉ p.sections.map (·.name.name) ++ SectionName.standardNames ∧
+    (VerifiedAsm.Names.isLocalLabel l = false →
       ∃ s ∈ p.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k))
   symbolsNodup : (p.symbols.map (·.name)).Nodup
   symbols : ∀ s ∈ p.symbols, SymbolOk p s
@@ -179,10 +180,10 @@ every immediate through `ldImm`, which has a second form for `2 ^ 63`
 any size, `2 ^ 64` and above included (offsets taken modulo `2 ^ 64`),
 emit printable code. -/
 structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
-  tag : LeanX86Asm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
+  tag : VerifiedAsm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
     ¬ o.unitTag.startsWith "__vcc_"
-  plain : ∀ g ∈ unitRefs o m, LeanX86Asm.Names.isPlain g.name = true ∧
-    g.name ∉ LeanX86Asm.Check.reservedNames ∧ ¬ g.name.startsWith ".L" ∧ ¬ g.name.startsWith "__vcc_" ∧
+  plain : ∀ g ∈ unitRefs o m, VerifiedAsm.Names.isPlain g.name = true ∧
+    g.name ∉ VerifiedAsm.Check.reservedNames ∧ ¬ g.name.startsWith ".L" ∧ ¬ g.name.startsWith "__vcc_" ∧
     '.' ∉ g.name.toList
   distinct : ((m.funcs.map (·.name) ++ m.globals.map (·.name)).map (symLabel o)).Nodup
   align : ∀ g ∈ m.globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧ g.size < 2 ^ 63 ∧
@@ -190,7 +191,7 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
   refs : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks,
     (∀ i ∈ lb.2.body, ∀ g ∈ instrSyms i, g ∈ unitRefs o m) ∧ ∀ g ∈ termSyms lb.2.term, g ∈ unitRefs o m
   dataRefs : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
-    CFrontend.Ast.DataItem.addr s off ∈ items.toList → s ∉ LeanX86Asm.Check.reservedNames
+    CFrontend.Ast.DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames
 
 /-! ## Totality from the specification -/
 
@@ -204,8 +205,8 @@ theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit}
 
 /-! ## Parts of the specification, against the checker's code -/
 
-theorem fileErrors_nil (p : Program x86_64) (h : p.files = []) : LeanX86Asm.Check.fileErrors p = [] := by
-  simp [LeanX86Asm.Check.fileErrors, h]
+theorem fileErrors_nil (p : Program x86_64) (h : p.files = []) : VerifiedAsm.Check.fileErrors p = [] := by
+  simp [VerifiedAsm.Check.fileErrors, h]
 
 /-- A loop in `Id` whose body leaves its state unchanged returns it. -/
 theorem forIn_id_fix {α β : Type} (l : List α) (b : β) (f : α → β → Id (ForInStep β))
@@ -216,9 +217,9 @@ theorem forIn_id_fix {α β : Type} (l : List α) (b : β) (f : α → β → Id
     rw [List.forIn_cons, h a (by simp)]
     exact ih (fun a' ha' => h a' (by simp [ha']))
 /-- No `.loc` item: no location errors. -/
-theorem locErrors_nil (p : Program x86_64) (h : ∀ x ∈ LeanX86Asm.Check.items p, ∀ f l c, x.2.2 ≠ .loc f l c) :
-    LeanX86Asm.Check.locErrors p = [] := by
-  unfold LeanX86Asm.Check.locErrors
+theorem locErrors_nil (p : Program x86_64) (h : ∀ x ∈ VerifiedAsm.Check.items p, ∀ f l c, x.2.2 ≠ .loc f l c) :
+    VerifiedAsm.Check.locErrors p = [] := by
+  unfold VerifiedAsm.Check.locErrors
   simp only [Id.run]
   rw [forIn_id_fix]
   · rfl
@@ -230,8 +231,8 @@ theorem locErrors_nil (p : Program x86_64) (h : ∀ x ∈ LeanX86Asm.Check.items
     | _ => rfl
 /-- Standard sections only: no section errors. -/
 theorem sectionErrors_nil (p : Program x86_64) (h : ∀ s ∈ p.sections, StdSection s.name) :
-    LeanX86Asm.Check.sectionErrors p = [] := by
-  unfold LeanX86Asm.Check.sectionErrors
+    VerifiedAsm.Check.sectionErrors p = [] := by
+  unfold VerifiedAsm.Check.sectionErrors
   simp only [Id.run]
   rw [forIn_id_fix]
   · rfl
@@ -241,8 +242,8 @@ theorem sectionErrors_nil (p : Program x86_64) (h : ∀ s ∈ p.sections, StdSec
     rcases this with h1 | h1 | h1 | h1 <;> (obtain ⟨n, its⟩ := s; simp at h1; subst h1; rfl)
 /-- Standard sections and items as `CheckOk` requires: no item errors. -/
 theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSection s.name)
-    (h : ∀ s ∈ p.sections, ∀ it ∈ s.items, ItemOk p s.name it) : LeanX86Asm.Check.itemErrors p = [] := by
-  unfold LeanX86Asm.Check.itemErrors
+    (h : ∀ s ∈ p.sections, ∀ it ∈ s.items, ItemOk p s.name it) : VerifiedAsm.Check.itemErrors p = [] := by
+  unfold VerifiedAsm.Check.itemErrors
   simp only [Id.run]
   rw [forIn_id_fix]
   · rfl
@@ -267,7 +268,7 @@ theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSecti
         have : ¬ n ≥ 2 ^ 63 := Nat.not_le.mpr hit
         rcases hstd with rfl | rfl | rfl | rfl <;> (simp [this, SectionName.isNobits, SectionName.flags]; try rfl)
       | align k =>
-        have : ¬ k > LeanX86Asm.maxLog2Align := Nat.not_lt.mpr hit
+        have : ¬ k > VerifiedAsm.maxLog2Align := Nat.not_lt.mpr hit
         rcases hstd with rfl | rfl | rfl | rfl <;> (simp [this, SectionName.isNobits, SectionName.flags]; try rfl)
       | kraken d =>
         cases d with
@@ -291,9 +292,9 @@ theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSecti
 
 /-- `CheckOk` items include no `.loc`. -/
 theorem CheckOk.noLoc {p : Program x86_64} (h : CheckOk p) :
-    ∀ x ∈ LeanX86Asm.Check.items p, ∀ f l c, x.2.2 ≠ .loc f l c := by
+    ∀ x ∈ VerifiedAsm.Check.items p, ∀ f l c, x.2.2 ≠ .loc f l c := by
   intro x hx f l c he
-  simp only [LeanX86Asm.Check.items, List.mem_flatMap, List.mem_map] at hx
+  simp only [VerifiedAsm.Check.items, List.mem_flatMap, List.mem_map] at hx
   obtain ⟨⟨s, si⟩, hs, ⟨it, ii⟩, hit, rfl⟩ := hx
   simp only at he
   subst he
@@ -325,24 +326,24 @@ def itemLabel : Item x86_64 → Option String
   | _ => none
 
 /-- The labels the items of a list define. -/
-def labelsIn (xs : List ((LeanX86Asm.Pos × SectionName × Item x86_64) × Nat)) : List String :=
+def labelsIn (xs : List ((VerifiedAsm.Pos × SectionName × Item x86_64) × Nat)) : List String :=
   xs.filterMap fun x => itemLabel x.1.2.2
 
 /-- The label pass, on labels that are distinct, valid, not reserved and no
 section's name: no errors, and the table's keys are the labels. -/
-theorem labelDefs_of (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.items p).zipIdx).Nodup)
-    (hok : ∀ l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx, LeanX86Asm.Names.validName l = true ∧ l ∉ LeanX86Asm.Check.reservedNames ∧
+theorem labelDefs_of (p : Program x86_64) (hnd : (labelsIn (VerifiedAsm.Check.items p).zipIdx).Nodup)
+    (hok : ∀ l ∈ labelsIn (VerifiedAsm.Check.items p).zipIdx, VerifiedAsm.Names.validName l = true ∧ l ∉ VerifiedAsm.Check.reservedNames ∧
       l ∉ p.sections.map (·.name.name) ++ SectionName.standardNames) :
-    (LeanX86Asm.Check.labelDefs p).2 = [] ∧
-      ∀ l, (LeanX86Asm.Check.labelDefs p).1.contains l = true ↔ l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx := by
-  unfold LeanX86Asm.Check.labelDefs
-  change (forIn (m := Id) (LeanX86Asm.Check.items p).zipIdx
-    (((∅ : Std.HashMap String LeanX86Asm.Check.LabelDef), (#[] : Array LeanX86Asm.CheckError), (0 : Nat), (none : Option Nat))) _).2.1.toList = [] ∧
-    ∀ l, (forIn (m := Id) (LeanX86Asm.Check.items p).zipIdx
-    (((∅ : Std.HashMap String LeanX86Asm.Check.LabelDef), (#[] : Array LeanX86Asm.CheckError), (0 : Nat), (none : Option Nat))) _).1.contains l = true ↔ _
-  refine forIn_id_inv' (fun pre (st : Std.HashMap String LeanX86Asm.Check.LabelDef × Array LeanX86Asm.CheckError × Nat × Option Nat) =>
+    (VerifiedAsm.Check.labelDefs p).2 = [] ∧
+      ∀ l, (VerifiedAsm.Check.labelDefs p).1.contains l = true ↔ l ∈ labelsIn (VerifiedAsm.Check.items p).zipIdx := by
+  unfold VerifiedAsm.Check.labelDefs
+  change (forIn (m := Id) (VerifiedAsm.Check.items p).zipIdx
+    (((∅ : Std.HashMap String VerifiedAsm.Check.LabelDef), (#[] : Array VerifiedAsm.CheckError), (0 : Nat), (none : Option Nat))) _).2.1.toList = [] ∧
+    ∀ l, (forIn (m := Id) (VerifiedAsm.Check.items p).zipIdx
+    (((∅ : Std.HashMap String VerifiedAsm.Check.LabelDef), (#[] : Array VerifiedAsm.CheckError), (0 : Nat), (none : Option Nat))) _).1.contains l = true ↔ _
+  refine forIn_id_inv' (fun pre (st : Std.HashMap String VerifiedAsm.Check.LabelDef × Array VerifiedAsm.CheckError × Nat × Option Nat) =>
       st.2.1 = #[] ∧ ∀ l, st.1.contains l = true ↔ l ∈ labelsIn pre)
-    (fun r => r.2.1.toList = [] ∧ ∀ l, r.1.contains l = true ↔ l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx)
+    (fun r => r.2.1.toList = [] ∧ ∀ l, r.1.contains l = true ↔ l ∈ labelsIn (VerifiedAsm.Check.items p).zipIdx)
     ⟨rfl, by simp [labelsIn]⟩ ?_ ?_
   · intro pre a suf b hsplit hP
     obtain ⟨⟨pos, sec, it⟩, rank⟩ := a
@@ -354,7 +355,7 @@ theorem labelDefs_of (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.ite
       intro l; simp [labelsIn, List.filterMap_append]
     by_cases hlab : ∃ l, it = .kraken (.label l)
     · obtain ⟨l, rfl⟩ := hlab
-      have hmem : l ∈ labelsIn (LeanX86Asm.Check.items p).zipIdx := by
+      have hmem : l ∈ labelsIn (VerifiedAsm.Check.items p).zipIdx := by
         rw [hsplit]; simp [labelsIn, List.filterMap_append, itemLabel]
       obtain ⟨hv, hr, hsn⟩ := hok l hmem
       have hnd' := hnd
@@ -368,8 +369,8 @@ theorem labelDefs_of (p : Program x86_64) (hnd : (labelsIn (LeanX86Asm.Check.ite
         · rfl
         · exact absurd ((hc l).mp h) hfresh
       simp only [hv, hcl, Bool.not_true, Bool.false_eq_true, ite_false]
-      have hr' : LeanX86Asm.Check.reservedNames.contains l = false := by
-        cases h : LeanX86Asm.Check.reservedNames.contains l
+      have hr' : VerifiedAsm.Check.reservedNames.contains l = false := by
+        cases h : VerifiedAsm.Check.reservedNames.contains l
         · rfl
         · exact absurd (List.contains_iff_mem.mp h) hr
       have hsn' : (List.map (fun x => x.name.name) p.sections ++ SectionName.standardNames).contains l = false := by
@@ -404,7 +405,7 @@ theorem filterMap_zipIdx_fst {α γ : Type} (l : List α) (g : α → Option γ)
   exact this.symm
 
 theorem filterMap_label_map (s : Section x86_64) (si : Nat) :
-    (s.items.zipIdx.map (fun (x : Item x86_64 × Nat) => (LeanX86Asm.Pos.item si x.2, s.name, x.1))).filterMap
+    (s.items.zipIdx.map (fun (x : Item x86_64 × Nat) => (VerifiedAsm.Pos.item si x.2, s.name, x.1))).filterMap
       (fun x => itemLabel x.2.2) = s.items.filterMap itemLabel := by
   rw [List.filterMap_map]
   exact filterMap_zipIdx_fst s.items itemLabel
@@ -426,20 +427,20 @@ theorem flatMap_zipIdx_fst {α γ : Type} (l : List α) (k : Nat) (F : α × Nat
   | nil => rfl
   | cons s l ih => simp only [List.zipIdx_cons, List.flatMap_cons, h, ih]
 
-theorem labelsIn_items (p : Program x86_64) : labelsIn (LeanX86Asm.Check.items p).zipIdx = (labelsOf p).map (·.1) := by
-  have h1 : labelsIn (LeanX86Asm.Check.items p).zipIdx = (LeanX86Asm.Check.items p).filterMap (fun x => itemLabel x.2.2) := by
+theorem labelsIn_items (p : Program x86_64) : labelsIn (VerifiedAsm.Check.items p).zipIdx = (labelsOf p).map (·.1) := by
+  have h1 : labelsIn (VerifiedAsm.Check.items p).zipIdx = (VerifiedAsm.Check.items p).filterMap (fun x => itemLabel x.2.2) := by
     unfold labelsIn
     exact filterMap_zipIdx_fst _ (fun (x : Pos × SectionName × Item x86_64) => itemLabel x.2.2)
   rw [h1]
-  unfold LeanX86Asm.Check.items labelsOf
+  unfold VerifiedAsm.Check.items labelsOf
   rw [List.filterMap_flatMap, List.map_flatMap]
   exact flatMap_zipIdx_fst _ _ _ _ (fun s si => (filterMap_label_map s si).trans (labelsOf_sec s).symm)
 
 /-- On a `CheckOk` program the label pass reports nothing, and the label
 table's keys are the program's labels. -/
 theorem CheckOk.labelDefs {p : Program x86_64} (h : CheckOk p) :
-    (LeanX86Asm.Check.labelDefs p).2 = [] ∧
-      ∀ l, (LeanX86Asm.Check.labelDefs p).1.contains l = true ↔ l ∈ (labelsOf p).map (·.1) := by
+    (VerifiedAsm.Check.labelDefs p).2 = [] ∧
+      ∀ l, (VerifiedAsm.Check.labelDefs p).1.contains l = true ↔ l ∈ (labelsOf p).map (·.1) := by
   have := labelDefs_of p (by rw [labelsIn_items]; exact h.labelsNodup)
     (fun l hl => by
       rw [labelsIn_items] at hl
@@ -452,11 +453,11 @@ theorem CheckOk.labelDefs {p : Program x86_64} (h : CheckOk p) :
 accepts once its symbol and reference passes report nothing (the two
 passes that read the label table's entries: sections, ranks, alignments). -/
 theorem check_nil_of {p : Program x86_64} (h : CheckOk p)
-    (hs : LeanX86Asm.Check.symbolErrors p (LeanX86Asm.Check.labelDefs p).1 = [])
-    (hr : LeanX86Asm.Check.referenceErrors p (LeanX86Asm.Check.labelDefs p).1 = []) : p.check = [] := by
+    (hs : VerifiedAsm.Check.symbolErrors p (VerifiedAsm.Check.labelDefs p).1 = [])
+    (hr : VerifiedAsm.Check.referenceErrors p (VerifiedAsm.Check.labelDefs p).1 = []) : p.check = [] := by
   have hl := h.labelDefs.1
-  unfold LeanX86Asm.Program.check
-  generalize hd : LeanX86Asm.Check.labelDefs p = d at hl hs hr
+  unfold VerifiedAsm.Program.check
+  generalize hd : VerifiedAsm.Check.labelDefs p = d at hl hs hr
   obtain ⟨defs, errs⟩ := d
   simp only at hl hs hr ⊢
   rw [sectionErrors_nil p h.sections, itemErrors_nil p h.sections h.items, hl, hs, hr,
@@ -503,9 +504,9 @@ theorem emitUnit_mem_sections {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assi
   · exact .inr ⟨by decide, rfl⟩
 
 theorem wordShape_addr (l : String) (x : Int64) :
-    LeanX86Asm.X86.wordShape 8 (.add (.label l) (.int64 x)) = some (.abs l x.toInt) := rfl
+    X86Asm.X86.wordShape 8 (.add (.label l) (.int64 x)) = some (.abs l x.toInt) := rfl
 theorem wordShape_addr_sub (l : String) (x : Int64) :
-    LeanX86Asm.X86.wordShape 8 (.sub (.label l) (.int64 x)) = some (.abs l (-x.toInt)) := rfl
+    X86Asm.X86.wordShape 8 (.sub (.label l) (.int64 x)) = some (.abs l (-x.toInt)) := rfl
 
 theorem mem_names_undef {A : List Symbol} {R : List String} {n : String} (hn : n ∈ R) :
     n ∈ (A ++ (R.eraseDups.filter (· ∉ A.map (·.name))).map
@@ -529,14 +530,14 @@ theorem emitUnit_ref_symbol {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assign
   refine .inr ⟨(g, items, globalKind g items), ⟨g, hg, by simp [hi]⟩, ?_⟩
   exact ⟨_, hs, rfl⟩
 
-theorem localLabel_not_reserved (t s : String) : t ++ "." ++ s ∉ LeanX86Asm.Check.reservedNames := by
+theorem localLabel_not_reserved (t s : String) : t ++ "." ++ s ∉ VerifiedAsm.Check.reservedNames := by
   intro h
-  simp only [LeanX86Asm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at h
+  simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at h
   have := congrArg (fun x => '.' ∈ String.toList x) h
   simp at this
 
-theorem refLabel_not_reserved {o : Opts} {m : Mx.Unit} {s : String} (hs : s ∉ LeanX86Asm.Check.reservedNames) :
-    refLabel o m s ∉ LeanX86Asm.Check.reservedNames := by
+theorem refLabel_not_reserved {o : Opts} {m : Mx.Unit} {s : String} (hs : s ∉ VerifiedAsm.Check.reservedNames) :
+    refLabel o m s ∉ VerifiedAsm.Check.reservedNames := by
   unfold refLabel symLabel
   dsimp only
   split
@@ -558,7 +559,7 @@ theorem emitGlobal_itemOk {o : Opts} {m : Mx.Unit} {p : Program x86_64} {g : Lc.
     (halign : ∃ j, g.align = 2 ^ j ∧ j ≤ 16) (hsize : g.size < 2 ^ 63)
     (hlen : (items.toList.map DataItem.size).sum < 2 ^ 63)
     (hrefs : ∀ s off, CFrontend.Ast.DataItem.addr s off ∈ items.toList →
-      refLabel o m s ∈ p.symbols.map (·.name) ∧ s ∉ LeanX86Asm.Check.reservedNames) :
+      refLabel o m s ∈ p.symbols.map (·.name) ∧ s ∉ VerifiedAsm.Check.reservedNames) :
     ∀ e ∈ emitGlobal o m g items (k == .bss), ItemOk p (secName k) (EItem.toItem e) := by
   intro e he
   simp only [emitGlobal, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at he
@@ -637,10 +638,10 @@ structure EmitResidual (o : Opts) (m : Mx.Unit) : Prop where
   text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (spillAll f),
     ItemOk (emitUnit o m spillAll).asm .text (.kraken d)
   labelsNodup : ((labelsOf (emitUnit o m spillAll).asm).map (·.1)).Nodup
-  labels : ∀ l ∈ (labelsOf (emitUnit o m spillAll).asm).map (·.1), LeanX86Asm.Names.validName l = true ∧
-    l ∉ LeanX86Asm.Check.reservedNames ∧
+  labels : ∀ l ∈ (labelsOf (emitUnit o m spillAll).asm).map (·.1), VerifiedAsm.Names.validName l = true ∧
+    l ∉ VerifiedAsm.Check.reservedNames ∧
     l ∉ (emitUnit o m spillAll).asm.sections.map (·.name.name) ++ SectionName.standardNames ∧
-    (LeanX86Asm.Names.isLocalLabel l = false →
+    (VerifiedAsm.Names.isLocalLabel l = false →
       ∃ s ∈ (emitUnit o m spillAll).asm.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k))
   symbolsNodup : ((emitUnit o m spillAll).asm.symbols.map (·.name)).Nodup
   symbols : ∀ s ∈ (emitUnit o m spillAll).asm.symbols, SymbolOk (emitUnit o m spillAll).asm s

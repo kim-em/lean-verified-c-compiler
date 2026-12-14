@@ -205,6 +205,20 @@ theorem operand_stackInstr :
       StackInstr (.regular .W64 .W64 (.xchg (.mem (at0 .rsp)) (.low .rax .W64)) false) := by
   simp [StackInstr, StackOp, Operation.memOperands, RegOrMem.addrs, Operand.addrs, OnStack, at0, atD]
 
+/-- **The memory operands of Kraken's scalar SSE, SSE bitwise and FMA3
+operations are stack accesses** (the repin to Kraken `46dc5a28c`, which
+added them to `AvxOperation`): `addsd xmm0, [rsp + 8]`, `andps xmm0,
+[rsp]`, `cvtsi2sd xmm0, qword [rsp]`, `cvttsd2si rax, [rsp]` and
+`vfmadd231sd xmm0, xmm1, [rsp]` each access their stack slot
+(`AvxOperation.addrs`), so the guard rule sees them. -/
+theorem sse_operand_stackInstr :
+    StackInstr (.avx .W64 .W128 (.addsd (.xmm .mm0) (.mem (atD .rsp 8)))) ∧
+      StackInstr (.avx .W64 .W128 (.andps (.avx (.xmm .mm0)) (.mem (at0 .rsp)))) ∧
+      StackInstr (.avx .W64 .W128 (.cvtsi2sd .W64 (.xmm .mm0) (.mem (at0 .rsp)))) ∧
+      StackInstr (.avx .W64 .W128 (.cvttsd2si .W64 (.low .rax .W64) (.mem (at0 .rsp)))) ∧
+      StackInstr (.avx .W64 .W128 (.vfmadd231sd (.xmm .mm0) (.xmm .mm1) (.mem (at0 .rsp)))) := by
+  simp [StackInstr, AvxOperation.addrs, AvxRegOrMem.addrs, RegOrMem.addrs, OnStack, at0, atD]
+
 /-- **Accesses away from the stack are not stack accesses**: a memory
 operand through another register (`add [rbx], rax`), and the operations
 that access memory away from their operands, `movs` and `stos` (through

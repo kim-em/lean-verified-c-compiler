@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.X64
-import LeanX86Asm.Link.Relocs
+import X86Asm.Link.Relocs
 
 /-!
 # Linked programs (milestone 3: non-PIC static linking)
@@ -163,8 +163,8 @@ def labels (c : Component) : List Label := c.pieces.flatMap Piece.labels
 branch targets, data words). -/
 def mentions (c : Component) : List Label :=
   c.pieces.flatMap fun p => p.dirs.flatMap fun d => match d.directive with
-    | .instr i => LeanX86Asm.X86.instrRefs i
-    | .word _ e => LeanX86Asm.X86.constRefs e
+    | .instr i => X86Asm.X86.instrRefs i
+    | .word _ e => X86Asm.X86.constRefs e
     | _ => []
 
 /-- The names `c` refers to and does not define: its undefined symbols. -/
@@ -359,6 +359,23 @@ def _root_.AvxOperation.symMods {w} : AvxOperation w → List (SymModifier × La
     d.symMods ++ m₁.symMods ++ m₂.symMods ++ i.symMods
   | .vmovIn _ _ m | .movIn _ _ m => m.symMods
   | .vmovOut _ d _ | .movOut _ d _ => d.symMods
+  | .andps d m | .andpd d m | .andnps d m | .andnpd d m | .orps d m | .orpd d m
+  | .xorps d m | .xorpd d m | .pand d m | .pandn d m | .por d m | .pxor d m =>
+    d.symMods ++ m.symMods
+  | .addss _ m | .addsd _ m | .subss _ m | .subsd _ m | .mulss _ m | .mulsd _ m
+  | .divss _ m | .divsd _ m | .sqrtss _ m | .sqrtsd _ m | .minss _ m | .minsd _ m
+  | .maxss _ m | .maxsd _ m | .cvtss2sd _ m | .cvtsd2ss _ m | .ucomiss _ m | .ucomisd _ m
+  | .comiss _ m | .comisd _ m
+  | .cvttss2si _ _ m | .cvttsd2si _ _ m =>
+    m.symMods
+  | .cvtsi2ss _ _ m | .cvtsi2sd _ _ m => m.symMods
+  | .vfmadd132ss _ _ m | .vfmadd132sd _ _ m | .vfmadd213ss _ _ m | .vfmadd213sd _ _ m
+  | .vfmadd231ss _ _ m | .vfmadd231sd _ _ m | .vfmsub132ss _ _ m | .vfmsub132sd _ _ m
+  | .vfmsub213ss _ _ m | .vfmsub213sd _ _ m | .vfmsub231ss _ _ m | .vfmsub231sd _ _ m
+  | .vfnmadd132ss _ _ m | .vfnmadd132sd _ _ m | .vfnmadd213ss _ _ m | .vfnmadd213sd _ _ m
+  | .vfnmadd231ss _ _ m | .vfnmadd231sd _ _ m | .vfnmsub132ss _ _ m | .vfnmsub132sd _ _ m
+  | .vfnmsub213ss _ _ m | .vfnmsub213sd _ _ m | .vfnmsub231ss _ _ m | .vfnmsub231sd _ _ m =>
+    m.symMods
   | .vmovq _ _ | .movq _ _ | .vzeroupper => []
 
 def _root_.Instr.symMods : Instr → List (SymModifier × Label)
@@ -429,7 +446,7 @@ link: nothing is indirect (no name is preemptible at run time: the link
 unit is the whole executable), every name binds to the address of its
 label in `exe`, and there are no GOT slots, PLT entries or TLS blocks (the
 hooks of later milestones). -/
-def model : LeanX86Asm.Link.LinkModel where
+def model : X86Asm.Link.LinkModel where
   pre _ := false
   localDef l := (L.addr l).map fun a => { addr := a }
   sel l := (L.addr l).map fun a => { addr := a }
@@ -445,14 +462,14 @@ def model : LeanX86Asm.Link.LinkModel where
 theorem model_wf : L.model.Wf where
   sel_local _ _ := rfl
   tls_static l o h := by
-    simp [LeanX86Asm.Link.LinkModel.tpoff, model] at h
+    simp [X86Asm.Link.LinkModel.tpoff, model] at h
     cases e : L.addr l <;> simp [e] at h
 
 /-- The image is mapped as laid out: the layout's labels are the link
 unit's definitions (the hypothesis `hplace` of the asm library's lowering
 theorems). -/
 theorem model_place (l : Label) : L.exe.labels.label? l = L.model.defAddr l := by
-  simp only [LeanX86Asm.Link.LinkModel.defAddr, model, Option.map_map, addr_eq]
+  simp only [X86Asm.Link.LinkModel.defAddr, model, Option.map_map, addr_eq]
   cases L.addr l <;> rfl
 
 /-- `S` for a relocation: the address the name binds to. -/
@@ -467,16 +484,16 @@ difference; or `sym + A` (`- P` when relative), by the asm library's
 relocation arithmetic (`Fixup.value`), which fails when the value
 overflows the field. Modified symbols (GOT, TLS) are out of scope. -/
 def wordBytes (n : Nat) (e : ConstExpr) (a : Nat) : Option (List UInt8) :=
-  match LeanX86Asm.X86.wordShape n e with
-  | some (.constant v) => some (LeanX86Asm.Encode.leBytes n v)
+  match X86Asm.X86.wordShape n e with
+  | some (.constant v) => some (X86Asm.Encode.leBytes n v)
   | some (.diff x y) => do
     let ax ← L.symValue x
     let ay ← L.symValue y
-    some (LeanX86Asm.Encode.leBytes n (ax - ay))
+    some (X86Asm.Encode.leBytes n (ax - ay))
   | some (.abs _ _) | some (.pcRel _ _) => do
-    let f ← LeanX86Asm.X86.wordFixup n e
+    let f ← X86Asm.X86.wordFixup n e
     match f.value L.symValue a L.modValue with
-    | .ok v => some (LeanX86Asm.Encode.leBytes n v)
+    | .ok v => some (X86Asm.Encode.leBytes n v)
     | .error _ => none
   | _ => none
 

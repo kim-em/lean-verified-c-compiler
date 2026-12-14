@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64
-import LeanX86Asm.Program.Print
+import VerifiedAsm.Program.Print
 
 /-!
 # Emission tests
@@ -155,7 +155,7 @@ open VerifiedCC.Backend.X64
 -- through `ldImm`: every instruction passes the checker's instruction
 -- checks and encodes. Emission needs no bound on frame sizes.
 def imm63Ok (c : Code) : Bool := c.all fun d => match d with
-  | .instr i => LeanX86Asm.X86.instrIssues i == [] && instrSize i > 0 | _ => false
+  | .instr i => X86Asm.X86.instrIssues i == [] && instrSize i > 0 | _ => false
 
 open Lean Elab Tactic in
 /-- Fail (an elaboration error) unless `a == b`. -/

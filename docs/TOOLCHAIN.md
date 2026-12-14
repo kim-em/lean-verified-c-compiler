@@ -21,17 +21,22 @@ human's request, to its pull-request branch `m4-expr`; it is now on `main`.)
 A dependency's Lake package name is what `lakefile.toml` requires and what
 names its checkout under `.lake/packages/`: `CFrontend` for
 `lean-c-frontend` (renamed from the repository's name; its library and
-namespace are `CFrontend` too), and still `lean-x86-64-asm` for
-`lean-verified-asm`, whose repository was renamed but whose package and
-library (`LeanX86Asm`) keep their names until its milestone 13.
+namespace are `CFrontend` too), `lean-verified-asm` for
+`lean-verified-asm` (renamed from `lean-x86-64-asm` in its milestone 13;
+its libraries are `VerifiedAsm`, the architecture-neutral core, and
+`X86Asm`, formerly `LeanX86Asm`), and `x86float` for `lean-hardware-float`
+(formerly `lean-x86-float`; its Lake package is now `hardwarefloat`, but
+Kraken still requires it as `x86float`, and two names would install two
+copies, so the name stays `x86float` until every requirement in the graph
+switches together).
 
 | Dependency | Source | Pin | Status |
 |---|---|---|---|
 | Lean core and `Std` | the toolchain | `v4.37.0-rc2` | in use |
 | `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `CFrontend`) | `16f7e47fa58359fba654218f4d0b6c52bb685c57` | in use: the driver elaborates C input with it, and `VerifiedCC/Frontend/Slice1.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`CFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
-| `lean-x86-float` | `github.com/kim-em/lean-x86-float` | — | not yet depended on (no code published) |
-| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-x86-64-asm`) | `49b9461f08014fa88b5c657edb57d7acb6ca33f7` | pinned; not yet imported. It pins Kraken `b20d1148`, the same commit as here (Lake takes one revision per package, and this repository's pin wins) |
-| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches) | `b20d11486cdf6d99aa35d95b69d41e90d2d63a5f` | pinned in `lakefile.toml`, at the commit `lean-verified-asm` pins; only the modules the compiler imports are built (Kraken's test modules use relative paths) |
+| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`) | `7fc52d3d2848009c479399a951cf7dcad8bf6f31` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `46dc5a28c`, the same commit as here (Lake takes one revision per package, and this repository's pin wins) |
+| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-x86-float` (GitHub redirects to `lean-hardware-float`), Lake requirement `x86float` | `6e4f0bc525ceb0993ae1547918fce7fba4172388` | not a direct dependency: it comes in through Kraken's manifest (`inherited` in `lake-manifest.json`), which gives Kraken's SSE semantics. It becomes a direct requirement, under the name `x86float`, when the floats slice imports it |
+| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d` and FMA3) | `46dc5a28c60e9c4aac5813993d90a1f2a57d3f7d` | pinned in `lakefile.toml`, at the commit `lean-verified-asm` pins; only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
 Once upstream Kraken `main` (`github.com/AeneasVerif/kraken`) is on
 `v4.37.0-rc2` or later, switch back to upstream `main`.
