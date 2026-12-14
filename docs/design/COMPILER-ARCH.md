@@ -38,7 +38,7 @@ exists, and otherwise the names the owning lane must use.
    │  B.emit: spillAll, frames,  ───  Backend/X64/{Alloc,Emit}    (lane E)
    │  calls, sequences, asm check
    ▼
- Obj = LeanX86Asm.Program x86_64      the asm library's checked program (the artifact of
+ Obj = VerifiedAsm.Program x86_64     the asm library's checked program (the artifact of
        + its Kraken model             totality), and its sections as sized Kraken directives
    │  print (trusted) → as → ld   ──  Driver                      (lane F)
    ▼

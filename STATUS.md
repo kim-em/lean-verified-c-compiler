@@ -107,13 +107,6 @@ not.
   (kim-em/lean-c-frontend#20), so that `lean-cc` can reject such an
   overflow there as it does elsewhere (a known restriction until then,
   `docs/C-SEMANTICS.md`).
-- Kraken: scalar SSE instructions (`addsd`, `mulsd`, `divsd`, GPR/XMM
-  moves) on the `bump/v4.37.0-rc2` branch, expected from `lean-verified-asm`
-  milestone 3 (kim-em/lean-verified-asm#6, accepted; its arithmetic waits
-  on `lean-x86-float`'s API reaching that repository), for floating point
-  at the target (the floats slice). Kraken is pinned at `b20d1148` (its
-  `integration` branch, which contains the `bump/v4.37.0-rc2` commit
-  `75260379`), the commit `lean-verified-asm` pins.
 - Not blocking now: the complex slice's publication order, profile entry
   and mirrored table rows (kim-em/lean-c-frontend#11), agreed and
   scheduled after the frontend's milestones 3 to 13.
@@ -121,11 +114,20 @@ not.
 No longer waiting: `lean-c-frontend`'s elaborator and its `WellTyped`
 checker are on its `main`, which is pinned (`16f7e47f`); the C view of
 binary64 that `lean-x86-float` was asked for (kim-em/lean-x86-float#6,
-closed) is on its `main` (`IEEEFloat/C/Permitted.lean`), to be pinned with
-the floats slice, when the spike's NaN-bits item moves off its toy float
-model (`nanFM`); `lean-verified-asm`'s frames and calls (its milestone 5)
-are on its `main`, after the commit pinned here (`49b9461f`), and the pin
-moves with the code generation that uses them.
+closed) is on its `main` (`X86Float/C/Permitted.lean` at the commit
+pinned through Kraken, `6e4f0bc5`), to be imported with the floats slice,
+when the spike's NaN-bits item moves off its toy float model (`nanFM`);
+Kraken's scalar SSE instructions (`add`/`sub`/`mul`/`div`/`sqrt`/`min`/`max`
+`ss`/`sd`, `ucomis*`/`comis*`, the conversions, the SSE bitwise operations;
+kim-em/lean-verified-asm#6) with `lean-hardware-float` semantics, and the
+asm library's SSE encoder, decoder and checker, are pinned (Kraken
+`46dc5a28c` on its `integration` branch, which contains the scalar-SSE
+commit `00992c82d` and is the commit `lean-verified-asm` pins;
+`lean-verified-asm` `7fc52d3d`), so lean-verified-asm#6 can be closed; `lean-verified-asm`'s frames, calls and
+the shared argument classifier (`X86Asm.Call.classify`, with
+`X86Asm.Call.Properties`; its milestone 5) are in the pinned commit too,
+and are used once code generation moves onto them (the floats and ABI
+slices).
 
 ## Notes for consumers
 
