@@ -542,8 +542,9 @@ structure Stack where
 /-- **The process image of a linked program**: its executable, the
 foreign functions our units call as the boundary's externals, our
 exported functions, the environment's return label, the `.text` range as
-the code, the `.rodata` range as read-only data, and the loader's
-stack. -/
+the code, the `.rodata` range as read-only data (the hull of the
+`.rodata` pieces, gaps included: docs/C-SEMANTICS.md, *Restrictions*,
+12), and the loader's stack. -/
 def toImage (st : Stack) : Image where
   exe := L.exe
   extArity g := L.externs.lookup g

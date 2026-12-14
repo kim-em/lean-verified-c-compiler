@@ -83,6 +83,14 @@ foreign global that no unit declares: it is in the footprint, so its
 announcement is a violation, and the pointer has no provenance in the
 source (*Restrictions*, 8 (d)).
 
+Nor do they cover a real execution past its first access below the
+initial mapping of Linux's main stack: the stack `st` is fixed, its guard
+unmapped for ever (`Open.Step.guard` ends the behaviour in `fault`),
+where Linux grows the stack (*Restrictions*, 11; PR 21's eighth review);
+nor one from an environment allocation in an unmapped gap of the
+image's read-only data hull, which `Open.Ops.alloc` refuses
+(*Restrictions*, 12).
+
 ## The intake predicate
 
 Theorem 2' is stated for units that pass the intake check (`Intake`): the

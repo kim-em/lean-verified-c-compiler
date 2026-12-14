@@ -276,7 +276,11 @@ byte; an allocation of `n` bytes at `a` names mapped bytes none of which
 is the image's read-only data (`X64.Image.ReadOnlyAt`: an allocation the
 C library hands out, such as `malloc`'s, is writable storage, C17
 7.22.3p1), and is recorded; a free of `a` ends the recorded allocation at
-`a`, if any; an output or input of a byte touches no memory. -/
+`a`, if any; an output or input of a byte touches no memory. The image's
+read-only data is one range, the hull of its `.rodata` pieces, so an
+allocation in an unmapped gap of that hull is refused: the environment
+of an image with such a gap is to keep it free (docs/C-SEMANTICS.md,
+*Restrictions*, 12; PR 21's eighth review). -/
 inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
   | nil {m h} : Ops I m h [] m h
   | read {m h a v ops m' h'} : byte m a = some v → Ops I m h ops m' h' → Ops I m h (.read a v :: ops) m' h'
@@ -351,7 +355,11 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
   | exec {s ctl h s'} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.next s') →
       Step I (.run s ctl h) none (.run s' ctl h)
-  /-- Stack exhaustion witnessed by a stack access (as `X64.Step.guard`). -/
+  /-- Stack exhaustion witnessed by a stack access (as `X64.Step.guard`).
+  The guard is fixed: Linux's main stack instead grows into the pages
+  below its mapping, so a real execution is this semantics' only up to
+  its first access below the initial mapping, where this step ends it
+  (docs/C-SEMANTICS.md, *Restrictions*, 11; PR 21's eighth review). -/
   | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       GuardFault I.base s.data.dmem f → StackFaultAt I.base s.pc s.data.regs f →

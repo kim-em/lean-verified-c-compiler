@@ -485,6 +485,29 @@ rejects frames and objects larger than the guard, and probes each new
 stack extent (`Codegen.lean:30–43`). So with this guard no stack access
 skips it, and exhaustion is witnessed in the guard.
 
+**The guard is fixed; Linux's main stack grows** (milestone 3; PR 21's
+eighth review). The model's guard stays unmapped, and a stack access
+into it ends the behaviour (`Open.Step.guard`, `fault`). Linux gives the
+main stack no fixed guard: an access below its mapping extends it (up to
+`RLIMIT_STACK`) and succeeds. The guarantee is narrowed accordingly: with
+`stackLo` the bottom of the initial mapping, a real execution is covered
+up to its first access below that mapping (there the model says
+`fault`, which the theorems allow after any source trace prefix), not
+beyond. A program whose stack stays within the initial mapping is
+covered in full (docs/C-SEMANTICS.md, *Restrictions*, 11; FOLLOWUP-2: a
+fixed stack with a mapped-out guard in the startup, or a model of
+growth).
+
+**The read-only gaps are reserved** (milestone 3; PR 21's eighth review).
+The image's read-only data is one range, the hull of its `.rodata`
+pieces (`Link.Linked.toImage`), and `Open.Ops.alloc` refuses an
+environment allocation touching it. For an image whose read-only data
+lies in two loadable segments with unmapped pages between them (a far
+read-only section), the environment is trusted to keep those pages free:
+an allocation there is outside the target's traces, and the execution is
+not covered from it on (docs/C-SEMANTICS.md, *Restrictions*, 12;
+FOLLOWUP-3).
+
 **The initial memory** (`hinit : Bridge.InitRel … m₀ f₀ I.top ta`,
 `Bridge.lean:54–149`). This relates the source's initial memory `m₀` to
 the machine's `f₀`. Its fields fall into two groups.

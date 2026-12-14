@@ -1039,6 +1039,22 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
   docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
   declares is in the footprint, so a foreign function cannot announce
   it when it returns its address (*Restrictions*, 8 (d)).
+- **The stack is fixed** (PR 21's eighth review): the guard
+  `[guardLo, stackLo)` is unmapped for ever, and a stack access into it
+  is exhaustion (`Open.Step.guard`, final). Linux's main stack grows
+  down instead: an access just below its mapping extends it, up to
+  `RLIMIT_STACK`. Taking `stackLo` the bottom of the initial mapping, a
+  real execution is the model's up to its first access below that
+  mapping, where the model ends in `fault`; what it does after its stack
+  grows is not covered (docs/C-SEMANTICS.md, *Restrictions*, 11;
+  FOLLOWUP-2).
+- **The read-only data is one range** (PR 21's eighth review): the hull
+  of the `.rodata` pieces (`Link.Linked.toImage`), so an environment
+  allocation in an unmapped gap between two read-only segments (a far
+  read-only section) is no `Open.Ops.alloc`, and such an execution is not
+  covered from that allocation on; the environment of such an image is
+  to keep the gap free (docs/C-SEMANTICS.md, *Restrictions*, 12;
+  FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
   static glibc (`STT_GNU_IFUNC`, TLS), and shared objects and PIE (the

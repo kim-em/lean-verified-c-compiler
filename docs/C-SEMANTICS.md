@@ -1256,6 +1256,39 @@ justified*):
    in, `exit` or `abort` follows and carries them. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
    every intermediate language and the target (FOLLOWUP-7).
+11. **Linux's grow-down main stack** (restricting the guarantee; PR 21's
+   eighth review). The statements take the stack as a parameter
+   (`Link.Linked.Stack`): `[stackLo, top)` mapped at startup, and below
+   it an unmapped guard `[guardLo, stackLo)` (`Open.LinkLoaded`), into
+   which a stack access is exhaustion (`Open.Step.guard`, final: the
+   behaviour `fault`). The real initial state has that shape with
+   `stackLo` the bottom of the main stack's initial mapping, but Linux
+   does not treat the pages below it as a fixed guard: an access there
+   (the code generator's probe of a new stack extent, say) extends the
+   mapping, up to `RLIMIT_STACK`, and succeeds. So a real execution is
+   covered **only up to its first access below the initial
+   mapping**: up to there the model's states are the machine's, and at
+   that access the model ends the behaviour in `fault`, which the
+   theorems allow after any source trace prefix (stack exhaustion);
+   what the real program does after its stack grows is not covered.
+   Programs whose stack stays within the initial mapping (Linux's
+   `setup_arg_pages` maps 128 KiB beyond the arguments and environment,
+   less if `RLIMIT_STACK` is smaller) are covered in full. TODO: a startup that runs our units on a fixed
+   stack with a mapped-out guard, or a model of growth (FOLLOWUP-2).
+12. **Allocations in gaps of the read-only data** (restricting the
+   guarantee; PR 21's eighth review). The target image takes as
+   read-only one range, the hull of the image's `.rodata` pieces
+   (`Link.Linked.toImage`), and an environment allocation touching it is
+   no `Open.Ops.alloc` step. When the read-only data lies in two
+   loadable segments with unmapped pages between them (a far read-only
+   section, `-Wl,--section-start`), Linux leaves those pages free, and
+   an allocator that maps writable storage there and hands it out has
+   a response outside the target's traces: such an execution is not
+   covered from that allocation on. The pages of the hull are the
+   environment's to keep free (a condition on the environment of
+   images with such gaps; images from the default `ld` layout have one
+   read-only data segment, and no gap). TODO: the read-only data as its
+   loaded ranges, or the image check refusing gaps (FOLLOWUP-3).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,
