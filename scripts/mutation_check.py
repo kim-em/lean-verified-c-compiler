@@ -4850,6 +4850,34 @@ MUTATIONS += [
          test=(JUMPTESTS, "switch_enters_scope")),
 ]
 
+# PR 49, Codex round 1: the frontend's case conversion and duplicate
+# check (mutated in the scratch copy's CFrontend package; the package
+# itself is not changed), and the jump kinds and exit depth of Lc.
+JUMPFE_TESTS = "VerifiedCC/C/SemTestsJumpFrontend.lean"
+CFE_BODY = ".lake/packages/CFrontend/CFrontend/Elab/Body.lean"
+MUTATIONS += [
+    dict(id="m4-fe-case-noconv",
+         what="the frontend's addCase: case values not converted to the promoted controlling type",
+         file=CFE_BODY,
+         hunks=[("  let lo ← wrapCase lo\n  let hi ← wrapCase hi", "  let lo := lo\n  let hi := hi")],
+         test=(JUMPFE_TESTS, "frontend_case_converted")),
+    dict(id="m4-fe-case-nodup",
+         what="the frontend's addCase: duplicate case values accepted",
+         file=CFE_BODY,
+         hunks=[('  if clash then\n    error pos "stmt.duplicate-case"', '  if false then\n    error pos "stmt.duplicate-case"')],
+         test=(JUMPFE_TESTS, "frontend_case_duplicate")),
+    dict(id="m4-lc-goto-case",
+         what="JumpTo.hits: a goto reaches a case label with its number",
+         file=LC_IR,
+         hunks=[("  | .label l, .label l' _ => l == l'", "  | .label l, .label l' _ => l == l'\n  | .label l, .case l' _ _ _ => l == l'")],
+         test=(LIN_TESTS, "lc_jump_kinds")),
+    dict(id="m4-lin-block-exit",
+         what="go: a block nested in a switch body is no exit target",
+         file=LIN,
+         hunks=[("    go body (.target l.1 :: env) ([], goto l.1) l.2", "    go body env ([], goto l.1) l.2")],
+         test=(LIN_TESTS, "lin_switch_exit_depth")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

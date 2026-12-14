@@ -15,6 +15,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsInts
 import VerifiedCC.C.SemTestsJump
+import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp

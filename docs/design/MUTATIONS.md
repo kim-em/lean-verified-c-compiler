@@ -2334,9 +2334,16 @@ breaks `Linearise.correct`.
 
 ## PR 49, Codex round 1 (`switch`, `goto`)
 
-A `switch` on a missing value, and the blocks `switchV` enters.
+A `switch` on a missing value, the blocks `switchV` enters, the
+frontend's conversion of `case` values and its duplicate check (mutated
+in the scratch copy's CFrontend package, which the check does not
+change), and the jump kinds and exit depth of Lc.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4-switch-void` | C/Step | Step.switchUB: a switch on the missing value of a call is not undefined | C/SemTestsJump `switch_void_ub` | not measured |
 | `m4-switchv-path` | C/Step | Step.switchV: the jump enters none of the blocks on its path | C/SemTestsJump `switch_enters_scope` | not measured |
+| `m4-fe-case-noconv` | CFrontend Elab/Body | addCase: case values not converted to the promoted controlling type | C/SemTestsJumpFrontend `frontend_case_converted` | not measured |
+| `m4-fe-case-nodup` | CFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
+| `m4-lc-goto-case` | IR/Lc | JumpTo.hits: a goto reaches a case label with its number | Compile/LineariseTests `lc_jump_kinds` | not measured |
+| `m4-lin-block-exit` | Compile/Linearise | go: a block nested in a switch body is no exit target | Compile/LineariseTests `lin_switch_exit_depth` | not measured |

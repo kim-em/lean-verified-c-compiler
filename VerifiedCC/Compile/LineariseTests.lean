@@ -173,6 +173,27 @@ theorem case_fits_types :
       Lc.caseFits .b32 true (-1) = true ∧ Lc.caseFits .b64 false (-1) = false := by
   decide
 
+/-- `switch (x0) { case 0: { break-from-block; } x1 = 2; }` as
+`switch (x0) (case 0 (block (exit 0); x1 = 2))`: the `exit 0` inside the
+`block` nested in the `switch` body leaves that `block` (block 0 jumps
+to block 2, `x1 = 2`), not the `switch` (block 1, after it); the
+`switch` counts for `exit` only where it is the innermost enclosing
+construct (`Lc.Stmt.switch`). -/
+theorem lin_switch_exit_depth :
+    (lineariseFunc (fnOf (.switch (.temp x0) (.case 0 0 0 (.seq (.block (.exit 0)) (.instr set2)))))).blocks =
+      [(1, blk [] (.ret none)), (2, blk [.op set2] (.jump ⟨1, []⟩)), (0, blk [] (.jump ⟨2, []⟩)),
+       (3, blk [] (.branch (inRange 0 0) ⟨0, []⟩ ⟨1, []⟩))] := rfl
+
+/-- A `switch` jumps only to `case` and `dflt`, a `goto` only to
+`label` (`Lc.Stmt.label`, `case`, `dflt`): `default` finds no `label`,
+a `goto 0` to the `case` numbered 0 fails `Func.check` (`gotosOk`), and
+one to a `label` inside the `switch` body passes it. -/
+theorem lc_jump_kinds :
+    (Lc.selectCase 0 (.label 0 .skip)).isSome = false ∧
+      (fnOf (.seq (.goto 0 []) (.switch (.temp x0) (.case 0 1 1 .skip)))).check = false ∧
+      (fnOf (.seq (.goto 0 []) (.switch (.temp x0) (.label 0 (.case 1 1 1 .skip))))).check = true := by
+  decide
+
 /-- `Lc.Func.check` asks a `goto`'s path to be the scopes on the way to
 its label, and the labels to be `0`, ..., `n - 1`. -/
 theorem lc_goto_checked :

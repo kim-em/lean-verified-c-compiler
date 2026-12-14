@@ -60,8 +60,12 @@ inductive Stmt where
   `ret`). -/
   | scope (slots : List SlotId) (body : Stmt)
   | ret (v : Option AExpr)
-  /-- The statement `s` with the label `l` (a C label, or the place of a
-  `case` or `default` label): a `goto l` and a `switch` jump to it. -/
+  /-- The statement `s` with the C label numbered `l`: only a `goto l`
+  jumps to it (`JumpTo.label`). A `switch` never does: its targets are
+  the `case` and `dflt` statements, so a lowering must give a C `case`
+  or `default` label as `case` or `dflt`, never as `label`. The labels
+  of `label`, `case` and `dflt` are numbered together (`Func.check`:
+  `0`, ..., `n - 1`), for the compiled blocks. -/
   | label (l : Nat) (s : Stmt)
   /-- Jump to the label `l` of the function body. `path` is the slots of
   the scopes from the function body to the label, outermost first: the
@@ -69,12 +73,20 @@ inductive Stmt where
   (`Func.check`); the semantics does not read it. -/
   | goto (l : Nat) (path : List (List SlotId))
   /-- `switch`: jump into `body` at the `case` label whose range holds the
-  integer, or else the `default` label (C11 6.8.4.2); `exit 0` inside
-  `body` leaves the `switch`. -/
+  integer, or else the `default` label (C11 6.8.4.2). The `switch` counts
+  as an enclosing `block` for `exit`: `exit 0` leaves it where it is the
+  innermost enclosing `block`, `loop` or `switch`; inside a `block` or
+  `loop` nested in `body` it leaves that instead, and `exit (n + 1)`
+  there is needed to leave the `switch` (a C `break` or `continue`
+  counts the constructs between it and its target). -/
   | switch {w : Bits} {s : Bool} (e : Expr (.int w s)) (body : Stmt)
-  /-- A `case lo ... hi` label of the enclosing `switch`, at label `l`. -/
+  /-- A `case lo ... hi` label of the enclosing `switch`, at label `l`.
+  The innermost enclosing `switch` jumps to it; a `goto` never does
+  (`JumpTo.case`): `l` only numbers its compiled block, and `gotosOk`
+  rejects a `goto l`. -/
   | case (l : Nat) (lo hi : Int) (s : Stmt)
-  /-- The `default` label of the enclosing `switch`, at label `l`. -/
+  /-- The `default` label of the enclosing `switch`, at label `l`.
+  As for `case`, only the `switch` jumps to it, not a `goto l`. -/
   | dflt (l : Nat) (s : Stmt)
   deriving Repr
 
