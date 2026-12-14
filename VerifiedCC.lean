@@ -13,6 +13,7 @@ import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
+import VerifiedCC.C.SemTestsInts
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -103,6 +104,7 @@ import VerifiedCC.Frontend.Typed1
 import VerifiedCC.Frontend.Typed1Facts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
+import VerifiedCC.Proof.Lower.IntKinds
 import VerifiedCC.IR.Cfg.Sem
 import VerifiedCC.IR.Cfg.SemTests
 import VerifiedCC.IR.Cfg.Check

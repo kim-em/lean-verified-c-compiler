@@ -134,13 +134,13 @@ theorem findIdx?_lt {vars : List LocalVar} {y : String} {i : Nat} (h : vars.find
 theorem retFnPtr_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
     retFnPtr q = false := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, -⟩
+  rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, -⟩
   · rfl
   · cases hq : Slice1.QualType.slice? q' with
     | none => simp [Slice1.CType.slice?, hq] at ht
     | some τ'' =>
       obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty hq
-      rcases ctype_slice ht' with ⟨rfl, rfl⟩ | ⟨q'', τ''', rfl, -⟩ <;> rfl
+      rcases ctype_slice ht' with ⟨_, -, rfl, rfl⟩ | ⟨q'', τ''', rfl, -⟩ <;> rfl
 
 /-- The result type of a function type of the slice is no pointer to a
 function. -/

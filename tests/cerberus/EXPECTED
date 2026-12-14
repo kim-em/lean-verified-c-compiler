@@ -30,3 +30,9 @@ p16_dead_slot_reuse          none       none   agree               1 | Specified
 p17_onepast_eq_char          none       none   agree               4 | Specified(0); Specified(1)
 p18_relational_diff_objects  c11:every  none   outside-overlap     1 | Specified(0)
 p19_unexposed_guess          every      every  agree               1 | UB043_indirection_invalid_value
+p20_schar_conv_wrap          c11:none   none   outside-overlap     1 | Specified(44)
+p21_ushort_mul_overflow      c11:every  every  outside-overlap     1 | UB036_exceptional_condition
+p22_long_shift_64            c11:every  every  outside-overlap     1 | UB51b_shift_too_large
+p23_llong_min_div            c11:every  every  outside-overlap     1 | UB045c_quotient_not_representable
+p24_uchar_add_promoted       c11:none   none   outside-overlap     1 | Specified(1)
+p25_ulong_wrap               c11:none   none   outside-overlap     1 | Specified(15)

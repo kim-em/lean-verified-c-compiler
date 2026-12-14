@@ -40,4 +40,4 @@ name = "Driver"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "DriverPlanTests", "Slice1Tests", "ImageStartTests", "CompiledLoadedTests"]
+roots = ["DriverTests", "DriverPlanTests", "Slice1Tests", "ImageStartTests", "CompiledLoadedTests", "IntsTests"]

@@ -528,6 +528,21 @@ p18 uses relational pointer comparison (`&x < &y`), which the spike lacks
 `// overlap: outside`, carries a `// c11-expectation:` line instead of a
 spike verdict, and is not counted as an agreement or a disagreement.
 
+Probes p20 to p25 (milestone 4, the integer-types slice) are outside the
+overlap too: the spike has only 64-bit integers and no shifts or
+division. They probe the C semantics' integer rules
+(docs/C-SEMANTICS.md, *The integer types in the intake*), each against
+its C17 expectation, which Cerberus matches on every one: an
+out-of-range conversion to `signed char` is implementation-defined, not
+undefined (p20; Cerberus's implementation reduces modulo `2^8`, as the
+profile does, so `(signed char)200 + 100` is 44); `unsigned short`
+operands promote to `int`, so `65535 * 65535` overflows (p21,
+`UB036_exceptional_condition`); a `long` shifted by 64 (p22,
+`UB51b_shift_too_large`); `LLONG_MIN / -1` (p23,
+`UB045c_quotient_not_representable`); `unsigned char` operands add in
+`int`, so `255 + 1 == 256` (p24, `Specified(1)`); `unsigned long` wraps
+(p25, `Specified(15)`).
+
 ## The probes
 
 The probes are in `tests/cerberus/`. Citations are to `VerifiedCC/Spike/`

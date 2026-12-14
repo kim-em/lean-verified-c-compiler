@@ -121,7 +121,7 @@ theorem object_size {q : QualType} {t : Ty} {n : Nat} (h : QualType.object? q = 
   have key : ∀ {e : QualType} {t : Ty}, QualType.slice? e = some t → C.scalarSize Target.x86_64_linux e.ty = some t.size :=
     fun he => by
       obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty he
-      rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+      rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
   obtain ⟨ty, qs, w⟩ := q
   unfold QualType.object? at h
   split at h
@@ -147,21 +147,24 @@ theorem object_size {q : QualType} {t : Ty} {n : Nat} (h : QualType.object? q = 
       obtain ⟨t'', qs'', w'', heq, -, ht⟩ := slice_ty hs
       cases heq
       rw [Nat.one_mul]
-      rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+      rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
 
 /-- A slice type's size. -/
 theorem slice_size {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
     C.sizeOf Target.x86_64_linux q.ty = some t.size := by
   obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
+  rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
 
-theorem ty_size_pos (t : Ty) : 0 < t.size := by cases t <;> simp [Ty.size]
+theorem ty_size_pos (t : Ty) : 0 < t.size := by
+  cases t with
+  | int k => cases k <;> decide
+  | ptr => simp [Ty.size]
 
 /-- A slice type is its object type, of one element. -/
 theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
     QualType.object? q = some (t, 1) := by
   obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> simp [QualType.object?, h]
+  rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> simp [QualType.object?, h]
 
 end SliceCheck
 

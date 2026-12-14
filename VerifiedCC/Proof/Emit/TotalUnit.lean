@@ -379,7 +379,10 @@ theorem slice_align_le {g : GlobalVar} (h : (Slice1.checkGlobal g).rejections.is
     · next hc =>
       simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hc
       rcases hc with hc | ⟨-, hc⟩
-      · rw [hc]; cases t <;> simp [Slice1.Ty.size]
+      · rw [hc]
+        cases t with
+        | int k => cases k <;> decide
+        | ptr => simp [Slice1.Ty.size]
       · omega
     · exact nomatch h2
 

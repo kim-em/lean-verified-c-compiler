@@ -45,3 +45,17 @@ Target: x86-64 Linux, System V AMD64 psABI, ELF, LP64, little-endian.
 `long long` 64; `_Bool` 1 byte; `float` binary32, `double` binary64; `long
 double` values are not supported (rejected by the frontend). Layouts come
 from the frontend's composite table and are never recomputed here.
+
+## Integers
+
+| Decision | Owner | Proposal | State |
+|---|---|---|---|
+| Out-of-range conversion to a signed integer type (C17 6.3.1.3p3) | `lean-verified-c-compiler` | reduction modulo `2^N` into the type's range, no signal (GCC's choice); `convInt` | proposed |
+| Right shift of a negative value (6.5.7p5) | `lean-verified-c-compiler` | arithmetic (floor division by `2^n`), as GCC | proposed |
+| Narrow (`char`, `short`, their signed and unsigned forms) arguments | `lean-verified-asm` (classifier) | the caller extends each to 32 bits (sign- or zero-, by the type), as GCC and Clang do; the callee does not rely on any bit above the type's width (psABI 3.2.3 leaves them unspecified), so it re-extends each on entry | proposed |
+| Narrow results | `lean-verified-asm` (classifier) | the callee returns the value extended to 32 bits, as GCC does; the caller does not rely on any bit above the result type's width, and extends the result itself | proposed |
+| `_Bool` arguments and results | `lean-verified-asm` (classifier) | bit 0 is the value and bits 1 to 7 are zero (psABI); other bits as for `char`. `_Bool` is not yet in the intake | proposed |
+
+`tests/abi/narrow/` checks the two narrow rows against gcc: narrow
+arguments with garbage above their width, and narrow results with
+garbage above theirs.

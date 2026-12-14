@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.Expr
+import VerifiedCC.Proof.Lower.IntKinds
 import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.Progress.Inv
 
@@ -327,22 +328,25 @@ theorem tr_src {Y : Typed1.Ctx} {e} (h : TR Y (.src e)) : SrcT Y e := by
   cases h with
   | src h => exact h
 
-/-- An integer constant of `int` type, in range: its lowered constant
+/-- An integer constant of an integer type, in range: its lowered constant
 has its value. -/
 theorem intConst_valR {Y : Typed1.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
     (hs : styOf? T ty.ty = some (.int w s)) (ht : SrcT Y (.mk (.intConst v) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
-  have h : Typed1.qIsInt ty = true ∧ (-2147483648 ≤ v ∧ v < 2147483648) := by
+  have h : Typed1.qIsIntTy ty = true ∧ Typed1.constOk ty v = true := by
     rcases ht with h | h | h <;> simp_all [Typed1.expr, Typed1.node', Typed1.lvalue, Typed1.callee]
-  have h2 := styOf?_slice (slice_int h.1)
+  obtain ⟨k, hk⟩ := slice_intTy h.1
+  have hr : C.InRange Target.x86_64_linux k v := by
+    have := h.2; simp only [Typed1.constOk, hk, decide_eq_true_eq] at this; exact this
+  have h2 := styOf?_slice hk
   subst hT
   rw [hs] at h2
   simp only [sty, Option.some.injEq, Sty.int.injEq] at h2
   obtain ⟨rfl, rfl⟩ := h2
-  refine ⟨?_, TyOK.int (by simp only [Sty.IntFits, C.FitsSigned, Bits.n, ite_true]; omega)⟩
-  simp only [constOf, Expr.eval, constVal, ite_true, Bits.n, Option.some.injEq, C.Val.int.injEq]
-  rw [BitVec.toInt_ofInt]
-  exact Int.bmod_eq_of_le (by omega) (by omega)
+  have hf := intFits_of_inRange (intKindOk_of_slice hk) hr
+  refine ⟨?_, TyOK.int hf⟩
+  simp only [constOf, Expr.eval, Option.some.injEq, C.Val.int.injEq]
+  exact constVal_ofInt hf
 
 theorem unfold_cu {nd ty c l es r} (hk : C.kidsOf nd = some es) (h : CU L a G ρ (.op nd ty (es.map .src)) m r) :
     CU L a G ρ (.src (.mk nd ty c l)) m r :=

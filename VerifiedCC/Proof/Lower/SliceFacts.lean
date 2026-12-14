@@ -170,11 +170,11 @@ theorem entryVal_slice {a b : QualType} {τ : Ty} (ha : Slice1.QualType.slice? a
     (hb : Slice1.QualType.slice? b = some τ) : C.entryVal T a.ty b.ty = C.entryVal T a.ty a.ty := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty ha
   obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty hb
-  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
-  · rcases ctype_slice ht' with ⟨rfl, -⟩ | ⟨q', τ'', rfl, h⟩
-    · rfl
+  rcases ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
+  · rcases ctype_slice ht' with ⟨k', -, rfl, h⟩ | ⟨q', τ'', rfl, h⟩
+    · cases h; rfl
     · cases h
-  · rcases ctype_slice ht' with ⟨rfl, h⟩ | ⟨q', τ'', rfl, -⟩
+  · rcases ctype_slice ht' with ⟨_, -, rfl, h⟩ | ⟨q', τ'', rfl, -⟩
     · cases h
     · funext v; cases v <;> rfl
 
@@ -183,8 +183,8 @@ theorem access_slice {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = so
     C.accessOf Target.x86_64_linux q = some (Cfg.chunkOf (sty τ), τ.size) := by
   have hn := retFnPtr_slice h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
-  · rfl
+  rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  · cases k <;> first | rfl | simp [Slice1.intKindOk] at hk
   · obtain ⟨t', qs', w'⟩ := q'
     cases t' <;> first | rfl | simp [retFnPtr, QualType.ty] at hn
 

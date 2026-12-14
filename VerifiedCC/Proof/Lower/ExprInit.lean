@@ -89,10 +89,11 @@ theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice1.QualTy
     C.accessOf Target.x86_64_linux ty = some (Cfg.chunkOf t, al) := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
   obtain ⟨t', qs, w, rfl, -, ht'⟩ := slice_ty hτ
-  rcases ctype_slice ht' with ⟨rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
-  · change styOf? _ (.int .int) = some t at ht
+  rcases ctype_slice ht' with ⟨k, hk, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
+  · change styOf? _ (.int k) = some t at ht
+    rw [styOf?_int hk] at ht
     cases ht
-    exact accessOf_int rfl rfl ha
+    exact accessOf_int rfl (styOf?_int hk) ha
   · cases ht
     have hq : ∀ f, q.ty ≠ .function f := by
       intro f hf

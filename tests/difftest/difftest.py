@@ -129,8 +129,8 @@ class Config:
     def lexical_allow(self):
         """The lexical fallback checks the first slice, as the real check
         does: an opt-in future-slice feature (fnptr) is generated but never
-        allowed into it."""
-        return ()
+        allowed into it; the integer types (ints) are in it."""
+        return ("ints",) if "ints" in self.features else ()
 
 
 def observe(exe, timeout, env=None, merge=False):

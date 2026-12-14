@@ -81,6 +81,22 @@ else fail "generated programs leave the first slice: $(head -3 "$out/slice.log")
 py "$here/gen_slice1.py" --seed 3 --features +fnptr > "$out/fnptr.c"
 if ! py "$here/check_slice1.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice1.py" --allow fnptr "$out/fnptr.c" >/dev/null
 then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the slice)"; else fail "slice checker on function pointers"; fi
+# The integer types (feature ints): the rest of the program is unchanged
+# by the feature, the lexical check admits it only with --allow ints, and
+# the generator's model re-evaluates every expression it emits.
+py "$here/gen_slice1.py" --seed 3 --features +ints > "$out/ints.c"
+py "$here/gen_slice1.py" --seed 3 > "$out/noints.c"
+if grep -q 'unsigned long long' "$out/ints.c" && ! py "$here/check_slice1.py" "$out/ints.c" >/dev/null \
+   && py "$here/check_slice1.py" --allow ints "$out/ints.c" >/dev/null \
+   && [ "$(grep -c '^static void dt_ints' "$out/ints.c")" -ge 1 ] \
+   && diff <(sed '/^static void dt_ints/,/^}/d' "$out/ints.c" | grep -v -E '^(static [a-z ]+ dt_h[0-9]+|  dt_ints[0-9]+\(\);|/\*|   generator)') \
+           <(grep -v -E '^(/\*|   generator)' "$out/noints.c") > /dev/null
+then pass "feature ints: the integer types, admitted lexically only with --allow ints, the rest of the program unchanged"
+else fail "feature ints: generator or lexical check"; fi
+ok=1
+for s in $(seq 0 49); do py "$here/gen_ints.py" "$s" > /dev/null 2> "$out/gen-ints.err" || { ok=0; break; }; done
+[ "$ok" -eq 1 ] && pass "gen_ints: 50 seeds, every expression re-evaluated from its text by the model" \
+  || fail "gen_ints self-check: $(tail -2 "$out/gen-ints.err")"
 if [ "$real_slice" -eq 1 ]; then
   ok=1
   for size in small medium large; do
@@ -193,7 +209,7 @@ else fail "reduction: $(tail -3 "$d.log")"; fi
 # interesting, however the compiler fails on it.
 py -c 'import json,sys; m=json.load(open(sys.argv[1])); m["config"]["cut"]=["false"]; m["result"]["class"]="cut-compile-fail"; json.dump(m, open(sys.argv[2],"w"))' \
   "$case_dir/meta.json" "$out/meta-ccf.json"
-sed 's/^int dt_unit_global = /long dt_unit_global_l = 1; int dt_unit_global = /' "$case_dir/prog.c" > "$out/outside.c"
+sed 's/^int dt_unit_global = /double dt_unit_global_d = 1; int dt_unit_global = /' "$case_dir/prog.c" > "$out/outside.c"
 if dt check --meta "$out/meta-ccf.json" "$case_dir/prog.c" && ! dt check --meta "$out/meta-ccf.json" "$out/outside.c"; then
   pass "reduction of a compile failure: an out-of-slice candidate is not interesting"
 else fail "reduction of a compile failure can leave the slice"; fi
@@ -272,7 +288,7 @@ cat > "$lc/ok/lib.c" <<'C'
 int twice(int x) { return x + x; }
 C
 cat > "$lc/ok/wide.c" <<'C'
-long w(long x) { return x * 2; }
+double w(double x) { return x * 2; }
 int main(void) { return (int)w(0); }
 C
 cp "$lc/ok/print.c" "$lc/bad/print.c"; printf 'Ho\n' > "$lc/bad/print.c.expected"
@@ -407,6 +423,10 @@ else
   d="$out/cut"
   if dtc run --seeds "$SEEDS" --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1; then pass "$cut vs gcc -O0: $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0: $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-ints"
+  if dtc run --seeds "$SEEDS" --features +ints --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
+  then pass "$cut vs gcc -O0, the integer types (+ints): $nseeds seeds, zero disagreements"
+  else fail "$cut vs gcc -O0 (+ints): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi

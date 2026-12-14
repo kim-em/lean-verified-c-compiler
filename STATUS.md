@@ -19,8 +19,26 @@ first-slice intake, linked programs, the draft C semantics and the proof
 hygiene checks are in (below); code generation for C and its proof are
 not.
 
+Milestone 4 (language slices) has started: *all the integer types* (lane
+A, below) is in the intake but for `_Bool`.
+
 ## Available
 
+- *(milestone 4, integer types)* The intake (`Slice1`, `Typed1`) accepts
+  every integer type but `_Bool`, `__int128` and `unsigned __int128`:
+  `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,
+  `int`, `unsigned`, `long`, `unsigned long`, `long long`, `unsigned long
+  long`, with the integer conversions, suffixed constants, `sizeof`,
+  arithmetic at 32 and 64 bits signed and unsigned, shifts by any
+  integer type, and pointer arithmetic with any index type. The intake is
+  widened in place (docs/design/SLICES.md), so the four main theorems
+  cover it with unchanged statements (their dependency goldens moved with
+  `Slice1`/`Typed1`). Tests: `tests/slice1/accept/ints.c`, semantics tests
+  `VerifiedCC/C/SemTestsInts.lean`, intake tests
+  `tests/lean/IntsTests.lean` with their mutations, difftest feature
+  `+ints` (`tests/difftest/gen_ints.py`), the narrow-integer ABI test
+  `tests/abi/narrow/`, and Cerberus probes p20 to p25. Remaining:
+  `_Bool`.
 - *(milestone 1; full flag set from milestone 5's driver work)* `lean-cc`:
   a GCC-compatible driver for real builds (`docs/DRIVER.md`): the GCC flag
   families accepted and recorded, or rejected with the reason; `-Wl,`,

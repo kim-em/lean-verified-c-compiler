@@ -84,8 +84,8 @@ of. -/
 theorem scalarSize_slice {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
     ∃ es, C.scalarSize Target.x86_64_linux q.ty = some es ∧ (bitsOf (8 * es)).isSome = true := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
-  · exact ⟨4, rfl, rfl⟩
+  rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  · cases k <;> simp [Slice1.intKindOk] at hk <;> exact ⟨_, rfl, rfl⟩
   · exact ⟨8, rfl, rfl⟩
 
 theorem succ_initStep {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {st : InitStep}
@@ -142,7 +142,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {s : SlotId
         obtain ⟨es, hes, hb⟩ := scalarSize_slice hτ'
         obtain ⟨t', qs', w', heq, -, ht⟩ := slice_ty hτ'
         cases heq
-        rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ'', rfl, rfl⟩ <;>
+        rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ'', rfl, rfl⟩ <;>
         · dsimp only [QualType.ty] at hes ⊢
           rw [hes]
           exact Succ.bind (Succ.pure (P := (· = (1, es))) rfl) fun r hr => by

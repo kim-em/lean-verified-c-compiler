@@ -2272,3 +2272,24 @@ memory operands.
 | `link-repin-sse-bitwise` | Target/Link | AvxOperation.symMods: an SSE bitwise operation's memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
 | `link-repin-cvtsi2s` | Target/Link | AvxOperation.symMods: cvtsi2ss/cvtsi2sd's integer memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
 | `link-repin-fma` | Target/Link | AvxOperation.symMods: an FMA3 operation's memory src3 is not checked | Target/LinkTests `sse_got_rejected` | not measured |
+
+## Milestone 4, lane A: the integer-types slice of the intake
+
+The intake admits every integer type but `_Bool`, `__int128` and
+`unsigned __int128` (docs/design/SLICES.md). The mutations widen or
+weaken each new intake rule; the named tests are the kernel-checked
+`decide` theorems of `tests/lean/IntsTests.lean`. The existing mutation
+`typed1-compound-conv` was updated for the changed text of the compound
+assignment clause.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4a-bool-in` | Frontend/Slice1 | intKindOk: `_Bool` in the slice | tests/lean/IntsTests `bool_int128_outside` | not measured |
+| `m4a-int128-in` | Frontend/Slice1 | intKindOk: `__int128` in the slice | tests/lean/IntsTests `bool_int128_outside` | not measured |
+| `m4a-ptrconv-ints` | Frontend/Slice1 | checkConv: pointerToPointer between integer types | tests/lean/IntsTests `int_conversions` | not measured |
+| `m4a-data-16` | Frontend/Slice1 | DataItem.inSlice: 16-byte integer items | tests/lean/IntsTests `data_items` | not measured |
+| `m4a-const-range` | Frontend/Typed1 | a constant need not be in its type's range | tests/lean/IntsTests `const_in_range` | the Lower proofs (not measured) |
+| `m4a-arith-kind` | Frontend/Typed1 | arithOk: any arithmetic kind | tests/lean/IntsTests `arith_kind` | the Lower proofs (not measured) |
+| `m4a-right-operand` | Frontend/Typed1 | rightOk: a non-shift right operand of another integer type | tests/lean/IntsTests `right_operand` | the Lower proofs (not measured) |
+| `m4a-cmp-int` | Frontend/Typed1 | a comparison of any integer type | tests/lean/IntsTests `cmp_is_int` | the Lower proofs (not measured) |
+| `m4a-ptradd-size` | Frontend/Typed1 | pointer arithmetic at element size 0 | tests/lean/IntsTests `ptr_add_index` | the Lower proofs (not measured) |

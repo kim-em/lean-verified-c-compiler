@@ -23,20 +23,28 @@ and it can be checked independently of the compiler.
 
 ## The slice
 
-* **Types.** `int`, and pointers to slice types (`int *`, `int **`, ...),
-  all unqualified. Objects (globals and locals) may also be
+The intake is cumulative (docs/design/SLICES.md): this predicate is the
+first slice of milestone 3 widened by each language slice of milestone 4
+in place, so that the main theorems keep one intake. The slices so far:
+the first slice (milestone 3) and *all the integer types* (milestone 4).
+
+* **Types.** The integer types `char`, `signed char`, `unsigned char`,
+  `short`, `unsigned short`, `int`, `unsigned int`, `long`, `unsigned
+  long`, `long long` and `unsigned long long` (`intKindOk`, with the LP64
+  sizes of the frontend's `Target.x86_64_linux`), and pointers to slice
+  types (`int *`, `char **`, ...), all unqualified. Objects (globals and locals) may also be
   one-dimensional arrays of a fixed, positive number of elements of a
   slice type, as in the shared two-unit fixture's `int table[4]`.
   Function types are prototyped, not variadic, take slice types and
-  return a slice type or `void`. Nothing else: no other integer type
-  (`__int128` and `unsigned __int128` included), no
+  return a slice type or `void`. Nothing else: not `_Bool`, `__int128`
+  or `unsigned __int128`, no
   `void *`, no multidimensional arrays or pointers to arrays, no
   structures, unions, enums, floating types or function pointers, and no
   `const`, `volatile` or `restrict`.
 * **Globals.** Objects of slice object type with their natural alignment, any
   linkage and definition status, without thread storage and without symbol
   attributes (`section`, `alias`, `weak`, `visibility`, `used`). Their
-  flattened initialisers consist of zero runs, 4- and 8-byte integers and
+  flattened initialisers consist of zero runs, 1-, 2-, 4- and 8-byte integers and
   addresses. These object types have no padding, so every byte of an
   initialised global is defined (the frontend's defined-bit mask, which
   `--emit=data` gives, is all ones) and the flattened items alone are its
@@ -55,15 +63,20 @@ and it can be checked independently of the compiler.
   blocks, `if`,
   `while`, `return` and the null statement. Not `do`, `for`, `switch`,
   labels, `goto`, `break` or `continue`.
-* **Expressions.** Locals and globals; `int` constants; lvalue
+* **Expressions.** Locals and globals; integer constants of the slice's
+  integer types (with any suffix, and `sizeof`, which the frontend folds
+  to an `unsigned long` constant); lvalue
   conversion, array-to-pointer decay, null pointer constants, `(void)`
-  casts and conversions
-  between identical slice types (the frontend writes `x += 2` on an `int`
-  with `int`-to-`int` conversions); the `int` operators (all arithmetic,
+  casts, conversions between integer types (the integer promotions, the
+  usual arithmetic conversions, conversion as if by assignment and
+  casts, C17 6.3.1) and conversions
+  between identical slice types; the integer operators in a promoted
+  type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
-  comparison, pointer plus or minus an integer, `&&`, `||`, `?:`, the
+  comparison, pointer plus or minus an integer (scaled by the element
+  size), `&&`, `||`, `?:`, the
   comma operator, `*` and `&`, simple and compound assignment, `++` and
-  `--` on `int` and on pointers; and direct calls of a named function
+  `--` on integers and on pointers; and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares).
   Not: floating, string or compound literals, member access, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
@@ -113,15 +126,27 @@ def refer (sym : String) : Result := { refs := #[sym] }
 
 /-! ## Types -/
 
-/-- The slice's object types. -/
+/-- The integer types of the slice (milestone 4, *all the integer
+types*): every standard integer type of C17 6.2.5p4–p6 and `char`
+(6.2.5p15) except `_Bool`, with their LP64 sizes (docs/PROFILE.md, *Data
+model*). Not `_Bool` (its loads and conversions need their own rules in
+the lowering, a later step of the slice) and not the extended types
+`__int128` and `unsigned __int128`. -/
+def intKindOk : IntKind → Bool
+  | .bool | .int128 | .uint128 => false
+  | _ => true
+
+/-- The slice's object types: the integer types of `intKindOk`, and
+pointers to slice types. -/
 inductive Ty where
-  | int
+  | int (k : IntKind)
   | ptr (t : Ty)
   deriving DecidableEq, Repr
 
-/-- Size, and alignment, in bytes on x86-64. -/
+/-- Size, and alignment, in bytes on x86-64 (the frontend's
+`Target.x86_64_linux.intLayout`, never recomputed). -/
 def Ty.size : Ty → Nat
-  | .int => 4
+  | .int k => (Target.x86_64_linux.intLayout k).size
   | .ptr _ => 8
 
 def IntKind.show : IntKind → String
@@ -157,7 +182,7 @@ end
 mutual
 /-- The slice type of an unqualified `CType`, if it has one. -/
 def CType.slice? : CType → Option Ty
-  | .int .int => some .int
+  | .int k => if intKindOk k then some (.int k) else none
   | .pointer q => (QualType.slice? q).map .ptr
   | _ => none
 
@@ -185,14 +210,14 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) : Result :=
   match QualType.slice? q with
   | some _ => ok
   | none => reject "slice1.type" loc
-      s!"{what} has type '{QualType.show q}', outside the first slice (only int and pointers to slice types, unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than _Bool and __int128, and pointers to slice types, unqualified)"
 
 /-- Check that `q` is an object type of the slice, for `what`. -/
 def checkObjTy (loc : SrcPos) (what : String) (q : QualType) : Result :=
   match QualType.object? q with
   | some _ => ok
   | none => reject "slice1.type" loc
-      s!"{what} has type '{QualType.show q}', outside the first slice (only int, pointers to slice types and one-dimensional arrays of them, unqualified)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than _Bool and __int128, pointers to slice types and one-dimensional arrays of them, unqualified)"
 
 /-- Check a function type: prototyped, not variadic, slice parameters and
 a slice or `void` result. -/
@@ -213,6 +238,14 @@ def identityConv (src dst : QualType) : Bool :=
   | some a, some b => a == b
   | _, _ => false
 
+/-- A conversion between two integer types of the slice (C17 6.3.1.1,
+6.3.1.3): the integer promotions, the usual arithmetic conversions,
+conversion as if by assignment, argument conversions and casts. -/
+def intToIntConv (src dst : QualType) : Bool :=
+  match QualType.slice? src, QualType.slice? dst with
+  | some (.int _), some (.int _) => true
+  | _, _ => false
+
 def ConvKind.show : ConvKind → String
   | .intPromotion => "integer promotion" | .usualArith => "usual arithmetic conversion"
   | .lvalue => "lvalue conversion" | .arrayDecay => "array-to-pointer decay"
@@ -223,17 +256,26 @@ def ConvKind.show : ConvKind → String
   | .defaultArgPromotion => "default argument promotion" | .assign => "conversion as if by assignment"
   | .cast => "cast" | .toVoid => "cast to void"
 
-/-- The arithmetic of the slice: 32-bit signed (`int`). -/
+/-- The arithmetic of the slice: integer arithmetic in a promoted type
+(C17 6.3.1.1p2: `int`, `unsigned int`, or a 64-bit `long`, `unsigned
+long`, `long long` or `unsigned long long`), 32 or 64 bits, signed or
+unsigned. -/
 def intKind : ArithKind → Bool
-  | .signed 32 => true
+  | .signed 32 | .signed 64 | .unsigned 32 | .unsigned 64 => true
   | _ => false
 
 def cmpKind : CmpKind → Bool
-  | .signed 32 | .pointer => true
+  | .signed 32 | .signed 64 | .unsigned 32 | .unsigned 64 | .pointer => true
   | _ => false
 
-/-- The conversion kinds of a compound assignment on `int` (computed in
-`int`), all of which are then `int`-to-`int`. -/
+/-- An integer type of the slice. -/
+def isIntTy (q : QualType) : Bool :=
+  match QualType.slice? q with
+  | some (.int _) => true
+  | _ => false
+
+/-- The conversion kinds of a compound assignment on an integer (computed
+in a promoted integer type), all of which are then integer-to-integer. -/
 def convOk : ConvKind → Bool
   | .intPromotion | .usualArith | .assign | .cast => true
   | _ => false
@@ -261,9 +303,9 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) : Result :=
   match k with
   | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion | .pointerToPointer =>
-    if identityConv src dst then ok else
+    if identityConv src dst || (k != .pointerToPointer && intToIntConv src dst) then ok else
       reject "slice1.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the first slice (only conversions between identical slice types)"
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer types and between identical slice types)"
   | .arrayDecay =>
     -- The operand is a variable of array type (`checkExpr` checks it), and
     -- the result a pointer to its element.
@@ -311,27 +353,27 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .intConst _ => ok
   | .conv k e => checkConv loc k e.ty ty ++ checkExpr e
   | .unary _ k e =>
-    (if intKind k then ok else reject "slice1.expr" loc "a unary operator outside int arithmetic") ++
+    (if intKind k then ok else reject "slice1.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
   | .logNot e => checkExpr e
   | .arith _ k a b =>
-    (if intKind k then ok else reject "slice1.expr" loc "an arithmetic operator outside int arithmetic") ++
+    (if intKind k then ok else reject "slice1.expr" loc "an arithmetic operator outside integer arithmetic") ++
       checkExpr a ++ checkExpr b
   | .cmp _ k a b =>
-    (if cmpKind k then ok else reject "slice1.expr" loc "a comparison outside int and pointer comparison") ++
+    (if cmpKind k then ok else reject "slice1.expr" loc "a comparison outside integer and pointer comparison") ++
       checkExpr a ++ checkExpr b
   | .ptrAdd p i _ _ => checkExpr p ++ checkExpr i
   | .logAnd a b | .logOr a b | .comma a b | .assign a b => checkExpr a ++ checkExpr b
   | .cond c a b => checkExpr c ++ checkExpr a ++ checkExpr b
   | .deref e | .addrOf e => checkExpr e
   | .compoundAssign _ k a b ct c₁ c₂ =>
-    (if intKind k && (QualType.slice? ct == some .int) && convOk c₁ && convOk c₂ then ok else
-      reject "slice1.expr" loc "a compound assignment outside int arithmetic") ++
+    (if intKind k && isIntTy ct && convOk c₁ && convOk c₂ then ok else
+      reject "slice1.expr" loc "a compound assignment outside integer arithmetic") ++
       checkExpr a ++ checkExpr b
   | .ptrCompoundAssign a i _ _ => checkExpr a ++ checkExpr i
   | .incDec _ _ a k ct =>
-    (if intKind k && QualType.slice? ct == some .int then ok else
-      reject "slice1.expr" loc "'++' or '--' outside int arithmetic") ++ checkExpr a
+    (if intKind k && isIntTy ct then ok else
+      reject "slice1.expr" loc "'++' or '--' outside integer arithmetic") ++ checkExpr a
   | .ptrIncDec _ _ a _ => checkExpr a
   | .call fn args fty => checkCallee loc fn fty ++ checkArgs args
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`).
@@ -435,7 +477,7 @@ def checkAttrs (loc : SrcPos) (what : String) (a : SymbolAttrs) : Result :=
 /-- The data items of the slice's static initialisers. -/
 def DataItem.inSlice : DataItem → Bool
   | .zeros _ | .addr _ _ => true
-  | .int w _ => w == 4 || w == 8
+  | .int w _ => w == 1 || w == 2 || w == 4 || w == 8
   | .float32 _ | .float64 _ => false
 
 def DataItem.refs : DataItem → Result

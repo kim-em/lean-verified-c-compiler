@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimCallSig
 import VerifiedCC.Proof.Lower.InvStep
+import VerifiedCC.Proof.Lower.IntKinds
 
 /-!
 # Calls: what the step lemmas take of both sides
@@ -84,6 +85,36 @@ theorem entryVal_int {z : Int} (h : C.FitsSigned 32 z) :
   unfold C.convInt
   rw [ite_eq_right (by decide : ¬ (IntKind.int = IntKind.bool)), ite_eq_left (show Target.x86_64_linux.isSigned .int = true from rfl), show Target.x86_64_linux.intWidth .int = 32 from rfl, wrapS_fits (by decide) h]
 
+/-- An integer in range of an integer type of the slice is its own
+conversion to it. -/
+theorem convInt_id {k : IntKind} (hk : Slice1.intKindOk k = true) {z : Int}
+    (h : C.InRange Target.x86_64_linux k z) : C.convInt Target.x86_64_linux k z = z := by
+  have hf := intFits_of_inRange hk h
+  have hc := convTo_fits hf
+  have hk' : k ≠ .bool := by rintro rfl; simp [Slice1.intKindOk] at hk
+  unfold C.convInt
+  rw [if_neg hk']
+  unfold convTo at hc
+  cases k <;> simp [Slice1.intKindOk] at hk <;> exact hc
+
+/-- An argument of an integer type of the slice, of its own value at
+entry, is in range of the type. -/
+theorem inRange_of_argFits {k : IntKind} (hk : Slice1.intKindOk k = true) {z : Int}
+    (h : ArgFits (sty (.int k)) (.int z)) : C.InRange Target.x86_64_linux k z := by
+  unfold ArgFits at h
+  unfold C.InRange
+  cases k <;> simp [Slice1.intKindOk] at hk <;>
+    simp (config := {decide := true}) [Target.intMin, Target.intMax, Target.intWidth, Target.isSigned,
+      Target.x86_64_linux, sty, kbits, C.FitsSigned, Bits.n] at h ⊢ <;> omega
+
+/-- An argument of an integer type of the slice, in range, is its own
+value at entry. -/
+theorem entryVal_intK {k k' : IntKind} (hk : Slice1.intKindOk k = true) {z : Int}
+    (h : C.InRange Target.x86_64_linux k z) :
+    C.entryVal Target.x86_64_linux (.int k') (.int k) (.int z) = .int z := by
+  show C.Val.int (C.convInt _ k z) = _
+  rw [convInt_id hk h]
+
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
 theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool} :
@@ -114,36 +145,31 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
             rw [hp.2.1]
             obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p (List.mem_cons_self ..))
             have hct := slice_ctype ((hsl p (List.mem_cons_self ..)).trans hτ)
-            rcases ctype_slice hct with ⟨hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
+            rcases ctype_slice hct with ⟨K, hK, hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
             · rw [hpi]
               cases v with
               | int z =>
-                apply entryVal_int
+                apply entryVal_intK hK
                 rw [hpi] at hc
                 rcases hc with hc | ⟨-, hx | ⟨-, hx⟩⟩
-                · -- `c` is `int`, of lowered type `int 32`.
-                  have hcint : c = .int .int := by
+                · -- `c` is the parameter's integer type.
+                  have hcint : c = .int K := by
                     cases c with
-                    | int k => simp only [C.tyCompat] at hc; cases k <;> first | rfl | exact absurd hc (by decide)
+                    | int k =>
+                      simp only [C.tyCompat] at hc
+                      cases k <;> cases K <;> first | rfl | exact absurd hc (by decide)
                     | _ => simp [C.tyCompat] at hc
                   subst hcint
-                  have : t = .int .b32 true := by
+                  have : t = sty (.int K) := by
                     have := hab₁.1
-                    have h' : styOf? Target.x86_64_linux (.int .int) = some (.int .b32 true) := rfl
-                    rw [h'] at this; cases this; rfl
+                    rw [styOf?_int hK] at this; cases this; rfl
                   subst this
-                  exact hf
+                  exact inRange_of_argFits hK hf
                 · obtain ⟨k, k', x, hk, hu, hx, hr, hr'⟩ := hx
                   cases hx
                   rcases hk with ⟨-, hk⟩ | ⟨-, hk⟩
-                  · cases hk; cases k <;> simp [C.corrUnsigned] at hu
-                  · cases hk
-                    obtain ⟨h1, h2⟩ := hr
-                    refine ⟨?_, ?_⟩
-                    · have : Target.x86_64_linux.intMin .int = -(2 ^ 31) := by decide
-                      simp only [this] at h1; simpa using h1
-                    · have : (Target.x86_64_linux.intMax .int : Int) = 2 ^ 31 - 1 := by decide
-                      simp only [this] at h2; simp; omega
+                  · cases hk; exact hr'
+                  · cases hk; exact hr
                 · simp [C.charOrVoidPtr] at hx
               | _ => rfl
             · rw [hpi]; rfl

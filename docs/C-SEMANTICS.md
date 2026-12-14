@@ -408,7 +408,38 @@ representations (6.2.6.2p2). Comparisons compare the values (6.5.8p6,
 | representation of the null pointer | 6.3.2.3p3 | all-zero bits (psABI) |
 | sizes, alignments, signedness of `char` | 6.2.5, 6.2.8 | the frontend's `Target.x86_64_linux` (docs/PROFILE.md, *Data model*) |
 
-TODO: record these choices in `docs/PROFILE.md`.
+`docs/PROFILE.md` (*Integers*) records these choices.
+
+### The integer types in the intake (milestone 4)
+
+The semantics covered every integer type from the start; since the
+integer-types slice the intake does too, but for `_Bool` and the 128-bit
+types (docs/design/SLICES.md). The rules the intake now reaches, with
+their clauses:
+
+| Rule | Clause | Where |
+|---|---|---|
+| sizes, alignments and signedness of the types (LP64; `char` signed) | 6.2.5, 6.2.8 | `Target.x86_64_linux.intLayout`, `isSigned` |
+| integer promotions (rank below `int` to `int`) | 6.3.1.1p2 | the frontend's `intPromotion` nodes, `convInt` |
+| usual arithmetic conversions | 6.3.1.8p1 | the frontend's `usualArith` nodes, `convInt` |
+| conversion to an unsigned type: modulo `2^N` | 6.3.1.3p2 | `convInt` |
+| conversion of an out-of-range value to a signed type: implementation-defined, modulo `2^N` | 6.3.1.3p3 | `convInt`, docs/PROFILE.md |
+| conversion on assignment, argument passing (prototyped) and return | 6.5.16.1p2, 6.5.2.2p7, 6.8.6.4p3 | `assign` conversions, `ToAbi`/`OfAbi` |
+| the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed1.constOk` states the value is in range |
+| shifts: each operand promoted separately, the result of the left one's type | 6.5.7p3 | `intArith` (`shl`, `shr`) |
+| shift by a negative amount or at least the width: undefined | 6.5.7p3 | `intArith` |
+| left shift of a negative value, or not representable: undefined | 6.5.7p4 | `intArith` |
+| right shift of a negative value: implementation-defined, arithmetic | 6.5.7p5 | `intArith` |
+| signed overflow: undefined; unsigned arithmetic modulo `2^N` | 6.5p5, 6.2.5p9 | `intArith`, `intUnary` |
+| division and remainder by zero, `INT_MIN / -1` (in any signed type): undefined | 6.5.5p5, p6 | `intArith` |
+| `sizeof` of an integer type: its size, of type `size_t` (`unsigned long`) | 6.5.3.4p2, p5 | the frontend folds it to a constant |
+| pointer arithmetic with an index of any integer type, scaled by the element size; undefined outside the array object | 6.5.6p8 | `Mem.PtrAdd` |
+| compound assignment: the operation in the common type, converted back | 6.5.16.2p3 | `compoundAssign` (`convInt` twice) |
+| `++`/`--`: as `+= 1`/`-= 1` | 6.5.3.1p2, 6.5.2.4p2 | `incDec` |
+
+Each rule has its semantics tests (`VerifiedCC/C/SemTests*.lean`), and the
+intake's end-to-end fixture `tests/slice1/accept/ints.c` runs every
+type through the compiler against gcc.
 
 ## Conversions (`Conv`)
 

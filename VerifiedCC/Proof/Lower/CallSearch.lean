@@ -78,7 +78,7 @@ theorem argFits_of {G : Cfg.Ctx} {ρ : Cfg.Temps} :
 theorem slice_not_fun {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
     ∀ f, q.ty ≠ .function f := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [QualType.ty]
+  rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [QualType.ty]
 
 /-- A slice type lowers to its lowered type at the ABI boundary. -/
 theorem abiTyR_of_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :

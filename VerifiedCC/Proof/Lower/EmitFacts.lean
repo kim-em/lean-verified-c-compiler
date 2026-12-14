@@ -318,8 +318,8 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     intro p i sz sub ty c l n cp vp n₁ ci vi n₂ cx x n₃ hP hI hX ihp ihi ht hr
     simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
-    have h1 := ihp ht.1.1.1.1 (fun s hs => hr s (.inl hs))
-    have h2 := ihi ht.1.1.1.2 (fun s hs => hr s (.inr hs))
+    have h1 := ihp ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
+    have h2 := ihi ht.1.1.1.1.2 (fun s hs => hr s (.inr hs))
     have h3 := ptrAddR_good hX h1.2.get h2.2.get
     exact ⟨(h1.1.append h2.1).append h3.1, RGood.of h3.2⟩
   case ptrDiff => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ht _; simp [Typed1.expr, Typed1.node'] at ht
@@ -394,8 +394,8 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     intro lv i sz sub ty c l n cl a n₁ ci vi n₂ al cx x n₃ hL hI hal hX ihl ihi ht hr
     simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
-    have h1 := ihl ht.1.1.1.1 (fun s hs => hr s (.inl hs))
-    have h2 := ihi ht.1.1.2 (fun s hs => hr s (.inr hs))
+    have h1 := ihl ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
+    have h2 := ihi ht.1.1.1.2 (fun s hs => hr s (.inr hs))
     have h3 := ptrAddR_good hX trivial h2.2.get
     refine ⟨CodeGood.append (CodeGood.append (CodeGood.append (h1.1.append h2.1) ?_) h3.1) ?_, RGood.of h3.2⟩
     · exact CodeGood.one ⟨h1.2, trivial⟩
