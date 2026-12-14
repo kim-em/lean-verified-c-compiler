@@ -393,16 +393,19 @@ fi
 
 # --- PR 21's eleventh review (issue #40): the delivery path and the replay.
 r11="$out/r11"; rm -rf "$r11"; mkdir -p "$r11/wrap"
-#     The image is staged in a private directory (mode 0700) inside the
-#     output's: a linker wrapper records the mode of its -o's directory.
+#     The image is staged in a private directory (mode 0700) of the
+#     staging root (TMPDIR, here a directory of ours; PR #43's third
+#     review): a linker wrapper records the mode of its -o's directory.
 printf '#!/usr/bin/env bash\nreal=%s\nout=a.out; prev=\nfor a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done\nstat -c "%%a %%n" "$(dirname "$out")" >> %s\nexec "$real" "$@"\n' \
   "$(command -v ld)" "$r11/modes" > "$r11/wrap/ld"; chmod +x "$r11/wrap/ld"
 if [ "$(gcc -print-prog-name=ld)" != ld ]; then echo "SKIP delivery: the staging directory's mode (gcc names its linker by path)"
 else
   rm -f "$r11/modes"
-  PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r11/app" 2>"$r11/err"
-  if [ -x "$r11/app" ] && grep -q "^[0-7]\?700 $r11/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | grep -q "lean-cc"; then
-    pass "delivery: the image is staged in a private (0700) directory of the output's, removed once published"
+  mkdir -p "$r11/root"; r11root=$(realpath "$r11/root")
+  TMPDIR="$r11/root" PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r11/app" 2>"$r11/err"
+  if [ -x "$r11/app" ] && grep -q "^[0-7]\?700 $r11root/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | grep -q "lean-cc" \
+      && [ -z "$(ls -A "$r11/root" | grep lean-cc)" ]; then
+    pass "delivery: the image is staged in a private (0700) directory of the staging root, removed once published"
   else fail "delivery: private staging: $(cat "$r11/modes" 2>&1) $(head -3 "$r11/err")"; fi
 fi
 #     A link the check does not read (-pie) is not staged, so the linker's
@@ -463,38 +466,27 @@ mkdir -p "$r11/probe"
   && fail "a pure linker query with C input must be refused" \
   || { grep -q "a pure linker query" "$r11/err" && [ -z "$(ls -A "$r11/probe")" ] \
        && pass "a pure linker query with C input is refused, nothing written" || fail "C with -Wl,--version: $(head -3 "$r11/err")"; }
-# PR #43's second review: a checked link is staged only where no other
-# user can change the directories of the output directory's real path
-# (refused before anything is written), a sticky directory (as /tmp) is
-# fine, and the staging's checks are numeric (a German locale links).
-r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"
-r12r=$(realpath "$r12")
-"$cc" "$fx/a.c" "$fx/b.c" -o "$r12/w/app" 2>"$r11/err" \
-  && fail "an output directory writable by others: linked" \
-  || { grep -q "a checked link is staged only in a directory no other user can change, and $r12r/w is writable by other users and not sticky" "$r11/err" \
-         && [ -z "$(ls -A "$r12/w")" ] \
-       && pass "delivery: an output directory writable by others (not sticky) is refused, nothing written" \
-       || fail "delivery: an output directory writable by others: $(head -3 "$r11/err")"; }
-"$cc" "$fx/a.c" "$fx/b.c" -o "$r12/s/app" 2>"$r11/err" && ! ls -a "$r12/s" | grep -q "lean-cc" \
-  && check_run "delivery: a sticky output directory (as /tmp) is staged and published" "$r12/s/app" \
-  || fail "delivery: a sticky output directory: $(head -3 "$r11/err")"
+# PR #43's third review: the image is staged and checked in a private
+# directory of a stable root, so the output's directory need not be
+# stable: into one writable by others (not sticky) or by a shared group
+# (0775) the checked bytes are published and nothing is left there; a
+# sticky one (as /tmp) is fine; an unstable TMPDIR is passed over for
+# /tmp; the staging's checks are numeric (a German locale links).
+r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s" "$r12/g"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"; chmod 0775 "$r12/g"
+for x in w g s; do
+  "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/$x/app" 2>"$r11/err" && [ "$(ls -A "$r12/$x")" = app ] \
+    && check_run "delivery: an output directory of mode $(stat -c %a "$r12/$x") gets the checked image, nothing else left there" "$r12/$x/app" \
+    || fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): $(head -3 "$r11/err"); $(ls -A "$r12/$x")"
+done
+TMPDIR="$r12/w" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tw" 2>"$r11/err" && [ "$(ls -A "$r12/w")" = app ] \
+  && check_run "delivery: an unstable TMPDIR is passed over for /tmp, nothing staged in it" "$r12/tw" \
+  || fail "delivery: an unstable TMPDIR: $(head -3 "$r11/err"); $(ls -A "$r12/w")"
 loc=$(locale -a 2>/dev/null | grep -i -m1 '^de_.*\.utf-\?8$')
 if [ -n "$loc" ]; then
   LC_ALL="$loc" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/de" 2>"$r11/err" && ! ls -a "$r12" | grep -q "lean-cc" \
     && check_run "delivery: a checked link under LC_ALL=$loc (the staging checks are numeric)" "$r12/de" \
     || fail "delivery: a checked link under LC_ALL=$loc: $(head -3 "$r11/err")"
 else echo "NOTE no German UTF-8 locale installed: the locale test is not run"; fi
-# A group-writable directory (0775) of a group that is not the user's
-# private group (here: not named as the user) is refused; on a host where
-# the process's group is a private group the case is not run.
-mkdir -p "$r12/g"; chmod 0775 "$r12/g"
-if [ "$(getent group "$(id -g)" | cut -d: -f1)" != "$(id -un)" ]; then
-  "$cc" "$fx/a.c" "$fx/b.c" -o "$r12/g/app" 2>"$r11/err" \
-    && fail "a group-writable output directory of a shared group: linked" \
-    || { grep -q "$r12r/g is writable by its group (gid $(id -g): not the user's private group" "$r11/err" && [ -z "$(ls -A "$r12/g")" ] \
-         && pass "delivery: a group-writable output directory of a shared group is refused, nothing written" \
-         || fail "delivery: a group-writable directory: $(head -3 "$r11/err")"; }
-else echo "NOTE the process's group is named as the user: the shared-group case is not run"; fi
 chmod 0700 "$r12/w"
 
 # --- tests/slice1/accept, end to end: each unit compiled by lean-cc and

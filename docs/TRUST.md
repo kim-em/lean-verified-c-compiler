@@ -811,16 +811,16 @@ shared C library with eager binding and the relocations kept
 
 The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private directory (mode 0700)
-of the output's directory (`Driver.stagingPath`; PR 21's eleventh
-review: so the file published is the file checked; the check, the
-rename and the cleanup only while the entry is still the directory
-made, `Driver.Staging`, and the cleanup by `unlink` and `rmdir` only;
-PR #43's first review; and only where every directory on the real path
-of the output's directory, from `/`, is one no other user can rename or
-remove entries of, `Driver.stableDir`, a group-writable one only if its
-group is the user's private group by `getent` and it has no access
-control list, else the build is refused; PR #43's second review), runs the check on
-it, and only then renames it to the output; a link or check that fails removes the staged file, so a
+of a stable root, `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
+`Driver.stagingRoot`; PR 21's eleventh review and PR #43's third: so the
+file published is the file checked, and every check and removal is in
+that directory; the check, the publication and the cleanup only while
+the entry is still the directory made, `Driver.Staging`, and the
+cleanup by `unlink` and `rmdir` only; PR #43's first review), runs the check on
+it, and only then publishes its bytes at the output (renamed, or
+written to a new file of the output's directory, created exclusively,
+and renamed onto it; nothing is removed in an output directory other
+users can change; docs/DRIVER.md, *The threat model*); a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
 it was). The post-link gate also checks that the compiled C units link
 as C (`C.Linked.WF`, the refinement theorem's premise), with a decision

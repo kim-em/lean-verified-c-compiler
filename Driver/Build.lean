@@ -851,79 +851,16 @@ entries of a directory with metadata `e`, if one is not (PR #43's second
 review): it must be a directory (not a symbolic link: an `lstat`), owned
 by `euid` or root, and writable by neither others nor its group, unless
 it is sticky (then only an entry's owner, the directory's owner or root
-may rename or remove it, as in `/tmp`). Writable by its group is allowed
-when `groupPrivate`: the group is the user's private group and the
-directory has no access control list (`groupIsPrivate`). The group bits
-of a directory with an access control list are its mask, which bounds
-every entry of the list: a list granting another user write access
-shows as group-writable, and is refused. -/
-def unstableReason (euid : Nat) (e : EntryInfo) (groupPrivate : Bool := false) : Option String :=
+may rename or remove it, as in `/tmp`). The group bits of a directory
+with an access control list are its mask, which bounds every entry of the
+list: a list granting another user write access shows as group-writable. -/
+def unstableReason (euid : Nat) (e : EntryInfo) : Option String :=
   if !isDirMode e.mode then some "is not a directory"
   else if e.uid != euid && e.uid != 0 then some s!"is owned by another user (uid {e.uid})"
   else if e.mode &&& 0o1000 != 0 then none
   else if e.mode &&& 0o002 != 0 then some "is writable by other users and not sticky"
-  else if e.mode &&& 0o020 != 0 && !groupPrivate then
-    some s!"is writable by its group (gid {e.gid}: not the user's private group, or with an access control list) and not sticky"
+  else if e.mode &&& 0o020 != 0 then some s!"is writable by its group (gid {e.gid}) and not sticky"
   else none
-
-/-- The colon-separated rows of a `getent` listing, or `none` if a row
-has fewer than `n` fields. -/
-def colonRows (text : String) (n : Nat) : Option (List (List String)) :=
-  let rows := ((text.splitOn "\n").filter (· ≠ "")).map (·.splitOn ":")
-  if rows.all (·.length ≥ n) then some rows else none
-
-/-- The group `gid` is the user-private group of `euid` (PR #43's second
-review: RHEL, Fedora and Amazon Linux give each user such a group and
-umask 002, so ordinary directories are 0775), by the user database
-`passwd` (`getent passwd`) and the group's entry `group` (`getent group
-GID`): `gid` is the primary group of `euid`'s entry, the group's name
-is the user's name and it lists no member but the user, and no other
-entry of `passwd` has `gid` as its primary group. Anything malformed or
-missing is no private group. -/
-def upgGroup (euid gid : Nat) (passwd group : String) : Bool := Id.run do
-  let some pw := colonRows passwd 4 | return false
-  let some ids := pw.mapM (fun r => do pure (r[0]!, ← r[2]!.toNat?, ← r[3]!.toNat?)) | return false
-  let some (name, _, pg) := ids.find? (·.2.1 == euid) | return false
-  unless pg == gid && !name.isEmpty do return false
-  unless ids.all (fun (n, u, g) => g != gid || (n == name && u == euid)) do return false
-  let some [gr] := colonRows group 4 | return false
-  let gname := gr[0]!
-  let gnum := gr[2]!.toNat?
-  let members := ((gr[3]!.splitOn ",").map (·.trimAscii.toString)).filter (· ≠ "")
-  return gname == name && gnum == some gid && gr.length == 4 && members.all (· == name)
-
-/-- The lookups the private-group rule makes, a seam for the tests:
-`getent` with its arguments (its output, `none` on any failure), and
-whether a directory has an access control list (`none` if unknown). -/
-structure Lookups where
-  getent : Array String → IO (Option String)
-  hasAcl : String → IO (Option Bool)
-
-/-- The host's lookups: `getent` and `ls -ldn` (a `+` after the
-permission bits marks an access control list), numeric, in the C locale. -/
-def hostLookups : Lookups where
-  getent args := do
-    match ← (IO.Process.output { cmd := "getent", args, env := #[("LC_ALL", some "C")] }).toBaseIO with
-    | .ok r => pure (if r.exitCode == 0 then some r.stdout else none)
-    | .error _ => pure none
-  hasAcl p := do
-    match ← (IO.Process.output { cmd := "ls", args := #["-ldn", "--", p], env := #[("LC_ALL", some "C")] }).toBaseIO with
-    | .ok r =>
-      if r.exitCode != 0 then return none
-      let bits := ((r.stdout.splitOn " ").headD "").toList
-      if bits.length == 10 then return some false
-      if bits.length == 11 then return some (bits[10]! == '+')
-      return none
-    | .error _ => pure none
-
-/-- The directory `d` (metadata `e`) is writable by a group that is the
-user's private group (`upgGroup`), and has no access control list. Any
-failed lookup is no. -/
-def groupIsPrivate (lk : Lookups) (euid : Nat) (d : String) (e : EntryInfo) : IO Bool := do
-  let some pw ← lk.getent #["passwd"] | return false
-  let some gr ← lk.getent #["group", toString e.gid] | return false
-  unless upgGroup euid e.gid pw gr do return false
-  return (← lk.hasAcl d) == some false
 
 /-- The directories a path to an entry of the absolute, symbolic-link
 free directory `real` passes through: `/`, and each of `real`'s
@@ -934,30 +871,36 @@ def dirChain (real : String) : List String :=
     let q := acc.2 ++ "/" ++ c
     (acc.1 ++ [q], q)) ([], "")).1
 
-/-- The output's directory `dir`, by its real path, if a link may be
-staged there; else why not (PR #43's second review). A staged image is
-checked and then published from a directory that the build must be able
-to keep to itself, and no file operation here is relative to a
-directory descriptor; so the staging needs every directory on the real
-path of the output's directory, `/` to it, to be one that no other user
-can rename or remove entries of (`unstableReason`). Each is looked at
-with `lstat`, numerically: once they all are such directories, none can
-be changed by another user (but root) before or after the check, so the
-real path names the same directory for the whole build. -/
-def stableDir (dir : String) (lk : Lookups := hostLookups) : IO (Except String String) := do
+/-- The directory `dir` by its real path, if it is stable; else why not
+(PR #43's second review): every directory on its real path, `/` to it,
+is one no other user can rename or remove entries of (`unstableReason`),
+looked at with `lstat`, numerically. Once they all are, none can be
+changed by another user (but root) before or after the check, so the real
+path names the same directory for the whole build. -/
+def stableDir (dir : String) : IO (Except String String) := do
   let real ← match ← (IO.FS.realPath dir).toBaseIO with
     | .ok r => pure r.toString
-    | .error e => return .error s!"its directory {dir} cannot be resolved: {e}"
+    | .error e => return .error s!"{dir} cannot be resolved: {e}"
   let euid ← effectiveUid
   for d in dirChain real do
     match ← entryInfo d with
     | none => return .error s!"{d} cannot be examined"
     | some e =>
-      -- Group-writable only (not sticky): allowed for the user's private group.
-      let gp ← if e.mode &&& 0o1022 == 0o020 then groupIsPrivate lk euid d e else pure false
-      if let some why := unstableReason euid e gp then
-        return .error s!"{d} {why}, so another user could replace the staged image between its check and its publication"
+      if let some why := unstableReason euid e then
+        return .error s!"{d} {why}"
   return .ok real
+
+/-- The root the staging directory is made in (PR #43's third review):
+`TMPDIR` if it is set and stable (`stableDir`), else `/tmp` if it is;
+else why neither is. -/
+def stagingRoot (tmpdir : Option String) : IO (Except String String) := do
+  let cands := (match tmpdir with | some t => if t.isEmpty then [] else [t] | none => []) ++ ["/tmp"]
+  let mut why : List String := []
+  for c in cands do
+    match ← stableDir c with
+    | .ok r => return .ok r
+    | .error w => why := why ++ [w]
+  return .error ("; ".intercalate why)
 
 /-- The staging directory's metadata as made (PR #43's second review): a
 directory owned by `euid`, private to it (permission bits 0700; a
@@ -965,15 +908,13 @@ set-group-ID bit inherited from a parent is allowed: it grants nothing). -/
 def privateStaging (euid : Nat) (e : EntryInfo) : Bool :=
   isDirMode e.mode && e.uid == euid && e.mode &&& 0o777 == 0o700
 
-/-- A private staging directory (`stagingPath`): its path, the
-directory made there (`entryInfo`), and the output's path in the same
-real directory, so that every later use checks that the entry at the path
-is still that directory (PR #43's first review; defence in depth, with
-`stableDir`'s rule). -/
+/-- A private staging directory (`stagingPath`): its path and the
+directory made there (`entryInfo`), so that every later use checks that
+the entry at the path is still that directory (PR #43's first review;
+defence in depth: it is in a stable root). -/
 structure Staging where
   dir : String
   id : EntryInfo
-  final : String
 
 /-- The staged image in the staging directory. -/
 def Staging.path (s : Staging) : String := (System.FilePath.mk s.dir / stagedName).toString
@@ -994,45 +935,102 @@ def Staging.cleanup (s : Staging) : IO Unit := do
     try IO.FS.removeFile s.path catch _ => pure ()
   try IO.FS.removeDir s.dir catch _ => pure ()
 
-/-- Publish the staged image at the output (`final`, in the same real
-directory; `shown` is the output's name for diagnostics), by `rename`, if
-the staging directory is still the one made (`ours`); else refuse (the
-file checked might not be the file there). -/
-def Staging.publish (s : Staging) (shown : String) : IO Unit := do
+/-- `n` in octal digits (for `chmod`). -/
+def octal (n : Nat) : String :=
+  if n < 8 then toString n else octal (n / 8) ++ toString (n % 8)
+
+/-- A fresh name for the temporary file of a publication:
+`.lean-cc-` and 16 random hexadecimal digits. -/
+def freshName : IO String := do
+  let b ← IO.getRandomBytes 8
+  let hex := fun (n : Nat) => if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
+  return ".lean-cc-" ++ String.ofList (b.toList.flatMap fun x => [hex (x.toNat / 16), hex (x.toNat % 16)])
+
+/-- Write the checked image `src` (in the private staging directory) to a
+new file `tmp`, created exclusively (`O_EXCL`, the shell's `noclobber`:
+it fails if anything, a symbolic link included, is at that name), and
+give it mode `mode`, all through the one descriptor opened (`chmod` of
+`/dev/fd/3`), so that the bytes and the mode go to the file created,
+whatever its name comes to name. Exit status 0 on success, 3 if the
+name was taken (nothing created), else another failure after creating
+it. -/
+def writeExclusive (src tmp : String) (mode : Nat) : IO UInt32 := do
+  let script := "set -C; exec 3>\"$1\" || exit 3; cat -- \"$2\" >&3 || exit 4; chmod \"$3\" /dev/fd/3 || exit 5"
+  let r ← IO.Process.output
+    { cmd := "bash", args := #["-c", script, "lean-cc", tmp, src, octal mode], env := #[("LC_ALL", some "C")] }
+  return r.exitCode
+
+/-- Publish the checked image at the output `out` (PR #43's third
+review), if the staging directory is still the one made (`ours`); else
+refuse (the file checked might not be the file there). The bytes
+published are the bytes checked: in a stable output directory
+(`stableDir`) on the staging's file system, the staged file is renamed
+there; otherwise its bytes are written to a new file of the output's
+directory, created exclusively (`writeExclusive`, `freshName`), which is
+then renamed onto the output. If that fails after the file was created,
+it is removed only if the output's directory is stable; in another it is
+left, with a note naming it (nothing is ever removed in a directory
+another user can change). `shown` is the output's name for diagnostics. -/
+def Staging.publish (s : Staging) (out : String) (shown : String := out)
+    (fresh : IO String := freshName) : IO Unit := do
   unless ← s.ours do
     die s!"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
-  IO.FS.rename s.path s.final
-
-/-- The staging of a link to `out`, reserved and private (PR 21's
-eleventh review): a fresh directory `.lean-cc-XXXXXX` in `out`'s
-directory (so that publishing the image is a `rename` within one file
-system), by its real path, which must be kept stable (`stableDir`; PR
-#43's second review: else the build is refused), made by `mktemp -d`,
-which creates it with mode 0700, so no other user can create, replace or
-change an entry in it (checked: `privateStaging`); in it the file
-`stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by `reserve`),
-which the linker then writes, the check reads and the rename publishes.
-Only `mktemp`'s terminating newline is stripped from its output (PR #43's
-first review: a directory name may start with a space). If reserving
-the file fails, the directory is removed (`Staging.cleanup`); otherwise
-`build` removes what is left after the build. -/
-def stagingPath (out : String)
-    (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew)
-    (lk : Lookups := hostLookups) : IO Staging := do
+  let some img ← entryInfo s.path
+    | die s!"lean-cc: {shown}: the checked image {s.path} is gone; it is not published"
   let fp := System.FilePath.mk out
-  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
+  let some base := fp.fileName | die s!"lean-cc: {shown}: the output names no file"
   let dir := (fp.parent.map (·.toString)).getD ""
   let dir := if dir.isEmpty then "." else dir
-  let real ← match ← stableDir dir lk with
+  let stable ← stableDir dir
+  if let .ok real := stable then
+    if let some de ← entryInfo real then
+      if de.dev == s.id.dev then
+        IO.FS.rename s.path (System.FilePath.mk real / base).toString
+        return
+  for _ in [0:64] do
+    let tmp := (System.FilePath.mk dir / (← fresh)).toString
+    let rc ← writeExclusive s.path tmp (img.mode &&& 0o777)
+    if rc == 3 then continue
+    let fail (why : String) : IO Unit := do
+      match stable with
+      | .ok _ => try IO.FS.removeFile tmp catch _ => pure ()
+      | .error _ =>
+        IO.eprintln s!"lean-cc: note: {tmp} is left in place: {dir} is a directory other users can change, where lean-cc removes nothing"
+      die s!"lean-cc: {shown}: the checked image could not be published: {why}"
+    if rc != 0 then fail s!"writing {tmp} failed"
+    try IO.FS.rename tmp out
+    catch e => fail s!"renaming {tmp} to {out}: {e}"
+    return
+  die s!"lean-cc: {shown}: no fresh temporary name in {dir}; the checked image is not published"
+
+/-- The staging of a link to `out`, reserved and private (PR 21's
+eleventh review; PR #43's third review): a fresh directory
+`.lean-cc-XXXXXX` in a stable root (`stagingRoot`: `TMPDIR`, else
+`/tmp`; neither stable refuses the build), made by `mktemp -d`, which
+creates it with mode 0700, so no other user can create, replace or
+change an entry in it (checked: `privateStaging`); in it the file
+`stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by `reserve`),
+which the linker then writes and the check reads, and which is then
+published (`Staging.publish`). Only `mktemp`'s terminating newline is
+stripped from its output. If reserving the file fails, the directory is
+removed (`Staging.cleanup`); otherwise `build` removes what is left
+after the build. `tmpdir` overrides `TMPDIR` (for the tests). -/
+def stagingPath (out : String)
+    (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew)
+    (tmpdir : Option String := none) : IO Staging := do
+  let t ← match tmpdir with
+    | some t => pure (some t)
+    | none => IO.getEnv "TMPDIR"
+  let root ← match ← stagingRoot t with
     | .ok r => pure r
-    | .error why => die s!"lean-cc: {out}: a checked link is staged only in a directory no other user can change, and {why}; refused (docs/DRIVER.md, *Staging*)"
-  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", real, ".lean-cc-XXXXXX"] }
+    | .error why => die s!"lean-cc: {out}: a checked link is staged only in a directory no other user can change, and neither TMPDIR nor /tmp is one: {why}; refused (docs/DRIVER.md, *Staging*)"
+  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, ".lean-cc-XXXXXX"] }
   if r.exitCode != 0 then
-    die s!"lean-cc: {out}: cannot create a private staging directory in {dir}: {r.stderr.trimAscii}"
+    die s!"lean-cc: {out}: cannot create a private staging directory in {root}: {r.stderr.trimAscii}"
   let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
   let some id ← entryInfo d
     | do (try IO.FS.removeDir d catch _ => pure ()); die s!"lean-cc: {out}: cannot identify the staging directory {d}"
-  let s : Staging := { dir := d, id, final := (System.FilePath.mk real / base).toString }
+  let s : Staging := { dir := d, id }
   unless privateStaging (← effectiveUid) id do
     s.cleanup
     die s!"lean-cc: {out}: the staging path {d} is not a private directory of this user (mode 0700)"
@@ -1196,9 +1194,11 @@ linked-image check (`Driver/CheckImage.lean`). It gets the path of the
 file to check and the output's name (for diagnostics).
 
 With `stage`, the link writes to a staging path in a private directory
-of the output's directory (`stagingPath`: reserved and mode 0700, so the
-file `postLink` checks is the file published), `postLink` checks that
-file, and only then is it renamed to the output: an image the check rejects (or a link or check
+of a stable root (`stagingPath`: `TMPDIR` or `/tmp`, reserved and mode
+0700, so the file `postLink` checks is the file published), `postLink`
+checks that file, and only then are its bytes published at the output
+(`Staging.publish`: renamed, or written to a new file of the output's
+directory renamed onto it): an image the check rejects (or a link or check
 that fails) is removed and never published, so a timestamp-based build
 cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
 link to the output itself. The output is a write of the build, checked
@@ -1232,7 +1232,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   let publish ← if staging then publishMode final else pure .file
   let tmp ← mkTempDir
   -- The staging, once made (after every check that needs no file:
-  -- `stagingPath` writes a directory in the output's).
+  -- `stagingPath` makes a directory in the staging root).
   let stagedRef ← IO.mkRef (none : Option Staging)
   try
     -- Planned with the staged name a link to `/dev/null` uses for every

@@ -368,50 +368,57 @@ with the prototype is refused; PR 21's eleventh review). Like
 `SUNPRO_DEPENDENCIES` is set (the frontend's host preprocessor would
 write the file named there).
 
-The checked link is written to a staging path in a private directory of
-the output's directory (`Driver.stagingPath`: `.lean-cc-XXXXXX/image`,
-in the real path of the output's directory, the directory made by
-`mktemp -d` with mode 0700 and the file created exclusively in it before
-the link, so that no other user can replace the file between the check
-and the publication. *Staging*: a checked link is staged only where the
-build can keep the directory to itself, as no file operation of the
-driver is relative to a directory descriptor (PR #43's second review).
-Every directory on the real path of the output's directory, from `/`,
-must be one no other user can rename or remove entries of
-(`Driver.stableDir`, `unstableReason`): a directory (examined with
-`lstat`, numerically, so in any locale) owned by the user or root and
-writable by neither its group nor others, or sticky (as `/tmp` is: only
-an entry's owner, the directory's owner or root may rename or remove
-it); otherwise the build is refused, with the directory and the reason,
-before anything is written. Writable by its group is allowed when the
-group is the user's private group (RHEL, Fedora and Amazon Linux give
-each user one, with umask 002, so ordinary directories are 0775;
-`Driver.upgGroup`, `groupIsPrivate`): the directory's group is the
-primary group of the user's entry in `getent passwd`, `getent group GID`
-names it as the user and lists no member but the user, no other entry
-of `getent passwd` has it as primary group, and the directory has no
-access control list (`ls -ldn` shows no `+`); every lookup is numeric,
-in the C locale, and any lookup that fails makes the directory refused.
-This rests on an assumption: the user and group databases as `getent`
-enumerates them are complete (an NSS source that does not enumerate its
-users, such as a directory service with enumeration disabled, could
-hide another member of the group). A directory with an access control
-list granting another user write access shows as group-writable (its
-mask), and is refused, private group or not. Root is trusted. Within that rule nothing on the
-path can change under the build, so the staging, the check, the cleanup
-and the rename all name the same directories. As defence in depth, the
-staging directory's identity, `lstat`'s device, inode, owner and mode,
-is recorded and must be the user's with permission bits 0700
-(`Driver.privateStaging`), and the check, the rename and the cleanup go
-ahead only while the entry at its path is still that directory
-(`Driver.Staging`: PR #43's first review); the cleanup removes only the
-file it made and the directory, by `unlink` and `rmdir`, never
-recursively and never through a symbolic link. The path is short and independent
-of the output's name, so an output name near the file system's length
-limit still fits; PR 21's ninth and eleventh reviews) and renamed to the
-output only after the check passes (the directory is then removed); when the link or the check fails, the staged file is removed, so
-no rejected image is ever at the output (an existing output is left as
-it was). The check also requires the compiled C units to link as C
+The checked link is written to a staging path in a private directory,
+checked there, and only then published at the output; when the link or
+the check fails, nothing is published (an existing output is left as it
+was), so no rejected image is ever at the output.
+
+*Staging* (PR #43's third review). No file operation of the driver is
+relative to a directory descriptor, so the staging is made where the
+build can keep it to itself: a directory `.lean-cc-XXXXXX` (made by
+`mktemp -d`, mode 0700, the file `image` created exclusively in it
+before the link; `Driver.stagingPath`) in a stable root
+(`Driver.stagingRoot`): `TMPDIR` if every directory on its real path,
+from `/`, is one no other user can rename or remove entries of, else
+`/tmp` if it is, else the build is refused (`Driver.stableDir`,
+`unstableReason`: a directory, examined with `lstat` numerically, so in
+any locale, owned by the user or root and writable by neither its group
+nor others, or sticky, as `/tmp` is; an access control list granting
+another user write shows as group-writable, its mask, and is refused).
+Root is trusted. Every check of the image and every removal happen in
+that directory, which no other user can change: the staging directory's
+identity (`lstat`'s device, inode, owner and mode, the user's with
+permission bits 0700, `Driver.privateStaging`) is recorded, and the
+check, the publication and the cleanup go ahead only while the entry at
+its path is still that directory (`Driver.Staging`, defence in depth);
+the cleanup removes only the file it made and the directory, by
+`unlink` and `rmdir`, never recursively and never through a symbolic
+link. The path is short and independent of the output's name, so an
+output name near the file system's length limit still fits (PR 21's
+ninth and eleventh reviews).
+
+*Publication* (`Driver.Staging.publish`). If the output's directory is
+stable by the same rule and on the staging's file system, the checked
+file is renamed onto the output. Otherwise its bytes are written to a
+new file of the output's directory, `.lean-cc-` and 16 random digits,
+created exclusively (`O_EXCL`: nothing at that name, not even a
+symbolic link, is opened) and given the checked file's mode through the
+same descriptor, and that file is renamed onto the output. If that fails
+after the file was created, it is removed only from a stable directory;
+in another it is left in place with a note naming it: nothing is ever
+removed in a directory another user can change.
+
+*The threat model.* A user who can rename entries in the output's
+directory can replace the output after the publication anyway, so the
+guarantees are these: the bytes published are exactly the bytes checked;
+nothing outside the private staging directory is removed (and in an
+unstable output directory nothing at all); and a refused build stages
+and publishes nothing (the refusal comes before the staging and the
+publication, not before every write: a freestanding link has already
+assembled its startup object, and a requested time report is still
+written).
+
+The check also requires the compiled C units to link as C
 (`C.Linked.WF`: one definition per symbol, compatible declarations
 across units, …; `Driver/CLinkCheck.lean`), so `int a[4]` declared in
 one unit against `int a[1]` defined in another is refused (decided on

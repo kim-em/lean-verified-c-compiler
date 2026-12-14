@@ -2576,19 +2576,32 @@ were updated for the changed text.
 | `p43r2-private-mode` | Driver/Build | privateStaging: mode 0701 accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
 | `p43r2-elf-verneed-token` | Target/Elf | lookupTableErrors: a tokenised vn_file matched as written | Target/ElfTests `dyn_verneed_file` | not measured |
 
-The user-private-group exception (the coordinator's follow-up to round
-2): a group-writable directory is allowed when its group is the user's
-private group and it has no access control list (`Build.upgGroup`,
-`groupIsPrivate`, through the `Lookups` seam, which the tests fake).
-`p43r2-stable-group`, `p43r2-stable-other` and `p43r2-stable-sticky`
-were updated for the restructured `unstableReason`.
+## PR #43, Codex round 3
+
+The image is staged and checked in a private directory of a stable root
+(`Build.stagingRoot`: `TMPDIR` if stable, else `/tmp`, else the build is
+refused), so the output's directory need not be stable; the checked
+bytes are published by `Staging.publish`: a rename into a stable output
+directory on the staging's file system, else a copy to a new file of the
+output's directory created exclusively (`writeExclusive`, `freshName`,
+with the checked file's mode set through the same descriptor) renamed
+onto the output; a failed publication's temporary file is removed only
+from a stable directory. The round-2 private-group exception is
+withdrawn (its mutations with it). The cleanup's sentinel case shows it
+is not recursive. An inherited elided constant may not occur directly in
+the statement (`scripts/StatementDeps.lean`, self-test N; its mutation,
+the check disabled, run by hand: the self-test fails). The existing
+mutations `p43r2-stable-real`, `p43r2-stable-group` and
+`r11-drv-staging-private` were updated for the changed text.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `p43r2-upg-members` | Driver/Build | upgGroup: other members allowed | tests/lean/DriverTests `staging_upg_rule` | `staging_upg` (not measured) |
-| `p43r2-upg-name` | Driver/Build | upgGroup: the group's name not checked | tests/lean/DriverTests `staging_upg_rule` | not measured |
-| `p43r2-upg-primary` | Driver/Build | upgGroup: not the user's primary group | tests/lean/DriverTests `staging_upg_rule` | not measured |
-| `p43r2-upg-others-primary` | Driver/Build | upgGroup: another user's primary group | tests/lean/DriverTests `staging_upg` | `staging_upg_rule` (not measured) |
-| `p43r2-upg-acl` | Driver/Build | groupIsPrivate: an access control list accepted | tests/lean/DriverTests `staging_upg` | not measured |
-| `p43r2-upg-lookup-fail` | Driver/Build | groupIsPrivate: a failed group lookup accepted | tests/lean/DriverTests `staging_upg` | not measured |
-| `p43r2-upg-unused` | Driver/Build | stableDir: the exception never applied | tests/lean/DriverTests `staging_upg` | not measured |
+| `p43r3-root-unchecked` | Driver/Build | stagingRoot: an unstable TMPDIR used | tests/lean/DriverTests `staging_stable` | not measured |
+| `p43r3-root-no-fallback` | Driver/Build | stagingRoot: no /tmp fallback | tests/lean/DriverTests `staging_stable` | tests/run.sh (not measured) |
+| `p43r3-publish-mode` | Driver/Build | publish: the copy's mode 0644 | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r3-publish-excl` | Driver/Build | writeExclusive: no O_EXCL | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r3-publish-leave` | Driver/Build | publish: removes in an unstable directory | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r3-publish-stable-remove` | Driver/Build | publish: leaves its file in a stable directory | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r3-publish-fast-dev` | Driver/Build | publish: renames across file systems | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r3-publish-fast-off` | Driver/Build | publish: always copies | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r3-cleanup-recursive` | Driver/Build | Staging.cleanup: recursive | tests/lean/DriverTests `staging_cleanup` | not measured |

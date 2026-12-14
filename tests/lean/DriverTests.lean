@@ -546,21 +546,31 @@ theorem staged_writes_named : True := by
     ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
   trivial
 
+/-- A scratch directory (`mktemp -d`, the user's, mode 0700, in `TMPDIR`). -/
+def scratchDir (tag : String) : IO String := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", s!"lean-cc-{tag}.XXXXXX"] }
+  return out.stdout.trimAscii.toString
+
+/-- The `.lean-cc-` entries of a directory. -/
+def leanCcEntries (dir : String) : IO (List String) := do
+  return ((← System.FilePath.readDir dir).toList.map (·.fileName)).filter (·.startsWith ".lean-cc-")
+
 /-- PR 21's ninth and eleventh reviews: the staging path is short and
 independent of the output's name, reserved and private. For an output
-named by 244 bytes (a valid name, too long for a suffix), in a directory
-where an earlier staging name is taken: whether the staged file's
-directory is a new directory of the output's directory, of mode 0700,
-named `.lean-cc-…`; whether the staged file exists (created exclusively)
-and is empty; whether the path is shorter than the directory's plus 40
-bytes; and whether a second staging path is in another directory. -/
+named by 244 bytes (a valid name, too long for a suffix), with a scratch
+directory as the staging root (PR #43's third review: the staging is in
+a stable root, not the output's directory), where an earlier staging
+name is taken: whether the staged file's directory is a new directory of
+the root, of mode 0700, named `.lean-cc-…`; whether the staged file
+exists (created exclusively) and is empty; whether the path is shorter
+than the root's plus 40 bytes; and whether a second staging path is in
+another directory. -/
 def longStaging : IO (Bool × Bool × Bool × Bool × Bool) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-stage.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
+  let d ← scratchDir "stage"
   try
     IO.FS.writeFile (d ++ "/.lean-cc-taken") ""
-    let g ← stagingPath (d ++ "/" ++ String.ofList (List.replicate 244 'x'))
-    let q ← stagingPath (d ++ "/app")
+    let g ← stagingPath (d ++ "/" ++ String.ofList (List.replicate 244 'x')) (tmpdir := some d)
+    let q ← stagingPath (d ++ "/app") (tmpdir := some d)
     let p := g.path
     let sd := g.dir
     let fp := System.FilePath.mk sd
@@ -571,7 +581,7 @@ def longStaging : IO (Bool × Bool × Bool × Bool × Bool) := do
     let mode ← IO.Process.output { cmd := "stat", args := #["-c", "%a", "--", sd] }
     let m := mode.stdout.trimAscii.toString
     let reserved := (← System.FilePath.pathExists p) && (← IO.FS.readFile p).isEmpty
-    return (inDir, (m.drop (m.length - 3)).toString == "700", reserved, p.utf8ByteSize < d.utf8ByteSize + 40,
+    return (inDir, (m.drop (m.length - 3)).toString == "700", reserved, p.utf8ByteSize < real.utf8ByteSize + 40,
       q.dir != sd)
   finally
     IO.FS.removeDirAll d
@@ -580,25 +590,31 @@ theorem staging_name_short : True := by
   run_tac do expectEq (← longStaging) (true, true, true, true, true)
   trivial
 
-/-- PR #43's first review: the staging's cleanup removes only what it
-made, and nothing through a replaced entry. In a scratch directory:
-(1) a staging cleaned up leaves nothing; (2) a staging whose directory
-entry is replaced by a symbolic link to another directory `v` holding a
-file `image` (and its own directory moved away): `ours` is false, the
-cleanup leaves `v/image` and the moved directory's image, and publishing
-refuses, writing no output; (3) a relative output directory whose name
-starts with a space, made exclusively (staged in its real path); (4) a reservation
-that fails leaves no staging directory. -/
+/-- PR #43's first and third reviews: the staging's cleanup removes only
+what it made, and nothing through a replaced entry. With a scratch
+directory as the staging root: (1) a staging cleaned up leaves nothing;
+(2) an intact staging directory holding an unrelated `sentinel` too: the
+cleanup removes `image` and keeps the sentinel and the directory (no
+recursive removal); (3) a staging whose directory entry is replaced by a
+symbolic link to another directory `v` holding a file `image` (and its
+own directory moved away): `ours` is false, the cleanup leaves `v/image`
+and the moved directory's image, and publishing refuses, writing no
+output; (4) a relative output directory whose name starts with a space,
+made exclusively (`mktemp -d`) and removed only if empty (`rmdir`): the
+image is published there; (5) a reservation that fails leaves no staging
+directory. -/
 def stagingCleanup : IO (List Bool) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-clean.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  let entries (dir : String) : IO (List String) := do
-    return ((← System.FilePath.readDir dir).toList.map (·.fileName)).filter (·.startsWith ".lean-cc-")
+  let d ← scratchDir "clean"
   try
-    let g ← stagingPath (d ++ "/app")
+    let g ← stagingPath (d ++ "/app") (tmpdir := some d)
     g.cleanup
-    let clean := (← entries d).isEmpty
-    let g ← stagingPath (d ++ "/app")
+    let clean := (← leanCcEntries d).isEmpty
+    let g ← stagingPath (d ++ "/app") (tmpdir := some d)
+    IO.FS.writeFile (g.dir ++ "/sentinel") "keep"
+    g.cleanup
+    let sentinel := !(← System.FilePath.pathExists g.path) && (← System.FilePath.pathExists (g.dir ++ "/sentinel"))
+    IO.FS.removeFile (g.dir ++ "/sentinel"); IO.FS.removeDir g.dir
+    let g ← stagingPath (d ++ "/app") (tmpdir := some d)
     IO.FS.createDirAll (d ++ "/v")
     IO.FS.writeFile (d ++ "/v/image") "victim"
     IO.FS.rename g.dir (d ++ "/moved")
@@ -606,37 +622,31 @@ def stagingCleanup : IO (List Bool) := do
     let ours ← g.ours
     g.cleanup
     let kept := (← System.FilePath.pathExists (d ++ "/v/image")) && (← System.FilePath.pathExists (d ++ "/moved/image"))
-    let refused ← try g.publish "app"; pure false catch _ => pure true
+    let refused ← try g.publish (d ++ "/app"); pure false catch _ => pure true
     let noOut := !(← System.FilePath.pathExists (d ++ "/app"))
-    -- A relative output directory whose name starts with a space, made
-    -- exclusively in the working directory (`mktemp -d`; PR #43's second
-    -- review) and removed only if empty (`rmdir`): the staging is made in
-    -- its real path, and the output is there too.
     let mk ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", ".", " lean-cc-test-XXXXXX"] }
     let lead ← if mk.exitCode != 0 then pure false else do
       let made := String.ofList mk.stdout.toList.dropLast
       let rel := (made.dropPrefix? "./").map (·.toString) |>.getD made
       try
-        let realRel := (← IO.FS.realPath rel).toString
-        let l ← stagingPath (rel ++ "/app")
-        let lp := System.FilePath.mk l.dir
-        let ok := rel.startsWith " " && lp.parent.map (·.toString) == some realRel &&
-          (lp.fileName.getD "").startsWith ".lean-cc-" && l.final == realRel ++ "/app" &&
-          (← System.FilePath.pathExists l.path)
+        let l ← stagingPath (rel ++ "/app") (tmpdir := some d)
+        IO.FS.writeFile l.path "IMG"
+        l.publish (rel ++ "/app")
         l.cleanup
+        let ok := rel.startsWith " " && (← IO.FS.readFile (rel ++ "/app")) == "IMG"
+        IO.FS.removeFile (rel ++ "/app")
         pure ok
       catch _ => pure false
       finally try IO.FS.removeDir rel catch _ => pure ()
-    IO.FS.createDirAll (d ++ "/r")
-    let failed ← try discard <| stagingPath (d ++ "/r/app") (reserve := fun _ => throw (IO.userError "no")); pure false
+    let failed ← try discard <| stagingPath (d ++ "/r/app") (reserve := fun _ => throw (IO.userError "no")) (tmpdir := some (d ++ "/v")); pure false
       catch _ => pure true
-    let noLeft := (← entries (d ++ "/r")).isEmpty
-    return [clean, !ours, kept, refused, noOut, lead, failed, noLeft]
+    let noLeft := (← leanCcEntries (d ++ "/v")).isEmpty
+    return [clean, sentinel, !ours, kept, refused, noOut, lead, failed, noLeft]
   finally
     IO.FS.removeDirAll d
 
 theorem staging_cleanup : True := by
-  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true, true, true, true]
+  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true, true, true, true, true]
   trivial
 
 /-- An entry's metadata, for the rule's cases. -/
@@ -672,105 +682,104 @@ theorem staging_stable_rule : True := by
   run_tac expectEq (dirChain "/") ["/"]
   trivial
 
-/-- A user database for user 1000 (`me`), its private group 1000, and
-`bob` (uid 1001, group 1001). -/
-def pwOk : String := "root:x:0:0:root:/root:/bin/sh\nme:x:1000:1000::/home/me:/bin/sh\nbob:x:1001:1001::/home/bob:/bin/sh\n"
-
-/-- Group-writable (0775), also writable by others (0777), group-writable
-without others' read (0770). -/
-def upgModes : List EntryInfo := [ei 1000 0o40775, ei 1000 0o40777, ei 1000 0o40770]
-
-/-- PR #43's second review (the coordinator's follow-up): a group-writable
-directory is allowed when its group is the user's private group
-(`upgGroup`): the user's primary group, named as the user, with no other
-member, and no other user's primary group; and only when the directory
-has no access control list. Others' write stays refused. -/
-theorem staging_upg_rule : True := by
-  run_tac expectEq (upgGroup 1000 1000 pwOk "me:x:1000:\n") true
-  run_tac expectEq (upgGroup 1000 1000 pwOk "me:x:1000:me\n") true
-  run_tac expectEq (upgGroup 1000 1000 pwOk "me:x:1000:me,bob\n") false
-  run_tac expectEq (upgGroup 1000 1000 pwOk "staff:x:1000:\n") false
-  run_tac expectEq (upgGroup 1000 1000 pwOk "me:x:1001:\n") false
-  run_tac expectEq (upgGroup 1000 1001 pwOk "me:x:1001:\n") false
-  run_tac expectEq (upgGroup 1000 1002 pwOk "me:x:1002:\n") false
-  run_tac expectEq (upgGroup 1000 1000 (pwOk ++ "eve:x:1002:1000::/:/bin/sh\n") "me:x:1000:\n") false
-  run_tac expectEq (upgGroup 1000 1000 (pwOk ++ "eve:x:oops\n") "me:x:1000:\n") false
-  run_tac expectEq (upgGroup 1000 1000 pwOk "") false
-  run_tac expectEq (upgGroup 1000 1000 "" "me:x:1000:\n") false
-  run_tac expectEq (upgModes.map (unstableReason 1000 · true |>.isNone)) [true, false, true]
-  run_tac expectEq ((unstableReason 1000 (ei 1000 0o40775) false).isNone) false
-  trivial
-
-/-- The private-group rule through `stagingPath`, with faked lookups (the
-`Lookups` seam): in a scratch directory, `g` (mode 0775, the process's
-group) is staged in when the lookups make its group the user's private
-group and report no access control list; it is refused when the group
-lists another member, when the directory has an access control list, when
-another user has the group as primary group, and when a lookup fails. -/
-def stagingUpg : IO (List Bool) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-upg.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  try
-    IO.FS.createDirAll (d ++ "/g")
-    discard <| IO.Process.output { cmd := "chmod", args := #["0775", "--", d ++ "/g"] }
-    let some e ← entryInfo (d ++ "/g") | return [false]
-    let euid ← effectiveUid
-    let pw := s!"me:x:{euid}:{e.gid}::/:/bin/sh\n"
-    let fake (passwd group : Option String) (acl : Option Bool) : Lookups :=
-      { getent := fun a => pure (if a == #["passwd"] then passwd else if a == #["group", toString e.gid] then group else none)
-        hasAcl := fun _ => pure acl }
-    let tryIn (lk : Lookups) : IO Bool := do
-      try let g ← stagingPath (d ++ "/g/app") (lk := lk); g.cleanup; pure true
-      catch _ => pure false
-    let grp := s!"me:x:{e.gid}:\n"
-    return [← tryIn (fake pw grp (some false)),
-      !(← tryIn (fake pw s!"me:x:{e.gid}:me,bob\n" (some false))),
-      !(← tryIn (fake pw grp (some true))),
-      !(← tryIn (fake pw grp none)),
-      !(← tryIn (fake (pw ++ s!"bob:x:{euid + 1}:{e.gid}::/:/bin/sh\n") grp (some false))),
-      !(← tryIn (fake none grp (some false))),
-      !(← tryIn (fake pw none (some false)))]
-  finally
-    IO.FS.removeDirAll d
-
-theorem staging_upg : True := by
-  run_tac do expectEq (← stagingUpg) [true, true, true, true, true, true, true]
-  trivial
-
-/-- PR #43's second review: a checked link is staged only where no other
-user can change the directories on the output directory's real path. In
-a scratch directory (the user's, 0700): an output in a directory writable
-by others (`w`, 0777) is refused, and nothing is made there; in a sticky
-one (`s`, 1777) it is staged; under a writable parent (`p`, 0777, with
-`p/c` 0755) it is refused; through a symbolic link to `w` (`l`) it is
-refused; and the staging records the user and mode 0700 (`privateStaging`). -/
+/-- PR #43's second and third reviews: which directories are stable
+(`stableDir`), and the staging root (`stagingRoot`). In a scratch
+directory (the user's, 0700): `w` (0777) is not stable, `s` (1777) is,
+`p/c` (0755 under `p`, 0777) is not, `l` (a symbolic link to `w`) is
+not; the root is `TMPDIR` when it is stable (`s`, also through `ls`, a
+symbolic link to it: judged by its real path), and `/tmp` when it is
+not (`w`, `p/c`), if `/tmp` is stable. -/
 def stagingStable : IO (List Bool) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-stable.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  let entries (dir : String) : IO Bool := do
-    return ((← System.FilePath.readDir dir).toList.map (·.fileName)).all (!·.startsWith ".lean-cc-")
+  let d ← scratchDir "stable"
   let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
-  let refused (o : String) : IO Bool := do
-    try let g ← stagingPath o; g.cleanup; pure false
-    catch e => pure ((toString e).startsWith s!"lean-cc: {o}: a checked link is staged only in a directory no other user can change")
+  let isOk : Except String String → Bool := fun | .ok _ => true | .error _ => false
   try
     for x in ["w", "s", "p", "p/c"] do IO.FS.createDirAll (d ++ "/" ++ x)
     chmod "0777" (d ++ "/w"); chmod "1777" (d ++ "/s"); chmod "0777" (d ++ "/p"); chmod "0755" (d ++ "/p/c")
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/w", d ++ "/l"] }
-    let w ← refused (d ++ "/w/app")
-    let wClean ← entries (d ++ "/w")
-    let g ← stagingPath (d ++ "/s/app")
-    let st := (← System.FilePath.pathExists g.path) && privateStaging (← effectiveUid) g.id
-    g.cleanup
-    let p ← refused (d ++ "/p/c/app")
-    let l ← refused (d ++ "/l/app")
-    return [w, wClean, st, p, l]
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/s", d ++ "/ls"] }
+    let real := (← IO.FS.realPath d).toString
+    let tmpOk := isOk (← stableDir "/tmp")
+    let root (t : String) : IO (Option String) := do
+      match ← stagingRoot (some t) with | .ok r => pure (some r) | .error _ => pure none
+    return [!isOk (← stableDir (d ++ "/w")), isOk (← stableDir (d ++ "/s")), !isOk (← stableDir (d ++ "/p/c")),
+      !isOk (← stableDir (d ++ "/l")), (← root (d ++ "/s")) == some (real ++ "/s"),
+      !tmpOk || (← root (d ++ "/w")) == some (← IO.FS.realPath "/tmp").toString,
+      !tmpOk || (← root (d ++ "/p/c")) == some (← IO.FS.realPath "/tmp").toString,
+      (← root (d ++ "/ls")) == some (real ++ "/s")]
   finally
     chmod "0700" (d ++ "/w"); chmod "0700" (d ++ "/p")
     IO.FS.removeDirAll d
 
 theorem staging_stable : True := by
-  run_tac do expectEq (← stagingStable) [true, true, true, true, true]
+  run_tac do expectEq (← stagingStable) [true, true, true, true, true, true, true, true]
+  trivial
+
+/-- PR #43's third review: the publication (`Staging.publish`). With a
+scratch directory `d` as the staging root and a staged image `IMG` of
+mode 0751: (1) into `w` (0777, not stable) the bytes and the mode are
+published, through a fresh exclusive name, and nothing else is left in
+`w`; (2) a fresh name that is taken by a symbolic link to `victim` is
+skipped (the victim is unchanged, the link is left) and the next is
+used; (3) if the rename onto the output fails (it is a non-empty
+directory) in `w`, the publication fails and its temporary file is left
+(nothing removed in an unstable directory); (4) into a stable directory
+on the staging's file system the staged file itself is renamed (the
+output has its inode); (5) into a stable directory on another file
+system (staged in `/tmp`, when that is another file system) the bytes
+are copied, and a failed rename there removes the temporary file. -/
+def stagingPublish : IO (List Bool) := do
+  let d ← scratchDir "publish"
+  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
+  let stage (out : String) (root := d) : IO Staging := do
+    let g ← stagingPath out (tmpdir := some root)
+    IO.FS.writeFile g.path "IMG"; chmod "0751" g.path
+    pure g
+  let modeOf (p : String) : IO Nat := do return ((← entryInfo p).map (·.mode &&& 0o7777)).getD 0
+  let names (l : List String) : IO (IO String) := do
+    let r ← IO.mkRef l
+    pure do match ← r.get with | n :: t => r.set t; pure n | [] => freshName
+  try
+    IO.FS.createDirAll (d ++ "/w"); chmod "0777" (d ++ "/w")
+    let g ← stage (d ++ "/w/app")
+    g.publish (d ++ "/w/app"); g.cleanup
+    let one := (← IO.FS.readFile (d ++ "/w/app")) == "IMG" && (← modeOf (d ++ "/w/app")) == 0o751 &&
+      ((← System.FilePath.readDir (d ++ "/w")).toList.map (·.fileName)) == ["app"]
+    IO.FS.writeFile (d ++ "/victim") "victim"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/victim", d ++ "/w/.lean-cc-taken"] }
+    let g ← stage (d ++ "/w/app2")
+    g.publish (d ++ "/w/app2") (fresh := ← names [".lean-cc-taken", ".lean-cc-next"]); g.cleanup
+    let two := (← IO.FS.readFile (d ++ "/victim")) == "victim" && (← IO.FS.readFile (d ++ "/w/app2")) == "IMG" &&
+      ((← entryInfo (d ++ "/w/.lean-cc-taken")).map (·.mode &&& 0o170000)) == some 0o120000 &&
+      !(← System.FilePath.pathExists (d ++ "/w/.lean-cc-next"))
+    IO.FS.createDirAll (d ++ "/w/busy/x")
+    let g ← stage (d ++ "/w/busy")
+    let failed ← try g.publish (d ++ "/w/busy") (fresh := ← names [".lean-cc-left"]); pure false catch _ => pure true
+    g.cleanup
+    let three := failed && (← IO.FS.readFile (d ++ "/w/.lean-cc-left")) == "IMG"
+    IO.FS.createDirAll (d ++ "/o")
+    let g ← stage (d ++ "/o/app")
+    let ino := (← entryInfo g.path).map (·.ino)
+    g.publish (d ++ "/o/app"); g.cleanup
+    let four := (← entryInfo (d ++ "/o/app")).map (·.ino) == ino && (← IO.FS.readFile (d ++ "/o/app")) == "IMG"
+    let tmpDev := (← entryInfo "/tmp").map (·.dev)
+    let five ← if tmpDev == (← entryInfo d).map (·.dev) || !(match ← stableDir "/tmp" with | .ok _ => true | .error _ => false)
+      then pure true else do
+      let g ← stage (d ++ "/o/app3") (root := "/tmp")
+      g.publish (d ++ "/o/app3"); g.cleanup
+      let copied := (← IO.FS.readFile (d ++ "/o/app3")) == "IMG" && (← modeOf (d ++ "/o/app3")) == 0o751
+      IO.FS.createDirAll (d ++ "/o/busy/x")
+      let g ← stage (d ++ "/o/busy") (root := "/tmp")
+      let failed ← try g.publish (d ++ "/o/busy") (fresh := ← names [".lean-cc-gone"]); pure false catch _ => pure true
+      g.cleanup
+      pure (copied && failed && !(← System.FilePath.pathExists (d ++ "/o/.lean-cc-gone")))
+    return [one, two, three, four, five]
+  finally
+    chmod "0700" (d ++ "/w")
+    IO.FS.removeDirAll d
+
+theorem staging_publish : True := by
+  run_tac do expectEq (← stagingPublish) [true, true, true, true, true]
   trivial
 
 /-! PR 21's seventh review: the alias check of every auxiliary write
