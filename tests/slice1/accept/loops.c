@@ -29,6 +29,30 @@ static int digits(unsigned n) {
   return d;
 }
 
+/* continue in a do loop goes to the condition, whose side effect runs
+   on every continue: n counts the evaluations of the condition. */
+static int do_continue(void) {
+  int i = 0, n = 0, s = 0;
+  do {
+    i++;
+    if (i % 2) continue;
+    s += i;
+  } while (++n < 6);
+  return s * 10 + n;
+}
+
+/* No condition, but a step: continue runs the step (so 4 is skipped),
+   break skips it (so i stays 6). */
+static int for_step_only(void) {
+  int s = 0, i;
+  for (i = 0; ; ++i) {
+    if (i == 3) { i++; continue; }
+    if (i == 6) break;
+    s += i;
+  }
+  return s * 10 + i;
+}
+
 static int nested(void) {
   int c = 0;
   for (int i = 0; i < 5; i++) {
@@ -53,5 +77,6 @@ int main(void) {
   int x = 0;
   for (x = 3; x; x--) ;
   do x += 2; while (0);
+  if (do_continue() != 126 || for_step_only() != 86) return 1;
   return (r + nested() + x) % 256;
 }

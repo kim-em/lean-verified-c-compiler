@@ -51,6 +51,15 @@ the frontend still reading the C source; with `-fsyntax-only`, which
 writes nothing, the dependency options and `-save-temps` are refused
 (`Driver/Main.lean`).
 
+A `for` clause 1 may declare only objects with storage class `auto` or
+`register` (C17 6.8.5p3). The frontend rejects an explicit other storage
+class, but it elaborates a function declarator there
+(`for (int f(void); 0;)`) to nothing, so the elaborated loop no longer
+shows it. `lean-cc` rejects it from the syntax tree, before elaboration
+(`forDeclFunctions`, `[stmt.for-decl]`). It does the same for a declarator
+whose type may be a function type through a `typedef` name (by name,
+whatever its scope) or `typeof`.
+
 The program returned for compilation is the one checked against the slice:
 the elaborated unit without the unused definitions with internal linkage of
 system headers (`Slice1.intake`, `Slice1.prune`), which the frontend's
@@ -188,6 +197,95 @@ def intakeMessage (path : String) : VerifiedCC.Compile.CompileError → String
   | .internal pass msg =>
     s!"lean-cc: {path}: internal compiler error in {pass}: {msg} (a bug in lean-cc: this error branch is unreachable for units in the first slice, docs/COMPLETENESS.md)"
 
+section ForDecl
+open CFrontend.Syntax
+
+/-- What a declarator makes of the identifier it declares, from the
+derivation nearest to the name: `0` nothing (the type is the specifiers'),
+`1` a pointer or an array, `2` a function. -/
+def declKind : Declarator → Nat
+  | .mk ptrs d =>
+    let k := directKind d
+    if k == 0 && !ptrs.isEmpty then 1 else k
+where
+  directKind : DirectDecl → Nat
+    | .name .. | .abstract => 0
+    | .paren _ d => declKind d
+    | .array _ inner .. => let k := directKind inner; if k == 0 then 1 else k
+    | .func _ inner .. => let k := directKind inner; if k == 0 then 2 else k
+
+/-- Whether specifiers with a declarator of kind `0` may give a function
+type: a `typedef` name in `funTypedefs`, or `typeof`. -/
+def specsMayBeFun (funTypedefs : Std.HashSet String) (specs : Array DeclSpec) : Bool :=
+  specs.any fun
+    | .type (.typedefName _ n) => funTypedefs.contains n
+    | .type (.typeofExpr ..) | .type (.typeofType ..) => true
+    | _ => false
+
+/-- Whether an init-declarator of a declaration with `specs` may declare
+a function. -/
+def mayDeclareFun (funTypedefs : Std.HashSet String) (specs : Array DeclSpec) (d : Declarator) : Bool :=
+  match declKind d with
+  | 2 => true
+  | 0 => specsMayBeFun funTypedefs specs
+  | _ => false
+
+/-- The `typedef` names a declaration adds that may name function types. -/
+def addFunTypedefs (acc : Std.HashSet String) : Declaration → Std.HashSet String
+  | .mk _ specs inits =>
+    if !specs.any (fun | .storage _ .typedef => true | _ => false) then acc else
+    inits.foldl (init := acc) fun acc i => match i with
+      | .mk _ _ d _ _ _ =>
+        if mayDeclareFun acc specs d then match declName? d with
+          | some n => acc.insert n
+          | none => acc
+        else acc
+  | .staticAssert .. => acc
+where
+  declName? : Declarator → Option String
+    | .mk _ d => directName? d
+  directName? : DirectDecl → Option String
+    | .name _ n _ => some n
+    | .abstract => none
+    | .paren _ d => declName? d
+    | .array _ inner .. | .func _ inner .. => directName? inner
+
+/-- The `for` clause-1 declarators of the statement that may declare a
+function (C17 6.8.5p3), in source order; `typedef`s of block scope are
+added to the set as they are met. -/
+partial def forDeclStmt (acc : Std.HashSet String × Array Diagnostic) :
+    Stmt → Std.HashSet String × Array Diagnostic
+  | .labeled _ _ _ s | .case _ _ s | .caseRange _ _ _ s | .default _ s | .withPragma _ _ s
+  | .switch _ _ s | .while _ _ s | .doWhile _ s _ => forDeclStmt acc s
+  | .compound _ items => items.foldl (init := acc) fun acc i => match i with
+    | .decl d => (addFunTypedefs acc.1 d, acc.2)
+    | .stmt s => forDeclStmt acc s
+  | .if _ _ t e => let acc := forDeclStmt acc t; match e with
+    | some e => forDeclStmt acc e
+    | none => acc
+  | .for _ init _ _ body =>
+    let acc := match init with
+      | .decl (.mk _ specs inits) => inits.foldl (init := acc) fun acc i => match i with
+        | .mk l _ d _ _ _ =>
+          if mayDeclareFun acc.1 specs d then
+            (acc.1, acc.2.push (Diagnostic.error "stmt.for-decl"
+              "a 'for' loop initial declaration may declare only objects with storage class auto or register (C17 6.8.5p3); this declarator may declare a function"
+              (some ⟨l.pos, l.pos⟩)))
+          else acc
+      | _ => acc
+    forDeclStmt acc body
+  | _ => acc
+
+/-- The diagnostics of every `for` clause-1 declarator of the unit that
+may declare a function (C17 6.8.5p3), which elaboration would erase. -/
+def forDeclFunctions (tu : TranslationUnit) : Array Diagnostic :=
+  (tu.decls.foldl (init := (({} : Std.HashSet String), #[])) fun acc x => match x with
+    | .decl d => (addFunTypedefs acc.1 d, acc.2)
+    | .func f => forDeclStmt acc f.body
+    | _ => acc).2
+
+end ForDecl
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
 when it is in the slice, and an error otherwise. -/
@@ -211,6 +309,13 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
   for d in shownDiagnostics fo.noWarnings ds do IO.eprintln d.render
   let some p := p? | return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
   if ds.any (·.severity == .error) then return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
+  -- C17 6.8.5p3, which elaboration erases for function declarators.
+  let fds := match r.tu with
+    | some tu => forDeclFunctions tu
+    | none => #[]
+  if !fds.isEmpty then
+    for d in fds do IO.eprintln d.render
+    return .error s!"lean-cc: {path}: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows"
   -- The frontend's independent checker (its `WellTyped` judgement, which
   -- `lean-cfront` runs on every output): a failure is a bug in the
   -- elaborator, so the program is refused rather than trusted.

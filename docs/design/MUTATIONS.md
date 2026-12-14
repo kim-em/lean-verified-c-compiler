@@ -2391,3 +2391,20 @@ loop (C17 6.8.6.2p1, 6.8.6.3p1).
 | `m4-slice1-for-body` | Frontend/Slice1 | Slice1.checkStmt: the body of a for statement is not checked | tests/lean/Slice1Tests `for_parts_checked` | not measured |
 | `m4-scoped1-for-cond` | Proof/Progress/Scope | Scoped1 (scS): the condition of a for statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
 | `m4-scoped1-dowhile-cond` | Proof/Progress/Scope | Scoped1 (scS): the condition of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+
+Review round 1 of B2a. A `for` clause 1 declares only objects (C17
+6.8.5p3), checked by the driver on the syntax tree because elaboration
+erases a function declarator there. Also: `continue` in a `do` loop and
+in a `for` loop that has a step but no condition, and each loop body
+scoped on its own.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-for-decl-fun` | Driver/Frontend | forDeclFunctions: a function declarator in a for clause 1 is not reported | tests/lean/DriverTests `for_decl_functions` | not measured |
+| `m4-for-decl-typedef` | Driver/Frontend | forDeclFunctions: a typedef name for a function type in a for clause 1 is not reported | tests/lean/DriverTests `for_decl_functions` | not measured |
+| `m4-for-decl-block-typedef` | Driver/Frontend | forDeclFunctions: block-scope typedefs are not added to the function typedef names | tests/lean/DriverTests `for_decl_functions` | not measured |
+| `m4-for-decl-ptr` | Driver/Frontend | declKind: a pointer to a function counts as a function | tests/lean/DriverTests `for_decl_functions` | not measured |
+| `m4-do-continue-body` | C/Step | nullDo: the end of a do loop's body (and continue) runs the body again without the condition | C/SemTestsJump `continue_do_cond` | not measured |
+| `m4-for-continue-no-step` | C/Step | nullForStep: the end of a for loop's body (and continue) skips the step | C/SemTestsJump `for_no_cond_step` | not measured |
+| `m4-dowhile-scoped-body` | Frontend/Typed1 | Typed1.stmtScoped: the body of a do statement is not scoped | IR/Lc/LowerTests `typed1_loop_scoped` | not measured |
+| `m4-scoped1-dowhile-body` | Proof/Progress/Scope | Scoped1 (scS): the body of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |

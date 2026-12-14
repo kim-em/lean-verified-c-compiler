@@ -568,6 +568,19 @@ for j in brk cnt cnts; do
   else grep -q "^$out/$j.c:1:.*\[stmt\.\(break\|continue\)-outside\]" "$out/s1.err" && grep -q "rejected by lean-c-frontend" "$out/s1.err" \
     && pass "slice1: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "slice1: $j.c: $(head -3 "$out/s1.err")"; fi
 done
+# A for clause 1 declares only auto or register objects (C17 6.8.5p3):
+# a function declarator there, which elaboration erases, is rejected from
+# the syntax tree, under -fsyntax-only and -c, as by gcc; a valid clause 1
+# with a typedef name is accepted.
+printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
+for m in -fsyntax-only -c; do
+  if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "slice1: forfn.c must be rejected by lean-cc $m and gcc"
+  else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "violates a constraint (C17 6.8.5p3)" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
+    && pass "slice1: a function declared in a for clause 1 is rejected ($m), as by gcc" || fail "slice1: forfn.c $m: $(head -3 "$out/s1.err")"; fi
+done
+printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
+"$cc" -std=c17 -fsyntax-only "$out/forobj.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] && gcc -std=c17 -fsyntax-only "$out/forobj.c" \
+  && pass "slice1: objects declared in a for clause 1 are accepted, as by gcc" || fail "slice1: forobj.c: $(head -3 "$out/s1.err")"
 # A static initialiser whose constant folding overflowed (C11 6.6p4) is
 # rejected, also under -w (PR 10's fourth review); one that does not
 # overflow is accepted.

@@ -568,14 +568,21 @@ theorem typed1_jumps :
       Frontend.Typed1.jumps false (.while readP .break)) = (true, true, true) := by
   decide
 
+/-- `0`, an `int` constant: a condition that uses no object. -/
+def zeroC : Ast.Expr :=
+  .mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0
+
 /-- The condition, the step and the body of a loop are scoped
-(`Typed1.stmtScoped`). -/
+(`Typed1.stmtScoped`), also the body alone of a `do` loop with a
+constant condition. -/
 theorem typed1_loop_scoped :
     (Frontend.Typed1.stmtScoped [] (.doWhile .null readP), Frontend.Typed1.stmtScoped [] (.for (some readP) none .null),
       Frontend.Typed1.stmtScoped [] (.for none (some readP) .null),
       Frontend.Typed1.stmtScoped [] (.for none none (.expr readP)),
+      Frontend.Typed1.stmtScoped [] (.doWhile (.expr readP) zeroC),
+      Frontend.Typed1.stmtScoped [] (.doWhile .null zeroC),
       Frontend.Typed1.stmtScoped ["p"] (.for (some readP) (some readP) (.doWhile (.expr readP) readP))) =
-      (false, false, false, false, true) := by
+      (false, false, false, false, false, true, true) := by
   decide
 
 /-- `int f(void) { body }`. -/

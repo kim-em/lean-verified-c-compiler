@@ -31,6 +31,9 @@ rules of `C.Step`; docs/C-SEMANTICS.md, *`switch`, labels and `goto`*).
   one continues the enclosing loop (`break_leaves_switch`,
   `continue_skips_switch`); a `case` label reached in order falls
   through (`case_falls_through`);
+* `continue` in a `do` loop goes to its condition (`continue_do_cond`),
+  in a `for` loop with a step but no condition to the step, which
+  `break` skips (`for_no_cond_step`);
 * `goto` (C11 6.8.6.1): back within the block it is in, it leaves and
   enters nothing, so the block's object keeps its value
   (`goto_back_keeps`); out of a block, it first ends the block's object
@@ -114,6 +117,29 @@ theorem continue_skips_switch (k : Cont) :
 /-- `continue` inside a `switch` outside any loop has nowhere to go
 (a constraint violation, 6.8.6.2p1). -/
 theorem continue_no_loop : (Cont.seq [] (.endSwitch .stop)).continueAt = none := rfl
+
+/-- `continue` in the body block of a `do` loop leaves the block and
+then evaluates the loop's condition (C11 6.8.6.2p2: the jump is to the
+end of the body, 6.8.5.2: the condition is evaluated after each
+execution of the body), rather than leaving the loop or running the body
+again unconditionally. -/
+theorem continue_do_cond (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step LU E log (.stmt .continue (.seq [sx] (.endBlock [5] (.loopDo sx cn k))) a stk m) none
+      (.stmt .null (.loopDo sx cn k) a stk (m.freeAll [5])) ∧
+    Step LU E log (.stmt .null (.loopDo sx cn k) a stk (m.freeAll [5])) none
+      (.expr (.src cn) (.doCond sx cn) k a stk (m.freeAll [5])) :=
+  ⟨.continueS rfl, .nullDo⟩
+
+/-- In `for (; ; e) body`, `continue` runs the step `e` (6.8.5.3p1: the
+step is evaluated after each execution of the body, which `continue`
+ends), and `break` leaves the loop without running it. -/
+theorem for_no_cond_step (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step LU E log (.stmt .continue (.seq [sx] (.loopFor none (some cn) sx k)) a stk m) none
+      (.stmt .null (.loopFor none (some cn) sx k) a stk (m.freeAll [])) ∧
+    Step LU E log (.stmt .null (.loopFor none (some cn) sx k) a stk (m.freeAll [])) none
+      (.expr (.src cn) (.forStep none (some cn) sx) k a stk (m.freeAll [])) ∧
+    (Cont.seq [sx] (.loopFor none (some cn) sx k)).breakOut = some ([], k) :=
+  ⟨.continueS rfl, .nullForStep, rfl⟩
 
 /-- A `case` label reached in order falls through to its statement. -/
 theorem case_falls_through (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :

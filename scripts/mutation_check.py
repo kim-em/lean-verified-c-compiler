@@ -5010,6 +5010,57 @@ MUTATIONS += [
          test=(SCOPE_TESTS, "scS_loops")),
 ]
 
+# --- Milestone 4, lane B2a, review round 1: for clause 1 declares only
+#     objects (Driver/Frontend.lean), continue in do and step-only for
+#     loops (C/Step.lean), loop bodies scoped on their own ---
+MUTATIONS += [
+    dict(id="m4-for-decl-fun",
+         what="forDeclFunctions: a function declarator in a for clause 1 is not reported (C17 6.8.5p3)",
+         file="Driver/Frontend.lean",
+         hunks=[("  match declKind d with\n  | 2 => true\n", "  match declKind d with\n  | 2 => false\n")],
+         test=(DTESTS, "for_decl_functions")),
+    dict(id="m4-for-decl-typedef",
+         what="forDeclFunctions: a typedef name for a function type in a for clause 1 is not reported",
+         file="Driver/Frontend.lean",
+         hunks=[("    | .type (.typedefName _ n) => funTypedefs.contains n\n", "    | .type (.typedefName _ _) => false\n")],
+         test=(DTESTS, "for_decl_functions")),
+    dict(id="m4-for-decl-block-typedef",
+         what="forDeclFunctions: block-scope typedefs are not added to the function typedef names",
+         file="Driver/Frontend.lean",
+         hunks=[("    | .decl d => (addFunTypedefs acc.1 d, acc.2)\n    | .stmt s => forDeclStmt acc s",
+                 "    | .decl _ => acc\n    | .stmt s => forDeclStmt acc s")],
+         test=(DTESTS, "for_decl_functions")),
+    dict(id="m4-for-decl-ptr",
+         what="declKind: a pointer to a function counts as a function, so valid clause-1 objects are reported",
+         file="Driver/Frontend.lean",
+         hunks=[("    | .func _ inner .. => let k := directKind inner; if k == 0 then 2 else k",
+                 "    | .func _ inner .. => 2")],
+         test=(DTESTS, "for_decl_functions")),
+    dict(id="m4-do-continue-body",
+         what="nullDo: the end of a do loop's body (and continue) runs the body again without the condition",
+         file=C_STEP,
+         hunks=[("      (.expr (.src c) (.doCond body c) k a stk m)\n", "      (.stmt (.doWhile body c) k a stk m)\n")],
+         test=(JUMPTESTS, "continue_do_cond")),
+    dict(id="m4-for-continue-no-step",
+         what="nullForStep: the end of a for loop's body (and continue) skips the step",
+         file=C_STEP,
+         hunks=[("      (.expr (.src e) (.forStep cond (some e) body) k a stk m)\n", "      (.stmt (.for cond (some e) body) k a stk m)\n")],
+         test=(JUMPTESTS, "for_no_cond_step")),
+    dict(id="m4-dowhile-scoped-body",
+         what="Typed1.stmtScoped: the body of a do statement is not scoped",
+         file=TYPED1,
+         hunks=[("  | .while c b | .doWhile b c => exprScoped inScope c && stmtScoped inScope b",
+                 "  | .while c b => exprScoped inScope c && stmtScoped inScope b\n  | .doWhile _ c => exprScoped inScope c")],
+         test=(LOWER_TESTS, "typed1_loop_scoped")),
+    dict(id="m4-scoped1-dowhile-body",
+         what="Scoped1 (scS): the body of a do statement is not scoped",
+         file=SCOPE1,
+         hunks=[("  | .while c b | .doWhile b c => scE B c && scS B b",
+                 "  | .while c b => scE B c && scS B b\n  | .doWhile _ c => scE B c")],
+         test=(SCOPE_TESTS, "scS_loops")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

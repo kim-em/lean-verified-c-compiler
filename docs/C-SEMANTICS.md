@@ -730,20 +730,28 @@ integers.
   value: `{ int i = 0; L: ; int x; if (i) return x; x = 7; i = 1; goto L; }`
   returns 7 here, where C makes the read of `x` undefined. That is not
   only more defined than C: keeping the old bytes can also make a
-  program undefined that C defines. Store `2` through an `unsigned char *`
-  into an uninitialised `_Bool x`, jump back across `x`'s declaration,
-  then run `_Bool y = x;`. In C, `x` is indeterminate again, and its read
-  gives an indeterminate value that may be copied. Here the stale byte 2
-  is a non-value representation of `_Bool`, and the read is undefined. So
-  for a `goto` back across a declaration without an initialiser, this
-  semantics is not a safe over-approximation of C. The intake therefore
-  refuses such a jump until the frontend marks the declaration (*Known
-  imprecisions*, kim-em/lean-c-frontend#60). The AST does not say where
-  such a declaration was, so the rule is coarse. A `goto` whose label is
-  at or before it in source order is refused if a block enclosing both
-  has an object without an `init` statement. Only such a `goto` reaches
-  a declaration again while its block stays live: a `switch` and a loop
-  enter their blocks anew.
+  program undefined that this semantics' own rules would define. Store
+  `2` through an `unsigned char *` into an uninitialised `_Bool x`, jump
+  back across `x`'s declaration, then run `_Bool y = x;`. In C, `x` is
+  indeterminate again (6.8p3). C17 does not promise that the read is
+  defined: an indeterminate value may be a trap representation (3.19.2),
+  and reading one is undefined (6.2.6.1p5); taking `x`'s address only
+  avoids 6.3.2.1p2. But this semantics chooses to let an indeterminate
+  value be copied (*Bytes and the uninitialised-read rule*), so a fresh
+  indeterminate `x` would be copied into `y`. Here the stale byte 2 is
+  a non-value representation of `_Bool`, and the read is undefined. So
+  for a `goto` back across a declaration without an initialiser, keeping
+  the old bytes disagrees with the semantics' chosen rule for
+  indeterminate objects, and a proof against it could miss behaviour
+  that rule allows. The goto slice (milestone 4, lane B2b; not yet in
+  the intake, whose `Slice1.checkStmt` rejects every `goto` today) is
+  therefore planned to refuse such a jump until the frontend marks the
+  declaration (*Known imprecisions*, kim-em/lean-c-frontend#60). The AST
+  does not say where such a declaration was, so the planned rule is
+  coarse. A `goto` whose label is at or before it in source order will
+  be refused if a block enclosing both has an object without an `init`
+  statement. Only such a `goto` reaches a declaration again while its
+  block stays live: a `switch` and a loop enter their blocks anew.
 
 ## Calls (`CallStep`)
 
@@ -1444,7 +1452,11 @@ violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
 shows the overflow and `InitExprsOK` cannot see it; `lean-cc` rejects
 the file at intake instead, with or without `-w`, except inside a
-system header, whose warnings the frontend drops); static objects
+system header, whose warnings the frontend drops); a function declared
+in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
+frontend's elaboration erases: `lean-cc` rejects it from the syntax
+tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
+static objects
 that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated, structure and union types of different units are
 compatible only with the same table index (TODO with the milestone-4
