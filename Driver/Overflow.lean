@@ -1,0 +1,59 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import CFrontend.Frontend
+
+/-!
+# Overflowing constant expressions, wherever they are
+
+The frontend folds a constant expression whose signed arithmetic
+overflows modulo `2 ^ width` and warns `const.overflow` (C17 6.6p4); the
+driver refuses the unit on that warning, as the folded value hides the
+overflow from the semantics. The elaborator drops the warnings of the
+files it is told are system headers, and the preprocessed text cannot
+tell a system header from user code that claims to be one: GCC flags a
+system macro expanded into user code as in a system header (`<stdbool.h>`'s
+`true`), a `#line` can give user code a system header's name, and a line
+marker written in the source (`# 7 "/usr/.../stdbool.h" 1 3 4`) is passed
+through as if the header were entered (PR #53, reviews 2 and 3). So the
+driver elaborates the parsed unit a second time with no system headers
+(`overflowIn`) and refuses an overflow anywhere, system headers included.
+None of the slice's glibc headers has one (`tests/run.sh`).
+
+The second pass is not only quieter: under `-std=c17` the elaborator is
+lenient with system headers (a header marked `#pragma GCC system_header`
+may take `sizeof (void)`), and without that leniency it stops at an error
+before it reaches, say, an initialiser that overflows (PR #53, review 4).
+So the check fails closed: an error of the second pass that the first did
+not report makes the check incomplete, and the driver refuses the unit.
+-/
+
+namespace Driver.Overflow
+
+open CFrontend
+
+/-- The outcome of the second elaboration. -/
+inductive Outcome where
+  /-- No overflow, and no error the first pass did not report. -/
+  | clean
+  /-- A constant expression overflows. -/
+  | overflow (d : Diagnostic)
+  /-- An error the first pass did not report: the unit depends on the
+  leniency for system headers, so the check could not be completed. -/
+  | incomplete (d : Diagnostic)
+
+/-- The second elaboration of the preprocessed `text` of `file`, with no
+file taken for a system header, against the diagnostics `first` of the
+first: its first `const.overflow`, else its first error not in `first`. -/
+def overflowIn (fo : Options) (file text : String) (first : Array Diagnostic) : Outcome :=
+  let (tu, _, _) := Syntax.parseTextFull fo.dialect file text
+  let ds := (Elab.elaborate fo {} tu).2
+  match ds.find? (·.id == "const.overflow") with
+  | some d => .overflow d
+  | none =>
+    match ds.find? (fun d => d.severity == .error && !first.contains d) with
+    | some d => .incomplete d
+    | none => .clean
+
+end Driver.Overflow

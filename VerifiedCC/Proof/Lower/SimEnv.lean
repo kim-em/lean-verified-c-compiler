@@ -361,8 +361,11 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
     obtain ⟨fp, hplug⟩ := pending_hole (wait_memOK hinv)
     obtain ⟨e', hpl⟩ := hplug (.val v fp.settle)
     have hops' := hm.envOps hops
-    have hv' : C.OfAbiRet (srcL ps) (m₁.withExt m.extDefs) rt.ty r (m₂.withExt m.extDefs) v :=
-      ofAbiRet_lc hr (hv.ext _)
+    rcases ofAbiRet_lc (ps := ps) hr (hv.ext m.extDefs) with hv' | hno
+    rotate_left
+    · -- A result C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
+      exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨f, args, hist, rt, e, c, k, a, stk₀, rfl,
+        fun ⟨m₃, v₃, h₃⟩ => hno _ _ _ h₃⟩)⟩), .inr (.inl rfl)⟩
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' hv' hpl
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hV
       (hres X e c k a dst _ _ a' rt' fp e' v _ _ hsusp hpl (retVal_ofAbiRet hv) (hdc none).1 (memEq_withExt _ _))
@@ -409,9 +412,14 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
   | wait hs hdc hm =>
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
     have hops' := hm.envOps hops
-    have hv' : C.OfAbiList Target.x86_64_linux (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
-        (m₂.withExt m.extDefs) vs := by
+    have hv'' : C.OfAbiList Target.x86_64_linux (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
+        (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
       have := ofAbiList_lc hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+    rcases hv'' with hv' | hno
+    rotate_left
+    · -- An argument C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
+      exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun ⟨m₃, vs₃, h₃⟩ => noReadList_none hno h₃⟩)⟩),
+        .inr (.inl rfl)⟩
     obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (entryIds hok.entry.params hv') (hb.ext m.extDefs)
     have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) ((hs.contractOK _).1 hc) ht' hops' hv' hb'
     obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf
@@ -435,9 +443,13 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
   | wait hs hdc hm =>
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
     have hops' := hm.envOps hops
-    have hv' : C.OfAbiList Target.x86_64_linux (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
-        (m₂.withExt m.extDefs) vs := by
+    have hv'' : C.OfAbiList Target.x86_64_linux (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
+        (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
       have := ofAbiList_lc hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+    rcases hv'' with hv' | hno
+    rotate_left
+    · exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun ⟨m₃, vs₃, h₃⟩ => noReadList_none hno h₃⟩)⟩),
+        .inr (.inl rfl)⟩
     refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops' hv' ?_, .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
     obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb hok.entry.params (entryIds hok.entry.params hv')

@@ -60,20 +60,24 @@ theorem intWidth_of_ne {T : Target} {k : IntKind} (hk : k ≠ .bool) : T.intWidt
   unfold Target.intWidth; simp [this]
 
 theorem styOf_int_size {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s)) :
-    k ≠ .bool ∧ C.scalarSize T (.int k) = some (T.intLayout k).size ∧ w.n = 8 * (T.intLayout k).size ∧
+    C.scalarSize T (.int k) = some (T.intLayout k).size ∧ w.n = 8 * (T.intLayout k).size ∧
       s = T.isSigned k := by
-  have hk : k ≠ .bool := by rintro rfl; simp [styOf?] at h
+  by_cases hk : k = .bool
+  · subst hk; unfold styOf? at h
+    split at h
+    · rename_i h1; cases h; exact ⟨rfl, by rw [h1]; rfl, rfl⟩
+    · cases h
   have he : styOf? T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
     cases k <;> first | exact absurd rfl hk | rfl
   rw [he, Option.map_eq_some_iff] at h
   obtain ⟨w', hw, he'⟩ := h
   cases he'
-  exact ⟨hk, rfl, by rw [bitsOf_n hw, intWidth_of_ne hk], rfl⟩
+  exact ⟨rfl, by rw [bitsOf_n hw, intWidth_of_ne hk], rfl⟩
 
 theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q, c = .pointer q := by
   unfold styOf? at h
   split at h
-  · cases h
+  · split at h <;> cases h
   · simp only [Option.map_eq_some_iff] at h
     obtain ⟨_, _, h⟩ := h; cases h
   · exact ⟨_, rfl⟩
@@ -88,22 +92,46 @@ theorem lc_ofAbi_int {m : C.Mem} {w : Bits} {s : Bool} {N : Nat} (v : BitVec N) 
     Cfg.OfAbi m (.int w s) (.mk N v) m (.int (if s then v.toInt else v.toNat)) := by
   subst hN; exact .int
 
+theorem ofAbi_bool_le {T : Target} {m m' : C.Mem} {a : C.AbiVal} {v : C.Val} (h : C.OfAbi T m (.int .bool) a m' v) :
+    ∃ bv : BitVec 8, a = .mk 8 bv ∧ bv.toNat ≤ 1 := by
+  cases h with
+  | bool hle => exact ⟨_, rfl, hle⟩
+  | int hk => exact absurd rfl hk
+
+/-- An ABI value that C reads at no target and in no memory: a `_Bool`
+whose byte is neither 0 nor 1. -/
+def NoRead (c : CType) (a : C.AbiVal) : Prop := ∀ T m m' v, ¬ C.OfAbi T m c a m' v
+
 /-- An ABI value `Lc` reads at the lowered type, C reads at the C type,
-with the same result. -/
+with the same result, but for a `_Bool` whose byte is neither 0 nor 1,
+which C does not read at all (`C.OfAbi.bool`: the psABI's `_Bool` has
+bits 1 to 7 zero, so the environment broke its contract). -/
 theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
-    (h : Cfg.OfAbi m t a m' v) : C.OfAbi T m c a m' v := by
+    (h : Cfg.OfAbi m t a m' v) : C.OfAbi T m c a m' v ∨ NoRead c a := by
   obtain ⟨hs, hf⟩ := ht
   cases h with
   | @int w s bv =>
     cases c with
     | int k =>
-      obtain ⟨hk, hsz, hw, rfl⟩ := styOf_int_size hs
-      exact c_ofAbi_int bv hk hsz hw
+      obtain ⟨hsz, hw, rfl⟩ := styOf_int_size hs
+      by_cases hk : k = .bool
+      · subst hk
+        have h1 : (T.intLayout .bool).size = 1 := by
+          unfold styOf? at hs; split at hs
+          · assumption
+          · cases hs
+        unfold styOf? at hs; rw [if_pos h1] at hs; cases hs
+        by_cases hle : bv.toNat ≤ 1
+        · exact .inl (C.OfAbi.bool hle)
+        · refine .inr fun T' m₀ m'' v' h' => ?_
+          obtain ⟨bv', ha, hle'⟩ := ofAbi_bool_le h'
+          cases ha; exact hle hle'
+      · exact .inl (c_ofAbi_int bv hk hsz hw)
     | pointer q => cases hs
     | _ => simp [styOf?] at hs
   | ptr h1 =>
     obtain ⟨q, rfl⟩ := styOf_ptr hs
-    exact .ptr (hf q rfl) h1
+    exact .inl (.ptr (hf q rfl) h1)
 
 /-- Conversely. -/
 theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
@@ -113,24 +141,48 @@ theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
   | @int k n bv hk hsz =>
     cases t with
     | int w s =>
-      obtain ⟨-, hsz', hw, rfl⟩ := styOf_int_size hs
+      obtain ⟨hsz', hw, rfl⟩ := styOf_int_size hs
       rw [hsz] at hsz'; cases hsz'
       exact lc_ofAbi_int bv hw.symm
     | ptr => simp [styOf?] at hs
-  | bool => simp [styOf?] at hs
+  | @bool bv _ =>
+    unfold styOf? at hs; split at hs
+    · cases hs; exact lc_ofAbi_int bv rfl
+    · cases hs
   | ptr _ h1 =>
     cases t with
     | ptr => exact .ptr h1
     | int => simp [styOf?] at hs
   | funPtr hq _ => exact absurd hq (hf _ rfl _)
 
+/-- Some argument C reads at no target and in no memory. -/
+def NoReadList : List CType → List C.AbiVal → Prop
+  | c :: cs, a :: as => NoRead c a ∨ NoReadList cs as
+  | _, _ => False
+
+theorem noReadList_none {T : Target} :
+    ∀ {cs : List CType} {as : List C.AbiVal}, NoReadList cs as → ∀ {m m' vs}, ¬ C.OfAbiList T m cs as m' vs
+  | [], _, h, _, _, _, _ => h.elim
+  | _ :: _, [], h, _, _, _, _ => h.elim
+  | _ :: _, _ :: _, h, _, _, _, hl => by
+    cases hl with
+    | cons h1 h2 =>
+      rcases h with h | h
+      · exact h _ _ _ _ h1
+      · exact noReadList_none h h2
+
 theorem ofAbiList_lc {T : Target} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {m m' : C.Mem} {as vs},
-      Cfg.OfAbiList m ts as m' vs → C.OfAbiList T m cs as m' vs
-  | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
+      Cfg.OfAbiList m ts as m' vs → C.OfAbiList T m cs as m' vs ∨ NoReadList cs as
+  | [], [], .nil, _, _, _, _, h => by cases h; exact .inl .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
     cases h with
-    | cons h1 h2 => exact .cons (ofAbi_lc ht h1) (ofAbiList_lc hts h2)
+    | cons h1 h2 =>
+      rcases ofAbi_lc ht h1 with h1' | h1'
+      · rcases ofAbiList_lc hts h2 with h2' | h2'
+        · exact .inl (.cons h1' h2')
+        · exact .inr (.inr h2')
+      · exact .inr (.inl h1')
 
 theorem ofAbiList_c {T : Target} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {m m' : C.Mem} {as vs},
@@ -141,12 +193,18 @@ theorem ofAbiList_c {T : Target} :
     | cons h1 h2 => exact .cons (ofAbi_c ht h1) (ofAbiList_c hts h2)
 
 theorem ofAbiRet_lc {T : Target} {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
-    (h : Cfg.OfAbiRet m rt' r m' v) : C.OfAbiRet ⟨T, ps⟩ m rt.ty r m' v := by
+    (h : Cfg.OfAbiRet m rt' r m' v) :
+    C.OfAbiRet ⟨T, ps⟩ m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet ⟨T, ps⟩ m₀ rt.ty r m'' v' := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
-  · cases h; simp only [QualType.ty] at h1 ⊢; subst h1; exact .void
+  · cases h; simp only [QualType.ty] at h1 ⊢; subst h1; exact .inl .void
   · cases h with
-    | val h => exact .val (ofAbi_lc ht h)
+    | val h =>
+      rcases ofAbi_lc ht h with h' | h'
+      · exact .inl (.val h')
+      · refine .inr fun m₀ m'' v' h'' => ?_
+        cases h'' with
+        | val h₂ => exact h' _ _ _ _ h₂
 
 theorem ofAbiRet_c {T : Target} {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
     (h : C.OfAbiRet ⟨T, ps⟩ m rt.ty r m' v) : Cfg.OfAbiRet m rt' r m' v := by
@@ -203,7 +261,7 @@ theorem toAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
   | @int w s x =>
     cases c with
     | int k =>
-      obtain ⟨-, hsz, hw, -⟩ := styOf_int_size hs
+      obtain ⟨hsz, hw, -⟩ := styOf_int_size hs
       exact c_toAbi_int hsz hw
     | pointer q => cases hs
     | _ => simp [styOf?] at hs
@@ -218,7 +276,7 @@ theorem toAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
   | @int k x n hsz =>
     cases t with
     | int w s =>
-      obtain ⟨-, hsz', hw, -⟩ := styOf_int_size hs
+      obtain ⟨hsz', hw, -⟩ := styOf_int_size hs
       rw [hsz] at hsz'; cases hsz'
       exact lc_toAbi_int hw.symm
     | ptr => obtain ⟨_, h⟩ := styOf_ptr hs; cases h
@@ -234,7 +292,7 @@ theorem abiWidth_of {c : CType} {t : Sty} (ht : AbiTyR Target.x86_64_linux c t) 
   | int w s =>
     cases c with
     | int k =>
-      obtain ⟨-, hsz, hw, -⟩ := styOf_int_size hs
+      obtain ⟨hsz, hw, -⟩ := styOf_int_size hs
       simp [C.abiWidth, hsz, Cfg.abiBits, hw]
     | pointer => cases hs
     | _ => simp [styOf?] at hs

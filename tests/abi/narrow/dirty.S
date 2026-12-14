@@ -20,4 +20,6 @@
 	dirty	d_us, 0x123456789abcea60	/* (unsigned short) 60000 */
 	dirty	d_u, 0xdeadbeefee6b2800		/* (unsigned) 4000000000 */
 	dirty	d_i, 0x0000000188ca6c00		/* (int) -2000000000 */
+	dirty	d_b, 0xfedcba9876543201		/* (_Bool) 1: bits 1 to 7 zero (psABI), garbage above */
+	dirty	d_b0, 0x5555555555555500	/* (_Bool) 0 */
 	.section	.note.GNU-stack,"",@progbits

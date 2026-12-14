@@ -124,6 +124,12 @@ theorem slice_params {P : Program} {d : FunctionDecl} {body : FunctionBody}
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true] at ht
   exact ht.1.1.1.1.1.1.2
 
+theorem params_not_bool {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (ht : Typed1.func Target.x86_64_linux P d body = true) :
+    ∀ p ∈ body.params.toList, Typed1.qIsBool p.var.type = false := by
+  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
+  exact ht.1.1.1.1.1.1.1.1.1
+
 /-- **Whenever C can make the call, so can `Lc`.** -/
 theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
     cargs fty vp vs fps Y} (hm₁ : MemEq m₁ m')
@@ -141,7 +147,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     have hpi := incoming_slice hS hdef
     have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
       simp only [Typed1.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1])
-    have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi
+    have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
     obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind hok.entry.params hids
     have hbl' := hbl.ext m'.extDefs
     rw [hm₁] at hbl'
@@ -211,6 +217,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [hfi] at hfi₀; cases hfi₀
       rw [hok.variadic] at hargs
       have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) (incoming_slice hS hdef)
+        (params_not_bool htf)
       obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hids (hb.ext m₁.extDefs)
       rw [← hm₁.eq_withExt] at hbC
       rw [← hok.variadic] at hargs

@@ -658,3 +658,146 @@ theorem pthread_reentrant : True := by
   run_tac expectEq (feMacros ["-include", "-pthread", "x.c"]) (some #[])
   run_tac expectEq ((ok ["-pthread", "x.c"]).map fun o => o.items.contains (.arg "-pthread")) (some true)
   trivial
+
+/-! Issue #48: a `%` the frontend folds may hide an unrepresentable
+quotient (C17 6.5.5p6), which its fold does not check
+(`Driver.FoldedRem`). -/
+
+/-- The lines of the `%` tokens of `src` that the elaborated unit does not
+keep as remainder nodes (`FoldedRem.foldedRemsIn`). -/
+def foldedRemLines (src : String) : Option (List Nat) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some ((FoldedRem.foldedRemsIn ({} : CFrontend.Options).dialect "test.c" src p).map (·.line))
+  | .error _ => none
+
+/-- The issue's array bound, a static initialiser and the operand of
+`sizeof` are folded, and refused; remainders evaluated at run time (also
+`%=`, its own token) are kept, and accepted. -/
+theorem folded_rems : True := by
+  run_tac expectEq (foldedRemLines "long a[1 + ((-9223372036854775807L - 1L) % -1L)];\nint f(int x, int y) { return x % y; }") (some [1])
+  run_tac expectEq (foldedRemLines "int f(int x, int y) {\n  x %= y;\n  return (x % y) % 3;\n}\nlong g = 7 % 3;\nunsigned long h(int x) { return sizeof (x % 2); }") (some [5, 6])
+  run_tac expectEq (foldedRemLines "int f(int x, int y) { return x % y + (y % x); }") (some [])
+  trivial
+
+/-- PR #53, reviews 1 and 2: no `%` is exempt for being in a system header:
+one of a system header's macro expanded into user code (GCC flags those
+tokens as in a system header, `# 2 "m.c" 3`), one in a system header
+itself, and one in a user header marked `#pragma GCC system_header` after
+a return from a nested include (flags `2 3`) are all checked. -/
+theorem folded_rems_sys : True := by
+  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint a[\n# 2 \"m.c\" 3\n (1 + ((-2147483647 - 1) % -1))\n# 2 \"m.c\"\n ];\n") (some [1, 2])
+  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\n# 1 \"e.h\" 1 3\n# 3 \"h.h\" 2 3\nint a[1 + ((-2147483647 - 1) % -1)];\n# 2 \"m.c\" 2\nint b;\n") (some [3])
+  trivial
+
+/-- A `%=` is checked like a `%`: kept when evaluated at run time,
+refused when discarded (the operand of `sizeof`). -/
+theorem folded_rems_assign : True := by
+  run_tac expectEq (foldedRemLines "int f(int x, int y) {\n  x %= y;\n  return x;\n}") (some [])
+  run_tac expectEq (foldedRemLines "unsigned long f(int x) {\n  return sizeof (x %= 3);\n}") (some [2])
+  trivial
+
+/-- The diagnostics of the driver's first elaboration of `src` (with the
+frontend's system files). -/
+def firstPass (fo : CFrontend.Options) (src : String) : Array CFrontend.Diagnostic :=
+  let (tu, _, sys) := CFrontend.Syntax.parseTextFull fo.dialect "m.c" src
+  (CFrontend.Elab.elaborate fo sys tu).2
+
+/-- The second elaboration's outcome as a number: 0 clean, 1 an overflow,
+2 incomplete (an error the first pass did not report). -/
+def ovf (fo : CFrontend.Options) (src : String) : Nat :=
+  match Overflow.overflowIn fo "m.c" src (firstPass fo src) with
+  | .clean => 0
+  | .overflow _ => 1
+  | .incomplete _ => 2
+
+/-- PR #53, reviews 2 and 3: an overflowing constant expression is found
+wherever it is (`Driver.Overflow`): in a user file that expands a system
+macro (GCC flags the expansion as in a system header), in user code a
+`#line` gives a system header's name, after a line marker written in the
+source that claims to enter a system header, and in a system header. -/
+theorem overflow_anywhere : True := by
+  run_tac expectEq (ovf {} "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n_Bool b =\n# 2 \"m.c\" 3 4\n 1\n# 2 \"m.c\"\n + 2147483647;\n") 1
+  run_tac expectEq (ovf {} "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n# 1 \"/usr/include/stdbool.h\"\nint x = 2147483647 + 1;\n") 1
+  run_tac expectEq (ovf {} "# 1 \"m.c\"\n# 7 \"/usr/include/stdbool.h\" 1 3 4\n\n# 7 \"/usr/include/stdbool.h\" 3 4\nint y = 2147483647 + 1;\n# 5 \"m.c\" 2\nint w;\n") 1
+  run_tac expectEq (ovf {} "int z = 2147483647;\nint v = 1 + 2;\n") 0
+  trivial
+
+/-- Strict C17. -/
+def strictC17 : CFrontend.Options := { dialect := { std := .c17, gnu := false } }
+
+/-- `sizeof (void)` and an overflow in a header marked as a system header. -/
+def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
+
+/-- PR #53, review 4: under strict C17 the elaborator is lenient with
+system headers (`sizeof (void)` in a header marked `#pragma GCC
+system_header`); without that leniency the second pass stops at the
+bound before the overflowing initialiser, and the check fails closed. -/
+theorem overflow_fail_closed : True := by
+  run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) false
+  run_tac expectEq (ovf strictC17 sysVoidSrc) 2
+  run_tac expectEq (ovf strictC17 "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n") 2
+  trivial
+
+/-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
+without checking its arithmetic (`Driver.BoolInit`). -/
+
+/-- The positions (line, column) of the static `_Bool` initialisers of
+`src` that could form a pointer (`BoolInit.boolInitPtrsIn`). -/
+def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some ((BoolInit.boolInitPtrsIn ({} : CFrontend.Options).dialect "test.c" src p).map
+      fun q => (q.line, q.col))
+  | .error _ => none
+
+/-- A static `_Bool`'s initialiser (also an element of a `_Bool` array,
+also a block-scope static) may have only integer and character
+constants, operators, parentheses, commas and one outer pair of braces;
+another integer object's no identifier or `_Bool` outside `sizeof`
+(PR #53, reviews 1 and 2). Pointer objects are not checked. -/
+theorem bool_init_ptrs : True := by
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
+  run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
+  run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
+  run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
+  run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
+  run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nint q = _Generic(0, int: (_Bool)g);") (some [(3, 27)])
+  trivial
+
+/-- PR #53, review 3: block-scope statics without an initialiser (the
+frontend gives them a zero initialiser, C17 6.7.9p10) pass, also `_Bool`
+and integer arrays; one with an initialiser is still checked. -/
+theorem bool_init_zero : True := by
+  run_tac expectEq (boolInitCols "int f(void) {\n  static int x;\n  static _Bool b;\n  static _Bool ba[3];\n  static long la[2];\n  return x + b + ba[0] + (int)la[1];\n}") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  static int x;\n  static _Bool c = (_Bool)a;\n  return x + c;\n}") (some [(4, 21)])
+  trivial
+
+/-- The tokens of `src` (lexed as the driver does). -/
+def lexToks (src : String) : List CFrontend.Syntax.Token :=
+  (CFrontend.Syntax.lex ({} : CFrontend.Options).dialect "t.c" src).1.toList
+
+/-- PR #53, review 3: the scan of a static initialiser visits each token
+once. Before, every `sizeof` operand made the scan of the rest of the
+initialiser twice over (16 `sizeof (int)` terms took seconds); an
+initialiser of 10,000 tokens (2,000 `sizeof (int)` terms) and one of a
+`_Bool` (10,000 tokens) are checked in under a second, interpreted. -/
+theorem bool_init_linear : True := by
+  run_tac do
+    -- Growing sizeof counts first, so a scan exponential in them fails at a
+    -- small count (within a few seconds) instead of running forever.
+    for n in (List.range 16).map (2 * · + 2) do
+      let s := String.join ((List.range n).map fun _ => "sizeof (int) + ") ++ "(_Bool)g"
+      let t0 ← IO.monoMsNow
+      if (BoolInit.intInitBad (lexToks s) 0 0).isNone then throwError "the cast at the end is not found"
+      let t1 ← IO.monoMsNow
+      if t1 - t0 > 1000 then throwError s!"the scan of {n} sizeof terms took {t1 - t0} ms"
+    let big := String.join ((List.range 2000).map fun _ => "sizeof (int) + ") ++ "(_Bool)g"
+    let bigB := String.join ((List.range 5000).map fun _ => "1 + ") ++ "g"
+    let t0 ← IO.monoMsNow
+    let r := BoolInit.intInitBad (lexToks big) 0 0
+    let rb := BoolInit.boolInitBad (lexToks bigB)
+    if r.isNone || rb.isNone then throwError "the identifier at the end is not found"
+    let t1 ← IO.monoMsNow
+    if t1 - t0 > 1000 then throwError s!"the scan took {t1 - t0} ms"
+  trivial

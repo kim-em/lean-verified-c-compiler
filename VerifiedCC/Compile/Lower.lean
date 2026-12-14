@@ -119,10 +119,13 @@ def bitsOf : Nat → Option Bits
   | 8 => some .b8 | 16 => some .b16 | 32 => some .b32 | 64 => some .b64
   | _ => none
 
-/-- The scalar type of a C type: an integer type other than `_Bool`, or a
-pointer. -/
+/-- The scalar type of a C type: an integer type, or a pointer. A `_Bool`
+is an unsigned byte holding 0 or 1: it is accessed as one (the C
+semantics' `.bool` chunk reads the same byte, and is undefined where the
+byte is neither, C17 6.2.6.1p5), and a conversion to it compares with 0
+(`toBool`). (A target whose `_Bool` is not one byte has none.) -/
 def styOf? (T : Target) : CType → Option Sty
-  | .int .bool => none
+  | .int .bool => if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none
   | .int k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
   | .pointer _ => some .ptr
   | _ => none
@@ -325,7 +328,12 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     let x ← fresh .ptr
     emitI (.intToPtr x v)
     pure (some ⟨.ptr, .temp x⟩)
-  | .conv .toBool _ => fail "conversions to _Bool are outside the lowering's types"
+  | .conv .toBool e => do
+    -- `(v != 0)` as a `_Bool` (`C.Conv.toBool`): as `!`, on the truth
+    -- value of an integer or a pointer (`condOf`).
+    let v ← needVal (← rvalue X e)
+    let ⟨_, _, c⟩ ← condOf v
+    some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne c (constOf _ _ 0))⟩
   | .conv _ e => do
     -- Integer to integer: promotions, usual arithmetic conversions,
     -- default argument promotions, assignment conversions and casts.

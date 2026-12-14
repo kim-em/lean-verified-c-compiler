@@ -26,10 +26,9 @@ theorem int_kinds_in_slice :
       (Slice1.QualType.slice? (qt .ushort)).isSome = true ∧ (Slice1.QualType.slice? (ptrQ .schar)).isSome = true := by
   decide
 
-/-- `_Bool` is outside the slice (its loads and conversions are a later
-step); so are `__int128` and `unsigned __int128`. -/
-theorem bool_int128_outside :
-    Slice1.QualType.slice? (qt .bool) = none ∧ Slice1.QualType.slice? (ptrQ .bool) = none ∧
+/-- `_Bool` is in the slice; `__int128` and `unsigned __int128` are not. -/
+theorem bool_in_int128_outside :
+    Slice1.QualType.slice? (qt .bool) = some (.int .bool) ∧ (Slice1.QualType.slice? (ptrQ .bool)).isSome = true ∧
       Slice1.QualType.slice? (qt .int128) = none ∧ Slice1.QualType.slice? (qt .uint128) = none := by
   decide
 

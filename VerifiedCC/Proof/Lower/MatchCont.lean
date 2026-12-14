@@ -292,6 +292,7 @@ theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms c
   | .convPtr _ h _ => lowR_atoms h
   | .unary h _ => (lowR_atoms h).append (.instr _)
   | .logNot h hc => ((lowR_atoms h).append (condR_atoms hc)).append (.instr _)
+  | .toBool h hc => ((lowR_atoms h).append (condR_atoms hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
   | .cmpPtr ha hb => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
   | .cmpInt _ ha hb => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)

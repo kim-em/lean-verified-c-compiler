@@ -53,9 +53,11 @@ from the frontend's composite table and are never recomputed here.
 | Out-of-range conversion to a signed integer type (C17 6.3.1.3p3) | `lean-verified-c-compiler` | reduction modulo `2^N` into the type's range, no signal (GCC's choice); `convInt` | proposed |
 | Right shift of a negative value (6.5.7p5) | `lean-verified-c-compiler` | arithmetic (floor division by `2^n`), as GCC | proposed |
 | Narrow (`char`, `short`, their signed and unsigned forms) arguments | `lean-verified-asm` (classifier) | the caller extends each to 32 bits (sign- or zero-, by the type), as GCC and Clang do; the callee does not rely on any bit above the type's width (psABI 3.2.3 leaves them unspecified), so it re-extends each on entry | proposed |
-| Narrow results | `lean-verified-asm` (classifier) | the callee returns the value extended to 32 bits, as GCC does; the caller does not rely on any bit above the result type's width, and extends the result itself | proposed |
-| `_Bool` arguments and results | `lean-verified-asm` (classifier) | bit 0 is the value and bits 1 to 7 are zero (psABI); other bits as for `char`. `_Bool` is not yet in the intake | proposed |
+| Narrow results | `lean-verified-asm` (classifier) | only the bits of the result type's width are guaranteed (psABI 3.2.3 leaves the others unspecified; the theorems observe a result at its type's width, `AbiVal`). The code `lean-cc` emits returns the value zero-extended from its width (a `signed char` −1 comes back as `0x000000ff` in `eax`), and GCC may leave any bits there (it can return `signed char f(int x) { return x; }` as a copy of `edi`); neither extends to 32 bits by the type. A caller compiled by `lean-cc` does not rely on the bits above the width and extends the result itself; a caller that relies on a sign or zero extension to 32 bits (Clang's) may misread a narrow result of either | proposed |
+| `_Bool` arguments and results | `lean-verified-asm` (classifier) | bit 0 is the value and bits 1 to 7 are zero (psABI 3.2.3); the bits above 7 are unspecified, as for `unsigned char`. `lean-cc` passes a `_Bool` argument as 0 or 1 zero-extended to 32 bits (as GCC does) and returns a `_Bool` result as 0 or 1 zero-extended from 8 bits; it reads only the low byte of a `_Bool` result. A `_Bool` argument or result from the environment whose low byte is not 0 or 1 is a contract violation (`OfAbi.bool`, `Beh.envBad`). Definitions with a `_Bool` parameter are outside the intake (docs/design/SLICES.md), so `lean-cc` never receives a `_Bool` argument | proposed |
 
-`tests/abi/narrow/` checks the two narrow rows against gcc: narrow
-arguments with garbage above their width, and narrow results with
-garbage above theirs.
+`tests/abi/narrow/` checks the two narrow rows and the `_Bool` row
+against gcc: narrow arguments with garbage above their width, narrow and
+`_Bool` results with garbage above theirs, and the unit's outgoing
+narrow and `_Bool` arguments, which foreign callees (`ext.S`) check are
+extended to 32 bits by their type (a `_Bool` as 0 or 1).

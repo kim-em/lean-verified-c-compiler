@@ -1,0 +1,219 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import CFrontend.Frontend
+
+/-!
+# Pointers converted to `_Bool` in static initialisers
+
+The pinned lean-c-frontend folds the initialiser of an object with static
+storage to a constant, and keeps only the folded value in the typed
+initialiser (`StaticInit.staticScalar`). For an arithmetic type the only
+pointer operand its fold admits is the operand of a conversion to
+`_Bool` (`evalArith`, `.conv .toBool`), which it folds with `ptrConst`:
+an address constant is 1 and an integer-valued pointer is compared with
+0. `ptrConst` neither checks that the pointer arithmetic stays inside its
+object (C17 6.5.6p8) nor reports an overflow of the integer index (it
+drops `evalIntConst`'s overflow flag), so `int a[2]; _Bool f = a + 100;`
+and `int x = (_Bool)(a + 100);` fold to 1 with no diagnostic, and neither
+the driver (`const.overflow`) nor the semantics (`InitExprsOK`, which
+sees only the constant) can see the undefined behaviour (PR #53, reviews
+1 and 2).
+
+Until the frontend keeps the operand, the driver checks the initialiser
+of every object with static storage holding integers (an integer type or
+an array of one) against an allowlist of its tokens (`intInitBad`), from
+the `=` after the object's declarator to the end of its initialiser (a
+`;`, or a `,` at nesting depth 0 outside the middle operand of a `?:`),
+in one pass over the unit's tokens (PR #53, review 3). An object declared
+without an initialiser (zero-initialised, C17 6.7.9p10) passes. The
+allowlists:
+
+* an object holding `_Bool`s: only integer and character constants,
+  parentheses, commas, the arithmetic, bitwise, relational, logical and
+  conditional operators, and one outer pair of braces. No identifier,
+  keyword (so no cast and no `sizeof`), string or other brace;
+* any other integer object: no identifier and no `_Bool` keyword (no
+  conversion to `_Bool` by a cast, written or through a typedef name),
+  outside the operand of `sizeof` or `_Alignof`, which is not evaluated.
+
+A pointer, and so a conversion of one to `_Bool`, needs an identifier, a
+string, a compound literal (braces) or a cast; an integer object's
+initialiser converts to `_Bool` only by a cast. Defined initialisers are
+refused too (`_Bool f = a;`, `int x = E;` with an enumerator `E`,
+`_Bool b = (_Bool)1;`): a restriction, not a
+semantic rule (docs/C-SEMANTICS.md, *Restrictions of the supported
+domain*). An overflow in the constants is reported by the fold
+(`const.overflow`), which the driver refuses wherever it is
+(`Driver.Overflow`).
+-/
+
+namespace Driver.BoolInit
+
+open CFrontend CFrontend.Ast CFrontend.Syntax
+
+mutual
+/-- The type holds `_Bool` objects: a `_Bool`, or an array of them. -/
+def qHasBool : QualType → Bool
+  | .mk t _ _ => cHasBool t
+
+def cHasBool : CType → Bool
+  | .int .bool => true
+  | .array e _ => qHasBool e
+  | _ => false
+end
+
+/-- The type holds integer objects: an integer type, or an array of one. -/
+def cHasInt : CType → Bool
+  | .int _ => true
+  | .array (.mk t _ _) _ => cHasInt t
+  | _ => false
+
+def opens : TokKind → Bool
+  | .punct .lparen | .punct .lbracket | .punct .lbrace => true
+  | _ => false
+
+def closes : TokKind → Bool
+  | .punct .rparen | .punct .rbracket | .punct .rbrace => true
+  | _ => false
+
+/-- The index after the `=` of the declarator at index `i` of `toks` (at
+nesting depth `d`), or `none` if it has no initialiser before its end (a
+`,` or `;` at depth 0). One pass over the declarator. -/
+def afterEq (toks : Array Token) (i d : Nat) : Option Nat :=
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if k == .punct .assign && d == 0 then some (i + 1)
+    else if opens k then afterEq toks (i + 1) (d + 1)
+    else if closes k then afterEq toks (i + 1) (d - 1)
+    else if (k == .punct .comma || k == .punct .semi || k == .eof) && d == 0 then none
+    else afterEq toks (i + 1) d
+  else none
+termination_by toks.size - i
+
+/-- The index of the end of the initialiser starting at index `i` of
+`toks`, at nesting depth `d` with `q` unmatched `?` at depth 0: a `;` or
+the end at depth 0, a `,` at depth 0 outside the middle operand of a
+`?:`, or a closing bracket at depth 0. One pass over the initialiser. -/
+def initEnd (toks : Array Token) (i d q : Nat) : Nat :=
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if opens k then initEnd toks (i + 1) (d + 1) q
+    else if closes k then (if d == 0 then i else initEnd toks (i + 1) (d - 1) q)
+    else if d == 0 && (k == .punct .semi || k == .eof) then i
+    else if d == 0 && k == .punct .comma && q == 0 then i
+    else if d == 0 && k == .punct .question then initEnd toks (i + 1) d (q + 1)
+    else if d == 0 && k == .punct .colon && q > 0 then initEnd toks (i + 1) d (q - 1)
+    else initEnd toks (i + 1) d q
+  else i
+termination_by toks.size - i
+
+/-- The operators and punctuators of the `_Bool` allowlist. -/
+def boolPunct : Punct → Bool
+  | .lparen | .rparen | .comma | .question | .colon
+  | .plus | .minus | .star | .slash | .percent | .amp | .pipe | .caret | .tilde | .bang
+  | .shl | .shr | .lt | .gt | .le | .ge | .eqeq | .ne | .ampamp | .pipepipe => true
+  | _ => false
+
+/-- A token of the `_Bool` allowlist (braces are checked apart). -/
+def boolOk : TokKind → Bool
+  | .int _ | .char _ => true
+  | .punct p => boolPunct p
+  | _ => false
+
+/-- The first token of a `_Bool` object's initialiser `ts` outside the
+allowlist: any but its first and last token being a brace (one outer
+pair) counts. -/
+def boolInitBad (ts : List Token) : Option SrcPos :=
+  let braced : Bool := match ts.head?, ts.getLast? with
+    | some f, some l => f.kind == TokKind.punct .lbrace && l.kind == TokKind.punct .rbrace && ts.length ≥ 2
+    | _, _ => false
+  let inner : List Token := if braced then (ts.drop 1).take (ts.length - 2) else ts
+  (inner.find? fun t => !boolOk t.kind).map (·.pos)
+
+/-- The first identifier or `_Bool` keyword of an integer object's
+initialiser, outside the operands of `sizeof` and `_Alignof` (not
+evaluated, C17 6.5.3.4p2), which are skipped: a parenthesised group, or
+unary operators, a primary token (or `_Generic` and its group) and its postfix groups (`[...]`,
+`(...)`), members (`.`, `->`) and `++`/`--` (`sizeof a[0]`). Skipping
+less than the operand only refuses more. `sd` is the nesting depth inside
+a skipped group (0 outside); `m` the mode: 0 ordinary, 1 after `sizeof`
+or `_Alignof` (or a unary operator of its operand), 2 after a primary of
+the operand (postfix may follow), 3 after `.` or `->` in it. -/
+def intInitBad : List Token → Nat → Nat → Option SrcPos
+  | [], _, _ => none
+  | t :: ts, sd, m =>
+    let k := t.kind
+    let op := k == .punct .lparen || k == .punct .lbracket
+    let cl := k == .punct .rparen || k == .punct .rbracket
+    -- A function, so that the ordinary step is computed only where it is
+    -- taken (each token is visited once).
+    let ordinary : Unit → Option SrcPos := fun _ => match k with
+      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1
+      | .ident _ | .kw .bool => some t.pos
+      | _ => intInitBad ts 0 0
+    if sd > 0 then
+      if op then intInitBad ts (sd + 1) m
+      else if cl then (if sd == 1 then intInitBad ts 0 2 else intInitBad ts (sd - 1) m)
+      else intInitBad ts sd m
+    else if m == 1 then
+      if op then intInitBad ts 1 m
+      else match k with
+        | .kw .sizeof | .kw .alignof | .kw .gnuAlignof
+        | .punct .star | .punct .amp | .punct .minus | .punct .plus | .punct .bang | .punct .tilde
+        | .punct .inc | .punct .dec => intInitBad ts 0 1
+        -- A generic selection: its parenthesised group is skipped next.
+        | .kw .generic => intInitBad ts 0 1
+        | .ident _ | .int _ | .char _ | .float _ | .str _ => intInitBad ts 0 2
+        | _ => ordinary ()
+    else if m == 2 then
+      if op then intInitBad ts 1 2
+      else match k with
+        | .punct .dot | .punct .arrow => intInitBad ts 0 3
+        | .punct .inc | .punct .dec => intInitBad ts 0 2
+        | _ => ordinary ()
+    else if m == 3 then
+      match k with
+      | .ident _ => intInitBad ts 0 2
+      | _ => ordinary ()
+    else ordinary ()
+
+/-- The initialiser is the zero initialisation of an object declared
+without one (C17 6.7.9p10; the frontend gives a block-scope `static int
+x;` such an initialiser). -/
+def zeroInit : Option GlobalInit → Bool
+  | some i => (i.typed matches .zero)
+  | none => true
+
+/-- For each object of `p` with static storage holding integers and with
+an initialiser, whose initialiser (in `toks`, found from the object's
+declarator position) fails its allowlist: the first failing token's
+position (the object's own if a non-zero initialiser is not found, as
+for a compound literal's object). The tokens are indexed by position
+once, and each declarator and initialiser is scanned once, so the check
+is linear in the size of the unit. -/
+def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
+  let idx : Std.HashMap SrcPos Nat :=
+    (toks.foldl (init := (({} : Std.HashMap SrcPos Nat), 0)) fun (m, i) t =>
+      (m.insertIfNew t.pos i, i + 1)).1
+  p.globals.toList.filterMap fun g =>
+    if g.init.isSome && cHasInt g.type.ty then
+      match idx[g.loc]? with
+      | none => some g.loc
+      | some i =>
+        -- A string literal's object holds its characters.
+        if (toks[i]?.map (·.kind matches .str _)) == some true then none else
+        match afterEq toks (i + 1) 0 with
+        | none => if zeroInit g.init then none else some g.loc
+        | some j =>
+          let it := (toks.extract j (initEnd toks j 0 0)).toList
+          if qHasBool g.type then boolInitBad it else intInitBad it 0 0
+    else none
+
+/-- `boolInitPtrs` of the tokens of the preprocessed `text` of `file` (as
+the frontend lexes it), elaborated as `p`. -/
+def boolInitPtrsIn (d : Dialect) (file text : String) (p : Program) : List SrcPos :=
+  boolInitPtrs (Syntax.lex d file text).1 p
+
+end Driver.BoolInit

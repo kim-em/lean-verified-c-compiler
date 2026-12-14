@@ -415,8 +415,9 @@ representations (6.2.6.2p2). Comparisons compare the values (6.5.8p6,
 ### The integer types in the intake (milestone 4)
 
 The semantics covered every integer type from the start; since the
-integer-types slice the intake does too, but for `_Bool` and the 128-bit
-types (docs/design/SLICES.md). The rules the intake now reaches, with
+integer-types slice the intake does too, but for the 128-bit types
+(docs/design/SLICES.md; `_Bool` with the restrictions in *Restrictions of
+the supported domain*). The rules the intake now reaches, with
 their clauses:
 
 | Rule | Clause | Where |
@@ -430,10 +431,10 @@ their clauses:
 | the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed1.constOk` states the value is in range |
 | shifts: each operand promoted separately, the result of the left one's type | 6.5.7p3 | `intArith` (`shl`, `shr`) |
 | shift by a negative amount or at least the width: undefined | 6.5.7p3 | `intArith` |
-| left shift of a negative value, or not representable: undefined | 6.5.7p4 | `intArith` |
+| left shift of a signed type (after promotion): undefined if the left operand is negative or the result `E1 × 2^E2` is not representable; of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
 | right shift of a negative value: implementation-defined, arithmetic | 6.5.7p5 | `intArith` |
 | signed overflow: undefined; unsigned arithmetic modulo `2^N` | 6.5p5, 6.2.5p9 | `intArith`, `intUnary` |
-| division and remainder by zero, `INT_MIN / -1` (in any signed type): undefined | 6.5.5p5, p6 | `intArith` |
+| division and remainder by zero, `INT_MIN / -1` and `INT_MIN % -1` (in any signed type: the quotient is not representable): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver (`Driver/FoldedRem.lean`, *Known restrictions*) |
 | `sizeof` of an integer type: its size, of type `size_t` (`unsigned long`) | 6.5.3.4p2, p5 | the frontend folds it to a constant |
 | pointer arithmetic with an index of any integer type, scaled by the element size; undefined outside the array object | 6.5.6p8 | `Mem.PtrAdd` |
 | compound assignment: the operation in the common type, converted back | 6.5.16.2p3 | `compoundAssign` (`convInt` twice) |
@@ -1451,8 +1452,39 @@ constant expression whose signed arithmetic overflows (a constraint
 violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
 shows the overflow and `InitExprsOK` cannot see it; `lean-cc` rejects
-the file at intake instead, with or without `-w`, except inside a
-system header, whose warnings the frontend drops); a function declared
+the file at intake instead, with or without `-w`, also inside a system
+header: the frontend drops the warnings of system headers, and user code
+can pass for one (a system macro such as `<stdbool.h>`'s `true` expanded
+into it, a `#line` to a header's name, a line marker written in the
+source), so the driver elaborates the unit again with no system headers
+and refuses an overflow anywhere; without the leniency the frontend gives
+system headers (under `-std=c17`, `sizeof (void)` in one) that pass may
+stop at an error before an overflow, and then the unit is refused too,
+as depending on that leniency, `Driver/Overflow.lean`, PR #53); a `%` or `%=` that the elaborated
+program does not evaluate at run time: one the frontend folds (in an
+array bound, a static initialiser, an enumerator, a `case` label) could
+hide undefined behaviour, as its fold does not check that the quotient is
+representable (6.5.5p6: `1 + (LLONG_MIN % -1L)` folds to `1` with no
+warning), and one in an operand that is never evaluated (`sizeof (1 %
+0)`, 6.5.3.4p2) is discarded, not evaluated; `lean-cc` refuses both, every
+`%` and `%=` token of the preprocessed unit, system headers included,
+that is no remainder node of an elaborated function body
+(`Driver/FoldedRem.lean`, issue #48, PR #53), also the defined
+`int a[10 % 3];` (TODO: the check in lean-c-frontend's
+`ConstEval.foldIntArith`, then a repin, lifts the folded case); a static
+initialiser of an integer object outside an allowlist of tokens
+(`Driver/BoolInit.lean`, PR #53): the frontend folds a pointer's
+conversion to `_Bool` there without checking its arithmetic (6.5.6p8) or
+its index's overflow and keeps only the 0 or 1, so `int a[2]; _Bool f =
+a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
+behaviour; a `_Bool`'s initialiser may have only integer and character
+constants, operators, parentheses, commas and one outer pair of braces,
+another integer object's no identifier and no `_Bool` outside the
+operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`;
+this also refuses the defined
+`_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
+enumerator; TODO: the frontend keeps the converted operand, as it
+does for a pointer converted to an integer, then a repin); a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
 frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
@@ -1463,7 +1495,13 @@ compatible only with the same table index (TODO with the milestone-4
 type identity); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
-not place code at a requested alignment); constructs outside the slice.
+not place code at a requested alignment); a compound assignment or
+`++`/`--` whose target is a `_Bool` (`slice1.expr`; TODO: lower the
+conversion back as `toBool`), and a function definition with a `_Bool`
+parameter (`slice1.type`; a declaration of one, its calls and `_Bool`
+results are in; TODO: the proof's parameter binding must know that an
+incoming `_Bool` is 0 or 1, or the entry must normalise it);
+constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are

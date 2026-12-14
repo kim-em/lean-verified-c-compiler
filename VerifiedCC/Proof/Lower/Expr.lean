@@ -167,8 +167,15 @@ of its lowered type, as `checkKind` checks. -/
 theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed1.arithOk k (some τ) = true) :
     ∃ ik, τ = .int ik ∧ k = Typed1.kindOf ik := by
   cases τ with
-  | int ik => exact ⟨ik, rfl, by simpa [Typed1.arithOk] using hk⟩
+  | int ik => exact ⟨ik, rfl, by simp only [Typed1.arithOk, Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.2⟩
   | ptr _ => simp [Typed1.arithOk] at hk
+
+/-- An operation is never performed in `_Bool` (`Typed1.arithOk`). -/
+theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed1.arithOk k (some (.int ik)) = true) :
+    ik ≠ .bool := by
+  rintro rfl
+  simp only [Typed1.arithOk, Bool.and_eq_true] at hk
+  exact absurd hk.1 (by decide)
 
 /-- The integer kind of a slice type of the slice is one of `intKindOk`. -/
 theorem intKindOk_of_slice {q : QualType} {ik : IntKind} (h : Slice1.QualType.slice? q = some (.int ik)) :
@@ -180,9 +187,11 @@ theorem intKindOk_of_slice {q : QualType} {ik : IntKind} (h : Slice1.QualType.sl
 theorem succ_checkKind' {T : Target} {k : ArithKind} {q : QualType} {τ : Ty}
     (hτ : Slice1.QualType.slice? q = some τ) (hk : Typed1.arithOk k (some τ) = true) :
     Succ (checkKind T k (sty τ)) (fun _ => True) := by
+  have hnb := hk
   obtain ⟨ik, rfl, rfl⟩ := kindR_of_arithOk hk
+  have hnb := arithOk_not_bool hnb
   have hok := intKindOk_of_slice hτ
-  cases ik <;> simp [Slice1.intKindOk] at hok <;> exact Succ.pure trivial
+  cases ik <;> simp [Slice1.intKindOk] at hok hnb <;> exact Succ.pure trivial
 
 end VerifiedCC.Proof.Lower
 
@@ -218,6 +227,37 @@ theorem tyOf_scalar {e : Ast.Expr} (h : Typed1.isScalar e = true) : ∃ τ, Type
 
 theorem slice_int {q : QualType} (h : Typed1.qIsInt q = true) : Slice1.QualType.slice? q = some (.int .int) := by
   simpa [Typed1.qIsInt] using h
+
+theorem slice_bool {q : QualType} (h : Typed1.qIsBool q = true) : Slice1.QualType.slice? q = some (.int .bool) := by
+  simpa [Typed1.qIsBool] using h
+
+/-- An integer type of the slice that is not `_Bool`. -/
+theorem ne_bool_of {q : QualType} {k : IntKind} (hi : Typed1.qIsIntTy q = true) (hb : Typed1.qIsBool q = false)
+    (hq : q.ty = .int k) : k ≠ .bool := by
+  rintro rfl
+  unfold Typed1.qIsIntTy at hi
+  split at hi
+  · rename_i k' hτ
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+    simp only [QualType.ty] at hq; subst hq
+    rcases ctype_slice ht with ⟨k'', -, h1, h2⟩ | ⟨_, _, h1, _⟩
+    · cases h1; cases h2; simp [Typed1.qIsBool, hτ] at hb
+    · cases h1
+  · cases hi
+
+/-- The computation type of arithmetic is not `_Bool`. -/
+theorem ne_bool_arith {k : ArithKind} {q : QualType} {kc : IntKind}
+    (h : Typed1.arithOk k (Slice1.QualType.slice? q) = true) (hq : q.ty = .int kc) : kc ≠ .bool := by
+  rintro rfl
+  cases hs : Slice1.QualType.slice? q with
+  | none => rw [hs] at h; cases h
+  | some τ =>
+    rw [hs] at h
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hs
+    simp only [QualType.ty] at hq; subst hq
+    rcases ctype_slice ht with ⟨k', -, h1, rfl⟩ | ⟨_, _, h1, _⟩
+    · cases h1; exact arithOk_not_bool h rfl
+    · cases h1
 
 theorem slice_ptr {q : QualType} (h : Typed1.qIsPtr q = true) : ∃ τ, Slice1.QualType.slice? q = some (.ptr τ) := by
   unfold Typed1.qIsPtr at h
@@ -332,6 +372,10 @@ theorem scalar_of {e : Ast.Expr} (h : Typed1.isScalar e = true) : ∃ τ, Slice1
 
 theorem valOk_int {ty : QualType} (h : Typed1.qIsInt ty = true) (e : Expr .cint) : ValOk ty (some ⟨.cint, e⟩) :=
   valOk_some fun τ hτ => by rw [slice_int h] at hτ; cases hτ; rfl
+
+theorem valOk_bool {ty : QualType} (h : Typed1.qIsBool ty = true) (e : Expr (.int .b8 false)) :
+    ValOk ty (some ⟨.int .b8 false, e⟩) :=
+  valOk_some fun τ hτ => by rw [slice_bool h] at hτ; cases hτ; rfl
 
 theorem valOk_ptr {ty : QualType} (h : Typed1.qIsPtr ty = true) (e : Expr .ptr) : ValOk ty (some ⟨.ptr, e⟩) :=
   valOk_some fun τ hτ => by

@@ -593,6 +593,96 @@ done
 printf 'int x = 2147483646 + 1;\nint main(void) { return x; }\n' > "$out/novf.c"
 "$cc" -fsyntax-only "$out/novf.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
   && pass "slice1: static initialiser at the int bound accepted" || fail "slice1: no overflow: $(head -3 "$out/s1.err")"
+# Issue #48: a '%' the frontend folds (an array bound, a static
+# initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
+# quotient (C17 6.5.5p6), which its fold does not check: refused, also
+# under -w (Driver/FoldedRem.lean); remainders evaluated at run time, and
+# '%=', are compiled and run.
+printf 'long a[1 + ((-9223372036854775807L - 1L) %% -1L)];\nint main(void) { return 0; }\n' > "$out/frem1.c"
+printf 'long g = 1 + ((-9223372036854775807L - 1L) %% -1L);\nint main(void) { return 0; }\n' > "$out/frem2.c"
+printf 'enum { E = 1 + ((-2147483647 - 1) %% -1) };\nint main(void) { return E; }\n' > "$out/frem3.c"
+printf 'int main(void) { long a[1 + ((-9223372036854775807L - 1L) %% -1L)]; a[0] = 0; return (int)a[0]; }\n' > "$out/frem4.c"
+for f in frem1 frem2 frem3 frem4; do
+  for w in "" "-w"; do
+    if "$cc" -fsyntax-only $w "$out/$f.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder ($f.c) must be refused ${w:-(no -w)}"
+    else grep -q "^lean-cc: $out/$f.c:1:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
+      && pass "slice1: a folded remainder ($f.c) refused ${w:-(no -w)}" || fail "slice1: folded remainder $f.c: $(head -3 "$out/s1.err")"; fi
+  done
+done
+# PR #53, review 1: a system header's macro expanded into user code (GCC
+# flags those tokens as in a system header) is checked like the user's own
+# text (tests/lean/DriverTests folded_rems_sys_macro: a '%' written in a
+# system header itself is not).
+printf '#pragma GCC system_header\n#define FREM_N (1 + ((-2147483647 - 1) %% -1))\n' > "$out/fremh.h"
+printf '#include "fremh.h"\nint a[FREM_N];\nint main(void) { return 0; }\n' > "$out/frem5.c"
+if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder from a system-header macro (frem5.c) must be refused"
+else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
+  && pass "slice1: a folded remainder from a system-header macro, expanded in user code, refused" || fail "slice1: frem5.c: $(head -3 "$out/s1.err")"; fi
+# PR #53, review 2: also after a nested include returns into a user header
+# marked as a system header (flags "2 3"); and an overflow in a user
+# initialiser that expands <stdbool.h>'s true (flagged as a system-header
+# token) is still refused (Driver/Overflow.lean).
+: > "$out/frem-empty.h"
+printf '#pragma GCC system_header\n#include "frem-empty.h"\nint fa[1 + ((-2147483647 - 1) %% -1)];\n' > "$out/fremh2.h"
+printf '#include "fremh2.h"\nint main(void) { return 0; }\n' > "$out/frem6.c"
+if "$cc" -fsyntax-only "$out/frem6.c" 2>"$out/s1.err"; then fail "slice1: a folded remainder after a nested include (frem6.c) must be refused"
+else grep -q "^lean-cc: $out/fremh2.h:3:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
+  && pass "slice1: a folded remainder in a system-marked user header after a nested include refused" || fail "slice1: frem6.c: $(head -3 "$out/s1.err")"; fi
+printf '#include <stdbool.h>\n_Bool b = true + 2147483647;\nint main(void) { return b; }\n' > "$out/booltrue.c"
+if "$cc" -fsyntax-only -w "$out/booltrue.c" 2>"$out/s1.err"; then fail "slice1: an overflow beside a system macro (booltrue.c) must be refused"
+else grep -q "a constant expression overflows" "$out/s1.err" \
+  && pass "slice1: an overflow in a user initialiser expanding <stdbool.h>'s true refused" || fail "slice1: booltrue.c: $(head -3 "$out/s1.err")"; fi
+# PR #53, review 3: an overflow is refused also in user code renamed by
+# #line to a system header's name, and after a line marker in the source
+# that claims to enter one; the slice's glibc headers have none (the
+# overflow check covers system headers too).
+sb=$(printf '#include <stdbool.h>\n' | gcc -E -x c - | sed -n 's/^# 1 "\(.*stdbool.h\)" 1 3.*/\1/p' | head -1)
+printf '#include <stdbool.h>\n#line 1 "%s"\nint ox = 2147483647 + 1;\nint main(void) { return 0; }\n' "$sb" > "$out/ovfline.c"
+printf '# 7 "%s" 1 3 4\nint oy = 2147483647 + 1;\n# 3 "ovfmark.c" 2\nint main(void) { return 0; }\n' "$sb" > "$out/ovfmark.c"
+for f in ovfline ovfmark; do
+  if "$cc" -fsyntax-only -w "$out/$f.c" 2>"$out/s1.err"; then fail "slice1: an overflow in user code passing for a system header ($f.c) must be refused"
+  else grep -q "a constant expression overflows" "$out/s1.err" \
+    && pass "slice1: an overflow in user code passing for a system header ($f.c) refused" || fail "slice1: $f.c: $(head -3 "$out/s1.err")"; fi
+done
+# PR #53, review 4: without the system headers' leniency the second pass
+# may stop before an overflow (strict C17, sizeof (void) in a header marked
+# as a system header): the check fails closed.
+printf '#pragma GCC system_header\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n' > "$out/sysvoid.h"
+printf '#include "sysvoid.h"\nint main(void) { return flags[0]; }\n' > "$out/sysvoid.c"
+if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "slice1: an overflow behind system-header leniency (sysvoid.c, -std=c17) must be refused"
+else grep -q "the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency" "$out/s1.err" \
+  && pass "slice1: an overflow check that system-header leniency stops is refused (sysvoid.c, -std=c17)" || fail "slice1: sysvoid.c: $(head -3 "$out/s1.err")"; fi
+{ for h in stdio.h stdlib.h string.h limits.h stdint.h stddef.h stdbool.h inttypes.h ctype.h errno.h assert.h; do printf '#include <%s>\n' "$h"; done
+  printf 'int main(void) { return 0; }\n'; } > "$out/allhdr.c"
+for std in "" "-std=c17"; do
+  "$cc" -fsyntax-only $std "$out/allhdr.c" 2>"$out/s1.err" \
+    && pass "slice1: the slice's glibc headers have no overflow or folded remainder (${std:-default})" || fail "slice1: allhdr.c ${std}: $(head -3 "$out/s1.err")"
+done
+# PR #53, review 3: block-scope statics without an initialiser are
+# zero-initialised, so the driver's _Bool-initialiser check passes them
+# (the slice then refuses their renamed symbols, names1.symbol); 40 sizeof
+# terms in a static initialiser are checked quickly (the scan was
+# exponential in them).
+printf 'int f(void) { static int x; static _Bool b; static _Bool ba[3]; return x + b + ba[0]; }\nint main(void) { return f(); }\n' > "$out/bstatic.c"
+"$cc" -fsyntax-only "$out/bstatic.c" 2>"$out/s1.err"
+if grep -q "names1.symbol" "$out/s1.err" && ! grep -q "could convert a pointer to _Bool" "$out/s1.err"; then
+  pass "slice1: block-scope statics without an initialiser pass the _Bool-initialiser check"
+else fail "slice1: bstatic.c: $(head -3 "$out/s1.err")"; fi
+printf 'unsigned long n = %s0;\nint main(void) { return 0; }\n' "$(for i in $(seq 40); do printf 'sizeof(int) + '; done)" > "$out/sizeofs.c"
+timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
+  && pass "slice1: a static initialiser with 40 sizeof terms checked in 20 s" || fail "slice1: sizeofs.c (exit $?): $(head -3 "$out/s1.err")"
+# PR #53, review 1: a pointer converted to a static _Bool is folded by
+# the frontend without checking its arithmetic (Driver/BoolInit.lean).
+printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
+if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "slice1: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
+else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+  && pass "slice1: a pointer in a static _Bool initialiser refused" || fail "slice1: boolinit.c: $(head -3 "$out/s1.err")"; fi
+printf 'int f(int a, int b) { int x = a %% b; x %%= 3; return x + (a %% 7); }\nint main(void) { return f(10, 3); }\n' > "$out/frem-ok.c"
+rm -f "$out/frem-ok"
+if "$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
+  "$out/frem-ok"; rc=$?
+  [ "$rc" -eq 4 ] && pass "slice1: remainders evaluated at run time are compiled" || fail "slice1: run-time remainders (exit $rc)"
+else fail "slice1: run-time remainders not compiled cleanly: $(head -3 "$out/s1.err")"; fi
 # -fsyntax-only and compilation make one decision (Compile.sourceCheck,
 # Main.sourceCheck_ok_iff): a Names1 rejection is reported by both, with
 # the same reason at the same position.

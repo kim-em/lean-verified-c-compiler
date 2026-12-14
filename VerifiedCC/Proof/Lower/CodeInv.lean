@@ -238,6 +238,17 @@ theorem inv_logNot {e ty c l} (ih : RInv X e) : RInv X (.mk (.logNot e) ty c l) 
   refine ⟨_, (hem.trans hemc).trans hem', ?_⟩
   rw [hn]; exact .logNot hl hc
 
+theorem inv_toBool {e ty c l} (ih : RInv X e) : RInv X (.mk (.conv .toBool e) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨code, v, s₁, hem, hl, k₁⟩ := bindRV ih h
+  obtain ⟨cv, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨cc, hemc, hc⟩ := run_condOf h₂
+  obtain ⟨z, k₃, rfl⟩ := run_map k₂
+  obtain ⟨rfl, hn, hem'⟩ := run_setFresh k₃
+  refine ⟨_, (hem.trans hemc).trans hem', ?_⟩
+  rw [hn]; exact .toBool hl hc
+
 theorem inv_arith {op k a b ty c l} (iha : RInv X a) (ihb : RInv X b) : RInv X (.mk (.arith op k a b) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
@@ -729,7 +740,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .conv .defaultArgPromotion e => inv_conv (rvalue_inv e) (by simp)
   | _, _, _, .conv .assign e => inv_conv (rvalue_inv e) (by simp)
   | _, _, _, .conv .cast e => inv_conv (rvalue_inv e) (by simp)
-  | _, _, _, .conv .toBool _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .conv .toBool e => inv_toBool (rvalue_inv e)
   | _, _, _, .unary _ _ e => inv_unary (rvalue_inv e)
   | _, _, _, .logNot e => inv_logNot (rvalue_inv e)
   | _, _, _, .arith _ _ a b => inv_arith (rvalue_inv a) (rvalue_inv b)

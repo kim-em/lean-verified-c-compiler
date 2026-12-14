@@ -26,7 +26,7 @@ nightly job switch over on their own, with no change to the scripts.
 | `tests/abi/gen_abi.py` | seed-reproducible generator of caller/callee pairs and their probes |
 | `tests/abi/abi.py` | `run` a seed range in all four combinations and the delivery path; `slice`; `one` (a single combination, for the self-tests) |
 | `tests/abi/abi_rt.c`, `tests/abi/abi_asm.S` | the ABI tests' driver and hand-written assembly helpers |
-| `tests/abi/narrow/` | the narrow-integer ABI test: `narrow.c` (under test), `probe.c` and `dirty.S` (gcc) |
+| `tests/abi/narrow/` | the narrow-integer ABI test: `narrow.c` (under test), `probe.c`, `dirty.S` and `ext.S` (gcc) |
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
@@ -214,7 +214,7 @@ The checks below confirm this for every program tested.
 
 **The integer types** (feature `ints`, off by default; milestone 4).
 `+ints` adds functions from `tests/difftest/gen_ints.py` over every
-integer type of the intake but `_Bool`: the promotions, the usual
+integer type of the intake: the promotions, the usual
 arithmetic conversions, conversions on assignment, argument passing and
 return, casts, suffixed decimal and hexadecimal constants, `sizeof`,
 shifts, division, compound assignment, `++`/`--`, `if` and counted
@@ -227,7 +227,11 @@ an operation with undefined behaviour: one that would overflow, divide
 by zero, overflow a quotient or shift out of range is replaced by `^` or
 by its operands cast to an unsigned type; loops are simulated in full;
 every helper is generated for its one call site, with the arguments'
-values known. `python3 -I gen_ints.py SEED` prints a stand-alone program
+values known. `_Bool` appears in locals, results, casts, arrays and
+loop-body assignments, never as the target of a compound assignment or
+`++`/`--` or as a helper's parameter type (both outside the intake);
+the model converts to it by truth (C17 6.3.1.2), and an index is never of
+type `_Bool`. `python3 -I gen_ints.py SEED` prints a stand-alone program
 and re-evaluates every expression from its text (a self-check of the
 model). The feature draws its random numbers after the rest of the
 program, so the rest is the same with and without it. The lexical check
@@ -639,10 +643,26 @@ functions, whose results have garbage in every bit above the result
 type's width. `probe.c` (gcc) calls them directly and through
 `abi_probe_call` with garbage in every bit above each argument's width
 (the psABI leaves those bits unspecified; docs/PROFILE.md, *Integers*).
+`narrow.c`'s `n_out` passes narrow arguments (negative signed values,
+unsigned ones with their top bit set) to `ext.S`'s foreign callees,
+which check the low 32 bits of each argument register: the unit must
+extend its narrow arguments to 32 bits, as GCC's and Clang's callees may
+expect. `_Bool`: `narrow.c`'s `n_ret_b` converts a `long` to its
+`_Bool` result (`probe.c` checks 0 and 1 from 0, 256, -1 and a value
+with only high bits set), `dirty.S`'s `d_b` and `d_b0` return 1 and 0
+with garbage above bit 7, and `n_out` passes `_Bool` arguments converted
+from 256, `k` and `k - 1` to `ext.S`'s `x_extb`, which checks each is 0
+or 1 zero-extended to 32 bits. `tests/lean/BoolTests.lean` checks the
+lowering of the conversion to `_Bool` and the intake's `_Bool` checks. `abi.py narrow` builds and runs it with the harness's compiler
+command line (`--cc` split as a shell command, `CC_UNDER_TEST='gcc -O2'`
+works) and non-PIE code model (`-fno-pie`, links `-no-pie`), and tells
+a build failure or a crash (exit 2) from an observed mismatch (exit 1).
 The quick mode runs it with gcc -O0 (must pass), with clang -O2 when
-present (must fail: Clang's callees rely on their callers extending
-narrow arguments to 32 bits, so this shows the test can fail), and with
-the compiler under test.
+present (must show a wrong value at `n_wide` or `n_mix`, run with
+`--values`, which skips the probes indexing a table with an argument, so
+that the program runs to completion: Clang's callees rely on their
+callers extending narrow arguments to 32 bits, so this shows the test can
+fail), and with the compiler under test.
 
 Floats, aggregates, unions, packed types, varargs and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.

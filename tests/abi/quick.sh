@@ -192,30 +192,52 @@ else
   else fail "$cut vs gcc: $(grep -E '^(FAIL|abi: [0-9])' "$out/cut.log" | head -5) (cases in $out/cut/cases)"; fi
 fi
 
-# --- Narrow integer arguments and results (tests/abi/narrow/): narrow.c,
-#     compiled by the compiler under test, called by gcc directly and
+# --- Narrow integer arguments and results (tests/abi/narrow/, abi.py
+#     narrow): narrow.c, compiled by the compiler under test with the
+#     harness's command line and code model, called by gcc directly and
 #     through abi_probe_call with garbage above every argument's width,
-#     and calling dirty.S's results with garbage above their width. gcc
-#     -O0 must pass (it never relies on those bits), and a callee that
-#     relies on its caller's extension of narrow arguments to 32 bits
-#     (clang -O2, which does) must fail.
-nd="$here/narrow"; no="$out/narrow"; mkdir -p "$no"
-narrow() { # name cc...   (exit status of the linked test)
-  local name=$1; shift
-  "$@" -c "$nd/narrow.c" -o "$no/$name.o" > "$no/$name.err" 2>&1 \
-    && gcc "$no/probe.o" "$no/abi_asm.o" "$no/dirty.o" "$no/$name.o" -o "$no/$name" \
-    && "$no/$name" > "$no/$name.out" 2>&1
-}
-if gcc -O2 -c "$nd/probe.c" -o "$no/probe.o" && gcc -c "$here/abi_asm.S" -o "$no/abi_asm.o" \
-   && gcc -c "$nd/dirty.S" -o "$no/dirty.o"; then
-  if narrow gcc gcc -O0; then pass "narrow integers: gcc -O0 reference"
-  else fail "narrow integers: gcc -O0 reference: $(head -3 "$no/gcc.out")"; fi
-  if command -v clang > /dev/null; then
-    if narrow clang clang -O2; then fail "narrow integers: a callee relying on 32-bit extension of narrow arguments (clang -O2) passes"
-    else pass "narrow integers: a callee relying on 32-bit extension of narrow arguments (clang -O2) is caught"; fi
-  else skip "narrow integers: fault self-test (no clang)"; fi
-  if [ "$prc" -ne 0 ]; then skip "narrow integers: compiler under test does not compile C"
-  elif narrow cut "$cut"; then pass "narrow integers: $cut callee and caller with garbage above narrow arguments and results"
-  else fail "narrow integers: $cut: $(head -3 "$no/cut.err" "$no/cut.out")"; fi
-else fail "narrow integers: build the gcc parts"; fi
+#     calling dirty.S's results with garbage above their width, and
+#     passing narrow arguments to ext.S's callees, which check that each
+#     is extended to 32 bits. gcc -O0 must pass. A callee that relies on
+#     its caller's extension of narrow arguments (clang -O2, which does)
+#     must be caught by an observed mismatch: built, run to completion,
+#     and a wrong value at n_wide or n_mix (with --values, which skips the
+#     probes indexing with an argument).
+no="$out/narrow"; mkdir -p "$no"
+abi narrow --cc "gcc -O0" > "$no/gcc.out" 2>&1; rc=$?
+if [ "$rc" -eq 0 ]; then pass "narrow integers: gcc -O0 reference"
+else fail "narrow integers: gcc -O0 reference (exit $rc): $(head -3 "$no/gcc.out")"; fi
+if command -v clang > /dev/null; then
+  abi narrow --cc "clang -O2" --values > "$no/clang.out" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && grep -qE "^FAIL (n_wide|n_mix): narrow arguments with garbage above their width" "$no/clang.out"
+  then pass "narrow integers: a callee relying on 32-bit extension of narrow arguments (clang -O2) is caught by a wrong value"
+  else fail "narrow integers: clang -O2 control (exit $rc, a mismatch at n_wide or n_mix expected): $(head -3 "$no/clang.out")"; fi
+else skip "narrow integers: fault self-test (no clang)"; fi
+# The probe itself has no undefined behaviour (PR #53, review 1: its
+# _Bool inputs shifted negative values): built with clang's shift and
+# undefined-behaviour sanitizers, against narrow.c by gcc -O0, it passes.
+# Clang may lack the sanitizer runtime: the test is skipped unless a
+# trivial program links and runs with the same flags (PR #53, review 4).
+printf 'int main(void) { return 0; }\n' > "$no/san-probe.c"
+if command -v clang > /dev/null && clang -O0 -fno-pie -no-pie -fsanitize=shift,undefined -fno-sanitize-recover=all \
+     "$no/san-probe.c" -o "$no/san-probe" > /dev/null 2>&1 && "$no/san-probe"; then
+  nd="$root/tests/abi/narrow"
+  gcc -O0 -fno-pie -c "$nd/narrow.c" -o "$no/san-narrow.o" \
+    && clang -O0 -fno-pie -no-pie -w -fsanitize=shift,undefined -fno-sanitize-recover=all "$nd/probe.c" "$no/san-narrow.o" \
+         "$nd/dirty.S" "$nd/ext.S" "$root/tests/abi/abi_asm.S" -o "$no/san" 2> "$no/san.err" \
+    && "$no/san" > "$no/san.out" 2>&1 && grep -q "^narrow abi ok$" "$no/san.out" \
+    && pass "narrow integers: the probe runs clean under the shift and undefined-behaviour sanitizers" \
+    || fail "narrow integers: sanitized probe: $(head -3 "$no/san.err" "$no/san.out")"
+else skip "narrow integers: sanitized probe (no clang, or no sanitizer runtime)"; fi
+if [ "$prc" -ne 0 ]; then skip "narrow integers: compiler under test does not compile C"
+else
+  abi narrow --cc "$cut" > "$no/cut.out" 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then pass "narrow integers: $cut callee and caller with garbage above narrow arguments and results, its narrow arguments extended"
+  else fail "narrow integers: $cut (exit $rc): $(head -3 "$no/cut.out")"; fi
+  # On a host whose gcc defaults to PIE (the wrapper of the code-model
+  # test above), the non-PIE object still links.
+  PATH="$piedir:$PATH" abi narrow --cc "$cut" > "$no/cut-pie.out" 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then pass "narrow integers: $cut with a PIE-default gcc (links are -no-pie)"
+  else fail "narrow integers: $cut with a PIE-default gcc (exit $rc): $(head -3 "$no/cut-pie.out")"; fi
+fi
 [ "$fails" -eq 0 ]

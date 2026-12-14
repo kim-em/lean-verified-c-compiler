@@ -189,6 +189,12 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | logNotReady {e ty w fp n cv n₂} : Ready G ρ m w cv → n ≤ n₂ →
       MR (.op (.logNot e) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  | toBool {e ty k n code v n₁ cc cv n₂} : MR k n code (some v) n₁ → CondR v n₁ cc cv n₂ →
+      MR (.op (.conv .toBool e) ty [k]) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
+        (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  | toBoolReady {e ty w fp n cv n₂} : Ready G ρ m w cv → n ≤ n₂ →
+      MR (.op (.conv .toBool e) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]
+        (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
   -- Nodes with two operands, left to right.
   | arith {op ak a b ty ka kb n ca va n₁ cb vb n₂ r} : MR ka n ca (some va) n₁ → MR kb n₁ cb (some vb) n₂ →
       Seq2 ca kb → KindR ak va.1 → ArithR op va vb r →
@@ -395,6 +401,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .valSet .., hc, _ => by cases hc
   | _, _, _, _, _, .load .., hc, _ | _, _, _, _, _, .ptrToInt .., hc, _ | _, _, _, _, _, .intToPtr .., hc, _
   | _, _, _, _, _, .convInt .., hc, _ | _, _, _, _, _, .unary .., hc, _ | _, _, _, _, _, .logNot .., hc, _
+  | _, _, _, _, _, .toBool .., hc, _
   | _, _, _, _, _, .arith .., hc, _ | _, _, _, _, _, .cmpPtr .., hc, _ | _, _, _, _, _, .cmpInt .., hc, _
   | _, _, _, _, _, .ptrDiff .., hc, _ | _, _, _, _, _, .logAnd .., hc, _ | _, _, _, _, _, .logOr .., hc, _
   | _, _, _, _, _, .condVoid .., hc, _ | _, _, _, _, _, .condVal .., hc, _ | _, _, _, _, _, .assign .., hc, _
@@ -402,6 +409,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _ => by
     simp at hc
   | _, _, _, _, _, .logNotReady .., hc, _ | _, _, _, _, _, .logAndReady .., hc, _
+  | _, _, _, _, _, .toBoolReady .., hc, _
   | _, _, _, _, _, .logOrReady .., hc, _ | _, _, _, _, _, .condVoidReady .., hc, _
   | _, _, _, _, _, .condValReady .., hc, _ => by cases hc
   | _, _, _, _, _, .logRight .., hc, _ | _, _, _, _, _, .condValRight .., hc, _ => by simp at hc
@@ -445,12 +453,13 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
   | _, _, _, _, _, .unary h _ => by
     obtain ⟨h₁, h₂, -⟩ := MR.bounds h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
-  | _, _, _, _, _, .logNot h hc => by
+  | _, _, _, _, _, .logNot h hc | _, _, _, _, _, .toBool h hc => by
     obtain ⟨h₁, h₂, h₃⟩ := MR.bounds h
     obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.set (by omega) (by omega)), .some (.temp (by omega))⟩
-  | _, _, _, _, _, .logNotReady _ hn => ⟨by omega, .set hn (by omega), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .logNotReady _ hn | _, _, _, _, _, .toBoolReady _ hn =>
+    ⟨by omega, .set hn (by omega), .some (.temp (by omega))⟩
   | _, _, _, _, _, .arith ha hb _ _ _ | _, _, _, _, _, .cmpPtr ha hb _ | _, _, _, _, _, .cmpInt _ ha hb _
   | _, _, _, _, _, .ptrDiff ha hb _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MR.bounds ha

@@ -76,17 +76,18 @@ theorem lowR_void {X : ECtx} {Y : Typed1.Ctx} :
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
     rcases hk with rfl | rfl | rfl | rfl | rfl <;>
-      (revert ht; simp only [Typed1.expr, Typed1.node', Typed1.qIsInt, Typed1.qIsIntTy, Typed1.isIntTy, Typed1.constOk, Typed1.qIsPtr, Typed1.isScalar, Typed1.isPtr, Typed1.isInt, Typed1.tyOf, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice1.Ty))])
+      (revert ht; simp only [Typed1.expr, Typed1.node', Typed1.qIsInt, Typed1.qIsIntTy, Typed1.isIntTy, Typed1.constOk, Typed1.qIsPtr, Typed1.isScalar, Typed1.isPtr, Typed1.isInt, Typed1.tyOf, Typed1.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice1.Ty))])
   | _, _, _, _, _, .cmpInt (k := k) hk .., ht, hv => by
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
-    cases k <;> (revert ht; simp only [Typed1.expr, Typed1.node', Typed1.qIsInt, Typed1.qIsIntTy, Typed1.isIntTy, Typed1.constOk, Typed1.qIsPtr, Typed1.isScalar, Typed1.isPtr, Typed1.isInt, Typed1.tyOf, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice1.Ty))])
+    cases k <;> (revert ht; simp only [Typed1.expr, Typed1.node', Typed1.qIsInt, Typed1.qIsIntTy, Typed1.isIntTy, Typed1.constOk, Typed1.qIsPtr, Typed1.isScalar, Typed1.isPtr, Typed1.isInt, Typed1.tyOf, Typed1.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice1.Ty))])
   | _, _, _, _, _, .intConst .., ht, hv | _, _, _, _, _, .load .., ht, hv
   | _, _, _, _, _, .arrayDecay .., ht, hv | _, _, _, _, _, .funDecay .., ht, hv
   | _, _, _, _, _, .nullPtr .., ht, hv | _, _, _, _, _, .nullKeep .., ht, hv
   | _, _, _, _, _, .ptrPtr .., ht, hv | _, _, _, _, _, .ptrToInt .., ht, hv
   | _, _, _, _, _, .intToPtr .., ht, hv | _, _, _, _, _, .unary .., ht, hv
   | _, _, _, _, _, .logNot .., ht, hv | _, _, _, _, _, .arith .., ht, hv
+  | _, _, _, _, _, .toBool .., ht, hv
   | _, _, _, _, _, .cmpPtr .., ht, hv
   | _, _, _, _, _, .ptrAdd .., ht, hv | _, _, _, _, _, .ptrDiff .., ht, hv
   | _, _, _, _, _, .logAnd .., ht, hv | _, _, _, _, _, .logOr .., ht, hv
@@ -96,7 +97,7 @@ theorem lowR_void {X : ECtx} {Y : Typed1.Ctx} :
   | _, _, _, _, _, .ptrIncDec .., ht, hv => by
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
-    (revert ht; simp only [Typed1.expr, Typed1.node', Typed1.qIsInt, Typed1.qIsIntTy, Typed1.isIntTy, Typed1.constOk, Typed1.qIsPtr, Typed1.isScalar, Typed1.isPtr, Typed1.isInt, Typed1.tyOf, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice1.Ty))])
+    (revert ht; simp only [Typed1.expr, Typed1.node', Typed1.qIsInt, Typed1.qIsIntTy, Typed1.isIntTy, Typed1.constOk, Typed1.qIsPtr, Typed1.isScalar, Typed1.isPtr, Typed1.isInt, Typed1.tyOf, Typed1.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice1.Ty))])
 
 /-- The operands of a typed `void` `?:` are typed `void` expressions. -/
 theorem condVoid_kids {Y : Typed1.Ctx} {c a b ty cc l} (h : SrcT Y (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) :

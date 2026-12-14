@@ -210,6 +210,8 @@ theorem MR.good : ∀ {k n code r n'}, MR X G ρ m k n code r n' → Good k ∧ 
   | _, _, _, _, _, .unary h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logNot h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logNotReady .. => ⟨good_one quiet_val.good, fun hc => by cases hc⟩
+  | _, _, _, _, _, .toBool h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .toBoolReady .. => ⟨good_one quiet_val.good, fun hc => by cases hc⟩
   | _, _, _, _, _, .arith ha hb hs _ _ | _, _, _, _, _, .cmpPtr ha hb hs | _, _, _, _, _, .cmpInt _ ha hb hs
   | _, _, _, _, _, .ptrDiff ha hb hs _ =>
     ⟨good_two (MR.good ha).1 (MR.good hb).1 (seq2_quiet hs (MR.good ha).2), fun hc => (nil_ne hc).elim⟩

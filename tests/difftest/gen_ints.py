@@ -1,13 +1,17 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """Integer-types part of the difftest generator (gen_slice1.py, feature
-`ints`): functions over every integer type of the intake but `_Bool`
-(char, signed char, unsigned char, short, unsigned short, int, unsigned,
-long, unsigned long, long long, unsigned long long), with the integer
+`ints`): functions over every integer type of the intake (_Bool, char,
+signed char, unsigned char, short, unsigned short, int, unsigned, long,
+unsigned long, long long, unsigned long long), with the integer
 promotions, the usual arithmetic conversions, conversions on assignment,
 argument passing and return, casts, suffixed constants, sizeof, shifts,
 division, compound assignment, ++/--, and pointer arithmetic with
 indices of every integer type over arrays of every integer type.
+A `_Bool` is never the target of a compound assignment or ++/--, nor a
+helper's parameter type (both outside the intake, docs/C-SEMANTICS.md
+"Known restrictions"); it is everywhere else (locals, results, casts,
+arrays, loop-body assignments).
 
 The generator models C17's integer semantics on LP64 (6.3.1.1, 6.3.1.3,
 6.3.1.8, 6.4.4.1, 6.5.5, 6.5.7; GCC's modulo reduction for an
@@ -29,6 +33,7 @@ import random
 
 # name -> (size in bytes, signed, rank)
 TYPES = {
+    "_Bool": (1, False, 0),
     "char": (1, True, 1), "signed char": (1, True, 1), "unsigned char": (1, False, 1),
     "short": (2, True, 2), "unsigned short": (2, False, 2),
     "int": (4, True, 3), "unsigned": (4, False, 3),
@@ -36,7 +41,7 @@ TYPES = {
     "long long": (8, True, 5), "unsigned long long": (8, False, 5),
 }
 NAMES = list(TYPES)
-UNSIGNED_OF = {"char": "unsigned char", "signed char": "unsigned char", "unsigned char": "unsigned char",
+UNSIGNED_OF = {"_Bool": "unsigned char", "char": "unsigned char", "signed char": "unsigned char", "unsigned char": "unsigned char",
                "short": "unsigned short", "unsigned short": "unsigned short", "int": "unsigned",
                "unsigned": "unsigned", "long": "unsigned long", "unsigned long": "unsigned long",
                "long long": "unsigned long long", "unsigned long long": "unsigned long long"}
@@ -64,12 +69,16 @@ def lo(t):
 
 
 def hi(t):
+    if t == "_Bool":
+        return 1
     return (1 << (bits(t) - 1)) - 1 if signed(t) else (1 << bits(t)) - 1
 
 
 def conv(v, t):
     """C17 6.3.1.3: modulo 2^N (implementation-defined for a signed
-    target; GCC's choice)."""
+    target; GCC's choice); 6.3.1.2 for _Bool: 0 iff the value is 0."""
+    if t == "_Bool":
+        return int(v != 0)
     n = bits(t)
     v &= (1 << n) - 1
     if signed(t) and v >= 1 << (n - 1):
@@ -186,6 +195,11 @@ class IntsGen:
 
     def ty(self):
         return self.r.choice(NAMES)
+
+    def ty_nobool(self):
+        """A type for helper parameters and for indices (which may be
+        larger than 1)."""
+        return self.r.choice(NAMES[1:])
 
     def value(self, t):
         r = self.r
@@ -351,7 +365,7 @@ class IntsGen:
             return None
         v = r.choice(sorted(sc))
         t, x = sc[v]
-        c = r.randrange(4)
+        c = 0 if t == "_Bool" else r.randrange(4)
         if c == 0:
             e = self.expr(env, d)
             return f"{v} = {e.text};", v, conv(e.val, t)
@@ -428,7 +442,7 @@ class IntsGen:
         for _ in range(r.randrange(1, 4)):
             v = r.choice(sorted(sc))
             t = sc[v][0]
-            op = r.choice(["+=", "-=", "^=", "*=", "|=", "="])
+            op = "=" if t == "_Bool" else r.choice(["+=", "-=", "^=", "*=", "|=", "="])
             k = self.expr(env, 1)
             stmts.append((v, t, op, k))
         # Simulate: every operand is a constant or a variable; evaluate the
@@ -479,7 +493,7 @@ class IntsGen:
         evaluated with the arguments' values."""
         r = self.r
         n = r.randrange(1, 6)
-        pts = [self.ty() for _ in range(n)]
+        pts = [self.ty_nobool() for _ in range(n)]
         rt = self.ty()
         args = [self.expr(self.scalars(env), 1) for _ in range(n)]
         penv = {f"p{j}": (pts[j], conv(args[j].val, pts[j])) for j in range(n)}
@@ -502,18 +516,18 @@ class IntsGen:
         vals = [self.value(et) for _ in range(n)]
         out.append(f"{ind}{et} {a}[{n}];")
         for j, v in enumerate(vals):
-            it = self.ty()
+            it = self.ty_nobool()
             out.append(f"{ind}{a}[{self.literal(it, j).text}] = {self.literal(et, v).text};")
         p = self.fresh("q")
         k = r.randrange(0, n)
-        it = self.ty()
+        it = self.ty_nobool()
         if r.random() < 0.5:
             out.append(f"{ind}{et} *{p} = {a} + {self.literal(it, k).text};")
         else:
             out.append(f"{ind}{et} *{p} = &{a}[{n - 1}];")
             out.append(f"{ind}{p} -= {self.literal(it, n - 1 - k).text};")
         j = r.randrange(0, n)
-        jt = self.ty()
+        jt = self.ty_nobool()
         off = j - k
         if off >= 0:
             rd = f"*({p} + {self.literal(jt, off).text})"
@@ -523,7 +537,7 @@ class IntsGen:
         v = self.fresh("e")
         out.append(f"{ind}{t} {v} = {rd};")
         env[v] = (t, conv(vals[j], t))
-        if r.random() < 0.5:
+        if r.random() < 0.5 and et != "_Bool":
             out.append(f"{ind}{p}[0] += {self.literal('int', 3).text};")
             pt = promote(et)
             nv = vals[k] + 3
@@ -589,7 +603,7 @@ class Parser:
 
     def typename(self):
         words = []
-        while self.peek() in ("unsigned", "signed", "char", "short", "int", "long"):
+        while self.peek() in TYPES_WORDS:
             words.append(self.take())
         t = " ".join(words)
         if t not in TYPES:
@@ -662,7 +676,7 @@ class Parser:
         return binop(op, Expr("", *a), Expr("", *b))
 
 
-TYPES_WORDS = ("unsigned", "signed", "char", "short", "int", "long")
+TYPES_WORDS = ("_Bool", "unsigned", "signed", "char", "short", "int", "long")
 
 
 def neg(a):

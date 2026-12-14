@@ -68,18 +68,29 @@ tested.
 
 ## The integer types (milestone 4, first slice)
 
-The intake now accepts every standard integer type other than `_Bool`:
-`char`, `signed char`, `unsigned char`, `short`, `unsigned short`, `int`,
+The intake now accepts every standard integer type (`_Bool` since the
+second step, below): `char`, `signed char`, `unsigned char`, `short`, `unsigned short`, `int`,
 `unsigned`, `long`, `unsigned long`, `long long`, `unsigned long long`,
 with the LP64 layouts of `Target.x86_64_linux` (docs/PROFILE.md, *Data
 model*).
 
 * `Slice1.Ty.int` carries the frontend's `IntKind`; `Slice1.intKindOk`
-  excludes `_Bool`, `__int128` and `unsigned __int128`.
+  excludes `__int128` and `unsigned __int128`.
 * Integer-to-integer conversions (`intPromotion`, `usualArith`,
-  `assign`, `cast`, `defaultArgPromotion` at prototyped calls) between
-  any two of these types are in the intake; their meaning is the
-  semantics' `convInt` (C17 6.3.1.3).
+  `assign`, `cast`) between any two of these types whose target is not
+  `_Bool` are in the intake; their meaning is the semantics' `convInt`
+  (C17 6.3.1.3). An argument of a prototyped call is converted as if by
+  assignment to its parameter's type (C17 6.5.2.2p7), and the frontend
+  tags it `assign` (`convertAssign`). A conversion to `_Bool` (by
+  assignment, cast, a prototyped call's argument or a return) is tagged
+  `toBool` instead and means C17 6.3.1.2 (0 or 1), not `convInt`; an
+  integer conversion tagged otherwise with target `_Bool` is refused
+  (`Slice1.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
+  `defaultArgPromotion` between integer types (`Slice1.checkConv`, with
+  the same meaning, `convInt`), but the frontend makes it only for the
+  arguments of a call without a prototype and the trailing arguments of
+  a variadic call (6.5.2.2p6, p7), both outside the slice, so no in-slice
+  call has one.
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
   intake at the frontend's `ArithKind` (`signed`/`unsigned` 32 and 64):
   `Typed1.arithOk` states that the operation's kind is the one of its
@@ -96,10 +107,34 @@ model*).
 
 The back end needed no change: its loads and stores, its extensions of
 narrow arguments, parameters and results (`Mx.width`, `argExt`, the
-prologue's extensions) were already width-general. `_Bool` is left for a
-later step: its loads must check the stored byte (C17 6.2.6.1p5, the
-semantics' `.bool` chunk) and its conversions are `toBool` rather than
-`convInt`.
+prologue's extensions) were already width-general.
+
+### `_Bool` (milestone 4, second step)
+
+* `_Bool` is lowered to the unsigned 8-bit type (`Lower.styOf?`, when
+  the target's `_Bool` is one byte). Its values in the lowered program
+  are 0 and 1.
+* A conversion to `_Bool` (the frontend's `toBool` conversion: from any
+  integer or pointer type, by assignment, cast, argument passing or
+  return, C17 6.3.1.2) is in the intake (`Slice1.toBoolConv`,
+  `Typed1`'s `.conv .toBool` clause) and is lowered as the truth of its
+  operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
+  `(_Bool)256` and `(_Bool)p` for a non-null pointer `p` are 1, and
+  `(_Bool)p` for a null pointer is 0. A `_Bool` operand is promoted to
+  `int` by the frontend's `intPromotion`, a `convInt` (zero extension).
+* A load of a `_Bool` reads one byte; the semantics' `.bool` chunk has
+  no value for a byte other than 0 or 1 (C17 6.2.6.1p5), so such a load
+  is undefined and the proof (`load_bool_int`, `step_loadBool`) needs the
+  lowered byte load to agree only on bytes 0 and 1. A `_Bool` stored by
+  the program is always 0 or 1.
+* Outside the intake (docs/C-SEMANTICS.md, *Restrictions of the
+  supported domain*): a compound assignment or `++`/`--` on a `_Bool`
+  (its conversion back is `toBool`, not the `convInt` the lowering of
+  those operators uses), and a function definition with a `_Bool`
+  parameter (the lowering's entry does not normalise the incoming byte,
+  and the proof's parameter binding does not yet know that the caller's
+  value is 0 or 1). A declaration with a `_Bool` parameter, a call of
+  it and a `_Bool` result are in.
 
 ## `do`, `for`, `break` and `continue` (milestone 4, lane B)
 

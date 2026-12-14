@@ -41,3 +41,5 @@ p27_goto_past_init           c11:every  every  outside-overlap     1 | UB_CERB00
 p28_switch_indet             c11:every  every  outside-overlap     1 | UB_CERB004_unspecified__switch
 p29_goto_back_reenter        c11:none   none   outside-overlap     1 | Specified(3)
 p30_switch_continue          c11:none   none   outside-overlap     1 | Specified(312)
+p31_bool_conv                c11:none   none   outside-overlap     1 | Specified(12)
+p32_bool_trap_byte           c11:every  every  outside-overlap     1 | UB012_lvalue_read_trap_representation

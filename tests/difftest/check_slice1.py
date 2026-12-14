@@ -15,8 +15,9 @@ through function-typed values) is excluded by construction in the
 generators.
 
 Usage: python3 -I check_slice1.py [--allow fnptr,ints] FILE...
-  ints allows the integer types, casts to them, sizeof and integer
-  suffixes (the integer-types slice, gen_ints.py).
+  ints allows the integer types, casts to them (not casts to pointer
+  types or void), sizeof and integer suffixes (the integer-types slice,
+  gen_ints.py).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -48,7 +49,9 @@ TOKEN = re.compile(r"""
 INT_LIT = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)$")
 # With --allow ints: the integer types, casts to them, sizeof and
 # suffixed constants (the integer-types slice).
-INT_KEYWORDS = {"char", "short", "long", "signed", "unsigned", "sizeof"}
+INT_KEYWORDS = {"_Bool", "char", "short", "long", "signed", "unsigned", "sizeof"}
+# The keywords that may end the declaration specifiers before a declarator.
+DECL_KEYWORDS = (INT_KEYWORDS - {"sizeof"}) | {"int", "void", "const", "volatile", "static"}
 INT_LIT_SUFFIX = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)([uU](l|L|ll|LL)?|(l|L|ll|LL)[uU]?)?$")
 
 
@@ -88,22 +91,63 @@ def check(text, allow=()):
             if val in ("...", "->", ".", "#"):
                 errs.append((ln, f"punctuator outside the slice: {val}"))
             elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
+                    and not (i and toks[i - 1][2] in ("if", "while", "for", "switch")) \
                     and [t[1] for t in toks[i + 2:i + 3]] == ["id"] \
                     and [t[2] for t in toks[i + 3:i + 5]] == [")", "("]:
                 errs.append((ln, "function-pointer declarator"))
             elif val == "(":
                 # A cast: "(" type-name ")" where an expression is expected,
                 # i.e. not after an identifier (a call or declarator) or ")"
-                # (a function-pointer declarator).
+                # (a function-pointer declarator), nor, with ints, after
+                # sizeof (whose operand may be a type name). Without ints
+                # every cast is outside; with ints a cast to an integer type
+                # is in, and a cast to a pointer or to void is still out
+                # (the real intake rejects pointer conversions, so a
+                # candidate with `*(int *)&u` must not pass as in-slice).
                 prev = toks[i - 1] if i else None
+                names = ("int", "void") + (tuple(INT_KEYWORDS - {"sizeof"}) if ints else ())
+                # A ")" before "(" ends a function-pointer declarator (its
+                # parameter list follows) only when its parenthesised group
+                # starts with "*" (`int (*g)(int)`); after a cast
+                # (`(_Bool)(int *)&u`) or a control statement's condition
+                # (`if (c) (_Bool *)c;`) the "(" is in an expression (PR #53
+                # reviews 1 to 3).
+                if prev and prev[2] == ")":
+                    depth, k = 0, i - 1
+                    while k >= 0:
+                        if toks[k][2] == ")":
+                            depth += 1
+                        elif toks[k][2] == "(":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        k -= 1
+                    # A condition of a control statement (`if (*p + 1)
+                    # (int *)p;`, PR #53 review 3) is no declarator, even
+                    # when it starts with "*".
+                    control = k >= 1 and toks[k - 1][2] in ("if", "while", "for", "switch")
+                    # A parenthesised declarator name after a type keyword
+                    # (`int (f)(void);`, PR #53 review 4) is a declarator too.
+                    named = (k >= 1 and k + 2 == i - 1 and toks[k + 1][1] == "id"
+                             and toks[k + 1][2] not in C_KEYWORDS and toks[k - 1][2] in DECL_KEYWORDS)
+                    if control or not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*" or named):
+                        prev = None
                 j = i + 1
-                if not ints and j < len(toks) and toks[j][2] in ("int", "void"):
+                base = []
+                while j < len(toks) and toks[j][2] in names:
+                    base.append(toks[j][2])
                     j += 1
-                    while j < len(toks) and toks[j][2] == "*":
-                        j += 1
-                    if j < len(toks) and toks[j][2] == ")" and not (
-                            prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")")):
+                stars = 0
+                while base and j < len(toks) and toks[j][2] == "*":
+                    stars += 1
+                    j += 1
+                if base and j < len(toks) and toks[j][2] == ")" and not (
+                        prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
+                                  or (ints and prev[2] == "sizeof"))):
+                    if not ints:
                         errs.append((ln, "cast"))
+                    elif stars or "void" in base:
+                        errs.append((ln, "cast to a pointer or void type"))
     return errs
 
 

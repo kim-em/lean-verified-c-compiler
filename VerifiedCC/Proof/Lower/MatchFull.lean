@@ -53,7 +53,7 @@ theorem compoundConv_of_srcT {Y : Frontend.Typed1.Ctx} {o k l r ct tc fc ty c lc
     (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc) ty c lc)) : Frontend.Typed1.compoundConv tc fc = true := by
   rcases h with h | h | h
   · simp only [Frontend.Typed1.expr, Frontend.Typed1.node', Bool.and_eq_true] at h
-    exact h.2
+    exact h.2.1
   · simp [Frontend.Typed1.lvalue] at h
   · simp [Frontend.Typed1.callee] at h
 

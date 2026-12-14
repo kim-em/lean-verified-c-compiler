@@ -50,7 +50,7 @@ theorem Wrongs.op2L {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a 
 
 /-- **A load with no lowered step**: C's `Red.load` would give it one. -/
 theorem step_load_stuck {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
-    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
+    {c : C.Chunk} (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al)) (hcr : ChunkR c t)
     (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') :
     Wrongs L a (.op (.conv .lvalue e) ty [k]) m := by
   refine Wrongs.op1L hk fun q fp hq => Wrongs.of_nored (inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩) ?_
@@ -58,7 +58,7 @@ theorem step_load_stuck {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {
   cases hr with
   | load _ hacc' hl =>
     rw [hacc] at hacc'; cases hacc'
-    exact h ⟨_, _, .load hq hl⟩
+    exact h ⟨_, _, .load hq (hcr.load hl)⟩
 
 /-- **`-e`, `~e` with no lowered step**: C's `Red.unary` would give it
 one. -/
@@ -132,8 +132,8 @@ theorem step_intToPtr_stuck {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {
 /-- **An assignment with no lowered step**: C's `Red.assign` would give
 it one. -/
 theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr}
-    {v : Expr t} {al : Nat} (hv : lv.ty.quals.volatile = false)
-    (hacc : C.accessOf L.target lv.ty = some (Cfg.chunkOf t, al))
+    {v : Expr t} {al : Nat} {c : C.Chunk} (hv : lv.ty.quals.volatile = false)
+    (hacc : C.accessOf L.target lv.ty = some (c, al)) (hcr : ChunkR c t)
     (hkl : CUL L a G ρ kl m pa) (hkr : CU L a G ρ kr m (some ⟨t, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') :
     Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m := by
@@ -144,7 +144,7 @@ theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {
   cases hr with
   | assign _ hacc' _ hst _ =>
     rw [hacc] at hacc'; cases hacc'
-    exact h ⟨_, _, .store hq hy.1 hst⟩
+    exact h ⟨_, _, .store hq hy.1 (hcr.store_iff.1 hst)⟩
 
 end
 

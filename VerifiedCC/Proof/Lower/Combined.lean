@@ -134,6 +134,10 @@ structure CompTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc
   sl' : styOf? T (.int kl) = some (.int wl sl)
   sc' : styOf? T (.int kc) = some (.int wc sc)
   kind : KindR k (.int wc sc)
+  /-- The lvalue is not a `_Bool` (`Typed1` refuses a compound assignment to one). -/
+  nbl : kl ≠ .bool
+  /-- The computation type is not `_Bool` (it is promoted). -/
+  nbc : kc ≠ .bool
   /-- `Typed1`'s conversions of a compound assignment (`compoundConv_of_srcT`). -/
   conv : Frontend.Typed1.compoundConv tc fc = true
 
@@ -165,14 +169,14 @@ theorem compoundTail_iff {X : C.Ctx} (hty : CompTy X.L.target k l ct tc fc wl wc
     obtain ⟨zi, h₂, rfl, rfl⟩ := conv_int_inv hty.hfc hc₂
     cases h₂
     refine ⟨xi, z, m₄, rfl, ?_, ?_, hwc⟩
-    · rw [convTo_convInt hty.sc']; exact hi
-    · rw [convTo_convInt hty.sl']; exact hs
+    · rw [convTo_convInt hty.sc' hty.nbc]; exact hi
+    · rw [convTo_convInt hty.sl' hty.nbl]; exact hs
   · rintro ⟨xi, z, m₄, rfl, hi, hs, hwc⟩
     refine ⟨m₁, C.convInt X.L.target kc xi, sc, wc.n, z, m₁, .int (C.convInt X.L.target kl z), m₄, ?_, hk, ?_, ?_, ?_, hwc⟩
     · rw [hty.hl, hty.hct]; exact conv_int hty.htc xi
-    · rw [← convTo_convInt hty.sc']; exact hi
+    · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
     · rw [hty.hl, hty.hct]; exact conv_int hty.hfc z
-    · rw [← convTo_convInt hty.sl']; exact hs
+    · rw [← convTo_convInt hty.sl' hty.nbl]; exact hs
 
 /-- The address and the right operand keep their values in the stages. -/
 theorem compStage_agree {ρ' : Cfg.Temps} {cs : List St}
@@ -223,10 +227,10 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
       unfold C.accessOf
       have hc : C.chunkOf T l.ty.ty = some (Cfg.chunkOf (.int wl sl)) := by
         rw [hty.hl]
-        obtain ⟨hb, -, rfl⟩ := styOf_int hty.sl'
+        obtain ⟨hb, -, rfl⟩ := styOf_int hty.sl' hty.nbl
         have : C.chunkOf T (.int kl) = some (.int (T.intLayout kl).size (T.isSigned kl)) := by
           cases kl <;> first | exact absurd rfl hb | rfl
-        rw [this]; simp [Cfg.chunkOf, styOf_bytes hty.sl']
+        rw [this]; simp [Cfg.chunkOf, styOf_bytes hty.sl' hty.nbl]
       rw [hc, hal]
     refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
     by_cases hnc : C.NoConflict [f₁ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩], f₂]
@@ -392,8 +396,8 @@ theorem compStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ 
         have hk := kindR_arith hty.kind
         refine C.Red.compound (m₂ := m₁) (m₃ := m₁) (a := C.convInt L.target kc xi) (z := z) hv hacc hnc hl ?_ hk ?_ ?_ ?_ hwc
         · rw [hty.hl, hty.hct]; exact conv_int hty.htc xi
-        · rw [← convTo_convInt hty.sc']; exact hi
-        · rw [hty.hl, hty.hct, convTo_convInt hty.sl']; exact conv_int hty.hfc z
+        · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
+        · rw [hty.hl, hty.hct, convTo_convInt hty.sl' hty.nbl]; exact conv_int hty.hfc z
         · exact hst
       · exact .inr (compound_wrong hT hty hw hpos hv hacc hnc hl ht)
 
@@ -433,6 +437,10 @@ structure IncTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (wl 
   sl' : styOf? T (.int kl) = some (.int wl sl)
   sc' : styOf? T (.int kc) = some (.int wc sc)
   kind : KindR k (.int wc sc)
+  /-- The lvalue is not a `_Bool` (`Typed1` refuses `++`/`--` on one). -/
+  nbl : kl ≠ .bool
+  /-- The computation type is not `_Bool` (it is promoted). -/
+  nbc : kc ≠ .bool
 
 /-- The redex of `++`/`--`. -/
 abbrev incRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct ty : QualType) (p : C.Ptr) (fp : C.Footprint) :
@@ -457,8 +465,8 @@ theorem incDec_wrong (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc
     rw [hty.hct] at hc'; cases hc'
     rw [kindR_arith hty.kind] at hk; cases hk
     refine ht ⟨xi, r, m₂, rfl, ?_, ?_, by simpa using hwc⟩
-    · rw [convTo_convInt hty.sc']; exact hi
-    · rw [convTo_convInt hty.sl']; exact hs
+    · rw [convTo_convInt hty.sc' hty.nbc]; exact hi
+    · rw [convTo_convInt hty.sl' hty.nbl]; exact hs
 
 /-- **The lowered store of `++`/`--` is the C step**, or the redex is
 undefined. The value is the new one for a prefix operator, the loaded one
@@ -514,11 +522,11 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
         · subst hT
           have e : (if pre then C.Val.int (convTo wl sl z) else C.Val.int xi) =
               .int (if pre then C.convInt L.target kl z else xi) := by
-            cases pre <;> simp [convTo_convInt hty.sl']
+            cases pre <;> simp [convTo_convInt hty.sl' hty.nbl]
           rw [e]
           refine C.Red.incDec hv hacc hty.hl hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
-          · rw [← convTo_convInt hty.sc']; exact hi
-          · rw [← convTo_convInt hty.sl']; exact hst
+          · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
+          · rw [← convTo_convInt hty.sl' hty.nbl]; exact hst
       · exact .inr (incDec_wrong hT hty hw hpos hv hacc hl ht)
 
 /-- A lowered load: the C semantics' load of the address. -/
@@ -530,13 +538,15 @@ theorem load_inv {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {n : Nat} {a : Exp
 
 /-- The C access of an integer lvalue of a lowered type. -/
 theorem accessOf_int {T : Target} {q : QualType} {kl : IntKind} {wl : Bits} {sl : Bool} {al : Nat}
-    (hl : q.ty = .int kl) (hs : styOf? T (.int kl) = some (.int wl sl)) (hal : C.alignOf T q.ty = some al) :
+    (hl : q.ty = .int kl) (hs : styOf? T (.int kl) = some (.int wl sl)) (hnb : kl ≠ .bool)
+    (hal : C.alignOf T q.ty = some al) :
     C.accessOf T q = some (Cfg.chunkOf (.int wl sl), al) := by
   obtain ⟨c, hc⟩ : ∃ c, C.chunkOf T q.ty = some c := by
-    rw [hl]; obtain ⟨hb, -⟩ := styOf_int hs
+    rw [hl]; obtain ⟨hb, -⟩ := styOf_int hs hnb
     cases kl <;> first | exact absurd rfl hb | exact ⟨_, rfl⟩
   have : C.accessOf T q = some (c, al) := by unfold C.accessOf; rw [hc, hal]
-  have h := chunk_of_sty (t := .int wl sl) (by rw [hl]; exact hs) (by rw [hl]; exact id) this
+  have h := chunk_of_sty (t := .int wl sl) (by rw [hl]; exact hs) (by rw [hl]; exact id)
+    (by rw [hl]; exact fun h => hnb (by cases h; rfl)) this
   rw [this, h.1]
 
 end IncDec

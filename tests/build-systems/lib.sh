@@ -133,9 +133,14 @@ q="'"
 # The lean-cc lines a clean failure may have: the summary of a slice
 # rejection, -fsyntax-only's count, a frontend rejection, a refused
 # option with its reason (some text, not just the prefix: PR 50's fourth
-# review), and notes.
-clean_line="^lean-cc: note: |^lean-cc: .+: outside the first slice \\([0-9]+ reasons? above\\)$|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: [0-9]+ of [0-9]+ C inputs? rejected$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
-rejection_line="^lean-cc: .+: outside the first slice \\(|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
+# review), notes, and the driver's own refusals of a construct the frontend
+# folds unchecked (a folded '%', an overflowing constant expression, a
+# pointer's conversion to _Bool in a static initialiser: Driver/FoldedRem,
+# Driver/Overflow, Driver/BoolInit, PR #53), which say they are outside
+# the verified subset.
+driver_refusal="^lean-cc: .+: .*outside the verified subset([ :;(]|$)"
+clean_line="$driver_refusal|^lean-cc: note: |^lean-cc: .+: outside the first slice \\([0-9]+ reasons? above\\)$|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: [0-9]+ of [0-9]+ C inputs? rejected$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
+rejection_line="$driver_refusal|^lean-cc: .+: outside the first slice \\(|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
 # Lines that are a bug of lean-cc, or a failure of its infrastructure
 # (the external preprocessor stopped, crashed or could not be probed;
 # the host gcc failing a query), wherever they appear and whatever the

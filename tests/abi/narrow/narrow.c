@@ -7,7 +7,9 @@
    above each argument's width, and they call dirty.S's functions, which
    return results with garbage above the result's width. The psABI leaves
    those bits unspecified (only _Bool's bits 1-7 are fixed), so neither
-   side may rely on them. */
+   side may rely on them. n_out calls ext.S's functions, which check that
+   this unit extends its narrow arguments to 32 bits, as GCC and Clang
+   callees may expect. */
 
 
 signed char d_sc(void);
@@ -17,6 +19,11 @@ short d_s(void);
 unsigned short d_us(void);
 unsigned d_u(void);
 int d_i(void);
+int x_ext(signed char a, unsigned char b, short c, unsigned short d, char e, unsigned f);
+int x_ext2(unsigned char a, signed char b, unsigned short c, short d);
+int x_extb(_Bool a, _Bool b, _Bool c);
+_Bool d_b(void);
+_Bool d_b0(void);
 
 /* Every argument widened to 64 bits in the callee. */
 long n_wide(signed char a, unsigned char b, short c, unsigned short d, char e, unsigned f) {
@@ -47,6 +54,7 @@ char n_ret_c(long v) { return v; }
 short n_ret_s(unsigned v) { return v; }
 unsigned short n_ret_us(long v) { return v; }
 unsigned n_ret_u(long v) { return v; }
+_Bool n_ret_b(long v) { return v; }
 
 /* The results of dirty.S's functions, declared with their narrow types
    (d_sc and so on are the same code, under names declared narrow), each
@@ -72,5 +80,33 @@ int n_calls(void) {
   if (ut != 200) { return 8; }
   ut = d_sc();
   if (ut != 18446744073709551488u) { return 9; }
+  t = d_b();
+  if (t != 1) { return 10; }
+  t = d_b0();
+  if (t != 0) { return 11; }
   return 0;
+}
+
+/* Narrow arguments to foreign callees (ext.S), which check the low 32 bits
+   of each argument register: the values are computed from `k` (0), so
+   each is a narrow value of the unit before it is passed. 0 if every
+   argument is extended to 32 bits by its type, else the failing
+   arguments' mask (x_ext2's shifted by 8, x_extb's by 12: a _Bool
+   argument is 0 or 1 in its low 32 bits). */
+int n_out(int k) {
+  signed char a = k - 5;
+  unsigned char b = k + 200;
+  short c = k - 30000;
+  unsigned short d = k + 60000;
+  char e = k - 3;
+  unsigned f = k + 4000000000u;
+  int r = x_ext(a, b, c, d, e, f);
+  unsigned char a2 = k - 1;
+  signed char b2 = k - 128;
+  unsigned short c2 = k - 1;
+  short d2 = k - 1;
+  _Bool ba = k + 256;
+  _Bool bb = k;
+  _Bool bc = k - 1;
+  return r | (x_ext2(a2, b2, c2, d2) << 8) | (x_extb(ba, bb, bc) << 12);
 }

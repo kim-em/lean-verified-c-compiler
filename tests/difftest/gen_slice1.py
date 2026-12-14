@@ -57,7 +57,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_ints  # noqa: E402
 
-GENERATOR_VERSION = 3
+GENERATOR_VERSION = 4
 
 INT_MAX = 2147483647
 INT_MIN = -2147483648

@@ -3,6 +3,9 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import Driver.FoldedRem
+import Driver.BoolInit
+import Driver.Overflow
 import CFrontend.Frontend
 import CFrontend.Check.Checker
 import VerifiedCC.Frontend.Slice1
@@ -29,8 +32,18 @@ frontend folds it modulo `2 ^ width`, so the elaborated program, an
 `int x = 2147483647 + 1;` holding `intConst (-2147483648)`, no longer
 shows the overflow to the semantics (`InitExprsOK`): `lean-cc` rejects
 the file instead, with or without `-w`. (A warning inside a system header
-is dropped by the frontend, so an overflow there is not seen: a known
-restriction, docs/C-SEMANTICS.md.)
+is dropped by the frontend; `Driver.Overflow` checks again with no
+system headers.) The fold does not check that a
+remainder's quotient is representable (C17 6.5.5p6), so `INT_MIN % -1`
+folds to 0 with no warning: `lean-cc` refuses every `%` that the
+frontend folded (`Driver.FoldedRem`, issue #48). The elaborator drops the
+warnings of system headers, which user code can pass for, so the
+overflow check is made again with no system headers (`Driver.Overflow`,
+PR #53). The fold of a pointer
+converted to `_Bool` in a static initialiser checks neither its
+arithmetic nor its index's overflow, so `lean-cc` checks the static
+initialisers of integer objects against an allowlist of tokens
+(`Driver.BoolInit`, PR #53).
 
 The preprocessor arguments that reach the frontend are mapped to its
 options: `-I`, `-D`, `-U`, `-include` and `-std=`; `-w` suppresses its
@@ -299,7 +312,14 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
   -- `elaborateFile`, keeping the files that the preprocessor flags as
   -- system headers, which the intake needs (`Slice1.prune`).
   let fo' : CFrontend.Options := { fo with noWarnings := false }
-  let r : FrontendResult ← parseFile checked fo' path
+  -- `parseFile`, keeping the preprocessed text for the check of folded
+  -- remainders (`FoldedRem.foldedRemsIn`).
+  let (pdiags, text?) ← preprocessFile checked fo' path
+  let r : FrontendResult := match text? with
+    | none => { diagnostics := pdiags, tu := none }
+    | some text =>
+      let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
+      { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
   let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
     | some tu =>
       if r.diagnostics.any (·.severity == Severity.error) then (r.diagnostics, none) else
@@ -326,6 +346,26 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String) :
     return .error s!"lean-cc: {path}: {at_}the frontend's checker rejects the elaborated program ({e.msg}); this is a bug in lean-c-frontend"
   if ds.any (·.id == "const.overflow") then
     return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset"
+  -- The elaborator drops the warnings of system headers, and user code
+  -- can pass for one (a system macro expanded into it, `#line`, a line
+  -- marker in the source), so the overflow check is made again with no
+  -- system headers, and an overflow anywhere is refused (`Driver.Overflow`).
+  -- Without the system headers' leniency the second pass may stop at an
+  -- error before an overflow: then the check fails closed.
+  match Overflow.overflowIn fo' (displayName path) (text?.getD "") ds with
+  | .overflow d =>
+    return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4){(d.range.map fun r => s!" at {r.start}").getD ""}; the frontend folded it, so it is outside the verified subset (checked in system headers too)"
+  | .incomplete d =>
+    return .error s!"lean-cc: {path}: the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency the frontend gives system headers, and elaborated without it, it is rejected ({d.render}); outside the verified subset"
+  | .clean => pure ()
+  -- A remainder the frontend folded may hide an unrepresentable quotient
+  -- (C17 6.5.5p6), which its fold does not check (`Driver.FoldedRem`).
+  if let some pos := (FoldedRem.foldedRemsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
+    return .error s!"lean-cc: {pos}: a '%' (or '%=') that the program does not evaluate at run time is outside the verified subset: one the frontend folds in a constant expression could hide undefined behaviour (its fold does not check that the quotient is representable, C17 6.5.5p6), and this conservative check also refuses one in an operand that is never evaluated (as of sizeof), which is discarded"
+  -- A pointer converted to `_Bool` in a static initialiser is folded
+  -- without checking its arithmetic (`Driver.BoolInit`).
+  if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
+    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier or _Bool outside sizeof)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

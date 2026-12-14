@@ -89,10 +89,29 @@ py "$here/gen_slice1.py" --seed 3 > "$out/noints.c"
 if grep -q 'unsigned long long' "$out/ints.c" && ! py "$here/check_slice1.py" "$out/ints.c" >/dev/null \
    && py "$here/check_slice1.py" --allow ints "$out/ints.c" >/dev/null \
    && [ "$(grep -c '^static void dt_ints' "$out/ints.c")" -ge 1 ] \
-   && diff <(sed '/^static void dt_ints/,/^}/d' "$out/ints.c" | grep -v -E '^(static [a-z ]+ dt_h[0-9]+|  dt_ints[0-9]+\(\);|/\*|   generator)') \
+   && diff <(sed '/^static void dt_ints/,/^}/d' "$out/ints.c" | grep -v -E '^(static [A-Za-z_ ]+ dt_h[0-9]+|  dt_ints[0-9]+\(\);|/\*|   generator)') \
            <(grep -v -E '^(/\*|   generator)' "$out/noints.c") > /dev/null
 then pass "feature ints: the integer types, admitted lexically only with --allow ints, the rest of the program unchanged"
 else fail "feature ints: generator or lexical check"; fi
+# --allow ints admits casts to integer types only: a pointer cast (outside
+# the real intake) is still refused lexically (issue #48), and sizeof of a
+# pointer type is no cast.
+printf 'unsigned u;\nint f(void) { return *(int *)&u; }\n' > "$out/ptrcast.c"
+printf 'unsigned u;\nint f(void) { return (_Bool)(int *)&u; }\n' > "$out/ptrcast2.c"
+printf 'int (*g)(int);\nint f(int x) { return (int)(unsigned char)x; }\n' > "$out/intcast2.c"
+printf 'int f(int c) { if (c) (_Bool *)c; return c; }\n' > "$out/ptrcast3.c"
+printf 'int f(unsigned *p) { if (*p + 1) (int *)p; while (*p) (unsigned char)*p; return 0; }\n' > "$out/ptrcast4.c"
+printf 'int (f)(void);\nint (f)(void) { return 0; }\nint g(void) { return f(); }\n' > "$out/fdecl.c"
+printf 'unsigned long f(int x) { return (long)x + (unsigned char)x + sizeof (int *) + sizeof(unsigned long); }\n' > "$out/intcast.c"
+if ! py "$here/check_slice1.py" --allow ints "$out/ptrcast.c" > "$out/ptrcast.log" && grep -q "cast to a pointer or void type" "$out/ptrcast.log" \
+   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast2.c" > "$out/ptrcast2.log" && grep -q "cast to a pointer or void type" "$out/ptrcast2.log" \
+   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast3.c" > "$out/ptrcast3.log" && grep -q "cast to a pointer or void type" "$out/ptrcast3.log" \
+   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast4.c" > "$out/ptrcast4.log" && [ "$(grep -c "cast to a pointer or void type" "$out/ptrcast4.log")" -eq 1 ] \
+   && py "$here/check_slice1.py" --allow ints "$out/intcast.c" > /dev/null \
+   && py "$here/check_slice1.py" --allow ints "$out/fdecl.c" > /dev/null \
+   && py "$here/check_slice1.py" --allow ints,fnptr "$out/intcast2.c" > /dev/null
+then pass "feature ints: the lexical check admits integer casts (also chained), sizeof of a pointer type and parenthesised function declarators, and still refuses pointer casts (also after an integer cast or a control statement's condition)"
+else fail "feature ints: the lexical check on casts: $(head -2 "$out/ptrcast.log")"; fi
 ok=1
 for s in $(seq 0 49); do py "$here/gen_ints.py" "$s" > /dev/null 2> "$out/gen-ints.err" || { ok=0; break; }; done
 [ "$ok" -eq 1 ] && pass "gen_ints: 50 seeds, every expression re-evaluated from its text by the model" \
