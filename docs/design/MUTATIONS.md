@@ -2253,3 +2253,22 @@ mutation `r5-relro-seg-code` was updated for the changed text. The existing muta
 | `r10-elf-hash-last-bucket` | Target/Elf | hashUnendedBucket: the last bucket not walked | Target/ElfTests `dyn_hash_many` | not measured |
 | `r10-elf-hash-walk-bound` | Target/Elf | hashBuckets: a chain walked for fewer steps than its length | Target/ElfTests `dyn_hash_many` | not measured |
 | `r10-relro-empty-exec` | Target/ImageCheck | relroMeetsExec: an empty executable segment meets RELRO | Target/ElfTests `loader_relro_empty_exec` | not measured |
+
+## Repin to Kraken `46dc5a28c` (the new `AvxOperation` constructors)
+
+Kraken's scalar SSE (`addss` … `cvttsd2si`), SSE bitwise (`andps` …
+`pxor`) and FMA3 (`vfmadd132ss` … `vfnmsub231sd`) operations are listed
+explicitly in `AvxOperation.addrs` (the guard rule's memory operands) and
+`AvxOperation.symMods` (the link's relocation-modifier check), with their
+memory operands.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-repin-sse-scalar` | Target/X64 | AvxOperation.addrs: a scalar SSE operation's memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
+| `x64-repin-sse-bitwise` | Target/X64 | AvxOperation.addrs: an SSE bitwise operation's memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
+| `x64-repin-cvtsi2s` | Target/X64 | AvxOperation.addrs: cvtsi2ss/cvtsi2sd's integer memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
+| `x64-repin-fma` | Target/X64 | AvxOperation.addrs: an FMA3 operation's memory src3 is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
+| `link-repin-sse-scalar` | Target/Link | AvxOperation.symMods: a scalar SSE operation's memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
+| `link-repin-sse-bitwise` | Target/Link | AvxOperation.symMods: an SSE bitwise operation's memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
+| `link-repin-cvtsi2s` | Target/Link | AvxOperation.symMods: cvtsi2ss/cvtsi2sd's integer memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
+| `link-repin-fma` | Target/Link | AvxOperation.symMods: an FMA3 operation's memory src3 is not checked | Target/LinkTests `sse_got_rejected` | not measured |
