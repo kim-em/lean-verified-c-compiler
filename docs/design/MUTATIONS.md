@@ -2329,3 +2329,5 @@ breaks `Linearise.correct`.
 | `m4-lin-goto-realloc` | Compile/Linearise | a goto allocates anew the scopes it stays in | Compile/LineariseTests `lin_goto_enter` | `Linearise.correct` |
 | `m4-lin-goto-nofree` | Compile/Linearise | a goto leaves scopes without freeing them | Compile/LineariseTests `lin_goto_leave` | `Linearise.correct` |
 | `m4-lc-goto-path` | IR/Lc | Stmt.gotosOk: a goto's path is not checked | Compile/LineariseTests `lc_goto_checked` | `Linearise.correct` |
+| `m4-lin-case-32` | Compile/Linearise | caseTest: a case range's upper end truncated to 32 bits | Compile/LineariseTests `lin_switch_u64` | not measured |
+| `m4-lc-casefits-signed` | IR/Lc | caseFits: an unsigned controlling type's values read as signed | Compile/LineariseTests `case_fits_types` | not measured |

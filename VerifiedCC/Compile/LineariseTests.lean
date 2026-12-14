@@ -149,6 +149,30 @@ theorem lin_goto_leave :
     (lineariseFunc (fnOf gt2)).blocks =
       [(0, blk [] (.ret none)), (1, blk [.alloc [0], .alloc [1], .free [1, 0]] (.jump ⟨0, []⟩))] := rfl
 
+/-- A 64-bit unsigned temp, the promoted type of an `unsigned long`
+controlling expression. -/
+def u2 : Temp (.int .b64 false) := ⟨2⟩
+
+/-- `switch (u2) { case 4294967296: x0 = 1; }`: the chain compares at the
+controlling expression's type (unsigned, 64 bits), with the case value
+as a 64-bit constant, so it is not limited to `int` (C17 6.8.4.2p5: the
+case values are converted to the promoted type). Block 2 is the entry,
+block 0 the `case`, block 1 after the `switch`. -/
+theorem lin_switch_u64 :
+    (lineariseFunc (fnOf (.switch (.temp u2) (.case 0 4294967296 4294967296 (.instr set1))))).blocks =
+      [(1, blk [] (.ret none)), (0, blk [.op set1] (.jump ⟨1, []⟩)),
+       (2, blk [] (.branch (.bin .and (.cmp .ge (.temp u2) (.const (s := false) (w := .b64) 4294967296))
+          (.cmp .le (.temp u2) (.const (s := false) (w := .b64) 4294967296))) ⟨0, []⟩ ⟨1, []⟩))] := rfl
+
+/-- `Lc.caseFits`: a case value must be one of the controlling type's
+values: `2^32` is an `unsigned long` value but not an `int` one, and
+`-1` is an `int` value but not an `unsigned long` one (the frontend has
+already converted it, 6.8.4.2p5). -/
+theorem case_fits_types :
+    Lc.caseFits .b64 false 4294967296 = true ∧ Lc.caseFits .b32 true 4294967296 = false ∧
+      Lc.caseFits .b32 true (-1) = true ∧ Lc.caseFits .b64 false (-1) = false := by
+  decide
+
 /-- `Lc.Func.check` asks a `goto`'s path to be the scopes on the way to
 its label, and the labels to be `0`, ..., `n - 1`. -/
 theorem lc_goto_checked :

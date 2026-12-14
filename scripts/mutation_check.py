@@ -4819,6 +4819,21 @@ MUTATIONS += [
          test=(LIN_TESTS, "lc_goto_checked")),
 ]
 
+# Milestone 4, switch: the compare chain and caseFits at the promoted
+# type of the controlling expression, not only int.
+MUTATIONS += [
+    dict(id="m4-lin-case-32",
+         what="caseTest: a case range's upper end truncated to 32 bits",
+         file=LIN,
+         hunks=[("(.cmp .le e (.const (BitVec.ofInt w.n hi)))", "(.cmp .le e (.const (BitVec.ofInt w.n (hi % 4294967296))))")],
+         test=(LIN_TESTS, "lin_switch_u64")),
+    dict(id="m4-lc-casefits-signed",
+         what="caseFits: an unsigned controlling type's values read as signed",
+         file=LC_IR,
+         hunks=[("  (if s then (BitVec.ofInt w.n v).toInt else", "  (if true then (BitVec.ofInt w.n v).toInt else")],
+         test=(LIN_TESTS, "case_fits_types")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

@@ -650,6 +650,14 @@ constraint the slice does not need is the jump into the scope of a
 variably modified object (6.8.4.2p2, 6.8.6.1p1): VLAs are outside the
 slice.
 
+The rules are the same for every integer type. After the promotions
+(6.3.1.1p2) the controlling type is `int`, `unsigned int`, `long` or
+`unsigned long` (or the `long long` types). The frontend's typing asks
+every `case` value to be representable in it (`WellTyped`'s `switch` and
+`case`: `switchKindOf`, `Representable`), so the controlling value and the
+`case` values are integers in the same range and are compared as
+integers.
+
 * **Jump targets** (`JumpTo`, `seek`). A jump goes to a statement of the
   function body (`goto l`: the statement labelled `l`; labels have
   function scope, 6.2.1p3, so `seek` looks inside nested blocks, loops,
