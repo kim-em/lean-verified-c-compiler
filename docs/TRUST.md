@@ -815,7 +815,10 @@ of the output's directory (`Driver.stagingPath`; PR 21's eleventh
 review: so the file published is the file checked; the check, the
 rename and the cleanup only while the entry is still the directory
 made, `Driver.Staging`, and the cleanup by `unlink` and `rmdir` only;
-PR #43's first review), runs the check on
+PR #43's first review; and only where every directory on the real path
+of the output's directory, from `/`, is one no other user can rename or
+remove entries of, `Driver.stableDir`, else the build is refused; PR
+#43's second review), runs the check on
 it, and only then renames it to the output; a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
 it was). The post-link gate also checks that the compiled C units link

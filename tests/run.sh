@@ -463,6 +463,28 @@ mkdir -p "$r11/probe"
   && fail "a pure linker query with C input must be refused" \
   || { grep -q "a pure linker query" "$r11/err" && [ -z "$(ls -A "$r11/probe")" ] \
        && pass "a pure linker query with C input is refused, nothing written" || fail "C with -Wl,--version: $(head -3 "$r11/err")"; }
+# PR #43's second review: a checked link is staged only where no other
+# user can change the directories of the output directory's real path
+# (refused before anything is written), a sticky directory (as /tmp) is
+# fine, and the staging's checks are numeric (a German locale links).
+r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"
+r12r=$(realpath "$r12")
+"$cc" "$fx/a.c" "$fx/b.c" -o "$r12/w/app" 2>"$r11/err" \
+  && fail "an output directory writable by others: linked" \
+  || { grep -q "a checked link is staged only in a directory no other user can change, and $r12r/w is writable by other users and not sticky" "$r11/err" \
+         && [ -z "$(ls -A "$r12/w")" ] \
+       && pass "delivery: an output directory writable by others (not sticky) is refused, nothing written" \
+       || fail "delivery: an output directory writable by others: $(head -3 "$r11/err")"; }
+"$cc" "$fx/a.c" "$fx/b.c" -o "$r12/s/app" 2>"$r11/err" && ! ls -a "$r12/s" | grep -q "lean-cc" \
+  && check_run "delivery: a sticky output directory (as /tmp) is staged and published" "$r12/s/app" \
+  || fail "delivery: a sticky output directory: $(head -3 "$r11/err")"
+loc=$(locale -a 2>/dev/null | grep -i -m1 '^de_.*\.utf-\?8$')
+if [ -n "$loc" ]; then
+  LC_ALL="$loc" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/de" 2>"$r11/err" && ! ls -a "$r12" | grep -q "lean-cc" \
+    && check_run "delivery: a checked link under LC_ALL=$loc (the staging checks are numeric)" "$r12/de" \
+    || fail "delivery: a checked link under LC_ALL=$loc: $(head -3 "$r11/err")"
+else echo "NOTE no German UTF-8 locale installed: the locale test is not run"; fi
+chmod 0700 "$r12/w"
 
 # --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
 #     by gcc, linked with its foreign component (accept-env/NAME.c, by

@@ -800,31 +800,120 @@ less a short directory name (PR 21's ninth review: a valid output name
 near the file system's name-length limit would not fit with a suffix). -/
 def stagedName : String := "image"
 
-/-- The identity of the entry at `p`, not followed if it is a symbolic
-link (`stat` without `-L`, the `lstat` of the entry): device, inode,
-owner and file type; `none` if there is no entry. -/
-def entryId (p : String) : IO (Option String) := do
-  let r ← IO.Process.output { cmd := "stat", args := #["-c", "%d:%i:%u:%F", "--", p] }
-  if r.exitCode != 0 then return none
-  let o := r.stdout
-  return some (if o.endsWith "\n" then String.ofList o.toList.dropLast else o)
+/-- An entry's metadata, not followed if it is a symbolic link (the
+`lstat` of the entry), numeric (PR #43's second review: `stat`'s `%F`
+names the file type in the user's language): device, inode, owner and
+mode (file type and permission bits). -/
+structure EntryInfo where
+  dev : Nat
+  ino : Nat
+  uid : Nat
+  mode : Nat
+  deriving BEq, Repr
 
-/-- A private staging directory (`stagingPath`): its path and the
-identity of the directory made there (`entryId`), so that every later
-use checks that the entry at the path is still that directory (PR #43's
-first review: another user who can rename entries in the output's
-directory can replace the directory entry, though not the directory's
-contents). -/
+/-- The value of a string of hexadecimal digits (`stat`'s `%f`). -/
+def hexValue? (s : String) : Option Nat :=
+  if s.isEmpty then none else
+  s.toList.foldlM (init := 0) fun n c =>
+    if '0' ≤ c && c ≤ '9' then some (16 * n + (c.toNat - '0'.toNat))
+    else if 'a' ≤ c && c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
+    else none
+
+/-- `stat -c '%d %i %u %f'`'s line: decimal device, inode and owner, and
+the mode in hexadecimal. -/
+def parseEntryInfo (line : String) : Option EntryInfo :=
+  match (line.trimAscii.toString.splitOn " ") with
+  | [d, i, u, f] => do
+    pure { dev := ← d.toNat?, ino := ← i.toNat?, uid := ← u.toNat?, mode := ← hexValue? f }
+  | _ => none
+
+/-- The metadata of the entry at `p` (`stat` without `-L`, numeric, in
+the C locale); `none` if there is no entry. -/
+def entryInfo (p : String) : IO (Option EntryInfo) := do
+  let r ← IO.Process.output
+    { cmd := "stat", args := #["-c", "%d %i %u %f", "--", p], env := #[("LC_ALL", some "C")] }
+  if r.exitCode != 0 then return none
+  return parseEntryInfo r.stdout
+
+/-- The effective user ID (`id -u`). -/
+def effectiveUid : IO Nat := do
+  let r ← IO.Process.output { cmd := "id", args := #["-u"], env := #[("LC_ALL", some "C")] }
+  match r.stdout.trimAscii.toString.toNat? with
+  | some u => if r.exitCode == 0 then pure u else die "lean-cc: cannot determine the effective user ID"
+  | none => die "lean-cc: cannot determine the effective user ID"
+
+/-- The mode is a directory's. -/
+def isDirMode (m : Nat) : Bool := m &&& 0o170000 == 0o040000
+
+/-- Why no user but `euid` (and root) is kept from renaming or removing
+entries of a directory with metadata `e`, if one is not (PR #43's second
+review): it must be a directory (not a symbolic link: an `lstat`), owned
+by `euid` or root, and writable by neither its group nor others, unless
+it is sticky (then only an entry's owner, the directory's owner or root
+may rename or remove it, as in `/tmp`). The group bits of a directory
+with an access control list are its mask, which bounds every entry of the
+list: a list granting another user write access shows as group-writable. -/
+def unstableReason (euid : Nat) (e : EntryInfo) : Option String :=
+  if !isDirMode e.mode then some "is not a directory"
+  else if e.uid != euid && e.uid != 0 then some s!"is owned by another user (uid {e.uid})"
+  else if e.mode &&& 0o022 != 0 && e.mode &&& 0o1000 == 0 then
+    some "is writable by other users and not sticky"
+  else none
+
+/-- The directories a path to an entry of the absolute, symbolic-link
+free directory `real` passes through: `/`, and each of `real`'s
+prefixes, `real` itself last. -/
+def dirChain (real : String) : List String :=
+  let parts := (real.splitOn "/").filter (· ≠ "")
+  "/" :: (parts.foldl (fun (acc : List String × String) c =>
+    let q := acc.2 ++ "/" ++ c
+    (acc.1 ++ [q], q)) ([], "")).1
+
+/-- The output's directory `dir`, by its real path, if a link may be
+staged there; else why not (PR #43's second review). A staged image is
+checked and then published from a directory that the build must be able
+to keep to itself, and no file operation here is relative to a
+directory descriptor; so the staging needs every directory on the real
+path of the output's directory, `/` to it, to be one that no other user
+can rename or remove entries of (`unstableReason`). Each is looked at
+with `lstat`, numerically: once they all are such directories, none can
+be changed by another user (but root) before or after the check, so the
+real path names the same directory for the whole build. -/
+def stableDir (dir : String) : IO (Except String String) := do
+  let real ← match ← (IO.FS.realPath dir).toBaseIO with
+    | .ok r => pure r.toString
+    | .error e => return .error s!"its directory {dir} cannot be resolved: {e}"
+  let euid ← effectiveUid
+  for d in dirChain real do
+    match ← entryInfo d with
+    | none => return .error s!"{d} cannot be examined"
+    | some e =>
+      if let some why := unstableReason euid e then
+        return .error s!"{d} {why}, so another user could replace the staged image between its check and its publication"
+  return .ok real
+
+/-- The staging directory's metadata as made (PR #43's second review): a
+directory owned by `euid`, private to it (permission bits 0700; a
+set-group-ID bit inherited from a parent is allowed: it grants nothing). -/
+def privateStaging (euid : Nat) (e : EntryInfo) : Bool :=
+  isDirMode e.mode && e.uid == euid && e.mode &&& 0o777 == 0o700
+
+/-- A private staging directory (`stagingPath`): its path, the
+directory made there (`entryInfo`), and the output's path in the same
+real directory, so that every later use checks that the entry at the path
+is still that directory (PR #43's first review; defence in depth, with
+`stableDir`'s rule). -/
 structure Staging where
   dir : String
-  id : String
+  id : EntryInfo
+  final : String
 
 /-- The staged image in the staging directory. -/
 def Staging.path (s : Staging) : String := (System.FilePath.mk s.dir / stagedName).toString
 
 /-- The entry at the staging directory's path is still the directory
 made there (not a replacement, nor a symbolic link to another). -/
-def Staging.ours (s : Staging) : IO Bool := return (← entryId s.dir) == some s.id
+def Staging.ours (s : Staging) : IO Bool := return (← entryInfo s.dir) == some s.id
 
 /-- Remove what the staging made, and nothing else (PR #43's first
 review): no recursive removal and no symbolic link followed. Only if
@@ -834,23 +923,26 @@ not followed), then the directory, by `rmdir` (which removes only an
 empty directory, and never follows a link). Anything else is left. -/
 def Staging.cleanup (s : Staging) : IO Unit := do
   unless ← s.ours do return
-  if (← entryId s.path).isSome then
+  if (← entryInfo s.path).isSome then
     try IO.FS.removeFile s.path catch _ => pure ()
   try IO.FS.removeDir s.dir catch _ => pure ()
 
-/-- Publish the staged image at `final`, by `rename`, if the staging
-directory is still the one made (`ours`); else refuse (the file checked
-might not be the file there). -/
-def Staging.publish (s : Staging) (final : String) : IO Unit := do
+/-- Publish the staged image at the output (`final`, in the same real
+directory; `shown` is the output's name for diagnostics), by `rename`, if
+the staging directory is still the one made (`ours`); else refuse (the
+file checked might not be the file there). -/
+def Staging.publish (s : Staging) (shown : String) : IO Unit := do
   unless ← s.ours do
-    die s!"lean-cc: {final}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
-  IO.FS.rename s.path final
+    die s!"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
+  IO.FS.rename s.path s.final
 
 /-- The staging of a link to `out`, reserved and private (PR 21's
 eleventh review): a fresh directory `.lean-cc-XXXXXX` in `out`'s
 directory (so that publishing the image is a `rename` within one file
-system), made by `mktemp -d`, which creates it with mode 0700, so no
-other user can create, replace or change an entry in it; in it the file
+system), by its real path, which must be kept stable (`stableDir`; PR
+#43's second review: else the build is refused), made by `mktemp -d`,
+which creates it with mode 0700, so no other user can create, replace or
+change an entry in it (checked: `privateStaging`); in it the file
 `stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by `reserve`),
 which the linker then writes, the check reads and the rename publishes.
 Only `mktemp`'s terminating newline is stripped from its output (PR #43's
@@ -860,17 +952,22 @@ the file fails, the directory is removed (`Staging.cleanup`); otherwise
 def stagingPath (out : String)
     (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew) : IO Staging := do
   let fp := System.FilePath.mk out
+  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
   let dir := (fp.parent.map (·.toString)).getD ""
   let dir := if dir.isEmpty then "." else dir
-  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", dir, ".lean-cc-XXXXXX"] }
+  let real ← match ← stableDir dir with
+    | .ok r => pure r
+    | .error why => die s!"lean-cc: {out}: a checked link is staged only in a directory no other user can change, and {why}; refused (docs/DRIVER.md, *Staging*)"
+  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", real, ".lean-cc-XXXXXX"] }
   if r.exitCode != 0 then
     die s!"lean-cc: {out}: cannot create a private staging directory in {dir}: {r.stderr.trimAscii}"
   let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
-  let some id ← entryId d
+  let some id ← entryInfo d
     | do (try IO.FS.removeDir d catch _ => pure ()); die s!"lean-cc: {out}: cannot identify the staging directory {d}"
-  let s : Staging := { dir := d, id }
-  unless id.endsWith ":directory" do
-    die s!"lean-cc: {out}: the staging path {d} is not a directory"
+  let s : Staging := { dir := d, id, final := (System.FilePath.mk real / base).toString }
+  unless privateStaging (← effectiveUid) id do
+    s.cleanup
+    die s!"lean-cc: {out}: the staging path {d} is not a private directory of this user (mode 0700)"
   -- Reserved: created here, failing if anything is at that name.
   try reserve s.path
   catch e => s.cleanup; throw e

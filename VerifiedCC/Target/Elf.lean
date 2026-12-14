@@ -972,7 +972,14 @@ def lookupTableErrors (strs : Section) : R Unit := do
         -- up among the loaded dependencies and stops before `e_entry` when
         -- there is none (PR 21's eleventh review): it must be one of the
         -- `DT_NEEDED` entries, by name.
-        unless (str f.bytes strs.index strs off).toOption.any needed.contains do
+        -- A name with a dynamic string token (`$ORIGIN`, `$LIB`,
+        -- `$PLATFORM`: any `$`) is expanded before its object is loaded,
+        -- and the object is known by the expansion, while `vn_file` is
+        -- compared as it is (PR #43's second review): never a match.
+        let file := (str f.bytes strs.index strs off).toOption
+        if file.any (·.contains '$') then
+          throw (.dynamic s!"{nm}: entry {i}'s file has a dynamic string token ($), which the loader expands in DT_NEEDED but compares unexpanded in a version requirement")
+        unless file.any needed.contains do
           throw (.dynamic s!"{nm}: entry {i}'s file is not one of the DT_NEEDED dependencies")
       let cnt := f.secWord s (p + cntOff) 2
       if cnt == 0 then throw (.dynamic s!"{nm}: entry {i} has no auxiliary entry")

@@ -2530,9 +2530,48 @@ both make the self-test fail). The existing mutations
 |---|---|---|---|---|
 | `p43-staging-cleanup-ours` | Driver/Build | Staging.cleanup: through a replaced entry | tests/lean/DriverTests `staging_cleanup` | not measured |
 | `p43-staging-publish-ours` | Driver/Build | Staging.publish: from a replaced entry | tests/lean/DriverTests `staging_cleanup` | not measured |
-| `p43-staging-newline` | Driver/Build | stagingPath: mktemp's output trimmed both sides | tests/lean/DriverTests `staging_cleanup` | not measured |
 | `p43-staging-reserve-cleanup` | Driver/Build | stagingPath: a failed reservation leaves the directory | tests/lean/DriverTests `staging_cleanup` | not measured |
 | `p43-staging-mode` | Driver/Build | stagingPath: the directory mode 750 | tests/lean/DriverTests `staging_name_short` | tests/run.sh (not measured) |
 | `p43-replay-mixed` | Driver/CheckImage | replayForeign: derived with registry units | tests/lean/DriverTests `replay_foreign` | not measured |
 | `p43-c-linker-query` | Driver/Build | linkRefusal: C with -Wl,--version not refused | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
 | `p43-elf-verneed-offset` | Target/Elf | lookupTableErrors: vn_file compared by offset | Target/ElfTests `dyn_verneed_file` | not measured |
+
+## PR #43, Codex round 2
+
+A checked link is staged only where every directory on the real path of
+the output's directory, from `/`, is one no other user can rename or
+remove entries of (`Build.stableDir`, `unstableReason`, `dirChain`): a
+directory owned by the user or root, writable by neither group nor
+others unless sticky; examined with `lstat` numerically
+(`entryInfo`, `parseEntryInfo`: `stat`'s `%f`, in the C locale), so a
+non-English locale no longer breaks the staging. The staging is made in
+that real path, its directory recorded and required to be the user's
+with permission bits 0700 (`privateStaging`), and the output published
+in the same real directory (`Staging.final`). A `vn_file` with a dynamic
+string token (`$`) is refused (`Elf.File.lookupTableErrors`). Inherited
+elision (`scripts/StatementDeps.lean`) applies only to the exact wrapper
+occurrence (`constCount`: once, as the head of the value it wraps), and
+only up to the last wrapper eliding something the statement elides;
+self-tested in `scripts/statement-deps.sh` (cases J to M), and its two
+mutations (the occurrence check disabled; every tracked head a wrapper
+again) run by hand: each makes the self-test fail. `p43-staging-newline`
+is retired: `mktemp` is now given an absolute real path, so its output
+starts with `/` and trimming it as well is an equivalent mutant (the
+leading-space case is still tested, in `staging_cleanup`). The existing
+mutations `p43-staging-cleanup-ours`, `p43-staging-publish-ours`,
+`p43-staging-mode`, `r11-elf-verneed-file` and `p43-elf-verneed-offset`
+were updated for the changed text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43r2-stable-chain` | Driver/Build | stableDir: the parents not examined | tests/lean/DriverTests `staging_stable` | not measured |
+| `p43r2-stable-real` | Driver/Build | stableDir: the path as given, not the real path | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43r2-stable-owner` | Driver/Build | unstableReason: another user's directory accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-stable-group` | Driver/Build | unstableReason: group-writable accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-stable-other` | Driver/Build | unstableReason: other-writable accepted | tests/lean/DriverTests `staging_stable_rule` | tests/run.sh (not measured) |
+| `p43r2-stable-sticky` | Driver/Build | unstableReason: a sticky directory refused | tests/lean/DriverTests `staging_stable` | tests/run.sh (not measured) |
+| `p43r2-stable-symlink` | Driver/Build | unstableReason: a non-directory accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-numeric-mode` | Driver/Build | parseEntryInfo: the mode read as decimal | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-private-owner` | Driver/Build | privateStaging: another user's directory | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-private-mode` | Driver/Build | privateStaging: mode 0701 accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-elf-verneed-token` | Target/Elf | lookupTableErrors: a tokenised vn_file matched as written | Target/ElfTests `dyn_verneed_file` | not measured |

@@ -727,7 +727,10 @@ The model:
   every `DT_HASH` chain a bucket reaches ends at index 0, PR 21's ninth
   review; `DT_VERSYM` present exactly when `DT_VERNEED` or `DT_VERDEF`
   is, PR 21's tenth review; each `DT_VERNEED` entry's `vn_file` one of
-  the `DT_NEEDED` entries, PR 21's eleventh review);
+  the `DT_NEEDED` entries by name, PR 21's eleventh review and PR #43's
+  first, and without a dynamic string token, `$`, which the loader
+  expands in `DT_NEEDED` but compares unexpanded in `vn_file`, PR #43's
+  second review);
   the program-header table mapped from the file by the first `PT_LOAD`,
   and by no other (Linux passes the last `PT_LOAD` whose file range
   contains `e_phoff` as `AT_PHDR`; PR 21's tenth review),

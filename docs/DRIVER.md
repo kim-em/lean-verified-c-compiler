@@ -370,19 +370,31 @@ write the file named there).
 
 The checked link is written to a staging path in a private directory of
 the output's directory (`Driver.stagingPath`: `.lean-cc-XXXXXX/image`,
-the directory made by `mktemp -d` with mode 0700 and the file created
-exclusively in it before the link, so that no other user can replace
-the file between the check and the publication; the directory's
-identity, `lstat`'s device, inode, owner and type, is recorded, and the
-check, the rename and the cleanup go ahead only while the entry at its
-path is still that directory (`Driver.Staging`: PR #43's first review:
-a user who can rename entries in the output's directory can replace the
-directory's entry, not its contents); the cleanup removes only the file
-it made and the directory, by `unlink` and `rmdir`, never recursively
-and never through a symbolic link. A window remains between that check
-and the `rename` in a directory where other users can rename entries
-(group or world writable without the sticky bit), where they could
-replace the published output anyway; short and independent
+in the real path of the output's directory, the directory made by
+`mktemp -d` with mode 0700 and the file created exclusively in it before
+the link, so that no other user can replace the file between the check
+and the publication. *Staging*: a checked link is staged only where the
+build can keep the directory to itself, as no file operation of the
+driver is relative to a directory descriptor (PR #43's second review).
+Every directory on the real path of the output's directory, from `/`,
+must be one no other user can rename or remove entries of
+(`Driver.stableDir`, `unstableReason`): a directory (examined with
+`lstat`, numerically, so in any locale) owned by the user or root and
+writable by neither its group nor others, or sticky (as `/tmp` is: only
+an entry's owner, the directory's owner or root may rename or remove
+it); otherwise the build is refused, with the directory and the reason,
+before anything is written. A directory with an access control list
+granting another user write access shows as group-writable (its mask),
+so it is refused too. Root is trusted. Within that rule nothing on the
+path can change under the build, so the staging, the check, the cleanup
+and the rename all name the same directories. As defence in depth, the
+staging directory's identity, `lstat`'s device, inode, owner and mode,
+is recorded and must be the user's with permission bits 0700
+(`Driver.privateStaging`), and the check, the rename and the cleanup go
+ahead only while the entry at its path is still that directory
+(`Driver.Staging`: PR #43's first review); the cleanup removes only the
+file it made and the directory, by `unlink` and `rmdir`, never
+recursively and never through a symbolic link. The path is short and independent
 of the output's name, so an output name near the file system's length
 limit still fits; PR 21's ninth and eleventh reviews) and renamed to the
 output only after the check passes (the directory is then removed); when the link or the check fails, the staged file is removed, so

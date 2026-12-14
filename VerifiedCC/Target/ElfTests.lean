@@ -1220,7 +1220,8 @@ and the version requirement's `vn_file` at `vnFile`. -/
 def vnF (needed : List Nat) (vnFile : Nat) : Elf.File :=
   let f := lkF (bytes := lkBytes (vnFile := vnFile))
     (tags := (dynTagsOk.filter (·.1 != 1)) ++ needed.map (1, ·) ++ lkTags)
-  let strs := [0] ++ "liba".toUTF8.toList ++ [0] ++ "liba".toUTF8.toList ++ [0] ++ "libx".toUTF8.toList ++ [0]
+  let strs := [0] ++ "liba".toUTF8.toList ++ [0] ++ "liba".toUTF8.toList ++ [0] ++ "libx".toUTF8.toList ++ [0] ++
+    "$A".toUTF8.toList ++ [0]
   let b := f.bytes.toList
   { f with bytes := ⟨(b.take 0x128 ++ strs ++ b.drop (0x128 + strs.length)).toArray⟩ }
 
@@ -1230,7 +1231,10 @@ object a `DT_VERNEED` entry's `vn_file` names is not loaded. `vn_file`
 naming `liba`, the one `DT_NEEDED`, passes, also at another offset of the
 same name (names are compared, not offsets; PR #43's first review);
 naming `libx` (a string of the table, but no dependency) or the empty
-string is refused, and passes once `libx` is a `DT_NEEDED` entry too. -/
+string is refused, and passes once `libx` is a `DT_NEEDED` entry too.
+A name with a dynamic string token (`$A`, at offset 16) is refused even
+as a `DT_NEEDED` entry (PR #43's second review: the loader knows the
+object by the expansion, and compares `vn_file` unexpanded). -/
 theorem dyn_verneed_file : True := by
   run_tac expectEq (dynErr (vnF [1] 1)) none
   run_tac expectEq (dynErr (vnF [1] 6)) none
@@ -1239,6 +1243,9 @@ theorem dyn_verneed_file : True := by
   run_tac expectEq (dynErr (vnF [1] 0)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
   run_tac expectEq (dynErr (vnF [1, 11] 11)) none
   run_tac expectEq (dynErr (vnF [] 1)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
+  run_tac expectEq (dynErr (vnF [1, 16] 16)) <|
+    (some (.dynamic "DT_VERNEED: entry 0's file has a dynamic string token ($), which the loader expands in DT_NEEDED but compares unexpanded in a version requirement"))
+  run_tac expectEq (dynErr (vnF [16] 1)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
   trivial
 
 end VerifiedCC.Target.ElfTests
