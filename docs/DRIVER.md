@@ -345,7 +345,7 @@ ninth and tenth reviews; `-r`, `-c`, `-S`, `-E` and the queries such as
 `-print-*`, `--version` and `-dumpversion` link no executable and are
 not affected); `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
-`-I`, `-include`, `-std=`, `-w`, given to `--check-image`, which replays
+`-I`, `-include`, `-std=`, `-w`, `-pthread`, given to `--check-image`, which replays
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`).
 

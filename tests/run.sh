@@ -245,6 +245,18 @@ printf '#ifndef VAL\n#define VAL 1\n#endif\nint main(void) { return VAL; }\n' > 
   && pass "--check-image --c-unit -DVAL=2 checks a unit compiled with -DVAL=2" || fail "--check-image -DVAL=2: $(head -3 "$out/stage.err")"
 "$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" 2>/dev/null \
   && fail "--check-image without -DVAL=2 must reject the unit compiled with it" || pass "--check-image without the unit's -DVAL=2 rejects it"
+#     ... and -pthread (_REENTRANT; PR 50's first review): a unit compiled
+#     separately with -pthread, linked by the driver from its object (as
+#     build systems link), is checked with -pthread, and not without it.
+printf '#ifdef _REENTRANT\nint main(void) { return 3; }\n#else\nint main(void) { return 4; }\n#endif\n' > "$out/stage/pth.c"
+"$cc" -pthread -c "$out/stage/pth.c" -o "$out/stage/pth.o" \
+  && "$cc" -pthread -no-pie -Wl,-z,now -Wl,--emit-relocs "$out/stage/pth.o" -o "$out/stage/pth" 2>/dev/null \
+  || fail "--check-image -pthread: the separate compile and link"
+"$cc" --check-image="$out/stage/pth" --c-unit="$out/stage/pth.c" -pthread 2>"$out/stage.err" \
+  && pass "--check-image --c-unit -pthread checks a unit compiled separately with -pthread" || fail "--check-image -pthread: $(head -3 "$out/stage.err")"
+"$cc" --check-image="$out/stage/pth" --c-unit="$out/stage/pth.c" 2>/dev/null \
+  && fail "--check-image without -pthread must reject the unit compiled with it" || pass "--check-image without the unit's -pthread rejects it"
+
 
 # --- PR 21's fifth review: the delivery path.
 r5="$out/r5"; mkdir -p "$r5"

@@ -439,7 +439,7 @@ theorem tagOf_distinct : True := by
 (`CheckImage.frontendArg`, PR 21's fourth review): `-DVAL=2` and the
 other frontend options are taken, other words are not. -/
 def frontendArgCases : List Bool :=
-  ["-DVAL=2", "-UX", "-Iinc", "-std=c11", "-w", "-D", "-O2", "--unit=x"].map CheckImage.frontendArg
+  ["-DVAL=2", "-UX", "-Iinc", "-std=c11", "-w", "-D", "-O2", "--unit=x", "-pthread", "-pthreads"].map CheckImage.frontendArg
 
 def replayedMacros : Option Nat :=
   match parse ["-DVAL=2"] with
@@ -447,7 +447,7 @@ def replayedMacros : Option Nat :=
   | .error _ => none
 
 theorem check_image_frontend_args : True := by
-  run_tac expectEq frontendArgCases [true, true, true, true, true, false, false, false]
+  run_tac expectEq frontendArgCases [true, true, true, true, true, false, false, false, true, false]
   run_tac expectEq replayedMacros (some 1)
   trivial
 

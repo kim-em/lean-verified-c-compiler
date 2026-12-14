@@ -4736,6 +4736,17 @@ MUTATIONS += [
          test=("tests/lean/DriverTests.lean", "pthread_reentrant")),
 ]
 
+# --- PR 50's first review: --check-image replays -pthread for its
+# --c-units (Driver.CheckImage.frontendArg), against tests/lean/DriverTests.lean.
+MUTATIONS += [
+    dict(id="m5d-checkimage-pthread",
+         what="CheckImage.frontendArg: --check-image does not take -pthread, so a unit compiled with it "
+              "cannot be checked as compiled",
+         file="Driver/CheckImage.lean",
+         hunks=[('    a.startsWith "-std=" || a == "-w" || a == "-pthread"\n', '    a.startsWith "-std=" || a == "-w"\n')],
+         test=("tests/lean/DriverTests.lean", "check_image_frontend_args")),
+]
+
 
 JUMPTESTS = "VerifiedCC/C/SemTestsJump.lean"
 MUTATIONS += [
