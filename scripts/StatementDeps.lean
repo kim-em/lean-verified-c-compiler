@@ -45,8 +45,14 @@ constants are named in a committed file (`--elide=FILE`, lines
 `THEOREM CONSTANT`, `#` comments), per theorem, itself under review: eliding a semantic definition would hide
 it from this check. That the hypothesis `compile P = .ok out` is satisfiable
 is the totality theorem's business, not this check's. An elided constant
-may occur only in the statement itself and in other elided types: if a
-listed definition uses it, its body matters and the listing fails.
+may occur only in the statement itself, in other elided types and in
+another tracked statement (a definition named in the elision file) that
+elides it too: if any other listed definition uses it, its body matters
+and the listing fails. (Issue #27: `TotalIntakeStatement` is
+`TotalStatement` of the intake predicates; `TotalStatement` elides
+`compileUnit` in its own listing, so `TotalIntakeStatement` may elide it
+as well, and its listing no longer follows the compiler's
+implementation.)
 
 Usage:
 `lake env lean --run scripts/StatementDeps.lean OUTDIR MODULES [--elide=FILE] NAME...`,
@@ -282,7 +288,8 @@ def successors (ci : ConstantInfo) : Array Name :=
   | .quotInfo q => q.type.getUsedConstants
 
 /-- The listing for theorem `thm`, or an error. -/
-def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (Array String) := do
+def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Except String (Array String) := do
+  let elide := (elideAll.find? thm).getD {}
   -- A theorem's statement is its type. A statement not yet proved is a
   -- definition of it (`Main/Correctness.lean`, `…Statement : Prop`, or a
   -- function to `Prop` of its parameters): its type and value. The
@@ -315,8 +322,13 @@ def depsOf (env : Environment) (elide : NameSet) (thm : Name) : Except String (A
     else
       out := out.push (toString n, s!"{n} {kindOf ci} {fingerprint ci} {mod}")
       let succ := successors ci
-      -- An elided body may matter only where the statement itself uses it.
-      if let some e := succ.find? elide.contains then
+      -- An elided body may matter only where the statement itself uses it,
+      -- or another tracked statement that elides it too (issue #27:
+      -- `TotalIntakeStatement` unfolds to `TotalStatement`, whose own
+      -- listing elides `compileUnit`; that definition is listed here with
+      -- its body, which names `compileUnit` only).
+      let ownElide := (elideAll.find? n).getD {}
+      if let some e := succ.find? fun c => elide.contains c && !ownElide.contains c then
         throw s!"elided constant {e} is used by {n}, so its body is part of the statement's meaning"
       work := work ++ succ
   let sorted := out.qsort (fun a b => a.1 < b.1)
@@ -353,7 +365,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   IO.FS.createDirAll outDir
   let mut ok := true
   for s in names do
-    match depsOf env ((elide.find? s.toName).getD {}) s.toName with
+    match depsOf env elide s.toName with
     | .error e => IO.eprintln s!"statement-deps: {e}"; ok := false
     | .ok lines =>
       let header := s!"# Constants the statement of {s} depends on (scripts/StatementDeps.lean).\n\

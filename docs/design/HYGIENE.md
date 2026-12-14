@@ -161,9 +161,18 @@ code-generator change a statement change. So
 lines), constants listed with kind `elided`, by name and type fingerprint
 only, whose bodies are not followed; for these two theorems,
 `Codegen.compile`. The types they mention (`Prog`, `Output`, ...) are
-still followed. An elided constant may occur only in the statement itself:
-if any listed definition uses it, its body matters and the listing fails
-(self-tested). So `tiny_spike_correct` elides nothing: its statement is
+still followed. An elided constant may occur only in the statement itself,
+or in another tracked statement (a definition named in `elided.txt`) that
+elides it too: if any other listed definition uses it, its body matters
+and the listing fails (self-tested). The second case is a statement that
+unfolds to another (issue #27): `TotalIntakeStatement` and
+`TotalWTStatement` are `TotalStatement` of their predicates, which
+elides `compileUnit` in its own listing; they elide it too, so
+`TotalStatement` is listed with its body (which names `compileUnit`) and
+`compileUnit`'s body is not followed, and their goldens move only when
+the statements, `TotalStatement` or the predicates change (self-tested:
+a nested statement's elided body may change; without the inner
+statement's own elision the listing is refused). So `tiny_spike_correct` elides nothing: its statement is
 about `CodegenProof.tinyOut`, the code `compile` produces for `tinyProg`,
 and its list includes the whole code generator. The elision list is part
 of what the reviewer reviews: eliding a semantic definition would hide

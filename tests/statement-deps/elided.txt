@@ -14,6 +14,11 @@ VerifiedCC.Spike.EndToEnd.spike_no_stuck VerifiedCC.Spike.Codegen.compile
 # Milestone 3: the statements mention the compiler only in the success
 # hypothesis (`LinkedFrom compileUnit …`, `compileUnit o p = .ok obj`).
 VerifiedCC.Main.TotalStatement VerifiedCC.Compile.compileUnit
+# TotalIntakeStatement and TotalWTStatement are TotalStatement of their
+# predicates: TotalStatement, which elides compileUnit itself, is listed
+# with its body, and compileUnit's body is not followed (issue #27).
+VerifiedCC.Main.TotalIntakeStatement VerifiedCC.Compile.compileUnit
+VerifiedCC.Main.TotalWTStatement VerifiedCC.Compile.compileUnit
 VerifiedCC.Main.RefinesStatement VerifiedCC.Compile.compileUnit
 VerifiedCC.Main.NoStuckStatement VerifiedCC.Compile.compileUnit
 VerifiedCC.Main.SafeStatement VerifiedCC.Compile.compileUnit

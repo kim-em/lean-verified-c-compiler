@@ -165,4 +165,27 @@ elif ! out=$(lake env lean --run scripts/StatementDeps.lean "$scratch/C" Verifie
     --elide="$scratch/elide" probeThm 2>&1) && grep -q "elided constant probeCompile is used by probeSem" <<<"$out"; then
   echo "PASS statement-deps selftest: elided body used by a semantic definition is refused"
 else echo "FAIL statement-deps selftest: elided body used by a semantic definition was accepted"; status=1; fi
+# Issue #27: a statement that unfolds to another tracked statement may
+# elide what that one elides (probeTop is probeStmt, which elides
+# probeCompile): listed, and a changed compiler body leaves it the same;
+# when probeStmt does not elide probeCompile itself, refused.
+for v in A B; do
+  if [ $v = A ]; then body='n + 1'; else body='1 + n'; fi
+  printf '%s\n' "def probeCompile (n : Nat) : Nat := $body" 'def probeSem (n : Nat) : Prop := n > 0' \
+    'def probeStmt : Prop := ∀ n, probeSem (probeCompile n)' 'def probeTop : Prop := probeStmt ∧ True' > "$probe"
+  printf 'probeTop probeCompile\nprobeStmt probeCompile\n' > "$scratch/elide2"
+  lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 &&
+    lake env lean --run scripts/StatementDeps.lean "$scratch/E$v" VerifiedCC.StatementDepsProbe \
+      --elide="$scratch/elide2" probeTop probeStmt >/dev/null ||
+    { echo "FAIL statement-deps selftest: nested-statement elision probe $v"; status=1; }
+done
+if [ -r "$scratch/EA/probeTop.txt" ] && grep -q '^probeCompile elided' "$scratch/EA/probeTop.txt" &&
+    grep -q '^probeStmt def' "$scratch/EA/probeTop.txt" && cmp -s "$scratch/EA/probeTop.txt" "$scratch/EB/probeTop.txt"; then
+  echo "PASS statement-deps selftest: a statement unfolding to a tracked statement elides what that one elides (same)"
+else echo "FAIL statement-deps selftest: nested-statement elision"; status=1; fi
+printf 'probeTop probeCompile\n' > "$scratch/elide3"
+if ! out=$(lake env lean --run scripts/StatementDeps.lean "$scratch/F" VerifiedCC.StatementDepsProbe \
+    --elide="$scratch/elide3" probeTop probeStmt 2>&1) && grep -q "elided constant probeCompile is used by probeStmt" <<<"$out"; then
+  echo "PASS statement-deps selftest: a definition that does not elide the constant itself still refuses it"
+else echo "FAIL statement-deps selftest: nested elision accepted without the inner statement's own elision"; status=1; fi
 exit $status
