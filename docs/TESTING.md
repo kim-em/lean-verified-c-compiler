@@ -900,19 +900,30 @@ The build tools get `tests/build-systems/lean-cc-wrap.sh` as `CC`: it
 runs lean-cc unchanged and records each invocation's arguments, working
 directory, diagnostics and exit status. Each invocation is judged on its
 own record, after a successful build as well as a failed one: a crash, a
-signal, a timeout, an internal error or a preprocessor-subprocess failure
-(`[cpp.failed]` and the other `cpp.*` infrastructure diagnostics) fails,
-whatever expected rejections the same build has, and a rejection's slice
-reasons must match its own `[unsupported.*]` lines. Provenance is shown
+signal, a timeout, an internal error, a preprocessor-subprocess failure
+(`[cpp.failed]` and the other `cpp.*` infrastructure diagnostics) or a
+host tool's crash that lean-cc reports with its own status 1 (`'gcc'
+failed with exit status 139`) fails, whatever expected rejections the same
+build has. Every invocation that exits 1 needs a recognised reason: a
+clean rejection, whose slice reasons match its own intake-id lines and
+whose frontend rejection has its error with an id (source paths may
+contain spaces), or, in a configure step only, a host tool's status 1 (a
+probe that compiled and failed at the link) or gcc's "no input files" (CMake
+runs the compiler without input to identify it). Provenance is shown
 positively: every object in a build tree must be an output path that a
 successful lean-cc invocation recorded, and must carry lean-cc's local
 `__vcc_` symbols, so a gcc object (even with `-fno-ident`) or a copied one
-fails. The negative configure-time probes (`mini_no_such_function`) must
+fails; it is checked in every build, the Meson default build and the
+real projects included. The negative configure-time probes (`mini_no_such_function`) must
 compile and be refused by the linker, not the compiler. Meson's default
 build must fail exactly on its `-fPIC` and `-g` refusals. expat's gcc
 control runs on a separate unpacked copy, both configures run with
 `--disable-maintainer-mode`, and both copies' `configure` are checked
-against `tests/MANIFEST` afterwards, so a regenerated script fails.
+against `tests/MANIFEST` afterwards, so a regenerated script fails. Each
+real project's cached record is first copied to a private snapshot, which
+is verified, and every tree a build uses is copied from that snapshot,
+never from the cache. After `mini.h` is touched, Autoconf's `make check`
+and Meson's `ninja` must rebuild every object (all four include it).
 
 Deletion is safe by construction (PR 50's second review): the harness
 and the self-tests remove only directories they made with `mktemp -d` in
@@ -920,14 +931,15 @@ the same run (one helper, which refuses any other path). A caller's
 `OUTDIR` is never deleted or emptied: it must not exist (it is then
 created) or be an empty real directory, checked after stripping trailing
 slashes and resolving its parent; a symbolic link (with or without a
-trailing slash), a file or a non-empty directory is refused. The harness
+trailing slash), a file, a non-empty directory or one that cannot be
+listed is refused. The harness
 verifies the pinned trees against the checked-in `tests/MANIFEST`
 whatever `BENCH_MANIFEST` says, pins CMake's generator (`Unix
 Makefiles`), bounds the demonstration programs with a timeout, and, under
 `BUILD_SYSTEMS_REQUIRE=toy` (CI) or `toy,real` (nightly), fails a part
 that cannot run instead of skipping it. `tests/build-systems/selftest.sh`
-(run by `tests/run.sh`) tests each of these (PR 50's first and second
-reviews).
+(run by `tests/run.sh`) tests each of these (PR 50's first, second and
+third reviews).
 
 There is no fallback to another compiler (PLAN.md, *Goal*: "There is no
 fallback path that would hide a failure"; *Testing* item 7: zero

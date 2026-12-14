@@ -68,6 +68,10 @@ for spelling in "$base/link" "$base/link/" "$base/link//" "$base/elink/"; do
   elif [ -f "$base/target/precious" ] && [ -z "$(ls -A "$base/emptytarget")" ]; then ok "prepare_outdir refuses the symbolic link spelled ${spelling#"$base"/}, and touches nothing"
   else bad "prepare_outdir refused $spelling but changed its target"; fi
 done
+mkdir "$base/unlisted"; echo keep > "$base/unlisted/precious"; chmod 300 "$base/unlisted"
+prepare_outdir "$base/unlisted" 2>/dev/null && bad "prepare_outdir accepts a non-empty directory it cannot list" \
+  || ok "prepare_outdir refuses a directory it cannot list (write and search, no read permission)"
+chmod 700 "$base/unlisted"
 echo x > "$base/file"; prepare_outdir "$base/file" 2>/dev/null && bad "prepare_outdir accepts a file" || ok "prepare_outdir refuses a file"
 prepare_outdir "$base/no/such/parent" 2>/dev/null && bad "prepare_outdir accepts a missing parent" || ok "prepare_outdir refuses a missing parent"
 prepare_outdir "$base/fresh/" && [ "$OUTDIR_RESOLVED" = "$(realpath "$base")/fresh" ] && [ -d "$base/fresh" ] \
@@ -114,7 +118,17 @@ clean_failure "cpp" "$I" 2; expect fail "clean_failure: a preprocessor failure (
 configure_ok "cpp" "$I"; expect fail "configure_ok: a preprocessor failure during configure fails"
 inv norej; LEANCC_REAL=/bin/false "$wrap" -c x.c 2>/dev/null
 clean_failure "norej" "$I" 2; expect fail "clean_failure: a failing invocation with no rejection fails"
-configure_ok "norej" "$I"; expect pass "configure_ok: a probe that fails for its own reasons is not a failure"
+configure_ok "norej" "$I"; expect fail "configure_ok: a probe that fails with no recognised reason fails"
+inv linkfail; fake_rec "$I" 1 "/usr/bin/ld: x.o: in function \`main':\n(.text+0x2e): undefined reference to \`nosuch'\ncollect2: error: ld returned 1 exit status\nlean-cc: 'gcc' failed with exit status 1\n"
+configure_ok "linkfail" "$I"; expect pass "configure_ok: a probe that compiled and failed at the link (status 1) is not a failure"
+inv noinput; fake_rec "$I" 1 "lean-cc: no input files\n"
+configure_ok "noinput" "$I"; expect pass "configure_ok: an invocation without input (CMake's identification) is gcc's answer, not a failure"
+inv hostcrash; fake_rec "$I" 1 "lean-cc: 'gcc' failed with exit status 139\n"
+configure_ok "hostcrash" "$I"; expect fail "configure_ok: a host tool's crash (status 139), reported with lean-cc's status 1, fails"
+inv cfgfe; fake_rec "$I" 1 "lean-cc: conftest.c: rejected by lean-c-frontend\n"
+configure_ok "cfgfe" "$I"; expect fail "configure_ok: a probe's frontend rejection without its error fails"
+inv spaces; fake_rec "$I" 1 "/a b/y.c:3:4: error: a for statement [slice1.stmt]\nlean-cc: /a b/y.c: outside the first slice (1 reason above)\n"
+clean_failure "spaces" "$I" 2; expect pass "clean_failure: a rejection of a source whose path has a space is recognised"
 inv crashcfg; LEANCC_REAL="$out/crash.sh" "$wrap" -c x.c 2>/dev/null
 configure_ok "crashcfg" "$I"; expect fail "configure_ok: a crash during configure fails"
 inv lost; rej; fake_rec "$I" 1 "lean-cc: y.c: outside the first slice (2 reasons above)\n"
@@ -154,6 +168,11 @@ objects_by_lean "fake" "$tf" 0 "$I"; expect fail "objects_by_lean: gcc behind th
 newdir tree-empty
 objects_by_lean "empty" "$D" 1 "$L"; expect fail "objects_by_lean: no objects where at least one is expected fails"
 
+# --- Every object is rebuilt after the header changes.
+newdir rebuilt; touch "$D/a.o"; sleep 1; touch "$D/stamp"; sleep 1; mkdir "$D/sub"; touch "$D/sub/b.o"
+rebuilt_after "stale" "$D" "$D/stamp" 2; expect fail "rebuilt_after: an object older than the header change fails"
+touch "$D/a.o"; rebuilt_after "fresh" "$D" "$D/stamp" 2; expect pass "rebuilt_after: every object rebuilt passes"
+
 # --- The negative probe reached the linker.
 inv probe-link; fake_rec "$I" 1 "/usr/bin/ld: conftest.o: in function \`main':\nconftest.c:(.text+0x5): undefined reference to \`mini_no_such_function'\ncollect2: error: ld returned 1 exit status\n"
 probe_reached_linker "link" "$I" mini_no_such_function; expect pass "probe_reached_linker: an undefined reference at the link passes"
@@ -186,7 +205,7 @@ printf '[zlib]\nkind: tool\nupstream: x\nrevision: x\nlicence: x\nlicence-eviden
 mkdir -p "$fcache/zlib/unpacked"; cp "$fk/zlib-1.3.1.tar.gz" "$fcache/zlib/"
 tar -C "$fcache/zlib/unpacked" -xzf "$fk/zlib-1.3.1.tar.gz"
 if BENCH_CACHE="$fcache" BENCH_MANIFEST="$fk/MANIFEST" "$root/bench/fetch.sh" --verify-only --kind=tool zlib > /dev/null 2>&1; then
-  if BENCH_CACHE="$fcache" BENCH_MANIFEST="$fk/MANIFEST" verify_record zlib > /dev/null 2>&1; then
+  if BENCH_MANIFEST="$fk/MANIFEST" verify_record zlib "$fcache" > /dev/null 2>&1; then
     bad "verify_record follows BENCH_MANIFEST: a tampered tree verifies"
   else ok "verify_record checks against tests/MANIFEST, not BENCH_MANIFEST (a tampered tree is refused)"; fi
 else bad "the overriding manifest's control: fetch.sh does not accept the fake tree"; fi

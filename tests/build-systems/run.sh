@@ -180,9 +180,10 @@ else
     grep -q "mini.h" "$ldir/.deps/arith.Po" || fail "autoconf: .deps/arith.Po does not list mini.h"
     sleep 1; touch "$d/src/mini.h" "$d/stamp"
     new_invocations "$d" inv-rebuild
-    if (cd "$ldir" && make > rebuild.log 2>&1) && [ "$ldir/arith.o" -nt "$d/stamp" ] && [ "$ldir/seq.o" -nt "$d/stamp" ]; then
-      pass "autoconf: touching mini.h rebuilds the objects that include it"
-    else fail "autoconf: the objects were not rebuilt after mini.h changed"; fi
+    # make check, so that the check program (check_PROGRAMS) is rebuilt
+    # too, before its image is checked (PR 50's third review).
+    (cd "$ldir" && timeout 1800 make check > rebuild.log 2>&1) || fail "autoconf: make check after mini.h changed: $(tail -3 "$ldir/rebuild.log")"
+    rebuilt_after autoconf "$ldir" "$d/stamp" 4
     build_ok "autoconf: the rebuild" "$LEANCC_INVOCATIONS"
     image_checks autoconf "$ldir" "$d/src" "$ldir/demo" "$ldir/test-mini"
   fi
@@ -237,6 +238,9 @@ else
     configure_ok "meson: setup with the defaults" "$LEANCC_INVOCATIONS"
     new_invocations "$d" inv-default-build
     (cd "$d" && timeout 1800 ninja -C default -k 0 > default-build.log 2>&1); brc=$?
+    # Provenance in this build too, whatever its outcome (PR 50's third
+    # review): all four objects on success.
+    objects_by_lean "meson: the default build" "$d/default" $(( brc == 0 ? 4 : 0 )) "$LEANCC_INVOCATIONS"
     if [ "$brc" -eq 0 ]; then pass "meson: lean-cc builds with Meson's defaults"; build_ok "meson: the default build" "$LEANCC_INVOCATIONS"
     else
       # Every failing invocation must be a refusal of -fPIC or -g, and
@@ -277,29 +281,34 @@ else
   else fail "meson: Ninja's dependency log differs from gcc's: $(diff "$d/lean-deps.txt" "$d/gcc-deps.txt" | head -3 | tr '\n' ' ')"; fi
   sleep 1; touch "$d/src/mini.h" "$d/stamp"
   new_invocations "$d" inv-rebuild
-  if (cd "$d/lean" && ninja > rebuild.log 2>&1) && [ "$d/lean/libmini.a.p/arith.c.o" -nt "$d/stamp" ] && [ "$d/lean/libmini.a.p/seq.c.o" -nt "$d/stamp" ]; then
-    pass "meson: touching mini.h rebuilds the objects that include it"
-  else fail "meson: no rebuild after mini.h changed"; fi
+  (cd "$d/lean" && timeout 1800 ninja > rebuild.log 2>&1) || fail "meson: ninja after mini.h changed: $(tail -3 "$d/lean/rebuild.log")"
+  rebuilt_after meson "$d/lean" "$d/stamp" 4
   build_ok "meson: the rebuild" "$LEANCC_INVOCATIONS"
   image_checks meson "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini"
 fi
 
 # --------------------------------------------------- Pinned real projects
 cache=${BENCH_CACHE:-"$root/.cache/bench"}
-# real NAME DIR TOOL...: the unpacked tree of a record, verified against
-# the checked-in manifest, copied to $out/real/NAME/src, when the record
-# is not skipped, is cached and the TOOLs are installed (skip otherwise;
-# a failure if required); returns 1 when the project is not to be built.
+# real NAME DIR TOOL...: when the record is not skipped, is cached and
+# the TOOLs are installed (skip otherwise; a failure if required), a
+# private snapshot of the cached record ($out/real/NAME/snapshot), then
+# verified against the checked-in manifest, and its tree copied to
+# $out/real/NAME/src. Every copy a build uses is made from the verified
+# snapshot (SNAP, the tree), never from the cache (PR 50's third review).
+# Returns 1 when the project is not to be built.
 real() {
   local name=$1 dir=$2 t; shift 2
   if skipped "$name"; then skip "$name" "$name: skipped (BUILD_SYSTEMS_SKIP)"; return 1; fi
   for t in "$@"; do command -v "$t" > /dev/null || { skip "$name" "$name: $t not installed"; return 1; }; done
   if ! [ -d "$cache/$name/unpacked/$dir" ]; then
     skip "$name" "$name: not fetched (bench/fetch.sh $name)"; return 1; fi
-  if ! verify_record "$name" > "$out/fetch-$name.log" 2>&1; then
+  mkdir -p "$out/real/$name/snapshot"
+  if ! cp -R "$cache/$name" "$out/real/$name/snapshot/$name"; then
+    fail "$name: the cached record could not be copied"; return 1; fi
+  if ! verify_record "$name" "$out/real/$name/snapshot" > "$out/fetch-$name.log" 2>&1; then
     fail "$name: the cached record does not verify against tests/MANIFEST: $(tail -2 "$out/fetch-$name.log")"; return 1; fi
-  mkdir -p "$out/real/$name"
-  if ! cp -R "$cache/$name/unpacked/$dir" "$out/real/$name/src"; then
+  SNAP="$out/real/$name/snapshot/$name/unpacked/$dir"
+  if ! cp -R "$SNAP" "$out/real/$name/src"; then
     fail "$name: the verified tree could not be copied"; return 1; fi
 }
 
@@ -310,7 +319,7 @@ if real expat expat-2.6.4 make; then
   # mode is off, so that neither regenerates the pinned configure (with
   # the host's Autoconf) for the other (PR 50's second review); the
   # copies' configure is checked after the builds.
-  mv "$d/src" "$d/src-gcc" && cp -R "$cache/expat/unpacked/expat-2.6.4" "$d/src" || fail "expat: the copies of the tree"
+  mv "$d/src" "$d/src-gcc" && cp -R "$SNAP" "$d/src" || fail "expat: the copies of the tree"
   cfg=(--disable-shared --disable-maintainer-mode --without-docbook --without-examples --without-tests)
   if (cd "$d/gcc" && timeout 1800 ../src-gcc/configure "${cfg[@]}" CC=gcc > configure.log 2>&1 && timeout 1800 make -C lib -j$jobs > build.log 2>&1); then
     pass "expat: the control (gcc) configures and builds the library"
@@ -330,10 +339,13 @@ if real expat expat-2.6.4 make; then
     # The check that decided it: AC_PROG_CC's C99 probe, run long before
     # the error.
     awk '/^configure:[0-9]+: checking /{p = /option to enable C99 features/} p' "$d/lean/config.log" > "$d/lean/decisive.log"
+    # The rejections need their diagnostics (PR 50's third review): each
+    # recorded invocation is a clean rejection (configure_ok above), and
+    # the decisive check's log shows the errors with their ids.
+    ids=$(grep -oE ': error: .*\[[a-z0-9]+\.[a-z0-9.-]+\]$' "$d/lean/decisive.log" | grep -oE '\[[a-z0-9.-]+\]$' | sort | uniq -c | awk '{printf " %s(%s)", $2, $1}')
     if grep -q "Expat requires a C99 compiler" "$d/lean/configure.log" && grep -q "option to enable C99 features... unsupported" "$d/lean/configure.log" \
-       && grep -qE "lean-cc: conftest\.c: (outside the first slice|rejected by lean-c-frontend)" "$d/lean/decisive.log"; then
+       && grep -qE "lean-cc: conftest\.c: (outside the first slice|rejected by lean-c-frontend)" "$d/lean/decisive.log" && [ -n "$ids" ]; then
       pass "expat: configure stops at \"Expat requires a C99 compiler\": Autoconf's C99 test program is rejected"
-      ids=$(grep -oE ': error: .*\[[a-z0-9]+\.[a-z0-9.-]+\]$' "$d/lean/decisive.log" | grep -oE '\[[a-z0-9.-]+\]$' | sort | uniq -c | awk '{printf " %s(%s)", $2, $1}')
       note "expat: the C99 test program's errors:$ids"
     else fail "expat: configure fails, not on a rejection of its C99 test program: $(tail -2 "$d/lean/configure.log" | tr '\n' ' ')"; fi
   fi
@@ -381,7 +393,9 @@ if real inih inih-r58 meson ninja; then
     # What its source waits for, beyond the refused option.
     new_invocations "$d" inv-syntax
     timeout 600 "$wrap" -fsyntax-only -I"$d/src" "$d/src/ini.c" > "$d/syntax.log" 2>&1; src=$?
-    [ "$src" -eq 0 ] && pass "inih: ini.c is in the slice" || clean_failure "inih: ini.c under -fsyntax-only" "$LEANCC_INVOCATIONS" "$src"
+    # Its record is judged on success too (PR 50's third review).
+    if [ "$src" -eq 0 ]; then pass "inih: ini.c is in the slice"; build_ok "inih: ini.c under -fsyntax-only" "$LEANCC_INVOCATIONS"
+    else clean_failure "inih: ini.c under -fsyntax-only" "$LEANCC_INVOCATIONS" "$src"; fi
   else fail "inih: lean-cc setup fails: $(tail -3 "$d/lean-setup.log")"; fi
 fi
 
