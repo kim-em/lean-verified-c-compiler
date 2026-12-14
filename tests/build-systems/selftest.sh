@@ -17,6 +17,9 @@ root=$(cd "$here/../.." && pwd)
 cc=$1; out=$2
 case $cc in /*) ;; *) cc="$PWD/$cc" ;; esac
 rm -rf "$out"; mkdir -p "$out"
+# The caller's requirements (CI and the nightly job set them) are for
+# run.sh's real run, not for these cases, which set their own.
+unset BUILD_SYSTEMS_REQUIRE BUILD_SYSTEMS_SKIP
 passes=0; fails=0
 ok() { passes=$((passes+1)); echo "PASS $1"; }
 bad() { fails=$((fails+1)); echo "FAIL $1"; }
