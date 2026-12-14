@@ -79,8 +79,9 @@ def cst (z : Int) (k : IntKind := .int) : Ast.Expr := .mk (.intConst z) (qt k) .
 def toBoolOf (e : Ast.Expr) : Ast.Expr := .mk (.conv .toBool e) boolTy .rvalue pos0
 
 /-- Run the lowered code of `e` (its `set`s; anything else fails) and
-read its result, with `p` (slot 0) holding the address of block 5. -/
-def lowVal (e : Ast.Expr) : Option (Sty × C.Val) :=
+read its result, with `p` (slot 0) holding the address of block 5 and a
+pointer's truth (`ptrTruth`) being `truth` (0 for a null pointer). -/
+def lowVal (e : Ast.Expr) (truth : Int := 1) : Option (Sty × C.Val) :=
   match (Lower.rvalue ctxP e).run {} with
   | .ok (some ⟨t, x⟩, st) =>
     let G : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 5 else none }
@@ -88,20 +89,22 @@ def lowVal (e : Ast.Expr) : Option (Sty × C.Val) :=
       match s with
       | .instr (.set (t := t') d v) => (v.eval G ρ).map fun w => ρ.set ⟨t', d⟩ w
       | .instr (.load (t := t') d _ _) => some (ρ.set ⟨t', d⟩ (.ptr (.blk 7 0)))
-      | .instr (.ptrTruth d _) => some (ρ.set ⟨.cint, d⟩ (.int 1))
+      | .instr (.ptrTruth d _) => some (ρ.set ⟨.cint, d⟩ (.int truth))
       | _ => none
     run.bind fun ρ => (x.eval G ρ).map fun v => (t, v)
   | _ => none
 
 /-- **A conversion to `_Bool` gives 0 or 1** (C17 6.3.1.2), in the
 unsigned byte: 0 only for 0, of a wide or negative integer and of a
-pointer too. -/
+pointer too (1 for a non-null pointer, 0 for a null one: the result is
+the pointer's truth, not a constant). -/
 theorem toBool_values : True := by
   run_tac expectEq (lowVal (toBoolOf (cst 0))) (some (.int .b8 false, .int 0))
   run_tac expectEq (lowVal (toBoolOf (cst 256))) (some (.int .b8 false, .int 1))
   run_tac expectEq (lowVal (toBoolOf (cst (-1)))) (some (.int .b8 false, .int 1))
   run_tac expectEq (lowVal (toBoolOf (cst 4294967296 .long))) (some (.int .b8 false, .int 1))
   run_tac expectEq (lowVal (toBoolOf readP)) (some (.int .b8 false, .int 1))
+  run_tac expectEq (lowVal (toBoolOf readP) (truth := 0)) (some (.int .b8 false, .int 0))
   trivial
 
 /-- **`_Bool` in the intake**: a conversion to it is `toBool` (from an

@@ -98,11 +98,19 @@ int main(int argc, char **argv) {
           "n_ret_sc result through the probe");
     check((unsigned short)call6((void *)n_ret_us, -f, 0, 0, 0, 0, 0) == (unsigned short)-f,
           "n_ret_us result through the probe");
-    /* A _Bool result: the whole low byte is 0 or 1 (psABI: bits 1 to 7
-       are zero), for an argument nonzero only above its low 32 bits too. */
-    check(n_ret_b(v) == (_Bool)v && n_ret_b((long)f << 40) == (_Bool)((long)f << 40), "n_ret_b result");
-    check((unsigned char)call6((void *)n_ret_b, (long)v << 32, 0, 0, 0, 0, 0) == (_Bool)((long)v << 32),
-          "n_ret_b result through the probe: bits 1 to 7 zero");
+  }
+  /* A _Bool result: the whole low byte is 0 or 1 (psABI: bits 1 to 7 are
+     zero), also for an argument nonzero only above its low 8 or 32 bits.
+     Explicit, representable inputs (no shift of a negative value or out
+     of range, C17 6.5.7p4). */
+  {
+    static const long bv[] = { 0, 1, 2, 256, -1, 1L << 32, 1L << 40, -256 };
+    for (unsigned j = 0; j < sizeof bv / sizeof bv[0]; j++) {
+      _Bool want = bv[j] != 0;
+      check(n_ret_b(bv[j]) == want, "n_ret_b result");
+      check((unsigned char)call6((void *)n_ret_b, bv[j], 0, 0, 0, 0, 0) == want,
+            "n_ret_b result through the probe: bits 1 to 7 zero");
+    }
   }
   check(n_calls() == 0, "n_calls: narrow results with garbage above their width, widened by the caller");
   int out = n_out(0);

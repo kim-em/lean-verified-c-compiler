@@ -2426,3 +2426,21 @@ scoped on its own.
 | `m4b-boolparam` | Frontend/Slice1 | checkFunction: a definition with a `_Bool` parameter | tests/lean/BoolTests `bool_intake` | tests/slice1/reject/boolparam.c (not measured) |
 | `m4b-typed-tobool` | Frontend/Typed1 | a `toBool` conversion of any type is typed | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
 | `m4b-arith-bool` | Frontend/Typed1 | arithOk: arithmetic typed in `_Bool` | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
+
+PR #53, review 1 (Codex): folded remainders expanded from a system
+header's macro into user code, pointers converted to a static `_Bool`,
+and the conversion of a null pointer to `_Bool`. The harness fixes of the
+same review (`tests/abi/narrow/probe.c`'s `_Bool` inputs without
+undefined shifts, `check_slice1.py`'s pointer cast after an integer cast)
+are checked by `tests/abi/quick.sh` (the probe under the shift sanitizer)
+and `tests/difftest/quick.sh` (`ptrcast2.c`); each check fails on the
+code before its fix.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4b-folded-rem-sysflag` | Driver/FoldedRem | foldedRems: every token flagged as in a system header is exempt | tests/lean/DriverTests `folded_rems_sys_macro` | tests/run.sh `frem5.c` (not measured) |
+| `m4b-folded-rem-anymark` | Driver/FoldedRem | entersSysHeader: any marker with flag 3 makes its file a system header | tests/lean/DriverTests `folded_rems_sys_macro` | tests/run.sh `frem5.c` (not measured) |
+| `m4b-boolinit-ident` | Driver/BoolInit | pointerish: identifiers are not possible pointers | tests/lean/DriverTests `bool_init_ptrs` | not measured |
+| `m4b-boolinit-cast` | Driver/BoolInit | pointerish: pointer declarators in casts are not possible pointers | tests/lean/DriverTests `bool_init_ptrs` | not measured |
+| `m4b-boolinit-array` | Driver/BoolInit | cHasBool: arrays of `_Bool` are not checked | tests/lean/DriverTests `bool_init_ptrs` | not measured |
+| `m4b-tobool-ptr-one` | Compile/Lower | a pointer converted to `_Bool` is 1 whatever its truth | tests/lean/BoolTests `toBool_values` | tests/slice1/accept/toBool.c (run), the Lower proofs (not measured) |

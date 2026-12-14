@@ -115,7 +115,8 @@ prologue's extensions) were already width-general.
   return, C17 6.3.1.2) is in the intake (`Slice1.toBoolConv`,
   `Typed1`'s `.conv .toBool` clause) and is lowered as the truth of its
   operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
-  `(_Bool)256` and `(_Bool)p` are 1. A `_Bool` operand is promoted to
+  `(_Bool)256` and `(_Bool)p` for a non-null pointer `p` are 1, and
+  `(_Bool)p` for a null pointer is 0. A `_Bool` operand is promoted to
   `int` by the frontend's `intPromotion`, a `convInt` (zero extension).
 * A load of a `_Bool` reads one byte; the semantics' `.bool` chunk has
   no value for a byte other than 0 or 1 (C17 6.2.6.1p5), so such a load

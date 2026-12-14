@@ -14,5 +14,11 @@ int main(void) {
   int x = 0;
   int r = 10 * f(&x);
   r = r + f(0) + 100 * g + 1000 * nz(-1);
+  /* A null pointer converts to 0, a non-null one to 1, observed directly
+     (f(0) short-circuits). */
+  int *np = 0;
+  _Bool bn = np;
+  if (flag(0) != 0 || bn != 0 || (_Bool)np != 0 || flag(&x) != 1)
+    return 7;
   return r;
 }

@@ -5145,6 +5145,49 @@ MUTATIONS += [
 ]
 
 
+# --- Milestone 4, lane A2, PR #53 review 1: folded remainders from
+# system-header macros, pointers in static _Bool initialisers, and the
+# null pointer's conversion to _Bool.
+MUTATIONS += [
+    dict(id="m4b-folded-rem-sysflag",
+         what="FoldedRem.foldedRems: every token flagged as in a system header is exempt, also one of "
+              "a system-header macro expanded into user code",
+         file="Driver/FoldedRem.lean",
+         hunks=[("!(t.sysHeader && sys.contains t.pos.file)", "!t.sysHeader")],
+         test=(DTESTS, "folded_rems_sys_macro")),
+    dict(id="m4b-folded-rem-anymark",
+         what="FoldedRem.entersSysHeader: any line marker with flag 3 makes its file a system header, "
+              "also the marker of a system-header macro's expansion in a user file",
+         file="Driver/FoldedRem.lean",
+         hunks=[("fs.contains \"3\" && (fs.contains \"1\" || fs.contains \"2\")", "fs.contains \"3\"")],
+         test=(DTESTS, "folded_rems_sys_macro")),
+    dict(id="m4b-boolinit-ident",
+         what="BoolInit.pointerish: an identifier in a static _Bool initialiser is not taken for a "
+              "possible pointer, so `_Bool f = a + 100;` is accepted",
+         file="Driver/BoolInit.lean",
+         hunks=[("  | .ident _ | .str _ => true", "  | .str _ => true")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-boolinit-cast",
+         what="BoolInit.pointerish: a pointer declarator in a cast is not taken for a possible pointer, "
+              "so `_Bool f = (int *)0 + 1;` is accepted",
+         file="Driver/BoolInit.lean",
+         hunks=[("    | some (.kw _) | some (.punct .lparen) | some (.punct .star) => true", "    | some (.punct .star) => true")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-boolinit-array",
+         what="BoolInit.cHasBool: an array of _Bool is not checked",
+         file="Driver/BoolInit.lean",
+         hunks=[("  | .array e _ => qHasBool e\n", "")],
+         test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-tobool-ptr-one",
+         what="Lower: a pointer converted to _Bool is 1 whatever its truth, so a null pointer converts "
+              "to 1",
+         file=LOWER,
+         hunks=[("    let ⟨_, _, c⟩ ← condOf v\n    some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne c (constOf _ _ 0))⟩",
+                 "    let ⟨w, s, c⟩ ← condOf v\n    some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne "
+                 "(if v.1 = .ptr then constOf w s 1 else c) (constOf _ _ 0))⟩")],
+         test=(BOOL_TESTS, "toBool_values")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

@@ -213,6 +213,18 @@ if command -v clang > /dev/null; then
   then pass "narrow integers: a callee relying on 32-bit extension of narrow arguments (clang -O2) is caught by a wrong value"
   else fail "narrow integers: clang -O2 control (exit $rc, a mismatch at n_wide or n_mix expected): $(head -3 "$no/clang.out")"; fi
 else skip "narrow integers: fault self-test (no clang)"; fi
+# The probe itself has no undefined behaviour (PR #53, review 1: its
+# _Bool inputs shifted negative values): built with clang's shift and
+# undefined-behaviour sanitizers, against narrow.c by gcc -O0, it passes.
+if command -v clang > /dev/null; then
+  nd="$root/tests/abi/narrow"
+  gcc -O0 -fno-pie -c "$nd/narrow.c" -o "$no/san-narrow.o" \
+    && clang -O0 -fno-pie -no-pie -w -fsanitize=shift,undefined -fno-sanitize-recover=all "$nd/probe.c" "$no/san-narrow.o" \
+         "$nd/dirty.S" "$nd/ext.S" "$root/tests/abi/abi_asm.S" -o "$no/san" 2> "$no/san.err" \
+    && "$no/san" > "$no/san.out" 2>&1 && grep -q "^narrow abi ok$" "$no/san.out" \
+    && pass "narrow integers: the probe runs clean under the shift and undefined-behaviour sanitizers" \
+    || fail "narrow integers: sanitized probe: $(head -3 "$no/san.err" "$no/san.out")"
+else skip "narrow integers: sanitized probe (no clang)"; fi
 if [ "$prc" -ne 0 ]; then skip "narrow integers: compiler under test does not compile C"
 else
   abi narrow --cc "$cut" > "$no/cut.out" 2>&1; rc=$?

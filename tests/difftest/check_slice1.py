@@ -103,6 +103,24 @@ def check(text, allow=()):
                 # candidate with `*(int *)&u` must not pass as in-slice).
                 prev = toks[i - 1] if i else None
                 names = ("int", "void") + (tuple(INT_KEYWORDS - {"sizeof"}) if ints else ())
+                # A ")" before "(" ends a declarator (a function-pointer
+                # declarator's parameter list follows) or a cast (another
+                # cast follows, in an expression: `(_Bool)(int *)&u`, PR
+                # #53 review 1). It is a cast when its parenthesised group
+                # is a type name (integer type words and stars).
+                if prev and prev[2] == ")":
+                    depth, k = 0, i - 1
+                    while k >= 0:
+                        if toks[k][2] == ")":
+                            depth += 1
+                        elif toks[k][2] == "(":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        k -= 1
+                    group = [t[2] for t in toks[k + 1:i - 1]]
+                    if k >= 0 and group and group[0] in names and all(g in names or g == "*" for g in group):
+                        prev = None
                 j = i + 1
                 base = []
                 while j < len(toks) and toks[j][2] in names:
