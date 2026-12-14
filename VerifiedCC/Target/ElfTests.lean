@@ -1122,4 +1122,27 @@ theorem dyn_phdr_unique : True := by
   run_tac expectEq ((twoLoadF 0x100 0x110).phdrAddr) (some 0x400000)
   trivial
 
+/-- `lkF` with a version-definition table (one entry, index 2, one
+auxiliary entry) in place of the version-needed one. -/
+def verdefF : Elf.File :=
+  let d := le 2 1 ++ le 2 0 ++ le 2 2 ++ le 2 1 ++ le 4 0 ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
+  lkF (bytes := pad ((lkBytes).take 0x48 ++ d) 0x68)
+    (sections := dynSections ++ lkSections.filter (·.index != 13) ++ [dsec 13 ".gnu.version_d" 0x6ffffffd 2 0x400258 28 5 1 0])
+    (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe) ++ [(0x6ffffffc, 0x400258), (0x6ffffffd, 1)])
+
+/-- **`DT_VERSYM` with a version table, and only then** (PR 21's tenth
+review): glibc's `_dl_check_map_versions` reads `DT_VERSYM` once
+`DT_VERNEED` or `DT_VERDEF` defines a version, so either without it is
+refused (`DT_VERNEED` alone, or with a `DT_VERDEF` too); a `DT_VERSYM`
+needs one of them; with none of the three the file passes. -/
+theorem dyn_versym_needed : True := by
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 != 0x6ffffff0)))) (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM"))
+  run_tac expectEq (dynErr verdefF) none
+  run_tac (expectEq (dynErr { verdefF with dynamic := verdefF.dynamic.filter (·.1 != 0x6ffffff0) })
+    (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")))
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter fun t => t.1 < 0x6ffffff0))) none
+  run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe)))) (some (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF"))
+  run_tac expectEq (dynErr lkF) none
+  trivial
+
 end VerifiedCC.Target.ElfTests

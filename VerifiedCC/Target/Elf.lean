@@ -856,7 +856,9 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
 * `DT_VERSYM` (`SHT_GNU_VERSYM`): one half-word per dynamic symbol, each
   version index at most the largest one `DT_VERNEED` or `DT_VERDEF`
   defines (the loader indexes its version array, of that size, with it;
-  a `DT_VERSYM` without either is refused);
+  a `DT_VERSYM` without either is refused, and either without a
+  `DT_VERSYM`, which glibc's `_dl_check_map_versions` then reads; PR 21's
+  tenth review);
 * `DT_VERNEED` (`SHT_GNU_VERNEED`) and `DT_VERDEF` (`SHT_GNU_VERDEF`),
   with their counts `DT_VERNEEDNUM` and `DT_VERDEFNUM` (at most the
   table's size, checked before the walk; PR 21's eighth review): the loader
@@ -958,6 +960,14 @@ def lookupTableErrors (strs : Section) : R Unit := do
   -- `vd_next`; `Elf64_Verdaux`: `vda_name`, `vda_next`.
   let defn ← walk 0x6ffffffc 0x6ffffffd SHT_GNU_VERDEF 20 8 "DT_VERDEF" (fun s p => f.secWord s (p + 4) 2 % 0x8000)
     none 6 12 16 0 4 none
+  -- With a version table (`DT_VERNEED` or `DT_VERDEF`), glibc's
+  -- `_dl_check_map_versions` takes the symbols' version indices from
+  -- `DT_VERSYM`, which must then be there (PR 21's tenth review). The
+  -- converse, a `DT_VERSYM` needs a version table, is checked below (a
+  -- `DT_VERSYM` naming no table of its type is refused before this walk,
+  -- in `dynamicErrors`).
+  if (need.isSome || defn.isSome) && (f.tag 0x6ffffff0).isNone then
+    throw (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")
   if let some s := f.tagSection 0x6ffffff0 SHT_GNU_VERSYM then
     let some hi := (match need, defn with
       | some a, some b => some (max a b) | some a, none => some a | none, b => b)

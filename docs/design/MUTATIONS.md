@@ -2229,7 +2229,9 @@ an executable for which the build plan compiles no C in the invocation
 `.o` and `.a` inputs, so an `-l` archive or `lean-cc -S` assembly
 passed unchecked). The reader asks that no loadable segment but the
 first map `e_phoff` from the file (`Elf.File.phdrLoads`, `phdrAddr`:
-Linux passes the last such mapping as `AT_PHDR`). The existing mutation
+Linux passes the last such mapping as `AT_PHDR`), and a `DT_VERSYM`
+whenever `DT_VERNEED` or `DT_VERDEF` is present (`Elf.File.lookupTableErrors`;
+the converse was already checked). The existing mutation
 `r9-drv-object-only` was updated for the renamed predicate.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2237,3 +2239,5 @@ Linux passes the last such mapping as `AT_PHDR`). The existing mutation
 | `r10-drv-plan-unchecked` | Driver/Build | uncheckedFinalLink: decided by input kinds (objects, archives) again | tests/lean/DriverTests `object_only_links` | tests/run.sh (not measured) |
 | `r10-elf-phdr-unique` | Target/Elf | dynamicErrors: a second loadable segment may map e_phoff | Target/ElfTests `dyn_phdr_unique` | not measured |
 | `r10-elf-phdr-addr` | Target/Elf | phdrAddr: the first loadable segment's mapping, whatever else maps e_phoff | Target/ElfTests `dyn_phdr_unique` | not measured |
+| `r10-elf-versym-needed` | Target/Elf | lookupTableErrors: DT_VERNEED/DT_VERDEF without DT_VERSYM accepted | Target/ElfTests `dyn_versym_needed` | not measured |
+| `r10-elf-verdef-versym` | Target/Elf | lookupTableErrors: DT_VERDEF alone does not ask for DT_VERSYM | Target/ElfTests `dyn_versym_needed` | not measured |

@@ -4569,6 +4569,16 @@ MUTATIONS += [
          file=ELF,
          hunks=[("  match f.phdrLoads with\n  | [g] =>", "  match f.loads.take 1 with\n  | [g] =>")],
          test=(ELFTESTS, "dyn_phdr_unique")),
+    dict(id="r10-elf-versym-needed",
+         what="lookupTableErrors: DT_VERNEED or DT_VERDEF without DT_VERSYM accepted (glibc reads DT_VERSYM then)",
+         file=ELF,
+         hunks=[("  if (need.isSome || defn.isSome) && (f.tag 0x6ffffff0).isNone then\n", "  if false then\n")],
+         test=(ELFTESTS, "dyn_versym_needed")),
+    dict(id="r10-elf-verdef-versym",
+         what="lookupTableErrors: DT_VERDEF alone does not ask for DT_VERSYM",
+         file=ELF,
+         hunks=[("  if (need.isSome || defn.isSome) && (f.tag 0x6ffffff0).isNone then\n", "  if need.isSome && (f.tag 0x6ffffff0).isNone then\n")],
+         test=(ELFTESTS, "dyn_versym_needed")),
 ]
 
 
