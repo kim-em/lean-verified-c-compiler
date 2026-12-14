@@ -415,8 +415,9 @@ representations (6.2.6.2p2). Comparisons compare the values (6.5.8p6,
 ### The integer types in the intake (milestone 4)
 
 The semantics covered every integer type from the start; since the
-integer-types slice the intake does too, but for `_Bool` and the 128-bit
-types (docs/design/SLICES.md). The rules the intake now reaches, with
+integer-types slice the intake does too, but for the 128-bit types
+(docs/design/SLICES.md; `_Bool` with the restrictions in *Restrictions of
+the supported domain*). The rules the intake now reaches, with
 their clauses:
 
 | Rule | Clause | Where |
@@ -1472,7 +1473,13 @@ compatible only with the same table index (TODO with the milestone-4
 type identity); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
-not place code at a requested alignment); constructs outside the slice.
+not place code at a requested alignment); a compound assignment or
+`++`/`--` whose target is a `_Bool` (`slice1.expr`; TODO: lower the
+conversion back as `toBool`), and a function definition with a `_Bool`
+parameter (`slice1.type`; a declaration of one, its calls and `_Bool`
+results are in; TODO: the proof's parameter binding must know that an
+incoming `_Bool` is 0 or 1, or the entry must normalise it);
+constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are

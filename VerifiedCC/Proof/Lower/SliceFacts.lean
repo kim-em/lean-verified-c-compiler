@@ -179,12 +179,12 @@ theorem entryVal_slice {a b : QualType} {τ : Ty} (ha : Slice1.QualType.slice? a
     · funext v; cases v <;> rfl
 
 open Frontend.Slice1 (Ty) in
-theorem access_slice {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem access_slice {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) (hnb : τ ≠ .int .bool) :
     C.accessOf Target.x86_64_linux q = some (Cfg.chunkOf (sty τ), τ.size) := by
   have hn := retFnPtr_slice h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
-  · cases k <;> first | rfl | simp [Slice1.intKindOk] at hk
+  · cases k <;> first | exact absurd rfl hnb | rfl | simp [Slice1.intKindOk] at hk
   · obtain ⟨t', qs', w'⟩ := q'
     cases t' <;> first | rfl | simp [retFnPtr, QualType.ty] at hn
 
@@ -206,6 +206,8 @@ structure DefSlice (d : FunctionDecl) (body : FunctionBody) : Prop where
     Slice1.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size
   objs : ∀ v ∈ funcVars body, ∀ n, C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n
   names : ((funcVars body).map (·.name)).Nodup
+  /-- No parameter is a `_Bool` (`Typed1.func`). -/
+  nobool : ∀ p ∈ body.params.toList, Typed1.qIsBool p.var.type = false
 
 theorem local_pos {fn : String} {v : LocalVar} (h : (Slice1.checkLocal fn v).rejections.isEmpty = true) :
     ∀ n, C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n := by
@@ -228,8 +230,8 @@ theorem defSlice {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .
   have htf : Typed1.func Target.x86_64_linux P d body = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hnames, -⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
-  refine ⟨hv, fun p hp => ?_, fun v hv' => ?_, hnames⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hnb, hnames⟩, -⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
+  refine ⟨hv, fun p hp => ?_, fun v hv' => ?_, hnames, fun p hp => by simpa using hnb p hp⟩
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (hpsl p hp)
     obtain ⟨hloc, hinc⟩ := hps p hp
     obtain ⟨t, k, ho, hal⟩ := check_local hloc
@@ -269,7 +271,9 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     obtain ⟨dd, hdd, hsz, hdal, hw⟩ := func_slotDecl hf (funcVars_param hp)
     refine ⟨?_, entryVal_slice hinc hτ, dd, hdd, hsz, hdal, ?_, ?_⟩
     · exact findIdx_name hs.names (funcVars_param hp)
-    · rw [access_slice hτ, hdal, hal]
+    · have hnb : τ ≠ .int .bool := by
+        rintro rfl; have := hs.nobool p (List.mem_of_getElem? hp); simp [Typed1.qIsBool, hτ] at this
+      rw [access_slice hτ hnb, hdal, hal]
     · rw [hw]; rfl
   · intro a ha
     refine ⟨fun x y s hx hy => ?_, fun x s lv hx hlv => ?_⟩

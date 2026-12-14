@@ -487,6 +487,12 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed1.expr Y e 
     have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
     have := condR_ok (N := N) hc (by simp_all)
     simp_all
+  | _, _, _, _, _, .toBool (cv := cv) h hc, ht => by
+    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := condR_ok (N := N) hc (by simp_all)
+    have h0 : SlotsLt N (constOf cv.1 cv.2.1 0) := by
+      obtain ⟨w, s, _⟩ := cv; cases w <;> cases s <;> simp [constOf, SlotsLt, exprSlots]
+    simp_all
   | _, _, _, _, _, .arith ha hb _ hr, ht => by
     have h1 := lowR_ok ha (by simp_all [Typed1.expr, Typed1.node'])
     have h2 := lowR_ok hb (by simp_all [Typed1.expr, Typed1.node'])

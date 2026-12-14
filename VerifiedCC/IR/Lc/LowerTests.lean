@@ -783,15 +783,15 @@ theorem typed1_funType_proto :
 `sigOf?` of its type) and the startup block of a function the
 environment defines is a declaration of the lowered units. -/
 
-/-- `declsProg` with the declaration `name` taking a `_Bool`, outside the
-lowering's types (`Lower.styOf?`). -/
-def declsBool (name : String) : Ast.Program :=
+/-- `declsProg` with the declaration `name` taking an `__int128`,
+outside the lowering's types (`Lower.styOf?`). -/
+def declsI128 (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
-      if f.name == name then { f with type := .mk f.type.ret [.mk (.int .bool) {} none] false true } else f }
+      if f.name == name then { f with type := .mk f.type.ret [.mk (.int .int128) {} none] false true } else f }
 
 theorem typed1_usedDecl_slice :
-    (Frontend.Typed1.usedDeclsOk declsProg, Frontend.Typed1.check (declsBool "used"),
-      Frontend.Typed1.check (declsBool "unused")) = (true, false, true) := by
+    (Frontend.Typed1.usedDeclsOk declsProg, Frontend.Typed1.check (declsI128 "used"),
+      Frontend.Typed1.check (declsI128 "unused")) = (true, false, true) := by
   decide +kernel
 
 /-! Lane A22: a call's function type is compatible with the callee's

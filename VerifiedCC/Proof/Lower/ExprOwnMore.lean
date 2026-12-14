@@ -126,6 +126,50 @@ theorem head_logNot (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {
   exact head_of_ready' (fun _ _ h => logNot_wrongs h) hmr hcr (MR.catchUp hA hmr rfl hg' ht') hc
     (fun w fp hr hn => head_logNotReady hr hn) (fun _ w fp hr hn => .logNotReady hr hn)
 
+/-! ### A conversion to `_Bool` -/
+
+theorem toBool_wrongs {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (.conv .toBool e) ty)
+    (ht : C.truth m w = none) : Wrongs L a (.op (.conv .toBool e) ty [.val w fp]) m := by
+  refine Wrongs.of_nored (inSlice1 rfl hn) ?_
+  rintro ⟨r', m', hr⟩
+  cases hr with
+  | conv h => cases h with
+    | toBool h => rw [ht] at h; cases h
+    | int hk => rcases hk with h | h | h | h | h <;> cases h
+
+/-- **A conversion to `_Bool` at its `set`**, the truth value ready:
+the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17
+6.3.1.2). -/
+theorem head_toBoolReady {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
+    HeadOK L a X G ρ m (.op (.conv .toBool e) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))) []
+      (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
+  obtain ⟨z, b, hz, htz, hw⟩ := hr
+  have hb : b = (z != 0) := by rw [truth_int] at htz; cases htz; rfl
+  subst hb
+  have hev : (Expr.conv (w' := .b8) (s' := false) (.cmp .ne cv.2.2 (constOf _ _ 0))).eval G ρ =
+      some (.int (if (z != 0) = true then 1 else 0)) := by
+    have h0 := eval_constOf_zero (G := G) (ρ := ρ) cv.1 cv.2.1
+    simp only [Expr.eval, hz, h0, IR.asInt]
+    by_cases h : z = 0 <;> simp [h, C.cmpNum, convTo, Cmp.op, C.wrapU, Bits.n]
+  refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega)
+    (fun h => (h ⟨_, _, .set hev⟩).elim)
+  cases hi with
+  | set he =>
+    rw [hev] at he; cases he
+    refine CUm.red (.conv (.toBool hw)) ?_
+    exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
+
+/-- **A conversion to `_Bool` at its operand's truth value.** -/
+theorem head_toBool (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.conv .toBool e) ty [k])) (ht : TR Y (.op (.conv .toBool e) ty [k]))
+    (hmr : MR X G ρ m k n [] (some v) n₁) (hcr : CondR v n₁ cc cv n₂)
+    (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
+    HeadOK L a X G ρ m (.op (.conv .toBool e) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
+  obtain ⟨-, hg', ht'⟩ := kid1 hg ht
+  have hn := nis_of_gr hg fun _ _ _ h => by cases h
+  exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MR.catchUp hA hmr rfl hg' ht') hc
+    (fun w fp hr hn => head_toBoolReady hr hn) (fun _ w fp hr hn => .toBoolReady hr hn)
+
 /-! ### Sequenced nodes at their second operand -/
 
 /-- The redex of a sequenced node, once its operand is a value. -/
@@ -275,6 +319,8 @@ theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c 
   | @unary op _ _ _ _ _ _ _ _ _ h hk => cases op <;> simpa using MR.unary h hk
   | logNot h hc => simpa using MR.logNot h hc
   | logNotReady hr hn => exact .logNotReady hr hn
+  | toBool h hc => simpa using MR.toBool h hc
+  | toBoolReady hr hn => exact .toBoolReady hr hn
   | arith ha hb hk har => simpa using MR.arith ha hb (.inl rfl) hk har
   | cmpPtr ha hb => simpa using MR.cmpPtr ha hb (.inl rfl)
   | cmpInt hck ha hb => simpa using MR.cmpInt hck ha hb (.inl rfl)
@@ -313,7 +359,7 @@ theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m)
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
   | load hl hs hal =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_load hA hP hT henv.T hg ht hl hs hal
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_load hA hP hT henv.T henv.minv henv.pos hg ht hl hs hal
   | ptrToInt h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hT hg ht h hs
   | intToPtr => exact (tr_intToPtr hA ht).elim
@@ -325,6 +371,9 @@ theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m)
   | logNot h hcr => exact head_logNot hA hg ht h hcr hc
   | logNotReady hr hn =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logNotReady hr hn
+  | toBool h hcr => exact head_toBool hA hg ht h hcr hc
+  | toBoolReady hr hn =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_toBoolReady hr hn
   | arith ha hb hk har =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_arith hA hg ht ha hb hk har
   | cmpPtr ha hb =>

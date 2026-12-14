@@ -288,6 +288,12 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     have := ih ht.1.1 hr
     have hc' := condR_good hc this.2.get
     exact ⟨(this.1.append hc'.1).append (CodeGood.one ⟨hc'.2, trivial⟩), RGood.temp⟩
+  case toBool =>
+    intro e ty c l n code v n₁ cc cv n₂ hR hc ih ht hr
+    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    have := ih ht.1.1 hr
+    have hc' := condR_good hc this.2.get
+    exact ⟨(this.1.append hc'.1).append (CodeGood.one ⟨⟨hc'.2, trivial⟩, trivial⟩), RGood.temp⟩
   case arith =>
     intro op k a b ty c l n ca va n₁ cb vb n₂ r hA hB hk har iha ihb ht hr
     simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht

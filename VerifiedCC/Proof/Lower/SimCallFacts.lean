@@ -89,21 +89,27 @@ theorem entryVal_int {z : Int} (h : C.FitsSigned 32 z) :
 conversion to it. -/
 theorem convInt_id {k : IntKind} (hk : Slice1.intKindOk k = true) {z : Int}
     (h : C.InRange Target.x86_64_linux k z) : C.convInt Target.x86_64_linux k z = z := by
+  by_cases hb : k = .bool
+  · subst hb
+    have h01 : z = 0 ∨ z = 1 := by
+      unfold C.InRange Target.intMin Target.intMax at h
+      simp (config := {decide := true}) [Target.intWidth] at h
+      omega
+    rcases h01 with rfl | rfl <;> rfl
   have hf := intFits_of_inRange hk h
   have hc := convTo_fits hf
-  have hk' : k ≠ .bool := by rintro rfl; simp [Slice1.intKindOk] at hk
   unfold C.convInt
-  rw [if_neg hk']
+  rw [if_neg hb]
   unfold convTo at hc
-  cases k <;> simp [Slice1.intKindOk] at hk <;> exact hc
+  cases k <;> simp [Slice1.intKindOk] at hk hb <;> exact hc
 
 /-- An argument of an integer type of the slice, of its own value at
 entry, is in range of the type. -/
-theorem inRange_of_argFits {k : IntKind} (hk : Slice1.intKindOk k = true) {z : Int}
+theorem inRange_of_argFits {k : IntKind} (hk : Slice1.intKindOk k = true) (hnb : k ≠ .bool) {z : Int}
     (h : ArgFits (sty (.int k)) (.int z)) : C.InRange Target.x86_64_linux k z := by
   unfold ArgFits at h
   unfold C.InRange
-  cases k <;> simp [Slice1.intKindOk] at hk <;>
+  cases k <;> simp [Slice1.intKindOk] at hk hnb <;>
     simp (config := {decide := true}) [Target.intMin, Target.intMax, Target.intWidth, Target.isSigned,
       Target.x86_64_linux, sty, kbits, C.FitsSigned, Bits.n] at h ⊢ <;> omega
 
@@ -124,12 +130,13 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
       C.ArgsOK Target.x86_64_linux exc false cs (params.map (·.incoming.ty)) vs →
       (∀ p ∈ params, (Slice1.QualType.slice? p.var.type).isSome) →
       (∀ p ∈ params, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type) →
+      (∀ p ∈ params, Typed1.qIsBool p.var.type = false) →
       Pw (EntryId Target.x86_64_linux) params vs
-  | [], _, _, _, _, _, _, _, hargs, _, _ => by
+  | [], _, _, _, _, _, _, _, hargs, _, _, _ => by
     cases hargs with
     | nil => exact .nil
     | extra h => cases h
-  | p :: params, _, _, _, _, hab, hfit, hpar, hargs, hps, hsl => by
+  | p :: params, _, _, _, _, hab, hfit, hpar, hargs, hps, hsl, hnb => by
     simp only [List.map_cons] at hargs
     cases hargs with
     | @cons c cs _ _ v vs hc hargs' =>
@@ -140,7 +147,7 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
           cases hpar with
           | cons hp hp' =>
             refine .cons ?_ (entryIds_call hab' hf' hp' hargs' (fun q hq => hps q (List.mem_cons_of_mem _ hq))
-              (fun q hq => hsl q (List.mem_cons_of_mem _ hq)))
+              (fun q hq => hsl q (List.mem_cons_of_mem _ hq)) (fun q hq => hnb q (List.mem_cons_of_mem _ hq)))
             unfold EntryId
             rw [hp.2.1]
             obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p (List.mem_cons_self ..))
@@ -164,7 +171,10 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
                     have := hab₁.1
                     rw [styOf?_int hK] at this; cases this; rfl
                   subst this
-                  exact inRange_of_argFits hK hf
+                  refine inRange_of_argFits hK ?_ hf
+                  rintro rfl
+                  have := hnb p (List.mem_cons_self ..)
+                  simp [Typed1.qIsBool, hτ] at this
                 · obtain ⟨k, k', x, hk, hu, hx, hr, hr'⟩ := hx
                   cases hx
                   rcases hk with ⟨-, hk⟩ | ⟨-, hk⟩

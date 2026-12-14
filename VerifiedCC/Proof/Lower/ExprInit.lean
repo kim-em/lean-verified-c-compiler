@@ -86,15 +86,20 @@ theorem eval_constOf_off {G : Cfg.Ctx} {ρ : Cfg.Temps} {off : Nat} (h : off < 2
 lowered type. -/
 theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice1.QualType.slice? ty).isSome = true)
     (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
-    C.accessOf Target.x86_64_linux ty = some (Cfg.chunkOf t, al) := by
+    ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
   obtain ⟨t', qs, w, rfl, -, ht'⟩ := slice_ty hτ
   rcases ctype_slice ht' with ⟨k, hk, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
   · change styOf? _ (.int k) = some t at ht
+    by_cases hb : k = .bool
+    · subst hb; rw [styOf_bool] at ht; cases ht
+      refine ⟨.bool, ?_, .inr ⟨rfl, rfl⟩⟩
+      unfold C.accessOf; simp only [QualType.ty] at ha ⊢; rw [ha]; rfl
     rw [styOf?_int hk] at ht
     cases ht
-    exact accessOf_int rfl (styOf?_int hk) ha
-  · cases ht
+    exact ⟨_, accessOf_int rfl (styOf?_int hk) hb ha, .refl _⟩
+  · refine ⟨_, ?_, .refl _⟩
+    cases ht
     have hq : ∀ f, q.ty ≠ .function f := by
       intro f hf
       obtain ⟨qt, qq, qw⟩ := q
@@ -175,7 +180,7 @@ theorem done_init (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n t v n
   subst hkk
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
-  have hacc : C.accessOf (srcL ps).target ty = some (Cfg.chunkOf t, al) :=
+  obtain ⟨c, hacc, hcr⟩ : ∃ c, C.accessOf (srcL ps).target ty = some (c, al) ∧ ChunkR c t :=
     accessOf_slice hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MR.bounds hmr).2.2 _ rfl
@@ -185,11 +190,11 @@ theorem done_init (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n t v n
   · exact .inl (.inl hbad)
   by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m''
   · obtain ⟨m'', hI⟩ := hI
-    refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hI)).star,
+    refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc (hcr.init_iff.2 hI))).star,
       .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI)) hx.meas
         hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
     · exact Prod.ext (by rw [hT]; simp) hB
     · simp [CMeas, cMeas]
-  · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc hI)).star, .inl trivial⟩)
+  · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc fun ⟨m'', h⟩ => hI ⟨m'', hcr.init_iff.1 h⟩)).star, .inl trivial⟩)
 
 end VerifiedCC.Proof.Lower

@@ -2284,8 +2284,8 @@ assignment clause.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4a-bool-in` | Frontend/Slice1 | intKindOk: `_Bool` in the slice | tests/lean/IntsTests `bool_int128_outside` | not measured |
-| `m4a-int128-in` | Frontend/Slice1 | intKindOk: `__int128` in the slice | tests/lean/IntsTests `bool_int128_outside` | not measured |
+| `m4a-bool-in` | Frontend/Slice1 | intKindOk: `_Bool` out of the slice (since lane A2, which made `_Bool` an intake type) | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
+| `m4a-int128-in` | Frontend/Slice1 | intKindOk: `__int128` in the slice | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
 | `m4a-ptrconv-ints` | Frontend/Slice1 | checkConv: pointerToPointer between integer types | tests/lean/IntsTests `int_conversions` | not measured |
 | `m4a-data-16` | Frontend/Slice1 | DataItem.inSlice: 16-byte integer items | tests/lean/IntsTests `data_items` | not measured |
 | `m4a-const-range` | Frontend/Typed1 | a constant need not be in its type's range | tests/lean/IntsTests `const_in_range` | the Lower proofs (not measured) |
@@ -2417,3 +2417,12 @@ scoped on its own.
 | `m4b-folded-rem-kept` | Driver/FoldedRem | exprRems: a function body's remainder nodes are not counted | tests/lean/DriverTests `folded_rems` | tests/run.sh (not measured) |
 | `m4b-argext-signed` | Backend/X64/Frame | argExt: a signed 8-bit argument zero-extended | tests/lean/BoolTests `arg_ext_32` | tests/abi/narrow (`n_out`), the Emit proofs (not measured) |
 | `m4b-argext-off` | Backend/X64/Frame | argExt: no extension of narrow arguments | tests/lean/BoolTests `arg_ext_32` | tests/abi/narrow (`n_out`), the Emit proofs (not measured) |
+| `m4b-tobool-trunc` | Compile/Lower | a conversion to `_Bool` truncates to the byte instead of comparing with 0 | tests/lean/BoolTests `toBool_values` | the Lower proofs, tests/abi/narrow (`n_ret_b`), difftest `+ints` (not measured) |
+| `m4b-bool-signed` | Compile/Lower | styOf?: `_Bool` lowered to the signed byte | tests/lean/BoolTests `bool_intake` | the Lower proofs (not measured) |
+| `m4b-tobool-any` | Frontend/Slice1 | toBoolConv: a `toBool` conversion to a type other than `_Bool` | tests/lean/BoolTests `bool_intake` | not measured |
+| `m4b-intconv-bool` | Frontend/Slice1 | intToIntConv: an integer conversion to `_Bool` | tests/lean/BoolTests `bool_intake` | the Lower proofs (not measured) |
+| `m4b-compound-bool` | Frontend/Slice1 | a compound assignment to a `_Bool` | tests/lean/BoolTests `bool_intake` | tests/slice1/reject/bool.c (not measured) |
+| `m4b-incdec-bool` | Frontend/Slice1 | `++`/`--` of a `_Bool` | tests/lean/BoolTests `bool_intake` | tests/slice1/reject/boolinc.c (not measured) |
+| `m4b-boolparam` | Frontend/Slice1 | checkFunction: a definition with a `_Bool` parameter | tests/lean/BoolTests `bool_intake` | tests/slice1/reject/boolparam.c (not measured) |
+| `m4b-typed-tobool` | Frontend/Typed1 | a `toBool` conversion of any type is typed | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
+| `m4b-arith-bool` | Frontend/Typed1 | arithOk: arithmetic typed in `_Bool` | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |

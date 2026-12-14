@@ -92,7 +92,7 @@ theorem enter_compound {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ w
     cases hr with
     | compound => exact hyi ⟨_, rfl⟩
   obtain ⟨y, rfl⟩ := hyi
-  have hacc := accessOf_int hty.hl hty.sl' hal
+  have hacc := accessOf_int hty.hl hty.sl' hty.nbl hal
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hs.memEq hm
     obtain ⟨b, off, x, rfl, hacc', hl, hnc | hwr⟩ :=
@@ -114,7 +114,7 @@ theorem enter_incDec {pre inc lv ak ct ty q fp n₀ a' al n₁ wl sl wc sc kl kc
       (compSets n₁ a' al (wl := wl) (sl := sl) (incEr inc n₁ wc sc))
       (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
       (.op (.incDec pre inc lv ak ct) ty [.loc q fp]) := by
-  have hacc := accessOf_int hty.hl hty.sl' hal
+  have hacc := accessOf_int hty.hl hty.sl' hty.nbl hal
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hs.memEq hm
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
@@ -212,11 +212,13 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have hns := nis_of_gr hg fun _ _ _ h => by cases h
     obtain ⟨hv, -, -, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ := id hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
-    have hconv : Typed1.compoundConv tc fc = true := by
-      simp only [Typed1.node', Bool.and_eq_true] at hty; exact hty.2
+    simp only [Typed1.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
+    have hconv : Typed1.compoundConv tc fc = true := hty.2.1
+    have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.1.1.1.2 hty.2.2 hkl
+    have hnbc : kc ≠ .bool := ne_bool_arith hty.1.1.1.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
     have hct : CompTy Target.x86_64_linux _ _ _ _ _ _ _ _ _ kl kc :=
-      ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hconv⟩
+      ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc, hconv⟩
     refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
         (enter_compound hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm).1 ρ' mL' hs
@@ -228,9 +230,13 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have bl := ML.bounds hl
     have hns := nis_of_gr hg fun _ _ _ h => by cases h
     obtain ⟨hv, -, -, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ := id hns
+    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    simp only [Typed1.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
+    have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.2 hty.2.2 hkl
+    have hnbc : kc ≠ .bool := ne_bool_arith hty.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
     have hit : IncTy Target.x86_64_linux _ _ _ _ _ _ _ kl kc :=
-      ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk⟩
+      ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc⟩
     refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq => (enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).1 ρ' mL' hs
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
@@ -249,7 +255,8 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     obtain ⟨τ, hτ⟩ := ptr_of hptr
     rw [hXT] at hal
     rw [hT] at hsome
-    have hacc := slice_access rfl hτ (styOf?_slice hτ) hal hsome
+    obtain ⟨c, hacc, hcr⟩ := slice_access rfl hτ (styOf?_slice hτ) hal hsome
+    rw [hcr.eq (by simp [sty])] at hacc
     obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = (⟨.int w sg, ek⟩ : AExpr) := by cases hx <;> exact ⟨_, _, _, rfl⟩
     refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
@@ -269,7 +276,8 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     obtain ⟨τ, hτ⟩ := ptr_of hptr
     rw [hXT] at hal
     rw [hT] at hsome
-    have hacc := slice_access rfl hτ (styOf?_slice hτ) hal hsome
+    obtain ⟨c, hacc, hcr⟩ := slice_access rfl hτ (styOf?_slice hτ) hal hsome
+    rw [hcr.eq (by simp [sty])] at hacc
     refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq =>
         (enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm).1 ρ' mL' hs

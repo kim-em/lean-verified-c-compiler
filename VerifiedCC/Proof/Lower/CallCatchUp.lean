@@ -63,6 +63,11 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
     obtain ⟨_, h⟩ := condR_head ‹CondR _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
     simp at h
     obtain ⟨rfl, -⟩ := h; simp [Cfg.isCall] at hi
+  case toBool =>
+    exfalso
+    obtain ⟨_, h⟩ := condR_head ‹CondR _ _ _ _ _› (by simpa only [List.append_assoc] using he) hi
+    simp at h
+    obtain ⟨rfl, -⟩ := h; simp [Cfg.isCall] at hi
   all_goals
     exfalso
     simp at he

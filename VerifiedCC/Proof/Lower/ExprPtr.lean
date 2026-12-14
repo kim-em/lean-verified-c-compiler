@@ -34,7 +34,7 @@ variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C
 `Conv.ptrToInt`, the result in range of the C type as of the lowered
 one. -/
 theorem step_ptrToInt {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s} {k₂ : IntKind}
-    (hty : ty.ty = .int k₂) (hs : styOf? L.target (.int k₂) = some (.int w s))
+    (hty : ty.ty = .int k₂) (hs : styOf? L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool)
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) (hr : ReadsBelow n₁ p)
     (h : InstrStep G ρ (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p) m ρ' m') :
     CUm L a G ρ' (.op (.conv .pointerToInt e) ty [k]) m m' (some ⟨.int w s, .temp ⟨n₁⟩⟩) := by
@@ -45,13 +45,13 @@ theorem step_ptrToInt {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .pt
     have h₁ := hx.1
     rw [← eval_agree hag _ hr, hp] at h₁; cases h₁
     have hf := hall _ _ hpi
-    exact CUm.red (.conv (.ptrToInt hty hl hpi ((inRange_iff_intFits hs _).2 hf))) (valR_set (TyOK.int hf))
+    exact CUm.red (.conv (.ptrToInt hty hl hpi ((inRange_iff_intFits hs hnb _).2 hf))) (valR_set (TyOK.int hf))
 
 /-- Pointer to integer with no lowered step: C has no rule, or some
 placement puts the address out of range of the type (undefined). -/
 theorem step_ptrToInt_stuck {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s}
     {k₂ : IntKind} (hn : C.NodeInSlice L.target (.conv .pointerToInt e) ty) (hty : ty.ty = .int k₂)
-    (hs : styOf? L.target (.int k₂) = some (.int w s)) (hk : CU L a G ρ k m (some ⟨.ptr, p⟩))
+    (hs : styOf? L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.ptr, p⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p) m ρ' m') :
     Wrongs L a (.op (.conv .pointerToInt e) ty [k]) m := by
   rcases hk with ⟨x, fp, hsx, hx⟩ | hw
@@ -68,7 +68,7 @@ theorem step_ptrToInt_stuck {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Ex
           · obtain ⟨m₄, a₄, h₄, hnf⟩ : ∃ m₄ a₄, m.PtrToInt (m.norm pv) m₄ a₄ ∧ ¬ Sty.IntFits w s a₄.toNat := by
               apply Classical.byContradiction; intro hc; apply hall; intro m₄ a₄ h₄
               exact Classical.byContradiction fun hn => hc ⟨m₄, a₄, h₄, hn⟩
-            exact .inr (.ptrToIntRange hty hl h₄ fun hin => hnf ((inRange_iff_intFits hs _).1 hin))
+            exact .inr (.ptrToIntRange hty hl h₄ fun hin => hnf ((inRange_iff_intFits hs hnb _).1 hin))
         | _ => simp_all
     · exact .inl ⟨inSlice1 rfl hn, hr⟩
   · exact hw.ctx (isCtx_one _ _)

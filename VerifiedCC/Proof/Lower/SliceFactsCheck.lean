@@ -105,7 +105,7 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
     intro p hp
     have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
     simp only [rej_append, isEmpty_append] at this
-    replace this : _ ∧ _ := ⟨this.1.2, this.2⟩
+    replace this : _ ∧ _ := ⟨this.1.1.2, this.2⟩
     refine ⟨this.1, ?_⟩
     have h2 := this.2
     split at h2

@@ -415,6 +415,7 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .load .., hc, _, _ | _, _, _, _, _, .ptrToInt .., hc, _, _
   | _, _, _, _, _, .intToPtr .., hc, _, _ | _, _, _, _, _, .convInt .., hc, _, _
   | _, _, _, _, _, .unary .., hc, _, _ | _, _, _, _, _, .logNot .., hc, _, _
+  | _, _, _, _, _, .toBool .., hc, _, _
   | _, _, _, _, _, .arith .., hc, _, _ | _, _, _, _, _, .cmpPtr .., hc, _, _
   | _, _, _, _, _, .cmpInt .., hc, _, _ | _, _, _, _, _, .ptrDiff .., hc, _, _
   | _, _, _, _, _, .logAnd .., hc, _, _ | _, _, _, _, _, .logOr .., hc, _, _
@@ -505,6 +506,7 @@ theorem MR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .ptrToInt .., hc, _, _ | _, _, _, _, _, .intToPtr .., hc, _, _
   | _, _, _, _, _, .convInt .., hc, _, _ | _, _, _, _, _, .unary .., hc, _, _
   | _, _, _, _, _, .logNot .., hc, _, _ | _, _, _, _, _, .logNotReady .., hc, _, _
+  | _, _, _, _, _, .toBool .., hc, _, _ | _, _, _, _, _, .toBoolReady .., hc, _, _
   | _, _, _, _, _, .arith .., hc, _, _ | _, _, _, _, _, .cmpPtr .., hc, _, _
   | _, _, _, _, _, .cmpInt .., hc, _, _ | _, _, _, _, _, .ptrDiff .., hc, _, _
   | _, _, _, _, _, .logAnd .., hc, _, _ | _, _, _, _, _, .logAndReady .., hc, _, _

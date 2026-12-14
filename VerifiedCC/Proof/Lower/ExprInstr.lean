@@ -261,8 +261,8 @@ theorem step_intToPtr {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Ex
 the operands' accesses conflict or the store clashes with an unsettled
 write (undefined). The value is the stored one. -/
 theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t}
-    {al : Nat} (hv : lv.ty.quals.volatile = false) (hacc : C.accessOf L.target lv.ty = some (Cfg.chunkOf t, al))
-    (hkl : CUL L a G ρ kl m pa) (hkr : CU L a G ρ kr m (some ⟨t, v⟩))
+    {al : Nat} {c : C.Chunk} (hv : lv.ty.quals.volatile = false) (hacc : C.accessOf L.target lv.ty = some (c, al))
+    (hcr : ChunkR c t) (hkl : CUL L a G ρ kl m pa) (hkr : CU L a G ρ kr m (some ⟨t, v⟩))
     (h : InstrStep G ρ (.store pa v al) m ρ' m') :
     ρ' = ρ ∧ CUm L a G ρ (.op (.assign lv rv) ty [kl, kr]) m m' (some ⟨t, v⟩) := by
   cases h with
@@ -272,8 +272,8 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
     have hy' := hy.1
     rw [he] at hy'; cases hy'
     have hn : C.NodeInSlice L.target (.assign lv rv) ty := ⟨hv, by rw [hacc]; rfl⟩
-    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, (Cfg.chunkOf t).size, false⟩
-    · exact CUm.red (.assign hv hacc hc.1 hst hc.2) ⟨he, hy.2⟩
+    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false⟩
+    · exact CUm.red (.assign hv hacc hc.1 (hcr.store_iff.2 hst) hc.2) ⟨he, hy.2⟩
     · refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl, hn⟩ ?_
       rintro ⟨r', m'', hr⟩
       cases hr with

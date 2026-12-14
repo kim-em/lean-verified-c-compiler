@@ -21,7 +21,11 @@ The facts, all at the slice's types (`Slice1.Ty`: the integer types of
 
 * every variable a function uses is one of its parameters or locals
   (`local`), or a symbol the unit declares (`global`);
-* an integer constant is a value of its integer type (`constOk`);
+* an integer constant is a value of its integer type (`constOk`; a
+  `_Bool` constant is 0 or 1);
+* a conversion to `_Bool` is `toBool` of a scalar, and no other
+  conversion has the type `_Bool`; no compound assignment or `++`/`--`
+  stores to a `_Bool` (their conversion back would be to `_Bool`);
 * every operator's operands and result have the types its node
   prescribes (`docs/AST.md` of the frontend): an integer type for the
   integer operators, performed in that type's signedness and width
@@ -106,6 +110,9 @@ def qIsIntTy (q : QualType) : Bool :=
 /-- `e` has an integer type of the slice. -/
 def isIntTy (e : Expr) : Bool := qIsIntTy e.ty
 
+/-- `q` is `_Bool`. -/
+def qIsBool (q : QualType) : Bool := QualType.slice? q == some (.int .bool)
+
 /-- The arithmetic kind of an integer type: signed or unsigned, at its
 width (the frontend's `ArithKind` of an operation performed in it). -/
 def kindOf (k : IntKind) : ArithKind :=
@@ -114,15 +121,18 @@ def kindOf (k : IntKind) : ArithKind :=
 
 /-- The operation of kind `k` is performed in the integer type `τ`: `k`
 is the signedness and width of `τ` (the lowering computes in `τ`'s
-lowered type and checks this, `Lower.checkKind`). -/
+lowered type and checks this, `Lower.checkKind`). Never in `_Bool`, which
+the integer promotions make `int` (C17 6.3.1.1p2), and whose width (1)
+is not that of its lowered type. -/
 def arithOk (k : ArithKind) : Option Ty → Bool
-  | some (.int ik) => decide (k = kindOf ik)
+  | some (.int ik) => ik != .bool && decide (k = kindOf ik)
   | _ => false
 
-/-- An integer comparison of kind `k` is made in the integer type `τ`. -/
+/-- An integer comparison of kind `k` is made in the integer type `τ`
+(not `_Bool`, as `arithOk`). -/
 def cmpOk (k : CmpKind) : Option Ty → Bool
   | some (.int ik) =>
-    decide (k = if Target.x86_64_linux.isSigned ik then .signed (Target.x86_64_linux.intWidth ik)
+    ik != .bool && decide (k = if Target.x86_64_linux.isSigned ik then .signed (Target.x86_64_linux.intWidth ik)
       else .unsigned (Target.x86_64_linux.intWidth ik))
   | _ => false
 
@@ -207,7 +217,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
   | .conv .nullToPointer e => expr X e && isScalar e && qIsPtr ty
   | .conv .pointerToPointer e => expr X e && isPtr e && qIsPtr ty
-  | .conv k e => intConv k && expr X e && isIntTy e && qIsIntTy ty
+  -- A scalar to `_Bool` (C17 6.3.1.2).
+  | .conv .toBool e => expr X e && isScalar e && qIsBool ty
+  -- Between integer types, never to `_Bool` (whose conversion is
+  -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`).
+  | .conv k e => intConv k && expr X e && isIntTy e && (qIsIntTy ty && !qIsBool ty)
   | .unary _ k e => arithOk k (tyOf e) && expr X e && isIntTy e && QualType.slice? ty == tyOf e
   | .logNot e => expr X e && isScalar e && qIsInt ty
   | .arith op k a b => arithOk k (tyOf a) && expr X a && expr X b && isIntTy a && rightOk op a b &&
@@ -232,11 +246,12 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   | .addrOf e => lvalue X e && qIsPtr ty
   | .assign l r => lvalue X l && isScalar l && expr X r && tyOf r == tyOf l && QualType.slice? ty == tyOf l
   | .compoundAssign op k l r ct c₁ c₂ => arithOk k (QualType.slice? ct) && lvalue X l && isIntTy l &&
-      expr X r && rightOkC op r ct && qIsIntTy ct && QualType.slice? ty == tyOf l && compoundConv c₁ c₂
+      expr X r && rightOkC op r ct && qIsIntTy ct && QualType.slice? ty == tyOf l &&
+      (compoundConv c₁ c₂ && !qIsBool l.ty)
   | .ptrCompoundAssign l i sz _ => lvalue X l && isPtr l && expr X i && isIntTy i && QualType.slice? ty == tyOf l &&
       decide (0 < sz)
   | .incDec _ _ l k ct => arithOk k (QualType.slice? ct) && lvalue X l && isIntTy l && qIsIntTy ct &&
-      QualType.slice? ty == tyOf l
+      (QualType.slice? ty == tyOf l && !qIsBool l.ty)
   | .ptrIncDec _ _ l _ => lvalue X l && isPtr l && QualType.slice? ty == tyOf l
   | .call fn args fty => callee X fn && funTypeOk fty && retMatches fty ty && args.size == fty.params.length &&
       argList X args.toList fty.params && calleeCompat X fty fn
@@ -405,10 +420,17 @@ def jumpsList (inLoop : Bool) : List Stmt → Bool
   | s :: ss => jumps inLoop s && jumpsList inLoop ss
 end
 
-/-- The typing facts of a function definition. -/
+/-- The typing facts of a function definition. No parameter is a
+`_Bool`: C converts an argument to its parameter's type at entry
+(`C.entryVal`), which for `_Bool` is a comparison with 0 that the
+lowered entry, which stores the argument as it is, would need the
+argument's value to be 0 or 1 for, a fact about C's values of type
+`_Bool` that the proof does not track (docs/C-SEMANTICS.md, *Known
+restrictions*). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool :=
   let vars := b.params.toList.map (·.var) ++ b.locals.toList
   let X : Ctx := { T, P, vars }
+  b.params.toList.all (fun p => !qIsBool p.var.type) &&
   (vars.map (·.name)).Nodup &&
   vars.all (fun v => (C.sizeOf T v.type.ty).isSome && 0 < v.align) &&
   b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome) &&

@@ -116,6 +116,12 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
   | logNot {e ty c l n code v n₁ cc cv n₂} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       LowR X (.mk (.logNot e) ty c l) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  /-- A conversion to `_Bool`: as `!`, on the truth value (`condOf`),
+  `(v != 0)` converted to the lowered `_Bool`. -/
+  | toBool {e ty c l n code v n₁ cc cv n₂} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
+      LowR X (.mk (.conv .toBool e) ty c l) n
+        (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
+        (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | arith {op k a b ty c l n ca va n₁ cb vb n₂ r} : LowR X a n ca (some va) n₁ → LowR X b n₁ cb (some vb) n₂ →
       KindR k va.1 → ArithR op va vb r →
       LowR X (.mk (.arith op k a b) ty c l) n (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp r.1) r.2)])

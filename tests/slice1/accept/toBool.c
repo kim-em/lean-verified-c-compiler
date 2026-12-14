@@ -1,0 +1,18 @@
+/* In the slice: conversions to _Bool, from integers and pointers (C17
+   6.3.1.2), _Bool objects, results and promotion (original work,
+   Apache-2.0). */
+_Bool g = 7;
+_Bool flag(int *p) { return p; }
+_Bool nz(long x) { return x; }
+int f(int *p) {
+  _Bool b = (_Bool)p;
+  _Bool c = 256;
+  g = b + c;
+  return p != 0 && (_Bool)p && g == 1 && nz(0) == 0 && flag(p) + b;
+}
+int main(void) {
+  int x = 0;
+  int r = 10 * f(&x);
+  r = r + f(0) + 100 * g + 1000 * nz(-1);
+  return r;
+}

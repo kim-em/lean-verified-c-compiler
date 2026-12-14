@@ -95,6 +95,8 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} 
       exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT e he ht.1.1.2))
     | logNot _ _ =>
       simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
+    | toBool _ _ =>
+      simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_bool ht.2 _
     | @arith op k a b _ _ _ _ _ va _ _ _ _ _ ha _ _ har =>
       simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
       cases har <;>
@@ -134,7 +136,7 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} 
     | incDec _ hs =>
       rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
       simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
-      have hc := ht.2
+      have hc := ht.2.1
       cases pre <;> exact valOk_congr hc (valOk_styOf (hT ▸ hs) _)
     | ptrIncDec _ _ =>
       simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht

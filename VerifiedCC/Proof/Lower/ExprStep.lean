@@ -53,7 +53,7 @@ theorem Wrongs.of_nored {x : C.RExpr} (hs : C.RedInSlice L.target x) (hn : ¬ �
 theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} {m' : C.Mem} {T : Target} (hT : L.target = T) (hck : IntConv ck)
     (hn : C.NodeInSlice L.target (.conv ck e) ty) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
-    (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
+    (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
     m' = m ∧ CU L a G ρ' (.op (.conv ck e) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by
   cases h with
@@ -73,9 +73,9 @@ theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
       simp only [IR.asInt, Option.some.injEq] at he
       subst he
       refine ⟨rfl, _, _, rfl, ?_, ?_⟩
-      · rw [eval_temp_set, convTo_convInt (hT ▸ hs)]
+      · rw [eval_temp_set, convTo_convInt (hT ▸ hs) hnb]
       · have := intFits_convTo w' s' xi
-        rw [convTo_convInt (hT ▸ hs)] at this
+        rw [convTo_convInt (hT ▸ hs) hnb] at this
         exact TyOK.int this
 
 /-- An integer conversion with no lowered step: the operand is no

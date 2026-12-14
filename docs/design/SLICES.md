@@ -68,14 +68,14 @@ tested.
 
 ## The integer types (milestone 4, first slice)
 
-The intake now accepts every standard integer type other than `_Bool`:
-`char`, `signed char`, `unsigned char`, `short`, `unsigned short`, `int`,
+The intake now accepts every standard integer type (`_Bool` since the
+second step, below): `char`, `signed char`, `unsigned char`, `short`, `unsigned short`, `int`,
 `unsigned`, `long`, `unsigned long`, `long long`, `unsigned long long`,
 with the LP64 layouts of `Target.x86_64_linux` (docs/PROFILE.md, *Data
 model*).
 
 * `Slice1.Ty.int` carries the frontend's `IntKind`; `Slice1.intKindOk`
-  excludes `_Bool`, `__int128` and `unsigned __int128`.
+  excludes `__int128` and `unsigned __int128`.
 * Integer-to-integer conversions (`intPromotion`, `usualArith`,
   `assign`, `cast`) between any two of these types are in the intake;
   their meaning is the semantics' `convInt` (C17 6.3.1.3). An argument
@@ -103,10 +103,33 @@ model*).
 
 The back end needed no change: its loads and stores, its extensions of
 narrow arguments, parameters and results (`Mx.width`, `argExt`, the
-prologue's extensions) were already width-general. `_Bool` is left for a
-later step: its loads must check the stored byte (C17 6.2.6.1p5, the
-semantics' `.bool` chunk) and its conversions are `toBool` rather than
-`convInt`.
+prologue's extensions) were already width-general.
+
+### `_Bool` (milestone 4, second step)
+
+* `_Bool` is lowered to the unsigned 8-bit type (`Lower.styOf?`, when
+  the target's `_Bool` is one byte). Its values in the lowered program
+  are 0 and 1.
+* A conversion to `_Bool` (the frontend's `toBool` conversion: from any
+  integer or pointer type, by assignment, cast, argument passing or
+  return, C17 6.3.1.2) is in the intake (`Slice1.toBoolConv`,
+  `Typed1`'s `.conv .toBool` clause) and is lowered as the truth of its
+  operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
+  `(_Bool)256` and `(_Bool)p` are 1. A `_Bool` operand is promoted to
+  `int` by the frontend's `intPromotion`, a `convInt` (zero extension).
+* A load of a `_Bool` reads one byte; the semantics' `.bool` chunk has
+  no value for a byte other than 0 or 1 (C17 6.2.6.1p5), so such a load
+  is undefined and the proof (`load_bool_int`, `step_loadBool`) needs the
+  lowered byte load to agree only on bytes 0 and 1. A `_Bool` stored by
+  the program is always 0 or 1.
+* Outside the intake (docs/C-SEMANTICS.md, *Restrictions of the
+  supported domain*): a compound assignment or `++`/`--` on a `_Bool`
+  (its conversion back is `toBool`, not the `convInt` the lowering of
+  those operators uses), and a function definition with a `_Bool`
+  parameter (the lowering's entry does not normalise the incoming byte,
+  and the proof's parameter binding does not yet know that the caller's
+  value is 0 or 1). A declaration with a `_Bool` parameter, a call of
+  it and a `_Bool` result are in.
 
 ## `do`, `for`, `break` and `continue` (milestone 4, lane B)
 

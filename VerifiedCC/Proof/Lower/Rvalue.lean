@@ -185,6 +185,19 @@ theorem node_logNot {ty : QualType} {e} (ih : IH X Y e)
   exact Succ.map (succ_setFresh _) fun r hr => valOk_some fun τ hτ => by
     rw [slice_int hty] at hτ; cases hτ; exact hr
 
+/-- A conversion to `_Bool`: as `!`, on the truth value of its operand
+(`condOf`). -/
+theorem node_toBool {ty : QualType} {e} (ih : IH X Y e)
+    (h : Typed1.node' Y ty (.conv .toBool e) = true) : Succ (rvalueNode X ty (.conv .toBool e)) (ValOk ty) := by
+  simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
+  obtain ⟨he, hs, hty⟩ := h
+  obtain ⟨τ, hτ⟩ := scalar_of hs
+  rw [rvalueNode]
+  refine Succ.bindVal (ih he) hτ fun v hv => ?_
+  refine Succ.bind (succ_condOf (hv ▸ sty_scalar τ)) fun _ _ => ?_
+  exact Succ.map (succ_setFresh _) fun r hr => valOk_some fun τ hτ => by
+    rw [slice_bool hty] at hτ; cases hτ; exact hr
+
 theorem node_cmpPtr {ty : QualType} {op a b} (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.cmp op .pointer a b) = true) : Succ (rvalueNode X ty (.cmp op .pointer a b)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
@@ -364,7 +377,7 @@ theorem node_incDec (hc : Compat X Y) {ty : QualType} {pre inc l k ct} (ihl : IH
     (h : Typed1.node' Y ty (.incDec pre inc l k ct) = true) :
     Succ (rvalueNode X ty (.incDec pre inc l k ct)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨hk, hl, hil, hct, hty⟩ := h
+  obtain ⟨hk, hl, hil, hct, hty, -⟩ := h
   obtain ⟨kl, hkl⟩ := intTy_of hil
   obtain ⟨kc, hkc⟩ := slice_intTy hct
   have hk' : Typed1.arithOk k (some (.int kc)) = true := by rw [← hkc]; exact hk
@@ -506,6 +519,7 @@ theorem node_succ (hc : Compat X Y) :
   | _, .conv .cast e, h => node_convInt hc (rvalue_succ hc e) rfl h
   | _, .unary _ _ e, h => node_unary (rvalue_succ hc e) h
   | _, .logNot e, h => node_logNot (rvalue_succ hc e) h
+  | _, .conv .toBool e, h => node_toBool (rvalue_succ hc e) h
   | _, .arith _ _ a b, h => node_arith (rvalue_succ hc a) (rvalue_succ hc b) h
   | _, .cmp _ .pointer a b, h => node_cmpPtr (rvalue_succ hc a) (rvalue_succ hc b) h
   | _, .cmp _ (.signed _) a b, h => node_cmpInt nofun (rvalue_succ hc a) (rvalue_succ hc b) h
@@ -536,7 +550,6 @@ theorem node_succ (hc : Compat X Y) :
   | _, (.compoundLit _ _), h => by simp [Typed1.node'] at h
   | _, (.stmtExpr _ _ _), h => by simp [Typed1.node'] at h
   | _, (.conv .functionDecay _), h => by simp [Typed1.node', Typed1.intConv] at h
-  | _, (.conv .toBool _), h => by simp [Typed1.node', Typed1.intConv] at h
   | _, (.conv .pointerToInt _), h => by simp [Typed1.node', Typed1.intConv] at h
   | _, (.conv .intToPointer _), h => by simp [Typed1.node', Typed1.intConv] at h
 

@@ -67,6 +67,12 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | logNotReady {e ty w fp n cv n₂} : Ready G ρ m w cv → n ≤ n₂ →
       Own (.op (.logNot e) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  | toBool {e ty k n v n₁ cc cv n₂} : MR X G ρ m k n [] (some v) n₁ → CondR v n₁ cc cv n₂ →
+      Own (.op (.conv .toBool e) ty [k]) n (cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
+        (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  | toBoolReady {e ty w fp n cv n₂} : Ready G ρ m w cv → n ≤ n₂ →
+      Own (.op (.conv .toBool e) ty [.val w fp]) n [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]
+        (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | arith {op ak x y ty ka kb n va n₁ vb n₂ r} : MR X G ρ m ka n [] (some va) n₁ → MR X G ρ m kb n₁ [] (some vb) n₂ →
       KindR ak va.1 → ArithR op va vb r →
       Own (.op (.arith op ak x y) ty [ka, kb]) n [.instr (.set (⟨n₂⟩ : Temp r.1) r.2)] (some ⟨r.1, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -412,6 +418,14 @@ theorem dec_logNot {e ty k n c v n₁ cc cv n₂} (h : MR X G ρ m k n c (some v
   (dec_oneR (own := cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) d
     (fun _ _ _ _ h => by simpa using MR.logNot h hc) (fun h0 => by subst h0; exact .logNot h hc) hg ht).code (by simp)
 
+theorem dec_toBool {e ty k n c v n₁ cc cv n₂} (h : MR X G ρ m k n c (some v) n₁) (hc : CondR v n₁ cc cv n₂)
+    (d : DR L a X G Y ρ m k n c (some v) n₁)
+    (hg : GR L a (.op (.conv .toBool e) ty [k])) (ht : TR Y (.op (.conv .toBool e) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.conv .toBool e) ty [k]) n (c ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
+      (MRP X G n (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
+  (dec_oneR (own := cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) d
+    (fun _ _ _ _ h => by simpa using MR.toBool h hc) (fun h0 => by subst h0; exact .toBool h hc) hg ht).code (by simp)
+
 theorem dec_arith {op ak x y ty ka kb n ca va n₁ cb vb n₂ r} (ha : MR X G ρ m ka n ca (some va) n₁)
     (hb : MR X G ρ m kb n₁ cb (some vb) n₂) (hs : Seq2 ca kb) (hk : KindR ak va.1) (har : ArithR op va vb r)
     (da : DR L a X G Y ρ m ka n ca (some va) n₁) (db : DR L a X G Y ρ m kb n₁ cb (some vb) n₂)
@@ -744,6 +758,8 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
     dec_unary (.src h) hk (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .logNot h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_logNot (.src h) hc' (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, .toBool h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_toBool (.src h) hc' (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .arith ha hb hk har, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_arith (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hk har (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
@@ -895,6 +911,8 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
   | _, _, _, _, _, .unary h hk, _, hg, ht => dec_unary h hk (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, .logNot h hc', _, hg, ht => dec_logNot h hc' (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, .logNotReady hr hn, _, hg, ht => Decomp.own (.logNotReady hr hn) hg ht
+  | _, _, _, _, _, .toBool h hc', _, hg, ht => dec_toBool h hc' (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, .toBoolReady hr hn, _, hg, ht => Decomp.own (.toBoolReady hr hn) hg ht
   | _, _, _, _, _, .arith ha hb hs hk har, _, hg, ht =>
     dec_arith ha hb hs hk har (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
   | _, _, _, _, _, .cmpPtr ha hb hs, _, hg, ht =>

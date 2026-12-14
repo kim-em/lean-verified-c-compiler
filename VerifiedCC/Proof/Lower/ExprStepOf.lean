@@ -68,7 +68,7 @@ theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') : HeadOf c := by
     cases h with
     | conv _ _ hx => cases hx <;> exact trivial
     | neg => exact trivial
-  | logNot _ hc => cases hc <;> exact trivial
+  | logNot _ hc | toBool _ hc => cases hc <;> exact trivial
   | logRight _ _ _ hsb => cases hsb <;> exact trivial
   | _ => exact trivial
 
