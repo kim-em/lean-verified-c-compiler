@@ -183,29 +183,72 @@ it is conforming: an implementation may always decline to contract.
   - **At entry:** psABI §3.4.1 gives MXCSR `0x1F80` and the x87 control
     word `0x037F` at process entry.
   - **Across calls:** psABI §3.2.1 makes the MXCSR control bits and the
-    x87 control word callee-saved. The external-function contracts may
-    not change them (PROFILE.md, *Floating point at external calls*).
-    A foreign callee that returns, or calls back into the unit, with
-    non-default control bits breaks its contract (`envBad`).
-  - **Source misuse is not `envBad`.** A unit translated with
-    `FENV_ACCESS` off that itself calls `fesetround(FE_DOWNWARD)` is
-    setting a control mode, which C17 7.6.1p2 makes undefined. That is
-    the program's fault, not the environment's, and `envBad` would wrongly
-    take it out of the safety premise (`docs/C-SEMANTICS.md`, *Safety*:
-    environment violations are excluded from `Sem.Safe`). So it must not
-    reach the semantics as an environment step. **Decision:** the intake
-    rejects every unit that declares or names one of the mode-setting
-    functions of `<fenv.h>`: `fesetround`, `fesetenv`, `feupdateenv`
-    and, in C23, `fesetmode` (a new named, decidable predicate,
-    `[floats.fenv-set]`). This also rejects harmless calls such as
-    `fesetround(FE_TONEAREST)`; that is the price of a check that needs
-    no value analysis. `fesetexceptflag`, `feraiseexcept` and
-    `feclearexcept` change only status flags, which are unobservable, so
-    they stay allowed. What remains for `envBad` is foreign code: a
-    foreign callee, a callback from foreign code, or a mode-setting
-    function the unit reaches only through a pointer the environment
-    supplied. The last case is genuinely the environment changing the
-    mode under the unit, and `docs/C-SEMANTICS.md` says so.
+    x87 control word callee-saved, and PROFILE.md (*Floating point at
+    external calls*) says foreign code keeps them.
+  - **This is a premise on concrete executions, not a contract the
+    model can check.** A foreign return or callback with changed
+    rounding is indistinguishable, in Kraken and in the trace, from a
+    valid one: Kraken has no MXCSR, and `Contract.allowed` and
+    `EnvSpec.topLevel` see only trace data, which do not carry it. So it
+    cannot be `envBad`. Instead `docs/TRUST.md` states, next to the
+    loader assumptions: *at every transfer of control into compiled
+    code (process entry, a return from foreign code, a callback from
+    it), the MXCSR control bits are `0x1F80`'s and the x87 control word
+    is `0x037F`; the theorems say nothing about executions where this
+    fails*. It is the same kind of premise as "the loader maps the image
+    as stated": it relates the model to the hardware. Request R3 asks
+    for the Kraken-side counterpart; if Kraken ever models the control
+    bits, the premise becomes a hypothesis of the theorem instead.
+  - **The unit's own use of `<fenv.h>` is source-side UB, never
+    `envBad`.** C17 7.6.1p2: "If part of a program tests floating-point
+    status flags, sets floating-point control modes, or runs under
+    non-default mode settings, but was translated with the state for the
+    `FENV_ACCESS` pragma 'off', the behavior is undefined." This holds
+    however the unit reached the function, by name or through a pointer
+    the environment handed it, and also when the mode set is the
+    default one (`fesetround(FE_TONEAREST)` *sets* a control mode, so it
+    is undefined too, although it changes nothing). Classifying any
+    of it as `envBad` would let such executions pass the safety premise,
+    which excludes environment violations (`docs/C-SEMANTICS.md`,
+    *Safety*). So:
+    - **the semantics** makes a call undefined (`Step.callUB`, citing
+      7.6.1p2) when its resolved callee, direct or indirect, is one of
+      these `<fenv.h>` functions:
+      - setting control modes: `fesetround`, `fesetenv`, `feupdateenv`,
+        `feholdexcept` (7.6.4.2: it installs non-stop exception
+        handling, a mode setting, as well as saving the environment and
+        clearing the flags), and C23's `fesetmode`;
+      - testing status flags: `fetestexcept`, `fegetexceptflag`, and
+        `fegetenv` (it stores the flags into memory the program can
+        read, so the flags would reach externally visible memory even
+        when no return value is used). `feholdexcept` and `feupdateenv`
+        are also in this group, since they save the flags.
+
+      This is the existing pattern of `exit` and `abort`, which the
+      semantics recognises by symbol. It covers every call whose callee
+      the semantics can name: direct calls, and indirect calls through
+      a pointer to a function some unit declares (the pointer resolves
+      to that declaration's symbol). One case remains where it cannot:
+      a pointer the environment supplies to a function no unit
+      declares. That case is excluded from the supported domain as an
+      explicit, documented restriction ("the units do not call, through
+      a pointer from the environment, an undeclared function that tests
+      floating-point flags or sets control modes", `docs/C-SEMANTICS.md`,
+      *Restrictions*), and is not classified as `envBad`;
+    - **the intake** additionally rejects every unit that declares or
+      names one of them (`[floats.fenv]`, a named, decidable predicate),
+      so the direct case gets a diagnostic rather than a compiled
+      program with a UB call. The semantics rule is what makes the
+      indirect case sound;
+    - allowed: `feclearexcept`, `feraiseexcept` and `fesetexceptflag`.
+      They write status flags only, neither setting modes nor testing
+      flags, and the flags are unobservable. `fegetround` reads a
+      control mode, which 7.6.1p2 does not cover: its contract returns
+      `FE_TONEAREST`.
+
+    `envBad` is left for what the model can see a foreign component do
+    wrong (memory, events). A foreign component that changes the modes
+    is outside the premise above.
   - **The unit itself:** the compiled code never writes MXCSR or the x87
     control word. This holds by construction, since the selection
     subset (section 9) has no `ldmxcsr`, `fldcw`, `fxrstor` or `xrstor`,
@@ -243,18 +286,33 @@ enough, since the macro still tells source code otherwise. So:
   float→integer conversion is undefined (C11 6.3.1.4p1), not F.4's
   unspecified value." Confirmation is requested in R6;
 - **the frontend change** (it predefines the macros,
-  `Preprocess/Predefined.lean`): request R5b (section 14).
+  `Preprocess/Predefined.lean`): request R5b (section 14);
+- **the driver's standalone preprocessing, in this repository.** `lean-cc
+  -E` (and `-M`…) bypasses the frontend (`Driver/Main.lean`, `driver`:
+  `o.mode == .preprocess`) and runs the host GCC (`Driver/Build.lean`,
+  `hostCpp`), which predefines `__GCC_IEC_559` 2, and its implicit
+  `stdc-predef.h` then defines `__STDC_IEC_559__`. R5b alone would make
+  compilation and `-E` take different `#ifdef` branches. So `hostCpp`
+  (through `cppCommon`) adds `-U__GCC_IEC_559 -D__GCC_IEC_559=0
+  -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0`. Checked with the
+  host GCC 11.5: with these, `gcc -E -dM` defines neither
+  `__STDC_IEC_559__` nor `__STDC_IEC_559_COMPLEX__`, in C11 and C2x
+  modes (`stdc-predef.h` derives them from `__GCC_IEC_559`). GCC's
+  `__FLT_IS_IEC_60559__`/`__DBL_IS_IEC_60559__` stay: they state the
+  formats, which are binary32 and binary64, not Annex F conformance.
+  A driver test runs `lean-cc -E -dM` and the frontend's predefined
+  macros through one check of the listed macros, so the two paths
+  cannot diverge again. This is a change to the trusted driver, with
+  its own TRUSTED commit.
 
 Until R5b lands, the core cannot honestly compile code that tests the
 macro, so `docs/C-SEMANTICS.md` lists "`__STDC_IEC_559__` is still
-predefined" as a known restriction and `lean-cc -dM -E` shows the
-discrepancy. The alternative is to adopt F.4 and keep the macro: see
-Q1.
+predefined by the frontend" as a known restriction, and the driver test
+above is marked as expected to fail on that one macro until then. The
+alternative is to adopt F.4 and keep the macro: see Q1.
 
-- `fetestexcept`, `fegetround` and the other `<fenv.h>` functions are
-  external functions with contracts. With `FENV_ACCESS` off, a
-  `fetestexcept` result is unconstrained (7.6.1p2), and its contract says
-  so. `fegetround` returns `FE_TONEAREST` under the contract.
+- The `<fenv.h>` functions that test flags or set modes are undefined
+  when called (above). The rest are external functions with contracts.
 
 ## 4. NaNs and signed zeros
 
@@ -284,23 +342,35 @@ reading. Concretely:
   conversion permits any result.** C17 F.2.1 leaves
   signalling NaNs undefined, and the C view reads that as an
   unconstrained result rather than as undefined behaviour. This is the
-  weaker reading, so it adds no UB. Signalling NaNs arise only from
-  bits written as integers: through a union, `memcpy`, or an external
-  function.
-- **A NaN result of arithmetic, `sqrt` or a conversion between formats
-  may be any quiet NaN, with any sign and payload.** The x86 result is
+  weaker reading, so it adds no UB. "Any result" means any bit pattern:
+  another signalling NaN, a quiet NaN, or a number. So a signalling NaN
+  *first enters* the program only through bits written as integers (a
+  union, `memcpy`, an external function), but once there, results
+  computed from it may be signalling NaNs too, and every later invariant
+  must allow that: no proof may assume an operation's result is quiet,
+  or fixed, unless its operands are known not to be signalling NaNs.
+- **With no signalling-NaN operand, a NaN result of arithmetic, `sqrt`
+  or a conversion between formats may be any quiet NaN, with any sign
+  and payload.** The x86 result is
   one of them (`Double.x86_permitted`, `BinOp.eval_permitted`).
 - **`-x` and `fabs` are exact sign-bit operations,** NaNs included,
   signalling ones too (IEEE 754-2019 §5.5.1; the override above). A cast
   to the operand's own type is the identity (6.5.4), likewise.
-- Every non-NaN result is fixed: the correctly rounded result in the
-  default environment.
+- With no signalling-NaN operand, every non-NaN result is fixed: the
+  correctly rounded result in the default environment.
 
 The choice is made once, at the producing operation. From then on the
 bits are data. A temporary, a stack slot, a load, a store, `memcpy`,
 union punning, the frontend's `signbit` (read through a union), argument
 passing and returns all preserve them exactly (PLAN.md, *Nondeterminism*;
 PROFILE.md, *NaN results*).
+
+**What the target computes is narrower than what the source permits.**
+`cvtss2sd`, `addsd` and the rest always return a quiet NaN for a NaN
+operand (the first NaN operand, quieted) and the default NaN for an
+invalid operation: deterministic, and never signalling. The proofs use
+that only in the direction target ⊆ source (`x86_permitted`), never to
+narrow the source.
 
 PLAN.md says payload freedom justifies reordering the operands of `+`
 and `*`. The C view proves what is needed for that: the result set is
@@ -349,12 +419,12 @@ sequence.
 | `uint64` → F | `ofUInt64` | never | `lean-verified-asm`'s `Builtin.u64ToFloat` (halve to odd above `2^63`), or its port (section 9) |
 | `__int128` ↔ F | not provided by the C view | — | **rejected** in this slice (F16; request R4). Two separate facts for the later slice: under nearest-even only values from `2^128 - 2^103` up round to `+∞` (`FLT_MAX + 1` rounds to `FLT_MAX`), while 6.3.1.4p2's ordinary-C domain ("outside the range") must be fixed with the C view (R4) |
 | F → `_Bool` (6.3.1.2) | `ne x 0` | never | `ucomis` against a zeroed `%xmm` (`xorps` register form), `setne`/`setp`, `or` |
-| F → `int8/16/32` | `toInt32?`, then a range check for the narrow types | the truncated value is not representable (6.3.1.4p1), including NaN and ±∞ | `cvtts{s,d}2si` (32-bit), then the low bits |
+| F → `int8/16/32` | `toInt32?`, then a range check for the narrow types | a finite value whose truncated value is not representable (6.3.1.4p1); NaN and ±∞ (C17 4p2: no definition, see below) | `cvtts{s,d}2si` (32-bit), then the low bits |
 | F → `int64` | `toInt64?` | likewise | `cvtts{s,d}2si` (64-bit) |
 | F → `uint8/16` | `toInt32?` and a range check | outside `(-1, 2^w)` | 32-bit `cvtts*2si`, then the low bits |
 | F → `uint32` | `toUInt32?` | outside `(-1, 2^32)` | 64-bit `cvtts*2si`, then the low 32 bits (the defined range lies within `int64`) |
 | F → `uint64` | `toUInt64?` | outside `(-1, 2^64)` | `Builtin.floatToU64`, or its port |
-| `float` → `double` | `Single.toDouble`, exact; a NaN is quieted (`ToDoublePermitted`) | never | `cvtss2sd` |
+| `float` → `double` | source: `ToDoublePermitted`: exact for numbers, any quiet NaN for a quiet NaN, **anything** for a signalling NaN | never | `cvtss2sd`, which returns the operand's NaN quieted (deterministic; within the permitted set) |
 | `double` → `float` | `Double.toFloat`: round to nearest; overflow gives ±∞ (`ToFloatPermitted`) | **never** (F7: F.3 gives the IEEE conversion, so the UB in 6.3.1.5p1 for out-of-range values does not apply) | `cvtsd2ss` |
 | F → the same F (`cast`, `assign`) | the identity, bit for bit | never | no instruction |
 | pointer ↔ F | a constraint violation (6.5.4p4) | — | rejected by the frontend |
@@ -366,19 +436,44 @@ types need their own range check: `(signed char)300.0` is undefined
 `44`. Selection may produce any value there, since the source is
 undefined.
 
+**NaN and infinities converted to an integer.** 6.3.1.4p1 begins "When a
+*finite* value of real floating type is converted…", so it does not
+cover NaNs or infinities. Ordinary C gives such a conversion no
+definition at all, and C17 4p2 makes behaviour undefined "by the omission
+of any explicit definition of behavior"; only F.4 (not adopted, section
+3) defines it. The semantics cites 4p2 and 6.3.1.4p1 together for this
+case, and `docs/C-SEMANTICS.md` lists it with F8 as a dialect choice,
+since it is a consequence of not claiming Annex F.
+
 ## 6. Constant folding constraints
 
 The milestone-3 compiler does not fold. The constraints bind any later
-folding in `lower` and every milestone-8 pass. The one rule behind them
-is that **a rewrite must map every input to a result the source
-permits** (F3).
+folding in `lower` and every milestone-8 pass. Two rules are behind
+them:
+- **a rewrite must map every input to a result the source permits**
+  (F3);
+- **one choice per source producer.** Pointwise membership is not
+  enough. If one source `a + b` feeds two uses that observe its bits,
+  and a pass duplicates or rematerialises it, the two copies may each
+  yield a permitted but different NaN, and no source execution, which
+  chooses once, matches both observations (PLAN.md, *Nondeterminism*:
+  payloads chosen at the producing operation, then preserved). So a
+  pass's simulation relates each source producer to *one* target value
+  shared by all its uses: duplication is sound only if the copies are
+  proved to produce the same bits (they do when both run the same
+  deterministic x86 operation on the same operands, or are folded with
+  the same `eval`), and a proof that only shows each copy's result to be
+  permitted is not accepted. The relational `fbin` step (section 9)
+  makes this the natural proof shape: the choice is a value in the
+  simulation relation, not re-made per use.
 
 Folding is done with the C view's evaluation functions: `C.Double.add`
 and the rest, which are the x86 results. A folded value then equals what
 the unfolded code computes at run time. So folding one copy of an
 expression and leaving another unfolded cannot make two uses of one
 source value disagree. Folding to any other permitted NaN would also be
-sound, but is not worth the proof.
+sound, provided every use of the producer sees the same folded bits,
+but is not worth the proof.
 
 Valid rewrites:
 - folding any operation on constants with `eval`. Comparisons and
@@ -592,27 +687,66 @@ commute operands, which a deterministic x86 `Expr` semantics would
 forbid. `lower` already flattens calls into instructions, and it
 flattens these the same way.
 
-**`++`, `--` and compound assignment** on a float lvalue (C17 6.5.2.4,
-6.5.3.1, 6.5.16.2). The lvalue's address is evaluated once, into a
-temporary. Then:
-- `incDec pre inc lhs kind computeType`: load, convert from the lvalue's
-  type to `computeType` if they differ, `fbin` with the constant `1.0`
-  of `computeType`, convert back, store; the value is the old or the
-  new one;
-- `compoundAssign op kind lhs rhs computeType toCompute fromCompute`
-  (`x op= rhs`): load `x`, apply `toCompute` (the usual arithmetic
-  conversion of `x` to `computeType`), evaluate the **actual** `rhs`,
-  which the frontend has already converted to `computeType`, `fbin op`
-  in `computeType`, apply `fromCompute` (the conversion as if by
-  assignment back to `x`'s type), store. The RHS is never pre-rounded to
-  `x`'s type. Example: with `float x = 0x1p24f`, `x += -16777217.0` is
-  computed in `double`: `16777216 - 16777217 = -1`, stored as `-1.0f`.
-  Rounding the RHS to binary32 first would give `-16777216.0f` and store
-  `+0.0f`. A semantics test pins this case.
+**`++`, `--` and compound assignment** whose **computation type** is
+floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
+`computeType`, not on the lvalue's type: `int i = 1; i *= 1.75;` has an
+`int` lvalue but computes in `double` (6.5.16.2p3 with the usual
+arithmetic conversions, 6.3.1.8), so it takes this path, not the
+integer arithmetic one: `(double)i * 1.75 = 1.75`, then the conversion
+back to `int` gives `1`. That conversion back is the float→integer
+conversion of section 5, with its undefined case: `i *= 1e10` is
+undefined. Likewise a `float` lvalue with a `double` RHS computes in
+`double`, and an integer lvalue with a `float` RHS in `float`.
 
-The two conversions come from the AST's `toCompute`/`fromCompute`
-nodes, never recomputed in `lower` (the frontend makes every conversion
-explicit).
+**Order of evaluation.** For `x op= rhs`:
+1. the lvalue `x` is *designated* once (6.5.16.2p3: "the lvalue E1 is
+   evaluated only once"): its address goes into a temporary. This is
+   unsequenced relative to the evaluation of `rhs` (6.5.16p3: "The
+   evaluations of the operands are unsequenced"), and, if `rhs`
+   contains a call, indeterminately sequenced with that call
+   (6.5.2.2p10). Lowering may do it first;
+2. `rhs` is evaluated completely, including any call;
+3. only then is `x` *read*, converted to `computeType` (`toCompute`),
+   combined with the RHS value (`fbin op`, or the integer operation when
+   `computeType` is an integer type), converted back (`fromCompute`)
+   and stored.
+
+The read in step 3 must follow the RHS. 6.5.16.2p3 adds that "with
+respect to an indeterminately-sequenced function call, the operation of
+a compound assignment is a single evaluation", so a call in `rhs`
+cannot fall between the read and the store, and since the operation
+needs the call's value, the call is wholly before the read. So for `x
++= f()` with `x == 1.0f` where `f` stores `4.0f` to `x` and returns
+`2.0f`, the result is `6.0f`; reading `x` before the call would give
+`3.0f`, a miscompilation. Without a call, any side effect of `rhs` on
+`x` is unsequenced with the read and undefined (6.5p2), so reading after
+the RHS is a valid order for every defined program. The C semantics
+already has this shape: `Red.compound` (`C/Expr.lean`) fires once both
+operands are evaluated, the left to a location and the right to a
+value, and only then loads.
+
+Note the distinction: the lvalue's *designation* (its address) is not
+ordered before or after the call; only its *read* is. And the rule
+comes from C17, not from `Red.compound`, which follows it.
+
+The RHS is never pre-rounded to `x`'s type. Example: with `float x =
+0x1p24f`, `x += -16777217.0` is computed in `double`: `16777216 -
+16777217 = -1`, stored as `-1.0f`. Rounding the RHS to binary32 first
+would give `-16777216.0f` and store `+0.0f`.
+
+`++`/`--` (`incDec pre inc lhs kind computeType`) are the same with the
+constant `1` of `computeType` as the RHS; the value is the old or the
+new one.
+
+The conversions come from the AST's `toCompute`/`fromCompute` nodes,
+never recomputed in `lower` (the frontend makes every conversion
+explicit). Semantics and difftest cases:
+- `float x = 0x1p24f; x += -16777217.0;` gives `-1.0f`;
+- `int i = 1; i *= 1.75;` gives `1`;
+- `int i = 3; i /= 2.0;` gives `1`;
+- `unsigned char c = 200; c += 0.5;` gives `200`;
+- `int i = 1; i *= 1e10;` is undefined;
+- `x += f()` with `f` writing `x` gives `6.0f`.
 
 **`linearise`.** No new construct. Float conditions become `Term.br` on
 an `fcmp`. The negation rule of section 4 applies: swap the targets,
@@ -629,9 +763,9 @@ never flip the predicate.
   result is extracted with `movd %xmm15, %eax` (32-bit `movOut`, which
   zero-extends into `%rax`) and stored with a 64-bit `mov` of `%rax`.**
   This covers every producer (arithmetic, conversions, the unsigned
-  sequences, ABI results and parameters) with one lemma. 64-bit `movq`
-  stores are used only for binary64 values, whose low 64 bits every
-  producer writes;
+  sequences, ABI results and parameters) with one lemma. Binary64
+  values are stored with `movsd %xmm, m64`, which writes exactly the low
+  64 bits every binary64 producer writes;
 - new instructions: `fbin f op dst a b`, `fsqrt f dst a`, `cvtff`,
   `cvtif (w ∈ {32, 64})`, `cvtfi (w ∈ {32, 64})`, `u64tof`, `ftou64`,
   and `fsetcc f c dst a b` with `c ∈ {oeq, une, ogt, oge}`. There is
@@ -654,7 +788,7 @@ encodable by `lean-verified-asm`:
 
 | Use | Instructions |
 |---|---|
-| moves | `movss`/`movsd` (xmm ↔ m32/m64, xmm ↔ xmm), `movd`/`movq` GPR ↔ xmm (`movIn`/`movOut`) |
+| moves | `movss`/`movsd` (xmm ↔ m32/m64, xmm ↔ xmm), `movd`/`movq` GPR ↔ xmm (`movIn`/`movOut` with a register operand only), `movaps` xmm → xmm (register form only, for the unsigned 64-bit sequence) |
 | arithmetic | `addss/sd`, `subss/sd`, `mulss/sd`, `divss/sd`, `sqrtsd` (`__builtin_sqrt`), and `sqrtss` if the frontend adds `sqrtf` |
 | comparison | `ucomiss`/`ucomisd`, with `sete`/`setne`/`seta`/`setae`/`setp`/`setnp`, `and`/`or` on bytes, and `ja`/`jae`/`je`/`jne`/`jp`/`jnp`. (`comis*` differs only in the invalid flag, which is unobservable.) |
 | conversions | `cvtsi2ss/sd` (32- and 64-bit sources), `cvttss2si`/`cvttsd2si` (32- and 64-bit destinations), `cvtss2sd`, `cvtsd2ss` |
@@ -671,10 +805,15 @@ The subset excludes:
 - `roundsd` (SSE4.1);
 - `ldmxcsr`/`stmxcsr`.
 
-`%xmm14` and `%xmm15` are the emission scratch registers: they are
-caller-saved and never ABI argument registers. With `spillAll`, `x := a
-+ b` is `movsd a(%rsp), %xmm15; addsd b(%rsp), %xmm15; movq %xmm15,
-x(%rsp)`. The `ss` form is `movss a(%rsp), %xmm15; addss b(%rsp),
+`%xmm13`, `%xmm14` and `%xmm15` are the emission scratch registers:
+they are caller-saved and never ABI argument registers. Three are needed
+because `lean-verified-asm`'s `Builtin.floatToU64_spec` takes three
+distinct `%xmm` registers (the input, the `2^63` constant and the
+subtraction temporary), and with `spillAll` the input must be loaded
+into one of them; the sequence's register-to-register `movaps` is
+admitted to the subset for it. (A ported sequence, Q2, may use the same
+three.) With `spillAll`, `x := a + b` is `movsd a(%rsp), %xmm15; addsd
+b(%rsp), %xmm15; movsd %xmm15, x(%rsp)`. The `ss` form is `movss a(%rsp), %xmm15; addss b(%rsp),
 %xmm15; movd %xmm15, %eax; mov %rax, x(%rsp)` (the normalisation above).
 
 **The unsigned 64-bit conversions.** `lean-verified-asm` proves its
@@ -703,8 +842,10 @@ New trusted content, each item in a TRUSTED commit with its reason:
   `f64`, `Chunk.flt`, the float rules of section 4, the conversions of
   section 5 and the undefined case of F8, each citing its clause;
 - `docs/TRUST.md`, which gains:
-  - the MXCSR and x87 control-word assumption (psABI §3.4.1 at entry,
-    §3.2.1 across calls, the contracts);
+  - the premise on concrete executions that the MXCSR control bits and
+    the x87 control word are at their defaults at every transfer into
+    compiled code (psABI §3.4.1 at entry, §3.2.1 across calls; section
+    3);
   - Kraken's scalar SSE semantics, which are `lean-hardware-float`'s
     default-environment functions, as part of trusting Kraken;
   - `lean-hardware-float` itself, whose C view and x86 functions both
@@ -719,14 +860,20 @@ New trusted content, each item in a TRUSTED commit with its reason:
     that the dialect does not claim Annex F (section 3);
   - *Restrictions*: F8; the `__int128` rejections (conversions with
     floats, and in signatures); unprototyped calls; the
-    `[floats.fenv-set]` rejection of mode-setting `<fenv.h>` functions;
+    `[floats.fenv]` rejection of the flag-testing and mode-setting
+    `<fenv.h>` functions (with their UB rule in the semantics) and the
+    restriction on undeclared ones reached through environment pointers;
     and, until R5b lands, "`__STDC_IEC_559__` is still predefined";
-  - a note that a foreign component changing the control modes is
-    `envBad`, while the unit's own mode setting is rejected at intake.
+  - a note that default control modes at every entry into compiled
+    code are a premise (`docs/TRUST.md`), not a contract, and that the
+    unit's own flag tests and mode settings are UB (7.6.1p2).
 
 Kraken's `Effects` has no floating-point fault, since exceptions are
 masked: `cvttsd2si` of a NaN gives the integer indefinite value, and
-division by zero gives an infinity. The only new way to fault is an
+a finite nonzero value divided by zero gives an infinity of the
+appropriate sign (divide-by-zero, masked), while `0.0/0.0`, `∞ - ∞`,
+`0 × ∞` and `sqrt` of a negative number are invalid operations, which
+give the default quiet NaN (invalid, masked). The only new way to fault is an
 alignment `#GP` from a packed SSE memory operand, which the subset
 excludes.
 
@@ -795,12 +942,24 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
     stability: two different quiet NaNs, one before and one after a
     copy, fail here although each is permitted on its own;
   - **across runs (lean-cc against gcc and the interpreter), exact
-    equality only for uniquely determined observations:** values whose
-    producer is deterministic (every non-NaN result, every comparison
-    and integer conversion) and exact operations on such values. For a
-    producer whose result may be any quiet NaN (arithmetic, `sqrt`,
-    format conversion, with a NaN result), the cross-run check is
-    membership only: `v` is a quiet NaN. Its sign and payload, and
+    equality only for observations that are unique across all permitted
+    choices** (PLAN.md, *Testing* 1). A deterministic last operation is
+    not enough: after `r = sNaN + 1.0`, `r` may be anything, so `r ==
+    0.0` may be true or false although the comparison is deterministic.
+    The harness therefore tracks nondeterministic dependencies. Every
+    producer is marked *free* when its result is not fixed by its
+    operands: arithmetic, `sqrt` or format conversion with a NaN result,
+    or any producer with a signalling-NaN operand (or a free operand that
+    may be one). Freedom propagates through data flow and control flow
+    (a branch on a free value makes everything it controls free). An
+    observation is unique exactly when nothing free reaches it. The
+    generator knows the data and control flow of what it writes, so it
+    emits this marking with each observation. When the interpreter is
+    connected, its uniqueness verdict replaces the generator's, and the
+    two are cross-checked (a generator marking "unique" where the
+    interpreter finds several observations is a generator bug). For a
+    free producer whose result is a NaN from quiet operands, the
+    cross-run check is membership only: `v` is a quiet NaN. Its sign and payload, and
     therefore `signbit` of it and the bits of its copies, are compared
     only against the same run's `v`, never against gcc. (The NaN of
     `0.0/0.0` is not unique: GCC folds static data to `+NaN` but
@@ -809,8 +968,15 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
     check applies to it.
 - **References:**
   - `gcc -O0` and `-O2`, with `-std=c11 -ffp-contract=off
-    -fexcess-precision=standard -fno-fast-math` (SSE2 is the x86-64
-    default);
+    -fexcess-precision=standard -fno-fast-math -fno-math-errno` (SSE2 is
+    the x86-64 default). `-fno-math-errno` matters: without it, GCC
+    lowers a non-constant `__builtin_sqrt(x)` to a call of libm's `sqrt`
+    (to set `errno` for negative inputs), and a test without `-lm` fails
+    to link (checked with GCC 11.5). The dialect's `__builtin_sqrt` is
+    the pure `sqrtsd` (the frontend's `Builtin.sqrt`), which does not
+    set `errno`, so the reference must be built the same way.
+    `docs/C-SEMANTICS.md` says so. Calls of the C library's `sqrt` are
+    tested separately, as external calls under their contract;
   - the frontend interpreter, once repinned after #41.
 
   The interpreter's x86-deterministic NaNs are one member of the
@@ -849,8 +1015,9 @@ of float→integer conversions:
 - `(unsigned)-0.5`: defined, `0`.
 
 Recorded expected disagreements, each with its reason:
-- floating division by zero: Cerberus reports UB045a, while we follow
-  F.3 under `__STDC_IEC_559__`;
+- floating division by zero: Cerberus reports UB045a (C17 6.5.5p5),
+  while the dialect defines it by its own adopted IEEE 754 rule (F7),
+  with no Annex F claim or macro behind it;
 - binary32 rounding and representation: Cerberus evaluates `float` in
   binary64.
 
@@ -864,11 +1031,22 @@ These probes are UB-classification probes, not value oracles.
 - `!(NaN < 1.0)`; `NaN != NaN`; `-0.0 == 0.0`; `1/-0.0 < 0`;
 - a NaN round trip through memory, `memcpy` and a call;
 - `(float)1e300` is `+∞`, not UB;
-- `-x` against `0 - x` at `+0`.
+- `-x` against `0 - x` at `+0`;
+- the compound-assignment cases of section 9, including `x += f()`
+  with `f` writing `x`, and the integer lvalue `i *= 1.75`;
+- a call of each `<fenv.h>` function in the `[floats.fenv]` list is
+  undefined, directly and through a declared function pointer, and
+  `feclearexcept` and `fegetround` are not;
+- a signalling-NaN operand: `sNaN + 1.0` may give any result, so a test
+  enumerates that both `== 0.0` outcomes are reachable.
 
 Mutation blocks (appended at the end of `mutation_check.py`), each
 killed by a named test:
 - the range bound of float→`int` off by one;
+- `Red.compound` (or the lowering) reading the lvalue before the RHS;
+- compound assignment dispatched on the lvalue's type instead of
+  `computeType`;
+- `feholdexcept` (or `fegetenv`) dropped from the UB list;
 - `toBool` false for NaN;
 - `Decode` canonicalising NaNs;
 - `ucomis` conditions with the swapped operands not swapped;
@@ -1008,7 +1186,7 @@ Title: `[from lean-verified-c-compiler] Kraken: addps/subps on lean-hardware-flo
 Title: `[from lean-verified-c-compiler] Kraken SysV: state the MXCSR/x87 control-word assumption`
 
 > **From:** `lean-verified-c-compiler`. It does not block it: the core
-> records this as a trust assumption.
+> records this as a premise on concrete executions in its `docs/TRUST.md`.
 >
 > **What:** `Kraken/X64/SysV.lean` has the TODO "the callee-saved
 > control bits of MXCSR and the x87 control word". Kraken has no MXCSR,
@@ -1016,9 +1194,17 @@ Title: `[from lean-verified-c-compiler] Kraken SysV: state the MXCSR/x87 control
 > `lean-hardware-float`. Please document, next to `SysV.Call`/`Ret` and
 > in `docs/KRAKEN.md`, that the scalar SSE semantics are exact only when
 > the MXCSR control bits are `0x1F80`'s, and that `Call`/`Ret` assume
-> foreign code keeps them (psABI §3.2.1). If MXCSR is ever modelled, add
-> a control-bits field to `MachineData` that is preserved by `Ret`. The
-> core would then cite your statement instead of its own assumption.
+> foreign code keeps them (psABI §3.2.1). Today the core states this as
+> a premise on concrete executions ("the control bits are the default at
+> every transfer into compiled code"), because nothing in Kraken's state
+> or in the trace lets a contract see a violation. If MXCSR is ever
+> modelled, please add the control bits to `MachineData` (with
+> `ldmxcsr`/`stmxcsr` if you add them), have the scalar SSE operations
+> read the rounding control, and have `Ret` preserve the control bits.
+> The core could then turn its premise into a hypothesis checked at the
+> boundary (a foreign return with other control bits would then be a
+> visible contract violation), and cite your statement instead of its
+> own assumption.
 >
 > This is AI-generated (Claude Code).
 
