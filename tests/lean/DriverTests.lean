@@ -696,12 +696,16 @@ theorem folded_rems_assign : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) {\n  return sizeof (x %= 3);\n}") (some [2])
   trivial
 
-/-- PR #53, review 2: the system headers given to the elaborator are the
-files entered as such (`Driver.SysFiles`): not a user file that expands a
-system macro (flag 3 without 1), nor a user header returned to with flags
-`2 3`. -/
-theorem sys_files_entered : True := by
-  run_tac expectEq ((SysFiles.entered ({} : CFrontend.Options).dialect "m.c" "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n_Bool b =\n# 2 \"m.c\" 3 4\n 1\n# 2 \"m.c\"\n;\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\n# 1 \"e.h\" 1 3\n# 3 \"h.h\" 2 3\nint c;\n").toList.mergeSort (· ≤ ·)) ["/usr/include/stdbool.h", "e.h"]
+/-- PR #53, reviews 2 and 3: an overflowing constant expression is found
+wherever it is (`Driver.Overflow`): in a user file that expands a system
+macro (GCC flags the expansion as in a system header), in user code a
+`#line` gives a system header's name, after a line marker written in the
+source that claims to enter a system header, and in a system header. -/
+theorem overflow_anywhere : True := by
+  run_tac expectEq ((Overflow.overflowIn {} "m.c" "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n_Bool b =\n# 2 \"m.c\" 3 4\n 1\n# 2 \"m.c\"\n + 2147483647;\n").isSome) true
+  run_tac expectEq ((Overflow.overflowIn {} "m.c" "# 1 \"m.c\"\n# 1 \"/usr/include/stdbool.h\" 1 3 4\n# 2 \"m.c\" 2\n# 1 \"/usr/include/stdbool.h\"\nint x = 2147483647 + 1;\n").isSome) true
+  run_tac expectEq ((Overflow.overflowIn {} "m.c" "# 1 \"m.c\"\n# 7 \"/usr/include/stdbool.h\" 1 3 4\n\n# 7 \"/usr/include/stdbool.h\" 3 4\nint y = 2147483647 + 1;\n# 5 \"m.c\" 2\nint w;\n").isSome) true
+  run_tac expectEq ((Overflow.overflowIn {} "m.c" "int z = 2147483647;\nint v = 1 + 2;\n").isSome) false
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
@@ -728,4 +732,41 @@ theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
   run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
   run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
+  trivial
+
+/-- PR #53, review 3: block-scope statics without an initialiser (the
+frontend gives them a zero initialiser, C17 6.7.9p10) pass, also `_Bool`
+and integer arrays; one with an initialiser is still checked. -/
+theorem bool_init_zero : True := by
+  run_tac expectEq (boolInitCols "int f(void) {\n  static int x;\n  static _Bool b;\n  static _Bool ba[3];\n  static long la[2];\n  return x + b + ba[0] + (int)la[1];\n}") (some [])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  static int x;\n  static _Bool c = (_Bool)a;\n  return x + c;\n}") (some [(4, 21)])
+  trivial
+
+/-- The tokens of `src` (lexed as the driver does). -/
+def lexToks (src : String) : List CFrontend.Syntax.Token :=
+  (CFrontend.Syntax.lex ({} : CFrontend.Options).dialect "t.c" src).1.toList
+
+/-- PR #53, review 3: the scan of a static initialiser visits each token
+once. Before, every `sizeof` operand made the scan of the rest of the
+initialiser twice over (16 `sizeof (int)` terms took seconds); an
+initialiser of 10,000 tokens (2,000 `sizeof (int)` terms) and one of a
+`_Bool` (10,000 tokens) are checked in under a second, interpreted. -/
+theorem bool_init_linear : True := by
+  run_tac do
+    -- Growing sizeof counts first, so a scan exponential in them fails at a
+    -- small count (within a few seconds) instead of running forever.
+    for n in (List.range 16).map (2 * · + 2) do
+      let s := String.join ((List.range n).map fun _ => "sizeof (int) + ") ++ "(_Bool)g"
+      let t0 ← IO.monoMsNow
+      if (BoolInit.intInitBad (lexToks s) 0 0).isNone then throwError "the cast at the end is not found"
+      let t1 ← IO.monoMsNow
+      if t1 - t0 > 1000 then throwError s!"the scan of {n} sizeof terms took {t1 - t0} ms"
+    let big := String.join ((List.range 2000).map fun _ => "sizeof (int) + ") ++ "(_Bool)g"
+    let bigB := String.join ((List.range 5000).map fun _ => "1 + ") ++ "g"
+    let t0 ← IO.monoMsNow
+    let r := BoolInit.intInitBad (lexToks big) 0 0
+    let rb := BoolInit.boolInitBad (lexToks bigB)
+    if r.isNone || rb.isNone then throwError "the identifier at the end is not found"
+    let t1 ← IO.monoMsNow
+    if t1 - t0 > 1000 then throwError s!"the scan took {t1 - t0} ms"
   trivial

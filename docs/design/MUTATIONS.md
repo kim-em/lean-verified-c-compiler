@@ -2427,33 +2427,36 @@ scoped on its own.
 | `m4b-typed-tobool` | Frontend/Typed1 | a `toBool` conversion of any type is typed | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
 | `m4b-arith-bool` | Frontend/Typed1 | arithOk: arithmetic typed in `_Bool` | tests/lean/BoolTests `bool_typed` | the Lower proofs (not measured) |
 
-PR #53, reviews 1 and 2 (Codex): folded and discarded remainders (no
-system-header exemption, `%=` too), the system headers given to the
-elaborator (so a user file expanding a system macro keeps its
-`const.overflow` warnings), the allowlist of static integer
-initialisers (a pointer's conversion to `_Bool` is folded unchecked),
+PR #53, reviews 1 to 3 (Codex): folded and discarded remainders (no
+system-header exemption, `%=` too), overflowing constant expressions
+anywhere (`Driver/Overflow.lean` elaborates again with no system
+headers, as user code can pass for one), the allowlist of static integer
+initialisers (a pointer's conversion to `_Bool` is folded unchecked; one
+pass over each initialiser, and implicit zero initialisation accepted),
 and the conversion of a null pointer to `_Bool`. The harness fixes of
 the same reviews (`tests/abi/narrow/probe.c`'s `_Bool` inputs without
 undefined shifts, `check_slice1.py`'s pointer casts after an integer cast
 or a control statement's condition) are checked by `tests/abi/quick.sh`
 (the probe under the shift sanitizer) and `tests/difftest/quick.sh`
-(`ptrcast2.c`, `ptrcast3.c`); each check fails on the code before its
+(`ptrcast2.c`, `ptrcast3.c`, `ptrcast4.c`); each check fails on the code before its
 fix. `m4b-folded-rem-off` and `m4b-folded-rem-kept` were updated for the
-new text of `foldedRems` and `exprRems`.
+new text of `foldedRems` and `exprRems`, and `m4b-boolinit-qcomma` and
+`m4b-boolinit-postfix` for the index-based scan of review 3.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4b-folded-rem-sysexempt` | Driver/FoldedRem | foldedRems: tokens flagged as in a system header are exempt | tests/lean/DriverTests `folded_rems_sys` | tests/run.sh `frem5.c`, `frem6.c` (not measured) |
 | `m4b-folded-rem-modassign` | Driver/FoldedRem | foldedRems: `%=` tokens are not checked | tests/lean/DriverTests `folded_rems_assign` | not measured |
 | `m4b-folded-rem-modassign-kept` | Driver/FoldedRem | exprRems: `%=` nodes are not counted | tests/lean/DriverTests `folded_rems_assign` | not measured |
-| `m4b-sysfiles-return` | Driver/SysFiles | entersSysHeader: a return marker (flags 2 3) counts | tests/lean/DriverTests `sys_files_entered` | not measured |
-| `m4b-sysfiles-any3` | Driver/SysFiles | entersSysHeader: any marker with flag 3 counts | tests/lean/DriverTests `sys_files_entered` | tests/run.sh `booltrue.c` (not measured) |
+| `m4b-overflow-sys` | Driver/Overflow | overflowIn: the second elaboration drops the warnings of files with a flagged token | tests/lean/DriverTests `overflow_anywhere` | tests/run.sh `booltrue.c`, `ovfline.c`, `ovfmark.c` (not measured) |
 | `m4b-boolinit-ident` | Driver/BoolInit | intInitBad: identifiers accepted | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-boolkw` | Driver/BoolInit | intInitBad: `_Bool` casts accepted | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-kw` | Driver/BoolInit | boolOk: keywords in the `_Bool` allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-array` | Driver/BoolInit | cHasInt: arrays of integers are not checked | tests/lean/DriverTests `bool_init_ptrs` | not measured |
-| `m4b-boolinit-qcomma` | Driver/BoolInit | initToks: a comma in a `?:` middle operand ends the initialiser | tests/lean/DriverTests `bool_init_ptrs` | not measured |
+| `m4b-boolinit-qcomma` | Driver/BoolInit | initEnd: a comma in a `?:` middle operand ends the initialiser | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-sizeof` | Driver/BoolInit | intInitBad: the operand of `sizeof` is checked (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-postfix` | Driver/BoolInit | intInitBad: an unparenthesised `sizeof` operand never ends | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `m4b-boolinit-braces` | Driver/BoolInit | boolInitBad: the outer braces are refused (completeness) | tests/lean/DriverTests `bool_init_ptrs` | not measured |
+| `m4b-boolinit-eager` | Driver/BoolInit | intInitBad: the ordinary step is computed also where a `sizeof` operand is skipped (exponential) | tests/lean/DriverTests `bool_init_linear` | tests/run.sh `sizeofs.c` (not measured) |
+| `m4b-boolinit-zero` | Driver/BoolInit | boolInitPtrs: an object without an initialiser is refused (completeness) | tests/lean/DriverTests `bool_init_zero` | tests/run.sh `bstatic.c` (not measured) |
 | `m4b-tobool-ptr-one` | Compile/Lower | a pointer converted to `_Bool` is 1 whatever its truth | tests/lean/BoolTests `toBool_values` | tests/slice1/accept/toBool.c (run), the Lower proofs (not measured) |

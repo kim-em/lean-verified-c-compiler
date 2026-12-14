@@ -1452,11 +1452,12 @@ constant expression whose signed arithmetic overflows (a constraint
 violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
 shows the overflow and `InitExprsOK` cannot see it; `lean-cc` rejects
-the file at intake instead, with or without `-w`, except inside a
-system header, whose warnings the frontend drops; the system headers are
-the files the preprocessor enters as such, so a user file expanding a
-system macro such as `<stdbool.h>`'s `true` keeps its warnings,
-`Driver/SysFiles.lean`, PR #53); a `%` or `%=` that the elaborated
+the file at intake instead, with or without `-w`, also inside a system
+header: the frontend drops the warnings of system headers, and user code
+can pass for one (a system macro such as `<stdbool.h>`'s `true` expanded
+into it, a `#line` to a header's name, a line marker written in the
+source), so the driver elaborates the unit again with no system headers
+and refuses an overflow anywhere, `Driver/Overflow.lean`, PR #53); a `%` or `%=` that the elaborated
 program does not evaluate at run time: one the frontend folds (in an
 array bound, a static initialiser, an enumerator, a `case` label) could
 hide undefined behaviour, as its fold does not check that the quotient is

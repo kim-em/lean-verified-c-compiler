@@ -5150,7 +5150,6 @@ MUTATIONS += [
 # (no system-header exemption, '%=' too), the system headers given to the
 # elaborator, the allowlist of static integer initialisers, and the null
 # pointer's conversion to _Bool.
-SYSF = "Driver/SysFiles.lean"
 BINIT = "Driver/BoolInit.lean"
 FREM = "Driver/FoldedRem.lean"
 MUTATIONS += [
@@ -5171,18 +5170,14 @@ MUTATIONS += [
          file=FREM,
          hunks=[("    | .compoundAssign .rem _ a b _ _ _ => loc :: (exprRems a ++ exprRems b)\n", "")],
          test=(DTESTS, "folded_rems_assign")),
-    dict(id="m4b-sysfiles-return",
-         what="SysFiles.entersSysHeader: a return marker (flags 2 3) makes its file a system header, "
-              "also a user header marked #pragma GCC system_header",
-         file=SYSF,
-         hunks=[("fs.contains \"1\" && fs.contains \"3\"", "(fs.contains \"1\" || fs.contains \"2\") && fs.contains \"3\"")],
-         test=(DTESTS, "sys_files_entered")),
-    dict(id="m4b-sysfiles-any3",
-         what="SysFiles.entersSysHeader: any marker with flag 3 makes its file a system header, also a "
-              "user file expanding a system macro (whose overflows are then dropped)",
-         file=SYSF,
-         hunks=[("fs.contains \"1\" && fs.contains \"3\"", "fs.contains \"3\"")],
-         test=(DTESTS, "sys_files_entered")),
+    dict(id="m4b-overflow-sys",
+         what="Overflow.overflowIn: the second elaboration drops the warnings of the files with a token "
+              "flagged as in a system header, so an overflow in user code expanding a system macro, or "
+              "after a forged line marker, passes",
+         file="Driver/Overflow.lean",
+         hunks=[("  let (tu, _, _) := Syntax.parseTextFull fo.dialect file text\n  (Elab.elaborate fo {} tu)",
+                 "  let (tu, _, sys) := Syntax.parseTextFull fo.dialect file text\n  (Elab.elaborate fo sys tu)")],
+         test=(DTESTS, "overflow_anywhere")),
     dict(id="m4b-boolinit-ident",
          what="BoolInit.intInitBad: an identifier in an integer object's static initialiser is accepted, "
               "so `int x = (B)(a + 100);` through a typedef B of _Bool passes, and an enumerator too",
@@ -5207,11 +5202,11 @@ MUTATIONS += [
          hunks=[("  | .array (.mk t _ _) _ => cHasInt t\n", "")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-boolinit-qcomma",
-         what="BoolInit.initToks: a comma in the middle operand of '?:' ends the initialiser, so the "
+         what="BoolInit.initEnd: a comma in the middle operand of '?:' ends the initialiser, so the "
               "arm after it is not checked",
          file=BINIT,
-         hunks=[("    else if d == 0 && t.kind == .punct .comma && q == 0 then []",
-                 "    else if d == 0 && t.kind == .punct .comma then []")],
+         hunks=[("    else if d == 0 && k == .punct .comma && q == 0 then i",
+                 "    else if d == 0 && k == .punct .comma then i")],
          test=(DTESTS, "bool_init_ptrs")),
     dict(id="m4b-boolinit-sizeof",
          what="BoolInit.intInitBad: the operand of sizeof is checked too, so "
@@ -5224,9 +5219,28 @@ MUTATIONS += [
          what="BoolInit.intInitBad: the operand of an unparenthesised sizeof never ends, so everything "
               "after `sizeof g[0]` is skipped (`int q = sizeof g[0] + (_Bool)g;` passes)",
          file=BINIT,
-         hunks=[("        | .punct .inc | .punct .dec => intInitBad ts 0 2\n        | _ => ordinary",
+         hunks=[("        | .punct .inc | .punct .dec => intInitBad ts 0 2\n        | _ => ordinary ()",
                  "        | .punct .inc | .punct .dec => intInitBad ts 0 2\n        | _ => intInitBad ts 0 2")],
          test=(DTESTS, "bool_init_ptrs")),
+    dict(id="m4b-boolinit-eager",
+         what="BoolInit.intInitBad: the ordinary step is computed at every token, also where the scan "
+              "skips a sizeof operand, so each sizeof doubles the work (exponential)",
+         file=BINIT,
+         hunks=[("    let ordinary : Unit → Option SrcPos := fun _ => match k with\n"
+                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1\n"
+                 "      | .ident _ | .kw .bool => some t.pos\n"
+                 "      | _ => intInitBad ts 0 0",
+                 "    let o : Option SrcPos := match k with\n"
+                 "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1\n"
+                 "      | .ident _ | .kw .bool => some t.pos\n"
+                 "      | _ => intInitBad ts 0 0\n"
+                 "    let ordinary : Unit → Option SrcPos := fun _ => if o.isSome || ts.length > 0 then o else o")],
+         test=(DTESTS, "bool_init_linear")),
+    dict(id="m4b-boolinit-zero",
+         what="BoolInit.boolInitPtrs: an object without an initialiser (zero-initialised) is refused",
+         file=BINIT,
+         hunks=[("        | none => if zeroInit g.init then none else some g.loc", "        | none => some g.loc")],
+         test=(DTESTS, "bool_init_zero")),
     dict(id="m4b-boolinit-braces",
          what="BoolInit.boolInitBad: the outer braces of a _Bool initialiser are refused",
          file=BINIT,

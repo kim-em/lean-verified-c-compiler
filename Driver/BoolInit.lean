@@ -25,7 +25,10 @@ Until the frontend keeps the operand, the driver checks the initialiser
 of every object with static storage holding integers (an integer type or
 an array of one) against an allowlist of its tokens (`intInitBad`), from
 the `=` after the object's declarator to the end of its initialiser (a
-`;`, or a `,` at nesting depth 0 outside the middle operand of a `?:`):
+`;`, or a `,` at nesting depth 0 outside the middle operand of a `?:`),
+in one pass over the unit's tokens (PR #53, review 3). An object declared
+without an initialiser (zero-initialised, C17 6.7.9p10) passes. The
+allowlists:
 
 * an object holding `_Bool`s: only integer and character constants,
   parentheses, commas, the arithmetic, bitwise, relational, logical and
@@ -42,8 +45,8 @@ refused too (`_Bool f = a;`, `int x = E;` with an enumerator `E`,
 `_Bool b = (_Bool)1;`): a restriction, not a
 semantic rule (docs/C-SEMANTICS.md, *Restrictions of the supported
 domain*). An overflow in the constants is reported by the fold
-(`const.overflow`), which the driver refuses (also in a user file that
-expands a system header's macro, `Driver.SysFiles`).
+(`const.overflow`), which the driver refuses wherever it is
+(`Driver.Overflow`).
 -/
 
 namespace Driver.BoolInit
@@ -75,31 +78,36 @@ def closes : TokKind → Bool
   | .punct .rparen | .punct .rbracket | .punct .rbrace => true
   | _ => false
 
-/-- The tokens after the `=` of the declarator that the tokens start
-with (at nesting depth `d`), or `none` if it has no initialiser before
-its end (a `,` or `;` at depth 0). -/
-def afterEq : List Token → Nat → Option (List Token)
-  | [], _ => none
-  | t :: ts, d =>
-    if t.kind == .punct .assign && d == 0 then some ts
-    else if opens t.kind then afterEq ts (d + 1)
-    else if closes t.kind then afterEq ts (d - 1)
-    else if (t.kind == .punct .comma || t.kind == .punct .semi || t.kind == .eof) && d == 0 then none
-    else afterEq ts d
+/-- The index after the `=` of the declarator at index `i` of `toks` (at
+nesting depth `d`), or `none` if it has no initialiser before its end (a
+`,` or `;` at depth 0). One pass over the declarator. -/
+def afterEq (toks : Array Token) (i d : Nat) : Option Nat :=
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if k == .punct .assign && d == 0 then some (i + 1)
+    else if opens k then afterEq toks (i + 1) (d + 1)
+    else if closes k then afterEq toks (i + 1) (d - 1)
+    else if (k == .punct .comma || k == .punct .semi || k == .eof) && d == 0 then none
+    else afterEq toks (i + 1) d
+  else none
+termination_by toks.size - i
 
-/-- The initialiser: the tokens up to its end, at nesting depth `d` with
-`q` unmatched `?` at depth 0: a `;` or the end at depth 0, a `,` at depth
-0 outside the middle operand of a `?:`, or a closing bracket at depth 0. -/
-def initToks : List Token → Nat → Nat → List Token
-  | [], _, _ => []
-  | t :: ts, d, q =>
-    if opens t.kind then t :: initToks ts (d + 1) q
-    else if closes t.kind then (if d == 0 then [] else t :: initToks ts (d - 1) q)
-    else if d == 0 && (t.kind == .punct .semi || t.kind == .eof) then []
-    else if d == 0 && t.kind == .punct .comma && q == 0 then []
-    else if d == 0 && t.kind == .punct .question then t :: initToks ts d (q + 1)
-    else if d == 0 && t.kind == .punct .colon && q > 0 then t :: initToks ts d (q - 1)
-    else t :: initToks ts d q
+/-- The index of the end of the initialiser starting at index `i` of
+`toks`, at nesting depth `d` with `q` unmatched `?` at depth 0: a `;` or
+the end at depth 0, a `,` at depth 0 outside the middle operand of a
+`?:`, or a closing bracket at depth 0. One pass over the initialiser. -/
+def initEnd (toks : Array Token) (i d q : Nat) : Nat :=
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if opens k then initEnd toks (i + 1) (d + 1) q
+    else if closes k then (if d == 0 then i else initEnd toks (i + 1) (d - 1) q)
+    else if d == 0 && (k == .punct .semi || k == .eof) then i
+    else if d == 0 && k == .punct .comma && q == 0 then i
+    else if d == 0 && k == .punct .question then initEnd toks (i + 1) d (q + 1)
+    else if d == 0 && k == .punct .colon && q > 0 then initEnd toks (i + 1) d (q - 1)
+    else initEnd toks (i + 1) d q
+  else i
+termination_by toks.size - i
 
 /-- The operators and punctuators of the `_Bool` allowlist. -/
 def boolPunct : Punct → Bool
@@ -139,7 +147,9 @@ def intInitBad : List Token → Nat → Nat → Option SrcPos
     let k := t.kind
     let op := k == .punct .lparen || k == .punct .lbracket
     let cl := k == .punct .rparen || k == .punct .rbracket
-    let ordinary : Option SrcPos := match k with
+    -- A function, so that the ordinary step is computed only where it is
+    -- taken (each token is visited once).
+    let ordinary : Unit → Option SrcPos := fun _ => match k with
       | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1
       | .ident _ | .kw .bool => some t.pos
       | _ => intInitBad ts 0 0
@@ -154,36 +164,48 @@ def intInitBad : List Token → Nat → Nat → Option SrcPos
         | .punct .star | .punct .amp | .punct .minus | .punct .plus | .punct .bang | .punct .tilde
         | .punct .inc | .punct .dec => intInitBad ts 0 1
         | .ident _ | .int _ | .char _ | .float _ | .str _ => intInitBad ts 0 2
-        | _ => ordinary
+        | _ => ordinary ()
     else if m == 2 then
       if op then intInitBad ts 1 2
       else match k with
         | .punct .dot | .punct .arrow => intInitBad ts 0 3
         | .punct .inc | .punct .dec => intInitBad ts 0 2
-        | _ => ordinary
+        | _ => ordinary ()
     else if m == 3 then
       match k with
       | .ident _ => intInitBad ts 0 2
-      | _ => ordinary
-    else ordinary
+      | _ => ordinary ()
+    else ordinary ()
+
+/-- The initialiser is the zero initialisation of an object declared
+without one (C17 6.7.9p10; the frontend gives a block-scope `static int
+x;` such an initialiser). -/
+def zeroInit : Option GlobalInit → Bool
+  | some i => (i.typed matches .zero)
+  | none => true
 
 /-- For each object of `p` with static storage holding integers and with
 an initialiser, whose initialiser (in `toks`, found from the object's
 declarator position) fails its allowlist: the first failing token's
-position (the object's own if its initialiser is not found, as for a
-compound literal's object). -/
+position (the object's own if a non-zero initialiser is not found, as
+for a compound literal's object). The tokens are indexed by position
+once, and each declarator and initialiser is scanned once, so the check
+is linear in the size of the unit. -/
 def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
-  let l := toks.toList
+  let idx : Std.HashMap SrcPos Nat :=
+    (toks.foldl (init := (({} : Std.HashMap SrcPos Nat), 0)) fun (m, i) t =>
+      (m.insertIfNew t.pos i, i + 1)).1
   p.globals.toList.filterMap fun g =>
     if g.init.isSome && cHasInt g.type.ty then
-      match l.dropWhile (fun t => t.pos != g.loc) with
-      | [] => some g.loc
-      -- A string literal's object holds its characters.
-      | t :: rest => if t.kind matches .str _ then none else
-        match afterEq rest 0 with
-        | none => some g.loc
-        | some ts =>
-          let it := initToks ts 0 0
+      match idx[g.loc]? with
+      | none => some g.loc
+      | some i =>
+        -- A string literal's object holds its characters.
+        if (toks[i]?.map (·.kind matches .str _)) == some true then none else
+        match afterEq toks (i + 1) 0 with
+        | none => if zeroInit g.init then none else some g.loc
+        | some j =>
+          let it := (toks.extract j (initEnd toks j 0 0)).toList
           if qHasBool g.type then boolInitBad it else intInitBad it 0 0
     else none
 
