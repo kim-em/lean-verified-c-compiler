@@ -193,7 +193,7 @@ elif grep -q "a link of an executable with no C compiled in this invocation" "$o
   pass "delivery: a final link of objects alone (a lean-cc -r object) is refused under -fvcc-require-image-check"
 else fail "delivery: object-only link: $(head -3 "$out/stage.err")"; fi
 "$cc" "$out/stage/comb.o" -o "$out/stage/comb-app" 2>"$out/stage.err" \
-  && grep -q "note: .*comb-app: the linked-image check was not run: a link of objects" "$out/stage.err" \
+  && grep -q "note: .*comb-app: the linked-image check was not run: a link of an executable with no C" "$out/stage.err" \
   && check_run "delivery: a final link of objects alone links, with a note that it is not checked" "$out/stage/comb-app" \
   || fail "delivery: object-only link without the flag: $(head -3 "$out/stage.err")"
 #     PR 21's tenth review: any final link for which the plan compiles no
