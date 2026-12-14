@@ -257,7 +257,6 @@ printf '#ifdef _REENTRANT\nint main(void) { return 3; }\n#else\nint main(void) {
 "$cc" --check-image="$out/stage/pth" --c-unit="$out/stage/pth.c" 2>/dev/null \
   && fail "--check-image without -pthread must reject the unit compiled with it" || pass "--check-image without the unit's -pthread rejects it"
 
-
 # --- PR 21's fifth review: the delivery path.
 r5="$out/r5"; mkdir -p "$r5"
 #     A linker option's operand that looks like -r (a map named -r) is no
@@ -518,13 +517,19 @@ done
 
 # --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
 #     the Autoconf, CMake and Meson toy projects, configured, built and
-#     tested, and the pinned real projects when their cache is present.
-"$root/tests/build-systems/run.sh" "$cc" "$out/build-systems" > "$out/build-systems.log" 2>&1; trc=$?
-grep -E '^(PASS|FAIL|SKIP|#) ' "$out/build-systems.log" | sed -E "s/^(PASS|FAIL|SKIP|#) /\1 build-systems: /"
-passes=$((passes + $(grep -c '^PASS ' "$out/build-systems.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/build-systems.log")))
-if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/build-systems.log"; then
-  fail "tests/build-systems/run.sh exited $trc: $(tail -3 "$out/build-systems.log")"; fi
+#     tested, and the pinned real projects when their cache is present
+#     (BUILD_SYSTEMS_REQUIRE, set by CI and the nightly job, makes a part
+#     that cannot run a failure). The harness pins CMake's generator, so
+#     it runs here with CMAKE_GENERATOR=Ninja, which must not change it
+#     (PR 50's first review). Then its self-tests (selftest.sh).
+for t in run selftest; do
+  CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
+  grep -E '^(PASS|FAIL|SKIP|#) ' "$out/build-systems-$t.log" | sed -E "s/^(PASS|FAIL|SKIP|#) /\1 build-systems-$t: /"
+  passes=$((passes + $(grep -c '^PASS ' "$out/build-systems-$t.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/build-systems-$t.log")))
+  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/build-systems-$t.log"; then
+    fail "tests/build-systems/$t.sh exited $trc: $(tail -3 "$out/build-systems-$t.log")"; fi
+done
 
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every

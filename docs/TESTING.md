@@ -856,8 +856,10 @@ both programs are in the slice), and its own test runner (`make check`,
 `ctest`, `meson test`). Each is built with gcc (the control) and with
 lean-cc. With lean-cc it must configure with the configuration header
 gcc's gets, build with every object lean-cc's (listed), pass its tests,
-keep the dependency information gcc's gives (Automake's `.deps`, Ninja's
-deps log) and rebuild after a header changes, and both programs must pass
+keep the dependency information gcc's gives and rebuild after a header
+changes (Autoconf and Meson only: Automake's `.deps`, Ninja's deps log;
+CMake writes no `-MD` files for a compiler it does not identify, so its
+dependency tracking is not compared), and both programs must pass
 the linked-image check (`lean-cc --check-image --c-unit`: a build system
 links in an invocation that compiles no C, which the driver notes but does
 not check itself; the projects are linked with
@@ -893,6 +895,20 @@ what each project waits for. At milestone 4:
 | expat | configure: "Expat requires a C99 compiler"; Autoconf's C99 test program has a variable-length array (`[unsupported.vla]`, lean-c-frontend's milestone 10; the frontend does not define `__STDC_NO_VLA__`, which would make Autoconf skip it) | VLAs, or `__STDC_NO_VLA__`; then structs, `const`, `for`, strings |
 | zlib | the build: all 15 sources (30 objects) outside the slice | `const`, `do`/`for`, structs, initialisers, string literals |
 | inih | the build: `-fvisibility=hidden` (its `gnu_symbol_visibility`) refused by the verified backend; under `-fsyntax-only`, `ini.c` is outside the slice | hidden visibility in the backend; structs, `for`, `const`, strings, attributes |
+
+The build tools get `tests/build-systems/lean-cc-wrap.sh` as `CC`: it
+runs lean-cc unchanged and records each invocation's arguments,
+diagnostics and exit status, so that failures are judged per invocation
+(a crash, a signal, a timeout or an internal error fails, whatever
+expected rejections the same build has), and every object left in a
+pinned project's build tree must be lean-cc's. The harness refuses an
+`OUTDIR` it did not make (a marker file) rather than delete it,
+verifies the pinned trees against the checked-in `tests/MANIFEST`
+whatever `BENCH_MANIFEST` says, pins CMake's generator (`Unix
+Makefiles`), bounds the demonstration programs with a timeout, and, under
+`BUILD_SYSTEMS_REQUIRE=toy` (CI) or `toy,real` (nightly), fails a part
+that cannot run instead of skipping it. `tests/build-systems/selftest.sh`
+(run by `tests/run.sh`) tests each of these (PR 50's first review).
 
 There is no fallback to another compiler (PLAN.md, *Goal*: "There is no
 fallback path that would hide a failure"; *Testing* item 7: zero

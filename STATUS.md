@@ -33,8 +33,10 @@ waiting for the language slices.
   Autoconf/Automake, a CMake and a Meson project (two translation units
   in a static library, two configure-time link probes, `make check`,
   `ctest`, `meson test`) configure, build and pass their tests with
-  `CC=lean-cc`, with gcc's configuration headers and dependency files,
-  every object lean-cc's, and both programs of each passing the
+  `CC=lean-cc`, with gcc's configuration headers, every object
+  lean-cc's, gcc's dependency files and header-triggered rebuilds for the
+  Autoconf and Meson projects (CMake, which does not identify lean-cc,
+  writes no `-MD` files, so its dependency tracking is not compared), and both programs of each passing the
   linked-image check (`--check-image`). Two tool defaults wait for later
   milestones and are worked around, after checking that the default
   fails as an expected rejection: Autoconf's cross-compilation check

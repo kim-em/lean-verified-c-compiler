@@ -60,7 +60,7 @@ jobs:
       - name: Test suite
         run: |
           export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
-          REQUIRE_ACTIONLINT=1 tests/run.sh
+          REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy tests/run.sh
 
       - name: Audit for forbidden constructs
         run: |
