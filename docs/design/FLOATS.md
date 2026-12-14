@@ -252,6 +252,16 @@ it is conforming: an implementation may always decline to contract.
       `feupdateenv`, `feholdexcept` (7.6.4.2: it installs non-stop
       exception handling, a mode setting), C23's `fesetmode`, and the
       flag readers `fetestexcept`, `fegetexceptflag` and `fegetenv`;
+    - **which callee is matched:** the external library function. A
+      name on the denylist matches only a reference that resolves to a
+      function with external linkage that no unit of the program
+      defines. A unit's own `static int fegetenv(void)`, without
+      `<fenv.h>`, is valid C (7.1.3p1 reserves the name for external
+      linkage, and for file scope only when the header is included)
+      and is not matched. A unit that defines a denylist name with
+      external linkage, or with file scope after including `<fenv.h>`,
+      is undefined by 7.1.3p2 and rejected by the same intake
+      predicate;
     - **the semantics** makes a call whose resolved callee, direct or
       indirect, is on the denylist undefined (`Step.callUB`). For the
       calls that test flags or set a mode it cites 7.6.1p2. For the
@@ -480,7 +490,7 @@ sequence.
 | F → `uint32` | `toUInt32?` | outside `(-1, 2^32)` | 64-bit `cvtts*2si`, then the low 32 bits (the defined range lies within `int64`) |
 | F → `uint64` | `toUInt64?` | outside `(-1, 2^64)` | `Builtin.floatToU64`, or its port |
 | `float` → `double` | source: `ToDoublePermitted`: exact for numbers, any quiet NaN for a quiet NaN, **anything** for a signalling NaN | never | `cvtss2sd`, which returns the operand's NaN quieted (deterministic; within the permitted set) |
-| `double` → `float` | `Double.toFloat`: round to nearest; overflow gives ±∞ (`ToFloatPermitted`) | **never** (F7: F.3 gives the IEEE conversion, so the UB in 6.3.1.5p1 for out-of-range values does not apply) | `cvtsd2ss` |
+| `double` → `float` | source: `ToFloatPermitted`: round to nearest for numbers, overflow gives ±∞; any quiet NaN for a quiet NaN, **anything** for a signalling NaN | **never** (F7: F.3 gives the IEEE conversion, so the UB in 6.3.1.5p1 for out-of-range values does not apply) | `cvtsd2ss`, which is `Double.toFloat` (deterministic; within the permitted set) |
 | F → the same F (`cast`, `assign`) | the identity, bit for bit | never | no instruction |
 | pointer ↔ F | a constraint violation (6.5.4p4) | — | rejected by the frontend |
 
@@ -532,7 +542,13 @@ but is not worth the proof.
 
 Valid rewrites:
 - folding any operation on constants with `eval`. Comparisons and
-  integer→float conversions are deterministic;
+  integer→float conversions are deterministic. **Except** `-x`, `fabs`
+  and same-format casts, which fold by section 4's exact rule (sign
+  flipped, sign cleared, the identity) even on a signalling NaN: the
+  pinned `convertEval` quiets a signalling NaN even when the formats
+  are equal, while the emitted cast is no instruction, so folding with
+  it could change bytes a later read observes (PLAN.md: bits are
+  preserved);
 - `x * 1.0 → x`, `x / 1.0 → x`, `x + (-0.0) → x`, `x - (+0.0) → x`,
   `-(-x) → x`: exact on non-NaNs, a quiet NaN maps to itself (which is
   permitted), and a signalling NaN permits anything;
@@ -666,8 +682,18 @@ an exact and therefore valid upper bound).
   slots ≤ 6) ∧ (SSE slots ≤ 8) ∧ every width ≤ 64`, defined once in
   `Target/Open.lean` and used by `extOf`, both steps and `Boundary`.
   `ImageCheck.ForeignFn` carries the foreign function's `AbiSig` (its
-  slot list) instead of a count, and the link check tests `fitsRegs`
-  on it. `Link.lean`, `ImageCheck` and the driver are trusted, so this
+  slot list, with the return slot) instead of a count, and the link
+  check tests `fitsRegs` on it. A count cannot tell an INTEGER argument
+  from an SSE one, so the checks that compare a foreign function with
+  the units' prototype compare slots: `foreignConflicts` rejects two
+  declarations whose slot lists differ, and `arityProblems` becomes a
+  slot-for-slot comparison (bank and width of each argument, and the
+  return slot) with the prototype's `AbiSig`. `Driver/CheckImage.lean`'s
+  option becomes `--foreign=NAME:SIG`, where `SIG` spells the argument
+  slots and the return slot; the old `NAME:ARITY` form stays as a
+  shorthand for that many 64-bit INTEGER arguments and an INTEGER
+  return, so existing scripts keep their meaning. The exact syntax is
+  checked in implementation. `Link.lean`, `ImageCheck` and the driver are trusted, so this
   is part of the TRUSTED lifting commit.
   The compiler's intake (`Bounds1`'s `[bounds1.params]`) and the
   interface construction use the same predicate (imported, not
@@ -801,6 +827,19 @@ already has this shape: `Red.compound` (`C/Expr.lean`) fires once both
 operands are evaluated, the left to a location and the right to a
 value, and only then loads.
 
+**The compound step's undefined branches.** Doing the floating
+operation and the conversion back in one step must not hide an
+undefined choice. In `int i = 1; i += sNaN;` the permitted results of
+`1.0 + sNaN` include `1.0`, which converts back, and NaNs, whose
+conversion back is undefined (4p2 with 6.3.1.4p1, section 5). As for
+placements (`docs/C-SEMANTICS.md`, *Placements are not angelic*), a new
+case `RedUB.compoundFloat` makes the step undefined when **some**
+permitted result of the operation has no `fromCompute` result.
+`Red.compound` fires only when every permitted result converts back,
+and then may pick any of them. `incDec` gets the same case. Lowering may
+then take any choice. Checked in implementation (a semantics test of
+the example, and a mutation block).
+
 Note the distinction: the lvalue's *designation* (its address) is not
 ordered before or after the call; only its *read* is. And the rule
 comes from C17, not from `Red.compound`, which follows it.
@@ -822,6 +861,7 @@ explicit). Semantics and difftest cases:
 - `int i = 3; i /= 2.0;` gives `1`;
 - `unsigned char c = 200; c += 0.5;` gives `200`;
 - `int i = 1; i *= 1e10;` is undefined;
+- `int i = 1; i += sNaN;` is undefined (some permitted sum is a NaN);
 - `x += f()` with `f` writing `x` gives `6.0f`.
 
 **`linearise`.** No new construct. Float conditions become `Term.br` on
@@ -968,7 +1008,7 @@ excludes.
 | truncating conversions agree where defined | `Proof/Emit` | `Theory/ToIntBasic.lean`: `C.Double.cvtt32_of_toInt32?`, `cvtt64_of_toInt64?`, and the `Single` ones (exist) |
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists, unpinned) |
 | stepping each selected instruction | `Proof/Emit` | **missing in Kraken**: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
-| f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held |
+| f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held; tested by the spill emission test (section 12) |
 | intake, interface, boundary and emission use one arity predicate | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | `AbiSig.fitsRegs` imported by `Bounds1`, `extOf` and emission's `callArgsOk`/`unitChecks`; `Emit.total` re-proved from the per-bank premise (section 8) |
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (new) | `X86Asm.Call.Properties` (exists, unpinned) |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
@@ -1014,7 +1054,11 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
   a shadow `unsigned` instance number. The producer sets it from a
   per-run counter it increments, and every exact operation (copy,
   store and reload, `memcpy`, same-type cast, argument passing, `-x`,
-  `fabs`, `signbit` through a union) copies it with the value. So all
+  `fabs`, `signbit` through a union) copies it with the value, together
+  with the composed sign transform `t` applied since the producer, one
+  of identity, flip, clear and set (closed under composition: `-x`
+  composes flip, `fabs` makes it clear, so `fabs(-x)` is clear and
+  `-fabs(x)` is set). So all
   observations derived from one execution share `(id, k)`, and no
   others do. The producer itself always emits one untransformed
   observation of its result, the *anchor*, before any derived one, so
@@ -1024,9 +1068,9 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
   returns `-2147483648` for a run-time `-0.0f` where the frontend's
   union-based macro returns `1`. The harness then checks:
   - **within one run, one choice per execution.** All observations with
-    one `(id, k)` must be consistent with the anchor's bit pattern `v`: a copy must equal `v` bit for bit, `-x` must be `v`
-    with the sign flipped, `fabs` `v` with the sign cleared, `signbit`
-    the sign of `v`. This enforces payload stability (two different
+    one `(id, k)` must be consistent with the anchor's bit pattern `v`: an observation with
+    transform `t` must equal `t(v)` bit for bit, and a `signbit`
+    observation must be the sign of `t(v)`. This enforces payload stability (two different
     quiet NaNs, one before and one after a copy, fail here although
     each is permitted on its own) without anchoring later executions to
     the first;
@@ -1043,8 +1087,17 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
       data or control flow. A producer execution is free when its
       result is not fixed by its operands: arithmetic, `sqrt` or format
       conversion with a NaN result, or any producer with a
-      signalling-NaN or free operand. Then the observation is unique,
-      and exact equality with every reference is required;
+      signalling-NaN or free operand. A typed static initialiser that
+      evaluates such an operation (`static double x = 0.0/0.0;`) is a
+      producer too. Freedom is decided **without the tested result**:
+      from operands the generator emitted as constants, or else from
+      the operands' values in a reference run, which are unique because
+      a free operand already makes the producer free; whether the
+      result is a NaN is then a function of those operands. The tested
+      compiler's anchor is used only for the membership and consistency
+      checks, so a finite `a + b` miscompiled to a quiet NaN is
+      determined and fails the exact comparison. Then the observation
+      is unique, and exact equality with every reference is required;
     - *directly free, decidable*: the observation is the bits, or an
       exact function of the bits, of a free execution with quiet
       operands. The harness checks the full permitted set itself: `v`
@@ -1098,7 +1151,10 @@ needs `gen_slice1.py` features `+float` and `+double`, and a bump of
   show that their output is unique, so they need their own oracle. A run
   of the frontend interpreter shows it when **no free producer executes
   in that run** (no floating operation with a NaN result from a
-  non-exact operation, and none with a signalling-NaN operand). Then,
+  non-exact operation, and none with a signalling-NaN operand), **nor
+  in its static initialisers**: the startup bytes of `static double x =
+  0.0/0.0;` are the frontend's choice, and GCC folds it independently
+  (section 13), so a run-time flag alone would not make them unique. Then,
   for the interpreter's evaluation order, every choice along the run was
   forced, so every permitted execution in that order produces the same
   output, and the interpreter's all-orders exploration covers the
@@ -1120,7 +1176,12 @@ gains `float`/`double` parameters and results, and float callbacks.
     SSE argument register, and in all of `%xmm8`–`%xmm15`, before each
     call. This catches a callee that reads the upper bits;
   - return `float` results with garbage above bit 31 of `%xmm0`. This
-    catches a caller that skips the `movd` normalisation;
+    catches a caller that consumes those bits. It cannot detect an
+    internal spill that keeps them (`movq` where `movd` belongs) when
+    every later use reads 32 bits, so the f32 vreg invariant is tested
+    separately (checked in implementation): an emission test compiles
+    units with more live `float` values than free registers and checks
+    that every binary32 spill is section 9's `movd` and 64-bit store;
   - set the MXCSR status flags before calls, to show that nothing
     depends on them;
   - check with `stmxcsr` around each call that the compiled code
@@ -1168,6 +1229,7 @@ Mutation blocks (appended at the end of `mutation_check.py`), each
 killed by a named test:
 - the range bound of float→`int` off by one;
 - `Red.compound` (or the lowering) reading the lvalue before the RHS;
+- `RedUB.compoundFloat` dropped;
 - compound assignment dispatched on the lvalue's type instead of
   `computeType`;
 - `feholdexcept` (or `fegetenv`) dropped from the UB list;
@@ -1503,7 +1565,8 @@ Title: `[from lean-verified-c-compiler] Interpreter: report whether a run execut
 > a NaN from a non-exact operation, or an operand is a signalling NaN.
 > Please have the interpreter report, per run, whether any executed
 > floating operation (arithmetic, conversion, or a library call it
-> models) was of either kind. A run that reports none had every
+> models) was of either kind, counting the evaluation of typed static
+> initialisers as part of the run. A run that reports none had every
 > floating result forced, so its output is the only one its evaluation
 > order permits, and a compiler's output can be compared with it
 > exactly. A Boolean in the run's result, or a counter, is enough; the
