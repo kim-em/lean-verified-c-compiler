@@ -138,8 +138,14 @@ waiting for the language slices.
   `Chain.noStuck`, `total_of_passes`, `safe_of_refines`,
   `ProgressStatement.of_units`); the pipeline's checks between passes
   (`Compile.checkLowered`); the failure census `docs/COMPLETENESS.md`.
-  `TotalStatement` and `TotalWTStatement` (totality over all of the
-  frontend's well-typed programs) are stated, not yet proved (#28).
+  `TotalStatement` is the totality schema, over an acceptance predicate
+  (`Main/Correctness.lean`); `compile_total` proves its instance
+  `TotalIntakeStatement` (the intake check, `Bounds1` and `Names1`).
+  `TotalWTStatement`, its instance for units the frontend's `WellTyped`
+  judgement accepts that are also in the first slice (`InSlice1`) and
+  satisfy `Bounds1` and `Names1`, for an admissible unit tag, is stated,
+  not yet proved (#28): it is not totality over all of the frontend's
+  well-typed programs.
 - *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check
   on the main theorems (`scripts/check-axioms.sh`, list in
   `scripts/main-theorems.txt`), independent kernel checks
