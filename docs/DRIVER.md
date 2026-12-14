@@ -348,7 +348,11 @@ not affected). Nor are the pure linker queries (issue #39,
 `--version` or `--help` (either dash; `-Wl,--version` is Meson's linker
 probe), read with their operands (`-Wl,-Map,--version` names a map), on
 which the linker prints its answer and exits before it reads an input or
-writes an output; they get no note either. The exempt set is kept
+writes an output; they get no note either. The exemption is for links
+with no C compiled in the invocation only: with a `.c` input the driver
+would compile it and then have no image to check, so such a link is
+refused before anything runs, with or without the flag (PR #43's first
+review). The exempt set is kept
 conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
 (gcc's startup files are inputs, so the output is written), and are
 treated as links; so are `--target-help` and the other options that
@@ -368,7 +372,17 @@ The checked link is written to a staging path in a private directory of
 the output's directory (`Driver.stagingPath`: `.lean-cc-XXXXXX/image`,
 the directory made by `mktemp -d` with mode 0700 and the file created
 exclusively in it before the link, so that no other user can replace
-the file between the check and the publication; short and independent
+the file between the check and the publication; the directory's
+identity, `lstat`'s device, inode, owner and type, is recorded, and the
+check, the rename and the cleanup go ahead only while the entry at its
+path is still that directory (`Driver.Staging`: PR #43's first review:
+a user who can rename entries in the output's directory can replace the
+directory's entry, not its contents); the cleanup removes only the file
+it made and the directory, by `unlink` and `rmdir`, never recursively
+and never through a symbolic link. A window remains between that check
+and the `rename` in a directory where other users can rename entries
+(group or world writable without the sticky bit), where they could
+replace the published output anyway; short and independent
 of the output's name, so an output name near the file system's length
 limit still fits; PR 21's ninth and eleventh reviews) and renamed to the
 output only after the check passes (the directory is then removed); when the link or the check fails, the staged file is removed, so

@@ -812,7 +812,10 @@ shared C library with eager binding and the relocations kept
 The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private directory (mode 0700)
 of the output's directory (`Driver.stagingPath`; PR 21's eleventh
-review: so the file published is the file checked), runs the check on
+review: so the file published is the file checked; the check, the
+rename and the cleanup only while the entry is still the directory
+made, `Driver.Staging`, and the cleanup by `unlink` and `rmdir` only;
+PR #43's first review), runs the check on
 it, and only then renames it to the output; a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
 it was). The post-link gate also checks that the compiled C units link

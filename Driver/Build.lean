@@ -800,30 +800,81 @@ less a short directory name (PR 21's ninth review: a valid output name
 near the file system's name-length limit would not fit with a suffix). -/
 def stagedName : String := "image"
 
-/-- The staging path of a link to `out`, reserved and private (PR 21's
+/-- The identity of the entry at `p`, not followed if it is a symbolic
+link (`stat` without `-L`, the `lstat` of the entry): device, inode,
+owner and file type; `none` if there is no entry. -/
+def entryId (p : String) : IO (Option String) := do
+  let r ← IO.Process.output { cmd := "stat", args := #["-c", "%d:%i:%u:%F", "--", p] }
+  if r.exitCode != 0 then return none
+  let o := r.stdout
+  return some (if o.endsWith "\n" then String.ofList o.toList.dropLast else o)
+
+/-- A private staging directory (`stagingPath`): its path and the
+identity of the directory made there (`entryId`), so that every later
+use checks that the entry at the path is still that directory (PR #43's
+first review: another user who can rename entries in the output's
+directory can replace the directory entry, though not the directory's
+contents). -/
+structure Staging where
+  dir : String
+  id : String
+
+/-- The staged image in the staging directory. -/
+def Staging.path (s : Staging) : String := (System.FilePath.mk s.dir / stagedName).toString
+
+/-- The entry at the staging directory's path is still the directory
+made there (not a replacement, nor a symbolic link to another). -/
+def Staging.ours (s : Staging) : IO Bool := return (← entryId s.dir) == some s.id
+
+/-- Remove what the staging made, and nothing else (PR #43's first
+review): no recursive removal and no symbolic link followed. Only if
+the entry at the path is still the directory made (`ours`): the file
+`stagedName` in it, unlinked (a symbolic link there would be removed,
+not followed), then the directory, by `rmdir` (which removes only an
+empty directory, and never follows a link). Anything else is left. -/
+def Staging.cleanup (s : Staging) : IO Unit := do
+  unless ← s.ours do return
+  if (← entryId s.path).isSome then
+    try IO.FS.removeFile s.path catch _ => pure ()
+  try IO.FS.removeDir s.dir catch _ => pure ()
+
+/-- Publish the staged image at `final`, by `rename`, if the staging
+directory is still the one made (`ours`); else refuse (the file checked
+might not be the file there). -/
+def Staging.publish (s : Staging) (final : String) : IO Unit := do
+  unless ← s.ours do
+    die s!"lean-cc: {final}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
+  IO.FS.rename s.path final
+
+/-- The staging of a link to `out`, reserved and private (PR 21's
 eleventh review): a fresh directory `.lean-cc-XXXXXX` in `out`'s
 directory (so that publishing the image is a `rename` within one file
 system), made by `mktemp -d`, which creates it with mode 0700, so no
 other user can create, replace or change an entry in it; in it the file
-`stagedName`, created exclusively (`O_EXCL`, `.writeNew`), which the
-linker then writes, the check reads and the rename publishes. Its
-directory is `stagingDir` of the path, which `build` removes. -/
-def stagingPath (out : String) : IO String := do
+`stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by `reserve`),
+which the linker then writes, the check reads and the rename publishes.
+Only `mktemp`'s terminating newline is stripped from its output (PR #43's
+first review: a directory name may start with a space). If reserving
+the file fails, the directory is removed (`Staging.cleanup`); otherwise
+`build` removes what is left after the build. -/
+def stagingPath (out : String)
+    (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew) : IO Staging := do
   let fp := System.FilePath.mk out
   let dir := (fp.parent.map (·.toString)).getD ""
   let dir := if dir.isEmpty then "." else dir
   let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", dir, ".lean-cc-XXXXXX"] }
   if r.exitCode != 0 then
     die s!"lean-cc: {out}: cannot create a private staging directory in {dir}: {r.stderr.trimAscii}"
-  let d := r.stdout.trimAscii.toString
-  let path := (System.FilePath.mk d / stagedName).toString
+  let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
+  let some id ← entryId d
+    | do (try IO.FS.removeDir d catch _ => pure ()); die s!"lean-cc: {out}: cannot identify the staging directory {d}"
+  let s : Staging := { dir := d, id }
+  unless id.endsWith ":directory" do
+    die s!"lean-cc: {out}: the staging path {d} is not a directory"
   -- Reserved: created here, failing if anything is at that name.
-  discard <| IO.FS.Handle.mk path .writeNew
-  return path
-
-/-- The private staging directory of a staged path (`stagingPath`). -/
-def stagingDir (staged : String) : String :=
-  ((System.FilePath.mk staged).parent.map (·.toString)).getD "."
+  try reserve s.path
+  catch e => s.cleanup; throw e
+  return s
 
 /-- `p` is a symbolic link itself (not followed). -/
 def isSymlink (p : String) : IO Bool := do
@@ -1015,9 +1066,9 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   let staging := stage && o.mode == .link
   let publish ← if staging then publishMode final else pure .file
   let tmp ← mkTempDir
-  -- The staged image's path, once reserved (after every check that needs
-  -- no file: `stagingPath` writes a directory in the output's).
-  let stagedRef ← IO.mkRef (none : Option String)
+  -- The staging, once made (after every check that needs no file:
+  -- `stagingPath` writes a directory in the output's).
+  let stagedRef ← IO.mkRef (none : Option Staging)
   try
     -- Planned with the staged name a link to `/dev/null` uses for every
     -- check made before anything is written: the plan's writes other than
@@ -1032,29 +1083,31 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       if let some s := pre then
         checkStagedLink o
         unless publish == .discard do checkAuxNotFinal o p s final
-      let staged ← if !staging || publish == .discard then pure pre
+      let stg ← if !staging || publish == .discard then pure none
         else some <$> stagingPath final
-      stagedRef.set staged
+      stagedRef.set stg
+      let staged := match stg with
+        | some g => some g.path
+        | none => pre
       let p ← match planBuild o cpp tmp staged with
         | .ok p => pure p
         | .error e => die e
-      let run : IO Unit := do
-        execute ref o (compile o.codegen) p
-        if o.mode == .link then
-          postLink (staged.getD final) final
-          if let some s := staged then
-            if publish == .discard then IO.FS.removeFile s else IO.FS.rename s final
-      let unstage : IO Unit := do
-        if let some s := staged then
-          if ← System.FilePath.pathExists s then IO.FS.removeFile s
-      tryCatch run fun e => do unstage; throw e
+      execute ref o (compile o.codegen) p
+      if o.mode == .link then
+        -- The file checked is in the staging directory made (`Staging.ours`),
+        -- and is published only from it (`Staging.publish`).
+        if let some g := stg then
+          unless ← g.ours do
+            die s!"lean-cc: {final}: the staging directory {g.dir} was replaced during the build; the image is not checked or published"
+        postLink (staged.getD final) final
+        match stg with
+        | some g => g.publish final
+        | none => if let some s := staged then IO.FS.removeFile s
   finally
     IO.FS.removeDirAll tmp
-    -- The private staging directory (`stagingPath`), empty once its image
-    -- is published.
-    if let some s ← stagedRef.get then
-      unless publish == .discard do
-        if ← System.FilePath.isDir (stagingDir s) then IO.FS.removeDirAll (stagingDir s)
+    -- What the staging made, and nothing else (`Staging.cleanup`: the
+    -- image if it is left, then the empty directory, neither followed).
+    if let some g ← stagedRef.get then g.cleanup
 
 /-! ## What the verified backend honours -/
 
@@ -1238,7 +1291,9 @@ def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
 linker reads, read with their operands (`linkerWords`,
 `parseLdForwarded`: in `-Wl,-Map,--version` the map is `--version`). It
 links no executable, so it is no unchecked link (`uncheckedFinalLink`):
-it gets no note, and `-fvcc-require-image-check` does not refuse it. -/
+it gets no note, and `-fvcc-require-image-check` does not refuse it.
+With C compiled here it is refused (`linkRefusal`): there is no image to
+check. -/
 def linkerQuery (o : Options) : Bool :=
   o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
     as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false
@@ -1266,7 +1321,8 @@ def uncheckedFinalLink (o : Options) : Bool :=
 `-fvcc-require-image-check`, a final link for which the plan compiles no
 unit here (`uncheckedFinalLink`, which the driver cannot check; PR 21's
 ninth and tenth reviews);
-and for a link of C compiled here, an effective `-pie` with a
+and for a link of C compiled here, a pure linker query (`linkerQuery`,
+which writes no image to check), an effective `-pie` with a
 freestanding link (the check reads static non-PIE executables), and,
 under `-fvcc-require-image-check`, a link outside the check's scope
 (`uncheckedReason`). A partial link (`-r`, `isPartialLink`) is an object,
@@ -1276,6 +1332,10 @@ def linkRefusal (o : Options) : Option String :=
   if o.requireImageCheck && uncheckedFinalLink o then
     some "lean-cc: -fvcc-require-image-check: a link of an executable with no C compiled in this invocation: the driver does not know the units of what it links (objects, archives, -l libraries, assembly), so the linked-image check cannot run (docs/DRIVER.md); link the .c sources in one invocation, or check the image with lean-cc --check-image=FILE --c-unit=FILE.c..."
   else if o.mode != .link || !o.inputs.any (·.lang == .c) || isPartialLink o then none
+  -- A pure linker query writes no image, so a link of C compiled here
+  -- with one has nothing to check or publish (PR #43's first review).
+  else if linkerQuery o then
+    some "lean-cc: a pure linker query (-Wl,--version, -Wl,--help) links no image, so a link of C compiled here with one is refused (the linked-image check would have no image); ask the linker without the .c inputs"
   else if isFreestanding o && effectivePie o.items == some true then
     some (rejectMsg "-pie" "a freestanding link (-nostdlib) of C is static and non-PIE, the executables the linked-image check reads")
   else if o.requireImageCheck && !isFreestanding o then

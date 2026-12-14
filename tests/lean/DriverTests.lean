@@ -559,20 +559,76 @@ def longStaging : IO (Bool × Bool × Bool × Bool × Bool) := do
   let d := out.stdout.trimAscii.toString
   try
     IO.FS.writeFile (d ++ "/.lean-cc-taken") ""
-    let p ← stagingPath (d ++ "/" ++ String.ofList (List.replicate 244 'x'))
+    let g ← stagingPath (d ++ "/" ++ String.ofList (List.replicate 244 'x'))
     let q ← stagingPath (d ++ "/app")
-    let sd := stagingDir p
+    let p := g.path
+    let sd := g.dir
     let fp := System.FilePath.mk sd
     let inDir := fp.parent.map (·.toString) == some d && (fp.fileName.getD "").startsWith ".lean-cc-"
+    -- The permission bits, apart from a set-group-ID bit inherited from a
+    -- setgid parent (PR #43's first review: mode 2700 is as private).
     let mode ← IO.Process.output { cmd := "stat", args := #["-c", "%a", "--", sd] }
+    let m := mode.stdout.trimAscii.toString
     let reserved := (← System.FilePath.pathExists p) && (← IO.FS.readFile p).isEmpty
-    return (inDir, mode.stdout.trimAscii.toString == "700", reserved, p.utf8ByteSize < d.utf8ByteSize + 40,
-      stagingDir q != sd)
+    return (inDir, (m.drop (m.length - 3)).toString == "700", reserved, p.utf8ByteSize < d.utf8ByteSize + 40,
+      q.dir != sd)
   finally
     IO.FS.removeDirAll d
 
 theorem staging_name_short : True := by
   run_tac do expectEq (← longStaging) (true, true, true, true, true)
+  trivial
+
+/-- PR #43's first review: the staging's cleanup removes only what it
+made, and nothing through a replaced entry. In a scratch directory:
+(1) a staging cleaned up leaves nothing; (2) a staging whose directory
+entry is replaced by a symbolic link to another directory `v` holding a
+file `image` (and its own directory moved away): `ours` is false, the
+cleanup leaves `v/image` and the moved directory's image, and publishing
+refuses, writing no output; (3) a relative output directory whose name
+starts with a space (only `mktemp`'s newline is stripped); (4) a reservation
+that fails leaves no staging directory. -/
+def stagingCleanup : IO (List Bool) := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-clean.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  let entries (dir : String) : IO (List String) := do
+    return ((← System.FilePath.readDir dir).toList.map (·.fileName)).filter (·.startsWith ".lean-cc-")
+  try
+    let g ← stagingPath (d ++ "/app")
+    g.cleanup
+    let clean := (← entries d).isEmpty
+    let g ← stagingPath (d ++ "/app")
+    IO.FS.createDirAll (d ++ "/v")
+    IO.FS.writeFile (d ++ "/v/image") "victim"
+    IO.FS.rename g.dir (d ++ "/moved")
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/v", g.dir] }
+    let ours ← g.ours
+    g.cleanup
+    let kept := (← System.FilePath.pathExists (d ++ "/v/image")) && (← System.FilePath.pathExists (d ++ "/moved/image"))
+    let refused ← try g.publish (d ++ "/app"); pure false catch _ => pure true
+    let noOut := !(← System.FilePath.pathExists (d ++ "/app"))
+    -- A relative output directory whose name starts with a space (as
+    -- `mktemp` prints it, so the space is the first byte of its output),
+    -- made in the working directory and removed.
+    let rel := s!" lean-cc-test-{(← IO.Process.getPID).toNat}"
+    IO.FS.createDirAll rel
+    let lead ← try
+        let l ← stagingPath (rel ++ "/app")
+        let ok := l.dir.startsWith (rel ++ "/.lean-cc-") && (← System.FilePath.pathExists l.path)
+        l.cleanup
+        pure ok
+      catch _ => pure false
+      finally IO.FS.removeDirAll rel
+    IO.FS.createDirAll (d ++ "/r")
+    let failed ← try discard <| stagingPath (d ++ "/r/app") (reserve := fun _ => throw (IO.userError "no")); pure false
+      catch _ => pure true
+    let noLeft := (← entries (d ++ "/r")).isEmpty
+    return [clean, !ours, kept, refused, noOut, lead, failed, noLeft]
+  finally
+    IO.FS.removeDirAll d
+
+theorem staging_cleanup : True := by
+  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true, true, true, true]
   trivial
 
 /-! PR 21's seventh review: the alias check of every auxiliary write
@@ -846,17 +902,17 @@ theorem staged_only_checked : True := by
 /-- The replay's foreign functions (`CheckImage.replayForeign`): the
 derived ones (`CUnit.foreignOf`, here `putchar:1`) with no `--foreign`;
 an explicit arity replaces the derived one (so that the interface check
-refuses a disagreement); with registry units both are kept (refused as
-two arities of one function); an explicit function of another name is
-kept with the derived. -/
+refuses a disagreement); with registry units nothing is derived (PR
+#43's first review: a registry unit may define it), only the explicit
+ones; an explicit function of another name is kept with the derived. -/
 private def pc (k : Nat) : VerifiedCC.Target.ImageCheck.ForeignFn := { name := "putchar", arity := k }
 private def h : VerifiedCC.Target.ImageCheck.ForeignFn := { name := "helper", arity := 1 }
 
 theorem replay_foreign : True := by
   run_tac expectEq (CheckImage.replayForeign [] [pc 1] false) [pc 1]
   run_tac expectEq (CheckImage.replayForeign [pc 2] [pc 1] false) [pc 2]
-  run_tac expectEq (CheckImage.replayForeign [pc 2] [pc 1] true) [pc 2, pc 1]
-  run_tac expectEq (CheckImage.replayForeign [pc 1] [pc 1] true) [pc 1]
+  run_tac expectEq (CheckImage.replayForeign [pc 2] [pc 1] true) [pc 2]
+  run_tac expectEq (CheckImage.replayForeign [] [pc 1] true) []
   run_tac expectEq (CheckImage.replayForeign [h] [pc 1] false) [h, pc 1]
   trivial
 
@@ -882,7 +938,8 @@ theorem dep_env_guard : True := by
 `-Wl,-version`, `-Xlinker --help` and `-Wl,--help` with objects link no
 executable, so `-fvcc-require-image-check` does not refuse them and they
 are no unchecked link; `-Wl,-v` (ld goes on to link), a map named
-`--version` and `-Wl,--target-help` are still refused. -/
+`--version` and `-Wl,--target-help` are still refused; with a `.c`
+input a pure query is refused (PR #43's first review). -/
 theorem linker_queries : True := by
   run_tac (expectEq ([["-Wl,--version"], ["-Wl,-version"], ["-Xlinker", "--help"], ["a.o", "-Wl,--help", "-o", "app"]].map fun a =>
     ((linkRef ("-fvcc-require-image-check" :: a)).isSome, objectOnly a))
@@ -890,4 +947,9 @@ theorem linker_queries : True := by
   run_tac (expectEq ([["-Wl,-v"], ["-Wl,-Map,--version", "a.o"], ["-Wl,--target-help"]].map fun a =>
     (linkRef ("-fvcc-require-image-check" :: a)).isSome)
     [true, true, true])
+  -- With C compiled here, a pure query is refused (no image to check),
+  -- with or without the flag; a C link alone is not.
+  run_tac (expectEq ([["a.c", "-Wl,--version"], ["-fvcc-require-image-check", "a.c", "-Wl,--help"], ["a.c"]].map fun a =>
+    ((linkRef a).map (·.startsWith "lean-cc: a pure linker query")))
+    [some true, some true, none])
   trivial

@@ -401,7 +401,7 @@ if [ "$(gcc -print-prog-name=ld)" != ld ]; then echo "SKIP delivery: the staging
 else
   rm -f "$r11/modes"
   PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r11/app" 2>"$r11/err"
-  if [ -x "$r11/app" ] && grep -q "^700 $r11/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | grep -q "lean-cc"; then
+  if [ -x "$r11/app" ] && grep -q "^[0-7]\?700 $r11/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | grep -q "lean-cc"; then
     pass "delivery: the image is staged in a private (0700) directory of the output's, removed once published"
   else fail "delivery: private staging: $(cat "$r11/modes" 2>&1) $(head -3 "$r11/err")"; fi
 fi
@@ -457,6 +457,12 @@ mkdir -p "$r11/probe"
   && fail "issue #39: -Wl,-v links an executable and must still be refused" \
   || { grep -q "a link of an executable with no C compiled in this invocation" "$r11/err" && [ -z "$(ls -A "$r11/probe")" ] \
        && pass "issue #39: -Wl,-v (not a pure query) is still refused" || fail "issue #39: -Wl,-v: $(head -3 "$r11/err")"; }
+#     PR #43's first review: with a .c input a pure linker query is refused
+#     before anything runs (there would be no image to check).
+(cd "$r11/probe" && "$cc" "$fx/a.c" "$fx/b.c" -Wl,--version > /dev/null 2>"$r11/err") \
+  && fail "a pure linker query with C input must be refused" \
+  || { grep -q "a pure linker query" "$r11/err" && [ -z "$(ls -A "$r11/probe")" ] \
+       && pass "a pure linker query with C input is refused, nothing written" || fail "C with -Wl,--version: $(head -3 "$r11/err")"; }
 
 # --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
 #     by gcc, linked with its foreign component (accept-env/NAME.c, by

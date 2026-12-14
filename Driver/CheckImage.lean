@@ -272,11 +272,14 @@ them (`CUnit.foreignOf`; PR 21's eleventh review: an image the driver checked
 is checked again with no `--foreign`). A derived function given
 explicitly too is declared as given, so that an arity that disagrees
 with the prototype is refused by the interface check
-(`ImageCheck.arityProblems`); with registry units (`mixed`), which turn
-that check off, the derived one is kept as well, and a disagreement is
-refused as two arities of one function. -/
+(`ImageCheck.arityProblems`). With registry units (`mixed`) nothing is
+derived, only the explicit ones are declared (PR #43's first review: the
+C sources do not show which of their external functions a registry unit
+defines, so `CUnit.foreignOf` would declare a function of a checked unit
+foreign, and the model would refuse the image). -/
 def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List ForeignFn :=
-  (foreign ++ derived.filter fun d => mixed || !foreign.any (·.name == d.name)).eraseDups
+  if mixed then foreign else
+  (foreign ++ derived.filter fun d => !foreign.any (·.name == d.name)).eraseDups
 
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit status. -/
 def main (args : List String) : IO UInt32 := do

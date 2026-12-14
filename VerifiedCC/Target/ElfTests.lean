@@ -1214,24 +1214,27 @@ theorem loader_relro_empty_exec : True := by
 
 /-! ### PR 21's eleventh review -/
 
-/-- `lkF` with names in `.dynstr` (`0x400128`, 20 bytes): `libc.so.6` at
-offset 1 and `libx` at 11; `DT_NEEDED` entries at the offsets `needed`,
+/-- `lkF` with names in `.dynstr` (`0x400128`, 20 bytes): `liba` at
+offsets 1 and 6 (the same name twice) and `libx` at 11; `DT_NEEDED` entries at the offsets `needed`,
 and the version requirement's `vn_file` at `vnFile`. -/
 def vnF (needed : List Nat) (vnFile : Nat) : Elf.File :=
   let f := lkF (bytes := lkBytes (vnFile := vnFile))
     (tags := (dynTagsOk.filter (·.1 != 1)) ++ needed.map (1, ·) ++ lkTags)
-  let strs := [0] ++ "libc.so.6".toUTF8.toList ++ [0] ++ "libx".toUTF8.toList ++ [0]
+  let strs := [0] ++ "liba".toUTF8.toList ++ [0] ++ "liba".toUTF8.toList ++ [0] ++ "libx".toUTF8.toList ++ [0]
   let b := f.bytes.toList
   { f with bytes := ⟨(b.take 0x128 ++ strs ++ b.drop (0x128 + strs.length)).toArray⟩ }
 
 /-- **A version requirement names a dependency** (PR 21's eleventh
 review): glibc's `_dl_check_map_versions` stops before `e_entry` when the
 object a `DT_VERNEED` entry's `vn_file` names is not loaded. `vn_file`
-naming `libc.so.6`, the one `DT_NEEDED`, passes; naming `libx` (a string
-of the table, but no dependency) or the empty string is refused, and
-passes once `libx` is a `DT_NEEDED` entry too. -/
+naming `liba`, the one `DT_NEEDED`, passes, also at another offset of the
+same name (names are compared, not offsets; PR #43's first review);
+naming `libx` (a string of the table, but no dependency) or the empty
+string is refused, and passes once `libx` is a `DT_NEEDED` entry too. -/
 theorem dyn_verneed_file : True := by
   run_tac expectEq (dynErr (vnF [1] 1)) none
+  run_tac expectEq (dynErr (vnF [1] 6)) none
+  run_tac expectEq (dynErr (vnF [6] 1)) none
   run_tac expectEq (dynErr (vnF [1] 11)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
   run_tac expectEq (dynErr (vnF [1] 0)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
   run_tac expectEq (dynErr (vnF [1, 11] 11)) none

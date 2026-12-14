@@ -2506,3 +2506,33 @@ not run while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` is set
 | `i39-linker-query` | Driver/Build | uncheckedFinalLink: -Wl,--version refused | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
 | `i39-linker-query-v` | Driver/Build | ldQueryNames: -v a pure query | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
 | `i39-linker-query-operand` | Driver/Build | linkerQuery: an operand --version counts | tests/lean/DriverTests `linker_queries` | not measured |
+
+## PR #43, Codex round 1
+
+The staging is a `Driver.Staging` (its directory's `lstat` identity,
+`entryId`): the check, the rename (`Staging.publish`) and the cleanup
+(`Staging.cleanup`: `unlink` of the image and `rmdir`, no recursion)
+run only while the entry is still the directory made; `mktemp`'s output
+loses only its newline; a failed reservation removes the directory. A
+mixed `--check-image` (`--unit` with `--c-unit`) derives no foreign
+functions (`CheckImage.replayForeign`); a link of C with a pure linker
+query is refused (`Build.linkRefusal`). `vn_file` is compared with the
+`DT_NEEDED` names, now tested with one name at two offsets. Inherited
+elision (`scripts/StatementDeps.lean`) is limited to statement wrappers
+(`wrapped`), self-tested in `scripts/statement-deps.sh` (the harness
+builds Lean test modules only, so its two mutations were run by hand:
+both make the self-test fail). The existing mutations
+`r9-drv-staging-name`, `r11-drv-staging-private`,
+`r11-drv-staging-reserved`, `r11-replay-foreign` and
+`r11-replay-foreign-override` were updated for the changed text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43-staging-cleanup-ours` | Driver/Build | Staging.cleanup: through a replaced entry | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43-staging-publish-ours` | Driver/Build | Staging.publish: from a replaced entry | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43-staging-newline` | Driver/Build | stagingPath: mktemp's output trimmed both sides | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43-staging-reserve-cleanup` | Driver/Build | stagingPath: a failed reservation leaves the directory | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43-staging-mode` | Driver/Build | stagingPath: the directory mode 750 | tests/lean/DriverTests `staging_name_short` | tests/run.sh (not measured) |
+| `p43-replay-mixed` | Driver/CheckImage | replayForeign: derived with registry units | tests/lean/DriverTests `replay_foreign` | not measured |
+| `p43-c-linker-query` | Driver/Build | linkRefusal: C with -Wl,--version not refused | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
+| `p43-elf-verneed-offset` | Target/Elf | lookupTableErrors: vn_file compared by offset | Target/ElfTests `dyn_verneed_file` | not measured |
