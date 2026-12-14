@@ -56,14 +56,14 @@ def Known (p : Program x86_64) (l : String) : Prop :=
 /-- An item that establishes no data: it may lie between an alignment and
 the label it aligns. -/
 def Item.transparent : Item x86_64 → Bool
-  | .kraken (.label _) | .align _ | .zero 0 | .loc .. | .cfi _ => true
+  | .kraken (.label _) | .align .. | .zero 0 | .loc .. | .cfi _ | .comment _ => true
   | _ => false
 
 /-- Label `n` is defined in section `sec`, preceded in its section by an
 alignment to at least `2 ^ k`, with only transparent items in between
 (`k = 0` needs no alignment). -/
 def AlignedAt (p : Program x86_64) (n : String) (k : Nat) : Prop :=
-  k = 0 ∨ ∃ s ∈ p.sections, ∃ pre mid post j, s.items = pre ++ [.align j] ++ mid ++ [.kraken (.label n)] ++ post ∧
+  k = 0 ∨ ∃ s ∈ p.sections, ∃ pre mid post j f, s.items = pre ++ [.align j f] ++ mid ++ [.kraken (.label n)] ++ post ∧
     k ≤ j ∧ ∀ it ∈ mid, Item.transparent it = true
 
 /-- Label `e` is defined after label `n`, in the same section. -/
@@ -88,8 +88,8 @@ def ItemOk (p : Program x86_64) (sec : SectionName) : Item x86_64 → Prop
     sec ≠ .bss ∧ ∃ l a, X86Asm.X86.wordShape n e = some (.abs l a) ∧ Known p l ∧
       l ∉ VerifiedAsm.Check.reservedNames
   | .zero n => n < 2 ^ 63
-  | .align k => k ≤ VerifiedAsm.maxLog2Align
-  | .loc .. | .cfi _ => False
+  | .align k _ => k ≤ VerifiedAsm.maxLog2Align
+  | .loc .. | .cfi _ | .comment _ => False
 
 /-- The section names a label or symbol may not take. -/
 def sectionNames (p : Program x86_64) : List String :=
@@ -264,10 +264,11 @@ theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSecti
       cases it with
       | loc => exact hit.elim
       | cfi => exact hit.elim
+      | comment => exact hit.elim
       | zero n =>
         have : ¬ n ≥ 2 ^ 63 := Nat.not_le.mpr hit
         rcases hstd with rfl | rfl | rfl | rfl <;> (simp [this, SectionName.isNobits, SectionName.flags]; try rfl)
-      | align k =>
+      | align k _ =>
         have : ¬ k > VerifiedAsm.maxLog2Align := Nat.not_lt.mpr hit
         rcases hstd with rfl | rfl | rfl | rfl <;> (simp [this, SectionName.isNobits, SectionName.flags]; try rfl)
       | kraken d =>
@@ -470,7 +471,7 @@ theorem check_nil_of {p : Program x86_64} (h : CheckOk p)
 def EItem.toItem : EItem → Item x86_64
   | .dir d => .kraken d
   | .zero n => .zero n
-  | .align k => .align k
+  | .align k => .align k .explicit
 
 theorem EItem.lower_fst (pos : Nat) (es : List EItem) : (EItem.lower pos es).1 = es.map EItem.toItem := by
   induction es generalizing pos with

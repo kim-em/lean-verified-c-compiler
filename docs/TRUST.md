@@ -161,7 +161,7 @@ are written to be read.
   possible only after a prefix of its trace after which the source
   reaches UB or `envBad`.
 - **Kraken's x86-64 model**, at the commit pinned in `lakefile.toml`
-  and `docs/TOOLCHAIN.md:25`. `Executable.step` is the meaning of every
+  and `docs/TOOLCHAIN.md:37`. `Executable.step` is the meaning of every
   instruction of the unit. PLAN.md (*Components*) treats Kraken as
   trusted and differentially fuzzed against Intel SDE. The spike runs no
   such fuzzing of its own.

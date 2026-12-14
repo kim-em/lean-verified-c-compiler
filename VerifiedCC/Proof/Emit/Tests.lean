@@ -150,8 +150,9 @@ open VerifiedCC.Backend.X64
   fun d => match d with | .instr i => instrSize i > 0 | _ => false
 #guard (grow (3 * 4096 + 5)).length = 8
 
--- An offset of `2 ^ 63` (`Int64.minValue`, which the asm library cannot
--- print) and offsets at and above `2 ^ 64` (taken modulo `2 ^ 64`) go
+-- An offset of `2 ^ 63` (`Int64.minValue`, which the asm library could not
+-- print before lean-verified-asm 5982692, and `ldImm` still loads in two
+-- instructions) and offsets at and above `2 ^ 64` (taken modulo `2 ^ 64`) go
 -- through `ldImm`: every instruction passes the checker's instruction
 -- checks and encodes. Emission needs no bound on frame sizes.
 def imm63Ok (c : Code) : Bool := c.all fun d => match d with
@@ -165,7 +166,7 @@ def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
 theorem large_offsets_printable : True := by
   run_tac expectEq (imm63Ok (ldRsp .rax (2 ^ 63) ++ stRsp (2 ^ 63) .rax ++ leaRsp .rcx (2 ^ 63) ++
     ldRsp .rax (2 ^ 64 + 2 ^ 63) ++ stRsp (2 ^ 65) .rax ++ leaRsp .rcx (2 ^ 64))) true
-  run_tac expectEq (imm63Ok [movImm .rax immSpecial]) false
+  run_tac expectEq (imm63Ok [movImm .rax immSpecial]) true
   trivial
 
 -- Every frame offset near `2 ^ 63` and beyond `2 ^ 64`, as each of the
@@ -178,7 +179,8 @@ theorem large_offsets_sweep : True := by
 #guard (shrink (2 ^ 31 + 7)).length = 3
 
 -- Data words with negative and positive offsets, symbols defined elsewhere,
--- and a function name the checker rejects (not plain: `$`), so `emit`
+-- and a function name the checker rejects (not plain: `-`; a `$` after the
+-- first character is plain since lean-verified-asm 5982692), so `emit`
 -- fails with its one internal error rather than producing a bad program:
 -- a call to a name that is not plain (Kraken's printer does not quote names
 -- in instructions; `emit_check` needs a predicate on names, see the report).
@@ -195,8 +197,8 @@ def unit2 (fname : String) : Mx.Unit where
               entry := 0, blocks := [(0, callBlock fname)] }]
 
 #guard (emitUnit opts1 (unit2 "g") spillAll).asm.check.isEmpty
-#guard !(emitUnit opts1 (unit2 "g$x") spillAll).asm.check.isEmpty
-#guard (emit opts1 (unit2 "g$x") spillAll).toOption.isNone
+#guard !(emitUnit opts1 (unit2 "g-x") spillAll).asm.check.isEmpty
+#guard (emit opts1 (unit2 "g-x") spillAll).toOption.isNone
 
 -- An indirect call through a parameter (lane D's `callInd`): the program
 -- checks and every instruction encodes.

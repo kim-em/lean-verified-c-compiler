@@ -45,8 +45,8 @@ def fragOf : Pos → Option Nat
 def alignStep (st : Nat × Option Nat) (x : PItem) : Nat × Option Nat :=
   let a := if fragOf x.1 != st.2 then 0 else st.1
   (match x.2.2 with
-    | .align j => max a j
-    | .kraken (.label _) | .loc .. | .cfi _ | .zero 0 => a
+    | .align j _ => max a j
+    | .kraken (.label _) | .loc .. | .cfi _ | .comment _ | .zero 0 => a
     | _ => 0, fragOf x.1)
 
 def alignState (xs : List PItem) : Nat × Option Nat := xs.foldl alignStep (0, none)
@@ -280,11 +280,11 @@ theorem alignState_mono {si j : Nat} :
       simp only [alignStep, hf]
     · exact fun m' hm' => hM m' (by simp [hm'])
 
-theorem alignState_label_ge {X M : List PItem} {si a b j : Nat} {sn : SectionName} {n : String}
-    (hM : ∀ m ∈ M, fragOf m.1 = some si ∧ Item.transparent m.2.2 = true) :
-    j ≤ (alignState (X ++ (Pos.item si a, sn, .align j) :: M ++ [(Pos.item si b, sn, .kraken (.label n))])).1 := by
+theorem alignState_label_ge {X M : List PItem} {si a b j : Nat} {f : VerifiedAsm.AlignFill} {sn : SectionName}
+    {n : String} (hM : ∀ m ∈ M, fragOf m.1 = some si ∧ Item.transparent m.2.2 = true) :
+    j ≤ (alignState (X ++ (Pos.item si a, sn, .align j f) :: M ++ [(Pos.item si b, sn, .kraken (.label n))])).1 := by
   have := alignState_mono (si := si) (j := j) (M ++ [(Pos.item si b, sn, .kraken (.label n))])
-    (alignStep (alignState X) (Pos.item si a, sn, .align j)) (by simp [alignStep, fragOf]; omega)
+    (alignStep (alignState X) (Pos.item si a, sn, .align j f)) (by simp [alignStep, fragOf]; omega)
     (by simp [alignStep, fragOf])
     (by
       intro m hm
@@ -367,13 +367,13 @@ theorem CheckOk.get_std {p : Program x86_64} (h : CheckOk p) {l : String} {d : V
 /-- An alignment before a symbol's label is recorded in its entry. -/
 theorem CheckOk.get_align {p : Program x86_64} (h : CheckOk p) {n : String} {k : Nat} (ha : AlignedAt p n k)
     {d : VerifiedAsm.Check.LabelDef} (hd : (VerifiedAsm.Check.labelDefs p).1[n]? = some d) : k ≤ d.align := by
-  rcases ha with rfl | ⟨s, hs, pre, mid, post, j, hit, hk, hmid⟩
+  rcases ha with rfl | ⟨s, hs, pre, mid, post, j, f, hit, hk, hmid⟩
   · exact Nat.zero_le _
   obtain ⟨si, X, Y, hL⟩ := items_section hs
   rw [hit] at hL
   simp only [secItems_append, secItems_cons, List.append_assoc, List.cons_append,
     List.nil_append] at hL
-  have hL' : VerifiedAsm.Check.items p = (X ++ secItems si s 0 pre ++ (Pos.item si (0 + pre.length), s.name, .align j) ::
+  have hL' : VerifiedAsm.Check.items p = (X ++ secItems si s 0 pre ++ (Pos.item si (0 + pre.length), s.name, .align j f) ::
       secItems si s (0 + pre.length + 1) mid) ++ (Pos.item si (0 + pre.length + 1 + mid.length), s.name, .kraken (.label n)) ::
       (secItems si s (0 + pre.length + 1 + mid.length + 1) post ++ Y) := by
     rw [hL]; simp
@@ -382,7 +382,7 @@ theorem CheckOk.get_align {p : Program x86_64} (h : CheckOk p) {n : String} {k :
   refine Nat.le_trans hk ?_
   simp only [List.append_assoc, List.cons_append]
   have := alignState_label_ge (X := X ++ secItems si s 0 pre) (M := secItems si s (0 + pre.length + 1) mid)
-    (si := si) (a := 0 + pre.length) (b := 0 + pre.length + 1 + mid.length) (j := j) (sn := s.name) (n := n)
+    (si := si) (a := 0 + pre.length) (b := 0 + pre.length + 1 + mid.length) (j := j) (f := f) (sn := s.name) (n := n)
     (by
       intro m hm
       simp only [secItems, List.mem_map] at hm

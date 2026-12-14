@@ -689,7 +689,9 @@ structurally); no relocation modifier is resolved (no GOT, PLT or TLS).
 **The link model** (`Linked.model`, the asm library's `LinkModel`):
 nothing indirect (`pre = false`: the static link unit is the whole
 executable), every name binds to its label's address, no GOT slots, PLT
-entries or TLS blocks. `model_wf` (`LinkModel.Wf`) and `model_place` (the
+entries or TLS blocks, and no name `inUnit` or `localBound` (the
+defaults, so the loader assumptions `Wf.sel_inUnit` and `Wf.lookup` of
+lean-verified-asm `076f3f98` hold vacuously). `model_wf` (`LinkModel.Wf`) and `model_place` (the
 layout's labels are the definitions, the hypothesis of the asm library's
 lowering theorems) hold.
 

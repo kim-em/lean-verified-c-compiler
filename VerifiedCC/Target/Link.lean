@@ -461,6 +461,10 @@ def model : X86Asm.Link.LinkModel where
 /-- The model is well formed (`LinkModel.Wf`). -/
 theorem model_wf : L.model.Wf where
   sel_local _ _ := rfl
+  -- No name is `inUnit` (the default): the two loader assumptions are
+  -- vacuous for the static link.
+  sel_inUnit _ h := (Bool.false_ne_true h).elim
+  lookup _ h := (Bool.false_ne_true h).elim
   tls_static l o h := by
     simp [X86Asm.Link.LinkModel.tpoff, model] at h
     cases e : L.addr l <;> simp [e] at h
