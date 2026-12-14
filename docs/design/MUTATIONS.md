@@ -2190,3 +2190,32 @@ updated for the moved text.
 | `r8-elf-bloom-pow2` | Target/Elf | lookupTableErrors: any positive Bloom word count | Target/ElfTests `dyn_gnu_bloom` | not measured |
 | `r8-relro-empty-range` | Target/ImageCheck | dynamicProblems: an empty rounded RELRO range checked for collisions | Target/ElfTests `dyn_relro_empty_range` | not measured |
 | `r8-loader-relro` | Target/ImageCheck | loaderFileProblems: RELRO page coverage not checked | Target/ElfTests `loader_relro_unmapped` | tests/link-image.sh (not measured) |
+
+## PR 21, round 9
+
+The reader accepts only `DT_RELA`/`DT_JMPREL` layouts glibc's range
+merging applies whole (`Elf.File.relaLayoutOk`: an empty `DT_RELA` at
+the end of `DT_JMPREL` is refused), requires `DT_PLTREL`, `DT_JMPREL` and
+`DT_PLTRELSZ` together, the interpreter's name mapped and readable at
+`PT_INTERP`'s `p_vaddr`, and every `DT_HASH` chain a bucket reaches to
+end at index 0 (`Elf.dynamicErrors`, `Elf.lookupTableErrors`);
+`--loader-only` refuses `PT_GNU_RELRO` over an executable segment with
+the test the full check applies (`ImageCheck.relroMeetsExec`,
+`relroExecProblems`, `loaderFileProblems`); the driver refuses a final
+link of objects alone under `-fvcc-require-image-check`
+(`Build.linkRefusal`, `objectOnlyLink`) and stages links under a short
+name independent of the output's (`Build.stagingName`, `stagingPath`).
+The existing mutations `r5-relro-seg-code` and `r8-loader-relro` were
+updated for the moved text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r9-elf-rela-layout` | Target/Elf | dynamicErrors: any DT_RELA/DT_JMPREL layout | Target/ElfTests `dyn_rela_layout` | tests/link-image.sh (not measured) |
+| `r9-elf-rela-empty-end` | Target/Elf | relaLayoutOk: an empty range at the end of the other accepted | Target/ElfTests `dyn_rela_layout` | tests/link-image.sh (not measured) |
+| `r9-elf-pltrel-alone` | Target/Elf | dynamicErrors: DT_PLTREL without DT_JMPREL and DT_PLTRELSZ | Target/ElfTests `dyn_pltrel_tags` | tests/link-image.sh (not measured) |
+| `r9-elf-interp-vaddr` | Target/Elf | dynamicErrors: PT_INTERP's p_vaddr unchecked | Target/ElfTests `dyn_interp_mapped` | tests/link-image.sh (not measured) |
+| `r9-elf-interp-read` | Target/Elf | dynamicErrors: the name at p_vaddr in an unreadable segment | Target/ElfTests `dyn_interp_mapped` | not measured |
+| `r9-elf-hash-cycle` | Target/Elf | lookupTableErrors: a DT_HASH chain may cycle | Target/ElfTests `dyn_hash_chains` | tests/link-image.sh (not measured) |
+| `r9-loader-relro-exec` | Target/ImageCheck | loaderFileProblems: RELRO over an executable segment not checked | Target/ElfTests `loader_relro_exec` | tests/link-image.sh (not measured) |
+| `r9-drv-object-only` | Driver/Build | linkRefusal: an object-only final link accepted under -fvcc-require-image-check | tests/lean/DriverTests `object_only_links` | tests/run.sh (not measured) |
+| `r9-drv-staging-name` | Driver/Build | stagingPath: the staging name includes the output's | tests/lean/DriverTests `staging_name_short` | tests/run.sh (not measured) |
