@@ -261,7 +261,7 @@ make_shim "$out" || bad "make_shim"
 [ "$(PATH="$SHIM:$PATH" command -v gcc)" = "$SHIM/gcc" ] && [ "$(PATH="$SHIM:$PATH" command -v cc)" = "$SHIM/cc" ] \
   && ok "make_shim: gcc and cc in PATH are the wrapper" || bad "make_shim: gcc is $(PATH="$SHIM:$PATH" command -v gcc)"
 inv shim; (cd "$out" && PATH="$SHIM:$PATH" gcc -c "$out/g.c" -o "$out/shim.o" 2>/dev/null) \
-  && [ -n "$(cat "$I"/inv.*.out 2>/dev/null)" ] && nm "$out/shim.o" | grep -q ' __vcc_' \
+  && [ -n "$(cat "$I"/inv.*.out 2>/dev/null)" ] && nm "$out/shim.o" | has ' __vcc_' \
   && ok "the shim's gcc is lean-cc through the wrapper (recorded, with __vcc_ anchors), whose host gcc is the host's" || bad "the shim's gcc"
 remove_created "$SHIM"; unset LEANCC_SHIM
 

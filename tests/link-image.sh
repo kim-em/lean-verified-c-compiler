@@ -16,6 +16,10 @@ rm -rf "$out"; mkdir -p "$out"
 nfail=0
 pass() { echo "PASS link-image: $1"; }
 fail() { echo "FAIL link-image: $1"; nfail=$((nfail + 1)); }
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+# Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
+# (exit 141) when grep stops at a match while the producer still writes.
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 check() { "$cc" --check-image="$1" --unit=demo --unit=aux --foreign=helper:1 "${@:2}"; }
 
 "$cc" --emit-unit=demo -o "$out/demo.s" && "$cc" --emit-unit=aux -o "$out/aux.s" \
@@ -207,7 +211,7 @@ reject "declared foreign function the image lacks" "declared foreign function no
   || fail "assemble and link the extern y fixtures"
 # The C the units stand for (tests/link-image/ro-main.c, rw-main.c): gcc's
 # yro.o puts y in .rodata, and gcc compiles and links both declarations.
-if readelf -sW "$out/yro.o" | grep -q " y$" && objdump -h "$out/yro.o" | grep -q "\.rodata" \
+if readelf -sW "$out/yro.o" | has " y$" && objdump -h "$out/yro.o" | has "\.rodata" \
   && gcc -c -O2 -fno-pic "$src/ro-main.c" -o "$out/ro-main.o" && gcc -c -O2 -fno-pic "$src/rw-main.c" -o "$out/rw-main.o" \
   && gcc "$out/ro-main.o" "$out/yro.o" -o "$out/ro-main-gcc" && gcc "$out/rw-main.o" "$out/yro.o" -o "$out/rw-main-gcc" \
   && { "$out/ro-main-gcc"; [ $? -eq 5 ]; } && { "$out/rw-main-gcc"; [ $? -eq 5 ]; }; then
@@ -255,7 +259,7 @@ reject "lean-cc -nostdlib rw-main.c with a misaligned foreign y" 'Open.declsFit'
 for f in rw-drv-small rw-drv-mis; do
   if [ -e "$out/$f" ]; then fail "lean-cc published the rejected image $f"; else pass "the rejected image $f is not published"; fi
 done
-if ls -a "$out" | grep -q "\.lean-cc-.*\.tmp$"; then fail "a staged image is left behind"; else pass "no staged image is left behind"; fi
+if ls -a "$out" | has "\.lean-cc-.*\.tmp$"; then fail "a staged image is left behind"; else pass "no staged image is left behind"; fi
 # PR 21's first review: each of our pieces is placed at a multiple of its
 # alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # alignedData's .data piece needs 64 but is printed without an alignment,
@@ -297,7 +301,7 @@ reject "an image linked with -Ttext=0" "piece of the program starts at address 0
 # image passes.
 gcc -c -O2 -fPIC -fno-asynchronous-unwind-tables "$src/relro.c" -o "$out/relro.o" \
   && ld -static --emit-relocs -z relro "$out/start.o" "$out/get-main.o" "$out/get.o" "$out/relro.o" -o "$out/get-relro" \
-  && readelf -lW "$out/get-relro" | grep -q GNU_RELRO \
+  && readelf -lW "$out/get-relro" | has GNU_RELRO \
   || fail "link get-main.c statically with -z relro and a .data.rel.ro object (with a PT_GNU_RELRO header)"
 if "$cc" --check-image="$out/get-relro" --c-unit="$src/get-main.c" --foreign=get:0 2>"$out/err" \
     && { "$out/get-relro"; [ $? -eq 7 ]; }; then

@@ -20,6 +20,10 @@ rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
 pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+# Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
+# (exit 141) when grep stops at a match while the producer still writes.
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 base=(-march=x86-64 -mtune=generic)
 
 # --- The template directory every comparison starts from.
@@ -252,7 +256,7 @@ for f in "-Xpreprocessor -m32" "-Xpreprocessor -mx32" "-Xpreprocessor -m16" -Wp,
   rejected $f
 done
 rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && "$cc" -E -dM -Xpreprocessor -m32 -x c /dev/null 2>/dev/null) | grep -q "__i386__" \
+(cd "$work" && "$cc" -E -dM -Xpreprocessor -m32 -x c /dev/null 2>/dev/null) | has "__i386__" \
   && fail "-Xpreprocessor -m32 reached the preprocessor (__i386__ defined)" || pass "-Xpreprocessor -m32 does not reach the preprocessor"
 macros_as_gcc -Wp,-DX=1,-UY -Xpreprocessor -O2
 same_as_gcc "-Wp,-MT with an operand that looks like an option" -E -MD -Wp,-MT,-m32 t.c -o out.i
@@ -697,7 +701,7 @@ done
 [ "$("$cc" -dumpversion)" == "$("$cc" -dumpfullversion)" ] && [ -n "$("$cc" -dumpversion)" ] \
   && pass "-dumpversion, -dumpfullversion" || fail "-dumpversion"
 [ "$("$cc" -dumpmachine)" == "x86_64-pc-linux-gnu" ] && pass "-dumpmachine" || fail "-dumpmachine"
-"$cc" --help | grep -q "^Usage: lean-cc" && pass "--help" || fail "--help"
+"$cc" --help | has "^Usage: lean-cc" && pass "--help" || fail "--help"
 "$cc" -v 2> "$out/v.err" && grep -q "^lean-cc version" "$out/v.err" && grep -q "^Target: " "$out/v.err" \
   && pass "-v alone reports the version and exits 0, as gcc" || fail "-v alone"
 gcc -v 2>/dev/null && pass "gcc -v alone exits 0 too" || fail "gcc -v alone"
@@ -848,7 +852,7 @@ if [ "$control" -ne 0 ]; then fail "harness self-check: the wrapper does not run
 elif [ "$caught" -ne 1 ] || ! grep -q "(standard output differs)" "$out/self.txt"; then
   fail "harness self-check: $(cat "$out/self.txt")"
 elif grep -q '^<' "$out/self.diff" || ! grep -Eq '^> [^ ]+:$' "$out/self.diff" \
-     || grep '^>' "$out/self.diff" | grep -Evq '^> ?$|^> [^ ]+:$'; then
+     || grep '^>' "$out/self.diff" | has -Ev '^> ?$|^> [^ ]+:$'; then
   fail "harness self-check: the outputs differ in more than the phony rules"
 else pass "harness self-check: a dropped flag is detected, by the rules it would add"; fi
 

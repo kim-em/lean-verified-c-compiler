@@ -9,6 +9,10 @@ rm -rf "$out"; mkdir -p "$out"
 fails=0; passes=0
 pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+# Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
+# (exit 141) when grep stops at a match while the producer still writes.
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 
 [ -x "$cc" ] || { echo "lean-cc not built; run lake build"; exit 1; }
 # A stale lean-cc (left over from an earlier build, when the current
@@ -142,14 +146,14 @@ mkdir -p "$out/stage"
 if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$out/stage/noobjdump" 2>"$out/stage.err"; then
   fail "delivery: a failed check (no objdump) must make lean-cc fail"
 elif [ -e "$out/stage/noobjdump" ]; then fail "delivery: the unchecked image was published"
-elif ls -a "$out/stage" | grep -q "lean-cc"; then fail "delivery: a staged image is left behind"
+elif ls -a "$out/stage" | has "lean-cc"; then fail "delivery: a staged image is left behind"
 else pass "delivery: a failed check publishes nothing and leaves no staged file"; fi
 echo old > "$out/stage/keep"
 VCC_OBJDUMP=/nonexistent/objdump "$cc" "$fx/a.c" "$fx/b.c" -o "$out/stage/keep" 2>/dev/null
 [ "$(cat "$out/stage/keep")" == old ] && pass "delivery: a failed check leaves an existing output as it was" \
   || fail "delivery: a failed check replaced the existing output"
 (cd "$out/stage" && "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" 2>"$out/stage.err") && [ -x "$out/stage/a.out" ] \
-  && ! ls -a "$out/stage" | grep -q "lean-cc" && pass "delivery: a checked link without -o is published at a.out" \
+  && ! ls -a "$out/stage" | has "lean-cc" && pass "delivery: a checked link without -o is published at a.out" \
   || fail "delivery: link without -o: $(head -3 "$out/stage.err")"
 #     The source units must link as C (C.Linked.WF): a declaration
 #     `int a[4]` against a definition `int a[1]` links with ld, not as C.
@@ -179,7 +183,7 @@ done
     || fail "link flags '-no-pie -pie': $(head -3 "$out/stage.err")"; }
 #     A partial link (-r) of C: an object, no startup code and no check.
 if "$cc" -fvcc-require-image-check -r "$fx/a.c" "$fx/b.c" -o "$out/stage/comb.o" 2>"$out/stage.err" \
-   && readelf -h "$out/stage/comb.o" 2>/dev/null | grep -q "Type: *REL" && ! nm "$out/stage/comb.o" | grep -q " _start$"; then
+   && readelf -h "$out/stage/comb.o" 2>/dev/null | has "Type: *REL" && ! nm "$out/stage/comb.o" | has " _start$"; then
   gcc "$out/stage/comb.o" -o "$out/stage/comb" && check_run "-r of C: a relocatable object (unchecked), linked by gcc, runs" "$out/stage/comb"
 else fail "-r of C: $(head -3 "$out/stage.err")"; fi
 #     PR 21's ninth review: the final link of that partial object alone
@@ -234,7 +238,7 @@ else fail "delivery: lean-cc -S of the fixtures: $(head -3 "$out/stage.err")"; f
 #     of 244 bytes (valid, too long for a suffix) is checked and published.
 long=$(printf 'x%.0s' $(seq 1 244))
 "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$out/stage/$long" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
-  && ! ls -a "$out/stage" | grep -q "lean-cc" \
+  && ! ls -a "$out/stage" | has "lean-cc" \
   && check_run "delivery: an output name of 244 bytes is checked and published" "$out/stage/$long" \
   || fail "delivery: a 244-byte output name: $(head -3 "$out/stage.err")"
 rm -f "$out/stage/$long"
@@ -270,13 +274,13 @@ if (cd "$r5" && VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check
   fail "delivery: -Wl,-Map,-r skipped the linked-image check"
 else pass "delivery: -Wl,-Map,-r (a map named -r) is checked, not taken for a partial link"; fi
 (cd "$r5" && "$cc" -fvcc-require-image-check -Wl,-Map,-r "$fx/a.c" "$fx/b.c" -o mapr 2>"$r5/err") \
-  && readelf -h "$r5/mapr" | grep -q "Type: *EXEC" && [ -s "$r5/-r" ] \
+  && readelf -h "$r5/mapr" | has "Type: *EXEC" && [ -s "$r5/-r" ] \
   && check_run "delivery: -Wl,-Map,-r links a checked executable and writes the map" "$r5/mapr" \
   || fail "delivery: -Wl,-Map,-r: $(head -3 "$r5/err")"
 #     Forwarded partial links are GCC's -r (no startup files, no -lc).
 for flags in "-Wl,-r" "-Xlinker --relocatable"; do
   # shellcheck disable=SC2086
-  "$cc" $flags "$fx/a.c" "$fx/b.c" -o "$r5/part.o" 2>"$r5/err" && readelf -h "$r5/part.o" | grep -q "Type: *REL" \
+  "$cc" $flags "$fx/a.c" "$fx/b.c" -o "$r5/part.o" 2>"$r5/err" && readelf -h "$r5/part.o" | has "Type: *REL" \
     && pass "delivery: '$flags' is a partial link (a relocatable object)" || fail "delivery: '$flags': $(head -3 "$r5/err")"
 done
 #     The published output is a write too: -o naming a header a compiled
@@ -409,7 +413,7 @@ for f in "$root"/tests/slice1/accept/*.c; do
   "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
     && check_run "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
-  if nm "$o/gcc.o" | grep -q " T main$"; then
+  if nm "$o/gcc.o" | has " T main$"; then
     "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
       && check_run "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \
       || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"
@@ -439,7 +443,7 @@ python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p
   "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
 
 # --- Driver behaviour.
-"$cc" --version | grep -q "^lean-cc " && pass "driver: --version" || fail "driver: --version"
+"$cc" --version | has "^lean-cc " && pass "driver: --version" || fail "driver: --version"
 [ "$("$cc" -dumpmachine)" == "x86_64-pc-linux-gnu" ] && pass "driver: -dumpmachine" || fail "driver: -dumpmachine"
 [ -n "$("$cc" -dumpversion)" ] && pass "driver: -dumpversion" || fail "driver: -dumpversion"
 [ "$("$cc" -print-prog-name=ld)" == "$(gcc -print-prog-name=ld)" ] && pass "driver: -print-prog-name" || fail "driver: -print-prog-name"
@@ -449,17 +453,17 @@ printf -- "%s\n'%s'\n-o %s\n" "$fx/a.c" "$fx/b.c" "$out/rsp-link" > "$out/args.r
   && pass "driver: C input in the slice compiles to an object, silently" || fail "driver: -c of C: $(head -3 "$out/err.txt")"
 if "$cc" -ffast-math "$fx/a.c" -S -o "$out/y.s" 2>/dev/null; then fail "driver: -ffast-math must be rejected"
 else pass "driver: semantics-changing flag rejected"; fi
-"$cc" -E -DFOO=3 -x c - <<<"int y = FOO;" | grep -q "int y = 3;" && pass "driver: -E reads standard input" || fail "driver: -E from stdin"
+"$cc" -E -DFOO=3 -x c - <<<"int y = FOO;" | has "int y = 3;" && pass "driver: -E reads standard input" || fail "driver: -E from stdin"
 "$cc" -c - <<<"" >/dev/null 2>&1 && fail "driver: -c - without -x must fail" || pass "driver: -c - without -x rejected"
 printf '#include "h.h"\nint x = FOO;\n' > "$out/p.c"; printf '#define FOO 41\n' > "$out/h.h"
-"$cc" -E -I"$out" "$out/p.c" | grep -q "int x = 41;" && pass "driver: -E via the external preprocessor" || fail "driver: -E"
-"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | grep -Eq "^p\.o: *[^ ]*p\.c +[^ ]*h\.h *$" && pass "driver: -MM emits a make rule" || fail "driver: -MM"
+"$cc" -E -I"$out" "$out/p.c" | has "int x = 41;" && pass "driver: -E via the external preprocessor" || fail "driver: -E"
+"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | has -E "^p\.o: *[^ ]*p\.c +[^ ]*h\.h *$" && pass "driver: -MM emits a make rule" || fail "driver: -MM"
 "$cc" -MM -MF"$out/dep.d" -I"$out" "$out/p.c" && grep -q "h.h" "$out/dep.d" && pass "driver: joined -MF" || fail "driver: joined -MF"
 # Mode precedence: -E wins over -c whatever the order.
-"$cc" -E -c -I"$out" "$out/p.c" | grep -q "int x = 41;" && pass "driver: -E takes precedence over -c" || fail "driver: mode precedence"
+"$cc" -E -c -I"$out" "$out/p.c" | has "int x = 41;" && pass "driver: -E takes precedence over -c" || fail "driver: mode precedence"
 # Flags that change predefined macros reach the host preprocessor.
 printf '#ifdef __OPTIMIZE__\nopt\n#endif\n#ifdef __PIE__\npie\n#endif\n' > "$out/m.c"
-"$cc" -E -O2 "$out/m.c" | grep -qx opt && pass "driver: -O2 defines __OPTIMIZE__" || fail "driver: -O2 macro"
+"$cc" -E -O2 "$out/m.c" | has -x opt && pass "driver: -O2 defines __OPTIMIZE__" || fail "driver: -O2 macro"
 if "$cc" -E -fpie "$out/m.c" > "$out/pie.i" && grep -qx pie "$out/pie.i" \
    && "$cc" -E -fno-pie "$out/m.c" > "$out/nopie.i" && ! grep -qx pie "$out/nopie.i"; then
   pass "driver: -fpie/-fno-pie reach the preprocessor"
@@ -474,7 +478,7 @@ gcc -c "$fx/a.c" -o "$out/la.o" && gcc -c "$fx/b.c" -o "$out/lb.o" && ar rcs "$o
 "$cc" -L"$out" -lfx -o "$out/libonly" && check_run "driver: link with only -l inputs" "$out/libonly" || fail "driver: -l-only link"
 # Response files: long acyclic chains work, cycles are rejected.
 for i in $(seq 1 40); do echo "@$out/r$((i+1)).rsp" > "$out/r$i.rsp"; done; echo "--version" > "$out/r41.rsp"
-"$cc" @"$out/r1.rsp" | grep -q "^lean-cc " && pass "driver: 40 nested response files" || fail "driver: nested response files"
+"$cc" @"$out/r1.rsp" | has "^lean-cc " && pass "driver: 40 nested response files" || fail "driver: nested response files"
 echo "@$out/c2.rsp" > "$out/c1.rsp"; echo "@$out/c1.rsp" > "$out/c2.rsp"
 if timeout 20 "$cc" @"$out/c1.rsp" >/dev/null 2>"$out/cyc.err"; then fail "driver: response-file cycle must fail"
 elif grep -q "includes itself" "$out/cyc.err"; then pass "driver: response-file cycle rejected"
@@ -499,12 +503,12 @@ cp "$out/k.S" "$out/alias.S"
 "$cc" "$out/alias.S" -o "$out/alias.S" 2>/dev/null && fail "driver: output aliasing an input must fail" \
   || { grep -q "define N" "$out/alias.S" && pass "driver: output aliasing an input rejected, source intact" || fail "driver: alias source destroyed"; }
 # Queries stop the driver: nothing is compiled.
-"$cc" --version "$fx/a.c" | grep -q "^lean-cc " && pass "driver: --version with inputs only answers" || fail "driver: --version with inputs"
+"$cc" --version "$fx/a.c" | has "^lean-cc " && pass "driver: --version with inputs only answers" || fail "driver: --version with inputs"
 # -E ignores inputs that produce no preprocessor output.
 "$cc" -E -I"$out" "$out/p.c" "$out/two-unit/gcc-a.o" -o "$out/p.i" 2>/dev/null && grep -q "int x = 41;" "$out/p.i" \
   && pass "driver: -E -o with an object input" || fail "driver: -E with object"
 # -S -o - writes to standard output.
-"$cc" -S "$fx/b.c" -o - | grep -q "^bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
+"$cc" -S "$fx/b.c" -o - | has "^bump:" && [ ! -e ./- ] && pass "driver: -S -o - to stdout" || fail "driver: -S -o -"
 
 # --- The driver against the host gcc, flag family by flag family
 #     (tests/driver/flags.sh), the assembler and linker tables against the
@@ -535,6 +539,27 @@ for t in run selftest; do
     fail "tests/build-systems/$t.sh exited $trc: $(tail -3 "$out/build-systems-$t.log")"; fi
 done
 
+# --- #58: under pipefail, `PRODUCER | grep -q` fails with the producer's
+#     SIGPIPE (exit 141) when grep stops at a match while the producer
+#     still writes. The slice1 check of reject/fpclassify.c failed so under
+#     load: its [slice1.type] lines are 4108 bytes, over the 4096-byte
+#     output buffer of the grep feeding grep -q, so that grep wrote twice.
+#     `has` reads all of its input. A producer that writes after the match
+#     passes through `has`, and fails through grep -q (so this test can
+#     fail); and the test scripts use no `| grep -q` after a producer that
+#     may write more than once (echo, printf, head -1 and file write once).
+late_writer() { echo match; sleep 0.3; head -c 200000 /dev/zero | tr '\0' x; echo; }
+if late_writer | has match; then pass "#58: has reads a producer that writes after the match"
+else fail "#58: has fails on a producer that writes after the match (exit ${PIPESTATUS[0]})"; fi
+late_writer | grep -q match  # pipefail-ok: the idiom has replaces
+r=$?; [ "$r" -eq 141 ] && pass "#58: the plain pipe into grep -q fails with SIGPIPE there (141), so the test above can fail" \
+  || fail "#58: the plain pipe into grep -q exits $r, not 141: the has test cannot fail"
+pipeq=$(cd "$root" && grep -lE pipefail $(git ls-files 'tests/*.sh' 'scripts/*.sh' 'bench/*.sh') \
+  | xargs grep -nHE '(^|[^|])\| *grep -[a-zA-Z]*q' | grep -vE '^[^:]+:[0-9]+: *#|pipefail-ok' \
+  | grep -vE '(echo|printf|head -1|file( -b)?) [^|]*\| *grep')
+[ -z "$pipeq" ] && pass "#58: no test script pipes a multi-write producer into grep -q under pipefail" \
+  || fail "#58: pipes into grep -q under pipefail (use has): $(head -3 <<<"$pipeq")"
+
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every
 # file in reject/ is not, for the reason its `expect:` line names.
@@ -547,7 +572,7 @@ for f in "$root"/tests/slice1/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "slice1: $n has no expect: line"; continue; }
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "slice1: rejects $n (it was accepted)"
-  elif grep -F -- "[$id]" "$out/s1.err" | grep -qF -- "$f:" \
+  elif grep -F -- "[$id]" "$out/s1.err" | has -F -- "$f:" \
        && grep -q "lean-cc: .*: outside the first slice" "$out/s1.err"; then pass "slice1: rejects $n ($id)"
   else fail "slice1: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
 done
@@ -855,7 +880,7 @@ if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
 #     unit printed, assembled by GNU as, its instruction boundaries
 #     compared with objdump's, linked with a C driver and run); skipped
 #     without GNU as, objdump or gcc (PR 21's first review).
-if command -v as > /dev/null && as --version 2>/dev/null | grep -q "GNU assembler" \
+if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
    && command -v objdump > /dev/null && command -v gcc > /dev/null; then
   if "$root/tests/emit/smoke.sh" > "$out/emit-smoke.log" 2>&1; then pass "emit smoke: $(tail -1 "$out/emit-smoke.log")"
   else fail "emit smoke (tests/emit/smoke.sh): $(tail -3 "$out/emit-smoke.log")"; fi

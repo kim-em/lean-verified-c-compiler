@@ -12,6 +12,10 @@
 # (make_scratch, recorded in `created`), and only through remove_created,
 # which refuses any other path.
 
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+# Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
+# (exit 141) when grep stops at a match while the producer still writes.
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 wrap="$here/lean-cc-wrap.sh"
 # The parts of the harness, and which are toy projects or pinned ones.
 toy_parts="autoconf cmake meson"
@@ -178,14 +182,14 @@ diag_id='\[[a-z0-9]+\.[a-z0-9.-]+\]$'
 record_problem() {
   local r=$1 allow=$3 err="$1.err" want have
   if ! grep -qE "$rejection_line" "$err"; then echo "failed with no rejection: $(grep -m1 . "$err")"; return; fi
-  if grep -E '^lean-cc: ' "$err" | grep -qvE "$clean_line"; then grep -E '^lean-cc: ' "$err" | grep -vE "$clean_line" | head -1; return; fi
+  if grep -E '^lean-cc: ' "$err" | has -vE "$clean_line"; then grep -E '^lean-cc: ' "$err" | grep -vE "$clean_line" | head -1; return; fi
   want=$(grep -oE "outside the first slice \\([0-9]+ reasons? above\\)" "$err" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')
   have=$(grep -E ": error: .*$intake_id\$" "$err" | grep -c .)
   [ "$want" -eq "$have" ] || { echo "its slice summaries count $want reasons, but it reports $have"; return; }
   if grep -qE '^lean-cc: .+: rejected by lean-c-frontend$' "$err" \
-     && ! grep -E ": error: .*$diag_id" "$err" | grep -qvE "$intake_id\$"; then
+     && ! grep -E ": error: .*$diag_id" "$err" | has -vE "$intake_id\$"; then
     echo "a frontend rejection without the frontend's error"; return; fi
-  if [ -n "$allow" ] && grep -E "$rejection_line" "$err" | grep -qvE "$allow"; then
+  if [ -n "$allow" ] && grep -E "$rejection_line" "$err" | has -vE "$allow"; then
     echo "an unexpected rejection: $(grep -E "$rejection_line" "$err" | grep -vE "$allow" | head -1)"; return; fi
 }
 
@@ -213,7 +217,7 @@ check_invocations() {
       0) ;;
       1) CI_FAILED=$((CI_FAILED+1))
          if [ "$mode" = configure ] && ! grep -qE "$rejection_line" "$err" && grep -qE "$probe_fail_line" "$err" \
-            && ! grep -E '^lean-cc: ' "$err" | grep -qvE "$clean_line|$probe_fail_line"; then
+            && ! grep -E '^lean-cc: ' "$err" | has -vE "$clean_line|$probe_fail_line"; then
            :  # a probe that failed at its link, or ran without input
          else
            p=$(record_problem "$r" "$mode" "$allow")
