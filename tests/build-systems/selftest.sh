@@ -4,7 +4,7 @@
 #
 # Self-tests of the build-system harness (tests/build-systems/run.sh and
 # lib.sh, and lean-cc-wrap.sh), run by tests/run.sh: the regression
-# tests of PR 50's first five reviews. Each feeds a helper, or the harness, an input that must
+# tests of PR 50's first six reviews. Each feeds a helper, or the harness, an input that must
 # be refused or failed: a caller's directory to delete, a crash or an
 # infrastructure failure beside expected rejections, a killed or
 # timed-out invocation, a rejection without its reasons, an unexpected
@@ -21,6 +21,12 @@
 #
 # Usage: tests/build-systems/selftest.sh LEAN-CC OUTDIR
 set -uo pipefail
+# A known environment (PR 50's sixth review): no CDPATH (so a relative
+# cd cannot leave the workspace), no inherited dependency outputs (gcc
+# would append to them; lean-cc refuses them), and the C locale, in which
+# the build tools' crash diagnostics are matched (lib.sh, crash_marker).
+unset CDPATH DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES
+export LC_ALL=C LANG=C
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 [ $# -eq 2 ] || { echo "usage: tests/build-systems/selftest.sh LEAN-CC OUTDIR" >&2; exit 2; }
@@ -47,7 +53,7 @@ outdir=$OUTDIR_RESOLVED
 # deliberate crashes below leave nothing outside it (PR 50's fifth
 # review); OUTDIR gets the logs at the end.
 make_workspace || exit 2
-trap 'cd /; publish_results "$WORK" "$outdir"; remove_created "$WORK"' EXIT
+trap 'finish_run "$outdir"' EXIT
 make_scratch "$WORK" selftest || exit 2
 out=$SCRATCH
 cd -- "$out" || exit 2
@@ -97,6 +103,23 @@ mkdir -p "$base/pubwork/sub" "$base/pubout"; echo log > "$base/pubwork/sub/a.log
 publish_results "$base/pubwork" "$base/pubout"
 [ -f "$RESULTS/sub/a.log" ] && [ ! -L "$RESULTS/sub/a.log" ] && ! [ -e "$RESULTS/b.log" ] \
   && ok "publish_results copies the logs as plain files, and no link" || bad "publish_results: $(ls -laR "$RESULTS" | head -5 | tr '\n' ' ')"
+# Sixth review: a link to a directory whose name ends in a newline; a
+# workspace parent others could change; a directory put in the place of a
+# created one; logs that cannot be published.
+mkdir "$base/real"$'\n' "$base/real"; ln -s "$base/real"$'\n' "$base/alias"
+prepare_outdir "$base/alias/chosen" 2>/dev/null && bad "prepare_outdir accepts a path whose link resolves to a name with a newline" \
+  || { [ ! -e "$base/real/chosen" ] && [ ! -e "$base/real"$'\n'"/chosen" ] && ok "prepare_outdir refuses a parent that resolves to a name with a newline, and creates nothing" || bad "prepare_outdir created chosen"; }
+mkdir "$base/gw" "$base/st"; chmod 775 "$base/gw"; chmod 1777 "$base/st"
+(TMPDIR="$base/gw" make_workspace 2>/dev/null) && bad "make_workspace accepts a group-writable, non-sticky TMPDIR" || ok "make_workspace refuses a group-writable TMPDIR without the sticky bit"
+(TMPDIR="$base/st" make_workspace) && ok "make_workspace accepts a sticky world-writable TMPDIR (as /var/tmp)" || bad "make_workspace refused a sticky TMPDIR"
+make_scratch "$base" swapped; sw=$SCRATCH; mv "$sw" "$base/moved"; mkdir "$sw"; echo keep > "$sw/precious"
+remove_created "$sw" 2>/dev/null && bad "remove_created deletes a directory put in the place of a created one" \
+  || { [ -f "$sw/precious" ] && ok "remove_created refuses a directory put in the place of a created one (its device:inode differs)" || bad "remove_created deleted the replacement"; }
+mkdir "$base/ro"; chmod 500 "$base/ro"
+(set +e; TMPDIR="$base/st" make_workspace && w=$WORK && echo x > "$w/a.log" && (finish_run "$base/ro") > "$base/ro.out" 2>&1; echo "$?:$w") > "$base/ro.res"
+r=$(cat "$base/ro.res"); chmod 700 "$base/ro"
+[ "${r%%:*}" = 1 ] && [ -f "${r#*:}/a.log" ] && grep -q "^FAIL .*could not be published" "$base/ro.out" \
+  && ok "finish_run: logs that cannot be published fail the run (exit 1), and the workspace is kept" || bad "finish_run with an unwritable OUTDIR: $r $(cat "$base/ro.out")"
 echo x > "$base/file"; prepare_outdir "$base/file" 2>/dev/null && bad "prepare_outdir accepts a file" || ok "prepare_outdir refuses a file"
 prepare_outdir "$base/no/such/parent" 2>/dev/null && bad "prepare_outdir accepts a missing parent" || ok "prepare_outdir refuses a missing parent"
 prepare_outdir "$base/fresh/" && [ "$OUTDIR_RESOLVED" = "$(realpath "$base")/fresh" ] && [ -d "$base/fresh" ] \
@@ -169,6 +192,8 @@ inv gccempty; LEANCC_REAL="$D/lean-cc" "$wrap" -fno-ident -c "$out/empty.c" -o "
 [ "$rc" -eq 99 ] && ok "lean-cc-wrap.sh fails gcc's empty object (its FILE symbol), exit 99" || bad "lean-cc-wrap.sh accepted gcc's empty object (exit $rc)"
 inv gccexe; LEANCC_REAL="$D/lean-cc" "$wrap" "$out/for.c" -nostartfiles -e f -o "$out/gccexe" 2>/dev/null; rc=$?
 [ "$rc" -eq 99 ] && ok "lean-cc-wrap.sh fails a link whose executable has no __vcc_ symbols (exit 99)" || bad "lean-cc-wrap.sh accepted a gcc executable (exit $rc)"
+inv killedsig; fake_rec "$I" 1 "gcc: fatal error: Killed signal terminated program collect2\ncompilation terminated.\nlean-cc: 'gcc' failed with exit status 1\n"
+configure_ok "killedsig" "$I"; expect fail "configure_ok: gcc's \"Killed signal terminated program collect2\" (status 1) fails"
 inv hostcrash; fake_rec "$I" 1 "lean-cc: 'gcc' failed with exit status 139\n"
 configure_ok "hostcrash" "$I"; expect fail "configure_ok: a host tool's crash (status 139), reported with lean-cc's status 1, fails"
 inv cfgfe; fake_rec "$I" 1 "lean-cc: conftest.c: rejected by lean-c-frontend\n"

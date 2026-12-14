@@ -34,25 +34,61 @@ skip() {
 skipped() { in_list "$1" "${BUILD_SYSTEMS_SKIP:-}"; }
 
 # The directories made by make_scratch in this run.
-created=()
+# Their device:inode, as made, in created_ids.
+created=(); created_ids=()
 
 # make_scratch PARENT NAME: a new directory PARENT/NAME.XXXXXX (mktemp
-# -d), recorded in `created`; its path in SCRATCH.
+# -d), recorded in `created` with its device:inode; its path in SCRATCH.
 make_scratch() {
   SCRATCH=$(mktemp -d "$1/$2.XXXXXX") || return 1
-  created+=("$SCRATCH")
+  created+=("$SCRATCH"); created_ids+=("$(stat -c %d:%i -- "$SCRATCH")")
 }
 
 # remove_created PATH: delete PATH, only if it is, as given, a directory
-# make_scratch made in this run (and not a symbolic link); refused
-# (returns 1, deletes nothing) otherwise. The one deletion helper.
+# make_scratch made in this run (and not a symbolic link), still the same
+# directory (its device:inode as made: one put in its place is refused,
+# PR 50's sixth review); refused (returns 1, deletes nothing) otherwise.
+# The one deletion helper.
 remove_created() {
-  local p=$1 c
-  for c in "${created[@]}"; do
-    if [ "$p" = "$c" ] && [ -d "$p" ] && ! [ -L "$p" ]; then rm -rf -- "$p"; return; fi
+  local p=$1 i
+  for i in "${!created[@]}"; do
+    if [ "$p" = "${created[$i]}" ] && [ -d "$p" ] && ! [ -L "$p" ] \
+       && [ "$(stat -c %d:%i -- "$p")" = "${created_ids[$i]}" ]; then rm -rf -- "$p"; return; fi
   done
   echo "build-systems: refusing to delete $p, which this run did not create" >&2
   return 1
+}
+
+# resolve_path PATH: PATH resolved with realpath -e, in RESOLVED, its bytes
+# kept (command substitution would strip a trailing newline, so a `.` is
+# printed after it); a missing path, or one that resolves to a name with a
+# newline (through a link: PR 50's sixth review), is refused (returns 1).
+resolve_path() {
+  local r
+  r=$(realpath -e -- "$1" && printf .) || return 1
+  r=${r%.}; r=${r%$'\n'}
+  case $r in *$'\n'*) echo "build-systems: $1 resolves to a path with a newline; refusing it" >&2; return 1 ;; esac
+  RESOLVED=$r
+}
+
+# safe_chain DIR: every directory from / to DIR (resolved) is owned by
+# this user or root, and is not writable by its group or others unless it
+# is sticky (the driver's rule for its staging directory), so that no other
+# user can replace an entry made in DIR (PR 50's sixth review).
+safe_chain() {
+  local d=$1 p="" part m u me
+  me=$(id -u)
+  local IFS=/
+  for part in "" ${d#/}; do
+    p="$p${part:+/$part}"; [ -n "$p" ] || p=/
+    u=$(stat -c %u -- "$p") && m=$((8#$(stat -c %a -- "$p"))) || return 1
+    if [ "$u" != "$me" ] && [ "$u" != 0 ]; then
+      echo "build-systems: $p (in the workspace's parent $d) is owned by another user ($u); refusing it" >&2; return 1; fi
+    if (( m & 8#022 )) && ! (( m & 8#1000 )); then
+      echo "build-systems: $p (in the workspace's parent $d) is writable by its group or others and not sticky; refusing it (set TMPDIR to a private directory)" >&2; return 1; fi
+    [ "$p" != / ] || p=""
+  done
+  return 0
 }
 
 # prepare_outdir DIR: DIR, which must not exist (it is created) or be an
@@ -71,7 +107,8 @@ prepare_outdir() {
   while [ "${#d}" -gt 1 ] && [ "${d%/}" != "$d" ]; do d=${d%/}; done
   if [ -z "$d" ] || [ "$d" = / ]; then echo "build-systems: refusing OUTDIR '$1'" >&2; return 1; fi
   parent=$(dirname -- "$d"); base=$(basename -- "$d")
-  if ! parent=$(realpath -e -- "$parent"); then echo "build-systems: the parent of OUTDIR $1 does not exist" >&2; return 1; fi
+  if ! resolve_path "$parent"; then echo "build-systems: the parent of OUTDIR $1 does not exist, or is refused" >&2; return 1; fi
+  parent=$RESOLVED
   d="$parent/$base"
   if [ -e "$d" ] || [ -L "$d" ]; then
     if ! { [ -d "$d" ] && [ ! -L "$d" ]; }; then echo "build-systems: OUTDIR $1 is not a real directory; refusing it" >&2; return 1; fi
@@ -106,12 +143,14 @@ rejection_line="^lean-cc: .+: outside the first slice \\(|^lean-cc: .+: rejected
 # a host tool's crash or signal, which lean-cc reports with its own exit
 # status 1 (PR 50's third review), and any crash or signal marker of a
 # nested tool, such as collect2's for a crashed ld, which gcc reports
-# with status 1 (crash_marker; PR 50's fourth review).
+# with status 1 (crash_marker; PR 50's fourth review), and gcc's own report
+# of a subprocess killed by a signal (`Killed signal terminated program
+# collect2`: the sixth review).
 # Make reports a recipe killed by a signal as `*** [TARGET] SIGNAL-TEXT`,
 # and a shell's signal-encoded status (126 and above) as `Error N` (PR 50's
 # fifth review).
 make_signal="\\*\\*\\* \\[[^]]*\\] (Terminated|Killed|Interrupt|Hangup|Aborted|Quit|Alarm clock|Bus error|Illegal instruction|Floating point exception|Broken pipe|Trace/breakpoint trap|User defined signal [12]|CPU time limit exceeded|File size limit exceeded|Profiling timer expired|Segmentation fault)|\\*\\*\\* .*Error (12[6-9]|1[3-9][0-9]|2[0-9][0-9])( |$)"
-crash_marker="Segmentation fault|core dumped|terminated by signal|terminated with signal|collect2: fatal error: ld terminated|internal compiler error|Killed$|Aborted$|Bus error|$make_signal"
+crash_marker="signal terminated program|Killed signal|Segmentation fault|core dumped|terminated by signal|terminated with signal|collect2: fatal error: ld terminated|internal compiler error|Killed$|Aborted$|Bus error|$make_signal"
 bug_line="$crash_marker|a bug (in|of) lean-cc|this is a bug|uncaught exception|PANIC|\\[(cpp\\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\\.[a-z0-9.-]+)\\]|preprocessor probe failed|the host gcc failed to answer|^lean-cc: '[^']+' failed with exit status ([02-9]|[1-9][0-9]+)$"
 # A host tool (the assembler, the linker through gcc) failing normally:
 # status 1, as a link with an undefined symbol does. Any other status is
@@ -320,14 +359,16 @@ tool_logs_ok() {
 # make_workspace: the private directory every build and fixture is made
 # in (PR 50's fifth review): mktemp -d (mode 0700) under TMPDIR (or /tmp),
 # resolved first with realpath -e, so that the path is absolute and has no
-# symbolic link (a relative TMPDIR would name another place after a cd);
+# symbolic link (a relative TMPDIR would name another place after a cd),
+# and whose every directory passes safe_chain;
 # a TMPDIR with whitespace (CC must be one word) or a newline is refused.
 # Sets WORK.
 make_workspace() {
   local t=${TMPDIR:-/tmp}
   case $t in *$'\n'*|*[[:space:]]*) echo "build-systems: TMPDIR has whitespace or a newline; refusing it" >&2; return 1 ;; esac
-  t=$(realpath -e -- "$t") && [ -d "$t" ] && [ -w "$t" ] || { echo "build-systems: TMPDIR $t is not a writable directory" >&2; return 1; }
+  resolve_path "$t" && t=$RESOLVED && [ -d "$t" ] && [ -w "$t" ] || { echo "build-systems: TMPDIR $t is not a writable directory" >&2; return 1; }
   case $t in *[[:space:]]*) echo "build-systems: TMPDIR resolves to a path with whitespace; refusing it" >&2; return 1 ;; esac
+  safe_chain "$t" || return 1
   make_scratch "$t" vcc-build-systems || return 1
   chmod 700 "$SCRATCH" || return 1
   WORK=$SCRATCH
@@ -340,9 +381,19 @@ make_workspace() {
 # to OUTDIR cannot redirect a write. Sets RESULTS.
 publish_results() {
   RESULTS=$(mktemp -d "$2/logs.XXXXXX") || return 1
-  (cd -- "$1" && find . -type f \( -name '*.log' -o -name '*.yaml' -o -name meson-log.txt \) -print0 \
+  (set -o pipefail; cd -- "$1" && find . -type f \( -name '*.log' -o -name '*.yaml' -o -name meson-log.txt \) -print0 \
      | tar --null -T - -cf -) \
     | (cd -- "$RESULTS" && tar -xf - --no-same-owner --no-same-permissions)
+}
+
+# finish_run OUTDIR: the EXIT trap of run.sh and selftest.sh: the logs
+# published into OUTDIR, then the workspace removed. If publication fails
+# the run fails (a FAIL line, exit 1) and the workspace is kept, with the
+# only copy of the logs (PR 50's sixth review).
+finish_run() {
+  cd / || :
+  if publish_results "$WORK" "$1"; then remove_created "$WORK"
+  else echo "FAIL build-systems: the logs could not be published into $1; the workspace is kept: $WORK"; exit 1; fi
 }
 
 # make_shim PARENT: a directory (make_scratch, under PARENT, the

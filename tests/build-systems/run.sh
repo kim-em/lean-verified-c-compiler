@@ -72,6 +72,12 @@
 #
 # Usage: tests/build-systems/run.sh LEAN-CC OUTDIR
 set -uo pipefail
+# A known environment (PR 50's sixth review): no CDPATH (so a relative
+# cd cannot leave the workspace), no inherited dependency outputs (gcc
+# would append to them; lean-cc refuses them), and the C locale, in which
+# the build tools' crash diagnostics are matched (lib.sh, crash_marker).
+unset CDPATH DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES
+export LC_ALL=C LANG=C
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 [ $# -eq 2 ] || { echo "usage: tests/build-systems/run.sh LEAN-CC OUTDIR" >&2; exit 2; }
@@ -101,7 +107,7 @@ export LEANCC_REAL=$cc
 # get its cc as CC: one word, whatever the checkout's path (PR 50's fourth
 # review). The gcc controls run with the original PATH.
 origpath=$PATH
-trap 'cd /; publish_results "$WORK" "$outdir"; remove_created "$WORK"' EXIT
+trap 'finish_run "$outdir"' EXIT
 make_shim "$WORK" || exit 2
 lcc="$SHIM/cc"
 export PATH="$SHIM:$PATH"
@@ -221,7 +227,7 @@ elif ! version_ge "$cmver" 3.16; then skip cmake "cmake: $cmver is older than 3.
 else
   d="$out/cmake"; setup cmake
   if (PATH=$origpath; cd "$d" && CC=gcc cmake "${cmgen[@]}" -S src -B gcc > gcc-configure.log 2>&1 && cmake --build gcc -j $jobs > gcc-build.log 2>&1 \
-        && cd gcc && ctest > ctest.log 2>&1); then
+        && cd ./gcc && ctest > ctest.log 2>&1); then
     pass "cmake: the control (gcc) configures, builds and passes ctest"
   else fail "cmake: the control (gcc) fails: $(tail -3 "$d/gcc-configure.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
   new_invocations "$d" inv-configure
@@ -394,7 +400,7 @@ if real zlib zlib-1.3.1 cmake make; then
   # CMake renames zconf.h in the source tree: a copy for each build.
   cp -RL "$d/src" "$d/src-lean"
   if (PATH=$origpath; cd "$d" && CC=gcc timeout 1800 cmake "${cmgen[@]}" -S src -B gcc > gcc-configure.log 2>&1 && timeout 1800 cmake --build gcc -j $jobs > gcc-build.log 2>&1 \
-        && cd gcc && timeout 600 ctest > ctest.log 2>&1); then
+        && cd ./gcc && timeout 600 ctest > ctest.log 2>&1); then
     pass "zlib: the control (gcc) configures, builds and passes ctest"
   else fail "zlib: the control (gcc) fails: $(tail -3 "$d/gcc-configure.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
   new_invocations "$d" inv-configure
