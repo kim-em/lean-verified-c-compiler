@@ -4579,6 +4579,11 @@ MUTATIONS += [
          file=ELF,
          hunks=[("  if (need.isSome || defn.isSome) && (f.tag 0x6ffffff0).isNone then\n", "  if need.isSome && (f.tag 0x6ffffff0).isNone then\n")],
          test=(ELFTESTS, "dyn_versym_needed")),
+    dict(id="r10-elf-rela-tail",
+         what="relaLayoutOk: DT_JMPREL as DT_RELA's tail accepted (the combined range is no relocation section)",
+         file=ELF,
+         hunks=[("  else r + rs ≤ j || j + js ≤ r\n", "  else r + rs ≤ j || j + js ≤ r || (r < j && j + js == r + rs)\n")],
+         test=(ELFTESTS, "dyn_rela_tail")),
 ]
 
 

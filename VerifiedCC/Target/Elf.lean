@@ -983,16 +983,22 @@ coincide it takes `js` off `rs`, and when the first then ends where the
 second starts it merges them into one. So a `DT_RELASZ` of 0 at the end
 of a nonempty `DT_JMPREL` becomes an empty range, and the PLT's
 relocations are never applied. Only simple layouts are accepted: two
-nonempty ranges that are disjoint (adjacent or not), or `DT_JMPREL`
-exactly the tail of `DT_RELA` (as GNU ld may emit it); an empty range
+nonempty ranges that are disjoint (adjacent or not); an empty range
 anywhere but strictly inside, or at the end of, the other (its start is
-harmless: the merge or the separate range applies the other whole). -/
+harmless: the merge or the separate range applies the other whole).
+`DT_JMPREL` as the tail of `DT_RELA` is refused (PR 21's tenth review):
+glibc would apply it as `DT_RELA` minus the tail, but each range must
+then be one relocation section (`dynamicErrors`), and the combined
+`DT_RELA` range is none. GNU ld (2.41, the host linker of our links,
+with and without `-z combreloc`, `-z separate-code` and `-pie`) never
+emits that form: its `DT_RELASZ` is `.rela.dyn` alone, and `DT_JMPREL`
+`.rela.plt`, disjoint from it. -/
 def relaLayoutOk (r rs j js : Nat) : Bool :=
   -- `p` is strictly inside `[q, q + n)`, or at its end.
   let within (p q n : Nat) := q < p && p ≤ q + n
   if rs == 0 then !within r j js
   else if js == 0 then !within j r rs
-  else r + rs ≤ j || j + js ≤ r || (r < j && j + js == r + rs)
+  else r + rs ≤ j || j + js ≤ r
 
 /-- **The dynamic linking information** (see the section documentation). -/
 def dynamicErrors : R Unit := do
@@ -1096,7 +1102,7 @@ def dynamicErrors : R Unit := do
   -- (`relaLayoutOk`; PR 21's ninth review).
   if let (some r, some rs, some j, some js) := (f.tag 7, f.tag 8, f.tag 23, f.tag 2) then
     unless relaLayoutOk r rs j js do
-      throw (.dynamic "DT_RELA and DT_JMPREL: a layout the loader may merge or skip (a table empty at the end of or inside the other, or the tables overlapping other than as a tail)")
+      throw (.dynamic "DT_RELA and DT_JMPREL: a layout the loader may merge or skip (a table empty at the end of or inside the other, or the tables overlapping, DT_JMPREL as DT_RELA's tail included)")
   for (a, n) in named do
     unless n == 0 || (f.dynRelaAt a n).length == 1 do throw (.dynamic s!"the relocation table at {hex a} is no dynamic relocation section")
     for rs in f.dynRelaAt a n do

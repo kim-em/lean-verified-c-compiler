@@ -997,7 +997,7 @@ theorem loader_relro_unmapped : True := by
 /-! ### PR 21's ninth review -/
 
 def layoutMsg : String :=
-  "DT_RELA and DT_JMPREL: a layout the loader may merge or skip (a table empty at the end of or inside the other, or the tables overlapping other than as a tail)"
+  "DT_RELA and DT_JMPREL: a layout the loader may merge or skip (a table empty at the end of or inside the other, or the tables overlapping, DT_JMPREL as DT_RELA's tail included)"
 
 /-- `dynF` with `DT_RELA`/`DT_RELASZ` or `DT_JMPREL`/`DT_PLTRELSZ`
 replaced. -/
@@ -1011,18 +1011,19 @@ together, so an empty `DT_RELA` at the end of `.rela.plt`
 it is refused, as is an empty `DT_RELA` inside it, or an empty
 `DT_JMPREL` at the end of `.rela.dyn` (`[0x400160, 0x400178)`). The
 decision (`relaLayoutOk`) accepts disjoint nonempty ranges (adjacent in
-either order), `DT_JMPREL` as `DT_RELA`'s tail, and an empty range at
-the other's start or outside it; it refuses other overlaps. -/
+either order) and an empty range at the other's start or outside it; it
+refuses overlaps, `DT_JMPREL` as `DT_RELA`'s tail included (PR 21's
+tenth review; `dyn_rela_tail`). -/
 theorem dyn_rela_layout : True := by
   run_tac expectEq (dynErr (dynF (tags := relaTags 7 0x400158 0))) (some (.dynamic layoutMsg))
   run_tac expectEq (dynErr (dynF (tags := relaTags 7 0x400148 0))) (some (.dynamic layoutMsg))
   run_tac expectEq (dynErr (dynF (tags := relaTags 23 0x400178 0))) (some (.dynamic layoutMsg))
   run_tac expectEq ([(0x158, 0, 0x140, 24), (0x148, 0, 0x140, 24), (0x160, 24, 0x178, 0), (0x160, 24, 0x168, 0),
-      (0x140, 48, 0x148, 24), (0x140, 24, 0x148, 24), (0x148, 24, 0x140, 24)].map fun (r, rs, j, js) =>
-      Elf.File.relaLayoutOk r rs j js) [false, false, false, false, false, false, false]
-  run_tac expectEq ([(0x160, 24, 0x140, 24), (0x158, 24, 0x140, 24), (0x140, 24, 0x158, 24), (0x140, 48, 0x158, 24),
+      (0x140, 48, 0x148, 24), (0x140, 24, 0x148, 24), (0x148, 24, 0x140, 24), (0x140, 48, 0x158, 24)].map fun (r, rs, j, js) =>
+      Elf.File.relaLayoutOk r rs j js) [false, false, false, false, false, false, false, false]
+  run_tac expectEq ([(0x160, 24, 0x140, 24), (0x158, 24, 0x140, 24), (0x140, 24, 0x158, 24),
       (0x140, 0, 0x140, 24), (0x160, 24, 0x160, 0), (0x100, 0, 0x140, 24), (0x160, 24, 0x200, 0)].map fun (r, rs, j, js) =>
-      Elf.File.relaLayoutOk r rs j js) [true, true, true, true, true, true, true, true]
+      Elf.File.relaLayoutOk r rs j js) [true, true, true, true, true, true, true]
   trivial
 
 def pltTagsMsg : String := "DT_PLTREL, DT_JMPREL and DT_PLTRELSZ: all three or none"
@@ -1143,6 +1144,23 @@ theorem dyn_versym_needed : True := by
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter fun t => t.1 < 0x6ffffff0))) none
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe)))) (some (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF"))
   run_tac expectEq (dynErr lkF) none
+  trivial
+
+/-- `dynF` with `.rela.dyn` at `0x400140` and `.rela.plt` right after it,
+at `0x400158`, with `DT_RELASZ` `relaSz`. -/
+def tailF (relaSz : Nat) : Elf.File :=
+  dynF (sections := dynSections.map (fun s => if s.index == 7 then { s with addr := 0x400158, offset := 0x158 }
+      else if s.index == 8 then { s with addr := 0x400140, offset := 0x140 } else s))
+    (tags := dynTagsOk.map fun (t, v) => if t == 7 then (t, 0x400140) else if t == 8 then (t, relaSz)
+      else if t == 23 then (t, 0x400158) else (t, v))
+
+/-- **`DT_JMPREL` as `DT_RELA`'s tail is refused by the reader** (PR 21's
+tenth review): with `.rela.dyn` and `.rela.plt` adjacent, a `DT_RELASZ`
+over both (the tail form) is refused for its layout, as GNU ld never
+emits it; `DT_RELASZ` over `.rela.dyn` alone (GNU ld's form) passes. -/
+theorem dyn_rela_tail : True := by
+  run_tac expectEq (dynErr (tailF 24)) none
+  run_tac expectEq (dynErr (tailF 48)) (some (.dynamic layoutMsg))
   trivial
 
 end VerifiedCC.Target.ElfTests

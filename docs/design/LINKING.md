@@ -723,13 +723,19 @@ The model:
   `DT_VERDEF` the sections of their types, loaded from their contents,
   and walkable inside them (`lookupTableErrors`; PR 21's seventh review;
   every `DT_HASH` chain a bucket reaches ends at index 0, PR 21's ninth
-  review);
+  review; `DT_VERSYM` present exactly when `DT_VERNEED` or `DT_VERDEF`
+  is, PR 21's tenth review);
   the program-header table mapped from the file by the first `PT_LOAD`,
+  and by no other (Linux passes the last `PT_LOAD` whose file range
+  contains `e_phoff` as `AT_PHDR`; PR 21's tenth review),
   and any `PT_PHDR` that table (PR 21's seventh review); eager binding (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`;
   lazy binding is refused); `DT_SYMTAB`, `DT_STRTAB`, `DT_RELA` and
   `DT_JMPREL` exactly the sections it reads (`DT_PLTREL`, `DT_JMPREL`
   and `DT_PLTRELSZ` together, and the two ranges in a layout glibc's
-  range merging applies whole, `relaLayoutOk`; PR 21's ninth review), and those sections and
+  range merging applies whole, `relaLayoutOk`; PR 21's ninth review;
+  disjoint: `DT_JMPREL` as the tail of `DT_RELA`, which GNU ld 2.41
+  never emits (its `DT_RELASZ` is `.rela.dyn` alone, with or without
+  `-z combreloc`), is refused, PR 21's tenth review), and those sections and
   `.dynamic` allocated, nonempty, with file contents, in the file part of
   a `PT_LOAD` at the offset it maps them from, so the bytes the loader
   reads at their addresses are the bytes the reader decodes at their

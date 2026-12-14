@@ -645,10 +645,11 @@ executables*) passes the linked-image check when the reader
     of `DT_RELA` and `DT_JMPREL` (eager binding, `DT_BIND_NOW`/
     `DF_BIND_NOW`/`DF_1_NOW`, which the reader requires; `DT_PLTREL`,
     `DT_JMPREL` and `DT_PLTRELSZ` all present or all absent, and the two
-    ranges disjoint or `DT_JMPREL` the tail of `DT_RELA`, with no empty
-    range strictly inside or at the end of the other, the layouts
-    glibc's range merging applies whole, `Elf.File.relaLayoutOk`; PR
-    21's ninth review): a
+    ranges disjoint, with no empty range strictly inside or at the end
+    of the other, the layouts glibc's range merging applies whole,
+    `Elf.File.relaLayoutOk`; PR 21's ninth review; `DT_JMPREL` as the
+    tail of `DT_RELA` is refused, as GNU ld never emits it, PR 21's
+    tenth review): a
     `R_X86_64_JUMP_SLOT` or `R_X86_64_GLOB_DAT` field gets the address of
     the named (versioned) symbol's definition in the global scope; a
     `R_X86_64_COPY` copies the definition's initial bytes into the

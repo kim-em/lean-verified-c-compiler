@@ -2231,7 +2231,8 @@ passed unchecked). The reader asks that no loadable segment but the
 first map `e_phoff` from the file (`Elf.File.phdrLoads`, `phdrAddr`:
 Linux passes the last such mapping as `AT_PHDR`), and a `DT_VERSYM`
 whenever `DT_VERNEED` or `DT_VERDEF` is present (`Elf.File.lookupTableErrors`;
-the converse was already checked). The existing mutation
+the converse was already checked), and refuses `DT_JMPREL` as the tail
+of `DT_RELA` (`Elf.File.relaLayoutOk`; GNU ld never emits it). The existing mutation
 `r9-drv-object-only` was updated for the renamed predicate.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2241,3 +2242,4 @@ the converse was already checked). The existing mutation
 | `r10-elf-phdr-addr` | Target/Elf | phdrAddr: the first loadable segment's mapping, whatever else maps e_phoff | Target/ElfTests `dyn_phdr_unique` | not measured |
 | `r10-elf-versym-needed` | Target/Elf | lookupTableErrors: DT_VERNEED/DT_VERDEF without DT_VERSYM accepted | Target/ElfTests `dyn_versym_needed` | not measured |
 | `r10-elf-verdef-versym` | Target/Elf | lookupTableErrors: DT_VERDEF alone does not ask for DT_VERSYM | Target/ElfTests `dyn_versym_needed` | not measured |
+| `r10-elf-rela-tail` | Target/Elf | relaLayoutOk: DT_JMPREL as DT_RELA's tail accepted | Target/ElfTests `dyn_rela_tail` | not measured |
