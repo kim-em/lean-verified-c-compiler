@@ -715,6 +715,33 @@ theorem staging_stable : True := by
   run_tac do expectEq (← stagingStable) [true, true, true, true, true, true, true, true]
   trivial
 
+/-- PR #43's third review (follow-up): the build's scratch directory is
+made in the stable root too (`mkTempDir`): in `TMPDIR` when it is stable
+(`s`, 1777), in `/tmp` when it is not (`w`, 0777), if `/tmp` is stable. -/
+def scratchRoot : IO (List Bool) := do
+  let d ← scratchDir "scratch"
+  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
+  try
+    IO.FS.createDirAll (d ++ "/w"); IO.FS.createDirAll (d ++ "/s")
+    chmod "0777" (d ++ "/w"); chmod "1777" (d ++ "/s")
+    let real := (← IO.FS.realPath d).toString
+    let parentOf (p : String) : Option String := (System.FilePath.mk p).parent.map (·.toString)
+    let inS ← mkTempDir (tmpdir := some (d ++ "/s"))
+    let okS := parentOf inS == some (real ++ "/s")
+    IO.FS.removeDir inS
+    let tmpOk := match ← stableDir "/tmp" with | .ok _ => true | .error _ => false
+    let inW ← mkTempDir (tmpdir := some (d ++ "/w"))
+    let okW := !tmpOk || parentOf inW == some (← IO.FS.realPath "/tmp").toString
+    IO.FS.removeDir inW
+    return [okS, okW, (← System.FilePath.readDir (d ++ "/w")).isEmpty]
+  finally
+    chmod "0700" (d ++ "/w")
+    IO.FS.removeDirAll d
+
+theorem scratch_root : True := by
+  run_tac do expectEq (← scratchRoot) [true, true, true]
+  trivial
+
 /-- PR #43's third review: the publication (`Staging.publish`). With a
 scratch directory `d` as the staging root and a staged image `IMG` of
 mode 0751: (1) into `w` (0777, not stable) the bytes and the mode are

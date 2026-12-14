@@ -775,11 +775,6 @@ def checkInputsExist (o : Options) : IO Unit := do
     if i.path != "-" && !(← System.FilePath.pathExists i.path) then
       die s!"lean-cc: error: {i.path}: No such file or directory"
 
-def mkTempDir : IO String := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc.XXXXXX"] }
-  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
-  return out.stdout.trimAscii.toString
-
 /-- `-E`, `-M` and `-MM`. -/
 def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp) : IO Unit := do
   -- `-###` only prints the plan: no input need exist (as with GCC).
@@ -901,6 +896,22 @@ def stagingRoot (tmpdir : Option String) : IO (Except String String) := do
     | .ok r => return .ok r
     | .error w => why := why ++ [w]
   return .error ("; ".intercalate why)
+
+/-- The build's scratch directory (`lean-cc.XXXXXX`, by `mktemp -d`, mode
+0700), in the stable root (`stagingRoot`, as the staging is; PR #43's
+third review), so that its recursive removal after the build happens
+only in a directory no other user can change; no stable root refuses the
+build. `tmpdir` overrides `TMPDIR` (for the tests). -/
+def mkTempDir (tmpdir : Option String := none) : IO String := do
+  let t ← match tmpdir with
+    | some t => pure (some t)
+    | none => IO.getEnv "TMPDIR"
+  let root ← match ← stagingRoot t with
+    | .ok r => pure r
+    | .error why => die s!"lean-cc: a scratch directory is made only in a directory no other user can change, and neither TMPDIR nor /tmp is one: {why}; refused (docs/DRIVER.md, *Staging*)"
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, "lean-cc.XXXXXX"] }
+  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
+  return out.stdout.trimAscii.toString
 
 /-- The staging directory's metadata as made (PR #43's second review): a
 directory owned by `euid`, private to it (permission bits 0700; a

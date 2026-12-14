@@ -5481,6 +5481,12 @@ MUTATIONS += [
          file="Driver/Build.lean",
          hunks=[("  try IO.FS.removeDir s.dir catch _ => pure ()\n", "  try IO.FS.removeDirAll s.dir catch _ => pure ()\n")],
          test=(DTESTS, "staging_cleanup")),
+    dict(id="p43r3-scratch-root",
+         what="mkTempDir: the build's scratch directory made in TMPDIR whether or not it is stable",
+         file="Driver/Build.lean",
+         hunks=[("  let out ← IO.Process.output { cmd := \"mktemp\", args := #[\"-d\", \"-p\", root, \"lean-cc.XXXXXX\"] }\n",
+                 "  let out ← IO.Process.output { cmd := \"mktemp\", args := #[\"-d\", \"-p\", t.getD root, \"lean-cc.XXXXXX\"] }\n")],
+         test=(DTESTS, "scratch_root")),
 ]
 
 

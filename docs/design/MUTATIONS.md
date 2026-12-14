@@ -2586,7 +2586,8 @@ directory on the staging's file system, else a copy to a new file of the
 output's directory created exclusively (`writeExclusive`, `freshName`,
 with the checked file's mode set through the same descriptor) renamed
 onto the output; a failed publication's temporary file is removed only
-from a stable directory. The round-2 private-group exception is
+from a stable directory. The build's scratch directory is made in the
+stable root too (`Build.mkTempDir`). The round-2 private-group exception is
 withdrawn (its mutations with it). The cleanup's sentinel case shows it
 is not recursive. An inherited elided constant may not occur directly in
 the statement (`scripts/StatementDeps.lean`, self-test N; its mutation,
@@ -2605,3 +2606,4 @@ mutations `p43r2-stable-real`, `p43r2-stable-group` and
 | `p43r3-publish-fast-dev` | Driver/Build | publish: renames across file systems | tests/lean/DriverTests `staging_publish` | not measured |
 | `p43r3-publish-fast-off` | Driver/Build | publish: always copies | tests/lean/DriverTests `staging_publish` | not measured |
 | `p43r3-cleanup-recursive` | Driver/Build | Staging.cleanup: recursive | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43r3-scratch-root` | Driver/Build | mkTempDir: the scratch directory in an unstable TMPDIR | tests/lean/DriverTests `scratch_root` | not measured |

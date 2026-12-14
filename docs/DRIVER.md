@@ -411,8 +411,12 @@ removed in a directory another user can change.
 *The threat model.* A user who can rename entries in the output's
 directory can replace the output after the publication anyway, so the
 guarantees are these: the bytes published are exactly the bytes checked;
-nothing outside the private staging directory is removed (and in an
-unstable output directory nothing at all); and a refused build stages
+nothing outside the private staging directory and the build's scratch
+directory is removed (both are made in the stable root, the scratch
+directory by `Driver.mkTempDir`, so its recursive removal after the
+build is in a directory no other user can change; no stable root
+refuses the build; and in an unstable output directory nothing at all
+is removed); and a refused build stages
 and publishes nothing (the refusal comes before the staging and the
 publication, not before every write: a freestanding link has already
 assembled its startup object, and a requested time report is still
