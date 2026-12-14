@@ -242,4 +242,17 @@ pd N "$rows" "$(wrap 'n + 1' 'n > 0' | sed 's/^def probeTop .*/def probeTop : Pr
 grep -q "the elided constant probeCompile, inherited from the statement wrapper probeStmt, occurs directly in probeTop" "$scratch/N.out" \
   && echo "PASS statement-deps selftest: a direct use of an inherited elided constant is refused" \
   || { echo "FAIL statement-deps selftest: a direct use of an inherited elided constant was elided"; status=1; }
+# PR #43's fourth review: a wrapper reached through the retained type of
+# an elided definition is outside the wrapper path (O: probeImpl2's type
+# names probeStmt; probeTop names probeImpl2 only, at a type equal to it
+# by definition).
+pd O 'probeTop probeCompile\nprobeTop probeImpl2\nprobeStmt probeCompile\n' "$(printf '%s\n' \
+  'def probeCompile (n : Nat) : Nat := n + 1' \
+  'def probeStmt (P : Nat → Prop) : Prop := ∀ n, P (probeCompile n)' \
+  'def probeImpl2 : probeStmt (fun _ => True) → Nat := fun _ => 0' \
+  'def probeUse {α : Type} (_ : α) : Prop := True' \
+  'def probeTop : Prop := probeStmt (fun _ => @probeUse ((∀ _ : Nat, True) → Nat) probeImpl2)')"
+grep -q "the statement wrapper probeStmt is used by the type of probeImpl2" "$scratch/O.out" \
+  && echo "PASS statement-deps selftest: a wrapper in an elided definition's type is refused" \
+  || { echo "FAIL statement-deps selftest: a wrapper in an elided definition's type was accepted: $(head -2 "$scratch/O.out")"; status=1; }
 exit $status

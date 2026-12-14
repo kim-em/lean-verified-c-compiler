@@ -178,7 +178,9 @@ every body and inherits nothing, so it is not refused. An inherited
 elided constant (one a wrapper elides) may not occur directly in the
 statement, nor in a wrapper before the first that elides it: such a use
 is semantic, so the listing is refused (PR #43's third review:
-`Top := Inner (fun _ => impl 0 = 0)`, self-tested). If any other
+`Top := Inner (fun _ => impl 0 = 0)`, self-tested). The retained type of
+an elided definition is checked the same way: a wrapper there is a use
+outside the wrapper path (PR #43's fourth review, self-tested). If any other
 listed definition uses it, its body matters and the listing fails
 (self-tested, also for the semantic arguments of a wrapper, which are
 followed). The wrapper case is a statement that unfolds to another

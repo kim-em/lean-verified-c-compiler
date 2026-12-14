@@ -406,6 +406,10 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
     if elide.contains n then
       unless ci matches .defnInfo _ do throw s!"elided constant {n} is not a definition"
       out := out.push (toString n, s!"{n} elided {typeFingerprint "elided" ci} {mod}")
+      -- Its type is retained and followed: a wrapper used there is a use
+      -- outside the wrapper path (PR #43's fourth review).
+      if let some w := ci.type.getUsedConstants.find? wrappers.contains then
+        throw s!"the statement wrapper {w} is used by the type of {n}, which is not a statement wrapper, so what {w} elides is part of the statement's meaning"
       work := work ++ ci.type.getUsedConstants
     else
       out := out.push (toString n, s!"{n} {kindOf ci} {fingerprint ci} {mod}")
