@@ -5270,6 +5270,16 @@ MUTATIONS += [
          test=(DTESTS, "overflow_fail_closed")),
 ]
 
+# Issue #62 (PR #53, Codex round 5): the _Bool follow-ups.
+MUTATIONS += [
+    dict(id="m4c-boolinit-typeof",
+         what="BoolInit.intInitBad: a type name spelled with typeof is accepted, so C23's "
+              "`int x = (typeof(true))((int *)0 + 1);` passes",
+         file=BINIT,
+         hunks=[("      | .kw .typeof | .kw .typeofUnqual => some t.pos\n", "")],
+         test=(DTESTS, "bool_init_typeof")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

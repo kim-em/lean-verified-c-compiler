@@ -11,13 +11,16 @@ C17 6.5.5p6: when the quotient `a / b` is not representable, the
 behaviour of both `a / b` and `a % b` is undefined, so `INT_MIN % -1` is
 undefined although its mathematical value, 0, is representable. The
 pinned lean-c-frontend folds the constant expressions it must evaluate
-(array bounds, static initialisers, enumerators, `case` labels, the
-operands of `sizeof`, ...) with `ConstEval.foldIntArith`, which checks
+(array bounds, static initialisers, enumerators, `case` labels, ...) with
+`ConstEval.foldIntArith`, which checks
 the remainder's range but not the quotient's: `1 + (LLONG_MIN % -1L)`
 folds to `1` with no `const.overflow` warning, and the elaborated
 program, where only the folded constant is left, no longer shows the
 undefined behaviour to the semantics (issue #48: `long a[1 + ((-9223372036854775807L - 1L) % -1L)];`
-was accepted as a one-element array).
+was accepted as a one-element array). The operand of `sizeof` is another
+case: it is not evaluated (C17 6.5.3.4p2), so the frontend neither folds
+nor keeps it, and only its type is used; a remainder there is discarded,
+not folded (issue #62).
 
 Every other undefined operation of the fold is reported (an overflow by
 `const.overflow`, which the driver refuses; a division by zero and an
