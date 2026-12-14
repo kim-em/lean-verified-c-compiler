@@ -40,11 +40,12 @@ in `docs/TRUST.md`. The checked link is staged and published only after
 the check, which also asks that the C units link as C (`C.Linked.WF`,
 `CLinkCheck`), passes (`build`'s `stage`); a partial link (`-r`) is an
 object, with no startup code and no check (`isPartialLink`). A final
-link of objects with no C source in this invocation (`objectOnlyLink`:
-objects of `lean-cc -c` or `-r` among them) is not checked either, as
-the driver does not know their units: it gets a note
-(`objectOnlyNote`), and `-fvcc-require-image-check` refuses it
-(PR 21's ninth review).
+link of an executable for which the build plan compiles no C here
+(`uncheckedFinalLink`: objects of `lean-cc -c` or `-r`, archives, `-l`
+libraries or assembly alone) is not checked either, as the driver does
+not know the units of what it links: it gets a note
+(`uncheckedFinalNote`), and `-fvcc-require-image-check` refuses it
+(PR 21's ninth and tenth reviews).
 -/
 
 open Driver VerifiedCC
@@ -236,9 +237,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           if free then
             CheckImage.checkStartCall path (us.map fun u => CUnit.unitOfObj u.path u.obj)
               (CUnit.foreignOf (us.map (·.prog))) out)
-    -- A final link of objects alone is not checked: the driver says so
-    -- (`-fvcc-require-image-check` refused it above; PR 21's ninth review).
-    if objectOnlyLink o && !o.dryRun then IO.eprintln (objectOnlyNote (o.output.getD "a.out"))
+    -- A final link with no C compiled here is not checked: the driver
+    -- says so (`-fvcc-require-image-check` refused it above; PR 21's
+    -- ninth and tenth reviews).
+    if uncheckedFinalLink o && !o.dryRun then IO.eprintln (uncheckedFinalNote (o.output.getD "a.out"))
   finally
     if let some d := startDir then IO.FS.removeDirAll d
 

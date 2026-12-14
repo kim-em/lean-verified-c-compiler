@@ -332,13 +332,18 @@ driver's own `-Wl,-z,now` wins over it). `-static` has no negation. The driver s
 (`lean-cc: note: OUT: the linked-image check was not run: …`), and
 `-fvcc-require-image-check` refuses such a link before anything runs,
 instead of noting it. This is a temporary deviation from PLAN.md
-(*Testing*, item 6), recorded in `docs/TRUST.md`. A link of objects compiled earlier by
-`lean-cc -c`, or of a partial link `lean-cc -r`, with no C source in
-the invocation, is not checked (the driver does not know their units):
-it gets a note (`lean-cc: note: OUT: the linked-image check was not run:
-a link of objects with no C source in this invocation …`), and
+(*Testing*, item 6), recorded in `docs/TRUST.md`. A final link of an executable for which
+the build plan compiles no C in the invocation (objects compiled earlier
+by `lean-cc -c`, a partial link `lean-cc -r`, archives, `-l` libraries,
+assembly made by `lean-cc -S`, or anything else) is not checked (the
+driver does not know the units of what it links; `Driver.uncheckedFinalLink`,
+decided from the plan, not from the kinds of the inputs): it gets a note
+(`lean-cc: note: OUT: the linked-image check was not run: a link of an
+executable with no C compiled in this invocation …`), and
 `-fvcc-require-image-check` refuses it before anything runs (PR 21's
-ninth review); `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
+ninth and tenth reviews; `-r`, `-c`, `-S`, `-E` and the queries such as
+`-print-*`, `--version` and `-dumpversion` link no executable and are
+not affected); `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
 `-I`, `-include`, `-std=`, `-w`, given to `--check-image`, which replays
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with

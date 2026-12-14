@@ -826,9 +826,12 @@ reader errors, so the build fails, it does not pass unchecked.)
 
 Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`) and
 linked in a later invocation are not known to be ours there, so that
-link is not checked either: with no C source in it, the driver notes it
-(`Driver.objectOnlyNote`), and `-fvcc-require-image-check` refuses it
-(`Driver.objectOnlyLink`; PR 21's ninth review);
+link is not checked either; nor is any other final link for which the
+build plan compiles no C in the invocation (archives, `-l` libraries,
+assembly made by `lean-cc -S`): the driver notes it
+(`Driver.uncheckedFinalNote`), and `-fvcc-require-image-check` refuses
+it (`Driver.uncheckedFinalLink`, decided from the plan, not from the
+kinds of the inputs; PR 21's ninth and tenth reviews);
 `lean-cc --check-image=FILE --c-unit=FILE.c...` checks such an image
 (tests/run.sh does, for the fixtures linked by `ld`). The startup code of
 a link is foreign (the environment's) and trusted to call `main` and end

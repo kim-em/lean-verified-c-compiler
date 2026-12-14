@@ -124,9 +124,9 @@ structure Options where
   cppFwd : Array (String × String) := #[]
   /-- `-fvcc-require-image-check`: a link of C compiled here whose image
   the linked-image check cannot read (a link with the C library, outside
-  its static scope), or a final link of objects with no C source in the
-  invocation, whose units the driver does not know (`objectOnlyLink`;
-  PR 21's ninth review), is refused before anything runs, instead of
+  its static scope), or a final link of an executable for which the
+  invocation compiles no C, whose units the driver does not know
+  (`uncheckedFinalLink`; PR 21's ninth and tenth reviews), is refused before anything runs, instead of
   being done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
   requireImageCheck : Bool := false
   deriving Repr, Inhabited

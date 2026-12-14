@@ -2219,3 +2219,17 @@ updated for the moved text.
 | `r9-loader-relro-exec` | Target/ImageCheck | loaderFileProblems: RELRO over an executable segment not checked | Target/ElfTests `loader_relro_exec` | tests/link-image.sh (not measured) |
 | `r9-drv-object-only` | Driver/Build | linkRefusal: an object-only final link accepted under -fvcc-require-image-check | tests/lean/DriverTests `object_only_links` | tests/run.sh (not measured) |
 | `r9-drv-staging-name` | Driver/Build | stagingPath: the staging name includes the output's | tests/lean/DriverTests `staging_name_short` | tests/run.sh (not measured) |
+
+## PR 21, round 10
+
+Under `-fvcc-require-image-check` the driver refuses every final link of
+an executable for which the build plan compiles no C in the invocation
+(`Build.uncheckedFinalLink`, `Plan.linksExecutable`,
+`Plan.compiledUnits`; it was `objectOnlyLink`, which recognised only
+`.o` and `.a` inputs, so an `-l` archive or `lean-cc -S` assembly
+passed unchecked). The existing mutation `r9-drv-object-only` was
+updated for the renamed predicate.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r10-drv-plan-unchecked` | Driver/Build | uncheckedFinalLink: decided by input kinds (objects, archives) again | tests/lean/DriverTests `object_only_links` | tests/run.sh (not measured) |

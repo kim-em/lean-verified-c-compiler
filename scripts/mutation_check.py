@@ -4545,7 +4545,7 @@ MUTATIONS += [
     dict(id="r9-drv-object-only",
          what="linkRefusal: -fvcc-require-image-check accepts a final link of objects with no C source (unchecked)",
          file="Driver/Build.lean",
-         hunks=[("  if o.requireImageCheck && objectOnlyLink o then\n", "  if false then\n")],
+         hunks=[("  if o.requireImageCheck && uncheckedFinalLink o then\n", "  if false then\n")],
          test=(DTESTS, "object_only_links")),
     dict(id="r9-drv-staging-name",
          what="stagingPath: the staging name includes the output's name (too long for a long valid output name)",
@@ -4553,6 +4553,12 @@ MUTATIONS += [
          hunks=[("else (System.FilePath.mk dir / stagingName pid.toNat n).toString",
                  "else (System.FilePath.mk dir / (\".\" ++ fp.fileName.getD \"a.out\" ++ stagingName pid.toNat n)).toString")],
          test=(DTESTS, "staging_name_short")),
+    dict(id="r10-drv-plan-unchecked",
+         what="uncheckedFinalLink: decided by input kinds (objects, archives) again: -l and assembly links pass unchecked",
+         file="Driver/Build.lean",
+         hunks=[("    | .ok p => p.linksExecutable o && p.compiledUnits == 0\n",
+                 "    | .ok p => p.linksExecutable o && p.compiledUnits == 0 && o.inputs.any fun i => i.lang == .object || i.lang == .archive\n")],
+         test=(DTESTS, "object_only_links")),
 ]
 
 

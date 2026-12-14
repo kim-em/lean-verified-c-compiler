@@ -307,21 +307,28 @@ theorem link_refusals : True := by
     (linkRef ["a.o"]).isSome) (true, false, false)
   trivial
 
-def objectOnly (args : List String) : Option Bool := (ok args).map objectOnlyLink
+def objectOnly (args : List String) : Option Bool := (ok args).map uncheckedFinalLink
 
-/-- **A final link of objects alone under `-fvcc-require-image-check`**
-(PR 21's ninth review): the driver does not know their units (an object
-of `lean-cc -r` among them), so it cannot check the image and refuses
-the link; without the flag it links (with a note, `objectOnlyNote`). A
-link with a C source, a partial link, `-c`, and a link of assembly or of
-libraries alone are not such links. -/
+/-- **A final link with no C compiled here under
+`-fvcc-require-image-check`** (PR 21's ninth and tenth reviews), decided
+from the build plan: the driver does not know the units of what it links
+(objects, an object of `lean-cc -r`, archives, `-l` libraries, assembly
+of `lean-cc -S`), so it cannot check the image and refuses the link;
+without the flag it links (with a note, `uncheckedFinalNote`). A link
+with a C source, a partial link, `-c`, `-S`, `-E`, the queries and an
+invocation with no items link no unchecked executable. -/
 theorem object_only_links : True := by
-  run_tac expectEq ([["a.o"], ["partial.o", "-o", "app"], ["lib.a"], ["-nostdlib", "a.o"], ["a.o", "-lm"]].map fun a =>
-    (linkRef ("-fvcc-require-image-check" :: a)).isSome) [true, true, true, true, true]
-  run_tac expectEq ([["a.c", "b.o"], ["-r", "a.o"], ["-c", "a.o"], ["x.s"], ["-lm"]].map fun a =>
-    (linkRef ("-fvcc-require-image-check" :: a)).isSome) [false, false, false, false, false]
-  run_tac (expectEq ([["a.o"], ["a.c", "b.o"], ["-r", "a.o"], ["-c", "a.o"], ["x.s"]].map objectOnly)
-    [some true, some false, some false, some false, some false])
+  run_tac (expectEq ([["a.o"], ["partial.o", "-o", "app"], ["lib.a"], ["-nostdlib", "a.o"], ["a.o", "-lm"],
+      ["x.s"], ["x.S"], ["-lfoo"], ["-L.", "-lfoo", "-o", "app"], ["lib.so"], ["-nostdlib", "x.s"]].map fun a =>
+    (linkRef ("-fvcc-require-image-check" :: a)).isSome)
+    [true, true, true, true, true, true, true, true, true, true, true])
+  run_tac (expectEq ([["a.c", "b.o"], ["a.c", "-lfoo"], ["a.c", "x.s"], ["-r", "a.o"], ["-r", "x.s"],
+      ["-c", "a.o"], ["-c", "x.s"], ["-S", "a.c"], ["-E", "x.S"], ["--version"], ["-dumpversion"],
+      ["-print-file-name=libc.so"], ["-print-search-dirs", "-lfoo"], ["-v"], ["-Wl,-r", "x.s"]].map fun a =>
+    (linkRef ("-fvcc-require-image-check" :: a)).isSome)
+    [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false])
+  run_tac (expectEq ([["a.o"], ["a.c", "b.o"], ["-r", "a.o"], ["-c", "a.o"], ["x.s"], ["-lfoo"], ["-S", "x.c"]].map objectOnly)
+    [some true, some false, some false, some false, some true, some true, some false])
   trivial
 
 /-- The effective link options decide (`uncheckedReason`, PR 21's fourth

@@ -189,13 +189,47 @@ else fail "-r of C: $(head -3 "$out/stage.err")"; fi
 #     links, with a note.
 if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$out/stage/comb.o" -o "$out/stage/comb-app" 2>"$out/stage.err"; then
   fail "delivery: a final link of a partial object alone must be refused under -fvcc-require-image-check"
-elif grep -q "a link of objects with no C source in this invocation" "$out/stage.err" && [ ! -e "$out/stage/comb-app" ]; then
+elif grep -q "a link of an executable with no C compiled in this invocation" "$out/stage.err" && [ ! -e "$out/stage/comb-app" ]; then
   pass "delivery: a final link of objects alone (a lean-cc -r object) is refused under -fvcc-require-image-check"
 else fail "delivery: object-only link: $(head -3 "$out/stage.err")"; fi
 "$cc" "$out/stage/comb.o" -o "$out/stage/comb-app" 2>"$out/stage.err" \
   && grep -q "note: .*comb-app: the linked-image check was not run: a link of objects" "$out/stage.err" \
   && check_run "delivery: a final link of objects alone links, with a note that it is not checked" "$out/stage/comb-app" \
   || fail "delivery: object-only link without the flag: $(head -3 "$out/stage.err")"
+#     PR 21's tenth review: any final link for which the plan compiles no
+#     C here is refused under -fvcc-require-image-check, decided from the
+#     plan: an archive selected by -l, and assembly made by lean-cc -S,
+#     with no .c in the link; without the flag each links, with a note.
+rm -f "$out/stage/libvccfoo.a"
+if ar rcs "$out/stage/libvccfoo.a" "$out/stage/comb.o"; then
+  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check -L"$out/stage" -lvccfoo -o "$out/stage/lib-app" 2>"$out/stage.err"; then
+    fail "delivery: a final link of an -l archive alone must be refused under -fvcc-require-image-check"
+  elif grep -q "a link of an executable with no C compiled in this invocation" "$out/stage.err" && [ ! -e "$out/stage/lib-app" ]; then
+    pass "delivery: a final link of an -l archive alone is refused under -fvcc-require-image-check"
+  else fail "delivery: -l archive link: $(head -3 "$out/stage.err")"; fi
+  "$cc" -L"$out/stage" -lvccfoo -o "$out/stage/lib-app" 2>"$out/stage.err" \
+    && grep -q "note: .*lib-app: the linked-image check was not run: a link of an executable with no C" "$out/stage.err" \
+    && check_run "delivery: a final link of an -l archive alone links, with a note that it is not checked" "$out/stage/lib-app" \
+    || fail "delivery: -l archive link without the flag: $(head -3 "$out/stage.err")"
+else fail "delivery: ar of the partial object"; fi
+mkdir -p "$out/stage/asm"
+if (cd "$out/stage/asm" && "$cc" -S "$fx/a.c" "$fx/b.c" 2>"$out/stage.err") && [ -s "$out/stage/asm/a.s" ] && [ -s "$out/stage/asm/b.s" ]; then
+  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$out/stage/asm/a.s" "$out/stage/asm/b.s" -o "$out/stage/asm-app" 2>"$out/stage.err"; then
+    fail "delivery: a final link of lean-cc -S assembly alone must be refused under -fvcc-require-image-check"
+  elif grep -q "a link of an executable with no C compiled in this invocation" "$out/stage.err" && [ ! -e "$out/stage/asm-app" ]; then
+    pass "delivery: a final link of lean-cc -S assembly alone is refused under -fvcc-require-image-check"
+  else fail "delivery: assembly link: $(head -3 "$out/stage.err")"; fi
+  "$cc" "$out/stage/asm/a.s" "$out/stage/asm/b.s" -o "$out/stage/asm-app" 2>"$out/stage.err" \
+    && grep -q "note: .*asm-app: the linked-image check was not run: a link of an executable with no C" "$out/stage.err" \
+    && check_run "delivery: a final link of lean-cc -S assembly alone links, with a note that it is not checked" "$out/stage/asm-app" \
+    || fail "delivery: assembly link without the flag: $(head -3 "$out/stage.err")"
+  "$cc" -fvcc-require-image-check -c "$out/stage/asm/a.s" -o "$out/stage/asm/a.o" 2>"$out/stage.err" \
+    && "$cc" -fvcc-require-image-check -r "$out/stage/asm/a.s" "$out/stage/asm/b.s" -o "$out/stage/asm/ab.o" 2>>"$out/stage.err" \
+    && "$cc" -fvcc-require-image-check -dumpversion > /dev/null 2>>"$out/stage.err" \
+    && "$cc" -fvcc-require-image-check -print-prog-name=ld -L"$out/stage" -lvccfoo > /dev/null 2>>"$out/stage.err" \
+    && pass "delivery: -c, -r and the queries still work under -fvcc-require-image-check" \
+    || fail "delivery: -c/-r/queries under -fvcc-require-image-check: $(head -3 "$out/stage.err")"
+else fail "delivery: lean-cc -S of the fixtures: $(head -3 "$out/stage.err")"; fi
 #     PR 21's ninth review: the staging name is short, so an output name
 #     of 244 bytes (valid, too long for a suffix) is checked and published.
 long=$(printf 'x%.0s' $(seq 1 244))
