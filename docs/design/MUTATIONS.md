@@ -2293,3 +2293,23 @@ assignment clause.
 | `m4a-right-operand` | Frontend/Typed1 | rightOk: a non-shift right operand of another integer type | tests/lean/IntsTests `right_operand` | the Lower proofs (not measured) |
 | `m4a-cmp-int` | Frontend/Typed1 | a comparison of any integer type | tests/lean/IntsTests `cmp_is_int` | the Lower proofs (not measured) |
 | `m4a-ptradd-size` | Frontend/Typed1 | pointer arithmetic at element size 0 | tests/lean/IntsTests `ptr_add_index` | the Lower proofs (not measured) |
+
+## Milestone 4, `switch` and `goto`
+
+The C semantics' jumps (`VerifiedCC/C/Step.lean`; docs/C-SEMANTICS.md,
+*`switch`, labels and `goto`*), killed by the definitions-only tests of
+`VerifiedCC/C/SemTestsJump.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-break-switch` | C/Step | Cont.breakOut: break passes over the end of a switch | C/SemTestsJump `break_leaves_switch` | not measured |
+| `m4-continue-switch` | C/Step | Cont.continueAt: continue stops at the end of a switch | C/SemTestsJump `continue_skips_switch` | `continue_no_loop` |
+| `m4-nested-case` | C/Step | seek: a nested switch's case labels count for the enclosing one | C/SemTestsJump `nested_case_hidden` | not measured |
+| `m4-default-first` | C/Step | selectCase: default wins over a matching case | C/SemTestsJump `case_before_default` | not measured |
+| `m4-range-hi` | C/Step | JumpTo.hits: a case range has no upper end | C/SemTestsJump `case_range` | not measured |
+| `m4-kept-dead` | C/Step | keptOf: a dead instance of a block's object keeps the block | C/SemTestsJump `goto_dead_instance_not_kept` | not measured |
+| `m4-seq-rest` | C/Step | seekList: the rest of the compound statement after the target is lost | C/SemTestsJump `duff_case_in_loop` | not measured |
+| `m4-loop-frame` | C/Step | seek: a jump into a do loop's body does not run the loop on | C/SemTestsJump `duff_case_in_loop` | not measured |
+| `m4-switch-indet` | C/Step | Step.switchUB: a switch on an indeterminate value is not undefined | C/SemTestsJump `switch_indet_ub` | not measured |
+| `m4-goto-nofree` | C/Step | Step.gotoLeave: leaving a block by goto keeps its objects | C/SemTestsJump `goto_out_frees` | not measured |
+| `m4-goto-keep-all` | C/Step | Step.gotoS: every block of the path is entered anew | C/SemTestsJump `goto_back_keeps` | not measured |

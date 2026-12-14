@@ -149,6 +149,17 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_ofAbiList hv (objPos_envOps hops (hp _ rfl)))
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
+  | gotoLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  | gotoS _ _ _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
+      (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen
+      ⟨hinv.acts.1, hp _ rfl⟩).2
+  | switchV _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
+      (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen
+      ⟨hinv.acts.1, hp _ rfl⟩).2
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/

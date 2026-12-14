@@ -27,7 +27,7 @@ summarised here, not re-argued.
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, the environment's steps; the open semantics `openLTS` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsJump.lean` | definitions-only regression tests (see *Validation*) |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -65,7 +65,9 @@ and `cmp` on integers, `cmp` on pointers, `ptrAdd`, `ptrDiff`, `logAnd`,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec`, and `call` (direct, through
 a function pointer, internal or external). Statements: `expr`, `init`
 (scalar stores, array element stores, zero steps), `block`, `ite`,
-`while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`.
+`while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, and (milestone 4) `switch`,
+`case`, `default`, labelled statements and `goto` (*`switch`, labels
+and `goto`*).
 
 A construct outside this set has no rule; an execution that reaches one
 is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
@@ -129,7 +131,7 @@ this implementation, not of C:
   `WellTyped` does not state it, so it is a named restriction rather than
   a typing fact (PR 21's fourth review).
 
-TODO (later slices): structs and unions, bit-fields, `switch`/`goto`,
+TODO (later slices): structs and unions, bit-fields,
 floating point, varargs, volatile, string literals, compound literals,
 statement expressions, builtins, TLS, atomics.
 
@@ -631,6 +633,81 @@ object.
   (`ToAbiRet.missing`): whether the caller uses them is the environment's
   concern. `main` gets an explicit `return 0` from the frontend
   (5.1.2.2.3).
+
+## `switch`, labels and `goto` (`Step.lean`, milestone 4)
+
+Clause numbers here are C17's (unchanged from C11 for these clauses).
+The frontend gives `switch (e) body` with `e` already promoted (6.8.4.2p5)
+and every `case` value already converted to the promoted type of `e`
+(6.8.4.2p5), as `case lo hi s` (`lo = hi` but for the GNU range
+`case lo ... hi`), `default s`, `label l s` and `goto l`. It checks the
+constraints (`CFrontend.Check`): the controlling expression has integer
+type (6.8.4.2p1), no two `case` values of one `switch` are equal after
+conversion and there is at most one `default` (6.8.4.2p3), `case` and
+`default` only inside a `switch` (6.8.1p2), labels unique in the function
+(6.8.1p3) and every `goto`'s label defined in it (6.8.6.1p1). The one
+constraint the slice does not need is the jump into the scope of a
+variably modified object (6.8.4.2p2, 6.8.6.1p1): VLAs are outside the
+slice.
+
+* **Jump targets** (`JumpTo`, `seek`). A jump goes to a statement of the
+  function body (`goto l`: the statement labelled `l`; labels have
+  function scope, 6.2.1p3, so `seek` looks inside nested blocks, loops,
+  `if` arms and nested `switch`es) or of the `switch` body (the `case`
+  label whose range holds the value, 6.8.4.2p4, else the `default` label,
+  6.8.4.2p5; the labels of a nested `switch` are its own, 6.8.4.2p3, so
+  `seek` does not look inside one). `seek` returns the target and the
+  frames of its continuation (`PathFrame`, outermost first): the rest of
+  each compound statement after it, each block on the way (by its
+  objects' names), the end of each loop body (so that the loop runs on
+  after the jump, as if the body had been entered in order), the end of
+  a nested `switch`. Labels do not alter the flow of control (6.8.1p4):
+  a labelled statement, and a `case` or `default` label reached in order
+  (fall-through), runs its statement (`labelS`, `caseS`, `defaultS`).
+* **`switch`** (6.8.4.2). The controlling expression is a full
+  expression (`switchS`, `ExprCont.switchCond`). Its value `n`, an
+  integer, selects the target (`selectCase`: a `case` whose range holds
+  `n`, else `default`); control enters the body there, with the end of
+  the `switch` (`Cont.endSwitch`) under the body's frames (`switchV`).
+  Without a match or a `default`, none of the body runs (`switchSkip`,
+  6.8.4.2p5). A `switch` on an indeterminate value is undefined
+  (`switchUB`), as branching on one is (*Uninitialised reads*); one on a
+  pointer is ill-typed and has no rule.
+* **`break` and `continue`** (6.8.6.3, 6.8.6.2). `break` leaves the
+  innermost loop or `switch` (`Cont.breakOut` stops at `endSwitch`);
+  `continue` passes over a `switch` to the innermost loop
+  (`Cont.continueAt`), freeing the blocks left on the way, as for loops.
+  The end of a `switch` body continues after it (`nullSwitch`).
+* **Blocks entered and left by a jump.** The lifetime of a block's
+  objects extends from entry into the block until its execution ends in
+  any way (6.2.4p6). A jump into a block is an entry: the objects get new
+  instances with indeterminate values (6.2.4p6, 6.7.9p10), and the
+  declarations jumped over do not initialise them (6.8p3); reading one
+  before it is assigned is then governed by the uninitialised-read rule
+  (*Bytes and the uninitialised-read rule*). A jump out of a block ends
+  it, like `break`. A jump within the blocks that enclose both it and its
+  target leaves their objects alone, with their values: `{ int x = 1;
+  L: x++; if (x < 5) goto L; }` keeps `x`. `Enter` enters the blocks of a
+  path, allocating their objects as entering a block does
+  (`AllocLocals`); `switchV` enters every block of its path (the `switch`
+  is outside its body, so it is in none of them). For `goto`, the blocks
+  that enclose both the `goto` and its target are those of the path
+  whose objects' current instances are among the scopes of the `goto`'s
+  continuation (`keptOf`; the frontend names every object of a function
+  uniquely, so its objects identify a block, and a dead instance of an
+  earlier entry is not among the scopes); `keptPart` follows the path
+  from the end of the function body (`Cont.base`) through those blocks
+  to the first block the jump enters.
+* **`goto`** (6.8.6.1) runs in two silent steps, in the order C gives
+  the lifetimes: first, if it leaves blocks, it ends their objects,
+  innermost first, and continues from the part of the path it keeps
+  (`gotoLeave`); then, leaving nothing, it enters the rest of the path
+  and continues at the labelled statement (`gotoS`). Splitting the jump
+  changes no behaviour (both steps are silent, and the second only
+  allocates), and lets the compiled code free and then allocate in two
+  instructions. Entering blocks whose objects cannot be placed is
+  undefined, as for a block entered in order (`gotoUB`,
+  `switchEnterUB`; *Restrictions*, 1).
 
 ## Calls (`CallStep`)
 
@@ -1438,6 +1515,12 @@ call diverges, old-style external definitions, empty old-style
 definitions against prototypes, one-past designators of incomplete
 arrays, `const` automatic objects and parameters, the type of `main`
 at closing, and placements that are not angelic.
+`VerifiedCC/C/SemTestsJump.lean` covers the jumps of milestone 4
+(*Milestone 4, `switch` and `goto`*): `case` labels inside a loop of the
+body (Duff's device), `case` before `default`, no match, GNU ranges, the
+labels of nested `switch`es, `break` and `continue` inside a `switch`,
+fall-through, a `switch` on an indeterminate value, and a `goto` that
+keeps, leaves or enters a block (without reusing a dead instance).
 `VerifiedCC/C/SemTestsR4.lean` covers the fourth review and the bridge
 lanes' requests (*PR 10 review 4, C semantics*): whole pointers in
 foreign static initialisers and function pointers from integer bytes,

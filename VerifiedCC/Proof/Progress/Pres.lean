@@ -149,6 +149,12 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | forNone => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
   | breakS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
   | continueS => obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | switchS | labelS | caseS | defaultS | gotoLeave | gotoS =>
+    obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | gotoUB => trivial
+  | nullSwitch => obtain ⟨-, -, -, -, -, -, ⟨⟩⟩ := hs
+  | switchV | switchSkip => obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
+  | switchEnterUB | switchUB => trivial
   | retNone => exact hs.1
   | retSome =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs

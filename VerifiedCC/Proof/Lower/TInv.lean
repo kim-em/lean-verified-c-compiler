@@ -48,7 +48,7 @@ def TypedK (Y : Typed1.Ctx) (ret : QualType) : C.Cont → Prop
   | .endBlock _ k => TypedK Y ret k
   | .loopWhile c body k =>
       Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true ∧ TypedK Y ret k
-  | .loopDo .. | .loopFor .. => False
+  | .loopDo .. | .loopFor .. | .endSwitch _ => False
   | .initRest _ ty steps k => (∀ st ∈ steps, Typed1.initStep Y ty st = true) ∧ TypedK Y ret k
 
 /-- What is done with the value of the full expression `e`, with the
@@ -61,7 +61,7 @@ def TypedC (Y : Typed1.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
   | .ret => ∀ e₀, e = .src e₀ → Typed1.stmt Y ret (.ret (some e₀)) = true
   | .ite t e => Typed1.stmt Y ret t = true ∧ Typed1.stmt Y ret e = true
   | .whileCond c body => Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true
-  | .doCond .. | .forCond .. | .forStep .. => False
+  | .doCond .. | .forCond .. | .forStep .. | .switchCond _ => False
 
 /-- A property of the typing context of activation `a`, in its unit. -/
 def ActT (ps : List Program) (a : C.Act) (f : Typed1.Ctx → QualType → Prop) : Prop :=

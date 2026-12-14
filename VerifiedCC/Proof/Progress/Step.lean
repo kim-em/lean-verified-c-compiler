@@ -110,6 +110,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
           | some b => exact ⟨_, _, .forV ht⟩
           | none => exact ⟨_, _, .condUB (.inr (.inr (.inr ⟨_, _, _, rfl⟩))) ht⟩
         | forStep => exact ⟨_, _, .forStepV⟩
+        | switchCond _ => exact hc.elim
         | ret =>
           by_cases hv : v = .void
           · subst hv
@@ -167,6 +168,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       | endBlock => exact ⟨_, _, .nullEnd⟩
       | loopWhile => exact ⟨_, _, .nullWhile⟩
       | loopDo => exact ⟨_, _, .nullDo⟩
+      | endSwitch => exact ⟨_, _, .nullSwitch⟩
       | loopFor cond step body k =>
         cases step with
         | some e => exact ⟨_, _, .nullForStep⟩

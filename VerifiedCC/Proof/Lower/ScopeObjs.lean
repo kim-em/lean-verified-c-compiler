@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Frames
+import VerifiedCC.Proof.CStep.Jump
 
 /-!
 # The blocks of the scopes are objects
@@ -288,6 +289,19 @@ theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param}
 
 end
 
+/-- **Entering blocks by a jump**: their blocks are objects, on top of
+the scopes the jump starts from. -/
+theorem enter_objs {L : Linked} {a a' : Act} {m m' : Mem} {fs : List PathFrame} {k k' : Cont}
+    (h : Enter L a m fs k a' m' k') : FunBack m m' ∧ ∃ new, k'.scopes = new ++ k.scopes ∧ ScopeObjs m' new := by
+  induction h with
+  | nil => exact ⟨.refl _, [], rfl, fun _ h => by cases h⟩
+  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih =>
+    obtain ⟨hb, new, h, hn⟩ := ih; exact ⟨hb, new, by simpa [Cont.scopes] using h, hn⟩
+  | @block _ _ _ _ _ _ _ bs _ _ _ hal _ ih =>
+    obtain ⟨hb, new, h, hn⟩ := ih
+    obtain ⟨hk, ho⟩ := allocLocals_objs hal
+    exact ⟨hk.trans hb, new ++ bs, by simp [h, Cont.scopes], hn.append (ho.back hb)⟩
+
 /-! ### Scopes along the steps -/
 
 theorem breakOut_scopes : ∀ {k : Cont} {bs k'}, k.breakOut = some (bs, k') → k.scopes = bs ++ k'.scopes
@@ -299,12 +313,13 @@ theorem breakOut_scopes : ∀ {k : Cont} {bs k'}, k.breakOut = some (bs, k') →
     obtain ⟨⟨bs', k''⟩, h, he⟩ := h
     cases he
     simp [Cont.scopes, breakOut_scopes h]
-  | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h => by cases h; rfl
+  | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h | .endSwitch _, _, _, h => by cases h; rfl
 
 theorem continueAt_scopes : ∀ {k : Cont} {bs k'}, k.continueAt = some (bs, k') → k.scopes = bs ++ k'.scopes
   | .stop, _, _, h => by cases h
   | .seq _ k, _, _, h => continueAt_scopes (k := k) h
   | .initRest _ _ _ k, _, _, h => continueAt_scopes (k := k) h
+  | .endSwitch k, _, _, h => continueAt_scopes (k := k) h
   | .endBlock bs₀ k, bs, k', h => by
     simp only [Cont.continueAt, Option.map_eq_some_iff] at h
     obtain ⟨⟨bs', k''⟩, h, he⟩ := h
@@ -365,6 +380,25 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | whileV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
   | doV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
   | forV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
+  | gotoLeave _ hkp _ =>
+    simp only [StateObjs] at hs ⊢
+    exact (hs.sub fun b hb => by
+      rcases List.mem_append.1 hb with hb | hb
+      · exact List.mem_append_left _ (goto_kept hkp b hb)
+      · exact List.mem_append_right _ hb).back (funBack_freeAll _ _)
+  | gotoS _ hkp _ hen =>
+    simp only [StateObjs] at hs ⊢
+    obtain ⟨hb, new, hsc, hn⟩ := enter_objs hen
+    rw [hsc, List.append_assoc]
+    exact hn.append ((hs.sub fun b hb => by
+      rcases List.mem_append.1 hb with hb | hb
+      · exact List.mem_append_left _ (goto_kept hkp b hb)
+      · exact List.mem_append_right _ hb).back hb)
+  | switchV _ hen =>
+    simp only [StateObjs] at hs ⊢
+    obtain ⟨hb, new, hsc, hn⟩ := enter_objs hen
+    rw [hsc, List.append_assoc]
+    exact hn.append (by simpa [Cont.scopes] using hs.back hb)
   | _ => first | trivial | exact hs | (simpa [StateObjs, Cont.scopes] using hs)
 
 end VerifiedCC.Proof.Lower
