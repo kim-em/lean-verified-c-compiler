@@ -4713,6 +4713,29 @@ MUTATIONS += [
          test=(INTS_TESTS, "ptr_add_index")),
 ]
 
+# --- Milestone 5, lane D: -pthread with C input is GCC's -D_REENTRANT at
+# preprocessing (Driver.pthreadFirst, Driver.pthreadIn), against
+# tests/lean/DriverTests.lean.
+MUTATIONS += [
+    dict(id="m5d-pthread-last",
+         what="Driver.pthreadFirst: -pthread's _REENTRANT comes after the command line's -D and -U, "
+              "so -pthread -U_REENTRANT leaves it defined (GCC's specs put it first)",
+         file="Driver/Frontend.lean",
+         hunks=[('{ f with macros := #[.define "_REENTRANT"] ++ f.macros }',
+                 '{ f with macros := f.macros ++ #[.define "_REENTRANT"] }')],
+         test=("tests/lean/DriverTests.lean", "pthread_reentrant")),
+    dict(id="m5d-pthread-drop",
+         what="Driver.pthreadIn: -pthread is dropped at preprocessing (no _REENTRANT)",
+         file="Driver/Frontend.lean",
+         hunks=[('    if a == "-pthread" then true\n', '    if a == "-pthread" then false\n')],
+         test=("tests/lean/DriverTests.lean", "pthread_reentrant")),
+    dict(id="m5d-pthread-operand",
+         what="Driver.pthreadIn: the operand of -include (a file named -pthread) is taken for -pthread",
+         file="Driver/Frontend.lean",
+         hunks=[('      | _ :: rest\' => pthreadIn rest\'\n', '      | r :: rest\' => r == "-pthread" || pthreadIn rest\'\n')],
+         test=("tests/lean/DriverTests.lean", "pthread_reentrant")),
+]
+
 
 JUMPTESTS = "VerifiedCC/C/SemTestsJump.lean"
 MUTATIONS += [
@@ -5308,4 +5331,5 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+
 

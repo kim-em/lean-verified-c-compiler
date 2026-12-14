@@ -452,6 +452,17 @@ unit, the frontend's own (`__NO_INLINE__` defined, the others not), the
 macros of what this compiler compiles: a known restriction, kept so that
 common build flags stay accepted.
 
+`-pthread` with C input (milestone 5: Meson's `dependency('threads')`,
+CMake's `Threads` and Autoconf's pthread checks pass it when compiling) is
+what GCC makes of it when preprocessing, `-D_REENTRANT` (GCC 11's Linux
+specs, `%{pthread:-D_REENTRANT}`), given to the frontend before every
+`-D` and `-U` of the command line, as GCC's specs place it, whatever
+`-pthread`'s own position: `-pthread -U_REENTRANT` and `-U_REENTRANT
+-pthread` both leave `_REENTRANT` undefined, as in GCC
+(`Driver.pthreadFirst`). It still reaches the link, where GCC adds
+`-lpthread`. Code generation is unchanged by it (GCC's only other use of
+it, `-fprofile-update=prefer-atomic`, needs profiling, which is refused).
+
 **Machine.** `-m64`, `-mtune=` (any), `-march=x86-64`, `-mfpmath=sse`,
 `-msse`, `-msse2`, `-mmmx`, `-mno-FEATURE` for features beyond the
 baseline, `-mred-zone`, `-mcmodel=small`, `-mabi=sysv`, and a few other

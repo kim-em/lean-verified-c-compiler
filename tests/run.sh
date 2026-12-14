@@ -616,6 +616,18 @@ printf '#warning w\nint x;\n' > "$out/warn.c"
        || fail "slice1: -Werror message: $(head -3 "$out/s1.err")"; }
 "$cc" -fsyntax-only -Werror=unused "$s1/accept/control.c" 2>/dev/null && fail "slice1: -Werror= must be refused" \
   || pass "slice1: -Werror= refused with C input"
+# Milestone 5: -pthread with C input is GCC's -D_REENTRANT, before the
+# command line's -D and -U (so -pthread -U_REENTRANT leaves it undefined),
+# and -lpthread at the link: the program's exit status is gcc's.
+printf '#ifdef _REENTRANT\nint main(void) { return _REENTRANT + 40; }\n#else\nint main(void) { return 7; }\n#endif\n' > "$out/pth.c"
+for pa in "-pthread" "-pthread -U_REENTRANT" "-U_REENTRANT -pthread" "-pthread -D_REENTRANT=3" ""; do
+  # shellcheck disable=SC2086
+  if gcc $pa "$out/pth.c" -o "$out/pth-gcc" 2>/dev/null && "$cc" $pa "$out/pth.c" -o "$out/pth-lean" 2>"$out/s1.err"; then
+    "$out/pth-gcc"; grc=$?; "$out/pth-lean"; lrc=$?
+    [ "$grc" -eq "$lrc" ] && pass "slice1: C with '$pa' preprocesses as gcc's (_REENTRANT: exit $lrc)" \
+      || fail "slice1: C with '$pa': exit $lrc, gcc's $grc"
+  else fail "slice1: C with '$pa' does not build: $(head -3 "$out/s1.err")"; fi
+done
 # Where the driver host-preprocesses C (a dependency file, -save-temps),
 # the frontend still checks the C source itself: a rejected program is
 # reported as such, and no dependency file is published.

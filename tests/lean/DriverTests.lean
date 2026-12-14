@@ -619,3 +619,20 @@ theorem start_calls_main : True := by
   run_tac expectEq ((startProblemOf (startFile (tail := [0x89, 0xc7, 0xc3]))).isSome) true
   run_tac expectEq ((startProblemOf (startFile (ret := 0x405006))).isSome) true
   trivial
+
+/-! Milestone 5: `-pthread` with C input is GCC's `-D_REENTRANT` at
+preprocessing (Meson's `dependency('threads')`, CMake's `Threads`), put
+before every `-D` and `-U` of the command line, as GCC's specs put it,
+whatever its position; an operand `-pthread` (`-include -pthread`, a file)
+is not the option. -/
+def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
+  (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros)
+
+theorem pthread_reentrant : True := by
+  run_tac expectEq (feMacros ["-pthread", "x.c"]) (some #[.define "_REENTRANT"])
+  run_tac expectEq (feMacros ["-DA=1", "-pthread", "-U_REENTRANT", "x.c"]) (some #[.define "_REENTRANT", .define "A=1", .undef "_REENTRANT"])
+  run_tac expectEq (feMacros ["-U_REENTRANT", "-pthread", "x.c"]) (some #[.define "_REENTRANT", .undef "_REENTRANT"])
+  run_tac expectEq (feMacros ["-DA", "x.c"]) (some #[.define "A"])
+  run_tac expectEq (feMacros ["-include", "-pthread", "x.c"]) (some #[])
+  run_tac expectEq ((ok ["-pthread", "x.c"]).map fun o => o.items.contains (.arg "-pthread")) (some true)
+  trivial
