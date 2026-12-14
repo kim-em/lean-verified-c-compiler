@@ -26,7 +26,7 @@ nightly job switch over on their own, with no change to the scripts.
 | `tests/abi/gen_abi.py` | seed-reproducible generator of caller/callee pairs and their probes |
 | `tests/abi/abi.py` | `run` a seed range in all four combinations and the delivery path; `slice`; `one` (a single combination, for the self-tests) |
 | `tests/abi/abi_rt.c`, `tests/abi/abi_asm.S` | the ABI tests' driver and hand-written assembly helpers |
-| `tests/abi/narrow/` | the narrow-integer ABI test: `narrow.c` (under test), `probe.c` and `dirty.S` (gcc) |
+| `tests/abi/narrow/` | the narrow-integer ABI test: `narrow.c` (under test), `probe.c`, `dirty.S` and `ext.S` (gcc) |
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
@@ -639,10 +639,20 @@ functions, whose results have garbage in every bit above the result
 type's width. `probe.c` (gcc) calls them directly and through
 `abi_probe_call` with garbage in every bit above each argument's width
 (the psABI leaves those bits unspecified; docs/PROFILE.md, *Integers*).
+`narrow.c`'s `n_out` passes narrow arguments (negative signed values,
+unsigned ones with their top bit set) to `ext.S`'s foreign callees,
+which check the low 32 bits of each argument register: the unit must
+extend its narrow arguments to 32 bits, as GCC's and Clang's callees may
+expect. `abi.py narrow` builds and runs it with the harness's compiler
+command line (`--cc` split as a shell command, `CC_UNDER_TEST='gcc -O2'`
+works) and non-PIE code model (`-fno-pie`, links `-no-pie`), and tells
+a build failure or a crash (exit 2) from an observed mismatch (exit 1).
 The quick mode runs it with gcc -O0 (must pass), with clang -O2 when
-present (must fail: Clang's callees rely on their callers extending
-narrow arguments to 32 bits, so this shows the test can fail), and with
-the compiler under test.
+present (must show a wrong value at `n_wide` or `n_mix`, run with
+`--values`, which skips the probes indexing a table with an argument, so
+that the program runs to completion: Clang's callees rely on their
+callers extending narrow arguments to 32 bits, so this shows the test can
+fail), and with the compiler under test.
 
 Floats, aggregates, unions, packed types, varargs and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.

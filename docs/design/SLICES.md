@@ -77,9 +77,16 @@ model*).
 * `Slice1.Ty.int` carries the frontend's `IntKind`; `Slice1.intKindOk`
   excludes `_Bool`, `__int128` and `unsigned __int128`.
 * Integer-to-integer conversions (`intPromotion`, `usualArith`,
-  `assign`, `cast`, `defaultArgPromotion` at prototyped calls) between
-  any two of these types are in the intake; their meaning is the
-  semantics' `convInt` (C17 6.3.1.3).
+  `assign`, `cast`) between any two of these types are in the intake;
+  their meaning is the semantics' `convInt` (C17 6.3.1.3). An argument
+  of a prototyped call is converted as if by assignment to its
+  parameter's type (C17 6.5.2.2p7), and the frontend tags it `assign`
+  (`convertAssign`). The intake also accepts the tag
+  `defaultArgPromotion` between integer types (`Slice1.checkConv`, with
+  the same meaning, `convInt`), but the frontend makes it only for the
+  arguments of a call without a prototype and the trailing arguments of
+  a variadic call (6.5.2.2p6, p7), both outside the slice, so no in-slice
+  call has one.
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
   intake at the frontend's `ArithKind` (`signed`/`unsigned` 32 and 64):
   `Typed1.arithOk` states that the operation's kind is the one of its

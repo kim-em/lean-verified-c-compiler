@@ -2415,3 +2415,5 @@ scoped on its own.
 |---|---|---|---|---|
 | `m4b-folded-rem-off` | Driver/FoldedRem | foldedRems: no `%` is taken for a folded remainder | tests/lean/DriverTests `folded_rems` | tests/run.sh's folded-remainder fixtures (not measured) |
 | `m4b-folded-rem-kept` | Driver/FoldedRem | exprRems: a function body's remainder nodes are not counted | tests/lean/DriverTests `folded_rems` | tests/run.sh (not measured) |
+| `m4b-argext-signed` | Backend/X64/Frame | argExt: a signed 8-bit argument zero-extended | tests/lean/BoolTests `arg_ext_32` | tests/abi/narrow (`n_out`), the Emit proofs (not measured) |
+| `m4b-argext-off` | Backend/X64/Frame | argExt: no extension of narrow arguments | tests/lean/BoolTests `arg_ext_32` | tests/abi/narrow (`n_out`), the Emit proofs (not measured) |

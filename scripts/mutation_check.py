@@ -5061,7 +5061,8 @@ MUTATIONS += [
 ]
 
 # --- Milestone 4, lane A2: the follow-ups of the integer slice (issue #48)
-# and _Bool, against tests/lean/DriverTests.lean.
+# and _Bool, against tests/lean/DriverTests.lean and tests/lean/BoolTests.lean.
+BOOL_TESTS = "tests/lean/BoolTests.lean"
 MUTATIONS += [
     dict(id="m4b-folded-rem-off",
          what="FoldedRem.foldedRems: no '%' token is taken for a folded remainder, so a constant "
@@ -5075,6 +5076,18 @@ MUTATIONS += [
          file="Driver/FoldedRem.lean",
          hunks=[("loc :: (exprRems a ++ exprRems b)", "exprRems a ++ exprRems b")],
          test=(DTESTS, "folded_rems")),
+    dict(id="m4b-argext-signed",
+         what="argExt: a signed 8-bit call argument is zero-extended to 32 bits, so a foreign callee "
+              "relying on the extension (Clang's) reads -5 as 251",
+         file="VerifiedCC/Backend/X64/Frame.lean",
+         hunks=[("  | .b8, true => [i64 (w := .W32) (.movsx (w' := .W8) (.reg (r32 R)) (.reg (.low R .W8)))]",
+                 "  | .b8, true => zext .b8 R")],
+         test=(BOOL_TESTS, "arg_ext_32")),
+    dict(id="m4b-argext-off",
+         what="argExt: narrow call arguments are passed without extension to 32 bits",
+         file="VerifiedCC/Backend/X64/Frame.lean",
+         hunks=[("def argExt (a : Mx.Arg) (R : Reg64) : Code :=\n  match", "def argExt (a : Mx.Arg) (R : Reg64) : Code :=\n  if True then [] else\n  match")],
+         test=(BOOL_TESTS, "arg_ext_32")),
 ]
 
 

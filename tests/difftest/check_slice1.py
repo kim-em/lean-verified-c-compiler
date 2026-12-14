@@ -15,8 +15,9 @@ through function-typed values) is excluded by construction in the
 generators.
 
 Usage: python3 -I check_slice1.py [--allow fnptr,ints] FILE...
-  ints allows the integer types, casts to them, sizeof and integer
-  suffixes (the integer-types slice, gen_ints.py).
+  ints allows the integer types, casts to them (not casts to pointer
+  types or void), sizeof and integer suffixes (the integer-types slice,
+  gen_ints.py).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -94,16 +95,30 @@ def check(text, allow=()):
             elif val == "(":
                 # A cast: "(" type-name ")" where an expression is expected,
                 # i.e. not after an identifier (a call or declarator) or ")"
-                # (a function-pointer declarator).
+                # (a function-pointer declarator), nor, with ints, after
+                # sizeof (whose operand may be a type name). Without ints
+                # every cast is outside; with ints a cast to an integer type
+                # is in, and a cast to a pointer or to void is still out
+                # (the real intake rejects pointer conversions, so a
+                # candidate with `*(int *)&u` must not pass as in-slice).
                 prev = toks[i - 1] if i else None
+                names = ("int", "void") + (tuple(INT_KEYWORDS - {"sizeof"}) if ints else ())
                 j = i + 1
-                if not ints and j < len(toks) and toks[j][2] in ("int", "void"):
+                base = []
+                while j < len(toks) and toks[j][2] in names:
+                    base.append(toks[j][2])
                     j += 1
-                    while j < len(toks) and toks[j][2] == "*":
-                        j += 1
-                    if j < len(toks) and toks[j][2] == ")" and not (
-                            prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")")):
+                stars = 0
+                while base and j < len(toks) and toks[j][2] == "*":
+                    stars += 1
+                    j += 1
+                if base and j < len(toks) and toks[j][2] == ")" and not (
+                        prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
+                                  or (ints and prev[2] == "sizeof"))):
+                    if not ints:
                         errs.append((ln, "cast"))
+                    elif stars or "void" in base:
+                        errs.append((ln, "cast to a pointer or void type"))
     return errs
 
 

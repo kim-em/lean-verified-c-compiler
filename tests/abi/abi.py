@@ -20,6 +20,9 @@ Usage: python3 -I abi.py run --seeds A:B [--cc CC] [-j N] [--out DIR]
        python3 -I abi.py one --seed N --caller CC --callee CC [--skip-probes]
          one combination, built by the given compilers (the self-tests
          use it with a fault in one unit only); prints the failed sites
+       python3 -I abi.py narrow [--cc CC] [--values]
+         the narrow-integer test (tests/abi/narrow/); exit 0 pass,
+         1 an observed mismatch, 2 a build failure or no completed run
 The compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc.
 """
 
@@ -343,6 +346,53 @@ def cmd_one(a):
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+NARROW = os.path.join(HERE, "narrow")
+
+
+def cmd_narrow(a):
+    """The narrow-integer ABI test (tests/abi/narrow/): narrow.c compiled by
+    the compiler under test (--cc, split as a command line, with the
+    harness's non-PIE code model), linked by gcc with probe.c (gcc -O2),
+    dirty.S, ext.S and abi_asm.S (-no-pie), and run. Exit 0 if every check
+    passes; 1 if the program ran and reported a mismatch (each failing
+    site printed); 2 if a part does not build or link, or the program
+    did not run to completion (a crash or a timeout), which is never taken
+    for a mismatch. With --values, the probes that index a table with an
+    argument are skipped (probe.c), so that a callee relying on extended
+    arguments shows as a wrong value rather than a crash."""
+    cc = harness.cut_argv(a.cc)
+    scratch = tempfile.mkdtemp(prefix="abi-narrow-", dir=os.environ.get("TMPDIR"))
+    try:
+        objs = []
+        parts = [(["gcc", "-O2"], os.path.join(NARROW, "probe.c")), (["gcc"], ABI_ASM),
+                 (["gcc"], os.path.join(NARROW, "dirty.S")), (["gcc"], os.path.join(NARROW, "ext.S")),
+                 (cc, os.path.join(NARROW, "narrow.c"))]
+        for argv, src in parts:
+            o = os.path.join(scratch, os.path.basename(src) + ".o")
+            st, _, err = harness.run(argv + harness.CODE_MODEL_CC + ["-c", src, "-o", o], timeout=300)
+            if st != 0 or not os.path.exists(o):
+                print(f"abi: narrow: {os.path.basename(src)} does not compile with {' '.join(argv)}: "
+                      + harness.decode(err), file=sys.stderr)
+                return 2
+            objs.append(o)
+        exe = os.path.join(scratch, "narrow")
+        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + objs + ["-o", exe], timeout=300)
+        if st != 0:
+            print("abi: narrow: link failure: " + harness.decode(err), file=sys.stderr)
+            return 2
+        st, out, _ = harness.run([exe] + (["values"] if a.values else []), timeout=60)
+        text = out.decode(errors="replace")
+        sys.stdout.write(text)
+        if st == 0 and text.rstrip().endswith("narrow abi ok"):
+            return 0
+        if st == 1 and "FAIL " in text:
+            return 1
+        print(f"abi: narrow: the test did not run to completion (status {st})", file=sys.stderr)
+        return 2
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -364,9 +414,12 @@ def main(argv):
     o.add_argument("--caller", required=True)
     o.add_argument("--callee", required=True)
     o.add_argument("--skip-probes", action="store_true", help="skip abi_probes (abi_run is still probed)")
+    n = sub.add_parser("narrow")
+    n.add_argument("--cc", help="compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)")
+    n.add_argument("--values", action="store_true", help="skip the probes that index with an argument")
     a = ap.parse_args(argv)
     try:
-        return {"run": cmd_run, "slice": cmd_slice, "one": cmd_one}[a.cmd](a)
+        return {"run": cmd_run, "slice": cmd_slice, "one": cmd_one, "narrow": cmd_narrow}[a.cmd](a)
     except ValueError as e:
         print(f"abi: {e}", file=sys.stderr)
         return 2

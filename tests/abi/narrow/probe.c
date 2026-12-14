@@ -5,8 +5,14 @@
    argument passing) and through abi_probe_call (tests/abi/abi_asm.S),
    with garbage in every register bit above each argument's width and
    sentinels in the callee-saved registers; and it checks the narrow
-   results as gcc reads them and with garbage cleared by hand. Prints
-   "narrow abi ok" and exits 0, or prints each failing site and exits 1. */
+   results as gcc reads them and with garbage cleared by hand; n_out
+   checks the unit's own outgoing narrow arguments (ext.S). Prints
+   "narrow abi ok" and exits 0, or prints each failing site and exits 1.
+   With the argument "values", the checks that index n_tab with an
+   argument (n_index) are skipped: a callee that relies on extended
+   arguments may then read far outside the table, and the negative
+   control (tests/abi/abi.py narrow) needs a mismatch it can observe,
+   not a crash. */
 #include <stdio.h>
 #include <stdint.h>
 
@@ -25,6 +31,7 @@ short n_ret_s(unsigned v);
 unsigned short n_ret_us(long v);
 unsigned n_ret_u(long v);
 int n_calls(void);
+int n_out(int k);
 
 static int fails;
 static void check(int ok, const char *site) {
@@ -50,7 +57,8 @@ static long call6(void *fn, long a, long b, long c, long d, long e, long f) {
   return r;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  int values_only = argc > 1 && argv[1][0] == 'v';
   static const uint64_t garbage[3] = {0x5bd1e995deadbe00ul, 0xfffffffffffffff0ul, 0x8000000180000000ul};
   static const long sc[4] = {-128, -1, 0, 127}, uc[4] = {0, 1, 200, 255}, ss[4] = {-32768, -2, 7, 32767};
   static const long us[4] = {0, 65535, 40000, 3}, uu[4] = {0, 4294967295l, 2147483648l, 9};
@@ -69,6 +77,7 @@ int main(void) {
       check((int)call6((void *)n_mix, dirty(d, 16, x), dirty(a, 8, x), dirty(b, 8, x), dirty(c, 16, ~x),
                        dirty((int)f, 32, x), dirty(f, 32, ~x)) == (int)mref,
             "n_mix: narrow arguments with garbage above their width");
+      if (values_only) continue;
       long i = b % 150, j = a / 2, kk = c % 100, l = d % 300;
       int iref = n_tab[150 + j] + n_tab[i] + n_tab[150 + kk] + n_tab[l];
       check(n_index(i, j, kk, l) == iref, "n_index, called by gcc");
@@ -90,6 +99,9 @@ int main(void) {
           "n_ret_us result through the probe");
   }
   check(n_calls() == 0, "n_calls: narrow results with garbage above their width, widened by the caller");
+  int out = n_out(0);
+  if (out) printf("n_out: argument mask %#x\n", out);
+  check(out == 0, "n_out: narrow arguments to foreign callees extended to 32 bits");
   if (fails) return 1;
   printf("narrow abi ok\n");
   return 0;

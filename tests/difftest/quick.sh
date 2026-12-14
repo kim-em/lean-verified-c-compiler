@@ -93,6 +93,15 @@ if grep -q 'unsigned long long' "$out/ints.c" && ! py "$here/check_slice1.py" "$
            <(grep -v -E '^(/\*|   generator)' "$out/noints.c") > /dev/null
 then pass "feature ints: the integer types, admitted lexically only with --allow ints, the rest of the program unchanged"
 else fail "feature ints: generator or lexical check"; fi
+# --allow ints admits casts to integer types only: a pointer cast (outside
+# the real intake) is still refused lexically (issue #48), and sizeof of a
+# pointer type is no cast.
+printf 'unsigned u;\nint f(void) { return *(int *)&u; }\n' > "$out/ptrcast.c"
+printf 'unsigned long f(int x) { return (long)x + (unsigned char)x + sizeof (int *) + sizeof(unsigned long); }\n' > "$out/intcast.c"
+if ! py "$here/check_slice1.py" --allow ints "$out/ptrcast.c" > "$out/ptrcast.log" && grep -q "cast to a pointer or void type" "$out/ptrcast.log" \
+   && py "$here/check_slice1.py" --allow ints "$out/intcast.c" > /dev/null
+then pass "feature ints: the lexical check admits integer casts and sizeof of a pointer type, and still refuses pointer casts"
+else fail "feature ints: the lexical check on casts: $(head -2 "$out/ptrcast.log")"; fi
 ok=1
 for s in $(seq 0 49); do py "$here/gen_ints.py" "$s" > /dev/null 2> "$out/gen-ints.err" || { ok=0; break; }; done
 [ "$ok" -eq 1 ] && pass "gen_ints: 50 seeds, every expression re-evaluated from its text by the model" \
