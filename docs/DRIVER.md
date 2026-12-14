@@ -410,8 +410,17 @@ code at `_start` must be the driver's (`call main`, then the exit), with
 `-Wl,--wrap=main` with a foreign `__wrap_main` is refused (PR 21's
 seventh review; a `-Wl,--defsym=main=...` already fails the image
 check); with the C
-library, glibc passes the arguments, but the theorems boot only `int
-main(void)` (`C.MainDef`) (PR 21's fifth review). `--check-image
+library, glibc passes the arguments, and no signature of `main` is
+asked for. The main theorems (`compile_refines`, `compile_no_stuck`,
+`compile_safe`) are results about the open semantics: they start with
+the environment in control, neither require nor make a call of `main`,
+and establish nothing about process startup and exit, whatever `main`'s
+signature (`int main(void)` included). The `int main(void)` restriction
+belongs to the closed semantics (`C.closedLTS` boots only that form,
+`C.MainDef`) and to the freestanding startup check above; the
+whole-program corollary, that the closed target refines the closed
+source, is not proved yet (docs/design/COMPILER-ARCH.md, *Open points*;
+PR 21's fifth and tenth reviews). `--check-image
 --c-unit` replays the driver's unit tags (`CUnit.uniqueTag`, in the
 order of the `--c-unit`s), so a link with one file given twice is
 checked as it was linked.

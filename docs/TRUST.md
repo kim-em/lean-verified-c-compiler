@@ -346,7 +346,13 @@ its boundary assumes of the other code in the process:
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`, as the closed C semantics boots only that form,
-  `C.MainDef`).
+  `C.MainDef`). This is an assumption of the closed semantics only: the
+  main theorems (`compile_refines`, `compile_no_stuck`, `compile_safe`)
+  are about the open semantics, which start with the environment in
+  control and neither require nor make a call of `main`, so they
+  establish nothing about process startup and exit, for `int main(void)`
+  either; the whole-program corollary over `closedLTS` is not proved
+  (docs/design/COMPILER-ARCH.md, *Open points*; PR 21's tenth review).
 - **Foreign definitions of the declarations** (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`, integration round 3): every object our units
   declare and no unit defines is defined by a foreign object symbol at
