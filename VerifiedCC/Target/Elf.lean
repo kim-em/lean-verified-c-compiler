@@ -633,7 +633,9 @@ asks the loader for no more than that (`dynamicErrors`):
   (`relaLayoutOk`; PR 21's ninth review); `DT_HASH`, `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED`
   and `DT_VERDEF` the one section of their table's type, loaded from its
   contents, and what the loader walks there stays inside it
-  (`lookupTableErrors`; PR 21's seventh review);
+  (`lookupTableErrors`; PR 21's seventh review), and the file each
+  version requirement names (`vn_file`) is one of the `DT_NEEDED`
+  entries (PR 21's eleventh review);
 * the names the loader reads by offset in the dynamic string table
   (`DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`) are NUL-terminated strings of
   it (PR 21's eighth review);
@@ -939,6 +941,10 @@ def lookupTableErrors (strs : Section) : R Unit := do
       unless v == 0 || (off ≤ v && v < off + nc) do throw (.dynamic s!"DT_GNU_HASH: bucket {i} is no hashed symbol")
     if nc > 0 && f.secWord s (s.size - 4) 4 % 2 == 0 then
       throw (.dynamic "DT_GNU_HASH: the last chain word does not end a chain")
+  -- The names the `DT_NEEDED` entries give (each checked a string of the
+  -- table in `dynamicErrors`).
+  let needed := f.dynamic.filterMap fun (t, v) =>
+    if t == 1 then (str f.bytes strs.index strs v).toOption else none
   -- The version-needed and version-definition tables, walked as their
   -- counts say; the largest version index each defines.
   let walk (tag numTag ty entSz auxSz : Nat) (nm : String) (ndx : Section → Nat → Nat)
@@ -959,7 +965,15 @@ def lookupTableErrors (strs : Section) : R Unit := do
       unless p + entSz ≤ s.size do throw (.dynamic s!"{nm}: entry {i} is outside the table")
       unless f.secWord s p 2 == 1 do throw (.dynamic s!"{nm}: entry {i}'s version is not 1")
       hi := max hi (ndx s p)
-      if let some k := fileOff then name nm (f.secWord s (p + k) 4)
+      if let some k := fileOff then
+        let off := f.secWord s (p + k) 4
+        name nm off
+        -- glibc's `_dl_check_map_versions` looks the object `vn_file` names
+        -- up among the loaded dependencies and stops before `e_entry` when
+        -- there is none (PR 21's eleventh review): it must be one of the
+        -- `DT_NEEDED` entries, by name.
+        unless (str f.bytes strs.index strs off).toOption.any needed.contains do
+          throw (.dynamic s!"{nm}: entry {i}'s file is not one of the DT_NEEDED dependencies")
       let cnt := f.secWord s (p + cntOff) 2
       if cnt == 0 then throw (.dynamic s!"{nm}: entry {i} has no auxiliary entry")
       let mut q := p + f.secWord s (p + auxOff) 4

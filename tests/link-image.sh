@@ -259,7 +259,7 @@ reject "lean-cc -nostdlib rw-main.c with a misaligned foreign y" 'Open.declsFit'
 for f in rw-drv-small rw-drv-mis; do
   if [ -e "$out/$f" ]; then fail "lean-cc published the rejected image $f"; else pass "the rejected image $f is not published"; fi
 done
-if ls -a "$out" | has "\.lean-cc-.*\.tmp$"; then fail "a staged image is left behind"; else pass "no staged image is left behind"; fi
+if ls -a "$out" | has "\.lean-cc-"; then fail "a staged image is left behind"; else pass "no staged image is left behind"; fi
 # PR 21's first review: each of our pieces is placed at a multiple of its
 # alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # alignedData's .data piece needs 64 but is printed without an alignment,

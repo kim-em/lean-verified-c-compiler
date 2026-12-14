@@ -343,17 +343,35 @@ executable with no C compiled in this invocation …`), and
 `-fvcc-require-image-check` refuses it before anything runs (PR 21's
 ninth and tenth reviews; `-r`, `-c`, `-S`, `-E` and the queries such as
 `-print-*`, `--version` and `-dumpversion` link no executable and are
-not affected); `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
+not affected). Nor are the pure linker queries (issue #39,
+`Driver.linkerQuery`): a link whose linker words include GNU ld's
+`--version` or `--help` (either dash; `-Wl,--version` is Meson's linker
+probe), read with their operands (`-Wl,-Map,--version` names a map), on
+which the linker prints its answer and exits before it reads an input or
+writes an output; they get no note either. The exempt set is kept
+conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
+(gcc's startup files are inputs, so the output is written), and are
+treated as links; so are `--target-help` and the other options that
+print something; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
 `-I`, `-include`, `-std=`, `-w`, `-pthread`, given to `--check-image`, which replays
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
-`-DVAL=2`).
+`-DVAL=2`), and with the foreign functions the units call declared with
+their prototypes' arities, as the post-link check declares them
+(`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
+with the prototype is refused; PR 21's eleventh review). Like
+`--emit-c-unit`, it refuses to run while `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` is set (the frontend's host preprocessor would
+write the file named there).
 
-The checked link is written to a staging path in the output's directory
-(`.lean-cc-PID-N.tmp`, the first `N` not taken: short and independent of
-the output's name, so an output name near the file system's length limit
-still fits; PR 21's ninth review) and renamed to the output only after the check
-passes; when the link or the check fails, the staged file is removed, so
+The checked link is written to a staging path in a private directory of
+the output's directory (`Driver.stagingPath`: `.lean-cc-XXXXXX/image`,
+the directory made by `mktemp -d` with mode 0700 and the file created
+exclusively in it before the link, so that no other user can replace
+the file between the check and the publication; short and independent
+of the output's name, so an output name near the file system's length
+limit still fits; PR 21's ninth and eleventh reviews) and renamed to the
+output only after the check passes (the directory is then removed); when the link or the check fails, the staged file is removed, so
 no rejected image is ever at the output (an existing output is left as
 it was). The check also requires the compiled C units to link as C
 (`C.Linked.WF`: one definition per symbol, compatible declarations
@@ -391,10 +409,13 @@ report `timing -> app` before `app` exists is refused). The linker is
 run with the staging name as its `-o`, so the auxiliary outputs it
 derives from that name are refused for a checked link
 (`stagedLinkProblem`): a map named by a directory (`-Wl,-Map=DIR`, which
-would be `DIR/.lean-cc-PID-N.tmp.map`) or with `%`, the linker's
+would be `DIR/image.map`) or with `%`, the linker's
 dependency file (`-Wl,--dependency-file=F`, whose rule would name the
 staged file) and `--force-exe-suffix`. A map named by a file
-(`-Wl,-Map=app.map`) is written as usual. A checked link to `/dev/null` is staged in the private scratch
+(`-Wl,-Map=app.map`) is written as usual. A link outside the check's
+scope (`-pie`, `-static`, `-z lazy`: noted, or refused under
+`-fvcc-require-image-check`) is not staged (`Driver.stagedLink`), so
+these restrictions do not apply to it (PR 21's eleventh review). A checked link to `/dev/null` is staged in the private scratch
 directory, checked and discarded; one to another existing file that is
 not a regular file (a device, a FIFO, a directory) is refused, as the
 rename would replace it. A freestanding link calls `main` with no

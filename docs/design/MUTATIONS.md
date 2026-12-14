@@ -2204,7 +2204,7 @@ the test the full check applies (`ImageCheck.relroMeetsExec`,
 `relroExecProblems`, `loaderFileProblems`); the driver refuses a final
 link of objects alone under `-fvcc-require-image-check`
 (`Build.linkRefusal`, `objectOnlyLink`) and stages links under a short
-name independent of the output's (`Build.stagingName`, `stagingPath`).
+name independent of the output's (`Build.stagingPath`; round 11: `stagedName`).
 The existing mutations `r5-relro-seg-code` and `r8-loader-relro` were
 updated for the moved text.
 
@@ -2477,3 +2477,32 @@ first) and the docs.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4c-boolinit-typeof` | Driver/BoolInit | intInitBad: a type name spelled with `typeof` accepted | tests/lean/DriverTests `bool_init_typeof` | tests/run.sh `booltypeof.c` (not measured) |
+
+## PR 21, round 11 (issue #40), and issue #39
+
+A checked link is staged in a private directory (`mktemp -d`, mode
+0700) of the output's directory, its file reserved there before the link
+(`Build.stagingPath`, `stagedName`, `stagingDir`); only a link the check
+reads is staged (`Build.stagedLink`). A `DT_VERNEED` entry's `vn_file`
+must name one of the `DT_NEEDED` entries (`Elf.File.lookupTableErrors`).
+`--check-image --c-unit` declares the foreign functions the units call
+with their prototypes' arities, as the post-link check does
+(`CheckImage.replayForeign`, `CUnit.foreignOf`), and the frontend is
+not run while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` is set
+(`Frontend.frontendSlice1`, `depEnvSet`). A pure linker query
+(`-Wl,--version`, `--help`) is no unchecked final link
+(`Build.linkerQuery`, `ldQueryNames`). The existing mutation
+`r9-drv-staging-name` was updated for the new staging path.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r11-drv-staging-private` | Driver/Build | stagingPath: staged in the output's directory itself | tests/lean/DriverTests `staging_name_short` | tests/run.sh (not measured) |
+| `r11-drv-staging-reserved` | Driver/Build | stagingPath: the staged file not reserved | tests/lean/DriverTests `staging_name_short` | not measured |
+| `r11-elf-verneed-file` | Target/Elf | lookupTableErrors: vn_file need not be a DT_NEEDED entry | Target/ElfTests `dyn_verneed_file` | not measured |
+| `r11-replay-foreign` | Driver/CheckImage | replayForeign: explicit --foreign only | tests/lean/DriverTests `replay_foreign` | tests/run.sh (not measured) |
+| `r11-replay-foreign-override` | Driver/CheckImage | replayForeign: the derived arity kept beside an explicit one | tests/lean/DriverTests `replay_foreign` | not measured |
+| `r11-dep-env-guard` | Driver/Frontend | frontendSlice1: runs with DEPENDENCIES_OUTPUT set | tests/lean/DriverTests `dep_env_guard` | tests/run.sh (not measured) |
+| `r11-drv-stage-unchecked` | Driver/Build | stagedLink: an unchecked (-pie) link staged | tests/lean/DriverTests `staged_only_checked` | tests/run.sh (not measured) |
+| `i39-linker-query` | Driver/Build | uncheckedFinalLink: -Wl,--version refused | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
+| `i39-linker-query-v` | Driver/Build | ldQueryNames: -v a pure query | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
+| `i39-linker-query-operand` | Driver/Build | linkerQuery: an operand --version counts | tests/lean/DriverTests `linker_queries` | not measured |

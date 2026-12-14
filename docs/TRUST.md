@@ -697,7 +697,10 @@ executables*) passes the linked-image check when the reader
     `_dl_check_map_versions` reads it then, PR 21's tenth review, the version
     chains exactly `DT_VERNEEDNUM`/`DT_VERDEFNUM` long; PR 21's seventh
     review; the GNU hash Bloom word count a power of two, as glibc's
-    `_dl_setup_hash` asserts; PR 21's eighth review);
+    `_dl_setup_hash` asserts; PR 21's eighth review; the file each
+    `DT_VERNEED` entry names, `vn_file`, one of the `DT_NEEDED` entries,
+    by name, as `_dl_check_map_versions` stops before `e_entry` when it
+    finds no such loaded dependency; PR 21's eleventh review);
   - reads the names of the needed libraries and the search paths
     (`DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`) at their offsets in the
     dynamic string table, which the reader requires to be NUL-terminated
@@ -807,9 +810,10 @@ shared C library with eager binding and the relocations kept
 `CheckImage.envRetFor`; *The dynamic loader* above).
 
 The check is on the delivery path in time, too (PR 21's fourth review):
-the driver links to a staging path in the output's directory
-(`Driver.stagingPath`), runs the check on it, and only then renames it
-to the output; a link or check that fails removes the staged file, so a
+the driver links to a staging path in a private directory (mode 0700)
+of the output's directory (`Driver.stagingPath`; PR 21's eleventh
+review: so the file published is the file checked), runs the check on
+it, and only then renames it to the output; a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
 it was). The post-link gate also checks that the compiled C units link
 as C (`C.Linked.WF`, the refinement theorem's premise), with a decision

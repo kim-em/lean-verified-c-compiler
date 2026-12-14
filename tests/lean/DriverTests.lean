@@ -546,25 +546,33 @@ theorem staged_writes_named : True := by
     ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
   trivial
 
-/-- PR 21's ninth review: the staging name is short and independent of
-the output's, in the output's directory. For an output named by 244
-bytes (a valid name, too long for a suffix), with the process's first
-staging name taken: whether the staging path is in the directory, its
-name `.lean-cc-PID-1.tmp`, shorter than 40 bytes. -/
-def longStaging : IO (Bool × Bool × Bool) := do
+/-- PR 21's ninth and eleventh reviews: the staging path is short and
+independent of the output's name, reserved and private. For an output
+named by 244 bytes (a valid name, too long for a suffix), in a directory
+where an earlier staging name is taken: whether the staged file's
+directory is a new directory of the output's directory, of mode 0700,
+named `.lean-cc-…`; whether the staged file exists (created exclusively)
+and is empty; whether the path is shorter than the directory's plus 40
+bytes; and whether a second staging path is in another directory. -/
+def longStaging : IO (Bool × Bool × Bool × Bool × Bool) := do
   let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-stage.XXXXXX"] }
   let d := out.stdout.trimAscii.toString
   try
-    IO.FS.writeFile (d ++ "/" ++ stagingName (← IO.Process.getPID).toNat 0) ""
+    IO.FS.writeFile (d ++ "/.lean-cc-taken") ""
     let p ← stagingPath (d ++ "/" ++ String.ofList (List.replicate 244 'x'))
-    let fp := System.FilePath.mk p
-    let name := fp.fileName.getD ""
-    return (fp.parent.map (·.toString) == some d, name.startsWith ".lean-cc-" && name.endsWith "-1.tmp", name.utf8ByteSize < 40)
+    let q ← stagingPath (d ++ "/app")
+    let sd := stagingDir p
+    let fp := System.FilePath.mk sd
+    let inDir := fp.parent.map (·.toString) == some d && (fp.fileName.getD "").startsWith ".lean-cc-"
+    let mode ← IO.Process.output { cmd := "stat", args := #["-c", "%a", "--", sd] }
+    let reserved := (← System.FilePath.pathExists p) && (← IO.FS.readFile p).isEmpty
+    return (inDir, mode.stdout.trimAscii.toString == "700", reserved, p.utf8ByteSize < d.utf8ByteSize + 40,
+      stagingDir q != sd)
   finally
     IO.FS.removeDirAll d
 
 theorem staging_name_short : True := by
-  run_tac do expectEq (← longStaging) (true, true, true)
+  run_tac do expectEq (← longStaging) (true, true, true, true, true)
   trivial
 
 /-! PR 21's seventh review: the alias check of every auxiliary write
@@ -821,4 +829,65 @@ theorem bool_init_linear : True := by
     if r.isNone || rb.isNone then throwError "the identifier at the end is not found"
     let t1 ← IO.monoMsNow
     if t1 - t0 > 1000 then throwError s!"the scan took {t1 - t0} ms"
+  trivial
+
+/-! PR 21's eleventh review (issue #40). -/
+
+/-- Only a link the check reads is staged (`stagedLink`): a link of C with
+the C library or freestanding; not one the user puts outside the check's
+scope (`-pie`, `-static`, `-z lazy`), and no `-c`, `-r` or link without C
+here. -/
+theorem staged_only_checked : True := by
+  run_tac (expectEq ([["a.c"], ["-nostdlib", "a.c"], ["-pie", "-no-pie", "a.c"], ["-pie", "a.c"], ["-static", "a.c"],
+      ["-Wl,-z,lazy", "a.c"], ["-c", "a.c"], ["-r", "a.c"], ["a.o"]].map fun a => (ok a).map stagedLink)
+    [some true, some true, some true, some false, some false, some false, some false, some false, some false])
+  trivial
+
+/-- The replay's foreign functions (`CheckImage.replayForeign`): the
+derived ones (`CUnit.foreignOf`, here `putchar:1`) with no `--foreign`;
+an explicit arity replaces the derived one (so that the interface check
+refuses a disagreement); with registry units both are kept (refused as
+two arities of one function); an explicit function of another name is
+kept with the derived. -/
+private def pc (k : Nat) : VerifiedCC.Target.ImageCheck.ForeignFn := { name := "putchar", arity := k }
+private def h : VerifiedCC.Target.ImageCheck.ForeignFn := { name := "helper", arity := 1 }
+
+theorem replay_foreign : True := by
+  run_tac expectEq (CheckImage.replayForeign [] [pc 1] false) [pc 1]
+  run_tac expectEq (CheckImage.replayForeign [pc 2] [pc 1] false) [pc 2]
+  run_tac expectEq (CheckImage.replayForeign [pc 2] [pc 1] true) [pc 2, pc 1]
+  run_tac expectEq (CheckImage.replayForeign [pc 1] [pc 1] true) [pc 1]
+  run_tac expectEq (CheckImage.replayForeign [h] [pc 1] false) [h, pc 1]
+  trivial
+
+/-- The frontend is not run while `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` is set (`frontendSlice1`'s guard, for the replay
+and `--emit-c-unit`): with either set (an environment given to it), the
+result is the refusal, before the (missing) file is read; set empty, or
+not at all, neither counts (`depEnvSet`). -/
+def depEnvRefusal (env : List (String × String)) : IO String := do
+  let getEnv (v : String) : IO (Option String) := pure (env.lookup v)
+  match ← frontendSlice1 {} "/nonexistent/lean-cc-test.c" getEnv with
+  | .ok _ => return "ok"
+  | .error e => return if e.contains "is set" then "refused" else "other"
+
+theorem dep_env_guard : True := by
+  run_tac do expectEq (← depEnvRefusal [("DEPENDENCIES_OUTPUT", "x.d")]) "refused"
+  run_tac do expectEq (← depEnvRefusal [("SUNPRO_DEPENDENCIES", "x.d t")]) "refused"
+  run_tac do expectEq (← depEnvSet fun v => pure ([("DEPENDENCIES_OUTPUT", "")].lookup v)) none
+  run_tac do expectEq (← depEnvSet fun v => pure ([("SUNPRO_DEPENDENCIES", "y")].lookup v)) (some "SUNPRO_DEPENDENCIES")
+  trivial
+
+/-- **Pure linker queries** (issue #39): `-Wl,--version` (Meson's probe),
+`-Wl,-version`, `-Xlinker --help` and `-Wl,--help` with objects link no
+executable, so `-fvcc-require-image-check` does not refuse them and they
+are no unchecked link; `-Wl,-v` (ld goes on to link), a map named
+`--version` and `-Wl,--target-help` are still refused. -/
+theorem linker_queries : True := by
+  run_tac (expectEq ([["-Wl,--version"], ["-Wl,-version"], ["-Xlinker", "--help"], ["a.o", "-Wl,--help", "-o", "app"]].map fun a =>
+    ((linkRef ("-fvcc-require-image-check" :: a)).isSome, objectOnly a))
+    [(false, some false), (false, some false), (false, some false), (false, some false)])
+  run_tac (expectEq ([["-Wl,-v"], ["-Wl,-Map,--version", "a.o"], ["-Wl,--target-help"]].map fun a =>
+    (linkRef ("-fvcc-require-image-check" :: a)).isSome)
+    [true, true, true])
   trivial

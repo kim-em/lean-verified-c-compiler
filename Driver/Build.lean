@@ -535,10 +535,6 @@ def fileIds (paths : Array String) : IO (Array String) := do
     die s!"lean-cc: cannot identify the files {paths.toList}"
   return ids
 
-/-- The environment variables with which GCC's preprocessor writes a
-dependency file that no option names. -/
-def depEnvVars : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
-
 def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) : IO Unit := do
   let child ← IO.Process.spawn { cmd, args, env, stdin := .inherit, stdout := .inherit, stderr := .inherit }
   let rc ← child.wait
@@ -798,28 +794,36 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
 creating one. -/
 def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
 
-/-- The staging name in a directory: `.lean-cc-PID-N.tmp`, short and
-independent of the output's name (PR 21's ninth review: a valid output
-name near the file system's name-length limit would not fit with a
-suffix). -/
-def stagingName (pid n : Nat) : String := s!".lean-cc-{pid}-{n}.tmp"
+/-- The name of the staged image in its private staging directory
+(`stagingPath`): short, so that the path fits wherever the output's does
+less a short directory name (PR 21's ninth review: a valid output name
+near the file system's name-length limit would not fit with a suffix). -/
+def stagedName : String := "image"
 
-/-- The staging path of a link to `out`: a hidden file in `out`'s
-directory (so that publishing it is a `rename` within one file system),
-named after this process (`stagingName`), with the first `N` whose name
-is not taken. -/
+/-- The staging path of a link to `out`, reserved and private (PR 21's
+eleventh review): a fresh directory `.lean-cc-XXXXXX` in `out`'s
+directory (so that publishing the image is a `rename` within one file
+system), made by `mktemp -d`, which creates it with mode 0700, so no
+other user can create, replace or change an entry in it; in it the file
+`stagedName`, created exclusively (`O_EXCL`, `.writeNew`), which the
+linker then writes, the check reads and the rename publishes. Its
+directory is `stagingDir` of the path, which `build` removes. -/
 def stagingPath (out : String) : IO String := do
   let fp := System.FilePath.mk out
   let dir := (fp.parent.map (·.toString)).getD ""
-  let pid ← IO.Process.getPID
-  let path (n : Nat) := if dir.isEmpty then stagingName pid.toNat n else (System.FilePath.mk dir / stagingName pid.toNat n).toString
-  for n in List.range 100 do
-    -- Taken: any entry, a dangling symbolic link included (not followed).
-    let taken ← match ← (System.FilePath.symlinkMetadata (path n)).toBaseIO with
-      | .ok _ => pure true
-      | .error _ => pure false
-    unless taken do return path n
-  die s!"lean-cc: {out}: no free staging name in its directory ({path 0} to {path 99} all exist)"
+  let dir := if dir.isEmpty then "." else dir
+  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", dir, ".lean-cc-XXXXXX"] }
+  if r.exitCode != 0 then
+    die s!"lean-cc: {out}: cannot create a private staging directory in {dir}: {r.stderr.trimAscii}"
+  let d := r.stdout.trimAscii.toString
+  let path := (System.FilePath.mk d / stagedName).toString
+  -- Reserved: created here, failing if anything is at that name.
+  discard <| IO.FS.Handle.mk path .writeNew
+  return path
+
+/-- The private staging directory of a staged path (`stagingPath`). -/
+def stagingDir (staged : String) : String :=
+  ((System.FilePath.mk staged).parent.map (·.toString)).getD "."
 
 /-- `p` is a symbolic link itself (not followed). -/
 def isSymlink (p : String) : IO Bool := do
@@ -975,9 +979,10 @@ after a link has succeeded (not under `-###`), on the linked file: the
 linked-image check (`Driver/CheckImage.lean`). It gets the path of the
 file to check and the output's name (for diagnostics).
 
-With `stage`, the link writes to a staging path in the output's
-directory (`stagingPath`), `postLink` checks that file, and only then is
-it renamed to the output: an image the check rejects (or a link or check
+With `stage`, the link writes to a staging path in a private directory
+of the output's directory (`stagingPath`: reserved and mode 0700, so the
+file `postLink` checks is the file published), `postLink` checks that
+file, and only then is it renamed to the output: an image the check rejects (or a link or check
 that fails) is removed and never published, so a timestamp-based build
 cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
 link to the output itself. The output is a write of the build, checked
@@ -1010,19 +1015,29 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   let staging := stage && o.mode == .link
   let publish ← if staging then publishMode final else pure .file
   let tmp ← mkTempDir
-  let staged ← if !staging then pure none
-    else if publish == .discard then pure (some (tmp ++ "/discarded.out"))
-    else some <$> stagingPath final
+  -- The staged image's path, once reserved (after every check that needs
+  -- no file: `stagingPath` writes a directory in the output's).
+  let stagedRef ← IO.mkRef (none : Option String)
   try
-    match planBuild o cpp tmp staged with
+    -- Planned with the staged name a link to `/dev/null` uses for every
+    -- check made before anything is written: the plan's writes other than
+    -- the link's output do not depend on that name.
+    let pre := if staging then some (tmp ++ "/discarded.out") else none
+    match planBuild o cpp tmp pre with
     | .error e => die e
     | .ok p =>
       preflight
       -- The final output is written too, by the rename (PR 21's fifth review).
       checkWritesNotInputs o p (if staging then [final] else [])
-      if let some s := staged then
+      if let some s := pre then
         checkStagedLink o
         unless publish == .discard do checkAuxNotFinal o p s final
+      let staged ← if !staging || publish == .discard then pure pre
+        else some <$> stagingPath final
+      stagedRef.set staged
+      let p ← match planBuild o cpp tmp staged with
+        | .ok p => pure p
+        | .error e => die e
       let run : IO Unit := do
         execute ref o (compile o.codegen) p
         if o.mode == .link then
@@ -1035,6 +1050,11 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       tryCatch run fun e => do unstage; throw e
   finally
     IO.FS.removeDirAll tmp
+    -- The private staging directory (`stagingPath`), empty once its image
+    -- is published.
+    if let some s ← stagedRef.get then
+      unless publish == .discard do
+        if ← System.FilePath.isDir (stagingDir s) then IO.FS.removeDirAll (stagingDir s)
 
 /-! ## What the verified backend honours -/
 
@@ -1181,6 +1201,17 @@ def uncheckedReason (o : Options) : Option String :=
   else if effectiveLazy items then some "-z lazy binds the C library's functions lazily"
   else none
 
+/-- Is the link of `o` staged (`build`'s `stage`): a final link of an
+executable (not `-r`, `isPartialLink`) of C compiled here that the
+linked-image check reads, freestanding (`isFreestanding`) or with the C
+library and no `uncheckedReason`. A link the check does not read is not
+staged, so the restrictions of staging (`checkStagedLink`) do not apply
+to it (PR 21's eleventh review); it still gets its note, or the refusal
+of `-fvcc-require-image-check` (`linkRefusal`). -/
+def stagedLink (o : Options) : Bool :=
+  o.mode == .link && o.inputs.any (·.lang == .c) && !isPartialLink o &&
+    (isFreestanding o || (uncheckedReason o).isNone)
+
 /-- Does the plan `p` for the options `o` link an executable: a final
 (not partial, `isPartialLink`) link step? -/
 def Plan.linksExecutable (o : Options) (p : Plan) : Bool :=
@@ -1193,6 +1224,25 @@ units the linked-image check runs with. -/
 def Plan.compiledUnits (p : Plan) : Nat :=
   p.steps.foldl (fun n s => match s with | .compile .. => n + 1 | _ => n) 0
 
+/-- The linker options that are pure queries (issue #39): the linker
+prints its answer and exits with status 0 before it reads an input or
+writes an output, whatever else the command line says. GNU ld's
+`--version` and `--help` (either dash; ld exits at once, as gold and
+lld do). Not `-v` or `-V`: ld prints its version and goes on to link
+(gcc's startup files are inputs, so it writes the output), and not
+`--target-help`, `--print-*` and the like. -/
+def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
+
+/-- A link that is a pure linker query (issue #39: Meson's probe
+`cc -Wl,--version`): an option of `ldQueryNames` among the words the
+linker reads, read with their operands (`linkerWords`,
+`parseLdForwarded`: in `-Wl,-Map,--version` the map is `--version`). It
+links no executable, so it is no unchecked link (`uncheckedFinalLink`):
+it gets no note, and `-fvcc-require-image-check` does not refuse it. -/
+def linkerQuery (o : Options) : Bool :=
+  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
+    as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false
+
 /-- A final link of an executable for which the plan compiles no unit
 here (PR 21's ninth and tenth reviews), decided from the build plan, not
 from the kinds of the inputs: the driver does not know the units of what
@@ -1202,11 +1252,12 @@ it links (objects compiled earlier by `lean-cc -c`, a partial link
 plan's shape (which steps compile, whether one links) does not depend on
 the preprocessor command or the scratch directory, so it is planned with
 `hostCpp` and `dryRunScratch`. An invocation that builds nothing (a
-query such as `--version` or `-print-*`, `-M`, `-fsyntax-only`, or no
-items at all: `-v`, `-###` alone) and one the planner rejects (which
-fails when built) are not such links. -/
+query such as `--version` or `-print-*`, `-M`, `-fsyntax-only`, a pure
+linker query `-Wl,--version` (`linkerQuery`), or no items at all: `-v`,
+`-###` alone) and one the planner rejects (which fails when built) are
+not such links. -/
 def uncheckedFinalLink (o : Options) : Bool :=
-  o.queries.isEmpty && !o.depsOnly && !o.syntaxOnly && !o.items.isEmpty &&
+  o.queries.isEmpty && !o.depsOnly && !o.syntaxOnly && !o.items.isEmpty && !linkerQuery o &&
     match planBuild o hostCpp dryRunScratch with
     | .ok p => p.linksExecutable o && p.compiledUnits == 0
     | .error _ => false

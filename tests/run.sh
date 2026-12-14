@@ -391,6 +391,73 @@ if [ -x /usr/bin/time ]; then
     || fail "delivery: 64 MiB tentative array: rss $(cat "$r5/rss" 2>/dev/null) KB: $(head -3 "$r5/err")"
 fi
 
+# --- PR 21's eleventh review (issue #40): the delivery path and the replay.
+r11="$out/r11"; rm -rf "$r11"; mkdir -p "$r11/wrap"
+#     The image is staged in a private directory (mode 0700) inside the
+#     output's: a linker wrapper records the mode of its -o's directory.
+printf '#!/usr/bin/env bash\nreal=%s\nout=a.out; prev=\nfor a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done\nstat -c "%%a %%n" "$(dirname "$out")" >> %s\nexec "$real" "$@"\n' \
+  "$(command -v ld)" "$r11/modes" > "$r11/wrap/ld"; chmod +x "$r11/wrap/ld"
+if [ "$(gcc -print-prog-name=ld)" != ld ]; then echo "SKIP delivery: the staging directory's mode (gcc names its linker by path)"
+else
+  rm -f "$r11/modes"
+  PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r11/app" 2>"$r11/err"
+  if [ -x "$r11/app" ] && grep -q "^700 $r11/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | grep -q "lean-cc"; then
+    pass "delivery: the image is staged in a private (0700) directory of the output's, removed once published"
+  else fail "delivery: private staging: $(cat "$r11/modes" 2>&1) $(head -3 "$r11/err")"; fi
+fi
+#     A link the check does not read (-pie) is not staged, so the linker's
+#     dependency file, which names the output, is allowed; it gets its note.
+#     -fvcc-require-image-check still refuses it before anything runs.
+"$cc" -pie -Wl,--dependency-file="$r11/pie.d" "$fx/a.c" "$fx/b.c" -o "$r11/pie" 2>"$r11/err" \
+  && grep -q "the linked-image check was not run: -pie" "$r11/err" && grep -q "^$r11/pie:" "$r11/pie.d" \
+  && check_run "delivery: an unchecked -pie link with -Wl,--dependency-file links (not staged), with its note" "$r11/pie" \
+  || fail "delivery: -pie with --dependency-file: $(head -3 "$r11/err")"
+rm -f "$r11/pie2" "$r11/pie2.d"
+"$cc" -fvcc-require-image-check -pie -Wl,--dependency-file="$r11/pie2.d" "$fx/a.c" "$fx/b.c" -o "$r11/pie2" 2>"$r11/err" \
+  && fail "delivery: -fvcc-require-image-check must still refuse the -pie link" \
+  || { grep -q "fvcc-require-image-check: -pie" "$r11/err" && [ ! -e "$r11/pie2" ] && [ ! -e "$r11/pie2.d" ] \
+       && pass "delivery: -fvcc-require-image-check refuses the unchecked -pie link before anything runs" \
+       || fail "delivery: -fvcc-require-image-check -pie --dependency-file: $(head -3 "$r11/err")"; }
+#     The replay derives the foreign arities as the post-link check does
+#     (putchar:1 from its prototype), and still refuses a disagreeing one.
+"$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$r11/free" 2>"$r11/err" \
+  && "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" 2>"$r11/err" \
+  && pass "--check-image --c-unit: the foreign putchar's arity is derived from its prototype (no --foreign)" \
+  || fail "--check-image without --foreign: $(head -3 "$r11/err")"
+"$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:2 2>"$r11/err" \
+  && fail "--check-image --foreign=putchar:2 must be refused (the prototype has 1)" \
+  || { grep -q "foreign function putchar is declared with 2 arguments (--foreign), but our units' prototype has 1" "$r11/err" \
+       && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
+       || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
+#     The replay and --emit-c-unit refuse to run the frontend's host
+#     preprocessor while DEPENDENCIES_OUTPUT or SUNPRO_DEPENDENCIES is set
+#     (it would write the file named there).
+for v in DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES; do
+  rm -f "$r11/env.d" "$r11/env.s"
+  if env "$v=$r11/env.d" "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" 2>"$r11/err"; then
+    fail "--check-image with $v set must be refused"
+  elif grep -q "environment variable $v is set" "$r11/err" && [ ! -e "$r11/env.d" ]; then
+    pass "--check-image --c-unit with $v set is refused, no dependency file written"
+  else fail "--check-image with $v: $(head -3 "$r11/err"); $(ls "$r11/env.d" 2>&1)"; fi
+  if env "$v=$r11/env.d" "$cc" --emit-c-unit="$fx/a.c" -o "$r11/env.s" 2>"$r11/err"; then
+    fail "--emit-c-unit with $v set must be refused"
+  elif grep -q "environment variable $v is set" "$r11/err" && [ ! -e "$r11/env.d" ]; then
+    pass "--emit-c-unit with $v set is refused, no dependency file written"
+  else fail "--emit-c-unit with $v: $(head -3 "$r11/err")"; fi
+done
+#     Issue #39: a pure linker query (Meson's probe -Wl,--version) is not
+#     refused under -fvcc-require-image-check, gets no note and writes no
+#     output; -Wl,-v (ld goes on to link) is still refused.
+mkdir -p "$r11/probe"
+(cd "$r11/probe" && "$cc" -fvcc-require-image-check -Wl,--version > "$r11/probe.out" 2>"$r11/err") \
+  && grep -q "GNU ld\|LLD\|GNU gold\|mold" "$r11/probe.out" && ! grep -q "lean-cc" "$r11/err" && [ -z "$(ls -A "$r11/probe")" ] \
+  && pass "issue #39: -Wl,--version under -fvcc-require-image-check answers, with no note and no output" \
+  || fail "issue #39: -Wl,--version: $(head -3 "$r11/err")"
+(cd "$r11/probe" && "$cc" -fvcc-require-image-check -Wl,-v > /dev/null 2>"$r11/err") \
+  && fail "issue #39: -Wl,-v links an executable and must still be refused" \
+  || { grep -q "a link of an executable with no C compiled in this invocation" "$r11/err" && [ -z "$(ls -A "$r11/probe")" ] \
+       && pass "issue #39: -Wl,-v (not a pure query) is still refused" || fail "issue #39: -Wl,-v: $(head -3 "$r11/err")"; }
+
 # --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
 #     by gcc, linked with its foreign component (accept-env/NAME.c, by
 #     gcc), with the C library and freestanding (the check required on

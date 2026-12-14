@@ -299,11 +299,35 @@ def forDeclFunctions (tu : TranslationUnit) : Array Diagnostic :=
 
 end ForDecl
 
+/-- The environment variables with which GCC's preprocessor writes a
+dependency file that no option names. -/
+def depEnvVars : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
+
+/-- The first of `depEnvVars` set (to a nonempty value) in this process's
+environment, which the frontend's host preprocessor inherits (its
+`ExternalCpp.childEnv` does not clear them), so that it would write (or
+append to) the dependency file named there. -/
+def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) : IO (Option String) := do
+  for v in depEnvVars do
+    if let some val ← getEnv v then
+      unless val.isEmpty do return some v
+  return none
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
-when it is in the slice, and an error otherwise. -/
-def frontendSlice1 (fo : CFrontend.Options) (path : String) :
+when it is in the slice, and an error otherwise. Refused while a
+variable of `depEnvVars` is set (`depEnvSet`): the frontend's host
+preprocessor would write the dependency file it names, which nothing
+asked for. The driver refuses such a build before any step runs
+(`checkDepEnv`, with its own message); this guard covers every other
+caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
+eleventh review). `getEnv` reads the environment (the tests give
+another). -/
+def frontendSlice1 (fo : CFrontend.Options) (path : String)
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     IO (Except String Ast.Program) := do
+  if let some v ← depEnvSet getEnv then
+    return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
   let checked ← match ← ExternalCpp.probeChecked fo with
     | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
     | .ok c => pure c
