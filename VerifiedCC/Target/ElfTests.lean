@@ -1163,4 +1163,31 @@ theorem dyn_rela_tail : True := by
   run_tac expectEq (dynErr (tailF 48)) (some (.dynamic layoutMsg))
   trivial
 
+/-- A `DT_HASH` table of `n` buckets and `n` chain entries, at file
+offset 0: bucket `b` is `bucket b`, chain entry `i` is `chain i`. -/
+def bigHash (n : Nat) (bucket chain : Nat → Nat) : Elf.File × Elf.Section :=
+  let ws := [n, n] ++ (List.range n).map bucket ++ (List.range n).map chain
+  ({ dynF with bytes := ⟨(ws.flatMap (le 4)).toArray⟩ }, { ImageTests.sec0 with offset := 0, size := 4 * ws.length })
+
+def bigUnended (n : Nat) (bucket chain : Nat → Nat) : Option Nat :=
+  let (f, s) := bigHash n bucket chain
+  f.hashUnendedBucket s n n
+
+/-- **The SysV hash walk on many buckets and symbols** (PR 21's tenth
+review): 3000 buckets over one chain `i → i - 1 → … → 0`, reached
+first from its far end (bucket 0 at 2999) or from every index; then the
+same with a cycle (`1 → 2999`), found from the first bucket that reaches
+it, and a cycle no bucket reaches; a self-loop (`3 → 3`) reached from
+bucket 7, or from the last bucket only. The walks are linear
+(`hashBuckets`: each index is passed by at most one walk that ends);
+the test checks the results, not the time. -/
+theorem dyn_hash_many : True := by
+  run_tac expectEq (bigUnended 3000 (fun b => if b == 0 then 2999 else b) (fun i => i - 1)) none
+  run_tac expectEq (bigUnended 3000 (fun b => b) (fun i => i - 1)) none
+  run_tac expectEq (bigUnended 3000 (fun b => if b < 5 then 0 else b) (fun i => if i == 1 then 2999 else i - 1)) (some 5)
+  run_tac expectEq (bigUnended 3000 (fun _ => 0) (fun i => if i == 1 then 2999 else i - 1)) none
+  run_tac expectEq (bigUnended 3000 (fun b => if b == 7 then 3 else 0) (fun i => if i == 3 then 3 else 0)) (some 7)
+  run_tac expectEq (bigUnended 3000 (fun b => if b == 2999 then 3 else 0) (fun i => if i == 3 then 3 else 0)) (some 2999)
+  trivial
+
 end VerifiedCC.Target.ElfTests

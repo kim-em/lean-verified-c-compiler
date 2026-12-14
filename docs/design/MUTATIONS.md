@@ -2232,7 +2232,11 @@ first map `e_phoff` from the file (`Elf.File.phdrLoads`, `phdrAddr`:
 Linux passes the last such mapping as `AT_PHDR`), and a `DT_VERSYM`
 whenever `DT_VERNEED` or `DT_VERDEF` is present (`Elf.File.lookupTableErrors`;
 the converse was already checked), and refuses `DT_JMPREL` as the tail
-of `DT_RELA` (`Elf.File.relaLayoutOk`; GNU ld never emits it). The existing mutation
+of `DT_RELA` (`Elf.File.relaLayoutOk`; GNU ld never emits it). The
+`DT_HASH` chain walk is a structural recursion with no list of `nc`
+steps per bucket (`Elf.File.hashWalk`, `hashBuckets`,
+`hashUnendedBucket`); the existing mutation `r9-elf-hash-cycle` was
+updated for the moved text. The existing mutation
 `r9-drv-object-only` was updated for the renamed predicate.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2243,3 +2247,6 @@ of `DT_RELA` (`Elf.File.relaLayoutOk`; GNU ld never emits it). The existing muta
 | `r10-elf-versym-needed` | Target/Elf | lookupTableErrors: DT_VERNEED/DT_VERDEF without DT_VERSYM accepted | Target/ElfTests `dyn_versym_needed` | not measured |
 | `r10-elf-verdef-versym` | Target/Elf | lookupTableErrors: DT_VERDEF alone does not ask for DT_VERSYM | Target/ElfTests `dyn_versym_needed` | not measured |
 | `r10-elf-rela-tail` | Target/Elf | relaLayoutOk: DT_JMPREL as DT_RELA's tail accepted | Target/ElfTests `dyn_rela_tail` | not measured |
+| `r10-elf-hash-known-end` | Target/Elf | hashBuckets: a walk stopping at a known end taken for a cycle | Target/ElfTests `dyn_hash_many` | not measured |
+| `r10-elf-hash-last-bucket` | Target/Elf | hashUnendedBucket: the last bucket not walked | Target/ElfTests `dyn_hash_many` | not measured |
+| `r10-elf-hash-walk-bound` | Target/Elf | hashBuckets: a chain walked for fewer steps than its length | Target/ElfTests `dyn_hash_many` | not measured |

@@ -837,6 +837,38 @@ def loadBacked (s : Section) : Bool :=
 are in the file). -/
 def secWord (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
 
+/-- The walk of a `DT_HASH` chain (`s`, with `nb` buckets) from index
+`y`, at most `k` steps, stopping at index 0 or at an index known to end
+(`ends`): the index it stops at and the indices it passed, last first.
+Structural in `k`; the bound is exact, not a cap: with `k` the chain's
+length `nc`, a walk that has not stopped repeats an index (a cycle). -/
+def hashWalk (s : Section) (nb : Nat) (ends : Array Bool) : Nat → Nat → List Nat → Nat × List Nat
+  | 0, y, path => (y, path)
+  | k + 1, y, path =>
+    if y == 0 || ends.getD y false then (y, path)
+    else hashWalk s nb ends k (f.secWord s (8 + 4 * (nb + y)) 4) (y :: path)
+
+/-- The buckets `[b, b + n)` of a `DT_HASH` table (`s`, `nb` buckets, a
+chain of `nc` entries, each below `nc`), walked in order: the first
+whose chain does not end at index 0, or `none`. The indices known to
+end (`ends`) are kept, so each walk that ends passes only indices no
+earlier walk passed, and the walks take `nb + nc` steps in all (one
+that does not end takes at most `nc` and is the last): linear, with no
+list of `nc` steps made per bucket (PR 21's tenth review). Structural
+in `n`. -/
+def hashBuckets (s : Section) (nb nc : Nat) : Nat → Nat → Array Bool → Option Nat
+  | 0, _, _ => none
+  | n + 1, b, ends =>
+    let (y, path) := f.hashWalk s nb ends nc (f.secWord s (8 + 4 * b) 4) []
+    if y == 0 || ends.getD y false then
+      hashBuckets s nb nc n (b + 1) (path.foldl (fun e p => e.set! p true) ends)
+    else some b
+
+/-- The first bucket of a `DT_HASH` table (`s`, `nb` buckets, `nc`
+chain entries) whose chain does not end at index 0 (`hashBuckets`). -/
+def hashUnendedBucket (s : Section) (nb nc : Nat) : Option Nat :=
+  f.hashBuckets s nb nc nb 0 (Array.replicate nc false)
+
 /-- **The lookup and version tables are what the loader walks** (PR 21's
 seventh review). The loader reads them by address and trusts their
 counts and links; the reader checks those against the table's section,
@@ -883,21 +915,10 @@ def lookupTableErrors (strs : Section) : R Unit := do
       unless f.secWord s (8 + 4 * i) 4 < nc do throw (.dynamic s!"DT_HASH: entry {i} is no dynamic symbol")
     -- glibc follows a chain from its bucket until it finds the symbol or
     -- reaches index 0 (PR 21's ninth review): every chain a bucket
-    -- reaches ends at 0. A walk of `nc` steps that has not ended repeats
-    -- an index (a cycle, which a lookup with no match would follow
-    -- forever); the indices known to end are kept, so the walks take
-    -- `nb + nc` steps in all.
-    let mut ends := Array.replicate nc false
-    for b in List.range nb do
-      let mut y := f.secWord s (8 + 4 * b) 4
-      let mut path : List Nat := []
-      for _ in List.range nc do
-        if y == 0 || ends.getD y false then break
-        path := y :: path
-        y := f.secWord s (8 + 4 * (nb + y)) 4
-      unless y == 0 || ends.getD y false do
-        throw (.dynamic s!"DT_HASH: the chain from bucket {b} does not end at index 0")
-      for p in path do ends := ends.set! p true
+    -- reaches ends at 0, or a lookup with no match would follow a cycle
+    -- forever (`hashUnendedBucket`, linear: PR 21's tenth review).
+    if let some b := f.hashUnendedBucket s nb nc then
+      throw (.dynamic s!"DT_HASH: the chain from bucket {b} does not end at index 0")
   if let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH then
     unless s.size ≥ 16 do throw (.dynamic "DT_GNU_HASH: the table is shorter than its header")
     let nb := f.secWord s 0 4
