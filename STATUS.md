@@ -19,8 +19,8 @@ first-slice intake, linked programs, the draft C semantics and the proof
 hygiene checks are in (below); code generation for C and its proof are
 not.
 
-Milestone 4 (language slices) has started: *all the integer types* (lane
-A, below) is in the intake but for `_Bool`.
+Milestone 4 (language slices) has started: *all the integer types* (lanes
+A and A2, below) is in the intake, `_Bool` included.
 
 Milestone 5 (the driver for real builds) has started: the Autoconf,
 CMake and Meson toy projects configure, build and pass their tests with
@@ -50,7 +50,7 @@ waiting for the language slices.
   refused.
 
 - *(milestone 4, integer types)* The intake (`Slice1`, `Typed1`) accepts
-  every integer type but `_Bool`, `__int128` and `unsigned __int128`:
+  every integer type but `__int128` and `unsigned __int128`: `_Bool`,
   `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,
   `int`, `unsigned`, `long`, `unsigned long`, `long long`, `unsigned long
   long`, with the integer conversions, suffixed constants, `sizeof`,
@@ -62,8 +62,15 @@ waiting for the language slices.
   `VerifiedCC/C/SemTestsInts.lean`, intake tests
   `tests/lean/IntsTests.lean` with their mutations, difftest feature
   `+ints` (`tests/difftest/gen_ints.py`), the narrow-integer ABI test
-  `tests/abi/narrow/`, and Cerberus probes p20 to p25. Remaining:
-  `_Bool`.
+  `tests/abi/narrow/`, and Cerberus probes p20 to p25. `_Bool` (lane A2):
+  conversions to it compare with 0 (C17 6.3.1.2); a load of a byte other
+  than 0 or 1 as `_Bool` is undefined; `_Bool` arguments and results
+  follow the psABI (docs/PROFILE.md). Outside the intake: compound
+  assignment and `++`/`--` on a `_Bool`, and definitions with a `_Bool`
+  parameter (docs/C-SEMANTICS.md, *Restrictions of the supported
+  domain*). Tests: `tests/lean/BoolTests.lean`,
+  `tests/slice1/accept/toBool.c`, the `_Bool` rows of
+  `tests/abi/narrow/`, `_Bool` in `+ints`, Cerberus probes p31 and p32.
 - *(milestone 1; full flag set from milestone 5's driver work)* `lean-cc`:
   a GCC-compatible driver for real builds (`docs/DRIVER.md`): the GCC flag
   families accepted and recorded, or rejected with the reason; `-Wl,`,
