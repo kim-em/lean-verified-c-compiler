@@ -77,11 +77,15 @@ model*).
 * `Slice1.Ty.int` carries the frontend's `IntKind`; `Slice1.intKindOk`
   excludes `__int128` and `unsigned __int128`.
 * Integer-to-integer conversions (`intPromotion`, `usualArith`,
-  `assign`, `cast`) between any two of these types are in the intake;
-  their meaning is the semantics' `convInt` (C17 6.3.1.3). An argument
-  of a prototyped call is converted as if by assignment to its
-  parameter's type (C17 6.5.2.2p7), and the frontend tags it `assign`
-  (`convertAssign`). The intake also accepts the tag
+  `assign`, `cast`) between any two of these types whose target is not
+  `_Bool` are in the intake; their meaning is the semantics' `convInt`
+  (C17 6.3.1.3). An argument of a prototyped call is converted as if by
+  assignment to its parameter's type (C17 6.5.2.2p7), and the frontend
+  tags it `assign` (`convertAssign`). A conversion to `_Bool` (by
+  assignment, cast, a prototyped call's argument or a return) is tagged
+  `toBool` instead and means C17 6.3.1.2 (0 or 1), not `convInt`; an
+  integer conversion tagged otherwise with target `_Bool` is refused
+  (`Slice1.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
   `defaultArgPromotion` between integer types (`Slice1.checkConv`, with
   the same meaning, `convInt`), but the frontend makes it only for the
   arguments of a call without a prototype and the trailing arguments of

@@ -89,6 +89,7 @@ def check(text, allow=()):
             if val in ("...", "->", ".", "#"):
                 errs.append((ln, f"punctuator outside the slice: {val}"))
             elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
+                    and not (i and toks[i - 1][2] in ("if", "while", "for", "switch")) \
                     and [t[1] for t in toks[i + 2:i + 3]] == ["id"] \
                     and [t[2] for t in toks[i + 3:i + 5]] == [")", "("]:
                 errs.append((ln, "function-pointer declarator"))
@@ -108,7 +109,7 @@ def check(text, allow=()):
                 # starts with "*" (`int (*g)(int)`); after a cast
                 # (`(_Bool)(int *)&u`) or a control statement's condition
                 # (`if (c) (_Bool *)c;`) the "(" is in an expression (PR #53
-                # reviews 1 and 2).
+                # reviews 1 to 3).
                 if prev and prev[2] == ")":
                     depth, k = 0, i - 1
                     while k >= 0:
@@ -119,7 +120,11 @@ def check(text, allow=()):
                             if depth == 0:
                                 break
                         k -= 1
-                    if not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*"):
+                    # A condition of a control statement (`if (*p + 1)
+                    # (int *)p;`, PR #53 review 3) is no declarator, even
+                    # when it starts with "*".
+                    control = k >= 1 and toks[k - 1][2] in ("if", "while", "for", "switch")
+                    if control or not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*"):
                         prev = None
                 j = i + 1
                 base = []
