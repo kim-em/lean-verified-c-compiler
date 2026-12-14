@@ -170,6 +170,11 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
   | forNone => obtain ⟨⟨_, _, h, _⟩, _⟩ := hs; simp [Typed1.stmt] at h
   | breakS hb => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, typedK_breakOut hb h⟩, hs.2⟩
   | continueS hb => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, typedK_continueAt hb h⟩, hs.2⟩
+  | switchS | labelS | caseS | defaultS | gotoLeave | gotoS =>
+    obtain ⟨⟨_, _, h, _⟩, _⟩ := hs; simp [Typed1.stmt] at h
+  | gotoUB | switchEnterUB | switchUB => trivial
+  | nullSwitch => obtain ⟨⟨_, _, _, h⟩, _⟩ := hs; exact h.elim
+  | switchV | switchSkip => obtain ⟨⟨_, _, _, h, _⟩, _⟩ := hs; exact h.elim
   | retNone => exact hs.2
   | retSome =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => by

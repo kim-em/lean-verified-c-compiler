@@ -14,6 +14,8 @@ import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsInts
+import VerifiedCC.C.SemTestsJump
+import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -287,6 +289,7 @@ import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
+import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.Static

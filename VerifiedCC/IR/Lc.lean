@@ -60,7 +60,187 @@ inductive Stmt where
   `ret`). -/
   | scope (slots : List SlotId) (body : Stmt)
   | ret (v : Option AExpr)
+  /-- The statement `s` with the C label numbered `l`: only a `goto l`
+  jumps to it (`JumpTo.label`). A `switch` never does: its targets are
+  the `case` and `dflt` statements, so a lowering must give a C `case`
+  or `default` label as `case` or `dflt`, never as `label`. The labels
+  of `label`, `case` and `dflt` are numbered together (`Func.check`:
+  `0`, ..., `n - 1`), for the compiled blocks. -/
+  | label (l : Nat) (s : Stmt)
+  /-- Jump to the label `l` of the function body. `path` is the slots of
+  the scopes from the function body to the label, outermost first: the
+  compiled jump frees and allocates by it, and `Lc.Ok` checks it
+  (`Func.check`); the semantics does not read it. -/
+  | goto (l : Nat) (path : List (List SlotId))
+  /-- `switch`: jump into `body` at the `case` label whose range holds the
+  integer, or else the `default` label (C11 6.8.4.2). The `switch` counts
+  as an enclosing `block` for `exit`: `exit 0` leaves it where it is the
+  innermost enclosing `block`, `loop` or `switch`; inside a `block` or
+  `loop` nested in `body` it leaves that instead, and `exit (n + 1)`
+  there is needed to leave the `switch` (a C `break` or `continue`
+  counts the constructs between it and its target). -/
+  | switch {w : Bits} {s : Bool} (e : Expr (.int w s)) (body : Stmt)
+  /-- A `case lo ... hi` label of the enclosing `switch`, at label `l`.
+  The innermost enclosing `switch` jumps to it; a `goto` never does
+  (`JumpTo.case`): `l` only numbers its compiled block, and `gotosOk`
+  rejects a `goto l`. -/
+  | case (l : Nat) (lo hi : Int) (s : Stmt)
+  /-- The `default` label of the enclosing `switch`, at label `l`.
+  As for `case`, only the `switch` jumps to it, not a `goto l`. -/
+  | dflt (l : Nat) (s : Stmt)
   deriving Repr
+
+/-! ### Jumps
+
+A jump (`goto`, `switch`) goes to a statement inside the function body
+or the `switch` body (`seek`), as the C semantics' jumps do
+(`C.seek`): the frames of its continuation there (`PathFrame`), outermost
+first, are those of the statements around it. -/
+
+/-- What a jump goes to: label `l`, the `case` whose range holds `v`, the
+`default` label. -/
+inductive JumpTo where
+  | label (l : Nat)
+  | case (v : Int)
+  | dflt
+  deriving DecidableEq, Repr
+
+/-- A frame of the continuation of a statement inside another: the rest
+of a `seq`, a `block` (also a `switch` body's), a `loop`, a `scope` (its
+slots, not yet instances). -/
+inductive PathFrame where
+  | seq (b : Stmt)
+  | block
+  | loop (body : Stmt)
+  | scope (ss : List SlotId)
+  deriving Repr
+
+/-- The statement is the jump's target. -/
+def JumpTo.hits : JumpTo → Stmt → Bool
+  | .label l, .label l' _ => l == l'
+  | .case v, .case _ lo hi _ => decide (lo ≤ v) && decide (v ≤ hi)
+  | .dflt, .dflt _ _ => true
+  | _, _ => false
+
+/-- The first target of the jump `J` inside a statement, in order, and
+the frames of its continuation there, outermost first. The `case` and
+`default` labels of a nested `switch` are its own, so only a `goto`
+looks inside one. -/
+def seek (J : JumpTo) : Stmt → Option (List PathFrame × Stmt)
+  | .label l t => if J.hits (.label l t) then some ([], .label l t) else seek J t
+  | .case l lo hi t => if J.hits (.case l lo hi t) then some ([], .case l lo hi t) else seek J t
+  | .dflt l t => if J.hits (.dflt l t) then some ([], .dflt l t) else seek J t
+  | .seq a b => match seek J a with
+    | some (fs, t) => some (.seq b :: fs, t)
+    | none => seek J b
+  | .ite _ a b => (seek J a).orElse fun _ => seek J b
+  | .block b => (seek J b).map fun (fs, t) => (.block :: fs, t)
+  | .loop b => (seek J b).map fun (fs, t) => (.loop b :: fs, t)
+  | .scope ss b => (seek J b).map fun (fs, t) => (.scope ss :: fs, t)
+  | .switch _ b => match J with
+    | .label _ => (seek J b).map fun (fs, t) => (.block :: fs, t)
+    | _ => none
+  | _ => none
+
+/-- The target of a `switch` on `v` in its body (`C.selectCase`). -/
+def selectCase (v : Int) (body : Stmt) : Option (List PathFrame × Stmt) :=
+  (seek (.case v) body).orElse fun _ => seek .dflt body
+
+/-- The slots of the scopes among the frames. -/
+def PathFrame.scopes : List PathFrame → List (List SlotId)
+  | [] => []
+  | .scope ss :: fs => ss :: PathFrame.scopes fs
+  | _ :: fs => PathFrame.scopes fs
+
+/-- The label numbers of a statement's labels (`label`, `case`, `dflt`). -/
+def Stmt.labels : Stmt → List Nat
+  | .label l s | .case l _ _ s | .dflt l s => l :: s.labels
+  | .seq a b | .ite _ a b => a.labels ++ b.labels
+  | .block b | .loop b | .scope _ b | .switch _ b => b.labels
+  | _ => []
+
+/-- The labelled statements of `s` (`label`, `case`, `dflt`), in the
+order `seek` visits them, each with the frames of its continuation in
+`s`; those of a nested `switch` only if `sw` (as `seek` for a `goto`). -/
+def Stmt.cands (sw : Bool) : Stmt → List (List PathFrame × Stmt)
+  | .label l t => ([], .label l t) :: Stmt.cands sw t
+  | .case l lo hi t => ([], .case l lo hi t) :: Stmt.cands sw t
+  | .dflt l t => ([], .dflt l t) :: Stmt.cands sw t
+  | .seq a b => (Stmt.cands sw a).map (fun p => (.seq b :: p.1, p.2)) ++ Stmt.cands sw b
+  | .ite _ a b => Stmt.cands sw a ++ Stmt.cands sw b
+  | .block b => (Stmt.cands sw b).map (fun p => (.block :: p.1, p.2))
+  | .loop b => (Stmt.cands sw b).map (fun p => (.loop b :: p.1, p.2))
+  | .scope ss b => (Stmt.cands sw b).map (fun p => (.scope ss :: p.1, p.2))
+  | .switch _ b => if sw then (Stmt.cands sw b).map (fun p => (.block :: p.1, p.2)) else []
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ => []
+
+/-- The statement has no jump and no label (`switch`, `goto` and the
+labels). -/
+def Stmt.jumpFree : Stmt → Bool
+  | .skip | .instr _ | .exit _ | .ret _ => true
+  | .seq a b | .ite _ a b => Stmt.jumpFree a && Stmt.jumpFree b
+  | .block b | .loop b | .scope _ b => Stmt.jumpFree b
+  | .label .. | .case .. | .dflt .. | .goto .. | .switch .. => false
+
+/-- The label of a labelled statement. -/
+def Stmt.labelId : Stmt → Option Nat
+  | .label l _ | .case l _ _ _ | .dflt l _ => some l
+  | _ => none
+
+/-- The statement of a labelled statement. -/
+def Stmt.labelBody : Stmt → Option Stmt
+  | .label _ s | .case _ _ _ s | .dflt _ s => some s
+  | _ => none
+
+/-- A `case` label. -/
+def Stmt.isCase : Stmt → Bool
+  | .case .. => true
+  | _ => false
+
+/-- The `case` labels of a `switch` body, in order, with their frames. -/
+def Stmt.caseCands (body : Stmt) : List (List PathFrame × Stmt) :=
+  (body.cands false).filter (·.2.isCase)
+
+/-- The range of a `case` label. -/
+def Stmt.caseRange : Stmt → Int × Int
+  | .case _ lo hi _ => (lo, hi)
+  | _ => (0, 0)
+
+/-- The scopes of a jump's path (outermost first) that it does not
+leave, the slots `S` of the scopes around the jump given: those up to
+the first that is not among them. -/
+def keptScopes (S : List SlotId) (path : List (List SlotId)) : List (List SlotId) :=
+  path.takeWhile fun ss => ss.all (· ∈ S)
+
+/-- The slots of the kept scopes, innermost first. -/
+def keptSlots (S : List SlotId) (path : List (List SlotId)) : List SlotId :=
+  (keptScopes S path).reverse.flatten
+
+/-- `v` is a value of `.int w s` (`IR.constVal` of its bit pattern). -/
+def caseFits (w : Bits) (s : Bool) (v : Int) : Bool :=
+  (if s then (BitVec.ofInt w.n v).toInt else ((BitVec.ofInt w.n v).toNat : Int)) == v
+
+/-- Every `goto` of `s` goes to a label of the function body `body`,
+with the scopes on the way to it (`Stmt.goto`'s `path`), and the scopes
+it keeps are, in order, scopes around it (`S`, their slots innermost
+first), and those it enters are not: so the instances its compiled code
+keeps are those the `Lc` jump keeps, in the same order, and those it
+allocates are not live. -/
+def Stmt.gotosOk (body : Stmt) (S : List SlotId) : Stmt → Bool
+  | .goto l path => match seek (.label l) body with
+    | some (fs, _) => PathFrame.scopes fs == path && S.filter (· ∈ keptSlots S path) == keptSlots S path &&
+        (path.drop (keptScopes S path).length).flatten.all (· ∉ S)
+    | none => false
+  | .label _ t => Stmt.gotosOk body S t
+  | .case _ _ _ t => Stmt.gotosOk body S t
+  | .dflt _ t => Stmt.gotosOk body S t
+  | .block t => Stmt.gotosOk body S t
+  | .loop t => Stmt.gotosOk body S t
+  | .scope ss t => Stmt.gotosOk body (ss ++ S) t
+  | .switch _ t => Stmt.gotosOk body S t
+  | .seq a b => Stmt.gotosOk body S a && Stmt.gotosOk body S b
+  | .ite _ a b => Stmt.gotosOk body S a && Stmt.gotosOk body S b
+  | .skip | .instr _ | .exit _ | .ret _ => true
 
 /-- A function definition. The parameters are slots, allocated and
 initialised from the arguments at entry (C11 6.9.1p10). -/
@@ -193,6 +373,9 @@ def Stmt.slotRefs : Stmt → List SlotId
   | .ite c a b => c.slotRefs ++ a.slotRefs ++ b.slotRefs
   | .block b | .loop b | .scope _ b => b.slotRefs
   | .ret (some e) => e.2.slotRefs
+  | .goto _ _ => []
+  | .label _ b | .case _ _ _ b | .dflt _ b => b.slotRefs
+  | .switch e b => e.slotRefs ++ b.slotRefs
 
 /-- The temporaries a statement mentions, with their types. -/
 def Stmt.temps : Stmt → List (Nat × Sty)
@@ -202,12 +385,15 @@ def Stmt.temps : Stmt → List (Nat × Sty)
   | .ite c a b => c.temps ++ a.temps ++ b.temps
   | .block b | .loop b | .scope _ b => b.temps
   | .ret (some e) => e.2.temps
+  | .goto _ _ => []
+  | .label _ b | .case _ _ _ b | .dflt _ b => b.temps
+  | .switch e b => e.temps ++ b.temps
 
 /-- The slots the statement's `scope`s allocate, each occurrence. -/
 def Stmt.binders : Stmt → List SlotId
-  | .skip | .exit _ | .ret _ | .instr _ => []
+  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ => []
   | .seq a b | .ite _ a b => a.binders ++ b.binders
-  | .block b | .loop b => b.binders
+  | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => b.binders
   | .scope ss b => ss ++ b.binders
 
 /-- Every `exit` leaves only enclosing `block`s and `loop`s (`depth` of
@@ -218,14 +404,19 @@ def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .instr i => i.sigOk
   | .seq a b | .ite _ a b => a.check ret depth && b.check ret depth
   | .block b | .loop b => b.check ret (depth + 1)
-  | .scope _ b => b.check ret depth
+  | .switch (w := w) (s := sg) _ b => b.check ret (depth + 1) &&
+      b.caseCands.all fun c => caseFits w sg c.2.caseRange.1 && caseFits w sg c.2.caseRange.2
+  | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b => b.check ret depth
   | .exit n => decide (n < depth)
   | .ret v => v.map (·.1) == ret
+  | .goto _ _ => true
 
 /-- The checks of one function: its slot declarations are distinct and
 aligned, its parameters and its scopes' slots are declared slots, each
 bound once, the parameters have the signature's types, and its body
-passes `Stmt.check`. (Temporaries are identified with their types,
+passes `Stmt.check`; its labels are `0`, ..., `n - 1`, each once (the
+linearised code's blocks of the labelled statements), and every `goto`
+passes `Stmt.gotosOk`. (Temporaries are identified with their types,
 `ATemp`, so a number used at two types is two temporaries; and a slot
 that is not declared has no instance, so naming one is undefined
 behaviour of the instruction, not an ill-formed function. Neither is
@@ -236,7 +427,9 @@ def Func.check (f : Func) : Bool :=
   ids.Nodup && f.slots.all (0 < ·.align) &&
   bound.Nodup && bound.all (· ∈ ids) &&
   f.params.map (·.2) == f.sig.params &&
-  f.body.check f.sig.ret 0
+  f.body.check f.sig.ret 0 &&
+  f.body.labels.Nodup && f.body.labels.all (· < f.body.labels.length) &&
+    (List.range f.body.labels.length).all (· ∈ f.body.labels) && Stmt.gotosOk f.body [] f.body
 
 /-- The checks of a unit: its functions' names are distinct, and each
 function is well formed. -/

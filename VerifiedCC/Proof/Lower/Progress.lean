@@ -80,6 +80,32 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       cases he : e.2.eval (a.ctx us) a.temps with
       | none => exact ⟨_, _, .retSomeUB he⟩
       | some v => exact ⟨_, _, .retSome he⟩
+  | label => exact ⟨_, _, .labelS⟩
+  | case => exact ⟨_, _, .caseS⟩
+  | dflt => exact ⟨_, _, .dfltS⟩
+  | goto l path =>
+    obtain ⟨fs, t, hs, hd⟩ := hc (.goto l path) (kflat K).1 rfl
+    by_cases hl : ∃ b ∈ K.scopes, b ∉ (Lc.keptPart a K.scopes fs K.base).1.scopes
+    · exact ⟨_, _, .gotoLeave hs rfl hl⟩
+    · have hl' : ∀ b ∈ K.scopes, b ∈ (Lc.keptPart a K.scopes fs K.base).1.scopes := fun b hb =>
+        Classical.byContradiction fun hn => hl ⟨b, hb, hn⟩
+      by_cases he : ∃ a' m' k', Lc.Enter a m (Lc.keptPart a K.scopes fs K.base).2
+          (Lc.keptPart a K.scopes fs K.base).1 a' m' k'
+      · obtain ⟨a', m', k', he⟩ := he; exact ⟨_, _, .gotoS hs rfl hl' he⟩
+      · obtain ⟨pre, hpre⟩ := Lc.keptPart_suffix a K.scopes (rfl : Lc.keptPart a K.scopes fs K.base = _)
+        exact ⟨_, _, .gotoUB hs rfl hl' (fun ss hss => hd ss (by rw [hpre]; exact List.mem_append_right _ hss)) he⟩
+  | switch e body =>
+    have hd := hc (.switch e body) (kflat K).1 rfl
+    by_cases hv : ∃ n, e.eval (a.ctx us) a.temps = some (.int n)
+    · obtain ⟨n, hv⟩ := hv
+      cases hsel : Lc.selectCase n body with
+      | none => exact ⟨_, _, .switchSkip hv hsel⟩
+      | some p =>
+        obtain ⟨fs, t⟩ := p
+        by_cases he : ∃ a' m' k', Lc.Enter a m fs (.block K) a' m' k'
+        · obtain ⟨a', m', k', he⟩ := he; exact ⟨_, _, .switchV hv hsel he⟩
+        · exact ⟨_, _, .switchEnterUB hv hsel (hd n fs t hsel) he⟩
+    · exact ⟨_, _, .switchUB fun n h => hv ⟨n, h⟩⟩
 
 /-- A returning activation with no step: C, at the related state, is
 stuck. -/

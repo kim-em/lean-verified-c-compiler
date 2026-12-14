@@ -60,13 +60,15 @@ theorem succ_condStmt {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {c : Ast.Ex
 
 theorem succ_loopTest {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {c : Ast.Expr} (h : Typed1.expr Y c = true)
     (hs : Typed1.isScalar c = true) :
-    Succ (loopTest X c) (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = []) := by
+    Succ (loopTest X c) (fun r => (∀ r' d, 0 < d → r.check r' d = true) ∧ r.binders = [] ∧ r.jumpFree = true) := by
   unfold loopTest
-  refine Succ.bind (succ_condStmt hc h hs) fun ⟨sc, w, sg, ec⟩ hr => Succ.pure ⟨fun r' d hd => ?_, ?_⟩
+  refine Succ.bind (succ_condStmt hc h hs) fun ⟨sc, w, sg, ec⟩ hr => Succ.pure ⟨fun r' d hd => ?_, ?_, ?_⟩
   · show (sc.check r' d && (true && decide (0 < d))) = true
     rw [hr.1]; simp [hd]
   · show sc.binders ++ ([] ++ []) = []
-    rw [hr.2]; rfl
+    rw [hr.2.1]; rfl
+  · show (sc.jumpFree && (true && true)) = true
+    rw [hr.2.2]; rfl
 
 theorem succ_zeroStores (base : Expr .ptr) {es : Nat} (hb : (bitsOf (8 * es)).isSome = true) :
     ∀ n off, Succ (zeroStores base es off n) (· = [])
@@ -178,6 +180,13 @@ theorem seqList_binders : ∀ l : List Lc.Stmt, (seqList l).binders = l.flatMap 
     show st.binders ++ (seqList (st' :: l)).binders = _
     rw [seqList_binders (st' :: l)]; simp
 
+theorem seqList_jumpFree : ∀ l : List Lc.Stmt, (seqList l).jumpFree = l.all (·.jumpFree)
+  | [] => rfl
+  | [st] => by simp [seqList]
+  | st :: st' :: l => by
+    show (st.jumpFree && (seqList (st' :: l)).jumpFree) = _
+    rw [seqList_jumpFree (st' :: l)]; simp
+
 theorem StOk.check {st : Lc.Stmt} (h : StOk st) (r : Option Sty) (d : Nat) : st.check r d = true := h.1 r d
 
 theorem succ_mapM_all {α β : Type} {f : α → LM β} {R : β → Prop} :
@@ -205,7 +214,7 @@ def RetOk (ret : QualType) (sret : Option Sty) : Prop :=
 /-- A lowered statement: it passes `Stmt.check` at every depth, and its
 scopes bind the slots of the source's blocks' objects, in order. -/
 def SOk (sret : Option Sty) (X : SCtx) (s : Ast.Stmt) (st : Lc.Stmt) : Prop :=
-  (∀ d, st.check sret d = true) ∧ st.binders = (Typed1.blockVars s).filterMap X.E.slotOf
+  (∀ d, st.check sret d = true) ∧ st.binders = (Typed1.blockVars s).filterMap X.E.slotOf ∧ st.jumpFree = true
 
 mutual
 /-- **Statements**: lowering a `Typed1` statement succeeds, with a
@@ -215,7 +224,7 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
   | X, .expr e, hc, h => by
     simp only [Typed1.stmt] at h
     rw [stmt]
-    exact Succ.mono (succ_exprStmt hc h) fun r h' => ⟨fun d => h'.check _ d, by simp [h'.2, Typed1.blockVars]⟩
+    exact Succ.mono (succ_exprStmt hc h) fun r h' => ⟨fun d => h'.check _ d, by simp [h'.2.1, Typed1.blockVars], h'.2.2⟩
   | X, .init x steps, hc, h => by
     simp only [Typed1.stmt] at h
     split at h
@@ -228,59 +237,66 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
       dsimp only
       subst hlt
       simp only [List.all_eq_true] at h
-      refine Succ.bind (succ_mapM_all fun st hst => succ_initStep hc (h st hst)) fun ss hss => Succ.pure ⟨?_, ?_⟩
+      refine Succ.bind (succ_mapM_all fun st hst => succ_initStep hc (h st hst)) fun ss hss => Succ.pure ⟨?_, ?_, ?_⟩
       · intro d; rw [seqList_check]; simp only [List.all_eq_true]; exact fun st hst => (hss st hst).check _ d
       · rw [seqList_binders]; simp only [Typed1.blockVars, List.filterMap_nil]
-        simp only [List.flatMap_eq_nil_iff]; exact fun st hst => (hss st hst).2
+        simp only [List.flatMap_eq_nil_iff]; exact fun st hst => (hss st hst).2.1
+      · rw [seqList_jumpFree]; simp only [List.all_eq_true]; exact fun st hst => (hss st hst).2.2
     · cases h
   | X, .block xs body, hc, h => by
     simp only [Typed1.stmt, Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨hxs, hb⟩ := h
     rw [stmt]
     refine Succ.bind (succ_mapM_filterMap (g := X.E.slotOf) fun x hx => ?_) fun ss hss =>
-      Succ.bind (stmts_succ hr X body hc hb) fun b hb' => Succ.pure ⟨fun d => hb'.1 d, ?_⟩
+      Succ.bind (stmts_succ hr X body hc hb) fun b hb' => Succ.pure ⟨fun d => hb'.1 d, ?_, hb'.2.2⟩
     · obtain ⟨sl, hs⟩ := Option.isSome_iff_exists.mp (hc.E.slot x (hxs x hx))
       rw [hs]; exact Succ.pure rfl
     · show ss ++ b.binders = _
-      rw [hss, hb'.2]; simp [Typed1.blockVars]
+      rw [hss, hb'.2.1]; simp [Typed1.blockVars]
   | X, .ite c t e, hc, h => by
     simp only [Typed1.stmt, Bool.and_eq_true, and_assoc] at h
     obtain ⟨hcc, hs, ht, he⟩ := h
     rw [stmt]
     refine Succ.bind (succ_condStmt hc hcc hs) fun ⟨sc, _, _, _⟩ hsc => ?_
     refine Succ.bind (stmt_succ hr X t hc ht) fun t' ht' => Succ.bind (stmt_succ hr X e hc he) fun e' he' =>
-      Succ.pure ⟨fun d => ?_, ?_⟩
+      Succ.pure ⟨fun d => ?_, ?_, ?_⟩
     · show (sc.check sret d && (t'.check sret d && e'.check sret d)) = true
       rw [hsc.check, ht'.1, he'.1]; rfl
     · show sc.binders ++ (t'.binders ++ e'.binders) = _
-      rw [hsc.2, ht'.2, he'.2]; simp [Typed1.blockVars]
+      rw [hsc.2.1, ht'.2.1, he'.2.1]; simp [Typed1.blockVars]
+    · show (sc.jumpFree && (t'.jumpFree && e'.jumpFree)) = true
+      rw [hsc.2.2, ht'.2.2, he'.2.2]; rfl
   | X, .while c b, hc, h => by
     simp only [Typed1.stmt, Bool.and_eq_true, and_assoc] at h
     obtain ⟨hcc, hs, hb⟩ := h
     rw [stmt]
     refine Succ.bind (succ_loopTest hc hcc hs) fun test ht =>
-      Succ.bind (stmt_succ hr X.loopBody b hc.loopBody hb) fun b' hb' => Succ.pure ⟨fun d => ?_, ?_⟩
+      Succ.bind (stmt_succ hr X.loopBody b hc.loopBody hb) fun b' hb' => Succ.pure ⟨fun d => ?_, ?_, ?_⟩
     · show (test.check sret (d + 1) && b'.check sret (d + 1 + 1)) = true
       rw [ht.1 _ _ (by omega), hb'.1]; rfl
     · show test.binders ++ b'.binders = _
-      rw [ht.2, hb'.2]; simp [Typed1.blockVars]; rfl
+      rw [ht.2.1, hb'.2.1]; simp [Typed1.blockVars]; rfl
+    · show (test.jumpFree && b'.jumpFree) = true
+      rw [ht.2.2, hb'.2.2]; rfl
   | X, .ret (some e), hc, h => by
     simp only [Typed1.stmt, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
     obtain ⟨he, hs, hte⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     rw [stmt]
-    refine Succ.bind (succ_sub' (rvalue_succ hc.E e he)) fun ⟨s, v⟩ ⟨hv, hst⟩ => Succ.pure ⟨fun d => ?_, ?_⟩
+    refine Succ.bind (succ_sub' (rvalue_succ hc.E e he)) fun ⟨s, v⟩ ⟨hv, hst⟩ => Succ.pure ⟨fun d => ?_, ?_, ?_⟩
     · obtain ⟨v', rfl, hv'⟩ := hv τ (hte.trans hτ)
       show (s.check sret d && (some v'.1 == sret)) = true
       rw [hst.check, hv', hr.1 τ hτ]; simp
     · show s.binders ++ [] = _
-      rw [hst.2]; simp [Typed1.blockVars]
+      rw [hst.2.1]; simp [Typed1.blockVars]
+    · show (s.jumpFree && true) = true
+      rw [hst.2.2]; rfl
   | X, .ret none, _, h => by
     simp only [Typed1.stmt] at h
     rw [stmt]
-    exact Succ.pure ⟨fun d => by show (none == sret) = true; rw [hr.2 h]; rfl, by simp [Typed1.blockVars]; rfl⟩
+    exact Succ.pure ⟨fun d => by show (none == sret) = true; rw [hr.2 h]; rfl, by simp [Typed1.blockVars]; rfl, rfl⟩
   | X, .null, _, _ => by
-    rw [stmt]; exact Succ.pure ⟨fun _ => rfl, by simp [Typed1.blockVars]; rfl⟩
+    rw [stmt]; exact Succ.pure ⟨fun _ => rfl, by simp [Typed1.blockVars]; rfl, rfl⟩
   | _, (.doWhile _ _), _, h => by simp [Typed1.stmt] at h
   | _, (.for _ _ _), _, h => by simp [Typed1.stmt] at h
   | _, (.switch _ _), _, h => by simp [Typed1.stmt] at h
@@ -294,26 +310,28 @@ theorem stmt_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : Re
 theorem stmts_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : RetOk ret sret) :
     ∀ (X : SCtx) (ss : Array Ast.Stmt), SCompat X Y → Typed1.stmts Y ret ss = true →
       Succ (stmts X ss) (fun st => (∀ d, st.check sret d = true) ∧
-        st.binders = (Typed1.blockVarsArr ss).filterMap X.E.slotOf)
+        st.binders = (Typed1.blockVarsArr ss).filterMap X.E.slotOf ∧ st.jumpFree = true)
   | X, ⟨ss⟩, hc, h => by
     rw [stmts]
     simp only [Typed1.stmts] at h
-    refine Succ.bind (stmtList_succ hr X ss hc h) fun l hl => Succ.pure ⟨fun d => ?_, ?_⟩
+    refine Succ.bind (stmtList_succ hr X ss hc h) fun l hl => Succ.pure ⟨fun d => ?_, ?_, ?_⟩
     · rw [seqList_check]; simp only [List.all_eq_true]; exact fun st hst => hl.1 st hst d
-    · rw [seqList_binders, hl.2]; rfl
+    · rw [seqList_binders, hl.2.1]; rfl
+    · rw [seqList_jumpFree]; simp only [List.all_eq_true]; exact hl.2.2
 
 theorem stmtList_succ {Y : Typed1.Ctx} {ret : QualType} {sret : Option Sty} (hr : RetOk ret sret) :
     ∀ (X : SCtx) (ss : List Ast.Stmt), SCompat X Y → Typed1.stmtList Y ret ss = true →
       Succ (stmtList X ss) (fun l => (∀ st ∈ l, ∀ d, st.check sret d = true) ∧
-        l.flatMap (·.binders) = (Typed1.blockVarsList ss).filterMap X.E.slotOf)
-  | X, [], _, _ => by rw [stmtList]; exact Succ.pure ⟨by simp, by simp [Typed1.blockVarsList]⟩
+        l.flatMap (·.binders) = (Typed1.blockVarsList ss).filterMap X.E.slotOf ∧ ∀ st ∈ l, st.jumpFree = true)
+  | X, [], _, _ => by rw [stmtList]; exact Succ.pure ⟨by simp, by simp [Typed1.blockVarsList], by simp⟩
   | X, st :: ss, hc, h => by
     simp only [Typed1.stmtList, Bool.and_eq_true] at h
     rw [stmtList]
     exact Succ.bind (stmt_succ hr X st hc h.1) fun s hs => Succ.bind (stmtList_succ hr X ss hc h.2) fun l hl =>
       Succ.pure ⟨by
         intro x hx; simp at hx; exact hx.elim (fun e => e ▸ hs.1) (fun hx => hl.1 x hx), by
-        simp [Typed1.blockVarsList, hs.2, hl.2]⟩
+        simp [Typed1.blockVarsList, hs.2.1, hl.2.1], by
+        intro x hx; simp at hx; exact hx.elim (fun e => e ▸ hs.2.2) (fun hx => hl.2.2 x hx)⟩
 end
 
 end VerifiedCC.Proof.Lower

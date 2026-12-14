@@ -522,11 +522,15 @@ or xor eq ltu` on integers) and `Stmt` (`load`/`store` at `u8`, `i64`,
 `||` is `ite`; `(int)` on the small non-negative values returned is the
 identity; the loop bounds `i < 2` and `i < sizeof p` are on non-negative
 values, where `ltu` agrees with `<`; the null pointer is `intToPtr 0`
-(`Examples.null_add_zero_ub`). Every probe except p18 is in the overlap.
-p18 uses relational pointer comparison (`&x < &y`), which the spike lacks
+(`Examples.null_add_zero_ub`). Every probe except p18 and p20-p30 is in
+the overlap. p18 uses relational pointer comparison (`&x < &y`), which the spike lacks
 (`ptrEq` is its only pointer comparison). It is marked
 `// overlap: outside`, carries a `// c11-expectation:` line instead of a
 spike verdict, and is not counted as an agreement or a disagreement.
+p26-p30 (milestone 4) use `switch`, labels and `goto`, which the spike
+lacks; they are outside the overlap in the same way, and their C11
+expectations are those of the C semantics (`VerifiedCC/C/Step.lean`,
+docs/C-SEMANTICS.md, *`switch`, labels and `goto`*).
 
 Probes p20 to p25 (milestone 4, the integer-types slice) are outside the
 overlap too: the spike has only 64-bit integers and no shifts or
@@ -572,12 +576,18 @@ allocator puts the objects.
 | p17_onepast_eq_char | `&x+1 == &y \|\| &y+1 == &x`, `char` | none, always 0 (`not_mayAlias_one_byte`, `ptrEq_one_byte`) | none | `Specified(0)`, `Specified(1)` | agree, values differ (5) |
 | p18_relational_diff_objects | `&x < &y` | outside the overlap; C11 expectation every (6.5.8p5) | none | `Specified(0)` | outside the overlap, not counted (6) |
 | p19_unexposed_guess | `*(long*)((uintptr_t)&x - 8)`, unexposed `y` there | every (`IntToPtr.none`; `int_root_unexposed`) | every | `UB043_indirection_invalid_value` | agree |
+| p26_switch_duff | Duff's device, `n = 5` | outside the overlap; C11 expectation none, 5 (6.8.4.2; `duff_case_in_loop`) | none | `Specified(5)` | outside the overlap, not counted |
+| p27_goto_past_init | `goto` into a block past `int x = 1;`, `if (x)` | outside the overlap; C11 expectation every (6.8.6.1, 6.2.4p6; `Step.condUB`) | every | `UB_CERB004_unspecified__if` | outside the overlap, not counted |
+| p28_switch_indet | `switch` on an uninitialised `int` | outside the overlap; C11 expectation every (6.7.9p10; `Step.switchUB`) | every | `UB_CERB004_unspecified__switch` | outside the overlap, not counted |
+| p29_goto_back_reenter | backward `goto` out of a block and in again | outside the overlap; C11 expectation none, 3 (6.8.6.1, 6.2.4p6) | none | `Specified(3)` | outside the overlap, not counted |
+| p30_switch_continue | `continue`/`break` in a `switch` in a `for` loop | outside the overlap; C11 expectation none, 312 (6.8.6.2, 6.8.6.3) | none | `Specified(312)` | outside the overlap, not counted |
 
-Summary (also printed by the script): 19 probes, 18 in the overlap. Of
+Summary (also printed by the script): 30 probes, 18 in the overlap. Of
 those, 15 agree on the category (p15 and p17 permit different values) and
 3 are known disagreements: p04 (Cerberus explores one placement) and p07,
 p09 (Cerberus more permissive than C11). p18 is outside the overlap; its
-C11 expectation (`every`) differs from Cerberus's `none`. None was
+C11 expectation (`every`) differs from Cerberus's `none`. p20-p30 are
+outside the overlap; each C11 expectation is Cerberus's category. None was
 unsupported or hit the bound, and every result matches
 `tests/cerberus/EXPECTED`.
 

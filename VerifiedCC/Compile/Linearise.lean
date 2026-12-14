@@ -28,11 +28,24 @@ structured statements become basic blocks, one per straight-line run.
   instance still allocated (open scopes innermost first, then the
   parameters, as the C semantics does), so no `free` precedes it.
 * Falling off the end of the body is `ret none`.
+* A labelled statement (`label`, `case`, `dflt`, at `Lc` label `l`) is
+  a jump to block `l`, which runs its statement.
+* `goto l path` frees the instances of the enclosing scopes it leaves
+  (those not among the scopes of `path` it stays in, `Lc.keptScopes`),
+  with one `free`, allocates the scopes of `path` it enters, one
+  `alloc` each, outermost first, and jumps to block `l`.
+* `switch e body` is a compare chain: for each `case lo ... hi` label of
+  `body` in order, a `branch` on `lo ≤ e ∧ e ≤ hi` to the code that
+  enters the scopes on the way to the label and jumps to it; then the
+  `default` label, or after the `switch`. `exit 0` inside `body` goes
+  after the `switch`.
 
 Every block has no parameters and every edge no arguments (temporaries
-are mutable until SSA construction, milestone 7). Labels are allocated
-from a counter; the entry block is always a fresh block, so it is no
-jump's target.
+are mutable until SSA construction, milestone 7). The labels of the
+labelled statements are their `Lc` labels, `0`, ..., `n - 1`
+(`Lc.Func.check`); the other labels are allocated from a counter from
+`n`; the entry block is always a fresh block, so it is no jump's
+target.
 
 An `exit` with fewer enclosing constructs than it names, which `Lc.Ok`
 rules out, becomes `ret none`, so the output is well formed for every
@@ -95,6 +108,56 @@ def exitTail : List Ctl → Nat → List SlotId → Tail
   | .target l :: _, 0, acc => (freeOf acc, goto l)
   | .target _ :: env, n + 1, acc => exitTail env n acc
 
+/-- The slots of the scopes in `env`, innermost first. -/
+def scopeSlots : List Ctl → List SlotId
+  | [] => []
+  | .scope ss :: env => ss ++ scopeSlots env
+  | .target _ :: env => scopeSlots env
+
+/-- Allocate the slots of the scopes `sss`, outermost first, one `alloc`
+each, as `Lc`'s jumps enter them (`Lc.Enter`). -/
+def allocs (sss : List (List SlotId)) : List Cfg.Inst := sss.map .alloc
+
+/-- Enter the scopes `sss`, then jump to `l`. -/
+def enterTail (sss : List (List SlotId)) (l : Label) : Tail := (allocs sss, goto l)
+
+/-- Whether the integer `e` is in `lo ... hi`. -/
+def caseTest {w : Bits} {s : Bool} (e : Expr (.int w s)) (lo hi : Int) : Expr .cint :=
+  .bin .and (.cmp .ge e (.const (BitVec.ofInt w.n lo))) (.cmp .le e (.const (BitVec.ofInt w.n hi)))
+
+/-- A compare chain: each test in turn, jumping to its code if it holds,
+and to `fb` if none does. -/
+def chain : List (Expr .cint × Tail) → Tail → St → Tail × St
+  | [], fb, st => (fb, st)
+  | (c, tt) :: cs, fb, st =>
+    let r := chain cs fb st
+    let lr := mat r.1 r.2
+    let lt := mat tt lr.2
+    (([], .branch c ⟨lt.1, []⟩ ⟨lr.1, []⟩), lt.2)
+
+/-- The test of a `case` label, and its code: enter the scopes on its
+path, then jump to it. -/
+def caseEntry {w : Bits} {s : Bool} (e : Expr (.int w s)) (p : List Lc.PathFrame × Lc.Stmt) :
+    Expr .cint × Tail :=
+  (caseTest e p.2.caseRange.1 p.2.caseRange.2, enterTail (Lc.PathFrame.scopes p.1) (p.2.labelId.getD 0))
+
+/-- The tests of a `switch` on `e` with body `body`: one per `case`
+label, in order (`Lc.Stmt.caseCands`); with no `case` label, one test
+of `e` alone, so that `e` is evaluated (and a `switch` on what is not
+an integer is undefined, as in `Lc`). -/
+def switchTests {w : Bits} {s : Bool} (e : Expr (.int w s)) (body : Lc.Stmt) (fb : Tail) :
+    List (Expr .cint × Tail) :=
+  match body.caseCands with
+  | [] => [(.cmp .eq e e, fb)]
+  | cs => cs.map (caseEntry e)
+
+/-- Where a `switch` goes when no `case` label matches: its `default`
+label (`Lc.seek .dflt`), or after the `switch`. -/
+def switchFallback (body : Lc.Stmt) (after : Label) : Tail :=
+  match Lc.seek .dflt body with
+  | some (fs, t) => enterTail (Lc.PathFrame.scopes fs) (t.labelId.getD 0)
+  | none => ([], goto after)
+
 /-- Compile `s`, in the enclosing constructs `env`, in front of the code
 `k` that follows it, from the blocks built so far. -/
 def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
@@ -123,10 +186,31 @@ def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
     let tb := go body (.scope ss :: env) (.free ss :: k.1, k.2) s
     ((.alloc ss :: tb.1.1, tb.1.2), tb.2)
   | .ret v, _, _, s => (([], .ret v), s)
+  | .label l b, env, k, s =>
+    let r := go b env k s
+    (([], goto l), emit l r.1 r.2)
+  | .case l _ _ b, env, k, s =>
+    let r := go b env k s
+    (([], goto l), emit l r.1 r.2)
+  | .dflt l b, env, k, s =>
+    let r := go b env k s
+    (([], goto l), emit l r.1 r.2)
+  | .goto l path, env, _, s =>
+    let S := scopeSlots env
+    ((freeOf (S.filter (· ∉ Lc.keptSlots S path)) ++ allocs (path.drop (Lc.keptScopes S path).length), goto l), s)
+  | .switch e body, env, k, s =>
+    let l := mat k s
+    let tb := go body (.target l.1 :: env) ([], goto l.1) l.2
+    chain (switchTests e body (switchFallback body l.1)) (switchFallback body l.1) tb.2
+
+/-- The first label after those of the statement's labels (which are
+`Cfg` labels of the blocks of their statements; `Lc.Ok` asks them to be
+`0`, ..., `n - 1`). -/
+def firstLabel (b : Lc.Stmt) : Label := b.labels.length
 
 /-- The function body's blocks and entry label. -/
 def body (b : Lc.Stmt) : Label × St :=
-  let t := go b [] ([], .ret none) ⟨0, []⟩
+  let t := go b [] ([], .ret none) ⟨firstLabel b, []⟩
   (t.2.next, emit t.2.next t.1 (fresh t.2).2)
 
 end Linearise

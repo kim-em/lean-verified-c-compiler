@@ -55,6 +55,8 @@ inductive ExprCont where
   /-- An initialiser of the subobject at offset `off`, of type `ty`, of
   the automatic object `b` (C11 6.7.9p11, 6.8p3). -/
   | init (b : BlockId) (off : Nat) (ty : QualType)
+  /-- The controlling expression of `switch (e) body` (C11 6.8.4.2). -/
+  | switchCond (body : Stmt)
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -75,28 +77,146 @@ inductive Cont where
   type `ty` (the frontend's `InitStep`s, of disjoint subobjects, taken in
   any order). -/
   | initRest (b : BlockId) (ty : QualType) (steps : List InitStep) (k : Cont)
+  /-- After the body of a `switch` (C11 6.8.4.2): `break` inside it
+  continues with `k` (6.8.6.3p2). -/
+  | endSwitch (k : Cont)
 
 /-- The blocks whose lifetimes end when the activation returns. -/
 def Cont.scopes : Cont → List BlockId
   | .stop => []
-  | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ k | .initRest _ _ _ k => k.scopes
+  | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ k | .initRest _ _ _ k | .endSwitch k => k.scopes
   | .endBlock bs k => bs ++ k.scopes
 
 /-- `break` (C11 6.8.6.3): the blocks it leaves, and the continuation
-after the innermost loop. -/
+after the innermost loop or `switch`. -/
 def Cont.breakOut : Cont → Option (List BlockId × Cont)
   | .stop => none
   | .seq _ k | .initRest _ _ _ k => k.breakOut
   | .endBlock bs k => k.breakOut.map fun (bs', k') => (bs ++ bs', k')
-  | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ k => some ([], k)
+  | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ k | .endSwitch k => some ([], k)
 
 /-- `continue` (C11 6.8.6.2): the blocks it leaves, and the innermost
-loop's continuation, as at the end of its body. -/
+loop's continuation, as at the end of its body. A `switch` is no loop:
+`continue` inside one continues its innermost enclosing loop. -/
 def Cont.continueAt : Cont → Option (List BlockId × Cont)
   | .stop => none
-  | .seq _ k | .initRest _ _ _ k => k.continueAt
+  | .seq _ k | .initRest _ _ _ k | .endSwitch k => k.continueAt
   | .endBlock bs k => k.continueAt.map fun (bs', k') => (bs ++ bs', k')
   | k@(.loopWhile ..) | k@(.loopDo ..) | k@(.loopFor ..) => some ([], k)
+
+/-! ### Jumps: `goto`, and the `case` labels of a `switch`
+
+A jump (C11 6.8.6.1, 6.8.4.2p4) goes to a statement inside the function
+body or the `switch` body (its *target*), and continues as if that
+statement had been reached in order: the continuation is that of the
+target's position (`seek`, `PathFrame`). On the way out, the blocks the
+jump leaves end (6.2.4p6: execution of the block ends); on the way in,
+the blocks it enters begin, with new instances of their objects, of
+indeterminate value (6.2.4p6, 6.7.9p10: the declarations jumped over do
+not run, 6.8p3); the blocks it neither leaves nor enters (those
+enclosing both the jump and the target) stay, with their objects'
+values. -/
+
+/-- What a jump goes to: the statement labelled `l` (6.8.6.1), the
+`case` label of the innermost `switch` whose range holds `v` (6.8.4.2p4;
+a GNU range `case lo ... hi` holds `lo` to `hi`), or its `default` label
+(6.8.4.2p5). -/
+inductive JumpTo where
+  | label (l : String)
+  | case (v : Int)
+  | dflt
+  deriving DecidableEq, Repr
+
+/-- The statement is the jump's target. -/
+def JumpTo.hits : JumpTo → Stmt → Bool
+  | .label l, .label l' _ => l == l'
+  | .case v, .case lo hi _ => decide (lo ≤ v) && decide (v ≤ hi)
+  | .dflt, .default _ => true
+  | _, _ => false
+
+/-- A frame of the continuation of a statement inside another, without
+its blocks' objects: the rest of a compound statement, a block (with
+its objects' names), the end of a loop's body, of a `switch` body. -/
+inductive PathFrame where
+  | seq (rest : List Stmt)
+  | block (xs : List String)
+  | loopWhile (c : Ast.Expr) (body : Stmt)
+  | loopDo (body : Stmt) (c : Ast.Expr)
+  | loopFor (cond step : Option Ast.Expr) (body : Stmt)
+  | endSwitch
+
+mutual
+/-- The first target of the jump `J` inside a statement, in the order of
+the source, and the frames of its continuation there, outermost first.
+The `case` and `default` labels of a nested `switch` are that
+`switch`'s (6.8.4.2p3), so only a `goto` looks inside one; a label is
+in scope in the whole function (6.2.1p3), so a `goto` looks everywhere.
+Statement expressions are outside the slice, so not inside them. -/
+def seek (J : JumpTo) : Stmt → Option (List PathFrame × Stmt)
+  | .label l t => if J.hits (.label l t) then some ([], .label l t) else seek J t
+  | .case lo hi t => if J.hits (.case lo hi t) then some ([], .case lo hi t) else seek J t
+  | .default t => if J.hits (.default t) then some ([], .default t) else seek J t
+  | .block xs body => (seekArr J body).map fun (fs, t) => (.block xs.toList :: fs, t)
+  | .ite _ t e => (seek J t).orElse fun _ => seek J e
+  | .while c b => (seek J b).map fun (fs, t) => (.loopWhile c b :: fs, t)
+  | .doWhile b c => (seek J b).map fun (fs, t) => (.loopDo b c :: fs, t)
+  | .for c st b => (seek J b).map fun (fs, t) => (.loopFor c st b :: fs, t)
+  | .switch _ b => match J with
+    | .label _ => (seek J b).map fun (fs, t) => (.endSwitch :: fs, t)
+    | _ => none
+  | _ => none
+
+def seekArr (J : JumpTo) : Array Stmt → Option (List PathFrame × Stmt)
+  | ⟨ss⟩ => seekList J ss
+
+def seekList (J : JumpTo) : List Stmt → Option (List PathFrame × Stmt)
+  | [] => none
+  | s :: ss => match seek J s with
+    | some (fs, t) => some (.seq ss :: fs, t)
+    | none => seekList J ss
+end
+
+/-- The statement a `switch` on the value `v` jumps to in its body, and
+its frames (6.8.4.2p4, p5): the `case` label whose range holds `v`, or
+else the `default` label; none if there is neither (then no statement of
+the body runs). The frontend has converted the `case` values to the
+promoted type of the controlling expression, and the controlling
+expression is promoted (6.8.4.2p5), so `v` and the labels are compared as
+integers. -/
+def selectCase (v : Int) (body : Stmt) : Option (List PathFrame × Stmt) :=
+  (seek (.case v) body).orElse fun _ => seek .dflt body
+
+/-- The outermost frame of an activation's continuation: the end of the
+function body, whose blocks are those of the parameters. -/
+def Cont.base : Cont → Cont
+  | .stop => .stop
+  | .endBlock bs .stop => .endBlock bs .stop
+  | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ k | .initRest _ _ _ k
+  | .endSwitch k => k.base
+
+/-- The blocks of the objects `xs` of a block, if they are among the
+blocks `keep` of the scopes the jump starts in: the block encloses the
+jump, and stays. (The frontend gives every object of a function a
+unique name, so the objects' blocks identify the block.) -/
+def keptOf (a : Act) (keep : List BlockId) (xs : List String) : Option (List BlockId) :=
+  xs.mapM fun x => match a.locals x with
+    | some b => if b ∈ keep then some b else none
+    | none => none
+
+/-- The part of the path to a `goto`'s target that the jump does not
+leave, on top of `k`: the blocks enclosing both the jump and the target
+(whose objects are among `keep`), up to the first block the jump enters;
+and the rest of the path, from that block. -/
+def keptPart (a : Act) (keep : List BlockId) : List PathFrame → Cont → Cont × List PathFrame
+  | [], k => (k, [])
+  | .seq rest :: fs, k => keptPart a keep fs (.seq rest k)
+  | .loopWhile c b :: fs, k => keptPart a keep fs (.loopWhile c b k)
+  | .loopDo b c :: fs, k => keptPart a keep fs (.loopDo b c k)
+  | .loopFor c st b :: fs, k => keptPart a keep fs (.loopFor c st b k)
+  | .endSwitch :: fs, k => keptPart a keep fs (.endSwitch k)
+  | .block xs :: fs, k => match keptOf a keep xs with
+    | some bs => keptPart a keep fs (.endBlock bs k)
+    | none => (k, .block xs :: fs)
 
 /-- The offset and type of the subobject at `path` of an object of type
 `ty`. In the slice the only subobjects are the elements of a
@@ -198,6 +318,29 @@ inductive AllocLocals : Act → Mem → List String → Act → Mem → List Blo
       AllocLocals (a.bind x (m.alloc n lv.align (localKind lv.type)).2) (m.alloc n lv.align (localKind lv.type)).1
         xs a' m' bs →
       AllocLocals a m (x :: xs) a' m' ((m.alloc n lv.align (localKind lv.type)).2 :: bs)
+
+/-- A jump enters the frames `fs` (outermost first) on top of `k`, the
+continuation of the construct it jumps into: every block on the way in
+begins, with new instances of its objects, of indeterminate value (C11
+6.2.4p6, 6.7.9p10: the declarations jumped over do not run, 6.8p3), as
+`AllocLocals` allocates them on entry in order. -/
+inductive Enter : Act → Mem → List PathFrame → Cont → Act → Mem → Cont → Prop
+  | nil {a m k} : Enter a m [] k a m k
+  | seq {a m rest fs k a' m' k'} : Enter a m fs (.seq rest k) a' m' k' → Enter a m (.seq rest :: fs) k a' m' k'
+  | loopWhile {a m c b fs k a' m' k'} : Enter a m fs (.loopWhile c b k) a' m' k' →
+      Enter a m (.loopWhile c b :: fs) k a' m' k'
+  | loopDo {a m b c fs k a' m' k'} : Enter a m fs (.loopDo b c k) a' m' k' → Enter a m (.loopDo b c :: fs) k a' m' k'
+  | loopFor {a m c st b fs k a' m' k'} : Enter a m fs (.loopFor c st b k) a' m' k' →
+      Enter a m (.loopFor c st b :: fs) k a' m' k'
+  | endSwitch {a m fs k a' m' k'} : Enter a m fs (.endSwitch k) a' m' k' → Enter a m (.endSwitch :: fs) k a' m' k'
+  | block {a m xs fs k a₁ m₁ bs a' m' k'} : AllocLocals L a m xs a₁ m₁ bs → Enter a₁ m₁ fs (.endBlock bs k) a' m' k' →
+      Enter a m (.block xs :: fs) k a' m' k'
+
+/-- The objects of the blocks on the path `fs` are objects of the
+activation with a size: a jump that cannot enter them is undefined, as
+`Step.blockUB` is, not stuck. -/
+def PathSized (L : Linked) (a : Act) (fs : List PathFrame) : Prop :=
+  ∀ xs, PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv ∧ (sizeOf L.target lv.type.ty).isSome
 
 /-- The value a parameter holds on entry (C11 6.9.1p10): the argument,
 of the type the caller passes (`Param.incoming`), converted as if by
@@ -454,6 +597,40 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .continue k a stk m) none (.stmt .null k' a stk (m.freeAll bs))
   | retNone {k a stk m} : Step (.stmt (.ret none) k a stk m) none (.ret .void k a stk m)
   | retSome {e k a stk m} : Step (.stmt (.ret (some e)) k a stk m) none (.expr (.src e) .ret k a stk m)
+  /-- `switch (e) body` (C11 6.8.4.2): the controlling expression is a
+  full expression (6.8p4). -/
+  | switchS {e body k a stk m} : Step (.stmt (.switch e body) k a stk m) none
+      (.expr (.src e) (.switchCond body) k a stk m)
+  /-- A labelled statement runs its statement: labels do not alter the
+  flow of control (6.8.1p4), so a `case` or `default` label reached in
+  order falls through to its statement, as a `goto`'s label does. -/
+  | labelS {l s k a stk m} : Step (.stmt (.label l s) k a stk m) none (.stmt s k a stk m)
+  | caseS {lo hi s k a stk m} : Step (.stmt (.case lo hi s) k a stk m) none (.stmt s k a stk m)
+  | defaultS {s k a stk m} : Step (.stmt (.default s) k a stk m) none (.stmt s k a stk m)
+  /-- The end of a `switch` body. -/
+  | nullSwitch {k a stk m} : Step (.stmt .null (.endSwitch k) a stk m) none (.stmt .null k a stk m)
+  /-- `goto l` (6.8.6.1) to the statement labelled `l` in the function
+  body (`seek`), first leaving the blocks that do not enclose it: their
+  objects' lifetimes end (6.2.4p6), the innermost first, and the `goto`
+  continues from the part of the path it keeps (`keptPart`). -/
+  | gotoLeave {l k a stk m fs t k₁ rest} : seek (.label l) a.body.body = some (fs, t) →
+      keptPart a k.scopes fs k.base = (k₁, rest) → (∃ b ∈ k.scopes, b ∉ k₁.scopes) →
+      Step (.stmt (.goto l) k a stk m) none
+        (.stmt (.goto l) k₁ a stk (m.freeAll (k.scopes.filter (· ∉ k₁.scopes))))
+  /-- `goto l` that leaves no block enters the rest of the path to its
+  target (`Enter`): the blocks it enters begin, with new instances of
+  their objects, of indeterminate value; the blocks it neither leaves
+  nor enters keep theirs. Control continues at the labelled statement
+  (6.8.6.1p2). A jump into the scope of a variably modified object is a
+  constraint violation (6.8.6.1p1); VLAs are outside the slice. -/
+  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) a.body.body = some (fs, t) →
+      keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) →
+      Enter L a m rest k₁ a' m' k' → Step (.stmt (.goto l) k a stk m) none (.stmt t k' a' stk m')
+  /-- A `goto` into blocks whose objects cannot be placed (explicit
+  restriction, as `blockUB`). -/
+  | gotoUB {l k a stk m fs t k₁ rest} : seek (.label l) a.body.body = some (fs, t) →
+      keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized L a rest →
+      (¬ ∃ a' m' k', Enter L a m rest k₁ a' m' k') → Step (.stmt (.goto l) k a stk m) none .wrong
   -- Expressions.
   /-- One redex step, at any evaluable position. -/
   | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → Plug e r r' e' → Red ⟨L, a⟩ r m r' m' →
@@ -503,6 +680,29 @@ inductive Step : State → Option Event → State → Prop
         (if b then .stmt body (.loopFor cond step body k) a stk m else .stmt .null k a stk m)
   | forStepV {v fp cond step body k a stk m} :
       Step (.expr (.val v fp) (.forStep cond step body) k a stk m) none (.stmt (.for cond step body) k a stk m)
+  /-- The value `n` of a `switch`'s controlling expression jumps to
+  the `case` label that matches it, or else to the `default` label
+  (`selectCase`, C11 6.8.4.2p4, p5), entering the blocks on the way
+  (`Enter`) inside the `switch` body, whose end `break` reaches
+  (`Cont.endSwitch`, 6.8.6.3p2). -/
+  | switchV {n fp body k a stk m fs t a' m' k'} : selectCase n body = some (fs, t) →
+      Enter L a m fs (.endSwitch k) a' m' k' →
+      Step (.expr (.val (.int n) fp) (.switchCond body) k a stk m) none (.stmt t k' a' stk m')
+  /-- No `case` label matches and there is no `default` label: none of
+  the body runs (6.8.4.2p5). -/
+  | switchSkip {n fp body k a stk m} : selectCase n body = none →
+      Step (.expr (.val (.int n) fp) (.switchCond body) k a stk m) none (.stmt .null k a stk m)
+  /-- A jump into blocks whose objects cannot be placed (explicit
+  restriction, as `blockUB`). -/
+  | switchEnterUB {n fp body k a stk m fs t} : selectCase n body = some (fs, t) → PathSized L a fs →
+      (¬ ∃ a' m' k', Enter L a m fs (.endSwitch k) a' m' k') →
+      Step (.expr (.val (.int n) fp) (.switchCond body) k a stk m) none .wrong
+  /-- A `switch` on an indeterminate value is undefined, as branching on
+  one is (docs/C-SEMANTICS.md, *Uninitialised reads*), and so is one on
+  the missing value of a call that reached the `}` of a non-`void`
+  function (`.void`, C11 6.9.1p12). -/
+  | switchUB {v fp body k a stk m} : v.Indet ∨ v = .void →
+      Step (.expr (.val v fp) (.switchCond body) k a stk m) none .wrong
   /-- Branching on an indeterminate value, or on a pointer to a dead
   object (C11 6.2.4p2), is undefined. -/
   | condUB {v fp c k a stk m} :

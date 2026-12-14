@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Progress.Pres
+import VerifiedCC.Proof.CStep.Jump
 
 /-!
 # The activations of a C state run definitions of the units
@@ -99,6 +100,8 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
     rcases hf with rfl | hf
     · exact hs (.pending f₀ args hist rt e c k a) List.mem_cons_self
     · exact hs f (List.mem_cons_of_mem _ hf)
+  | gotoS _ _ _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
+  | switchV _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
   | _ => first | trivial | exact hs | (split <;> exact hs)
 
 end VerifiedCC.Proof.Lower

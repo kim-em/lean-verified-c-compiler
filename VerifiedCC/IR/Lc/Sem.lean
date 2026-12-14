@@ -122,6 +122,50 @@ def Cont.exitOut : Nat → Cont → Option (List BlockId × Cont)
   | 0, .block k | 0, .loop _ k => some ([], k)
   | n + 1, .block k | n + 1, .loop _ k => k.exitOut n
 
+/-! ### Jumps (`C.Cont.base`, `C.keptPart`, `C.Enter`) -/
+
+/-- The outermost frame of an activation's continuation: the end of the
+function body, with the parameters' scope. -/
+def Cont.base : Cont → Cont
+  | .stop => .stop
+  | .scope bs .stop => .scope bs .stop
+  | .seq _ k | .block k | .loop _ k | .scope _ k => k.base
+
+/-- The current instances of the slots `ss` of a scope, if they are
+among the instances `keep` of the scopes the jump starts in: the scope
+encloses the jump, and stays (`C.keptOf`). -/
+def keptOf (a : Act) (keep : List BlockId) (ss : List SlotId) : Option (List BlockId) :=
+  ss.mapM fun s => match a.slots s with
+    | some b => if b ∈ keep then some b else none
+    | none => none
+
+/-- The part of the path to a `goto`'s target that the jump does not
+leave, on top of `k`, and the rest of the path (`C.keptPart`). -/
+def keptPart (a : Act) (keep : List BlockId) : List PathFrame → Cont → Cont × List PathFrame
+  | [], k => (k, [])
+  | .seq b :: fs, k => keptPart a keep fs (.seq b k)
+  | .block :: fs, k => keptPart a keep fs (.block k)
+  | .loop b :: fs, k => keptPart a keep fs (.loop b k)
+  | .scope ss :: fs, k => match keptOf a keep ss with
+    | some bs => keptPart a keep fs (.scope bs k)
+    | none => (k, .scope ss :: fs)
+
+/-- A jump enters the frames `fs` (outermost first) on top of `k`: every
+scope on the way in gets new instances of its slots, in order
+(`C.Enter`). -/
+inductive Enter : Act → Mem → List PathFrame → Cont → Act → Mem → Cont → Prop
+  | nil {a m k} : Enter a m [] k a m k
+  | seq {a m b fs k a' m' k'} : Enter a m fs (.seq b k) a' m' k' → Enter a m (.seq b :: fs) k a' m' k'
+  | block {a m fs k a' m' k'} : Enter a m fs (.block k) a' m' k' → Enter a m (.block :: fs) k a' m' k'
+  | loop {a m b fs k a' m' k'} : Enter a m fs (.loop b k) a' m' k' → Enter a m (.loop b :: fs) k a' m' k'
+  | scope {a m ss fs k σ₁ m₁ bs a' m' k'} : AllocSlots a.fn.slots a.slots m ss σ₁ m₁ bs →
+      Enter { a with slots := σ₁ } m₁ fs (.scope bs k) a' m' k' → Enter a m (.scope ss :: fs) k a' m' k'
+
+/-- The slots of the scopes on the path `fs` are declared: a jump that
+cannot enter them is undefined, as `scopeUB` is (`C.PathSized`). -/
+def PathSized (a : Act) (fs : List PathFrame) : Prop :=
+  ∀ ss, PathFrame.scope ss ∈ fs → ∀ s ∈ ss, (slotDecl a.fn.slots s).isSome
+
 /-- Call-stack frames (`C.Frame`). -/
 inductive Frame where
   /-- A caller of the units, waiting for the result of a call into `dst`. -/
@@ -280,6 +324,41 @@ inductive Step : State → Option Event → State → Prop
   | retNone {k a stk m} : Step (.stmt (.ret none) k a stk m) none (.ret .void k a stk m)
   | retSome {e k a stk m v} : e.2.eval (a.ctx us) a.temps = some v → Step (.stmt (.ret (some e)) k a stk m) none (.ret v k a stk m)
   | retSomeUB {e k a stk m} : e.2.eval (a.ctx us) a.temps = none → Step (.stmt (.ret (some e)) k a stk m) none .wrong
+  -- Jumps (`C.Step.labelS`, `switchV`, `gotoLeave`, `gotoS`, and their undefined cases).
+  | labelS {l s k a stk m} : Step (.stmt (.label l s) k a stk m) none (.stmt s k a stk m)
+  | caseS {l lo hi s k a stk m} : Step (.stmt (.case l lo hi s) k a stk m) none (.stmt s k a stk m)
+  | dfltS {l s k a stk m} : Step (.stmt (.dflt l s) k a stk m) none (.stmt s k a stk m)
+  /-- A `switch` on the integer `n` jumps to the `case` label whose range
+  holds it, or else the `default` label (`selectCase`), entering the
+  scopes on the way inside the body, which `exit 0` leaves. -/
+  | switchV {w s} {e : Expr (.int w s)} {body k a stk m n fs t a' m' k'} :
+      e.eval (a.ctx us) a.temps = some (.int n) → selectCase n body = some (fs, t) →
+      Enter a m fs (.block k) a' m' k' → Step (.stmt (.switch e body) k a stk m) none (.stmt t k' a' stk m')
+  /-- No label matches: none of the body runs. -/
+  | switchSkip {w s} {e : Expr (.int w s)} {body k a stk m n} :
+      e.eval (a.ctx us) a.temps = some (.int n) → selectCase n body = none →
+      Step (.stmt (.switch e body) k a stk m) none (.stmt .skip k a stk m)
+  /-- Entering scopes whose slots cannot be placed (explicit restriction). -/
+  | switchEnterUB {w s} {e : Expr (.int w s)} {body k a stk m n fs t} :
+      e.eval (a.ctx us) a.temps = some (.int n) → selectCase n body = some (fs, t) → PathSized a fs →
+      (¬ ∃ a' m' k', Enter a m fs (.block k) a' m' k') → Step (.stmt (.switch e body) k a stk m) none .wrong
+  /-- A `switch` on what is not an integer (an indeterminate value, or no
+  value) is undefined (`C.Step.switchUB`). -/
+  | switchUB {w s} {e : Expr (.int w s)} {body k a stk m} : (∀ n, e.eval (a.ctx us) a.temps ≠ some (.int n)) →
+      Step (.stmt (.switch e body) k a stk m) none .wrong
+  /-- `goto l` first frees the instances of the scopes it leaves (those
+  of `k` the kept part of the path does not have), innermost first. -/
+  | gotoLeave {l path k a stk m fs t k₁ rest} : seek (.label l) a.fn.body = some (fs, t) →
+      keptPart a k.scopes fs k.base = (k₁, rest) → (∃ b ∈ k.scopes, b ∉ k₁.scopes) →
+      Step (.stmt (.goto l path) k a stk m) none
+        (.stmt (.goto l path) k₁ a stk (m.freeAll (k.scopes.filter (· ∉ k₁.scopes))))
+  /-- A `goto l` that leaves no scope enters the rest of the path. -/
+  | gotoS {l path k a stk m fs t k₁ rest a' m' k'} : seek (.label l) a.fn.body = some (fs, t) →
+      keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) →
+      Enter a m rest k₁ a' m' k' → Step (.stmt (.goto l path) k a stk m) none (.stmt t k' a' stk m')
+  | gotoUB {l path k a stk m fs t k₁ rest} : seek (.label l) a.fn.body = some (fs, t) →
+      keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized a rest →
+      (¬ ∃ a' m' k', Enter a m rest k₁ a' m' k') → Step (.stmt (.goto l path) k a stk m) none .wrong
   -- Returns (`C.Step.retInternal`, `retIndetUB`, `retOut`, `retOutUB`).
   | retInternal {v k a dst k' a' stk m} : ¬ v.Indet →
       Step (.ret v k a (.internal dst k' a' :: stk) m) none (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll k.scopes))

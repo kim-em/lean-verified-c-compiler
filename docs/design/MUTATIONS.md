@@ -2293,3 +2293,57 @@ assignment clause.
 | `m4a-right-operand` | Frontend/Typed1 | rightOk: a non-shift right operand of another integer type | tests/lean/IntsTests `right_operand` | the Lower proofs (not measured) |
 | `m4a-cmp-int` | Frontend/Typed1 | a comparison of any integer type | tests/lean/IntsTests `cmp_is_int` | the Lower proofs (not measured) |
 | `m4a-ptradd-size` | Frontend/Typed1 | pointer arithmetic at element size 0 | tests/lean/IntsTests `ptr_add_index` | the Lower proofs (not measured) |
+
+## Milestone 4, `switch` and `goto`
+
+The C semantics' jumps (`VerifiedCC/C/Step.lean`; docs/C-SEMANTICS.md,
+*`switch`, labels and `goto`*), killed by the definitions-only tests of
+`VerifiedCC/C/SemTestsJump.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-break-switch` | C/Step | Cont.breakOut: break passes over the end of a switch | C/SemTestsJump `break_leaves_switch` | not measured |
+| `m4-continue-switch` | C/Step | Cont.continueAt: continue stops at the end of a switch | C/SemTestsJump `continue_skips_switch` | `continue_no_loop` |
+| `m4-nested-case` | C/Step | seek: a nested switch's case labels count for the enclosing one | C/SemTestsJump `nested_case_hidden` | not measured |
+| `m4-default-first` | C/Step | selectCase: default wins over a matching case | C/SemTestsJump `case_before_default` | not measured |
+| `m4-range-hi` | C/Step | JumpTo.hits: a case range has no upper end | C/SemTestsJump `case_range` | not measured |
+| `m4-kept-dead` | C/Step | keptOf: a dead instance of a block's object keeps the block | C/SemTestsJump `goto_dead_instance_not_kept` | not measured |
+| `m4-seq-rest` | C/Step | seekList: the rest of the compound statement after the target is lost | C/SemTestsJump `duff_case_in_loop` | not measured |
+| `m4-loop-frame` | C/Step | seek: a jump into a do loop's body does not run the loop on | C/SemTestsJump `duff_case_in_loop` | not measured |
+| `m4-switch-indet` | C/Step | Step.switchUB: a switch on an indeterminate value is not undefined | C/SemTestsJump `switch_indet_ub` | not measured |
+| `m4-goto-nofree` | C/Step | Step.gotoLeave: leaving a block by goto keeps its objects | C/SemTestsJump `goto_out_frees` | not measured |
+| `m4-goto-keep-all` | C/Step | Step.gotoS: every block of the path is entered anew | C/SemTestsJump `goto_back_keeps` | not measured |
+
+The linearisation of the jumps (`VerifiedCC/Compile/Linearise.lean`: the
+compare chain of a `switch`, the frees and allocations of a `goto`) and
+`Lc.Func.check`'s `goto` paths (`VerifiedCC/IR/Lc.lean`), killed by the
+exact-output tests of `VerifiedCC/Compile/LineariseTests.lean`; each also
+breaks `Linearise.correct`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-lin-case-lo` | Compile/Linearise | caseTest: a case range excludes its low end | Compile/LineariseTests `lin_switch` | `Linearise.correct` |
+| `m4-lin-nodefault` | Compile/Linearise | switchFallback: no match skips the default label | Compile/LineariseTests `lin_switch` | `Linearise.correct` |
+| `m4-lin-chain-swap` | Compile/Linearise | chain: a test that holds goes on, one that fails goes to its case | Compile/LineariseTests `lin_switch` | `Linearise.correct` |
+| `m4-lin-goto-noalloc` | Compile/Linearise | a goto enters scopes without allocating them | Compile/LineariseTests `lin_goto_enter` | `Linearise.correct` |
+| `m4-lin-goto-realloc` | Compile/Linearise | a goto allocates anew the scopes it stays in | Compile/LineariseTests `lin_goto_enter` | `Linearise.correct` |
+| `m4-lin-goto-nofree` | Compile/Linearise | a goto leaves scopes without freeing them | Compile/LineariseTests `lin_goto_leave` | `Linearise.correct` |
+| `m4-lc-goto-path` | IR/Lc | Stmt.gotosOk: a goto's path is not checked | Compile/LineariseTests `lc_goto_checked` | `Linearise.correct` |
+| `m4-lin-case-32` | Compile/Linearise | caseTest: a case range's upper end truncated to 32 bits | Compile/LineariseTests `lin_switch_u64` | not measured |
+| `m4-lc-casefits-signed` | IR/Lc | caseFits: an unsigned controlling type's values read as signed | Compile/LineariseTests `case_fits_types` | not measured |
+
+## PR 49, Codex round 1 (`switch`, `goto`)
+
+A `switch` on a missing value, the blocks `switchV` enters, the
+frontend's conversion of `case` values and its duplicate check (mutated
+in the scratch copy's CFrontend package, which the check does not
+change), and the jump kinds and exit depth of Lc.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-switch-void` | C/Step | Step.switchUB: a switch on the missing value of a call is not undefined | C/SemTestsJump `switch_void_ub` | not measured |
+| `m4-switchv-path` | C/Step | Step.switchV: the jump enters none of the blocks on its path | C/SemTestsJump `switch_enters_scope` | not measured |
+| `m4-fe-case-noconv` | CFrontend Elab/Body | addCase: case values not converted to the promoted controlling type | C/SemTestsJumpFrontend `frontend_case_converted` | not measured |
+| `m4-fe-case-nodup` | CFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
+| `m4-lc-goto-case` | IR/Lc | JumpTo.hits: a goto reaches a case label with its number | Compile/LineariseTests `lc_jump_kinds` | not measured |
+| `m4-lin-block-exit` | Compile/Linearise | go: a block nested in a switch body is no exit target | Compile/LineariseTests `lin_switch_exit_depth` | not measured |
