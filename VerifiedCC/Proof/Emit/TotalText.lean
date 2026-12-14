@@ -112,7 +112,7 @@ section builders
 variable {R : String → Prop}
 
 theorem movImm_ok {A : Reg64} {v : BitVec 64} (h : v ≠ immSpecial) : DOk R (movImm A v) := by
-  dir_ok; exact ofBitVec_ne_min h
+  dir_ok
 
 theorem ldImm_ok (A : Reg64) (v : BitVec 64) : ICode R (ldImm A v) := by
   unfold ldImm
@@ -128,21 +128,21 @@ theorem movReg_ok (A S : Reg64) : DOk R (movReg A S) := by dir_ok
 theorem leaRsp_ok {A : Reg64} {n : Nat} : ICode R (leaRsp A n) := by
   unfold leaRsp
   split
-  · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok; exact ofInt_ne_min h
+  · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok
   · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
     exact ⟨ldImm_ok _ _, by dir_ok⟩
 
 theorem ldRsp_ok {A : Reg64} {n : Nat} : ICode R (ldRsp A n) := by
   unfold ldRsp
   split
-  · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok; exact ofInt_ne_min h
+  · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok
   · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
     exact ⟨ldImm_ok _ _, by dir_ok⟩
 
 theorem stRsp_ok {A : Reg64} {n : Nat} : ICode R (stRsp n A) := by
   unfold stRsp
   split
-  · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok; exact ofInt_ne_min h
+  · next h => simp only [ICode_cons, ICode_nil, and_true]; dir_ok
   · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
     exact ⟨ldImm_ok _ _, by dir_ok⟩
 
@@ -164,7 +164,7 @@ theorem zext_ok (w : Bits) (A : Reg64) : ICode R (zext w A) := by
 theorem growStep_ok {k : Nat} (hk : k ≤ guardSize) : ICode R (growStep k) := by
   simp only [growStep, ICode_cons, ICode_nil, and_true]
   refine ⟨?_, by dir_ok⟩
-  dir_ok; exact ofNat_ne_min (by unfold guardSize at hk; omega)
+  dir_ok
 
 theorem grow_ok (n : Nat) : ICode R (grow n) := by
   induction n using Nat.strongRecOn with
@@ -186,11 +186,11 @@ theorem shrink_ok (n : Nat) : ICode R (shrink n) := by
     · next h => split
                 · exact ICode_nil
                 · simp only [ICode_cons, ICode_nil, and_true]
-                  dir_ok; exact ofNat_ne_min (by unfold shrinkMax at h; omega)
+                  dir_ok
     · next h =>
       rw [ICode_cons]
       refine ⟨?_, ih _ (by unfold shrinkMax at *; omega)⟩
-      dir_ok; exact ofNat_ne_min (by unfold shrinkMax; omega)
+      dir_ok
 
 theorem prologue_ok {c : FCtx} (ps : List (Bits × Mx.VReg)) : ICode R (prologue c ps) := by
   simp only [prologue, ICode_append]
@@ -243,7 +243,7 @@ theorem addr_ok {c : SCtx} {a : Mx.Addr}
   · split
     · exact ICode_nil
     · split
-      · next hf => simp only [ICode_cons, ICode_nil, and_true]; dir_ok; exact ofInt_ne_min hf
+      · next hf => simp only [ICode_cons, ICode_nil, and_true]; dir_ok
       · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
         exact ⟨ldImm_ok _ _, by dir_ok⟩
 
@@ -624,6 +624,11 @@ theorem plainChar_ok {c : Char} (h : isPlainChar c = true) : (!isControl c && c 
   simp at h ⊢
   omega
 
+theorem plainTail_ok {c : Char} (h : (isPlainChar c || c == '$') = true) : (!isControl c && c != '@') = true := by
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · exact plainChar_ok h
+  · rw [beq_iff_eq] at h; subst h; decide
+
 theorem alnum_plain {c : Char} (h : c.isAlphanum = true) : isPlainChar c = true := by
   simp only [Char.isAlphanum, Char.isAlpha, Char.isUpper, Char.isLower, Char.isDigit, Bool.or_eq_true,
     Bool.and_eq_true, decide_eq_true_eq] at h
@@ -674,13 +679,20 @@ theorem encTag_plain {t : String} {c : Char} (h : c ∈ (encTag t).toList) : isP
     · exact toDigits16_plain hc
     · decide
 
+/-- A character a plain name may continue with: a plain character, or `$`
+(plain after the first character since lean-verified-asm 5982692). -/
+abbrev PlainTail (x : Char) : Prop := (isPlainChar x || x == '$') = true
+
+theorem plainTail_of {x : Char} (h : isPlainChar x = true) : PlainTail x := by
+  simp [PlainTail, h]
+
 theorem isPlain_of {s : String} {c : Char} {cs : List Char} (h : s.toList = c :: cs)
     (hc : (isAsciiAlpha c || c == '_' || (c == '.' && cs.head? == some 'L')) = true)
-    (hcs : ∀ x ∈ cs, isPlainChar x = true) : isPlain s = true := by
+    (hcs : ∀ x ∈ cs, PlainTail x) : isPlain s = true := by
   unfold isPlain; rw [h]; simp only [hc, Bool.true_and]; exact List.all_eq_true.mpr hcs
 
 theorem isPlain_iff {s : String} : isPlain s = true ↔ ∃ c cs, s.toList = c :: cs ∧
-    (isAsciiAlpha c || c == '_' || (c == '.' && cs.head? == some 'L')) = true ∧ ∀ x ∈ cs, isPlainChar x = true := by
+    (isAsciiAlpha c || c == '_' || (c == '.' && cs.head? == some 'L')) = true ∧ ∀ x ∈ cs, PlainTail x := by
   unfold isPlain
   cases h : s.toList with
   | nil => simp
@@ -688,12 +700,13 @@ theorem isPlain_iff {s : String} : isPlain s = true ↔ ∃ c cs, s.toList = c :
     simp only [List.all_eq_true, Bool.and_eq_true, List.cons.injEq]
     exact ⟨fun h => ⟨_, _, ⟨rfl, rfl⟩, h⟩, fun ⟨_, _, ⟨h1, h2⟩, h3⟩ => h1 ▸ h2 ▸ h3⟩
 
-theorem plain_chars {s : String} (h : isPlain s = true) : ∀ x ∈ s.toList, isPlainChar x = true := by
+theorem plain_chars {s : String} (h : isPlain s = true) : ∀ x ∈ s.toList, PlainTail x := by
   obtain ⟨c, cs, hs, hc, hcs⟩ := isPlain_iff.mp h
   rw [hs]; intro x hx
   cases hx with
   | head =>
     simp only [isAsciiAlpha, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hc
+    refine plainTail_of ?_
     simp only [isPlainChar, isAsciiAlpha, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
     rcases hc with (h | h) | h
     · exact .inl (.inl (.inl h))
@@ -710,16 +723,17 @@ theorem validName_of_plain {s : String} (h : isPlain s = true) : validName s = t
   unfold validName
   rw [hne]
   simp only [Bool.not_false, Bool.true_and]
-  exact List.all_eq_true.mpr fun x hx => plainChar_ok (plain_chars h x hx)
+  exact List.all_eq_true.mpr fun x hx => plainTail_ok (plain_chars h x hx)
 
 theorem LocalLbl.plain (o : Opts) (x : LocalLbl) : isPlain (x.str o) = true := by
   have h : (x.str o).toList = '.' :: ('L' :: 'v' :: ((encTag o.unitTag).toList ++ '_' :: (D x.fi ++ '_' :: x.tail))) := by
     rw [LocalLbl.str_toList]; simp
   refine isPlain_of h (by simp [isAsciiAlpha]) ?_
   simp only [List.forall_mem_cons, List.forall_mem_append]
-  refine ⟨by decide, by decide, fun _ hc => encTag_plain hc, by decide, fun _ hc => D_plain hc, by decide, ?_⟩
+  refine ⟨by decide, by decide, fun _ hc => plainTail_of (encTag_plain hc), by decide,
+    fun _ hc => plainTail_of (D_plain hc), by decide, ?_⟩
   cases x <;> simp only [LocalLbl.tail, List.forall_mem_cons] <;>
-    first | exact fun _ hc => D_plain hc | exact ⟨by decide, fun _ hc => D_plain hc⟩ | decide
+    first | exact fun _ hc => plainTail_of (D_plain hc) | exact ⟨by decide, fun _ hc => plainTail_of (D_plain hc)⟩ | decide
 
 end plain
 
@@ -1240,7 +1254,7 @@ theorem start_ne_loc (o : Opts) (k : Target.Link.SecKind) (x : LocalLbl) : start
 theorem startLabel_plain (o : Opts) (k : Target.Link.SecKind) : isPlain (startLabel o k) = true := by
   refine isPlain_of (startLabel_cons o k) (by simp [isAsciiAlpha]) ?_
   simp only [List.forall_mem_cons, List.forall_mem_append, secTag_toList]
-  refine ⟨by decide, by decide, by decide, by decide, by decide, ⟨⟨?_, by decide⟩, fun _ hc => encTag_plain hc⟩⟩
+  refine ⟨by decide, by decide, by decide, by decide, by decide, ⟨⟨?_, by decide⟩, fun _ hc => plainTail_of (encTag_plain hc)⟩⟩
   cases k <;> decide
 
 theorem reserved_toList : "_GLOBAL_OFFSET_TABLE_".toList = '_' :: 'G' :: "LOBAL_OFFSET_TABLE_".toList := by
@@ -1658,7 +1672,7 @@ theorem text_section {p : Mx.Func × Nat}
 
 theorem data_section {x : DTriple} (hx : x ∈ uDefined m) :
     uSection o (x.2.2, uData o m x.2.2) ∈ (emitUnit o m a).asm.sections ∧
-    ∃ pre post, (uSection o (x.2.2, uData o m x.2.2)).items = pre ++ [.align (Nat.log2 x.1.align)] ++ [] ++
+    ∃ pre post, (uSection o (x.2.2, uData o m x.2.2)).items = pre ++ [.align (Nat.log2 x.1.align) .explicit] ++ [] ++
       [.kraken (.label (symLabel o x.1.name))] ++ post := by
   have hk := (uDefined_mem hx).2.2.2
   obtain ⟨X, Y, hXY⟩ := flatMap_split (fun (y : DTriple) => emitGlobal o m y.1 y.2.1 (x.2.2 == .bss))
@@ -1705,7 +1719,7 @@ theorem emitUnit_symbols (hn : NamesOk' o m) :
     have hl : Nat.log2 g.align = j := by rw [hj, Nat.log2_two_pow]
     refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, rfl,
       symType_ne (.inr (.inl rfl)), ⟨_, mem_labelsOf_of hsec (by rw [hit]; simp), fun h => nomatch h⟩,
-      by rw [hl]; exact hj16, .inr ⟨_, hsec, pre, [], post, _, hit, Nat.le_refl _, fun _ h => nomatch h⟩, ?_⟩
+      by rw [hl]; exact hj16, .inr ⟨_, hsec, pre, [], post, _, _, hit, Nat.le_refl _, fun _ h => nomatch h⟩, ?_⟩
     show g.size < 2 ^ 64
     omega
   · refine ⟨validName_of_plain (startLabel_plain o k), startLabel_not_reserved o k, start_notLocal o k,

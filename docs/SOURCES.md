@@ -24,7 +24,7 @@ semantics.
 | Intel 64 and IA-32 Architectures SDM | the edition current when first used | instruction descriptions | instruction semantics questions not answered by Kraken |
 | IEEE 754-2019 | 2019 | all | floating point, via `lean-x86-float` |
 | DWARF 5 | DWARF Debugging Information Format, Version 5 | line tables, CFI, location lists | debug information |
-| Companion libraries and Kraken | the commits pinned in `lake-manifest.json` (listed in `docs/TOOLCHAIN.md`): `lean-c-frontend` `16f7e47f`, `lean-verified-asm` `7fc52d3d`, Kraken `46dc5a28`, `lean-hardware-float` `6e4f0bc5` (through Kraken) | documentation and public interfaces (`lean-c-frontend`: `docs/AST.md`, `docs/INTERFACE.md`, `CFrontend.Ast`, `CFrontend.elaborateFile`, `CFrontend.Check.checkWellTyped`) | the interfaces this compiler consumes |
+| Companion libraries and Kraken | the commits pinned in `lake-manifest.json` (listed in `docs/TOOLCHAIN.md`): `lean-c-frontend` `16f7e47f`, `lean-verified-asm` `076f3f98`, Kraken `e250fa0b`, `lean-hardware-float` `c4fd9b38` (through Kraken) | documentation and public interfaces (`lean-c-frontend`: `docs/AST.md`, `docs/INTERFACE.md`, `CFrontend.Ast`, `CFrontend.elaborateFile`, `CFrontend.Check.checkWellTyped`) | the interfaces this compiler consumes |
 
 ## Methods
 

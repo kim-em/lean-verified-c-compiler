@@ -64,7 +64,7 @@ theorem nameOk_sound {s : String} (h : Names1.nameOk s = true) : NameOk s := by
     rw [hs] at hi
     simp only [Bool.and_eq_true, List.all_eq_true] at hi
     obtain ⟨hc, hcs⟩ := hi
-    refine ⟨isPlain_of hs ?_ fun x hx => identChar_plain (hcs x hx), ?_, ?_, ?_, ?_⟩
+    refine ⟨isPlain_of hs ?_ fun x hx => plainTail_of (identChar_plain (hcs x hx)), ?_, ?_, ?_, ?_⟩
     · simp only [Names1.isIdentStart, Bool.or_eq_true] at hc
       simp only [isAsciiAlpha, Bool.or_eq_true]
       exact .inl hc

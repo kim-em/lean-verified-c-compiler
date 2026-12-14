@@ -78,7 +78,7 @@ def EItem.lower : Nat → List EItem → List (Item X86Asm.x86_64) × List Link.
       | .zero n => (.zero n, Link.blank n, n)
       | .align k =>
         let pad := (2 ^ k - pos % 2 ^ k) % 2 ^ k
-        (.align k, Link.blank pad, pad)
+        (.align k .explicit, Link.blank pad, pad)
     let (its, sds) := EItem.lower (pos + n) es
     (it :: its, sd :: sds)
 

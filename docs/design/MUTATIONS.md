@@ -1899,8 +1899,8 @@ code the checker accepts, and `NamesOk` bounds no frame and no immediate.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `frame-ldrsp-movimm` | Backend/X64/Frame | ldRsp: a large offset by one `movImm` | Proof/Emit/Tests `large_offsets_printable` | Proof/Emit/Home (proof), not measured |
-| `frame-strsp-movimm` | Backend/X64/Frame | stRsp: a large offset by one `movImm` | Proof/Emit/Tests `large_offsets_sweep` | Proof/Emit/Home (proof), not measured |
+| `frame-ldrsp-movimm` | Backend/X64/Frame | retired (PR #66): lean-verified-asm 076f3f98 prints `2^63`, so one `movImm` is valid | — | — |
+| `frame-strsp-movimm` | Backend/X64/Frame | retired (PR #66): as above | — | — |
 
 ## Lane T: the source limits of totality (`Names1`, `Bounds1`, static functions)
 

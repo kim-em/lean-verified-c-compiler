@@ -161,6 +161,12 @@ waiting for the language slices.
   and mirrored table rows (kim-em/lean-c-frontend#11), agreed and
   scheduled after the frontend's milestones 3 to 13.
 
+Pins updated by PR #66: `lean-verified-asm` `076f3f98` (its Milestone 13
+split), Kraken `e250fa0b` (`integration`), and the float library under its
+new Lake name `hardwarefloat` (`c4fd9b38`). The commits named in the next
+paragraph are the earlier pins. The frontend's compatibility with
+`hardwarefloat` is not yet checked.
+
 No longer waiting: `lean-c-frontend`'s elaborator and its `WellTyped`
 checker are on its `main`, which is pinned (`16f7e47f`); the C view of
 binary64 that `lean-x86-float` was asked for (kim-em/lean-x86-float#6,
