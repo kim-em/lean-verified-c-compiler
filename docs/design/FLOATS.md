@@ -100,7 +100,11 @@ When the pins move (lane R is doing the first repin now):
   function (drop a new constructor's memory operand), each killed by a
   test with an SSE memory operand on the stack and one through
   `@GOTPCREL`;
-- **One float-library revision must serve both consumers.** Keeping
+- **One float-library revision must serve both consumers.** (Update,
+  PR #66: the float library is now required under its new Lake name
+  `hardwarefloat`, at `c4fd9b38` through Kraken `e250fa0b`. The frontend
+  repin must use `hardwarefloat` too, not `x86float`, or Lake installs two
+  copies. The revision analysis below predates the rename.) Keeping
   the Lake requirement name `x86float` (as `lean-hardware-float`'s
   *Notes for consumers* require: two names install two copies and fail
   on duplicate modules) avoids duplicate modules but does not reconcile

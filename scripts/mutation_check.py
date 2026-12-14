@@ -3681,23 +3681,9 @@ MUTATIONS += [
 ]
 
 
-# --- Lane T: large frame offsets go through `ldImm`, so `2 ^ 63` (which the
-#     asm library cannot print) is emitted as `mov; not` (Backend/X64/Frame.lean) ---
-FRAME = "VerifiedCC/Backend/X64/Frame.lean"
-MUTATIONS += [
-    dict(id="frame-ldrsp-movimm",
-         what="ldRsp: a large offset is loaded by one movImm (2^63 unprintable)",
-         file=FRAME,
-         hunks=[("  else ldImm R (BitVec.ofNat 64 n) ++ [i64 (.mov (.reg (r64 R)) (.mem (atRegIdx .rsp R)))]",
-                 "  else [movImm R (BitVec.ofNat 64 n), i64 (.mov (.reg (r64 R)) (.mem (atRegIdx .rsp R)))]")],
-         test=(EMIT_TESTS, "large_offsets_printable")),
-    dict(id="frame-strsp-movimm",
-         what="stRsp: a large offset is loaded by one movImm (2^63 unprintable)",
-         file=FRAME,
-         hunks=[("  else ldImm storeScratch (BitVec.ofNat 64 n) ++\n",
-                 "  else [movImm storeScratch (BitVec.ofNat 64 n)] ++\n")],
-         test=(EMIT_TESTS, "large_offsets_sweep")),
-]
+# --- Lane T: the frame-offset mutations frame-ldrsp-movimm and frame-strsp-movimm
+#     were retired with lean-verified-asm 076f3f98, which prints `2 ^ 63`, so a
+#     single movImm is now a valid alternative (PR #66). ---
 
 
 # Lane T (totality): the first slice's symbol names (Frontend/Names1.lean)

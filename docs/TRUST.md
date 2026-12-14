@@ -164,7 +164,11 @@ are written to be read.
   and `docs/TOOLCHAIN.md:37`. `Executable.step` is the meaning of every
   instruction of the unit. PLAN.md (*Components*) treats Kraken as
   trusted and differentially fuzzed against Intel SDE. The spike runs no
-  such fuzzing of its own.
+  such fuzzing of its own. From Kraken `e250fa0b` (PR #66), the packed
+  `addps`/`subps` use per-lane `X86Float.F32` arithmetic instead of Lean's
+  `Float32`, which changes those semantic fingerprints. Kraken does not
+  model MXCSR: SSE results assume round-to-nearest-even, masked exceptions,
+  and no DAZ or FTZ, matching the MXCSR premise in PLAN.md.
 - **The target lifting**, documented in `docs/TARGET-SEMANTICS.md`:
   - `VerifiedCC/Target/Lift.lean`. `Out` (`:65`) turns Kraken's effect
     trees into outcomes. Every `undefined` choice is a separate outcome

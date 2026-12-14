@@ -199,6 +199,9 @@ def unit2 (fname : String) : Mx.Unit where
 #guard (emitUnit opts1 (unit2 "g") spillAll).asm.check.isEmpty
 #guard !(emitUnit opts1 (unit2 "g-x") spillAll).asm.check.isEmpty
 #guard (emit opts1 (unit2 "g-x") spillAll).toOption.isNone
+-- `$` is allowed after the first character (lean-verified-asm 076f3f98), not first.
+#guard (emitUnit opts1 (unit2 "g$x") spillAll).asm.check.isEmpty
+#guard !(emitUnit opts1 (unit2 "$gx") spillAll).asm.check.isEmpty
 
 -- An indirect call through a parameter (lane D's `callInd`): the program
 -- checks and every instruction encodes.

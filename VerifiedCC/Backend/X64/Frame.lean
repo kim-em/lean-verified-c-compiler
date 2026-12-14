@@ -87,20 +87,21 @@ def atRegIdx (B I : Reg64) : AddrExpr :=
 def movImm (R : Reg64) (v : BitVec 64) : Directive :=
   i64 (.mov (.reg (r64 R)) (.imm (.int64 (Int64.ofBitVec v))))
 
-/-- The one 64-bit immediate the asm library cannot print (`Int64.minValue`,
-`2^63`). -/
+/-- `Int64.minValue` (`2^63`), which the asm library could not print before
+lean-verified-asm 076f3f98. It prints now; `ldImm` keeps the two-instruction
+form, which is still correct. -/
 def immSpecial : BitVec 64 := BitVec.ofNat 64 (2 ^ 63)
 
-/-- `R := v`: `mov R, v`, or for `v = 2^63`, which the asm library cannot
-print, `mov R, 2^63 - 1; not R`. -/
+/-- `R := v`: `mov R, v`, or for `v = 2^63`, `mov R, 2^63 - 1; not R` (a
+workaround from before the asm library could print `2^63`; both forms are
+valid now). -/
 def ldImm (R : Reg64) (v : BitVec 64) : Code :=
   if v = immSpecial then [movImm R (~~~ v), i64 (.not (.reg (r64 R)))] else [movImm R v]
 
 /-- `mov R, S`. -/
 def movReg (R S : Reg64) : Directive := i64 (.mov (.reg (r64 R)) (.reg (r64 S)))
 
-/-- `R := rsp + n`. A large `n` goes through `R` (`ldImm`, so every `n`
-is printable, `2 ^ 63` included; offsets are taken modulo `2 ^ 64`). -/
+/-- `R := rsp + n`. A large `n` goes through `R` (`ldImm`; offsets are taken modulo `2 ^ 64`). -/
 def leaRsp (R : Reg64) (n : Nat) : Code :=
   if fits32 n then [i64 (.lea (r64 R) (atReg .rsp n))]
   else ldImm R (BitVec.ofNat 64 n) ++ [i64 (.add (.reg (r64 R)) (.reg (r64 .rsp)))]
