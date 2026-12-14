@@ -383,9 +383,21 @@ must be one no other user can rename or remove entries of
 writable by neither its group nor others, or sticky (as `/tmp` is: only
 an entry's owner, the directory's owner or root may rename or remove
 it); otherwise the build is refused, with the directory and the reason,
-before anything is written. A directory with an access control list
-granting another user write access shows as group-writable (its mask),
-so it is refused too. Root is trusted. Within that rule nothing on the
+before anything is written. Writable by its group is allowed when the
+group is the user's private group (RHEL, Fedora and Amazon Linux give
+each user one, with umask 002, so ordinary directories are 0775;
+`Driver.upgGroup`, `groupIsPrivate`): the directory's group is the
+primary group of the user's entry in `getent passwd`, `getent group GID`
+names it as the user and lists no member but the user, no other entry
+of `getent passwd` has it as primary group, and the directory has no
+access control list (`ls -ldn` shows no `+`); every lookup is numeric,
+in the C locale, and any lookup that fails makes the directory refused.
+This rests on an assumption: the user and group databases as `getent`
+enumerates them are complete (an NSS source that does not enumerate its
+users, such as a directory service with enumeration disabled, could
+hide another member of the group). A directory with an access control
+list granting another user write access shows as group-writable (its
+mask), and is refused, private group or not. Root is trusted. Within that rule nothing on the
 path can change under the build, so the staging, the check, the cleanup
 and the rename all name the same directories. As defence in depth, the
 staging directory's identity, `lstat`'s device, inode, owner and mode,

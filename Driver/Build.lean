@@ -802,12 +802,13 @@ def stagedName : String := "image"
 
 /-- An entry's metadata, not followed if it is a symbolic link (the
 `lstat` of the entry), numeric (PR #43's second review: `stat`'s `%F`
-names the file type in the user's language): device, inode, owner and
-mode (file type and permission bits). -/
+names the file type in the user's language): device, inode, owner,
+group and mode (file type and permission bits). -/
 structure EntryInfo where
   dev : Nat
   ino : Nat
   uid : Nat
+  gid : Nat
   mode : Nat
   deriving BEq, Repr
 
@@ -819,19 +820,19 @@ def hexValue? (s : String) : Option Nat :=
     else if 'a' ≤ c && c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
     else none
 
-/-- `stat -c '%d %i %u %f'`'s line: decimal device, inode and owner, and
-the mode in hexadecimal. -/
+/-- `stat -c '%d %i %u %g %f'`'s line: decimal device, inode, owner and
+group, and the mode in hexadecimal. -/
 def parseEntryInfo (line : String) : Option EntryInfo :=
   match (line.trimAscii.toString.splitOn " ") with
-  | [d, i, u, f] => do
-    pure { dev := ← d.toNat?, ino := ← i.toNat?, uid := ← u.toNat?, mode := ← hexValue? f }
+  | [d, i, u, g, f] => do
+    pure { dev := ← d.toNat?, ino := ← i.toNat?, uid := ← u.toNat?, gid := ← g.toNat?, mode := ← hexValue? f }
   | _ => none
 
 /-- The metadata of the entry at `p` (`stat` without `-L`, numeric, in
 the C locale); `none` if there is no entry. -/
 def entryInfo (p : String) : IO (Option EntryInfo) := do
   let r ← IO.Process.output
-    { cmd := "stat", args := #["-c", "%d %i %u %f", "--", p], env := #[("LC_ALL", some "C")] }
+    { cmd := "stat", args := #["-c", "%d %i %u %g %f", "--", p], env := #[("LC_ALL", some "C")] }
   if r.exitCode != 0 then return none
   return parseEntryInfo r.stdout
 
@@ -848,17 +849,81 @@ def isDirMode (m : Nat) : Bool := m &&& 0o170000 == 0o040000
 /-- Why no user but `euid` (and root) is kept from renaming or removing
 entries of a directory with metadata `e`, if one is not (PR #43's second
 review): it must be a directory (not a symbolic link: an `lstat`), owned
-by `euid` or root, and writable by neither its group nor others, unless
+by `euid` or root, and writable by neither others nor its group, unless
 it is sticky (then only an entry's owner, the directory's owner or root
-may rename or remove it, as in `/tmp`). The group bits of a directory
-with an access control list are its mask, which bounds every entry of the
-list: a list granting another user write access shows as group-writable. -/
-def unstableReason (euid : Nat) (e : EntryInfo) : Option String :=
+may rename or remove it, as in `/tmp`). Writable by its group is allowed
+when `groupPrivate`: the group is the user's private group and the
+directory has no access control list (`groupIsPrivate`). The group bits
+of a directory with an access control list are its mask, which bounds
+every entry of the list: a list granting another user write access
+shows as group-writable, and is refused. -/
+def unstableReason (euid : Nat) (e : EntryInfo) (groupPrivate : Bool := false) : Option String :=
   if !isDirMode e.mode then some "is not a directory"
   else if e.uid != euid && e.uid != 0 then some s!"is owned by another user (uid {e.uid})"
-  else if e.mode &&& 0o022 != 0 && e.mode &&& 0o1000 == 0 then
-    some "is writable by other users and not sticky"
+  else if e.mode &&& 0o1000 != 0 then none
+  else if e.mode &&& 0o002 != 0 then some "is writable by other users and not sticky"
+  else if e.mode &&& 0o020 != 0 && !groupPrivate then
+    some s!"is writable by its group (gid {e.gid}: not the user's private group, or with an access control list) and not sticky"
   else none
+
+/-- The colon-separated rows of a `getent` listing, or `none` if a row
+has fewer than `n` fields. -/
+def colonRows (text : String) (n : Nat) : Option (List (List String)) :=
+  let rows := ((text.splitOn "\n").filter (· ≠ "")).map (·.splitOn ":")
+  if rows.all (·.length ≥ n) then some rows else none
+
+/-- The group `gid` is the user-private group of `euid` (PR #43's second
+review: RHEL, Fedora and Amazon Linux give each user such a group and
+umask 002, so ordinary directories are 0775), by the user database
+`passwd` (`getent passwd`) and the group's entry `group` (`getent group
+GID`): `gid` is the primary group of `euid`'s entry, the group's name
+is the user's name and it lists no member but the user, and no other
+entry of `passwd` has `gid` as its primary group. Anything malformed or
+missing is no private group. -/
+def upgGroup (euid gid : Nat) (passwd group : String) : Bool := Id.run do
+  let some pw := colonRows passwd 4 | return false
+  let some ids := pw.mapM (fun r => do pure (r[0]!, ← r[2]!.toNat?, ← r[3]!.toNat?)) | return false
+  let some (name, _, pg) := ids.find? (·.2.1 == euid) | return false
+  unless pg == gid && !name.isEmpty do return false
+  unless ids.all (fun (n, u, g) => g != gid || (n == name && u == euid)) do return false
+  let some [gr] := colonRows group 4 | return false
+  let gname := gr[0]!
+  let gnum := gr[2]!.toNat?
+  let members := ((gr[3]!.splitOn ",").map (·.trimAscii.toString)).filter (· ≠ "")
+  return gname == name && gnum == some gid && gr.length == 4 && members.all (· == name)
+
+/-- The lookups the private-group rule makes, a seam for the tests:
+`getent` with its arguments (its output, `none` on any failure), and
+whether a directory has an access control list (`none` if unknown). -/
+structure Lookups where
+  getent : Array String → IO (Option String)
+  hasAcl : String → IO (Option Bool)
+
+/-- The host's lookups: `getent` and `ls -ldn` (a `+` after the
+permission bits marks an access control list), numeric, in the C locale. -/
+def hostLookups : Lookups where
+  getent args := do
+    match ← (IO.Process.output { cmd := "getent", args, env := #[("LC_ALL", some "C")] }).toBaseIO with
+    | .ok r => pure (if r.exitCode == 0 then some r.stdout else none)
+    | .error _ => pure none
+  hasAcl p := do
+    match ← (IO.Process.output { cmd := "ls", args := #["-ldn", "--", p], env := #[("LC_ALL", some "C")] }).toBaseIO with
+    | .ok r =>
+      if r.exitCode != 0 then return none
+      let bits := ((r.stdout.splitOn " ").headD "").toList
+      if bits.length == 10 then return some false
+      if bits.length == 11 then return some (bits[10]! == '+')
+      return none
+    | .error _ => pure none
+
+/-- The directory `d` (metadata `e`) is writable by a group that is the
+user's private group (`upgGroup`), and has no access control list. Any
+failed lookup is no. -/
+def groupIsPrivate (lk : Lookups) (euid : Nat) (d : String) (e : EntryInfo) : IO Bool := do
+  let some pw ← lk.getent #["passwd"] | return false
+  let some gr ← lk.getent #["group", toString e.gid] | return false
+  unless upgGroup euid e.gid pw gr do return false
+  return (← lk.hasAcl d) == some false
 
 /-- The directories a path to an entry of the absolute, symbolic-link
 free directory `real` passes through: `/`, and each of `real`'s
@@ -879,7 +944,7 @@ can rename or remove entries of (`unstableReason`). Each is looked at
 with `lstat`, numerically: once they all are such directories, none can
 be changed by another user (but root) before or after the check, so the
 real path names the same directory for the whole build. -/
-def stableDir (dir : String) : IO (Except String String) := do
+def stableDir (dir : String) (lk : Lookups := hostLookups) : IO (Except String String) := do
   let real ← match ← (IO.FS.realPath dir).toBaseIO with
     | .ok r => pure r.toString
     | .error e => return .error s!"its directory {dir} cannot be resolved: {e}"
@@ -888,7 +953,9 @@ def stableDir (dir : String) : IO (Except String String) := do
     match ← entryInfo d with
     | none => return .error s!"{d} cannot be examined"
     | some e =>
-      if let some why := unstableReason euid e then
+      -- Group-writable only (not sticky): allowed for the user's private group.
+      let gp ← if e.mode &&& 0o1022 == 0o020 then groupIsPrivate lk euid d e else pure false
+      if let some why := unstableReason euid e gp then
         return .error s!"{d} {why}, so another user could replace the staged image between its check and its publication"
   return .ok real
 
@@ -950,12 +1017,13 @@ first review: a directory name may start with a space). If reserving
 the file fails, the directory is removed (`Staging.cleanup`); otherwise
 `build` removes what is left after the build. -/
 def stagingPath (out : String)
-    (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew) : IO Staging := do
+    (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew)
+    (lk : Lookups := hostLookups) : IO Staging := do
   let fp := System.FilePath.mk out
   let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
   let dir := (fp.parent.map (·.toString)).getD ""
   let dir := if dir.isEmpty then "." else dir
-  let real ← match ← stableDir dir with
+  let real ← match ← stableDir dir lk with
     | .ok r => pure r
     | .error why => die s!"lean-cc: {out}: a checked link is staged only in a directory no other user can change, and {why}; refused (docs/DRIVER.md, *Staging*)"
   let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", real, ".lean-cc-XXXXXX"] }

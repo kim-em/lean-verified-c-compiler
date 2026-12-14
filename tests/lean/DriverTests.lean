@@ -640,7 +640,7 @@ theorem staging_cleanup : True := by
   trivial
 
 /-- An entry's metadata, for the rule's cases. -/
-def ei (uid mode : Nat) : EntryInfo := { dev := 1, ino := 2, uid, mode }
+def ei (uid mode : Nat) : EntryInfo := { dev := 1, ino := 2, uid, gid := 1000, mode }
 
 /-- Directories kept stable for user 1000: its own, root's, sticky ones. -/
 def stableOk : List EntryInfo := [ei 1000 0o40755, ei 0 0o40755, ei 0 0o41777, ei 1000 0o41777, ei 1000 0o40700]
@@ -666,10 +666,75 @@ theorem staging_stable_rule : True := by
   run_tac expectEq (stableOk.map (unstableReason 1000 · |>.isNone)) [true, true, true, true, true]
   run_tac expectEq (stableBad.map (unstableReason 1000 · |>.isNone)) [false, false, false, false, false, false]
   run_tac expectEq (privateCases.map (privateStaging 1000)) [true, true, false, false, false, false]
-  run_tac expectEq (parseEntryInfo "64768 123 1000 41c0\n") (some { dev := 64768, ino := 123, uid := 1000, mode := 0o40700 })
-  run_tac expectEq (parseEntryInfo "64768 123 1000 Verzeichnis") none
+  run_tac expectEq (parseEntryInfo "64768 123 1000 1000 41c0\n") (some { dev := 64768, ino := 123, uid := 1000, gid := 1000, mode := 0o40700 })
+  run_tac expectEq (parseEntryInfo "64768 123 1000 1000 Verzeichnis") none
   run_tac expectEq (dirChain "/a/b c/d") ["/", "/a", "/a/b c", "/a/b c/d"]
   run_tac expectEq (dirChain "/") ["/"]
+  trivial
+
+/-- A user database for user 1000 (`me`), its private group 1000, and
+`bob` (uid 1001, group 1001). -/
+def pwOk : String := "root:x:0:0:root:/root:/bin/sh\nme:x:1000:1000::/home/me:/bin/sh\nbob:x:1001:1001::/home/bob:/bin/sh\n"
+
+/-- Group-writable (0775), also writable by others (0777), group-writable
+without others' read (0770). -/
+def upgModes : List EntryInfo := [ei 1000 0o40775, ei 1000 0o40777, ei 1000 0o40770]
+
+/-- PR #43's second review (the coordinator's follow-up): a group-writable
+directory is allowed when its group is the user's private group
+(`upgGroup`): the user's primary group, named as the user, with no other
+member, and no other user's primary group; and only when the directory
+has no access control list. Others' write stays refused. -/
+theorem staging_upg_rule : True := by
+  run_tac expectEq (upgGroup 1000 1000 pwOk "me:x:1000:\n") true
+  run_tac expectEq (upgGroup 1000 1000 pwOk "me:x:1000:me\n") true
+  run_tac expectEq (upgGroup 1000 1000 pwOk "me:x:1000:me,bob\n") false
+  run_tac expectEq (upgGroup 1000 1000 pwOk "staff:x:1000:\n") false
+  run_tac expectEq (upgGroup 1000 1000 pwOk "me:x:1001:\n") false
+  run_tac expectEq (upgGroup 1000 1001 pwOk "me:x:1001:\n") false
+  run_tac expectEq (upgGroup 1000 1002 pwOk "me:x:1002:\n") false
+  run_tac expectEq (upgGroup 1000 1000 (pwOk ++ "eve:x:1002:1000::/:/bin/sh\n") "me:x:1000:\n") false
+  run_tac expectEq (upgGroup 1000 1000 (pwOk ++ "eve:x:oops\n") "me:x:1000:\n") false
+  run_tac expectEq (upgGroup 1000 1000 pwOk "") false
+  run_tac expectEq (upgGroup 1000 1000 "" "me:x:1000:\n") false
+  run_tac expectEq (upgModes.map (unstableReason 1000 · true |>.isNone)) [true, false, true]
+  run_tac expectEq ((unstableReason 1000 (ei 1000 0o40775) false).isNone) false
+  trivial
+
+/-- The private-group rule through `stagingPath`, with faked lookups (the
+`Lookups` seam): in a scratch directory, `g` (mode 0775, the process's
+group) is staged in when the lookups make its group the user's private
+group and report no access control list; it is refused when the group
+lists another member, when the directory has an access control list, when
+another user has the group as primary group, and when a lookup fails. -/
+def stagingUpg : IO (List Bool) := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-upg.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  try
+    IO.FS.createDirAll (d ++ "/g")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0775", "--", d ++ "/g"] }
+    let some e ← entryInfo (d ++ "/g") | return [false]
+    let euid ← effectiveUid
+    let pw := s!"me:x:{euid}:{e.gid}::/:/bin/sh\n"
+    let fake (passwd group : Option String) (acl : Option Bool) : Lookups :=
+      { getent := fun a => pure (if a == #["passwd"] then passwd else if a == #["group", toString e.gid] then group else none)
+        hasAcl := fun _ => pure acl }
+    let tryIn (lk : Lookups) : IO Bool := do
+      try let g ← stagingPath (d ++ "/g/app") (lk := lk); g.cleanup; pure true
+      catch _ => pure false
+    let grp := s!"me:x:{e.gid}:\n"
+    return [← tryIn (fake pw grp (some false)),
+      !(← tryIn (fake pw s!"me:x:{e.gid}:me,bob\n" (some false))),
+      !(← tryIn (fake pw grp (some true))),
+      !(← tryIn (fake pw grp none)),
+      !(← tryIn (fake (pw ++ s!"bob:x:{euid + 1}:{e.gid}::/:/bin/sh\n") grp (some false))),
+      !(← tryIn (fake none grp (some false))),
+      !(← tryIn (fake pw none (some false)))]
+  finally
+    IO.FS.removeDirAll d
+
+theorem staging_upg : True := by
+  run_tac do expectEq (← stagingUpg) [true, true, true, true, true, true, true]
   trivial
 
 /-- PR #43's second review: a checked link is staged only where no other

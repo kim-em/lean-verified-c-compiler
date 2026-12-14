@@ -2575,3 +2575,20 @@ were updated for the changed text.
 | `p43r2-private-owner` | Driver/Build | privateStaging: another user's directory | tests/lean/DriverTests `staging_stable_rule` | not measured |
 | `p43r2-private-mode` | Driver/Build | privateStaging: mode 0701 accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
 | `p43r2-elf-verneed-token` | Target/Elf | lookupTableErrors: a tokenised vn_file matched as written | Target/ElfTests `dyn_verneed_file` | not measured |
+
+The user-private-group exception (the coordinator's follow-up to round
+2): a group-writable directory is allowed when its group is the user's
+private group and it has no access control list (`Build.upgGroup`,
+`groupIsPrivate`, through the `Lookups` seam, which the tests fake).
+`p43r2-stable-group`, `p43r2-stable-other` and `p43r2-stable-sticky`
+were updated for the restructured `unstableReason`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43r2-upg-members` | Driver/Build | upgGroup: other members allowed | tests/lean/DriverTests `staging_upg_rule` | `staging_upg` (not measured) |
+| `p43r2-upg-name` | Driver/Build | upgGroup: the group's name not checked | tests/lean/DriverTests `staging_upg_rule` | not measured |
+| `p43r2-upg-primary` | Driver/Build | upgGroup: not the user's primary group | tests/lean/DriverTests `staging_upg_rule` | not measured |
+| `p43r2-upg-others-primary` | Driver/Build | upgGroup: another user's primary group | tests/lean/DriverTests `staging_upg` | `staging_upg_rule` (not measured) |
+| `p43r2-upg-acl` | Driver/Build | groupIsPrivate: an access control list accepted | tests/lean/DriverTests `staging_upg` | not measured |
+| `p43r2-upg-lookup-fail` | Driver/Build | groupIsPrivate: a failed group lookup accepted | tests/lean/DriverTests `staging_upg` | not measured |
+| `p43r2-upg-unused` | Driver/Build | stableDir: the exception never applied | tests/lean/DriverTests `staging_upg` | not measured |

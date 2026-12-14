@@ -484,6 +484,17 @@ if [ -n "$loc" ]; then
     && check_run "delivery: a checked link under LC_ALL=$loc (the staging checks are numeric)" "$r12/de" \
     || fail "delivery: a checked link under LC_ALL=$loc: $(head -3 "$r11/err")"
 else echo "NOTE no German UTF-8 locale installed: the locale test is not run"; fi
+# A group-writable directory (0775) of a group that is not the user's
+# private group (here: not named as the user) is refused; on a host where
+# the process's group is a private group the case is not run.
+mkdir -p "$r12/g"; chmod 0775 "$r12/g"
+if [ "$(getent group "$(id -g)" | cut -d: -f1)" != "$(id -un)" ]; then
+  "$cc" "$fx/a.c" "$fx/b.c" -o "$r12/g/app" 2>"$r11/err" \
+    && fail "a group-writable output directory of a shared group: linked" \
+    || { grep -q "$r12r/g is writable by its group (gid $(id -g): not the user's private group" "$r11/err" && [ -z "$(ls -A "$r12/g")" ] \
+         && pass "delivery: a group-writable output directory of a shared group is refused, nothing written" \
+         || fail "delivery: a group-writable directory: $(head -3 "$r11/err")"; }
+else echo "NOTE the process's group is named as the user: the shared-group case is not run"; fi
 chmod 0700 "$r12/w"
 
 # --- tests/slice1/accept, end to end: each unit compiled by lean-cc and
