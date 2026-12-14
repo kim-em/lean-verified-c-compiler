@@ -466,21 +466,34 @@ mkdir -p "$r11/probe"
   && fail "a pure linker query with C input must be refused" \
   || { grep -q "a pure linker query" "$r11/err" && [ -z "$(ls -A "$r11/probe")" ] \
        && pass "a pure linker query with C input is refused, nothing written" || fail "C with -Wl,--version: $(head -3 "$r11/err")"; }
-# PR #43's third review: the image is staged and checked in a private
-# directory of a stable root, so the output's directory need not be
-# stable: into one writable by others (not sticky) or by a shared group
-# (0775) the checked bytes are published and nothing is left there; a
-# sticky one (as /tmp) is fine; an unstable TMPDIR is passed over for
-# /tmp; the staging's checks are numeric (a German locale links).
+# PR #43's third and fourth reviews: the image is staged and checked in a
+# private directory of a stable root, and published only into an output
+# directory no other user can change: one writable by others (0777) or by
+# its group (0775) is refused before anything is staged, and nothing is
+# written there; a sticky one (as /tmp) is fine; an unstable TMPDIR is
+# passed over for /tmp; with the staging in /tmp on another file system
+# the bytes are copied (else that case is skipped, and says so); the
+# staging's checks are numeric (a German locale links).
 r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s" "$r12/g"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"; chmod 0775 "$r12/g"
-for x in w g s; do
-  "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/$x/app" 2>"$r11/err" && [ "$(ls -A "$r12/$x")" = app ] \
-    && check_run "delivery: an output directory of mode $(stat -c %a "$r12/$x") gets the checked image, nothing else left there" "$r12/$x/app" \
-    || fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): $(head -3 "$r11/err"); $(ls -A "$r12/$x")"
+for x in w g; do
+  "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/$x/app" 2>"$r11/err" \
+    && fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): linked" \
+    || { grep -q "a checked link is published only into a directory no other user can change" "$r11/err" && [ -z "$(ls -A "$r12/$x")" ] \
+         && pass "delivery: an output directory of mode $(stat -c %a "$r12/$x") is refused, nothing written there" \
+         || fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): $(head -3 "$r11/err"); $(ls -A "$r12/$x")"; }
 done
-TMPDIR="$r12/w" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tw" 2>"$r11/err" && [ "$(ls -A "$r12/w")" = app ] \
+"$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/s/app" 2>"$r11/err" && [ "$(ls -A "$r12/s")" = app ] \
+  && check_run "delivery: a sticky output directory (as /tmp) gets the checked image, nothing else left there" "$r12/s/app" \
+  || fail "delivery: a sticky output directory: $(head -3 "$r11/err"); $(ls -A "$r12/s")"
+TMPDIR="$r12/w" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tw" 2>"$r11/err" && [ -z "$(ls -A "$r12/w")" ] \
   && check_run "delivery: an unstable TMPDIR is passed over for /tmp, nothing staged in it" "$r12/tw" \
   || fail "delivery: an unstable TMPDIR: $(head -3 "$r11/err"); $(ls -A "$r12/w")"
+if [ "$(stat -c %d /tmp)" != "$(stat -c %d "$r12")" ]; then
+  mkdir -p "$r12/x"
+  TMPDIR=/tmp "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/x/app" 2>"$r11/err" && [ "$(ls -A "$r12/x")" = app ] \
+    && check_run "delivery: staged in /tmp on another file system, the checked bytes are copied, nothing else left" "$r12/x/app" \
+    || fail "delivery: cross-file-system publication: $(head -3 "$r11/err"); $(ls -A "$r12/x")"
+else echo "SKIP delivery: cross-file-system publication (/tmp is on the output's file system here)"; fi
 loc=$(locale -a 2>/dev/null | grep -i -m1 '^de_.*\.utf-\?8$')
 if [ -n "$loc" ]; then
   LC_ALL="$loc" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/de" 2>"$r11/err" && ! ls -a "$r12" | grep -q "lean-cc" \

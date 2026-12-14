@@ -819,8 +819,9 @@ the entry is still the directory made, `Driver.Staging`, and the
 cleanup by `unlink` and `rmdir` only; PR #43's first review), runs the check on
 it, and only then publishes its bytes at the output (renamed, or
 written to a new file of the output's directory, created exclusively,
-and renamed onto it; nothing is removed in an output directory other
-users can change; docs/DRIVER.md, *The threat model*); a link or check that fails removes the staged file, so a
+and renamed onto it; only into an output directory no other user can
+change, by its real path, else the build is refused; docs/DRIVER.md,
+*The threat model*); a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
 it was). The post-link gate also checks that the compiled C units link
 as C (`C.Linked.WF`, the refinement theorem's premise), with a decision

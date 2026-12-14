@@ -728,9 +728,10 @@ The model:
   review; `DT_VERSYM` present exactly when `DT_VERNEED` or `DT_VERDEF`
   is, PR 21's tenth review; each `DT_VERNEED` entry's `vn_file` one of
   the `DT_NEEDED` entries by name, PR 21's eleventh review and PR #43's
-  first, and without a dynamic string token, `$`, which the loader
-  expands in `DT_NEEDED` but compares unexpanded in `vn_file`, PR #43's
-  second review);
+  first, and without a dynamic string token, `$ORIGIN`, `$LIB` or
+  `$PLATFORM`, braced or not, which the loader expands in `DT_NEEDED`
+  but compares unexpanded in `vn_file`, PR #43's second and fourth
+  reviews; another `$` is literal);
   the program-header table mapped from the file by the first `PT_LOAD`,
   and by no other (Linux passes the last `PT_LOAD` whose file range
   contains `e_phoff` as `AT_PHDR`; PR 21's tenth review),

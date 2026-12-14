@@ -397,30 +397,36 @@ link. The path is short and independent of the output's name, so an
 output name near the file system's length limit still fits (PR 21's
 ninth and eleventh reviews).
 
-*Publication* (`Driver.Staging.publish`). If the output's directory is
-stable by the same rule and on the staging's file system, the checked
-file is renamed onto the output. Otherwise its bytes are written to a
-new file of the output's directory, `.lean-cc-` and 16 random digits,
-created exclusively (`O_EXCL`: nothing at that name, not even a
-symbolic link, is opened) and given the checked file's mode through the
-same descriptor, and that file is renamed onto the output. If that fails
-after the file was created, it is removed only from a stable directory;
-in another it is left in place with a note naming it: nothing is ever
-removed in a directory another user can change.
+*Publication* (`Driver.Staging.publish`; PR #43's fourth review). A
+checked link is published only into an output directory no other user
+can change: before anything is staged, the output's directory is
+resolved once to its real path and must be stable by the same rule
+(`Driver.stagingPath`, `stableDir`); otherwise the build is refused (a
+directory writable by others or by its group, without the sticky bit,
+whoever its group's members are). Every name used afterwards is in that
+validated real directory. The checked file is renamed onto the output;
+if the rename fails (another file system, or another mount of the same
+one, `EXDEV`), its bytes are copied to a new file there, `.lean-cc-` and
+16 random digits, created exclusively (`O_CREAT|O_EXCL`: a name taken by
+anything, a symbolic link or a FIFO included, is skipped for another and
+never opened), given the checked file's mode, and renamed onto the
+output; if that fails, the new file is removed.
 
-*The threat model.* A user who can rename entries in the output's
-directory can replace the output after the publication anyway, so the
-guarantees are these: the bytes published are exactly the bytes checked;
-nothing outside the private staging directory and the build's scratch
-directory is removed (both are made in the stable root, the scratch
-directory by `Driver.mkTempDir`, so its recursive removal after the
-build is in a directory no other user can change; no stable root
-refuses the build; and in an unstable output directory nothing at all
-is removed); and a refused build stages
-and publishes nothing (the refusal comes before the staging and the
-publication, not before every write: a freestanding link has already
-assembled its startup object, and a requested time report is still
-written).
+*The threat model.* The guarantees are these: the bytes published are
+exactly the bytes checked (the staging directory and the output's
+directory are both ones no other user can change, so neither the staged
+file nor a copy's temporary name can be replaced before its rename);
+nothing outside the private staging directory, the build's scratch
+directories and a failed copy's own temporary file is removed (the
+scratch directories, of the build, of the freestanding startup object
+and of the plan's read check, are made in the stable root by
+`Driver.mkTempDir`, so their recursive removal is in a directory no other
+user can change; no stable root refuses the build); and a refused build
+stages and publishes nothing (the refusal comes before the staging and
+the publication, not before every write: a freestanding link has
+already assembled its startup object, and a requested time report is
+still written). Root is trusted; another user who can change a
+directory above the output's is excluded by the rule.
 
 The check also requires the compiled C units to link as C
 (`C.Linked.WF`: one definition per symbol, compatible declarations

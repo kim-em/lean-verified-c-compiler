@@ -564,6 +564,30 @@ def parse (b : ByteArray) : R File := do
   pure { bytes := b, header := h, segments, sections, symbols, hasSymtab := !symtabs.isEmpty, relocs,
          dynsyms, dynRelocs, dynamic }
 
+/-- The dynamic string tokens glibc expands in a dependency's name
+(`_dl_dst_count`, `is_dst`): `$ORIGIN`, `$LIB` and `$PLATFORM`, or the
+same in braces (`${ORIGIN}`). Unbraced, the name must not go on with a
+letter, a digit or `_`; braced, it must be closed. -/
+def dstNames : List String := ["ORIGIN", "LIB", "PLATFORM"]
+
+/-- The name `s` has a dynamic string token glibc expands (`dstNames`;
+PR #43's fourth review: another `$`, as in `libvcc$debug.so`, is a
+literal character of the name). -/
+def hasDst (s : String) : Bool :=
+  let cs := s.toList
+  let rec go : List Char → Bool
+    | [] => false
+    | '$' :: rest =>
+      let braced := match rest with
+        | '{' :: r => dstNames.any fun n => r.take n.length == n.toList && (r.drop n.length).head? == some '}'
+        | _ => false
+      let bare := dstNames.any fun n =>
+        rest.take n.length == n.toList &&
+          !((rest.drop n.length).head?.any fun c => c.isAlphanum || c == '_')
+      braced || bare || go rest
+    | _ :: rest => go rest
+  go cs
+
 /-! ## The loader's view -/
 
 namespace File
@@ -973,12 +997,13 @@ def lookupTableErrors (strs : Section) : R Unit := do
         -- there is none (PR 21's eleventh review): it must be one of the
         -- `DT_NEEDED` entries, by name.
         -- A name with a dynamic string token (`$ORIGIN`, `$LIB`,
-        -- `$PLATFORM`: any `$`) is expanded before its object is loaded,
-        -- and the object is known by the expansion, while `vn_file` is
-        -- compared as it is (PR #43's second review): never a match.
+        -- `$PLATFORM`, braced or not: `hasDst`) is expanded before its
+        -- object is loaded, and the object is known by the expansion,
+        -- while `vn_file` is compared as it is (PR #43's second review):
+        -- never a match. Another `$` is literal (PR #43's fourth review).
         let file := (str f.bytes strs.index strs off).toOption
-        if file.any (·.contains '$') then
-          throw (.dynamic s!"{nm}: entry {i}'s file has a dynamic string token ($), which the loader expands in DT_NEEDED but compares unexpanded in a version requirement")
+        if file.any hasDst then
+          throw (.dynamic s!"{nm}: entry {i}'s file has a dynamic string token ($ORIGIN, $LIB, $PLATFORM), which the loader expands in DT_NEEDED but compares unexpanded in a version requirement")
         unless file.any needed.contains do
           throw (.dynamic s!"{nm}: entry {i}'s file is not one of the DT_NEEDED dependencies")
       let cnt := f.secWord s (p + cntOff) 2

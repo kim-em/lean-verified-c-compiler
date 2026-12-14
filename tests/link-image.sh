@@ -12,7 +12,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cc="$root/.lake/build/bin/lean-cc"
 src="$root/tests/link-image"
 out="$root/tests/out/link-image"
-rm -rf "$out"; mkdir -p "$out"
+rm -rf "$out"; mkdir -p "$out" "$out/stage-root"
 nfail=0
 pass() { echo "PASS link-image: $1"; }
 fail() { echo "FAIL link-image: $1"; nfail=$((nfail + 1)); }
@@ -251,15 +251,19 @@ reject "compiled rw-main.c against a misaligned foreign y" 'Open.declsFit' \
 # The driver's own check after a link (Driver/Main.lean, postLink) carries
 # the same interface (CUnit.ifaceOfTagged, with the invocation's tags).
 reject "lean-cc -nostdlib rw-main.c with a 1-byte foreign y" 'Open.objsFit: the foreign definition of [y]' \
-  "$cc" -nostdlib "$src/rw-main.c" "$out/ysmall.o" -o "$out/rw-drv-small"
+  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/rw-main.c" "$out/ysmall.o" -o "$out/rw-drv-small"
 reject "lean-cc -nostdlib rw-main.c with a misaligned foreign y" 'Open.declsFit' \
-  "$cc" -nostdlib "$src/rw-main.c" "$out/ymis.o" -o "$out/rw-drv-mis"
+  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/rw-main.c" "$out/ymis.o" -o "$out/rw-drv-mis"
 # PR 21's fourth review: a rejected image is not published (the driver
 # links to a staging path and renames it only after the check passes).
 for f in rw-drv-small rw-drv-mis; do
   if [ -e "$out/$f" ]; then fail "lean-cc published the rejected image $f"; else pass "the rejected image $f is not published"; fi
 done
-if ls -a "$out" | has "\.lean-cc-"; then fail "a staged image is left behind"; else pass "no staged image is left behind"; fi
+# The driver stages in TMPDIR (PR #43's third review): the rejected links
+# above ran with a dedicated one, which must be empty afterwards.
+if ls -a "$out" | has "\.lean-cc-" || [ -n "$(ls -A "$out/stage-root")" ]; then
+  fail "a staged image is left behind: $(ls -A "$out/stage-root")"
+else pass "no staged image is left behind (in the output's directory or the staging root)"; fi
 # PR 21's first review: each of our pieces is placed at a multiple of its
 # alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # alignedData's .data piece needs 64 but is printed without an alignment,

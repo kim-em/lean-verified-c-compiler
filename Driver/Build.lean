@@ -704,97 +704,6 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List Str
       die s!"lean-cc: cannot identify the file '{f}' that the host tools read for '{i.path}' (a name the dependency output cannot spell); not supported"
   return reads
 
-/-- Refuse a plan that would write over a file it reads: an intermediate
-(a `-save-temps` file, a dependency file) can have the name of another
-input, as in `-c -save-temps a.c a.s` or `-c -save-temps a.S a.s`, which
-GCC carries out, overwriting `a.s` before assembling it, or of a header
-an input includes (`a.c` including `a.i` under `-c -save-temps`).
-
-Every file every step can write counts: for a host `gcc` step, those gcc
-itself plans (`gccWrites`: its effective destinations, which include the
-step's own `-o` and `-MF`), with the dependency file named by
-`DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` where the step runs the
-preprocessor with them, or, if gcc rejects the step's arguments, the
-outputs the step names; for the other steps, those the plan names.
-
-Every file the build reads counts: the inputs, the files named by the
-words forwarded to the assembler and the linker (`forwardedReads`), and
-the files the host tools read for each input (`inputReads`: headers,
-`.include`d files), listed only if some file the build writes exists
-already. `extra` are further files the build writes that no step names:
-the output a staged link is published to (`build`; PR 21's fifth review:
-`-o defs.h` must not replace a header a compiled source includes). A file is read if it has the same real path or the same device
-and inode (a hard link). Checked before any step runs, in every mode. -/
-def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : IO Unit := do
-  let envDeps ← depEnvVars.filterMapM fun v => do
-    match ← IO.getEnv v with
-    | some val => if val.isEmpty then pure none else pure (some ((val.splitOn " ").headD val))
-    | none => pure none
-  let mut ws : Array (String × System.FilePath) := #[]
-  for s in p.steps do
-    let writes ← match s with
-      | .host _ "gcc" args side => do
-        match ← gccWrites args with
-        | some (fs, runsCpp) => pure (fs ++ (if runsCpp && !side then envDeps else []))
-        | none => pure s.writes
-      | _ => pure s.writes
-    for w in writes do
-      if w != "/dev/null" && (← System.FilePath.pathExists w) then
-        ws := ws.push (w, ← IO.FS.realPath w)
-  for w in extra do
-    if w != "/dev/null" && (← System.FilePath.pathExists w) then
-      ws := ws.push (w, ← IO.FS.realPath w)
-  if ws.isEmpty then return
-  let mut named : List String := o.inputs.toList.filterMap fun i =>
-    if i.path == "-" then none else some i.path
-  named := named ++ forwardedReads o
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-reads.XXXXXX"] }
-  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
-  let tmp := out.stdout.trimAscii.toString
-  try
-    let mut n := 0
-    for i in o.inputs do
-      named := named ++ (← inputReads o tmp n i)
-      n := n + 1
-  finally
-    IO.FS.removeDirAll tmp
-  let mut ins : Array (String × System.FilePath) := #[]
-  for f in named.eraseDups do
-    if (← System.FilePath.pathExists f) then ins := ins.push (f, ← IO.FS.realPath f)
-  if ins.isEmpty then return
-  let inIds ← fileIds (ins.map (·.1))
-  let wIds ← fileIds (ws.map (·.1))
-  for ((w, wr), wid) in ws.zip wIds do
-    for ((ip, ir), iid) in ins.zip inIds do
-      if wr == ir || wid == iid then
-        die s!"lean-cc: input file '{ip}' would be overwritten: this build writes '{w}'"
-
-/-- Every input file must exist, as GCC checks before running anything. -/
-def checkInputsExist (o : Options) : IO Unit := do
-  for i in o.inputs do
-    if i.path != "-" && !(← System.FilePath.pathExists i.path) then
-      die s!"lean-cc: error: {i.path}: No such file or directory"
-
-/-- `-E`, `-M` and `-MM`. -/
-def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp) : IO Unit := do
-  -- `-###` only prints the plan: no input need exist (as with GCC).
-  unless o.dryRun do checkInputsExist o
-  match planPreprocess o cpp with
-  | .error e => die e
-  | .ok p =>
-    unless o.dryRun do checkWritesNotInputs o p
-    execute ref o (fun _ => pure "") p
-
-/-- The scratch directory `-###` shows: it prints the plan without
-creating one. -/
-def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
-
-/-- The name of the staged image in its private staging directory
-(`stagingPath`): short, so that the path fits wherever the output's does
-less a short directory name (PR 21's ninth review: a valid output name
-near the file system's name-length limit would not fit with a suffix). -/
-def stagedName : String := "image"
-
 /-- An entry's metadata, not followed if it is a symbolic link (the
 `lstat` of the entry), numeric (PR #43's second review: `stat`'s `%F`
 names the file type in the user's language): device, inode, owner,
@@ -913,6 +822,97 @@ def mkTempDir (tmpdir : Option String := none) : IO String := do
   if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
   return out.stdout.trimAscii.toString
 
+/-- Refuse a plan that would write over a file it reads: an intermediate
+(a `-save-temps` file, a dependency file) can have the name of another
+input, as in `-c -save-temps a.c a.s` or `-c -save-temps a.S a.s`, which
+GCC carries out, overwriting `a.s` before assembling it, or of a header
+an input includes (`a.c` including `a.i` under `-c -save-temps`).
+
+Every file every step can write counts: for a host `gcc` step, those gcc
+itself plans (`gccWrites`: its effective destinations, which include the
+step's own `-o` and `-MF`), with the dependency file named by
+`DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` where the step runs the
+preprocessor with them, or, if gcc rejects the step's arguments, the
+outputs the step names; for the other steps, those the plan names.
+
+Every file the build reads counts: the inputs, the files named by the
+words forwarded to the assembler and the linker (`forwardedReads`), and
+the files the host tools read for each input (`inputReads`: headers,
+`.include`d files), listed only if some file the build writes exists
+already. `extra` are further files the build writes that no step names:
+the output a staged link is published to (`build`; PR 21's fifth review:
+`-o defs.h` must not replace a header a compiled source includes). A file is read if it has the same real path or the same device
+and inode (a hard link). Checked before any step runs, in every mode. -/
+def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : IO Unit := do
+  let envDeps ← depEnvVars.filterMapM fun v => do
+    match ← IO.getEnv v with
+    | some val => if val.isEmpty then pure none else pure (some ((val.splitOn " ").headD val))
+    | none => pure none
+  let mut ws : Array (String × System.FilePath) := #[]
+  for s in p.steps do
+    let writes ← match s with
+      | .host _ "gcc" args side => do
+        match ← gccWrites args with
+        | some (fs, runsCpp) => pure (fs ++ (if runsCpp && !side then envDeps else []))
+        | none => pure s.writes
+      | _ => pure s.writes
+    for w in writes do
+      if w != "/dev/null" && (← System.FilePath.pathExists w) then
+        ws := ws.push (w, ← IO.FS.realPath w)
+  for w in extra do
+    if w != "/dev/null" && (← System.FilePath.pathExists w) then
+      ws := ws.push (w, ← IO.FS.realPath w)
+  if ws.isEmpty then return
+  let mut named : List String := o.inputs.toList.filterMap fun i =>
+    if i.path == "-" then none else some i.path
+  named := named ++ forwardedReads o
+  -- In the stable root, as every scratch directory (PR #43's fourth
+  -- review: it is removed recursively).
+  let tmp ← mkTempDir
+  try
+    let mut n := 0
+    for i in o.inputs do
+      named := named ++ (← inputReads o tmp n i)
+      n := n + 1
+  finally
+    IO.FS.removeDirAll tmp
+  let mut ins : Array (String × System.FilePath) := #[]
+  for f in named.eraseDups do
+    if (← System.FilePath.pathExists f) then ins := ins.push (f, ← IO.FS.realPath f)
+  if ins.isEmpty then return
+  let inIds ← fileIds (ins.map (·.1))
+  let wIds ← fileIds (ws.map (·.1))
+  for ((w, wr), wid) in ws.zip wIds do
+    for ((ip, ir), iid) in ins.zip inIds do
+      if wr == ir || wid == iid then
+        die s!"lean-cc: input file '{ip}' would be overwritten: this build writes '{w}'"
+
+/-- Every input file must exist, as GCC checks before running anything. -/
+def checkInputsExist (o : Options) : IO Unit := do
+  for i in o.inputs do
+    if i.path != "-" && !(← System.FilePath.pathExists i.path) then
+      die s!"lean-cc: error: {i.path}: No such file or directory"
+
+/-- `-E`, `-M` and `-MM`. -/
+def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp) : IO Unit := do
+  -- `-###` only prints the plan: no input need exist (as with GCC).
+  unless o.dryRun do checkInputsExist o
+  match planPreprocess o cpp with
+  | .error e => die e
+  | .ok p =>
+    unless o.dryRun do checkWritesNotInputs o p
+    execute ref o (fun _ => pure "") p
+
+/-- The scratch directory `-###` shows: it prints the plan without
+creating one. -/
+def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
+
+/-- The name of the staged image in its private staging directory
+(`stagingPath`): short, so that the path fits wherever the output's does
+less a short directory name (PR 21's ninth review: a valid output name
+near the file system's name-length limit would not fit with a suffix). -/
+def stagedName : String := "image"
+
 /-- The staging directory's metadata as made (PR #43's second review): a
 directory owned by `euid`, private to it (permission bits 0700; a
 set-group-ID bit inherited from a parent is allowed: it grants nothing). -/
@@ -922,13 +922,20 @@ def privateStaging (euid : Nat) (e : EntryInfo) : Bool :=
 /-- A private staging directory (`stagingPath`): its path and the
 directory made there (`entryInfo`), so that every later use checks that
 the entry at the path is still that directory (PR #43's first review;
-defence in depth: it is in a stable root). -/
+defence in depth: it is in a stable root); and the output's directory by
+its real path, checked stable once before the staging (`outDir`), with
+the output's name in it (`outName`; PR #43's fourth review). -/
 structure Staging where
   dir : String
   id : EntryInfo
+  outDir : String
+  outName : String
 
 /-- The staged image in the staging directory. -/
 def Staging.path (s : Staging) : String := (System.FilePath.mk s.dir / stagedName).toString
+
+/-- The output, in the validated real directory. -/
+def Staging.out (s : Staging) : String := (System.FilePath.mk s.outDir / s.outName).toString
 
 /-- The entry at the staging directory's path is still the directory
 made there (not a replacement, nor a symbolic link to another). -/
@@ -957,78 +964,69 @@ def freshName : IO String := do
   let hex := fun (n : Nat) => if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
   return ".lean-cc-" ++ String.ofList (b.toList.flatMap fun x => [hex (x.toNat / 16), hex (x.toNat % 16)])
 
-/-- Write the checked image `src` (in the private staging directory) to a
-new file `tmp`, created exclusively (`O_EXCL`, the shell's `noclobber`:
-it fails if anything, a symbolic link included, is at that name), and
-give it mode `mode`, all through the one descriptor opened (`chmod` of
-`/dev/fd/3`), so that the bytes and the mode go to the file created,
-whatever its name comes to name. Exit status 0 on success, 3 if the
-name was taken (nothing created), else another failure after creating
-it. -/
-def writeExclusive (src tmp : String) (mode : Nat) : IO UInt32 := do
-  let script := "set -C; exec 3>\"$1\" || exit 3; cat -- \"$2\" >&3 || exit 4; chmod \"$3\" /dev/fd/3 || exit 5"
-  let r ← IO.Process.output
-    { cmd := "bash", args := #["-c", script, "lean-cc", tmp, src, octal mode], env := #[("LC_ALL", some "C")] }
-  return r.exitCode
-
-/-- Publish the checked image at the output `out` (PR #43's third
-review), if the staging directory is still the one made (`ours`); else
-refuse (the file checked might not be the file there). The bytes
-published are the bytes checked: in a stable output directory
-(`stableDir`) on the staging's file system, the staged file is renamed
-there; otherwise its bytes are written to a new file of the output's
-directory, created exclusively (`writeExclusive`, `freshName`), which is
-then renamed onto the output. If that fails after the file was created,
-it is removed only if the output's directory is stable; in another it is
-left, with a note naming it (nothing is ever removed in a directory
-another user can change). `shown` is the output's name for diagnostics. -/
-def Staging.publish (s : Staging) (out : String) (shown : String := out)
-    (fresh : IO String := freshName) : IO Unit := do
+/-- Publish the checked image at the output (PR #43's third and fourth
+reviews), if the staging directory is still the one made (`ours`); else
+refuse (the file checked might not be the file there). The output's
+directory is the real directory checked stable before the staging
+(`Staging.outDir`), so no other user can rename or remove entries there,
+and every name used here is in it. The staged file is renamed onto the
+output; if that fails (another file system, or another mount of the same
+one: `EXDEV`), its bytes are copied to a new file there, created
+exclusively (`O_CREAT|O_EXCL`, `.writeNew`: a name taken by anything,
+a FIFO or a symbolic link included, is skipped for another, never
+opened), given the checked file's mode, and renamed onto the output; if
+that fails, the new file is removed. `shown` is the output's name for
+diagnostics. -/
+def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String := freshName) : IO Unit := do
   unless ← s.ours do
     die s!"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
   let some img ← entryInfo s.path
     | die s!"lean-cc: {shown}: the checked image {s.path} is gone; it is not published"
-  let fp := System.FilePath.mk out
-  let some base := fp.fileName | die s!"lean-cc: {shown}: the output names no file"
-  let dir := (fp.parent.map (·.toString)).getD ""
-  let dir := if dir.isEmpty then "." else dir
-  let stable ← stableDir dir
-  if let .ok real := stable then
-    if let some de ← entryInfo real then
-      if de.dev == s.id.dev then
-        IO.FS.rename s.path (System.FilePath.mk real / base).toString
-        return
+  match ← (IO.FS.rename s.path s.out).toBaseIO with
+  | .ok _ => return
+  | .error _ => pure ()
+  let bytes ← IO.FS.readBinFile s.path
   for _ in [0:64] do
-    let tmp := (System.FilePath.mk dir / (← fresh)).toString
-    let rc ← writeExclusive s.path tmp (img.mode &&& 0o777)
-    if rc == 3 then continue
-    let fail (why : String) : IO Unit := do
-      match stable with
-      | .ok _ => try IO.FS.removeFile tmp catch _ => pure ()
-      | .error _ =>
-        IO.eprintln s!"lean-cc: note: {tmp} is left in place: {dir} is a directory other users can change, where lean-cc removes nothing"
-      die s!"lean-cc: {shown}: the checked image could not be published: {why}"
-    if rc != 0 then fail s!"writing {tmp} failed"
-    try IO.FS.rename tmp out
-    catch e => fail s!"renaming {tmp} to {out}: {e}"
-    return
-  die s!"lean-cc: {shown}: no fresh temporary name in {dir}; the checked image is not published"
+    let tmp := (System.FilePath.mk s.outDir / (← fresh)).toString
+    match ← (IO.FS.withFile tmp .writeNew fun h => h.write bytes).toBaseIO with
+    | .error (.alreadyExists ..) => continue
+    | .error e => die s!"lean-cc: {shown}: the checked image could not be published: writing {tmp}: {e}"
+    | .ok _ => pure ()
+    let r ← IO.Process.output { cmd := "chmod", args := #[octal (img.mode &&& 0o777), "--", tmp] }
+    let renamed ← if r.exitCode != 0 then pure (.error (IO.userError r.stderr.trimAscii.toString))
+      else (IO.FS.rename tmp s.out).toBaseIO
+    match renamed with
+    | .ok _ => return
+    | .error e =>
+      try IO.FS.removeFile tmp catch _ => pure ()
+      die s!"lean-cc: {shown}: the checked image could not be published: {tmp} to {s.out}: {e}"
+  die s!"lean-cc: {shown}: no fresh temporary name in {s.outDir}; the checked image is not published"
 
 /-- The staging of a link to `out`, reserved and private (PR 21's
-eleventh review; PR #43's third review): a fresh directory
-`.lean-cc-XXXXXX` in a stable root (`stagingRoot`: `TMPDIR`, else
-`/tmp`; neither stable refuses the build), made by `mktemp -d`, which
-creates it with mode 0700, so no other user can create, replace or
-change an entry in it (checked: `privateStaging`); in it the file
-`stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by `reserve`),
-which the linker then writes and the check reads, and which is then
-published (`Staging.publish`). Only `mktemp`'s terminating newline is
-stripped from its output. If reserving the file fails, the directory is
-removed (`Staging.cleanup`); otherwise `build` removes what is left
-after the build. `tmpdir` overrides `TMPDIR` (for the tests). -/
+eleventh review; PR #43's third and fourth reviews). First the output's
+directory, resolved once to its real path, must be stable
+(`stableDir`): else the build is refused before anything is staged, as
+the checked image could not be kept the published one there. Then a
+fresh directory `.lean-cc-XXXXXX` in a stable root (`stagingRoot`:
+`TMPDIR`, else `/tmp`; neither stable refuses the build), made by
+`mktemp -d`, which creates it with mode 0700, so no other user can
+create, replace or change an entry in it (checked: `privateStaging`); in
+it the file `stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by
+`reserve`), which the linker then writes and the check reads, and which
+is then published (`Staging.publish`). Only `mktemp`'s terminating
+newline is stripped from its output. If reserving the file fails, the
+directory is removed (`Staging.cleanup`); otherwise `build` removes what
+is left after the build. `tmpdir` overrides `TMPDIR` (for the tests). -/
 def stagingPath (out : String)
     (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew)
     (tmpdir : Option String := none) : IO Staging := do
+  let fp := System.FilePath.mk out
+  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
+  let odir := (fp.parent.map (·.toString)).getD ""
+  let odir := if odir.isEmpty then "." else odir
+  let outDir ← match ← stableDir odir with
+    | .ok r => pure r
+    | .error why => die s!"lean-cc: {out}: a checked link is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
   let t ← match tmpdir with
     | some t => pure (some t)
     | none => IO.getEnv "TMPDIR"
@@ -1041,7 +1039,7 @@ def stagingPath (out : String)
   let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
   let some id ← entryInfo d
     | do (try IO.FS.removeDir d catch _ => pure ()); die s!"lean-cc: {out}: cannot identify the staging directory {d}"
-  let s : Staging := { dir := d, id }
+  let s : Staging := { dir := d, id, outDir, outName := base }
   unless privateStaging (← effectiveUid) id do
     s.cleanup
     die s!"lean-cc: {out}: the staging path {d} is not a private directory of this user (mode 0700)"
@@ -1277,7 +1275,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
             die s!"lean-cc: {final}: the staging directory {g.dir} was replaced during the build; the image is not checked or published"
         postLink (staged.getD final) final
         match stg with
-        | some g => g.publish final
+        | some g => g.publish (shown := final)
         | none => if let some s := staged then IO.FS.removeFile s
   finally
     IO.FS.removeDirAll tmp

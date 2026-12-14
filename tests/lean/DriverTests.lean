@@ -622,7 +622,7 @@ def stagingCleanup : IO (List Bool) := do
     let ours ← g.ours
     g.cleanup
     let kept := (← System.FilePath.pathExists (d ++ "/v/image")) && (← System.FilePath.pathExists (d ++ "/moved/image"))
-    let refused ← try g.publish (d ++ "/app"); pure false catch _ => pure true
+    let refused ← try g.publish; pure false catch _ => pure true
     let noOut := !(← System.FilePath.pathExists (d ++ "/app"))
     let mk ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", ".", " lean-cc-test-XXXXXX"] }
     let lead ← if mk.exitCode != 0 then pure false else do
@@ -631,13 +631,14 @@ def stagingCleanup : IO (List Bool) := do
       try
         let l ← stagingPath (rel ++ "/app") (tmpdir := some d)
         IO.FS.writeFile l.path "IMG"
-        l.publish (rel ++ "/app")
+        l.publish
         l.cleanup
         let ok := rel.startsWith " " && (← IO.FS.readFile (rel ++ "/app")) == "IMG"
         IO.FS.removeFile (rel ++ "/app")
         pure ok
       catch _ => pure false
       finally try IO.FS.removeDir rel catch _ => pure ()
+    IO.FS.createDirAll (d ++ "/r")
     let failed ← try discard <| stagingPath (d ++ "/r/app") (reserve := fun _ => throw (IO.userError "no")) (tmpdir := some (d ++ "/v")); pure false
       catch _ => pure true
     let noLeft := (← leanCcEntries (d ++ "/v")).isEmpty
@@ -742,19 +743,21 @@ theorem scratch_root : True := by
   run_tac do expectEq (← scratchRoot) [true, true, true]
   trivial
 
-/-- PR #43's third review: the publication (`Staging.publish`). With a
-scratch directory `d` as the staging root and a staged image `IMG` of
-mode 0751: (1) into `w` (0777, not stable) the bytes and the mode are
-published, through a fresh exclusive name, and nothing else is left in
-`w`; (2) a fresh name that is taken by a symbolic link to `victim` is
-skipped (the victim is unchanged, the link is left) and the next is
-used; (3) if the rename onto the output fails (it is a non-empty
-directory) in `w`, the publication fails and its temporary file is left
-(nothing removed in an unstable directory); (4) into a stable directory
-on the staging's file system the staged file itself is renamed (the
-output has its inode); (5) into a stable directory on another file
-system (staged in `/tmp`, when that is another file system) the bytes
-are copied, and a failed rename there removes the temporary file. -/
+/-- PR #43's third and fourth reviews: the publication. With a scratch
+directory `d` as the staging root and a staged image `IMG` of mode
+0751: (1) an output directory other users can change (`w`, 0777) is
+refused before anything is staged (nothing in the root or in `w`); (2)
+an output directory reached through a symbolic link to a stable one
+(`ls → s`, 1777) is used by its real path; (3) into a stable directory on
+the staging's file system the staged file itself is renamed (the output
+has its inode); (4) fresh names taken by a symbolic link to `victim` and
+by a FIFO are skipped, never opened (the victim is unchanged, no
+blocking), when the rename fails and the bytes are copied (the output is
+a non-empty directory, so that rename fails too, and the copy is
+removed); (5) with the staging in `/tmp` on another file system (the
+rename fails with `EXDEV`) the bytes and mode are copied, past two taken
+names (a symbolic link and a FIFO), and nothing else is left; when `/tmp` is on `d`'s file system that case is skipped
+(and noted). -/
 def stagingPublish : IO (List Bool) := do
   let d ← scratchDir "publish"
   let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
@@ -767,39 +770,43 @@ def stagingPublish : IO (List Bool) := do
     let r ← IO.mkRef l
     pure do match ← r.get with | n :: t => r.set t; pure n | [] => freshName
   try
+    let real := (← IO.FS.realPath d).toString
     IO.FS.createDirAll (d ++ "/w"); chmod "0777" (d ++ "/w")
-    let g ← stage (d ++ "/w/app")
-    g.publish (d ++ "/w/app"); g.cleanup
-    let one := (← IO.FS.readFile (d ++ "/w/app")) == "IMG" && (← modeOf (d ++ "/w/app")) == 0o751 &&
-      ((← System.FilePath.readDir (d ++ "/w")).toList.map (·.fileName)) == ["app"]
-    IO.FS.writeFile (d ++ "/victim") "victim"
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/victim", d ++ "/w/.lean-cc-taken"] }
-    let g ← stage (d ++ "/w/app2")
-    g.publish (d ++ "/w/app2") (fresh := ← names [".lean-cc-taken", ".lean-cc-next"]); g.cleanup
-    let two := (← IO.FS.readFile (d ++ "/victim")) == "victim" && (← IO.FS.readFile (d ++ "/w/app2")) == "IMG" &&
-      ((← entryInfo (d ++ "/w/.lean-cc-taken")).map (·.mode &&& 0o170000)) == some 0o120000 &&
-      !(← System.FilePath.pathExists (d ++ "/w/.lean-cc-next"))
-    IO.FS.createDirAll (d ++ "/w/busy/x")
-    let g ← stage (d ++ "/w/busy")
-    let failed ← try g.publish (d ++ "/w/busy") (fresh := ← names [".lean-cc-left"]); pure false catch _ => pure true
-    g.cleanup
-    let three := failed && (← IO.FS.readFile (d ++ "/w/.lean-cc-left")) == "IMG"
-    IO.FS.createDirAll (d ++ "/o")
-    let g ← stage (d ++ "/o/app")
+    let refused ← try discard <| stagingPath (d ++ "/w/app") (tmpdir := some d); pure false catch _ => pure true
+    let one := refused && (← leanCcEntries d).isEmpty && (← System.FilePath.readDir (d ++ "/w")).isEmpty
+    IO.FS.createDirAll (d ++ "/s"); chmod "1777" (d ++ "/s")
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/s", d ++ "/ls"] }
+    let g ← stage (d ++ "/ls/app")
+    let two := g.outDir == real ++ "/s"
     let ino := (← entryInfo g.path).map (·.ino)
-    g.publish (d ++ "/o/app"); g.cleanup
-    let four := (← entryInfo (d ++ "/o/app")).map (·.ino) == ino && (← IO.FS.readFile (d ++ "/o/app")) == "IMG"
+    g.publish; g.cleanup
+    let three := (← entryInfo (d ++ "/s/app")).map (·.ino) == ino && (← IO.FS.readFile (d ++ "/s/app")) == "IMG"
+    IO.FS.writeFile (d ++ "/victim") "victim"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/victim", d ++ "/s/.lean-cc-taken"] }
+    discard <| IO.Process.output { cmd := "mkfifo", args := #["--", d ++ "/s/.lean-cc-fifo"] }
+    IO.FS.createDirAll (d ++ "/s/busy/x")
+    let g ← stage (d ++ "/s/busy")
+    let failed ← try g.publish (fresh := ← names [".lean-cc-taken", ".lean-cc-fifo", ".lean-cc-next"]); pure false
+      catch _ => pure true
+    g.cleanup
+    let four := failed && (← IO.FS.readFile (d ++ "/victim")) == "victim" &&
+      ((← entryInfo (d ++ "/s/.lean-cc-taken")).map (·.mode &&& 0o170000)) == some 0o120000 &&
+      ((← entryInfo (d ++ "/s/.lean-cc-fifo")).map (·.mode &&& 0o170000)) == some 0o010000 &&
+      !(← System.FilePath.pathExists (d ++ "/s/.lean-cc-next"))
     let tmpDev := (← entryInfo "/tmp").map (·.dev)
-    let five ← if tmpDev == (← entryInfo d).map (·.dev) || !(match ← stableDir "/tmp" with | .ok _ => true | .error _ => false)
-      then pure true else do
-      let g ← stage (d ++ "/o/app3") (root := "/tmp")
-      g.publish (d ++ "/o/app3"); g.cleanup
-      let copied := (← IO.FS.readFile (d ++ "/o/app3")) == "IMG" && (← modeOf (d ++ "/o/app3")) == 0o751
-      IO.FS.createDirAll (d ++ "/o/busy/x")
-      let g ← stage (d ++ "/o/busy") (root := "/tmp")
-      let failed ← try g.publish (d ++ "/o/busy") (fresh := ← names [".lean-cc-gone"]); pure false catch _ => pure true
-      g.cleanup
-      pure (copied && failed && !(← System.FilePath.pathExists (d ++ "/o/.lean-cc-gone")))
+    let tmpOk := match ← stableDir "/tmp" with | .ok _ => true | .error _ => false
+    let five ← if tmpDev == (← entryInfo d).map (·.dev) || !tmpOk then do
+        IO.println "SKIP staging_publish (5): /tmp is on the scratch directory's file system (or not stable), so the cross-file-system copy is not exercised here (tests/run.sh runs it when it can)"
+        pure true
+      else do
+        IO.FS.createDirAll (d ++ "/o")
+        discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/victim", d ++ "/o/.lean-cc-taken2"] }
+        discard <| IO.Process.output { cmd := "mkfifo", args := #["--", d ++ "/o/.lean-cc-fifo2"] }
+        let g ← stage (d ++ "/o/app") (root := "/tmp")
+        g.publish (fresh := ← names [".lean-cc-taken2", ".lean-cc-fifo2"]); g.cleanup
+        IO.FS.removeFile (d ++ "/o/.lean-cc-taken2"); IO.FS.removeFile (d ++ "/o/.lean-cc-fifo2")
+        pure ((← IO.FS.readFile (d ++ "/o/app")) == "IMG" && (← modeOf (d ++ "/o/app")) == 0o751 &&
+          ((← System.FilePath.readDir (d ++ "/o")).toList.map (·.fileName)) == ["app"])
     return [one, two, three, four, five]
   finally
     chmod "0700" (d ++ "/w")

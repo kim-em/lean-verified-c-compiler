@@ -2599,11 +2599,38 @@ mutations `p43r2-stable-real`, `p43r2-stable-group` and
 |---|---|---|---|---|
 | `p43r3-root-unchecked` | Driver/Build | stagingRoot: an unstable TMPDIR used | tests/lean/DriverTests `staging_stable` | not measured |
 | `p43r3-root-no-fallback` | Driver/Build | stagingRoot: no /tmp fallback | tests/lean/DriverTests `staging_stable` | tests/run.sh (not measured) |
-| `p43r3-publish-mode` | Driver/Build | publish: the copy's mode 0644 | tests/lean/DriverTests `staging_publish` | not measured |
-| `p43r3-publish-excl` | Driver/Build | writeExclusive: no O_EXCL | tests/lean/DriverTests `staging_publish` | not measured |
-| `p43r3-publish-leave` | Driver/Build | publish: removes in an unstable directory | tests/lean/DriverTests `staging_publish` | not measured |
-| `p43r3-publish-stable-remove` | Driver/Build | publish: leaves its file in a stable directory | tests/lean/DriverTests `staging_publish` | not measured |
-| `p43r3-publish-fast-dev` | Driver/Build | publish: renames across file systems | tests/lean/DriverTests `staging_publish` | not measured |
-| `p43r3-publish-fast-off` | Driver/Build | publish: always copies | tests/lean/DriverTests `staging_publish` | not measured |
 | `p43r3-cleanup-recursive` | Driver/Build | Staging.cleanup: recursive | tests/lean/DriverTests `staging_cleanup` | not measured |
 | `p43r3-scratch-root` | Driver/Build | mkTempDir: the scratch directory in an unstable TMPDIR | tests/lean/DriverTests `scratch_root` | not measured |
+
+## PR #43, Codex round 4
+
+A checked link is published only into an output directory no other user
+can change, resolved once to its real path before the staging
+(`Build.stagingPath`, `Staging.outDir`); every later name is in it. The
+staged file is renamed onto the output, and only if that fails (`EXDEV`)
+copied to a new file created with `O_CREAT|O_EXCL` (`.writeNew`; a taken
+name, a FIFO included, is skipped), given the checked file's mode and
+renamed; a failed copy's file is removed. The unstable-directory
+branches of round 3 are gone, and their mutations (`p43r3-publish-mode`,
+`-excl`, `-leave`, `-stable-remove`, `-fast-dev`, `-fast-off`) with them.
+The plan's read check makes its scratch directory with `mkTempDir` (in
+the stable root; no mutation tells it apart from the old `mktemp -t`
+once it is removed). A `vn_file` is refused only for a glibc dynamic
+string token (`Elf.hasDst`: `$ORIGIN`, `$LIB`, `$PLATFORM`, braced or
+not), not for a literal `$`. The retained type of an elided definition
+gets the wrapper-use guard (`scripts/StatementDeps.lean`, self-test O;
+the guard disabled was run by hand: the case is then accepted, with the
+inherited elision). `p43r2-elf-verneed-token` was updated for the
+changed text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43r4-outdir-unstable` | Driver/Build | stagingPath: an unstable output directory accepted | tests/lean/DriverTests `staging_publish` | tests/run.sh (not measured) |
+| `p43r4-outdir-lexical` | Driver/Build | stagingPath: the output's directory as given, not its real path | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r4-publish-rename-first` | Driver/Build | publish: always copied | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r4-publish-mode` | Driver/Build | publish: the copy's mode 0644 | tests/lean/DriverTests `staging_publish` (cross-file-system case) | not measured |
+| `p43r4-publish-taken` | Driver/Build | publish: a taken name fails the publication | tests/lean/DriverTests `staging_publish` (cross-file-system case) | not measured |
+| `p43r4-publish-tmp-left` | Driver/Build | publish: a failed copy's file left | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r4-dst-any-dollar` | Target/Elf | hasDst: every `$` a token | Target/ElfTests `dst_tokens` | `dyn_verneed_file` (not measured) |
+| `p43r4-dst-boundary` | Target/Elf | hasDst: `$ORIGINAL` a token | Target/ElfTests `dst_tokens` | not measured |
+| `p43r4-dst-braced` | Target/Elf | hasDst: `${ORIGIN}` not a token | Target/ElfTests `dst_tokens` | not measured |
