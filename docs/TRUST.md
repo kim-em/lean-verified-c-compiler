@@ -707,7 +707,8 @@ executables*) passes the linked-image check when the reader
     stays writable; PR 21's fifth review). The model maps it writable
     and executable as its segments say; the check keeps our pieces,
     every object and all code (any `.text` piece, ours or foreign, and
-    any executable segment: `PROT_READ` removes execute permission) out
+    any nonempty executable segment: `PROT_READ` removes execute
+    permission; an empty one maps nothing, PR 21's tenth review) out
     of those pages, and requires every one of those pages to be mapped by a
     loadable segment (its pages, `p_vaddr` to `p_vaddr + p_memsz` rounded
     out to pages; a segment with `p_memsz = 0` maps nothing and covers

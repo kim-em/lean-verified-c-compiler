@@ -1190,4 +1190,24 @@ theorem dyn_hash_many : True := by
   run_tac expectEq (bigUnended 3000 (fun b => if b == 2999 then 3 else 0) (fun i => if i == 3 then 3 else 0)) (some 2999)
   trivial
 
+/-- `relroF 0x2000` with a second read-only loadable segment mapping the
+page `0x401000`, and an executable loadable segment of `n` bytes at
+`0x401000`, the boundary of the two. -/
+def relroEmptyExecF (n : Nat) : Elf.File :=
+  let f := relroF 0x2000
+  let ro : Elf.Segment := { index := 4, type := Elf.PT_LOAD, flags := 4, offset := 0, vaddr := 0x401000, filesz := 0x10, memsz := 0x1000, align := 0x1000 }
+  let x : Elf.Segment := { index := 5, type := Elf.PT_LOAD, flags := 5, offset := 0, vaddr := 0x401000, filesz := 0, memsz := n, align := 0x1000 }
+  { f with segments := f.segments ++ [ro, x] }
+
+/-- **An empty executable segment maps nothing** (PR 21's tenth review):
+a zero-sized executable `PT_LOAD` strictly inside `PT_GNU_RELRO` loses
+no execute permission to it, so `--loader-only` (and `relroMeetsExec`)
+pass it, as `relroCovered` ignores empty segments; one of a byte is
+refused. -/
+theorem loader_relro_empty_exec : True := by
+  run_tac expectEq (ImageCheck.relroExecProblems (relroEmptyExecF 0)) []
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroEmptyExecF 0) { sections := [], symbols := [] } none) []
+  run_tac expectEq (ImageCheck.relroExecProblems (relroEmptyExecF 1)) [.relro 0x400000 0x402000]
+  trivial
+
 end VerifiedCC.Target.ElfTests

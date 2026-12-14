@@ -2236,7 +2236,8 @@ of `DT_RELA` (`Elf.File.relaLayoutOk`; GNU ld never emits it). The
 `DT_HASH` chain walk is a structural recursion with no list of `nc`
 steps per bucket (`Elf.File.hashWalk`, `hashBuckets`,
 `hashUnendedBucket`); the existing mutation `r9-elf-hash-cycle` was
-updated for the moved text. The existing mutation
+updated for the moved text. An empty executable segment meets no
+`PT_GNU_RELRO` range (`ImageCheck.relroMeetsExec`). The existing mutation
 `r9-drv-object-only` was updated for the renamed predicate.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2250,3 +2251,4 @@ updated for the moved text. The existing mutation
 | `r10-elf-hash-known-end` | Target/Elf | hashBuckets: a walk stopping at a known end taken for a cycle | Target/ElfTests `dyn_hash_many` | not measured |
 | `r10-elf-hash-last-bucket` | Target/Elf | hashUnendedBucket: the last bucket not walked | Target/ElfTests `dyn_hash_many` | not measured |
 | `r10-elf-hash-walk-bound` | Target/Elf | hashBuckets: a chain walked for fewer steps than its length | Target/ElfTests `dyn_hash_many` | not measured |
+| `r10-relro-empty-exec` | Target/ImageCheck | relroMeetsExec: an empty executable segment meets RELRO | Target/ElfTests `loader_relro_empty_exec` | not measured |

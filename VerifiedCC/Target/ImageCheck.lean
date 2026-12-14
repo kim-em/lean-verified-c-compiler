@@ -672,9 +672,11 @@ def relroMapProblems (f : Elf.File) : List Problem :=
 
 /-- The range `[lo, hi)` the loader makes read-only meets an executable
 loadable segment: glibc's `mprotect(PROT_READ)` takes execute permission
-away from its pages there before `e_entry` (PR 21's fifth review). -/
+away from its pages there before `e_entry` (PR 21's fifth review). An
+empty segment (`p_memsz = 0`) maps nothing, so it meets nothing, as in
+`relroCovered` (PR 21's tenth review). -/
 def relroMeetsExec (f : Elf.File) (lo hi : Nat) : Bool :=
-  f.loads.any fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi
+  f.loads.any fun s => s.exec && s.memsz > 0 && lo < s.vaddr + s.memsz && s.vaddr < hi
 
 /-- **No page the loader makes read-only is executable** (PR 21's ninth
 review): every nonempty range of `relroRanges` meets no executable

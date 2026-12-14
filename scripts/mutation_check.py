@@ -4599,6 +4599,11 @@ MUTATIONS += [
          file=ELF,
          hunks=[("f.hashWalk s nb ends nc (f.secWord", "f.hashWalk s nb ends (nc - 2) (f.secWord")],
          test=(ELFTESTS, "dyn_hash_many")),
+    dict(id="r10-relro-empty-exec",
+         what="relroMeetsExec: an empty executable segment inside PT_GNU_RELRO counts as executable bytes",
+         file=IMGCHECK,
+         hunks=[("  f.loads.any fun s => s.exec && s.memsz > 0 && lo < s.vaddr + s.memsz && s.vaddr < hi", "  f.loads.any fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi")],
+         test=(ELFTESTS, "loader_relro_empty_exec")),
 ]
 
 
