@@ -235,8 +235,9 @@ only when both results files were measured under this protocol:
 - the compiler command (`--cc`) a single program, with every flag in the
   checked flag list; BASE the pinned GCC with exactly `-O1` and no link
   flags, NEW with the same flags;
-- pinned to CPU 8, on the pinned machine's configuration (CPU model, 192
-  CPUs, kernel, libc), idle by the *Quiet host* rule (load averages at
+- pinned to CPU 8, on the dedicated pinned instance (its recorded machine
+  identity, CPU model, 192 CPUs, kernel, OS build and C library package,
+  as in the table above), idle by the *Quiet host* rule (load averages at
   most 1 at the start and at most 2 at the end), and with no noisy
   workload;
 - BASE and NEW from the same machine: the same machine identity (a salted

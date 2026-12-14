@@ -50,6 +50,11 @@ PINNED_CPU_NUMBER = 8
 PINNED_ONLINE_CPUS = 192
 PINNED_KERNEL = "6.12.120-145.219.amzn2023.x86_64"
 PINNED_LIBC = "glibc 2.34"
+# The dedicated pinned instance (docs/BENCHMARKS.md, *The pinned machine*):
+# its salted machine identity, OS build and C library package.
+PINNED_MACHINE_ID = "cca2b18fb3d40396b88369eb59722628"
+PINNED_OS = "Amazon Linux 2023.12.20261211"
+PINNED_LIBC_RELEASE = "glibc-2.34-231.amzn2023.0.8.x86_64"
 PINNED_REPS, PINNED_WARMUP, PINNED_COMPILE_REPS = 5, 1, 3
 HOST_KEYS = ("machine", "cpu_model", "kernel", "os", "libc")
 
@@ -109,6 +114,12 @@ def protocol_problems(base, new):
                          f"{host.get('libc')!r})")
         if not host.get("machine_id"):
             probs.append(f"{h}: no machine identity recorded")
+        elif host.get("machine_id") != PINNED_MACHINE_ID:
+            probs.append(f"{h}: not the dedicated pinned instance (machine_id {host.get('machine_id')!r})")
+        if host.get("os") != PINNED_OS or host.get("libc_release") != PINNED_LIBC_RELEASE:
+            probs.append(f"{h}: OS build {host.get('os')!r} or C library package "
+                         f"{host.get('libc_release')!r} is not the pinned "
+                         f"{PINNED_OS!r} / {PINNED_LIBC_RELEASE!r}")
         if p.get("version") != PROTOCOL_VERSION:
             probs.append(f"{h}: protocol version {p.get('version')!r}, not {PROTOCOL_VERSION}")
         if p.get("mode") != "target":

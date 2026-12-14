@@ -470,7 +470,9 @@ d["protocol"].update(version=3, mode="target", reps=5, warmup=1, size_only=False
                      inputs=run.input_fingerprints(os.path.join(sys.argv[1], "tests/MANIFEST")))
 d["cc_version"] = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
 d["cc"], d["cc_argv"] = "gcc", ["gcc"]
-d["host"].update(cpu_model="AMD EPYC 9R14", pinned_cpu=8, online_cpus=192, machine_id="m1",
+d["host"].update(cpu_model="AMD EPYC 9R14", pinned_cpu=8, online_cpus=192,
+                 machine_id="cca2b18fb3d40396b88369eb59722628",
+                 os="Amazon Linux 2023.12.20261211", libc_release="glibc-2.34-231.amzn2023.0.8.x86_64",
                  kernel="6.12.120-145.219.amzn2023.x86_64", libc="glibc 2.34",
                  loadavg_start=[0.1]*3, loadavg_end=[0.2]*3)
 canon = run.canonical_target()
@@ -489,6 +491,9 @@ write("othermachine", lambda e: e["host"].update(machine_id="m2"))
 write("dropped", lambda e: e["workloads"].pop("bg-fasta"))
 write("smokeargs", lambda e: e["workloads"]["coremark"].update(args=["0x0", "0x0", "0x66", "20000", "7", "1", "2000"]))
 write("inputs", lambda e: e["protocol"]["inputs"].update(manifest_sha256="0" * 64))
+write("glibcrel", lambda e: e["host"].update(libc_release="glibc-2.34-231.amzn2023.0.9.x86_64"))
+write("otherinst", lambda e: e["host"].update(machine_id="0" * 32))
+write("nanload", lambda e: e["host"].update(loadavg_end=[float("nan"), 2.5, 0.4]))
 write("endload", lambda e: e["host"].update(loadavg_end=[1.9, 0.9, 0.4]))
 write("startload", lambda e: e["host"].update(loadavg_start=[1.2, 0.3, 0.1]))
 write("endload2", lambda e: e["host"].update(loadavg_end=[2.1, 1.0, 0.5]))
@@ -516,6 +521,13 @@ no_verdict dropped both "workloads missing: bg-fasta" "a workload missing from b
 no_verdict smokeargs both "canonical target-mode arguments or build: coremark" "CoreMark with smoke arguments labelled target"
 no_verdict inputs both "input fingerprints" "a different manifest"
 no_verdict repoinput new "input fingerprints" "a different repository input"
+no_verdict glibcrel both "C library package" "a different glibc package release"
+no_verdict otherinst both "not the dedicated pinned instance" "another instance of the same type"
+no_verdict nanload new "three finite numbers" "a NaN load average"
+py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O1.json" --targets > "$t/cpub.txt"; rc=$?
+[ $rc -eq 0 ] && grep -q "PASS  runtime geomean" "$t/cpub.txt" \
+  && pass "compare.py --targets: the checked-in gcc -O1 baseline, unmodified, is protocol-grade" \
+  || fail "compare.py --targets on the checked-in baseline (rc=$rc): $(grep '^  - ' "$t/cpub.txt" | head -3)"
 no_verdict startload base "host not idle (load average up to 1.20 at the start" "a start load above 1"
 no_verdict endload2 new "host not idle (load average up to 2.10 at the end" "an end load above 2"
 py bench/compare.py "$t/proto-O1.json" "$t/proto-endload.json" --targets > "$t/cel.txt"; rc=$?

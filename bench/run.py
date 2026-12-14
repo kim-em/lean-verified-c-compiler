@@ -12,6 +12,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -48,8 +49,15 @@ IDLE_END_MAX = 2.0
 
 def idle_problem(host):
     """Why HOST's recorded load averages break the idle rule (None if they don't)."""
-    start = host.get("loadavg_start") or [99.0]
-    end = host.get("loadavg_end") or [99.0]
+    def readings(key):
+        v = host.get(key)
+        ok = (isinstance(v, list) and len(v) == 3
+              and all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                      and math.isfinite(x) and x >= 0 for x in v))
+        return v if ok else None
+    start, end = readings("loadavg_start"), readings("loadavg_end")
+    if start is None or end is None:
+        return "load averages not recorded as three finite numbers at the start and the end"
     if max(start) > IDLE_START_MAX:
         return f"load average up to {max(start):.2f} at the start (limit {IDLE_START_MAX:g})"
     if max(end) > IDLE_END_MAX:
@@ -787,6 +795,13 @@ def host_info(cpu):
         info["libc"] = " ".join(platform.libc_ver())
     except Exception:
         pass
+    # The exact C library package (the version alone, "2.34", does not
+    # change with a distribution update).
+    try:
+        r = subprocess.run(["rpm", "-q", "glibc.x86_64"], capture_output=True, text=True, timeout=30)
+        info["libc_release"] = r.stdout.strip() if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        info["libc_release"] = None
     # Machine identity: a salted hash of /etc/machine-id (systemd's
     # advice is never to publish the id itself). compare.py --targets
     # requires BASE and NEW to come from the same machine.
