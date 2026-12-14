@@ -645,6 +645,31 @@ def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
     (fun c (a, b) => if a ≤ c then max c b else c) lo
   hi ≤ c
 
+/-- **The ranges the dynamic loader makes read-only after relocation**:
+each `PT_GNU_RELRO`'s, when a dynamic loader runs (a `PT_INTERP`; PR 21's
+fourth review: a static file's startup applies no `PT_GNU_RELRO`,
+docs/TRUST.md), from the page holding `p_vaddr` to the page holding its
+end, exclusive. -/
+def relroRanges (f : Elf.File) : List (Nat × Nat) :=
+  (f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)).map fun g =>
+    -- The loader protects the pages from the one holding `p_vaddr` up
+    -- to the one holding the end, exclusive: glibc's `_dl_protect_relro`
+    -- rounds both ends down (PR 21's fifth review), so a trailing
+    -- partial page stays writable.
+    let lo := g.vaddr / 4096 * 4096
+    let hi := (g.vaddr + g.memsz) / 4096 * 4096
+    (lo, hi)
+
+/-- **Every page the loader protects is mapped** (PR 21's sixth review):
+the loadable segments' pages (`Segment.pages`, as the kernel maps them),
+in order of their starts, cover each of `relroRanges` without a gap
+(`relroCovered`): glibc's `mprotect` of an unmapped page fails and the
+loader aborts before `e_entry`. It depends on the file alone, so the
+loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
+`dynamicProblems` (PR 21's eighth review). -/
+def relroMapProblems (f : Elf.File) : List Problem :=
+  (relroRanges f).filterMap fun (lo, hi) => if relroCovered f lo hi then none else some (.relroUnmapped lo hi)
+
 /-- **The dynamic loader's writes and permissions** (lane D;
 docs/TRUST.md, *The dynamic loader*): the fields the dynamic relocations
 write (`Elf.File.dynTargets`) meet none of our pieces, so our bytes are
@@ -659,10 +684,12 @@ the range the loader makes read-only after relocation
 model maps writable) meets none of our pieces, no code (a `.text` piece
 or an executable segment, which `PROT_READ` would make unexecutable)
 and no object symbol's extent, so a store there is to no object of the
-source and every fetch the check allows is executable; and every page of
-that range is mapped by a loadable segment (`relroCovered`: glibc's
-`mprotect` of an unmapped page fails and the loader aborts; PR 21's
-sixth review). Empty for a static file. -/
+source and every fetch the check allows is executable (an empty range,
+both ends rounded to one page, protects nothing and is skipped; PR 21's
+eighth review); and every page of that range is mapped by a loadable
+segment (`relroMapProblems`: glibc's `mprotect` of an unmapped page
+fails and the loader aborts; PR 21's sixth review). Empty for a static
+file. -/
 def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
@@ -672,23 +699,19 @@ def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
   (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
   ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
     if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
-  ((f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)).filterMap fun g =>
-    -- The loader protects the pages from the one holding `p_vaddr` up
-    -- to the one holding the end, exclusive: glibc's `_dl_protect_relro`
-    -- rounds both ends down (PR 21's fifth review), so a trailing
-    -- partial page stays writable.
-    let lo := g.vaddr / 4096 * 4096
-    let hi := (g.vaddr + g.memsz) / 4096 * 4096
+  -- An empty range (both ends on one page) protects nothing: glibc
+  -- calls no `mprotect`, so nothing can collide with it (PR 21's eighth
+  -- review).
+  (((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
     -- `PROT_READ` takes execute permission away too: no code, ours or
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) ||
       f.loads.any (fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi)
     if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi)
-    -- Every page of it is mapped (PR 21's sixth review): the loadable
-    -- segments' pages (`Segment.pages`, as the kernel maps them), in
-    -- order of their starts, cover `[lo, hi)` without a gap.
-    else if relroCovered f lo hi then none else some (.relroUnmapped lo hi))
+    else none) ++
+  -- Every page of it is mapped (PR 21's sixth review).
+  relroMapProblems f
 
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
 addresses, the segments in our code range, the entry point, our
@@ -765,19 +788,24 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
     | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L ++ readBackProblems L R listing ++
         imageProblems f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
 
+/-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
+def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
+  (R.sections.filterMap fun s => if s.write && s.exec then some (.image (.writeExec s.name)) else none) ++
+    startProblems f.definedSymbols f.header.entry start ++ relroMapProblems f
+
 /-- **The loader's view alone** (`lean-cc --check-image --loader-only`):
 the file is a static executable the reader accepts and turns into the
 loader's view (`Elf.File.toRawImage`), no section is writable and
-executable, and, with a startup contract, the entry point is the startup
-symbol. No model is built (so no environment return label is needed) and
+executable, with a startup contract the entry point is the startup
+symbol, and, for a dynamically linked file, every page the loader makes
+read-only after relocation is mapped (`relroMapProblems`, which depends
+on the file alone; PR 21's eighth review). No model is built (so no environment return label is needed) and
 nothing is disassembled (so no `objdump`): with no unit of ours, there is
 nothing to compare (PR 18's third review). -/
 def loaderProblems (b : ByteArray) (start : Option Label) : List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
-  | .ok (f, R) =>
-    (R.sections.filterMap fun s => if s.write && s.exec then some (.image (.writeExec s.name)) else none) ++
-      startProblems f.definedSymbols f.header.entry start
+  | .ok (f, R) => loaderFileProblems f R start
 
 /-! ## What a passing check establishes -/
 

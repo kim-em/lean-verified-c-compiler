@@ -2986,7 +2986,7 @@ MUTATIONS += [
     dict(id="img-loader-start",
          what="loaderProblems: the loader-only check does not check the startup symbol",
          file=IMGCHECK,
-         hunks=[("      startProblems f.definedSymbols f.header.entry start", "      []")],
+         hunks=[("    startProblems f.definedSymbols f.header.entry start ++", "    [] ++")],
          test=(ELFTESTS, "loader_only")),
 ]
 
@@ -4305,8 +4305,8 @@ MUTATIONS += [
     dict(id="r6-relro-unmapped",
          what="dynamicProblems: PT_GNU_RELRO may contain a page no loadable segment maps",
          file=IMGCHECK,
-         hunks=[("    else if relroCovered f lo hi then none else some (.relroUnmapped lo hi))",
-                 "    else if true then none else some (.relroUnmapped lo hi))")],
+         hunks=[("filterMap fun (lo, hi) => if relroCovered f lo hi then none else some (.relroUnmapped lo hi)",
+                 "filterMap fun (lo, hi) => if true then none else some (.relroUnmapped lo hi)")],
          test=(ELFTESTS, "dyn_relro_unmapped")),
     dict(id="r6-relro-gap",
          what="relroCovered: a gap between the loadable segments' pages is skipped",
@@ -4493,6 +4493,18 @@ MUTATIONS += [
          file=ELF,
          hunks=[("    unless bloom &&& (bloom - 1) == 0 do", "    unless true do")],
          test=(ELFTESTS, "dyn_gnu_bloom")),
+    dict(id="r8-relro-empty-range",
+         what="dynamicProblems: an empty rounded PT_GNU_RELRO range is checked for collisions (its endpoint inside a piece is refused)",
+         file=IMGCHECK,
+         hunks=[("  (((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>",
+                 "  (((relroRanges f).filter fun _ => true).filterMap fun (lo, hi) =>")],
+         test=(ELFTESTS, "dyn_relro_empty_range")),
+    dict(id="r8-loader-relro",
+         what="loaderProblems: --loader-only does not check that PT_GNU_RELRO's pages are mapped",
+         file=IMGCHECK,
+         hunks=[("    startProblems f.definedSymbols f.header.entry start ++ relroMapProblems f\n",
+                 "    startProblems f.definedSymbols f.header.entry start ++ []\n")],
+         test=(ELFTESTS, "loader_relro_unmapped")),
 ]
 
 

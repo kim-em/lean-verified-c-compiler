@@ -956,4 +956,36 @@ theorem dyn_gnu_bloom : True := by
       some (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two")])
   trivial
 
+/-- The linking fixture with one of our `.data` pieces at
+`[0x405ff0, 0x406010)`, across the page boundary `0x406000`. -/
+def straddleL : Link.Linked :=
+  { LinkTests.fixtureL with
+    pieces := LinkTests.fixtureL.pieces ++ [{ foreign := false, kind := .data, base := 0x405ff0, dirs := [Link.blank 0x20] }] }
+
+/-- **An empty RELRO range collides with nothing** (PR 21's eighth
+review): `[0x406008, 0x406018)` rounds down to the empty
+`[0x406000, 0x406000)`, whose endpoint is inside our piece at
+`0x405ff0`; glibc calls no `mprotect`, so it passes. A range
+`[0x405ff8, 0x406ff8)`, rounded to the page `0x405000` that holds the
+piece's start, is refused. -/
+theorem dyn_relro_empty_range : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x407000, sym := 1 } far 0x406008 (L := straddleL)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x407000, sym := 1 } far 0x405ff8 (relroSz := 0x1000) (L := straddleL)) [.relro 0x405000 0x406000]
+  trivial
+
+/-- `dynF` with a `PT_GNU_RELRO` over `[0x400000, 0x400000 + sz)`. -/
+def relroF (sz : Nat) : Elf.File :=
+  { dynF with segments := (dynF).segments ++
+      [{ index := 3, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400000, filesz := sz, memsz := sz, align := 1 }] }
+
+/-- **The loader's view checks RELRO's pages** (`--loader-only`; PR 21's
+eighth review): `dynF`'s one loadable segment maps the page `0x400000`;
+a RELRO range over it passes, one reaching the unmapped page `0x401000`
+is refused, by `loaderFileProblems` as by `dynamicProblems`. -/
+theorem loader_relro_unmapped : True := by
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x1000) { sections := [], symbols := [] } none) []
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x2000) { sections := [], symbols := [] } none) [.relroUnmapped 0x400000 0x402000]
+  run_tac expectEq (ImageCheck.relroMapProblems (relroF 0x2000)) [.relroUnmapped 0x400000 0x402000]
+  trivial
+
 end VerifiedCC.Target.ElfTests

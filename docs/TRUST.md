@@ -676,7 +676,10 @@ executables*) passes the linked-image check when the reader
     out to pages; a segment with `p_memsz = 0` maps nothing and covers
     nothing, PR 21's seventh review; `ImageCheck.relroCovered`): glibc's `mprotect` of the
     range fails on an unmapped page, and the loader aborts before
-    `e_entry` (PR 21's sixth review).
+    `e_entry` (PR 21's sixth review). The page coverage depends on the
+    file alone, so `--loader-only` checks it too; a range whose two ends
+    round down to one page protects nothing (glibc calls no `mprotect`)
+    and meets nothing (PR 21's eighth review).
     Without a program interpreter nothing applies it: the startup code
     of a static image is trusted not to (a static glibc's, which does, is
     outside the check, refused for its `R_X86_64_IRELATIVE` relocations),

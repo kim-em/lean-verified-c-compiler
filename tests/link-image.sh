@@ -339,6 +339,12 @@ corrupt_from dyn-both dyn-versym dyntag 0x6ffffff0 0x400000 \
   && reject "DT_VERSYM at the ELF header" "DT_VERSYM is not the address of the file's one allocated table" "$cc" --check-image="$out/dyn-versym" --loader-only
 corrupt_from dyn-now dyn-phdr phdrvaddr 0x1000 \
   && reject "PT_PHDR off the mapped program headers" "PT_PHDR is not the program-header table" "$cc" --check-image="$out/dyn-phdr" --loader-only
+# PR 21's eighth review: --loader-only checks that every page of
+# PT_GNU_RELRO is mapped, and DT_NEEDED names a dynamic string.
+corrupt_from dyn-now dyn-relro-gap relro 0x100000 \
+  && reject "PT_GNU_RELRO past the mapped pages (--loader-only)" "(PT_GNU_RELRO) has a page no loadable segment maps" "$cc" --check-image="$out/dyn-relro-gap" --loader-only
+corrupt_from dyn-now dyn-needed dyntag 1 0x10000 \
+  && reject "DT_NEEDED outside the dynamic string table" "dynamic tag 0x1: an offset that names no string of the dynamic string table" "$cc" --check-image="$out/dyn-needed" --loader-only
 "$cc" --emit-unit=dynMain -o "$out/dynMain.s" && as "$out/dynMain.s" -o "$out/dynMain.o" \
   && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/dynMain.o" -o "$out/dynm" \
   && gcc -no-pie -Wl,-z,now,-z,ibtplt,--emit-relocs "$out/dynMain.o" -o "$out/dynm-ibt" \
