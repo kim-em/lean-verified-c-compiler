@@ -41,7 +41,7 @@ theorem sigOf?_ret {f : FunType} {sig : Sig} {τ : Ty} (h : sigOf? Target.x86_64
   have hs := styOf?_slice hτ
   obtain ⟨t, qs, w, hq, -, ht⟩ := slice_ty hτ
   have hv : f.ret.ty ≠ .void := by
-    rw [hq]; rcases ctype_slice ht with ⟨rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [QualType.ty]
+    rw [hq]; rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [QualType.ty]
   unfold sigOf? at h
   cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty) with
   | none => rw [hm] at h; cases h
@@ -58,6 +58,11 @@ theorem valOk_int_of {e : Ast.Expr} {w s} {v : Expr (.int w s)} (hi : Typed1.isI
     (h : ValOk e.ty (some ⟨.int w s, v⟩)) : w = .b32 ∧ s = true := by
   obtain ⟨_, hv, ht⟩ := h _ (int_of hi)
   cases hv; cases ht; exact ⟨rfl, rfl⟩
+
+/-- `ValOk` is about the type of the result only. -/
+theorem valOk_retag {ty : QualType} {t : Sty} {x y : Expr t} (h : ValOk ty (some ⟨t, x⟩)) :
+    ValOk ty (some ⟨t, y⟩) :=
+  valOk_some fun τ hτ => by obtain ⟨_, hv, ht⟩ := h τ hτ; cases hv; exact ht
 
 /-- **The result type of a lowered expression** of `Typed1` is the
 lowered type of its slice type. -/
@@ -86,16 +91,14 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} 
     | convPtr hk _ hs =>
       exact valOk_styOf (hT ▸ hs) _
     | @unary op k e _ _ _ _ _ w s v _ he _ =>
-      simp only [Typed1.node', Bool.and_eq_true] at ht
-      obtain ⟨rfl, rfl⟩ := valOk_int_of ht.1.2 (lowR_valOk hT e he ht.1.1.2)
-      exact valOk_int ht.2 _
+      simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
+      exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT e he ht.1.1.2))
     | logNot _ _ =>
       simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
     | @arith op k a b _ _ _ _ _ va _ _ _ _ _ ha _ _ har =>
-      simp only [Typed1.node', Bool.and_eq_true] at ht
+      simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
       cases har <;>
-      · obtain ⟨rfl, rfl⟩ := valOk_int_of ht.1.1.2 (lowR_valOk hT a ha ht.1.1.1.1.2)
-        exact valOk_int ht.2 _
+      · exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT a ha ht.1.1.1.1.2))
     | cmpPtr _ _ =>
       simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
     | @cmpInt _ k _ _ _ _ _ _ _ _ _ _ _ _ _ _ hk _ _ =>
@@ -103,7 +106,7 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} 
       | pointer => exact absurd rfl hk
       | _ => simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
     | ptrAdd _ _ _ =>
-      simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
+      simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.1.2 _
     | ptrDiff _ _ hs => exact valOk_styOf (hT ▸ hs) _
     | logAnd _ _ _ _ =>
       simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
@@ -122,16 +125,16 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} 
       simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOk_congr ht.2 (valOk_styOf (hT ▸ hs) _)
     | compound _ _ hs =>
-      simp only [Typed1.node', Bool.and_eq_true] at ht
-      exact valOk_congr ((slice_int ht.1.2).trans (int_of ht.1.1.1.1.1.2).symm) (valOk_styOf (hT ▸ hs) _)
+      simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
+      exact valOk_congr ht.1.2 (valOk_styOf (hT ▸ hs) _)
     | ptrCompound _ _ _ _ =>
       simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
-      obtain ⟨τ, hτ⟩ := ptr_of ht.1.1.1.2
-      exact valOk_sty (ht.2.trans hτ) _
+      obtain ⟨τ, hτ⟩ := ptr_of ht.1.1.1.1.2
+      exact valOk_sty (ht.1.2.trans hτ) _
     | incDec _ hs =>
       rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-      simp only [Typed1.node', Bool.and_eq_true] at ht
-      have hc := (slice_int ht.2).trans (int_of ht.1.1.2).symm
+      simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
+      have hc := ht.2
       cases pre <;> exact valOk_congr hc (valOk_styOf (hT ▸ hs) _)
     | ptrIncDec _ _ =>
       simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht

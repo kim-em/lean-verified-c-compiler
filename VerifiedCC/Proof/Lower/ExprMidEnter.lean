@@ -132,7 +132,7 @@ theorem enter_incDec {pre inc lv ak ct ty q fp n₀ a' al n₁ wl sl wc sc kl kc
 theorem enter_ptrCompound {lv i sz sub ty q f₁ yv f₂ n₀ a' al n₂ w s ek cx xr n₃ mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
     (hacc : C.accessOf Target.x86_64_linux lv.ty = some (.ptr, al))
-    (hx : PtrAddR (.temp ⟨n₂⟩) sz ⟨.int w s, ek⟩ sub (n₂ + 1) cx xr n₃) (hw64 : w ≠ .b64)
+    (hx : PtrAddR (.temp ⟨n₂⟩) sz ⟨.int w s, ek⟩ sub (n₂ + 1) cx xr n₃) (hsz : 0 < sz) (hw : MInv m)
     (hek : ReadsBelow n₂ ek) (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hns : C.NodeInSlice L.target (.ptrCompoundAssign lv i sz sub) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.int w s, ek⟩)) (hm : MemEq m mL) :
@@ -146,7 +146,12 @@ theorem enter_ptrCompound {lv i sz sub ty q f₁ yv f₂ n₀ a' al n₂ w s ek 
     | ptrCompound => exact hyi ⟨_, rfl⟩
   obtain ⟨y, rfl⟩ := hyi
   obtain ⟨hye, hyt⟩ := hy
-  have hf : OffFits y := offFits_of_intFits (hyt.2 y rfl) hw64
+  by_cases hf : OffFits y
+  rotate_left
+  · refine EnterOK.wrongs (Wrongs.of_nored (inSlice2 rfl rfl hns) ?_)
+    rintro ⟨r', m', hr⟩
+    cases hr with
+    | ptrCompound _ _ _ hl' hpa => exact ptrAdd_none_of_not_offFits (load_pres hl' hw).1 sub hf hsz hpa
   obtain ⟨-, -, hxr⟩ := ptrAddR_temps hx
   have hn₃ : n₂ + 1 ≤ n₃ := (ptrAddR_temps hx).1
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
@@ -193,7 +198,7 @@ variable {X : ECtx} {Y : Typed1.Ctx} in
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
 theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hT : L.target = Target.x86_64_linux)
-    (hg : GR L a h) (ht : TR Y h) (ho : Own X G ρ m h n₀ c₀ r₀ n₀') (hcomb : CombinedHead h) (hm : MemEq m mL) :
+    (hg : GR L a h) (ht : TR Y h) (ho : Own X G ρ m h n₀ c₀ r₀ n₀') (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : MInv m) :
     ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧
       (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidH G ρ m h' n₀ ρ' mL' rest r₀ n₀')) ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → Wrongs L a h m) := by
@@ -239,19 +244,19 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
     simp only [Typed1.node', Bool.and_eq_true] at hty
-    obtain ⟨⟨⟨⟨-, hptr⟩, -⟩, hint⟩, -⟩ := hty
+    obtain ⟨⟨⟨⟨⟨-, hptr⟩, -⟩, -⟩, -⟩, hsz⟩ := hty
+    have hsz : 0 < _ := of_decide_eq_true hsz
     obtain ⟨τ, hτ⟩ := ptr_of hptr
     rw [hXT] at hal
     rw [hT] at hsome
     have hacc := slice_access rfl hτ (styOf?_slice hτ) hal hsome
     obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = (⟨.int w sg, ek⟩ : AExpr) := by cases hx <;> exact ⟨_, _, _, rfl⟩
-    obtain ⟨rfl, rfl⟩ := valOk_int_of hint hvi
     refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
-        (enter_ptrCompound hT hv hacc hx (by decide) (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
+        (enter_ptrCompound hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
           ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm).1 ρ' mL' hs
     · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy => .inl
-        ((enter_ptrCompound hT hv hacc hx (by decide) (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
+        ((enter_ptrCompound hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
           ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm).2 hn)).wrongs
   | ptrIncDec hl hal =>
     have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -284,7 +289,7 @@ theorem midEnter_holds : MidEnter := by
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
-  obtain ⟨i₀, rest, rfl, hic, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem
+  obtain ⟨i₀, rest, rfl, hic, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have hlt : meas .skip K < i := by have := hx.meas; simp only [meas, stSize] at *; omega

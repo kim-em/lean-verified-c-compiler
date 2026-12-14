@@ -136,10 +136,19 @@ inductive CondHead : C.RExpr → Nat → List St → Option AExpr → Nat → Pr
 
 /-- The index of typed pointer arithmetic is an `int` operand of `Typed1`. -/
 theorem ptrAdd_idx {Y : Typed1.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : Typed1.expr Y i = true ∧ Typed1.isInt i = true := by
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : Typed1.expr Y i = true ∧ Typed1.isIntTy i = true := by
   rcases h with h | h | h
   · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
-    exact ⟨h.1.1.1.2, h.1.2⟩
+    exact ⟨h.1.1.1.1.2, h.1.1.2⟩
+  · simp [Typed1.lvalue] at h
+  · simp [Typed1.callee] at h
+
+/-- The element size of typed pointer arithmetic is positive. -/
+theorem ptrAdd_sz {Y : Typed1.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
+  rcases h with h | h | h
+  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true, decide_eq_true_eq] at h
+    exact h.2
   · simp [Typed1.lvalue] at h
   · simp [Typed1.callee] at h
 

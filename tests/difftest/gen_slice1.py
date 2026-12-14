@@ -49,8 +49,12 @@ Usage: python3 -I gen_slice1.py --seed N [--features LIST] [--size S]
 """
 
 import argparse
+import os
 import random
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_ints  # noqa: E402
 
 GENERATOR_VERSION = 3
 
@@ -74,6 +78,7 @@ FEATURES = {
     "arrays": (True, "one-dimensional int arrays, indexing and pointer + int"),
     "compound": (True, "compound assignment += -= &= |= ^="),
     "incdec": (True, "++ and -- on int"),
+    "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
 
 SIZES = {
@@ -756,6 +761,12 @@ class Gen:
             cb += ["  return dt_mix(a, b);"]
         body += cb + ["}"]
         mainf = self.gen_main()
+        if self.has("ints"):
+            # Drawn last, so that the rest of the program is the same
+            # with and without the feature.
+            ilines, ifns = gen_ints.generate(random.Random(self.r.getrandbits(64)), self.size)
+            body = ilines + body
+            mainf = mainf[:-2] + [f"  {f}();" for f in ifns] + mainf[-2:]
         protos = [self.sig(f) + ";" for f in self.funcs] + ["int dt_unit_cb(int a, int b);"]
         lines = head + ext.splitlines() + ["static int dt_budget = 500;"] + globs + \
             helpers.splitlines() + protos + body + mainf

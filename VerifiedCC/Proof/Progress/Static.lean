@@ -30,10 +30,13 @@ theorem slice_ty {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q =
   · cases h
 
 theorem ctype_slice {t : CType} {τ : Slice1.Ty} (h : Slice1.CType.slice? t = some τ) :
-    (t = .int .int ∧ τ = .int) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
+    (∃ k, Slice1.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
   unfold Slice1.CType.slice? at h
   split at h
-  · cases h; exact .inl ⟨rfl, rfl⟩
+  · rename_i k
+    split at h
+    · cases h; exact .inl ⟨k, by assumption, rfl, rfl⟩
+    · cases h
   · rename_i q
     cases h' : Slice1.QualType.slice? q <;> simp [h'] at h
     exact .inr ⟨q, _, rfl, h.symm⟩
@@ -46,24 +49,61 @@ theorem scalar_access {q : QualType} (h : (Slice1.QualType.slice? q).isSome = tr
   refine ⟨?_, ?_⟩
   · simp only [Quals.isNone, Bool.and_eq_true, Bool.not_eq_true'] at hn
     exact hn.1.2
-  · rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
-    · rfl
+  · rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+    · cases k <;> first | rfl | simp [Slice1.intKindOk] at hk
     · obtain ⟨t', _, _⟩ := q'
       cases t' <;> rfl
 
 theorem int_ty {q : QualType} (h : Typed1.qIsInt q = true) : ∃ k, q.ty = .int k := by
   simp only [Typed1.qIsInt, beq_iff_eq] at h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨rfl, -⟩ | ⟨q', τ', rfl, h'⟩
+  rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, h'⟩
   · exact ⟨_, rfl⟩
   · cases h'
+
+theorem intTy_ty {q : QualType} (h : Typed1.qIsIntTy q = true) : ∃ k, q.ty = .int k := by
+  unfold Typed1.qIsIntTy at h
+  split at h
+  · rename_i τ hτ
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+    rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, h'⟩
+    · exact ⟨_, rfl⟩
+    · cases h'
+  · cases h
+
+theorem isIntTy_scalar {e : Ast.Expr} (h : Typed1.isIntTy e = true) : (Slice1.QualType.slice? e.ty).isSome = true := by
+  unfold Typed1.isIntTy Typed1.qIsIntTy at h
+  split at h
+  · rename_i h'; simp [h']
+  · cases h
+
+theorem isIntTy_q {e : Ast.Expr} (h : Typed1.isIntTy e = true) : Typed1.qIsIntTy e.ty = true := h
+
+theorem arithOk_isSome {k : ArithKind} {τ : Option Slice1.Ty} (h : Typed1.arithOk k τ = true) :
+    (arithIntOf k).isSome = true := by
+  unfold Typed1.arithOk at h
+  split at h
+  · rename_i ik
+    simp only [decide_eq_true_eq] at h
+    subst h
+    unfold Typed1.kindOf; split <;> rfl
+  · cases h
+
+theorem cmpOk_int {k : CmpKind} {τ : Option Slice1.Ty} (h : Typed1.cmpOk k τ = true) : cmpIsInt k = true := by
+  unfold Typed1.cmpOk at h
+  split at h
+  · rename_i ik
+    simp only [decide_eq_true_eq] at h
+    subst h
+    split <;> rfl
+  · cases h
 
 theorem ptr_ty {q : QualType} (h : Typed1.qIsPtr q = true) : ∃ q', q.ty = .pointer q' := by
   unfold Typed1.qIsPtr at h
   split at h
   · rename_i τ hτ
     obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-    rcases ctype_slice ht with ⟨rfl, h'⟩ | ⟨q', τ', rfl, -⟩
+    rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q', τ', rfl, -⟩
     · cases h'
     · exact ⟨_, rfl⟩
   · cases h
@@ -128,15 +168,15 @@ theorem ge_convInt {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} 
     (h₁ : Typed1.node' (ctxOf P a) ty (.conv k e) = true) (h₂ : scN B (.conv k e) = true)
     (h₃ : ∀ s ∈ nodeRefs (.conv k e), s ∈ usedSyms P) : GE L a (.mk (.conv k e) ty c l) := by
   have hn : Typed1.intConv k = true ∧ Typed1.expr (ctxOf P a) e = true ∧
-      ((Typed1.isInt e = true ∧ Typed1.qIsInt ty = true) ∨
+      ((Typed1.isIntTy e = true ∧ Typed1.qIsIntTy ty = true) ∨
         ((Typed1.isPtr e = true ∧ Typed1.qIsPtr ty = true) ∧ Slice1.QualType.slice? ty = Typed1.tyOf e)) := by
     cases k <;> simp_all [Typed1.node', Typed1.intConv]
   simp only [scN, Bool.and_eq_true] at h₂
-  have hc' : Typed1.isInt e = true ∧ Typed1.qIsInt ty = true := by
+  have hc' : Typed1.isIntTy e = true ∧ Typed1.qIsIntTy ty = true := by
     rcases hn.2.2 with h | ⟨⟨hp, -⟩, -⟩
     · exact h
     · simp [convOk, hk, hp] at h₂
-  have hsl : ConvInSlice k e.ty.ty ty.ty := hs ▸ ⟨int_ty (isInt_q hc'.1), int_ty hc'.2⟩
+  have hsl : ConvInSlice k e.ty.ty ty.ty := hs ▸ ⟨intTy_ty (isIntTy_q hc'.1), intTy_ty hc'.2⟩
   have hn' : NodeInSlice L.target (.conv k e) ty := by
     cases k <;> simp_all [Typed1.intConv, NodeInSlice]
   exact ge_one rfl (.inl hn') rfl (ih hn.2.1 h₂.2 (by simpa [nodeRefs] using h₃))
@@ -185,7 +225,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [scN] at h₂
     obtain ⟨⟨⟨hk, he⟩, -⟩, -⟩ := h₁
     exact ge_one rfl (.inl (by
-        simp only [NodeInSlice]; unfold Typed1.intArith at hk; split at hk <;> simp_all [arithIntOf])) rfl
+        simp only [NodeInSlice]; exact arithOk_isSome hk)) rfl
       (ge_expr hc e he h₂ (by simpa [nodeRefs] using h₃))
   | _, _, _, .logNot e, h₁, h₂, h₃ => by
     simp only [Typed1.node', Bool.and_eq_true] at h₁
@@ -197,7 +237,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hk, hx⟩, hy⟩, -⟩, -⟩, -⟩ := h₁
     exact ge_two rfl (.inl (by
-        simp only [NodeInSlice]; unfold Typed1.intArith at hk; split at hk <;> simp_all [arithIntOf])) rfl
+        simp only [NodeInSlice]; exact arithOk_isSome hk)) rfl
       (ge_expr hc x hx h₂.1 (refs_sub h₃).1) (ge_expr hc y hy h₂.2 (refs_sub h₃).2)
   | _, _, _, .cmp _ k x y, h₁, h₂, h₃ => by
     simp only [scN, Bool.and_eq_true] at h₂
@@ -208,10 +248,11 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
       | signed w =>
         simp only [Typed1.node', Bool.and_eq_true] at h₁; exact ⟨h₁.1.1.1.1.2, h₁.1.1.1.2, .inl rfl⟩
       | unsigned w =>
-        simp only [Typed1.node', Bool.and_eq_true] at h₁
-        exact absurd h₁.1.1.1.1.1 (by simp)
-      | float => simp [Typed1.node'] at h₁
-      | double => simp [Typed1.node'] at h₁
+        simp only [Typed1.node', Bool.and_eq_true] at h₁; exact ⟨h₁.1.1.1.1.2, h₁.1.1.1.2, .inl rfl⟩
+      | float =>
+        simp only [Typed1.node', Bool.and_eq_true] at h₁; exact absurd (cmpOk_int h₁.1.1.1.1.1) (by simp [cmpIsInt])
+      | double =>
+        simp only [Typed1.node', Bool.and_eq_true] at h₁; exact absurd (cmpOk_int h₁.1.1.1.1.1) (by simp [cmpIsInt])
     exact ge_two rfl (.inl (by simpa [NodeInSlice] using this.2.2)) rfl
       (ge_expr hc x this.1 h₂.1 (refs_sub h₃).1) (ge_expr hc y this.2.1 h₂.2 (refs_sub h₃).2)
   | _, _, _, .ptrAdd x y _ _, h₁, h₂, h₃ => by
@@ -219,7 +260,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     exact ge_two rfl (.inl (by simp [NodeInSlice])) rfl
-      (ge_expr hc x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1) (ge_expr hc y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
+      (ge_expr hc x h₁.1.1.1.1.1 h₂.1 (refs_sub h₃).1) (ge_expr hc y h₁.1.1.1.1.2 h₂.2 (refs_sub h₃).2)
   | _, _, _, .logAnd x y, h₁, h₂, h₃ => by
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
@@ -263,17 +304,17 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hy⟩, -⟩, hct⟩, -⟩, -⟩ := h₁
-    have := scalar_access (isInt_scalar hix)
-    have hk' : (arithIntOf k).isSome = true := by unfold Typed1.intArith at hk; split at hk <;> simp_all [arithIntOf]
+    have := scalar_access (isIntTy_scalar hix)
+    have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_two rfl (.inl (by
         simp only [NodeInSlice, hc.target]
-        exact ⟨this.1, this.2, hk', int_ty (isInt_q hix), int_ty hct⟩)) rfl
+        exact ⟨this.1, this.2, hk', intTy_ty (isIntTy_q hix), intTy_ty hct⟩)) rfl
       (ge_lvalue hc x hx h₂.1 (refs_sub h₃).1) (ge_expr hc y hy h₂.2 (refs_sub h₃).2)
   | _, _, _, .ptrCompoundAssign x y _ _, h₁, h₂, h₃ => by
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨hx, hpx⟩, hy⟩, -⟩, -⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨hx, hpx⟩, hy⟩, -⟩, -⟩, -⟩ := h₁
     have := scalar_access (isPtr_scalar hpx)
     exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; exact this)) rfl
       (ge_lvalue hc x hx h₂.1 (refs_sub h₃).1) (ge_expr hc y hy h₂.2 (refs_sub h₃).2)
@@ -281,11 +322,11 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
     obtain ⟨⟨⟨⟨hk, hx⟩, hix⟩, hct⟩, -⟩ := h₁
-    have := scalar_access (isInt_scalar hix)
-    have hk' : (arithIntOf k).isSome = true := by unfold Typed1.intArith at hk; split at hk <;> simp_all [arithIntOf]
+    have := scalar_access (isIntTy_scalar hix)
+    have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_one rfl (.inl (by
         simp only [NodeInSlice, hc.target]
-        exact ⟨this.1, this.2, hk', int_ty (isInt_q hix), int_ty hct⟩)) rfl
+        exact ⟨this.1, this.2, hk', intTy_ty (isIntTy_q hix), intTy_ty hct⟩)) rfl
       (ge_lvalue hc x hx h₂ (by simpa [nodeRefs] using h₃))
   | _, _, _, .ptrIncDec _ _ x _, h₁, h₂, h₃ => by
     simp only [Typed1.node', Bool.and_eq_true] at h₁

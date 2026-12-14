@@ -35,24 +35,42 @@ abbrev IHL (X : ECtx) (Y : Typed1.Ctx) (e : Ast.Expr) : Prop :=
 theorem node_intConst (hc : Compat X Y) {ty : QualType} {v : Int} (h : Typed1.node' Y ty (.intConst v) = true) :
     Succ (rvalueNode X ty (.intConst v)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true] at h
+  obtain ⟨k, hk⟩ := slice_intTy h.1
   rw [rvalueNode]
-  refine Succ.bind (succ_styOf' hc.T (slice_int h.1)) fun t ht => ?_
+  refine Succ.bind (succ_styOf' hc.T hk) fun t ht => ?_
   subst ht
-  exact Succ.pure (valOk_int h.1 _)
+  exact Succ.pure (valOk_sty hk _)
+
+/-- The right operand of `op` (`Typed1.rightOk`): of an integer type, the
+left operand's unless `op` is a shift. -/
+theorem rightOk_ty {op : ArithOp} {a b : Ast.Expr} {ka : IntKind} (ha : Slice1.QualType.slice? a.ty = some (.int ka))
+    (h : Typed1.rightOk op a b = true) :
+    ∃ kb, Slice1.QualType.slice? b.ty = some (.int kb) ∧ (shiftOf op = none → kb = ka) := by
+  cases op
+  case shl | shr =>
+    obtain ⟨kb, hkb⟩ := intTy_of h
+    exact ⟨kb, hkb, fun h' => by simp [shiftOf] at h'⟩
+  all_goals
+    simp only [Typed1.rightOk, beq_iff_eq] at h
+    exact ⟨ka, (h.trans ha : _), fun _ => rfl⟩
 
 theorem node_arith {ty : QualType} {op k a b} (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.arith op k a b) = true) : Succ (rvalueNode X ty (.arith op k a b)) (ValOk ty) := by
-  simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
+  simp only [Typed1.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, ha, hb, hia, hib, hty⟩ := h
+  obtain ⟨ka, hka⟩ := intTy_of hia
+  obtain ⟨kb, hkb, hkb'⟩ := rightOk_ty hka hib
+  have hk' : Typed1.arithOk k (some (.int ka)) = true := by
+    rw [← hka]; exact hk
   rw [rvalueNode]
-  refine Succ.bindVal (iha ha) (int_of hia) fun va hva => ?_
-  refine Succ.bindVal (ihb hb) (int_of hib) fun vb hvb => ?_
-  rw [sty_int] at hva hvb
+  refine Succ.bindVal (iha ha) hka fun va hva => ?_
+  refine Succ.bindVal (ihb hb) hkb fun vb hvb => ?_
   rw [hva]
-  refine Succ.bind (succ_checkKind' hk) fun _ _ => ?_
-  refine Succ.bind (succ_arithExpr op hva hvb) fun e he => ?_
+  refine Succ.bind (succ_checkKind' hka hk') fun _ _ => ?_
+  refine Succ.bind (succ_arithExpr op hva (isIntSty_sty ka) (hvb ▸ isIntSty_sty kb)
+    (fun hs => by rw [hvb, hkb' hs])) fun e he => ?_
   exact Succ.map (succ_setFresh e) fun r hr => valOk_some fun τ hτ => by
-    rw [slice_int hty] at hτ; cases hτ; exact hr.trans he
+    rw [hty, Typed1.tyOf, hka] at hτ; cases hτ; exact hr.trans he
 
 theorem node_convLvalue (hc : Compat X Y) {ty : QualType} {e} (ih : IHL X Y e)
     (h : Typed1.node' Y ty (.conv .lvalue e) = true) : Succ (rvalueNode X ty (.conv .lvalue e)) (ValOk ty) := by
@@ -106,7 +124,7 @@ theorem node_convPtr {ty : QualType} {e} (ih : IH X Y e)
 
 theorem node_convInt (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk : Typed1.intConv k = true)
     (h : Typed1.node' Y ty (.conv k e) = true) : Succ (rvalueNode X ty (.conv k e)) (ValOk ty) := by
-  have key : Typed1.expr Y e = true ∧ ((Typed1.isInt e = true ∧ Typed1.qIsInt ty = true) ∨
+  have key : Typed1.expr Y e = true ∧ ((Typed1.isIntTy e = true ∧ Typed1.qIsIntTy ty = true) ∨
       (Typed1.isPtr e = true ∧ Typed1.qIsPtr ty = true ∧ Slice1.QualType.slice? ty = Typed1.tyOf e)) := by
     cases k <;> simp_all [Typed1.node', Typed1.intConv, and_assoc]
   obtain ⟨he, hint | ⟨hp, hpty, hty⟩⟩ := key
@@ -116,13 +134,14 @@ theorem node_convInt (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk
         match v.1, t with
         | .ptr, .ptr => pure (some v)
         | _, _ => some <$> convFresh t v) (ValOk ty) := by
-      refine Succ.bindVal (ih he) (int_of hint.1) fun v hv => ?_
-      refine Succ.bind (succ_styOf' hc.T (slice_int hint.2)) fun t ht => ?_
-      rw [sty_int] at hv ht
+      obtain ⟨ke, hke⟩ := intTy_of hint.1
+      obtain ⟨kt, hkt⟩ := slice_intTy hint.2
+      refine Succ.bindVal (ih he) hke fun v hv => ?_
+      refine Succ.bind (succ_styOf' hc.T hkt) fun t ht => ?_
       subst ht
       rw [hv]
-      exact Succ.map (succ_convFresh hv rfl) fun r hr => valOk_some fun τ hτ => by
-        rw [slice_int hint.2] at hτ; cases hτ; exact hr
+      exact Succ.map (succ_convFresh (hv ▸ isIntSty_sty ke) (isIntSty_sty kt)) fun r hr => valOk_some fun τ hτ => by
+        rw [hkt] at hτ; cases hτ; exact hr
     cases k <;> simp [Typed1.intConv] at hk <;> rw [rvalueNode] <;> first | exact go | (intro h; exact nomatch h)
   · obtain ⟨τ, hτ⟩ := ptr_of hp
     have hτ' : Slice1.QualType.slice? ty = some (.ptr τ) := hty.trans hτ
@@ -142,16 +161,18 @@ theorem node_convInt (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk
 
 theorem node_unary {ty : QualType} {op k e} (ih : IH X Y e)
     (h : Typed1.node' Y ty (.unary op k e) = true) : Succ (rvalueNode X ty (.unary op k e)) (ValOk ty) := by
-  simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
+  simp only [Typed1.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, he, hi, hty⟩ := h
+  obtain ⟨ke, hke⟩ := intTy_of hi
+  have hk' : Typed1.arithOk k (some (.int ke)) = true := by rw [← hke]; exact hk
   cases op <;> rw [rvalueNode] <;>
-  · refine Succ.bindVal (ih he) (int_of hi) fun v hv => ?_
+  · refine Succ.bindVal (ih he) hke fun v hv => ?_
     refine Succ.bind (succ_asInt hv) fun ⟨w, s, x⟩ ⟨hw, hs⟩ => ?_
     simp only at hw hs
     subst hw hs
-    refine Succ.bind (succ_checkKind' hk) fun _ _ => ?_
+    refine Succ.bind (succ_checkKind' hke hk') fun _ _ => ?_
     exact Succ.map (succ_setFresh _) fun r hr => valOk_some fun τ hτ => by
-      rw [slice_int hty] at hτ; cases hτ; exact hr
+      rw [hty, Typed1.tyOf, hke] at hτ; cases hτ; exact hr
 
 theorem node_logNot {ty : QualType} {e} (ih : IH X Y e)
     (h : Typed1.node' Y ty (.logNot e) = true) : Succ (rvalueNode X ty (.logNot e)) (ValOk ty) := by
@@ -177,14 +198,14 @@ theorem node_cmpPtr {ty : QualType} {op a b} (iha : IH X Y a) (ihb : IH X Y b)
 
 theorem node_cmpInt {ty : QualType} {op k a b} (hk : k ≠ .pointer) (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.cmp op k a b) = true) : Succ (rvalueNode X ty (.cmp op k a b)) (ValOk ty) := by
-  have key : Typed1.expr Y a = true ∧ Typed1.expr Y b = true ∧ Typed1.isInt a = true ∧ Typed1.isInt b = true ∧
-      Typed1.qIsInt ty = true := by
+  have key : Typed1.expr Y a = true ∧ Typed1.expr Y b = true ∧ Typed1.isIntTy a = true ∧
+      Typed1.tyOf b = Typed1.tyOf a ∧ Typed1.qIsInt ty = true := by
     cases k <;> simp_all [Typed1.node']
   obtain ⟨ha, hb, hia, hib, hty⟩ := key
+  obtain ⟨ka, hka⟩ := intTy_of hia
   rw [rvalueNode]
-  · refine Succ.bindVal (iha ha) (int_of hia) fun va hva => ?_
-    refine Succ.bindVal (ihb hb) (int_of hib) fun vb hvb => ?_
-    rw [sty_int] at hva hvb
+  · refine Succ.bindVal (iha ha) hka fun va hva => ?_
+    refine Succ.bindVal (ihb hb) (hib.trans hka) fun vb hvb => ?_
     refine Succ.bind (succ_asInt hva) fun ⟨w, s, x⟩ ⟨hw, hs⟩ => ?_
     simp only at hw hs
     subst hw hs
@@ -196,12 +217,13 @@ theorem node_cmpInt {ty : QualType} {op k a b} (hk : k ≠ .pointer) (iha : IH X
 theorem node_ptrAdd {ty : QualType} {p i sz sub} (ihp : IH X Y p) (ihi : IH X Y i)
     (h : Typed1.node' Y ty (.ptrAdd p i sz sub) = true) : Succ (rvalueNode X ty (.ptrAdd p i sz sub)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
-  obtain ⟨hp, hi, hpp, hii, hty⟩ := h
+  obtain ⟨hp, hi, hpp, hii, hty, -⟩ := h
   obtain ⟨τ, hτ⟩ := ptr_of hpp
   rw [rvalueNode]
   refine Succ.bindVal (ihp hp) hτ fun vp hvp => Succ.bind (succ_asTy hvp) fun _ _ => ?_
-  refine Succ.bindVal (ihi hi) (int_of hii) fun vi hvi => ?_
-  exact Succ.bind (succ_ptrAddFresh hvi sz sub) fun _ _ => Succ.pure (valOk_ptr hty _)
+  obtain ⟨ki, hki⟩ := intTy_of hii
+  refine Succ.bindVal (ihi hi) hki fun vi hvi => ?_
+  exact Succ.bind (succ_ptrAddFresh (hvi ▸ isIntSty_sty ki) sz sub) fun _ _ => Succ.pure (valOk_ptr hty _)
 
 theorem node_logAnd {ty : QualType} {a b} (iha : IH X Y a) (ihb : IH X Y b)
     (h : Typed1.node' Y ty (.logAnd a b) = true) : Succ (rvalueNode X ty (.logAnd a b)) (ValOk ty) := by
@@ -260,7 +282,7 @@ theorem node_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IH X Y c) (ih
     rw [rvalueNode]
     refine Succ.bindVal (ihc hcc) hτc fun vc hvc => Succ.bind (succ_condOf (hvc ▸ sty_scalar τc)) fun _ _ => ?_
     obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-    rcases ctype_slice ht with ⟨rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;>
+    rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;>
     · dsimp only [QualType.ty]
       refine Succ.bind (succ_styOf' hc.T hτ) fun t ht => ?_
       subst ht
@@ -293,61 +315,75 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l) (i
 theorem node_compoundAssign (hc : Compat X Y) {ty : QualType} {op k l r ct a b} (ihl : IHL X Y l) (ihr : IH X Y r)
     (h : Typed1.node' Y ty (.compoundAssign op k l r ct a b) = true) :
     Succ (rvalueNode X ty (.compoundAssign op k l r ct a b)) (ValOk ty) := by
-  simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
+  simp only [Typed1.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, hl, hil, hr, hir, hct, hty, -⟩ := h
+  obtain ⟨kl, hkl⟩ := intTy_of hil
+  obtain ⟨kc, hkc⟩ := slice_intTy hct
+  have hk' : Typed1.arithOk k (some (.int kc)) = true := by rw [← hkc]; exact hk
+  obtain ⟨kr, hkr, hkr'⟩ : ∃ kr, Slice1.QualType.slice? r.ty = some (.int kr) ∧ (shiftOf op = none → kr = kc) := by
+    cases op
+    case shl | shr =>
+      obtain ⟨kb, hkb⟩ := intTy_of hir
+      exact ⟨kb, hkb, fun h' => by simp [shiftOf] at h'⟩
+    all_goals
+      simp only [Typed1.rightOkC, beq_iff_eq] at hir
+      exact ⟨kc, (hir.trans hkc : _), fun _ => rfl⟩
   rw [rvalueNode]
   refine Succ.bind (ihl hl) fun _ _ => ?_
-  refine Succ.bindVal (ihr hr) (int_of hir) fun vr hvr => ?_
-  refine Succ.bind (succ_styOf' hc.T (int_of hil)) fun tl htl => ?_
-  refine Succ.bind (succ_styOf' hc.T (slice_int hct)) fun tc htc => ?_
-  rw [sty_int] at htl htc hvr
+  refine Succ.bindVal (ihr hr) hkr fun vr hvr => ?_
+  refine Succ.bind (succ_styOf' hc.T hkl) fun tl htl => ?_
+  refine Succ.bind (succ_styOf' hc.T hkc) fun tc htc => ?_
   subst htl htc
-  refine Succ.bind (succ_alignOfQ' hc.T (int_of hil)) fun _ _ => ?_
+  refine Succ.bind (succ_alignOfQ' hc.T hkl) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  refine Succ.bind (succ_convFresh rfl rfl) fun y hy => ?_
-  refine Succ.bind (succ_checkKind' hk) fun _ _ => ?_
-  refine Succ.bind (succ_arithExpr op hy hvr) fun e he => ?_
+  refine Succ.bind (succ_convFresh (isIntSty_sty kl) (isIntSty_sty kc)) fun y hy => ?_
+  refine Succ.bind (succ_checkKind' hkc hk') fun _ _ => ?_
+  refine Succ.bind (succ_arithExpr op hy (isIntSty_sty kc) (hvr ▸ isIntSty_sty kr)
+    (fun hs => by rw [hvr, hkr' hs])) fun e he => ?_
   refine Succ.bind (succ_setFresh e) fun z hz => ?_
-  refine Succ.bind (succ_convFresh (hz.trans he) rfl) fun z' hz' => ?_
+  refine Succ.bind (succ_convFresh (hz.trans he ▸ isIntSty_sty kc) (isIntSty_sty kl)) fun z' hz' => ?_
   exact Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_some fun τ hτ => by
-    rw [slice_int hty] at hτ; cases hτ; exact hz')
+    rw [hty, Typed1.tyOf, hkl] at hτ; cases hτ; exact hz')
 
 theorem node_ptrCompoundAssign (hc : Compat X Y) {ty : QualType} {l i sz sub} (ihl : IHL X Y l) (ihi : IH X Y i)
     (h : Typed1.node' Y ty (.ptrCompoundAssign l i sz sub) = true) :
     Succ (rvalueNode X ty (.ptrCompoundAssign l i sz sub)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨hl, hpl, hi, hii, hty⟩ := h
+  obtain ⟨hl, hpl, hi, hii, hty, -⟩ := h
   obtain ⟨τ, hτ⟩ := ptr_of hpl
   rw [rvalueNode]
   refine Succ.bind (ihl hl) fun _ _ => ?_
-  refine Succ.bindVal (ihi hi) (int_of hii) fun vi hvi => ?_
+  obtain ⟨ki, hki⟩ := intTy_of hii
+  refine Succ.bindVal (ihi hi) hki fun vi hvi => ?_
   refine Succ.bind (succ_alignOfQ' hc.T hτ) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  refine Succ.bind (succ_ptrAddFresh hvi sz sub) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+  refine Succ.bind (succ_ptrAddFresh (hvi ▸ isIntSty_sty ki) sz sub) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
   exact Succ.pure (valOk_sty (τ := .ptr τ) (hty.trans hτ) _)
 
 theorem node_incDec (hc : Compat X Y) {ty : QualType} {pre inc l k ct} (ihl : IHL X Y l)
     (h : Typed1.node' Y ty (.incDec pre inc l k ct) = true) :
     Succ (rvalueNode X ty (.incDec pre inc l k ct)) (ValOk ty) := by
-  simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
+  simp only [Typed1.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, hl, hil, hct, hty⟩ := h
+  obtain ⟨kl, hkl⟩ := intTy_of hil
+  obtain ⟨kc, hkc⟩ := slice_intTy hct
+  have hk' : Typed1.arithOk k (some (.int kc)) = true := by rw [← hkc]; exact hk
   rw [rvalueNode]
   refine Succ.bind (ihl hl) fun _ _ => ?_
-  refine Succ.bind (succ_styOf' hc.T (int_of hil)) fun tl htl => ?_
-  refine Succ.bind (succ_styOf' hc.T (slice_int hct)) fun tc htc => ?_
-  rw [sty_int] at htl htc
+  refine Succ.bind (succ_styOf' hc.T hkl) fun tl htl => ?_
+  refine Succ.bind (succ_styOf' hc.T hkc) fun tc htc => ?_
   subst htl htc
-  refine Succ.bind (succ_alignOfQ' hc.T (int_of hil)) fun _ _ => ?_
+  refine Succ.bind (succ_alignOfQ' hc.T hkl) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  refine Succ.bind (succ_convFresh rfl rfl) fun y hy => ?_
-  refine Succ.bind (succ_checkKind' hk) fun _ _ => ?_
+  refine Succ.bind (succ_convFresh (isIntSty_sty kl) (isIntSty_sty kc)) fun y hy => ?_
+  refine Succ.bind (succ_checkKind' hkc hk') fun _ _ => ?_
   refine Succ.bind (succ_asInt hy) fun ⟨w, s, x⟩ ⟨hw, hs⟩ => ?_
   simp only at hw hs
   subst hw hs
   refine Succ.bind (succ_setFresh _) fun z hz => ?_
-  refine Succ.bind (succ_convFresh hz rfl) fun z' hz' => ?_
+  refine Succ.bind (succ_convFresh (hz ▸ isIntSty_int _ _) (isIntSty_sty kl)) fun z' hz' => ?_
   refine Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_some fun τ hτ => ?_)
-  rw [slice_int hty] at hτ; cases hτ
+  rw [hty, Typed1.tyOf, hkl] at hτ; cases hτ
   cases pre
   · rfl
   · exact hz'

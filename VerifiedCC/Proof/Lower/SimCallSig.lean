@@ -39,9 +39,10 @@ theorem slice_ctype {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? 
 theorem slice_compat : ∀ (τ : Slice1.Ty) {τ' : Slice1.Ty} {a b : CType}, Slice1.CType.slice? a = some τ →
     Slice1.CType.slice? b = some τ' → C.tyCompat a b = true → τ = τ'
   | τ, τ', a, b, ha, hb, hc => by
-    rcases ctype_slice ha with ⟨rfl, rfl⟩ | ⟨q, σ, rfl, rfl⟩ <;>
-      rcases ctype_slice hb with ⟨rfl, rfl⟩ | ⟨q', σ', rfl, rfl⟩
-    · rfl
+    rcases ctype_slice ha with ⟨k₁, -, rfl, rfl⟩ | ⟨q, σ, rfl, rfl⟩ <;>
+      rcases ctype_slice hb with ⟨k₂, -, rfl, rfl⟩ | ⟨q', σ', rfl, rfl⟩
+    · simp only [C.tyCompat] at hc
+      cases k₁ <;> cases k₂ <;> first | rfl | exact absurd hc (by decide)
     · simp [C.tyCompat] at hc
     · simp [C.tyCompat] at hc
     · obtain ⟨t, qs, w⟩ := q
@@ -56,10 +57,10 @@ theorem slice_compat : ∀ (τ : Slice1.Ty) {τ' : Slice1.Ty} {a b : CType}, Sli
       simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true] at hc
       rw [slice_compat _ h₁' h₂' hc.2]
 
-/-- Arguments that agree with slice-typed parameters have their slice
-types (no exception of C11 6.5.2.2p6 applies to slice types). -/
-theorem argsOK_slices {T : Target} {exc : Bool} :
-    ∀ {as ps : List CType} {vs : List C.Val}, C.ArgsOK T exc false as ps vs →
+/-- Arguments that agree with slice-typed parameters, in a call with a
+prototype (no exception of C11 6.5.2.2p6), have their slice types. -/
+theorem argsOK_slices {T : Target} :
+    ∀ {as ps : List CType} {vs : List C.Val}, C.ArgsOK T false false as ps vs →
       (∀ a ∈ as, (Slice1.CType.slice? a).isSome) → (∀ p ∈ ps, (Slice1.CType.slice? p).isSome) →
       as.map Slice1.CType.slice? = ps.map Slice1.CType.slice?
   | _, _, _, .nil, _, _ => rfl
@@ -68,23 +69,9 @@ theorem argsOK_slices {T : Target} {exc : Bool} :
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (ha a (List.mem_cons_self ..))
     obtain ⟨τ', hτ'⟩ := Option.isSome_iff_exists.1 (hp p (List.mem_cons_self ..))
     have he : τ = τ' := by
-      rcases hc with hc | ⟨-, hx | ⟨hx₁, -⟩⟩
+      rcases hc with hc | ⟨h, -⟩
       · exact slice_compat τ hτ hτ' hc
-      · obtain ⟨k, k', x, hk, hu, -⟩ := hx
-        rcases ctype_slice hτ with ⟨rfl, -⟩ | ⟨q, _, rfl, -⟩ <;>
-          rcases ctype_slice hτ' with ⟨rfl, -⟩ | ⟨q', _, rfl, -⟩ <;> simp at hk
-        rcases hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [C.corrUnsigned] at hu
-      · rcases ctype_slice hτ with ⟨rfl, -⟩ | ⟨q, σ, rfl, -⟩
-        · simp [C.charOrVoidPtr] at hx₁
-        · obtain ⟨t, qs, w⟩ := q
-          simp only [Slice1.CType.slice?, Option.map_eq_some_iff] at hτ
-          obtain ⟨σ₁, h₁, -⟩ := hτ
-          have := slice_ctype h₁
-          simp only [QualType.ty] at this
-          cases t with
-          | void => simp [Slice1.CType.slice?] at this
-          | int k => cases k <;> simp_all [C.charOrVoidPtr, Slice1.CType.slice?]
-          | _ => simp [C.charOrVoidPtr] at hx₁
+      · cases h
     simp only [List.map_cons, hτ, hτ', he, List.cons.injEq, true_and]
     exact argsOK_slices hs (fun x hx => ha x (List.mem_cons_of_mem _ hx)) (fun x hx => hp x (List.mem_cons_of_mem _ hx))
 
@@ -162,12 +149,12 @@ theorem ret_agree {r r' : QualType} (hc : C.qtCompat r r' = true)
     simp only [QualType.ty] at hv; subst hv
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
     have := slice_ctype hτ; simp only [QualType.ty] at this
-    rcases ctype_slice this with ⟨rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [C.tyCompat] at hc
+    rcases ctype_slice this with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [C.tyCompat] at hc
   · have hv := void_of_isVoidTy hr
     simp only [QualType.ty] at hv; subst hv
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr'
     have := slice_ctype hτ; simp only [QualType.ty] at this
-    rcases ctype_slice this with ⟨rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [C.tyCompat] at hc
+    rcases ctype_slice this with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp [C.tyCompat] at hc
   · exact .inl ⟨void_of_isVoidTy hr, void_of_isVoidTy hr'⟩
 
 /-- **The lowered signatures agree.** A call through the function type
@@ -182,8 +169,10 @@ theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : Funct
     (hpi : ∀ p ∈ body.params.toList, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type)
     (hal : Typed1.argList Y cargs fty.params = true) (hft : Typed1.funTypeOk fty = true)
     (hsig : sigOf? Target.x86_64_linux fty = some sig) (hc : C.tyCompat (.function d.type) (.function fty) = true)
-    (hargs : C.ArgsOK Target.x86_64_linux exc false (cargs.map (·.ty.ty)) (body.params.toList.map (·.incoming.ty)) vs) :
+    (hargs : C.ArgsOK Target.x86_64_linux exc false (cargs.map (·.ty.ty)) (body.params.toList.map (·.incoming.ty)) vs)
+    (hexc : exc = false) :
     fn.sig = sig := by
+  subst hexc
   obtain ⟨-, hfs, -⟩ := func_inv hf
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at htf
   obtain ⟨⟨⟨⟨⟨⟨⟨-, -⟩, hps⟩, hpty⟩, hdft⟩, -⟩, -⟩, -⟩ := htf

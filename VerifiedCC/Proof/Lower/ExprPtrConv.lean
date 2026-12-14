@@ -10,11 +10,14 @@ import VerifiedCC.Proof.Lower.ExprIte
 `StepParts.ptrConv : HeadSteps PtrConvHead`, as `ptrConv_heads`.
 
 * The conversion of the index to `ptrdiff_t` (`PtrConvHead.conv`): C
-  catches up on both operands. The index is an `int` (`Typed1`, the
-  index's `ValOk`), so it and its negation fit `ptrdiff_t`
-  (`offFits_of_intFits`), and the conversion keeps it: the node is at its
-  tail (`MR.ptrAddTail`), the negation or the `ptrAdd` next. With no
-  lowered step the index is no integer, and C's `Red.ptrAdd` has no rule.
+  catches up on both operands. The index has any integer type (`Typed1`,
+  the index's `ValOk`). If it or its negation does not fit `ptrdiff_t`
+  (only a 64-bit index can fail to), C goes wrong: at the
+  positive element size `Typed1` asks for, `Mem.PtrAdd` has no result
+  (`ptrAdd_wrongs_big`). Otherwise the conversion keeps it: the node is
+  at its tail (`MR.ptrAddTail`), the negation or the `ptrAdd` next. With
+  no lowered step the index is no integer, and C's `Red.ptrAdd` has no
+  rule.
 * The negation (`PtrConvHead.neg`) of an index whose negation fits: the
   `ptrAdd` is next, C does not step.
 
@@ -38,6 +41,18 @@ theorem ptrAdd_wrongs_of {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType
   rintro ⟨r', m', hr⟩
   cases hr with
   | ptrAdd => rcases h with h | h <;> exact h _ rfl
+  | _ => simp_all
+
+/-- Pointer arithmetic by an index that does not fit `ptrdiff_t`, at a
+positive element size, has no rule: it moves the pointer out of every
+object (`ptrAdd_none_of_not_offFits`). -/
+theorem ptrAdd_wrongs_big {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q : C.Ptr} {z : Int}
+    {f₁ f₂ : C.Footprint} (hw : MInv m) (hsz : 0 < sz) (hz : ¬ OffFits z) :
+    Wrongs L a (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int z) f₂]) m := by
+  refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
+  rintro ⟨r', m', hr⟩
+  cases hr with
+  | ptrAdd _ h => exact ptrAdd_none_of_not_offFits hw sub hz hsz h
   | _ => simp_all
 
 /-- The value of the integer conversion of a value. -/
@@ -72,7 +87,7 @@ theorem ptrConv_conv {Y : Typed1.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {
   have htp := (tr_op ht).2 kp (by simp)
   have hti := (tr_op ht).2 ki (by simp)
   obtain ⟨c, l, hsrc⟩ := (tr_op ht).1
-  have hint := (ptrAdd_idx hsrc).2
+
   have hcp : CU L a G ρ kp m (some ⟨.ptr, vp⟩) := MR.catchUp henv.atom hmp rfl hgp htp
   have hci : CU L a G ρ ki m (some vi) := MR.catchUp henv.atom hmi rfl hgi hti
   obtain ⟨hn₁, -, hrp⟩ := MR.bounds hmp
@@ -80,7 +95,7 @@ theorem ptrConv_conv {Y : Typed1.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {
   have hrp' : ReadsBelow n₁ vp := hrp _ rfl
   obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = ⟨.int w sg, ek⟩ := by cases hx <;> exact ⟨_, _, _, rfl⟩
   have hri' : ReadsBelow n₂ ek := hri _ rfl
-  obtain ⟨rfl, rfl⟩ := valOk_int_of hint hvi
+  have hsz := ptrAdd_sz hsrc
   -- The conversion and its tail.
   have hcode : cx = .instr (.set (⟨n₂⟩ : Temp .offset) (.conv ek)) :: rest ∧
       (∀ j : Int, C.FitsSigned 64 j → C.FitsSigned 64 (-j) →
@@ -120,7 +135,9 @@ theorem ptrConv_conv {Y : Typed1.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {
         cases hyv
         cases pv with
         | ptr q =>
-          have hf : OffFits z := offFits_of_intFits (TyOK.fits hty) (by decide)
+          by_cases hf : OffFits z
+          rotate_left
+          · exact .inl ((ptrAdd_wrongs_big henv.minv hsz hf).pre hpre)
           simp only [flatS, List.nil_append]
           simp only [convTo_b64 hf.1]
           have hag : AgreeBelow n₁ ρ (ρ.set ⟨.offset, ⟨n₂⟩⟩ (.int z)) := agree_set hn₂ _

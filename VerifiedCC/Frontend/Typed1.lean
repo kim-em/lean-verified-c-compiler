@@ -16,16 +16,19 @@ relies on; later `WellTyped p → Typed1 p` is proved, and `Typed1`
 disappears from the premises. It is about the AST only, never about the
 lowering's result.
 
-The facts, all at the first slice's types (`Slice1.Ty`: `int` and
-pointers; `QualType.slice?`):
+The facts, all at the slice's types (`Slice1.Ty`: the integer types of
+`Slice1.intKindOk` and pointers; `QualType.slice?`):
 
 * every variable a function uses is one of its parameters or locals
   (`local`), or a symbol the unit declares (`global`);
-* an integer constant is a value of `int`;
+* an integer constant is a value of its integer type (`constOk`);
 * every operator's operands and result have the types its node
-  prescribes (`docs/AST.md` of the frontend): `int` for the `int`
-  operators in `int` arithmetic, pointers for pointer arithmetic and
-  comparison, the left operand's type for an assignment's right operand
+  prescribes (`docs/AST.md` of the frontend): an integer type for the
+  integer operators, performed in that type's signedness and width
+  (`arithOk`, `cmpOk`), the same type for both operands but a shift's
+  right one (`rightOk`), `int` for the result of a comparison and of
+  `!`, `&&`, `||`, pointers for pointer arithmetic and
+  comparison (with a positive element size), the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
   with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
@@ -73,7 +76,7 @@ def Ctx.varTy (X : Ctx) (x : String) : Option QualType := (X.vars.find? (·.name
 def tyOf (e : Expr) : Option Ty := QualType.slice? e.ty
 
 /-- `e` has the slice type `int`. -/
-def isInt (e : Expr) : Bool := tyOf e == some .int
+def isInt (e : Expr) : Bool := tyOf e == some (.int .int)
 
 /-- `e` has a slice pointer type. -/
 def isPtr (e : Expr) : Bool :=
@@ -84,16 +87,62 @@ def isPtr (e : Expr) : Bool :=
 /-- `e` has a slice type (it has a value that is a scalar). -/
 def isScalar (e : Expr) : Bool := (tyOf e).isSome
 
-def qIsInt (q : QualType) : Bool := QualType.slice? q == some .int
+def qIsInt (q : QualType) : Bool := QualType.slice? q == some (.int .int)
 
 def qIsPtr (q : QualType) : Bool :=
   match QualType.slice? q with
   | some (.ptr _) => true
   | _ => false
 
-/-- The arithmetic of `int`. -/
-def intArith : ArithKind → Bool
-  | .signed 32 => true
+/-- `q` is an integer type of the slice. -/
+def qIsIntTy (q : QualType) : Bool :=
+  match QualType.slice? q with
+  | some (.int _) => true
+  | _ => false
+
+/-- `e` has an integer type of the slice. -/
+def isIntTy (e : Expr) : Bool := qIsIntTy e.ty
+
+/-- The arithmetic kind of an integer type: signed or unsigned, at its
+width (the frontend's `ArithKind` of an operation performed in it). -/
+def kindOf (k : IntKind) : ArithKind :=
+  if Target.x86_64_linux.isSigned k then .signed (Target.x86_64_linux.intWidth k)
+  else .unsigned (Target.x86_64_linux.intWidth k)
+
+/-- The operation of kind `k` is performed in the integer type `τ`: `k`
+is the signedness and width of `τ` (the lowering computes in `τ`'s
+lowered type and checks this, `Lower.checkKind`). -/
+def arithOk (k : ArithKind) : Option Ty → Bool
+  | some (.int ik) => decide (k = kindOf ik)
+  | _ => false
+
+/-- An integer comparison of kind `k` is made in the integer type `τ`. -/
+def cmpOk (k : CmpKind) : Option Ty → Bool
+  | some (.int ik) =>
+    decide (k = if Target.x86_64_linux.isSigned ik then .signed (Target.x86_64_linux.intWidth ik)
+      else .unsigned (Target.x86_64_linux.intWidth ik))
+  | _ => false
+
+/-- The right operand of `op` against the left one: of the same type,
+except for a shift, whose right operand has its own promoted integer type
+(C17 6.5.7p3). -/
+def rightOk (op : ArithOp) (a b : Expr) : Bool :=
+  match op with
+  | .shl | .shr => isIntTy b
+  | _ => tyOf b == tyOf a
+
+/-- The right operand of a compound assignment `l op= r` computed in
+`ct`: of type `ct`, except for a shift (`rightOk`). -/
+def rightOkC (op : ArithOp) (r : Expr) (ct : QualType) : Bool :=
+  match op with
+  | .shl | .shr => isIntTy r
+  | _ => tyOf r == QualType.slice? ct
+
+/-- An integer constant is a value of its integer type (C17 6.4.4.1p5:
+the type of a constant is one that can represent it). -/
+def constOk (ty : QualType) (v : Int) : Bool :=
+  match QualType.slice? ty with
+  | some (.int k) => decide (VerifiedCC.C.InRange Target.x86_64_linux k v)
   | _ => false
 
 /-- The integer conversion kinds. -/
@@ -146,7 +195,7 @@ def expr (X : Ctx) : Expr → Bool
   | .mk node ty _ _ => node' X ty node
 
 def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
-  | .intConst v => qIsInt ty && decide (-2147483648 ≤ v ∧ v < 2147483648)
+  | .intConst v => qIsIntTy ty && constOk ty v
   | .conv .lvalue e => lvalue X e && isScalar e && QualType.slice? ty == tyOf e
   | .conv .arrayDecay e => lvalue X e && qIsPtr ty
   | .conv .toVoid e => expr X e && isVoidTy ty
@@ -155,14 +204,17 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
   | .conv .nullToPointer e => expr X e && isScalar e && qIsPtr ty
   | .conv .pointerToPointer e => expr X e && isPtr e && qIsPtr ty
-  | .conv k e => intConv k && expr X e && isInt e && qIsInt ty
-  | .unary _ k e => intArith k && expr X e && isInt e && qIsInt ty
+  | .conv k e => intConv k && expr X e && isIntTy e && qIsIntTy ty
+  | .unary _ k e => arithOk k (tyOf e) && expr X e && isIntTy e && QualType.slice? ty == tyOf e
   | .logNot e => expr X e && isScalar e && qIsInt ty
-  | .arith _ k a b => intArith k && expr X a && expr X b && isInt a && isInt b && qIsInt ty
+  | .arith op k a b => arithOk k (tyOf a) && expr X a && expr X b && isIntTy a && rightOk op a b &&
+      QualType.slice? ty == tyOf a
   | .cmp _ .pointer a b => expr X a && expr X b && isPtr a && isPtr b && qIsInt ty
-  | .cmp _ k a b => (match k with | .signed 32 => true | _ => false) && expr X a && expr X b &&
-      isInt a && isInt b && qIsInt ty
-  | .ptrAdd p i _ _ => expr X p && expr X i && isPtr p && isInt i && qIsPtr ty
+  | .cmp _ k a b => cmpOk k (tyOf a) && expr X a && expr X b &&
+      isIntTy a && tyOf b == tyOf a && qIsInt ty
+  -- A positive element size: an index of 64 bits that does not fit
+  -- `ptrdiff_t` then moves the pointer out of every object (C17 6.5.6p8).
+  | .ptrAdd p i sz _ => expr X p && expr X i && isPtr p && isIntTy i && qIsPtr ty && decide (0 < sz)
   | .logAnd a b | .logOr a b => expr X a && expr X b && isScalar a && isScalar b && qIsInt ty
   -- A `void` conditional has `void` operands (C17 6.5.15p3: a `void`
   -- operand pairs only with another; p5: the result is `void` then, and
@@ -176,10 +228,12 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
       (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
   | .addrOf e => lvalue X e && qIsPtr ty
   | .assign l r => lvalue X l && isScalar l && expr X r && tyOf r == tyOf l && QualType.slice? ty == tyOf l
-  | .compoundAssign _ k l r ct c₁ c₂ => intArith k && lvalue X l && isInt l && expr X r && isInt r &&
-      qIsInt ct && qIsInt ty && compoundConv c₁ c₂
-  | .ptrCompoundAssign l i _ _ => lvalue X l && isPtr l && expr X i && isInt i && QualType.slice? ty == tyOf l
-  | .incDec _ _ l k ct => intArith k && lvalue X l && isInt l && qIsInt ct && qIsInt ty
+  | .compoundAssign op k l r ct c₁ c₂ => arithOk k (QualType.slice? ct) && lvalue X l && isIntTy l &&
+      expr X r && rightOkC op r ct && qIsIntTy ct && QualType.slice? ty == tyOf l && compoundConv c₁ c₂
+  | .ptrCompoundAssign l i sz _ => lvalue X l && isPtr l && expr X i && isIntTy i && QualType.slice? ty == tyOf l &&
+      decide (0 < sz)
+  | .incDec _ _ l k ct => arithOk k (QualType.slice? ct) && lvalue X l && isIntTy l && qIsIntTy ct &&
+      QualType.slice? ty == tyOf l
   | .ptrIncDec _ _ l _ => lvalue X l && isPtr l && QualType.slice? ty == tyOf l
   | .call fn args fty => callee X fn && funTypeOk fty && retMatches fty ty && args.size == fty.params.length &&
       argList X args.toList fty.params && calleeCompat X fty fn

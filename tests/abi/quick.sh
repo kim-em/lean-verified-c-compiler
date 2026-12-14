@@ -191,4 +191,31 @@ else
     pass "$cut vs gcc: $nseeds seeds, all four combinations and the delivery path${rej:+ ($rej: stack arguments are outside the first slice, [bounds1.params])}"
   else fail "$cut vs gcc: $(grep -E '^(FAIL|abi: [0-9])' "$out/cut.log" | head -5) (cases in $out/cut/cases)"; fi
 fi
+
+# --- Narrow integer arguments and results (tests/abi/narrow/): narrow.c,
+#     compiled by the compiler under test, called by gcc directly and
+#     through abi_probe_call with garbage above every argument's width,
+#     and calling dirty.S's results with garbage above their width. gcc
+#     -O0 must pass (it never relies on those bits), and a callee that
+#     relies on its caller's extension of narrow arguments to 32 bits
+#     (clang -O2, which does) must fail.
+nd="$here/narrow"; no="$out/narrow"; mkdir -p "$no"
+narrow() { # name cc...   (exit status of the linked test)
+  local name=$1; shift
+  "$@" -c "$nd/narrow.c" -o "$no/$name.o" > "$no/$name.err" 2>&1 \
+    && gcc "$no/probe.o" "$no/abi_asm.o" "$no/dirty.o" "$no/$name.o" -o "$no/$name" \
+    && "$no/$name" > "$no/$name.out" 2>&1
+}
+if gcc -O2 -c "$nd/probe.c" -o "$no/probe.o" && gcc -c "$here/abi_asm.S" -o "$no/abi_asm.o" \
+   && gcc -c "$nd/dirty.S" -o "$no/dirty.o"; then
+  if narrow gcc gcc -O0; then pass "narrow integers: gcc -O0 reference"
+  else fail "narrow integers: gcc -O0 reference: $(head -3 "$no/gcc.out")"; fi
+  if command -v clang > /dev/null; then
+    if narrow clang clang -O2; then fail "narrow integers: a callee relying on 32-bit extension of narrow arguments (clang -O2) passes"
+    else pass "narrow integers: a callee relying on 32-bit extension of narrow arguments (clang -O2) is caught"; fi
+  else skip "narrow integers: fault self-test (no clang)"; fi
+  if [ "$prc" -ne 0 ]; then skip "narrow integers: compiler under test does not compile C"
+  elif narrow cut "$cut"; then pass "narrow integers: $cut callee and caller with garbage above narrow arguments and results"
+  else fail "narrow integers: $cut: $(head -3 "$no/cut.err" "$no/cut.out")"; fi
+else fail "narrow integers: build the gcc parts"; fi
 [ "$fails" -eq 0 ]

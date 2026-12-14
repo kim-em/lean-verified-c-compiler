@@ -139,7 +139,8 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     rw [hok.variadic] at hargs
     have hpi := incoming_slice hS hdef
-    have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs
+    have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
+      simp only [Typed1.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1])
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi
     obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind hok.entry.params hids
     have hbl' := hbl.ext m'.extDefs

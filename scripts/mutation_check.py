@@ -2594,8 +2594,8 @@ MUTATIONS += [
          what="Typed1: a compound assignment may carry any conversion kinds (toBool: the C semantics "
               "computes a truth value where the lowering converts by convTo)",
          file=TYPED1,
-         hunks=[("      qIsInt ct && qIsInt ty && compoundConv c₁ c₂",
-                 "      qIsInt ct && qIsInt ty")],
+         hunks=[("QualType.slice? ty == tyOf l && compoundConv c₁ c₂",
+                 "QualType.slice? ty == tyOf l")],
          test=(LOWER_TESTS, "typed1_compound_conv")),
 ]
 
@@ -4658,6 +4658,59 @@ MUTATIONS += [
          hunks=[("  | .vfnmsub213ss _ _ m | .vfnmsub213sd _ _ m | .vfnmsub231ss _ _ m | .vfnmsub231sd _ _ m =>\n    m.symMods\n",
                  "  | .vfnmsub213ss _ _ m | .vfnmsub213sd _ _ m | .vfnmsub231ss _ _ m | .vfnmsub231sd _ _ m =>\n    []\n")],
          test=(LINKTESTS, "sse_got_rejected")),
+]
+
+# --- Milestone 4, lane A: the integer-types slice of the intake
+# (Slice1.intKindOk, Slice1.checkConv, Typed1), against tests/lean/IntsTests.lean.
+INTS_TESTS = "tests/lean/IntsTests.lean"
+MUTATIONS += [
+    dict(id="m4a-bool-in",
+         what="Slice1.intKindOk: _Bool is a slice type, though its loads (C17 6.2.6.1p5) and conversions "
+              "(6.3.1.2) have no lowering yet",
+         file=SLICE1,
+         hunks=[("  | .bool | .int128 | .uint128 => false", "  | .int128 | .uint128 => false")],
+         test=(INTS_TESTS, "bool_int128_outside")),
+    dict(id="m4a-int128-in",
+         what="Slice1.intKindOk: __int128 is a slice type, wider than any register the lowering uses",
+         file=SLICE1,
+         hunks=[("  | .bool | .int128 | .uint128 => false", "  | .bool | .uint128 => false")],
+         test=(INTS_TESTS, "bool_int128_outside")),
+    dict(id="m4a-ptrconv-ints",
+         what="Slice1.checkConv: a pointerToPointer conversion between integer types is accepted",
+         file=SLICE1,
+         hunks=[("(k != .pointerToPointer && intToIntConv src dst)", "intToIntConv src dst")],
+         test=(INTS_TESTS, "int_conversions")),
+    dict(id="m4a-data-16",
+         what="Slice1.DataItem.inSlice: a 16-byte integer item (an __int128 initialiser) is accepted",
+         file=SLICE1,
+         hunks=[("  | .int w _ => w == 1 || w == 2 || w == 4 || w == 8", "  | .int w _ => w == 1 || w == 2 || w == 4 || w == 8 || w == 16")],
+         test=(INTS_TESTS, "data_items")),
+    dict(id="m4a-const-range",
+         what="Typed1: an integer constant need not be a value of its type (C17 6.4.4.1p5)",
+         file=TYPED1,
+         hunks=[("  | .intConst v => qIsIntTy ty && constOk ty v", "  | .intConst v => qIsIntTy ty")],
+         test=(INTS_TESTS, "const_in_range")),
+    dict(id="m4a-arith-kind",
+         what="Typed1.arithOk: arithmetic may be made at any kind, not its operands' type's",
+         file=TYPED1,
+         hunks=[("  | some (.int ik) => decide (k = kindOf ik)", "  | some (.int _) => true")],
+         test=(INTS_TESTS, "arith_kind")),
+    dict(id="m4a-right-operand",
+         what="Typed1.rightOk: the right operand of a non-shift operator may have another integer type",
+         file=TYPED1,
+         hunks=[("  | _ => tyOf b == tyOf a\n", "  | _ => isIntTy b\n")],
+         test=(INTS_TESTS, "right_operand")),
+    dict(id="m4a-cmp-int",
+         what="Typed1: a comparison may have any integer type, not int (C17 6.5.8p6)",
+         file=TYPED1,
+         hunks=[("      isIntTy a && tyOf b == tyOf a && qIsInt ty", "      isIntTy a && tyOf b == tyOf a && qIsIntTy ty")],
+         test=(INTS_TESTS, "cmp_is_int")),
+    dict(id="m4a-ptradd-size",
+         what="Typed1: pointer arithmetic at element size 0, where an index beyond ptrdiff_t is defined in C "
+              "but wraps in the lowering",
+         file=TYPED1,
+         hunks=[("isPtr p && isIntTy i && qIsPtr ty && decide (0 < sz)", "isPtr p && isIntTy i && qIsPtr ty")],
+         test=(INTS_TESTS, "ptr_add_index")),
 ]
 
 

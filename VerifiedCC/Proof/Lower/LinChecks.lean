@@ -673,7 +673,10 @@ theorem slot_of_mem (hfn : func Target.x86_64_linux p f b = .ok fn) {d : SlotDec
   rw [hi] at hd'; cases hd'
   exact ⟨v, List.mem_of_getElem? hv, hsz, hal⟩
 
-theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by cases t <;> simp [Ty.size]
+theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
+  cases t with
+  | int k => cases k <;> rfl
+  | ptr => simp [Ty.size]
 
 /-- The objects of a definition of an `InSlice1` unit are of positive size
 and of an alignment dividing 16. -/
@@ -692,8 +695,13 @@ theorem var_facts (hs : Slice1.InSlice1 p) (hf : f ∈ p.functions.toList) (hb :
   · exact ⟨SliceCheck.ty_size_pos t, ty_size_dvd t⟩
   · decide
 
-theorem width_sty (τ : Ty) : (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
-  cases τ <;> simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes] <;> rfl
+theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice1.QualType.slice? q = some τ) :
+    (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
+  cases τ with
+  | int k =>
+    have hk := intKindOk_of_slice hτ
+    cases k <;> first | rfl | cases hk
+  | ptr => simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes]; rfl
 
 /-- The parameters of a lowered `Typed1` function have declared slots as
 large as their types. -/
@@ -712,7 +720,7 @@ theorem param_ok (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = 
   rw [slice_size hτ] at hsz
   have hsz' := Option.some.inj hsz
   simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
-  exact ⟨d, List.mem_of_getElem? hd, hid, by rw [width_sty, hsz']; exact Nat.le_refl _⟩
+  exact ⟨d, List.mem_of_getElem? hd, hid, by rw [width_sty hτ, hsz']; exact Nat.le_refl _⟩
 
 end funcs
 

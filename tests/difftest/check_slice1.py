@@ -14,7 +14,9 @@ lexical check cannot see (pointer subtraction, operand types, calls
 through function-typed values) is excluded by construction in the
 generators.
 
-Usage: python3 -I check_slice1.py [--allow fnptr] FILE...
+Usage: python3 -I check_slice1.py [--allow fnptr,ints] FILE...
+  ints allows the integer types, casts to them, sizeof and integer
+  suffixes (the integer-types slice, gen_ints.py).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -43,6 +45,10 @@ TOKEN = re.compile(r"""
 """, re.X | re.S)
 
 INT_LIT = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)$")
+# With --allow ints: the integer types, casts to them, sizeof and
+# suffixed constants (the integer-types slice).
+INT_KEYWORDS = {"char", "short", "long", "signed", "unsigned", "sizeof"}
+INT_LIT_SUFFIX = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)([uU](l|L|ll|LL)?|(l|L|ll|LL)[uU]?)?$")
 
 
 def tokens(text):
@@ -64,15 +70,18 @@ def tokens(text):
 
 def check(text, allow=()):
     errs = []
+    ints = "ints" in allow
+    allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set())
+    lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     for i, (ln, kind, val) in enumerate(toks):
         if kind == "bad":
             errs.append((ln, f"unexpected character {val!r}"))
         elif kind == "str":
             errs.append((ln, "string or character literal"))
-        elif kind == "num" and not INT_LIT.match(val):
+        elif kind == "num" and not lit.match(val):
             errs.append((ln, f"not a plain int literal: {val}"))
-        elif kind == "id" and (val in C_KEYWORDS or val.startswith("__")) and val not in ALLOWED_KEYWORDS:
+        elif kind == "id" and (val in C_KEYWORDS or val.startswith("__")) and val not in allowed:
             errs.append((ln, f"keyword or extension outside the slice: {val}"))
         elif kind == "punct":
             if val in ("...", "->", ".", "#"):
@@ -87,7 +96,7 @@ def check(text, allow=()):
                 # (a function-pointer declarator).
                 prev = toks[i - 1] if i else None
                 j = i + 1
-                if j < len(toks) and toks[j][2] in ("int", "void"):
+                if not ints and j < len(toks) and toks[j][2] in ("int", "void"):
                     j += 1
                     while j < len(toks) and toks[j][2] == "*":
                         j += 1

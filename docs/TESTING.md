@@ -13,6 +13,7 @@ nightly job switch over on their own, with no change to the scripts.
 | Script | Does |
 |---|---|
 | `tests/difftest/gen_slice1.py` | seed-reproducible generator of first-slice programs |
+| `tests/difftest/gen_ints.py` | the integer-types part of the generator (feature `ints`) |
 | `tests/difftest/rt.c` | the environment of those programs: their external functions (always built by gcc) |
 | `tests/difftest/difftest.py` | `run` a seed range against the reference; `corpus` (in-slice corpus files); `slice` (the real slice check of generated programs); `check` (the interestingness test); `reduce`; `probe`; `sanitizers` |
 | `tests/difftest/reduce.py` | test-case reduction: cvise or C-Reduce if installed, else a built-in line-based reducer |
@@ -25,6 +26,7 @@ nightly job switch over on their own, with no change to the scripts.
 | `tests/abi/gen_abi.py` | seed-reproducible generator of caller/callee pairs and their probes |
 | `tests/abi/abi.py` | `run` a seed range in all four combinations and the delivery path; `slice`; `one` (a single combination, for the self-tests) |
 | `tests/abi/abi_rt.c`, `tests/abi/abi_asm.S` | the ABI tests' driver and hand-written assembly helpers |
+| `tests/abi/narrow/` | the narrow-integer ABI test: `narrow.c` (under test), `probe.c` and `dirty.S` (gcc) |
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
@@ -203,6 +205,28 @@ Each item below makes this hold:
     (`harness.STACK_LIMIT`).
 
 The checks below confirm this for every program tested.
+
+**The integer types** (feature `ints`, off by default; milestone 4).
+`+ints` adds functions from `tests/difftest/gen_ints.py` over every
+integer type of the intake but `_Bool`: the promotions, the usual
+arithmetic conversions, conversions on assignment, argument passing and
+return, casts, suffixed decimal and hexadecimal constants, `sizeof`,
+shifts, division, compound assignment, `++`/`--`, `if` and counted
+loops, helpers with narrow parameters and results, and pointer
+arithmetic with indices of every integer type over arrays of every
+integer type. The generator models C17's integer arithmetic on LP64
+(with GCC's modulo reduction for out-of-range conversions to a signed
+type) and evaluates every expression as it emits it, so it never emits
+an operation with undefined behaviour: one that would overflow, divide
+by zero, overflow a quotient or shift out of range is replaced by `^` or
+by its operands cast to an unsigned type; loops are simulated in full;
+every helper is generated for its one call site, with the arguments'
+values known. `python3 -I gen_ints.py SEED` prints a stand-alone program
+and re-evaluates every expression from its text (a self-check of the
+model). The feature draws its random numbers after the rest of the
+program, so the rest is the same with and without it. The lexical check
+admits these programs with `--allow ints` (the integer types, casts to
+them, `sizeof`, integer suffixes).
 
 **The environment** (`rt.c`, always compiled by gcc -O0) provides:
 - `dt_out`: records a value, which is printed and folded into a
@@ -599,6 +623,20 @@ callees and callbacks, so that the caller's own checks are shown to work
 alone; `abi_run` is still probed. `run` removes `ABI_SKIP_PROBES` from
 the environment, so an exported variable cannot remove the probes from
 a full run.
+
+**Narrow integers** (`tests/abi/narrow/`, milestone 4). `narrow.c`,
+compiled by the compiler under test, has functions with `char`, `signed
+char`, `unsigned char`, `short`, `unsigned short` and `unsigned`
+parameters (widened to 64 bits, combined in `int` arithmetic, used as
+pointer-arithmetic indices) and narrow results, and calls `dirty.S`'s
+functions, whose results have garbage in every bit above the result
+type's width. `probe.c` (gcc) calls them directly and through
+`abi_probe_call` with garbage in every bit above each argument's width
+(the psABI leaves those bits unspecified; docs/PROFILE.md, *Integers*).
+The quick mode runs it with gcc -O0 (must pass), with clang -O2 when
+present (must fail: Clang's callees rely on their callers extending
+narrow arguments to 32 bits, so this shows the test can fail), and with
+the compiler under test.
 
 Floats, aggregates, unions, packed types, varargs and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
