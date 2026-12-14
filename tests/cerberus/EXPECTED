@@ -36,3 +36,8 @@ p22_long_shift_64            c11:every  every  outside-overlap     1 | UB51b_shi
 p23_llong_min_div            c11:every  every  outside-overlap     1 | UB045c_quotient_not_representable
 p24_uchar_add_promoted       c11:none   none   outside-overlap     1 | Specified(1)
 p25_ulong_wrap               c11:none   none   outside-overlap     1 | Specified(15)
+p26_switch_duff              c11:none   none   outside-overlap     1 | Specified(5)
+p27_goto_past_init           c11:every  every  outside-overlap     1 | UB_CERB004_unspecified__if
+p28_switch_indet             c11:every  every  outside-overlap     1 | UB_CERB004_unspecified__switch
+p29_goto_back_reenter        c11:none   none   outside-overlap     1 | Specified(3)
+p30_switch_continue          c11:none   none   outside-overlap     1 | Specified(312)
