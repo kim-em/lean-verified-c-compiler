@@ -4467,6 +4467,12 @@ MUTATIONS += [
                 ("      link (ours ++ [fc]) envRet = .ok L := by", "      link (fc :: ours) envRet = .ok L := by"),
                 ("        link (ours ++ [fc]) envRet = .ok L) ∧", "        link (fc :: ours) envRet = .ok L) ∧")],
          test=(IMGTESTS, "model_linkedFrom_order")),
+    dict(id="r8-drv-readlink-trim",
+         what="canonicalPath: readlink's output is trimmed of all whitespace (a target ending in a space loses it)",
+         file="Driver/Build.lean",
+         hunks=[('    let r := if out.stdout.endsWith "\\n" then String.ofList out.stdout.toList.dropLast else out.stdout\n',
+                 '    let r := out.stdout.trimAscii.toString\n')],
+         test=(DTESTS, "aliases_trailing_space")),
 ]
 
 

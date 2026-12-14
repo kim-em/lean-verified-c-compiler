@@ -278,6 +278,13 @@ for flags in "--time-report=$r7/timing" "-MD -MF $r7/timing"; do
   elif grep -q "aliasing the output" "$r7/err" && [ ! -e "$r7/app" ]; then pass "delivery: '${flags%%=*}' through a dangling symlink to the output is refused, nothing written there"
   else fail "delivery: '$flags' through a dangling link: $(head -3 "$r7/err"); output $(ls -l "$r7/app" 2>&1)"; fi
 done
+#     PR 21's eighth review: the same with an output name ending in a
+#     space (the link's target keeps its trailing whitespace).
+rm -f "$r7/app " "$r7/timing"; ln -s "app " "$r7/timing"
+if VCC_OBJDUMP=/nonexistent/objdump "$cc" --time-report="$r7/timing" "$fx/a.c" "$fx/b.c" -o "$r7/app " 2>"$r7/err"; then fail "delivery: a time report through a dangling link to 'app ' must be refused"
+elif grep -q "aliasing the output" "$r7/err" && [ ! -e "$r7/app " ]; then pass "delivery: a time report through a dangling link to an output ending in a space is refused, nothing written there"
+else fail "delivery: dangling link to 'app ': $(head -3 "$r7/err"); output $(ls -l "$r7/app " 2>&1)"; fi
+rm -f "$r7/app " "$r7/timing"
 rm -f "$r7/app" "$r7/timing"; ln -s other "$r7/timing"
 "$cc" "$fx/a.c" "$fx/b.c" -o "$r7/app" --time-report="$r7/timing" 2>"$r7/err" && [ -x "$r7/app" ] && [ -s "$r7/other" ] \
   && pass "delivery: a time report through a dangling link elsewhere is written there" || fail "delivery: dangling time report elsewhere: $(head -3 "$r7/err")"

@@ -825,7 +825,9 @@ def canonicalPath (p : String) : IO String := do
   if ← System.FilePath.pathExists p then return (← IO.FS.realPath p).toString
   if ← isSymlink p then
     let out ← IO.Process.output { cmd := "readlink", args := #["-m", "--", p] }
-    let r := out.stdout.trimAscii.toString
+    -- Only `readlink`'s terminating newline is stripped: other trailing
+    -- whitespace is part of the target's name (PR 21's eighth review).
+    let r := if out.stdout.endsWith "\n" then String.ofList out.stdout.toList.dropLast else out.stdout
     -- A loop resolves to a link of it (`readlink -m` stops there).
     if out.exitCode != 0 || r.isEmpty || (← isSymlink r) then
       die s!"lean-cc: {p}: a symbolic link whose target cannot be resolved; refused, as it may name the output"

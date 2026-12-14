@@ -523,6 +523,24 @@ theorem aliases_dangling : True := by
   run_tac do expectEq (← danglingAliases) [some true, some true, some false, none, some true]
   trivial
 
+/-- PR 21's eighth review: a dangling link `s → "app "` names `app `
+(the trailing space is the target's, not `readlink`'s terminator), not
+`app`. -/
+def spaceAliases : IO (List (Option Bool)) := do
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  try
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "app ", d ++ "/s"] }
+    let q (p o : String) : IO (Option Bool) := do
+      try some <$> samePath (d ++ "/" ++ p) (d ++ "/" ++ o) catch _ => pure none
+    return [← q "s" "app ", ← q "s" "app"]
+  finally
+    IO.FS.removeDirAll d
+
+theorem aliases_trailing_space : True := by
+  run_tac do expectEq (← spaceAliases) [some true, some false]
+  trivial
+
 /-! PR 21's seventh review: the freestanding startup's call reaches the
 checked `main` (`CheckImage.startCallProblemOf`), in the linking
 fixture's model (`LinkTests.fixtureL`, `main` at `0x401000`). -/
