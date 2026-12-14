@@ -487,8 +487,10 @@ glibc (`-static`) and lazy binding (`-z lazy`). For those the driver
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
-docs/TRUST.md. Objects compiled by `lean-cc -c` are
-foreign to a later link (the driver does not know them as ours);
+docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) are
+foreign to a later link (the driver does not know them as ours): a link
+of objects with no C source gets a note, and is refused under
+`-fvcc-require-image-check` (PR 21's ninth review);
 `--check-image --c-unit=FILE.c...` checks such an image.
 `lean-cc --check-image=FILE --unit=NAME...
 --foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
@@ -713,15 +715,21 @@ The model:
 * **the dynamic loader is trusted** (docs/TRUST.md, *The dynamic
   loader*): before control reaches `e_entry` it resolves every relocation
   to the named symbol's definition. The reader checks that the file asks
-  for no more (`Elf.File.dynamicErrors`): the psABI's interpreter; the
+  for no more (`Elf.File.dynamicErrors`): the psABI's interpreter (its
+  name also mapped, readable, at `PT_INTERP`'s `p_vaddr`; PR 21's ninth
+  review); the
   dynamic section at `PT_DYNAMIC`; known tags only, the ones it reads
   once each; `DT_HASH`, `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED` and
   `DT_VERDEF` the sections of their types, loaded from their contents,
-  and walkable inside them (`lookupTableErrors`; PR 21's seventh review);
+  and walkable inside them (`lookupTableErrors`; PR 21's seventh review;
+  every `DT_HASH` chain a bucket reaches ends at index 0, PR 21's ninth
+  review);
   the program-header table mapped from the file by the first `PT_LOAD`,
   and any `PT_PHDR` that table (PR 21's seventh review); eager binding (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`;
   lazy binding is refused); `DT_SYMTAB`, `DT_STRTAB`, `DT_RELA` and
-  `DT_JMPREL` exactly the sections it reads, and those sections and
+  `DT_JMPREL` exactly the sections it reads (`DT_PLTREL`, `DT_JMPREL`
+  and `DT_PLTRELSZ` together, and the two ranges in a layout glibc's
+  range merging applies whole, `relaLayoutOk`; PR 21's ninth review), and those sections and
   `.dynamic` allocated, nonempty, with file contents, in the file part of
   a `PT_LOAD` at the offset it maps them from, so the bytes the loader
   reads at their addresses are the bytes the reader decodes at their
@@ -747,7 +755,8 @@ The model:
   writable), meets none of our pieces, no code (a `.text` piece, ours or
   foreign, or an executable segment: `PROT_READ` removes execute
   permission) and no object symbol's extent (a store there is to no
-  object of the source; PR 21's fifth review), checked only when a
+  object of the source; PR 21's fifth review; no executable segment,
+  in `--loader-only` too, PR 21's ninth review), checked only when a
   program interpreter applies it: a static file's startup applies no
   `PT_GNU_RELRO` (PR 21's fourth review; a static glibc, whose startup
   does, is refused by the reader for its `R_X86_64_IRELATIVE`

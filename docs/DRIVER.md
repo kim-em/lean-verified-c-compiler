@@ -333,15 +333,21 @@ driver's own `-Wl,-z,now` wins over it). `-static` has no negation. The driver s
 `-fvcc-require-image-check` refuses such a link before anything runs,
 instead of noting it. This is a temporary deviation from PLAN.md
 (*Testing*, item 6), recorded in `docs/TRUST.md`. A link of objects compiled earlier by
-`lean-cc -c` is not checked (the driver does not know them as ours) and
-gets no note; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
+`lean-cc -c`, or of a partial link `lean-cc -r`, with no C source in
+the invocation, is not checked (the driver does not know their units):
+it gets a note (`lean-cc: note: OUT: the linked-image check was not run:
+a link of objects with no C source in this invocation …`), and
+`-fvcc-require-image-check` refuses it before anything runs (PR 21's
+ninth review); `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
 `-I`, `-include`, `-std=`, `-w`, given to `--check-image`, which replays
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`).
 
 The checked link is written to a staging path in the output's directory
-(`.NAME.lean-cc-PID.tmp`) and renamed to the output only after the check
+(`.lean-cc-PID-N.tmp`, the first `N` not taken: short and independent of
+the output's name, so an output name near the file system's length limit
+still fits; PR 21's ninth review) and renamed to the output only after the check
 passes; when the link or the check fails, the staged file is removed, so
 no rejected image is ever at the output (an existing output is left as
 it was). The check also requires the compiled C units to link as C
@@ -351,8 +357,11 @@ one unit against `int a[1]` defined in another is refused (decided on
 the initialisers' item lengths, so a large tentative array costs no
 memory; PR 21's fifth review). A partial
 link (`-r`) of C produces an object: it gets neither the driver's
-startup code or C library flags nor the check (which runs when the
-object is linked into an executable). The link options are read with
+startup code or C library flags nor the check. A later link of that
+object into an executable is not checked either: the driver does not
+know its units, so it notes the link, or refuses it under
+`-fvcc-require-image-check` (above); link the `.c` sources in one
+invocation, or run `--check-image --c-unit` on the image. The link options are read with
 their operands (`Driver.driverLinkArgs`, `Driver.ldArgs`, ld's
 operand-aware table): `-Wl,-Map,-r` is a map named `-r`, not a partial
 link, and is checked. A partial link asked of the linker (`-Wl,-r`,
@@ -377,7 +386,7 @@ report `timing -> app` before `app` exists is refused). The linker is
 run with the staging name as its `-o`, so the auxiliary outputs it
 derives from that name are refused for a checked link
 (`stagedLinkProblem`): a map named by a directory (`-Wl,-Map=DIR`, which
-would be `DIR/.OUT.lean-cc-PID.tmp.map`) or with `%`, the linker's
+would be `DIR/.lean-cc-PID-N.tmp.map`) or with `%`, the linker's
 dependency file (`-Wl,--dependency-file=F`, whose rule would name the
 staged file) and `--force-exe-suffix`. A map named by a file
 (`-Wl,-Map=app.map`) is written as usual. A checked link to `/dev/null` is staged in the private scratch

@@ -632,7 +632,9 @@ executables*) passes the linked-image check when the reader
 
 - **The kernel** loads the `ET_EXEC` file's segments as for a static
   image, and maps the interpreter `PT_INTERP` names (the reader requires
-  the psABI's `/lib64/ld-linux-x86-64.so.2`) elsewhere.
+  the psABI's `/lib64/ld-linux-x86-64.so.2`, and the same bytes mapped,
+  readable, at `PT_INTERP`'s `p_vaddr`, where the loader records the
+  name; PR 21's ninth review) elsewhere.
 - **The dynamic loader** (that interpreter, glibc's `ld.so`):
   - maps the shared libraries outside the executable's pages (their code
     and data are the environment's private memory, `Open.Private`, and
@@ -641,7 +643,12 @@ executables*) passes the linked-image check when the reader
     (the reader refuses two whose fields overlap, so each byte is written
     at most once, in any order; PR 21's fifth review)
     of `DT_RELA` and `DT_JMPREL` (eager binding, `DT_BIND_NOW`/
-    `DF_BIND_NOW`/`DF_1_NOW`, which the reader requires): a
+    `DF_BIND_NOW`/`DF_1_NOW`, which the reader requires; `DT_PLTREL`,
+    `DT_JMPREL` and `DT_PLTRELSZ` all present or all absent, and the two
+    ranges disjoint or `DT_JMPREL` the tail of `DT_RELA`, with no empty
+    range strictly inside or at the end of the other, the layouts
+    glibc's range merging applies whole, `Elf.File.relaLayoutOk`; PR
+    21's ninth review): a
     `R_X86_64_JUMP_SLOT` or `R_X86_64_GLOB_DAT` field gets the address of
     the named (versioned) symbol's definition in the global scope; a
     `R_X86_64_COPY` copies the definition's initial bytes into the
@@ -672,7 +679,8 @@ executables*) passes the linked-image check when the reader
     from its file bytes, and walks them by their own counts and links,
     which the reader requires to stay inside the table
     (`Elf.File.lookupTableErrors`: each hash entry a symbol index, every
-    GNU hash chain ending inside the table, one version index per dynamic
+    `DT_HASH` chain a bucket reaches ending at index 0, with no cycle, PR
+    21's ninth review, every GNU hash chain ending inside the table, one version index per dynamic
     symbol and each defined by `DT_VERNEED` or `DT_VERDEF`, the version
     chains exactly `DT_VERNEEDNUM`/`DT_VERDEFNUM` long; PR 21's seventh
     review; the GNU hash Bloom word count a power of two, as glibc's
@@ -699,8 +707,10 @@ executables*) passes the linked-image check when the reader
     out to pages; a segment with `p_memsz = 0` maps nothing and covers
     nothing, PR 21's seventh review; `ImageCheck.relroCovered`): glibc's `mprotect` of the
     range fails on an unmapped page, and the loader aborts before
-    `e_entry` (PR 21's sixth review). The page coverage depends on the
-    file alone, so `--loader-only` checks it too; a range whose two ends
+    `e_entry` (PR 21's sixth review). The page coverage, and that no
+    executable segment meets those pages, depend on the file alone, so
+    `--loader-only` checks them too (`ImageCheck.relroMapProblems`,
+    `relroExecProblems`; PR 21's eighth and ninth reviews); a range whose two ends
     round down to one page protects nothing (glibc calls no `mprotect`)
     and meets nothing (PR 21's eighth review).
     Without a program interpreter nothing applies it: the startup code
@@ -814,8 +824,11 @@ error (`Driver.uncheckedNote`), never silently, and
 `ET_DYN` file, lazy binding and a static glibc's relocations are all
 reader errors, so the build fails, it does not pass unchecked.)
 
-Objects compiled by `lean-cc -c` and linked in a later invocation are
-not known to be ours there, so that link is not checked either;
+Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`) and
+linked in a later invocation are not known to be ours there, so that
+link is not checked either: with no C source in it, the driver notes it
+(`Driver.objectOnlyNote`), and `-fvcc-require-image-check` refuses it
+(`Driver.objectOnlyLink`; PR 21's ninth review);
 `lean-cc --check-image=FILE --c-unit=FILE.c...` checks such an image
 (tests/run.sh does, for the fixtures linked by `ld`). The startup code of
 a link is foreign (the environment's) and trusted to call `main` and end
