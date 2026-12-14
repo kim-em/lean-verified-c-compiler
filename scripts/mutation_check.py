@@ -5229,10 +5229,14 @@ MUTATIONS += [
          hunks=[("    let ordinary : Unit → Option SrcPos := fun _ => match k with\n"
                  "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1\n"
                  "      | .ident _ | .kw .bool => some t.pos\n"
+                 "      -- A type name spelled with `typeof` (C23, GNU `__typeof__`) may be\n"
+                 "      -- `_Bool` (`(typeof(true))p`, issue #62).\n"
+                 "      | .kw .typeof | .kw .typeofUnqual => some t.pos\n"
                  "      | _ => intInitBad ts 0 0",
                  "    let o : Option SrcPos := match k with\n"
                  "      | .kw .sizeof | .kw .alignof | .kw .gnuAlignof => intInitBad ts 0 1\n"
                  "      | .ident _ | .kw .bool => some t.pos\n"
+                 "      | .kw .typeof | .kw .typeofUnqual => some t.pos\n"
                  "      | _ => intInitBad ts 0 0\n"
                  "    let ordinary : Unit → Option SrcPos := fun _ => if o.isSome || ts.length > 0 then o else o")],
          test=(DTESTS, "bool_init_linear")),
