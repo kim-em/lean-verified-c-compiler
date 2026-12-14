@@ -254,8 +254,12 @@ printf '#ifdef _REENTRANT\nint main(void) { return 3; }\n#else\nint main(void) {
   || fail "--check-image -pthread: the separate compile and link"
 "$cc" --check-image="$out/stage/pth" --c-unit="$out/stage/pth.c" -pthread 2>"$out/stage.err" \
   && pass "--check-image --c-unit -pthread checks a unit compiled separately with -pthread" || fail "--check-image -pthread: $(head -3 "$out/stage.err")"
-"$cc" --check-image="$out/stage/pth" --c-unit="$out/stage/pth.c" 2>/dev/null \
-  && fail "--check-image without -pthread must reject the unit compiled with it" || pass "--check-image without the unit's -pthread rejects it"
+#     The rejection must be the model mismatch (exit 1), not some other
+#     failure (PR 50's second review).
+"$cc" --check-image="$out/stage/pth" --c-unit="$out/stage/pth.c" 2>"$out/stage.err"; prc=$?
+[ "$prc" -eq 1 ] && grep -q "the linked image does not match the model" "$out/stage.err" \
+  && pass "--check-image without the unit's -pthread rejects it as a model mismatch" \
+  || fail "--check-image without -pthread: exit $prc, not the model mismatch: $(head -3 "$out/stage.err")"
 
 # --- PR 21's fifth review: the delivery path.
 r5="$out/r5"; mkdir -p "$r5"

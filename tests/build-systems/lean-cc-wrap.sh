@@ -6,7 +6,7 @@
 # (tests/build-systems/run.sh): it runs lean-cc ($LEANCC_REAL) with its
 # arguments, unchanged, and records the invocation in a new file of the
 # directory $LEANCC_INVOCATIONS: REC.args (the arguments, NUL-separated),
-# REC.err (lean-cc's standard error, which is then passed on) and REC.rc
+# REC.cwd (the working directory, against which -o is read), REC.err (lean-cc's standard error, which is then passed on) and REC.rc
 # (its exit status, written last: a record without one was killed). So
 # the harness judges every invocation by its own exit status and
 # diagnostics, not by a build log in which one job's expected rejection
@@ -14,6 +14,7 @@
 set -u
 rec=$(mktemp "$LEANCC_INVOCATIONS/inv.XXXXXXXX") || exit 99
 printf '%s\0' "$@" > "$rec.args"
+pwd -P > "$rec.cwd"
 "$LEANCC_REAL" "$@" 2> "$rec.err"
 rc=$?
 cat "$rec.err" >&2

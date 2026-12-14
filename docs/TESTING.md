@@ -897,18 +897,37 @@ what each project waits for. At milestone 4:
 | inih | the build: `-fvisibility=hidden` (its `gnu_symbol_visibility`) refused by the verified backend; under `-fsyntax-only`, `ini.c` is outside the slice | hidden visibility in the backend; structs, `for`, `const`, strings, attributes |
 
 The build tools get `tests/build-systems/lean-cc-wrap.sh` as `CC`: it
-runs lean-cc unchanged and records each invocation's arguments,
-diagnostics and exit status, so that failures are judged per invocation
-(a crash, a signal, a timeout or an internal error fails, whatever
-expected rejections the same build has), and every object left in a
-pinned project's build tree must be lean-cc's. The harness refuses an
-`OUTDIR` it did not make (a marker file) rather than delete it,
+runs lean-cc unchanged and records each invocation's arguments, working
+directory, diagnostics and exit status. Each invocation is judged on its
+own record, after a successful build as well as a failed one: a crash, a
+signal, a timeout, an internal error or a preprocessor-subprocess failure
+(`[cpp.failed]` and the other `cpp.*` infrastructure diagnostics) fails,
+whatever expected rejections the same build has, and a rejection's slice
+reasons must match its own `[unsupported.*]` lines. Provenance is shown
+positively: every object in a build tree must be an output path that a
+successful lean-cc invocation recorded, and must carry lean-cc's local
+`__vcc_` symbols, so a gcc object (even with `-fno-ident`) or a copied one
+fails. The negative configure-time probes (`mini_no_such_function`) must
+compile and be refused by the linker, not the compiler. Meson's default
+build must fail exactly on its `-fPIC` and `-g` refusals. expat's gcc
+control runs on a separate unpacked copy, both configures run with
+`--disable-maintainer-mode`, and both copies' `configure` are checked
+against `tests/MANIFEST` afterwards, so a regenerated script fails.
+
+Deletion is safe by construction (PR 50's second review): the harness
+and the self-tests remove only directories they made with `mktemp -d` in
+the same run (one helper, which refuses any other path). A caller's
+`OUTDIR` is never deleted or emptied: it must not exist (it is then
+created) or be an empty real directory, checked after stripping trailing
+slashes and resolving its parent; a symbolic link (with or without a
+trailing slash), a file or a non-empty directory is refused. The harness
 verifies the pinned trees against the checked-in `tests/MANIFEST`
 whatever `BENCH_MANIFEST` says, pins CMake's generator (`Unix
 Makefiles`), bounds the demonstration programs with a timeout, and, under
 `BUILD_SYSTEMS_REQUIRE=toy` (CI) or `toy,real` (nightly), fails a part
 that cannot run instead of skipping it. `tests/build-systems/selftest.sh`
-(run by `tests/run.sh`) tests each of these (PR 50's first review).
+(run by `tests/run.sh`) tests each of these (PR 50's first and second
+reviews).
 
 There is no fallback to another compiler (PLAN.md, *Goal*: "There is no
 fallback path that would hide a failure"; *Testing* item 7: zero

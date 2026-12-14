@@ -65,8 +65,9 @@
 #     expat zlib inih); a required one fails
 #   BENCH_CACHE  where the pinned projects are cached (as bench/fetch.sh)
 #
-# OUTDIR must not exist, be empty, or be an output directory of this
-# harness (with its marker file); anything else is refused, exit 2.
+# OUTDIR must not exist (it is created) or be an empty real directory;
+# anything else is refused, exit 2. Nothing the caller supplies is ever
+# deleted or emptied (lib.sh, *Deletion*).
 #
 # Usage: tests/build-systems/run.sh LEAN-CC OUTDIR
 set -uo pipefail
@@ -84,6 +85,7 @@ note() { echo "# $1"; }
 # shellcheck source=tests/build-systems/lib.sh
 . "$here/lib.sh"
 prepare_outdir "$out" || exit 2
+out=$OUTDIR_RESOLVED
 export LEANCC_REAL=$cc
 jobs=4
 # The link flags of an executable the linked-image check reads
@@ -97,25 +99,6 @@ cmgen=(-G "Unix Makefiles")
 setup() {
   mkdir -p "$out/$1/src"
   cp "$here/common/"*.c "$here/common/"*.h "$out/$1/src/" && cp -R "$here/$1/." "$out/$1/src/"
-}
-
-# lean_objects DIR CONTROL-DIR NAME: every object under DIR is lean-cc's
-# (no GCC .comment), and the control's objects all have one.
-lean_objects() {
-  local d=$1 g=$2 name=$3 o n=0 bad=0 list=""
-  while IFS= read -r o; do
-    n=$((n+1)); list="$list ${o#"$d"/}"
-    if readelf -p .comment "$o" 2>/dev/null | grep -q "GCC:"; then bad=1; fail "$name: $o was not compiled by lean-cc (it has a GCC .comment)"; fi
-  done < <(find "$d" -name '*.o' -type f | sort)
-  local gn=0 gbad=0
-  while IFS= read -r o; do
-    gn=$((gn+1)); readelf -p .comment "$o" 2>/dev/null | grep -q "GCC:" || gbad=1
-  done < <(find "$g" -name '*.o' -type f | sort)
-  if [ "$n" -ne 4 ] || [ "$gn" -ne 4 ] || [ "$gbad" -ne 0 ]; then
-    fail "$name: expected 4 objects in each build, with GCC .comments in the control's (lean-cc: $n, gcc: $gn)"
-  elif [ "$bad" -eq 0 ]; then
-    pass "$name: the 4 objects are lean-cc's:$list"
-  fi
 }
 
 # image_checks NAME BUILD-DIR SRC-DIR DEMO TEST: both programs pass the
@@ -162,7 +145,7 @@ else
     # The native configuration: it succeeds, or stops at the cross
     # compilation check on its FILE * program.
     ldir=$d/lean
-    new_invocations "$d/inv-native"
+    new_invocations "$d" inv-native; inv_native=$LEANCC_INVOCATIONS
     if (cd "$d/native" && timeout 1200 ../src/configure CC="$wrap" LDFLAGS="$imgld" > configure.log 2>&1); then
       pass "autoconf: lean-cc configures natively"; ldir=$d/native
     else
@@ -172,31 +155,35 @@ else
          && grep -q "pointer to a structure or union type" "$d/native/decisive.log"; then
         pass "autoconf: native configure stops at the cross-compilation check, an expected rejection (its FILE * program, [slice1.type])"
       else fail "autoconf: native configure fails, not on the cross-compilation check's slice rejection: $(head -5 "$d/native/decisive.log" | tr '\n' ' ')"; fi
-      configure_ok "autoconf: native configure" "$d/inv-native"
-      new_invocations "$d/inv-configure"
+      configure_ok "autoconf: native configure" "$inv_native"
+      new_invocations "$d" inv-configure
       (cd "$d/lean" && timeout 1200 ../src/configure --build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu \
          CC="$wrap" LDFLAGS="$imgld" > configure.log 2>&1) \
         && pass "autoconf: lean-cc configures (as a cross build)" || fail "autoconf: lean-cc configure fails: $(tail -3 "$d/lean/configure.log")"
     fi
     configure_ok "autoconf: configure" "$LEANCC_INVOCATIONS"
+    probe_reached_linker "autoconf: configure" "$LEANCC_INVOCATIONS" mini_no_such_function
     grep -q "^CC='$wrap'" "$ldir/config.log" && pass "autoconf: CC is lean-cc (through the recording wrapper)" || fail "autoconf: CC is not lean-cc in config.log"
     grep -q "dependency style of .*\.\.\. gcc3" "$ldir/configure.log" \
       && pass "autoconf: Automake uses gcc3 dependency tracking (-MT -MD -MP -MF) with lean-cc" || fail "autoconf: Automake's dependency style is not gcc3"
     same_header autoconf "$ldir/config.h" "$d/gcc/config.h"
-    new_invocations "$d/inv-build"
+    new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS
     if (cd "$ldir" && timeout 1800 make -j$jobs check > check.log 2>&1); then
       grep -q "^# PASS: *1$" "$ldir/check.log" && grep -q "^# FAIL: *0$" "$ldir/check.log" \
         && pass "autoconf: lean-cc builds the project and make check passes (1 test)" || fail "autoconf: make check summary: $(grep '^# ' "$ldir/check.log" | tr '\n' ' ')"
     else fail "autoconf: make check with lean-cc fails: $(grep -E 'lean-cc|FAIL|Error' "$ldir/check.log" | head -3)"; fi
-    lean_objects "$ldir" "$d/gcc" autoconf
-    demo_output autoconf "$ldir/demo"
+    build_ok "autoconf: the build" "$inv_build"
+    objects_by_lean autoconf "$ldir" 4 "$inv_build"
+    demo_output autoconf "$ldir/demo" "$d/demo.out"
     ok=1; for f in arith seq demo test-mini; do cmp -s "$ldir/.deps/$f.Po" "$d/gcc/.deps/$f.Po" || ok=0; done
     [ "$ok" -eq 1 ] && pass "autoconf: the dependency files (.deps/*.Po) are gcc's" || fail "autoconf: the dependency files differ from gcc's"
     grep -q "mini.h" "$ldir/.deps/arith.Po" || fail "autoconf: .deps/arith.Po does not list mini.h"
     sleep 1; touch "$d/src/mini.h" "$d/stamp"
+    new_invocations "$d" inv-rebuild
     if (cd "$ldir" && make > rebuild.log 2>&1) && [ "$ldir/arith.o" -nt "$d/stamp" ] && [ "$ldir/seq.o" -nt "$d/stamp" ]; then
       pass "autoconf: touching mini.h rebuilds the objects that include it"
     else fail "autoconf: the objects were not rebuilt after mini.h changed"; fi
+    build_ok "autoconf: the rebuild" "$LEANCC_INVOCATIONS"
     image_checks autoconf "$ldir" "$d/src" "$ldir/demo" "$ldir/test-mini"
   fi
 fi
@@ -212,23 +199,25 @@ else
         && cd gcc && ctest > ctest.log 2>&1); then
     pass "cmake: the control (gcc) configures, builds and passes ctest"
   else fail "cmake: the control (gcc) fails: $(tail -3 "$d/gcc-configure.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
-  new_invocations "$d/inv-configure"
+  new_invocations "$d" inv-configure
   if (cd "$d" && CC="$wrap" LDFLAGS="$imgld" timeout 1200 cmake "${cmgen[@]}" -S src -B lean > lean-configure.log 2>&1); then
     pass "cmake: lean-cc configures"
     grep -q "C compiler identification is unknown" "$d/lean-configure.log" \
       && note "cmake: the compiler identification is unknown (CMakeCCompilerId.c is outside the slice), so CMake passes no compiler-specific flags (no -MD dependency files)"
   else fail "cmake: lean-cc configure fails: $(tail -3 "$d/lean-configure.log")"; fi
-  configure_ok "cmake: configure" "$d/inv-configure"
+  configure_ok "cmake: configure" "$LEANCC_INVOCATIONS"
+  probe_reached_linker "cmake: configure" "$LEANCC_INVOCATIONS" mini_no_such_function
   grep -q "^CMAKE_C_COMPILER:[A-Z]*=$wrap$" "$d/lean/CMakeCache.txt" && pass "cmake: CMAKE_C_COMPILER is lean-cc (through the recording wrapper)" || fail "cmake: CMAKE_C_COMPILER is not lean-cc"
   same_header cmake "$d/lean/config.h" "$d/gcc/config.h"
-  new_invocations "$d/inv-build"
+  new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS
   if (cd "$d" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then
     if (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) && grep -q "100% tests passed, 0 tests failed out of 1" "$d/lean/ctest.log"; then
       pass "cmake: lean-cc builds the project and ctest passes (1 test)"
     else fail "cmake: ctest with lean-cc: $(tail -3 "$d/lean/ctest.log")"; fi
   else fail "cmake: the build with lean-cc fails: $(grep -E 'lean-cc|Error' "$d/lean-build.log" | head -3)"; fi
-  lean_objects "$d/lean" "$d/gcc" cmake
-  demo_output cmake "$d/lean/demo"
+  build_ok "cmake: the build" "$inv_build"
+  objects_by_lean cmake "$d/lean" 4 "$inv_build"
+  demo_output cmake "$d/lean/demo" "$d/demo.out"
   image_checks cmake "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini"
 fi
 
@@ -243,35 +232,39 @@ else
   else fail "meson: the control (gcc) fails: $(tail -3 "$d/gcc-setup.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
   # The defaults: -fPIC for static libraries and -g are refused, or the
   # build works. Judged per invocation (a crash beside the refusals fails).
-  new_invocations "$d/inv-default-setup"
+  new_invocations "$d" inv-default-setup
   if (cd "$d" && CC="$wrap" LDFLAGS="$imgld" timeout 1200 meson setup src default > default-setup.log 2>&1); then
-    configure_ok "meson: setup with the defaults" "$d/inv-default-setup"
-    new_invocations "$d/inv-default-build"
+    configure_ok "meson: setup with the defaults" "$LEANCC_INVOCATIONS"
+    new_invocations "$d" inv-default-build
     (cd "$d" && timeout 1800 ninja -C default -k 0 > default-build.log 2>&1); brc=$?
-    if [ "$brc" -eq 0 ]; then pass "meson: lean-cc builds with Meson's defaults"
+    if [ "$brc" -eq 0 ]; then pass "meson: lean-cc builds with Meson's defaults"; build_ok "meson: the default build" "$LEANCC_INVOCATIONS"
     else
-      clean_failure "meson: with Meson's defaults the build" "$d/inv-default-build" "$brc"
-      [ "$CF_REFUSED" = "-fPIC -g " ] && [ "$CF_UNITS" -eq 0 ] \
-        && pass "meson: with Meson's defaults only -fPIC (b_staticpic, milestone 6) and -g (debug information) are refused" \
-        || fail "meson: with Meson's defaults: refused '$CF_REFUSED', $CF_UNITS units outside the slice; expected -fPIC and -g only"
+      # Every failing invocation must be a refusal of -fPIC or -g, and
+      # both must occur (PR 50's second review).
+      clean_failure "meson: with Meson's defaults the build" "$LEANCC_INVOCATIONS" "$brc" "^lean-cc: '(-fPIC|-g)' is not supported: "
+      [ "$CF_REFUSED" = "-fPIC -g " ] \
+        && pass "meson: with Meson's defaults exactly -fPIC (b_staticpic, milestone 6) and -g (debug information) are refused" \
+        || fail "meson: with Meson's defaults: refused '$CF_REFUSED'; expected -fPIC and -g"
     fi
   else fail "meson: lean-cc setup with the defaults fails: $(tail -3 "$d/default-setup.log")"; fi
-  new_invocations "$d/inv-setup"
+  new_invocations "$d" inv-setup
   if (cd "$d" && CC="$wrap" LDFLAGS="$imgld" timeout 1200 meson setup -Db_staticpic=false -Ddebug=false src lean > lean-setup.log 2>&1); then
     pass "meson: lean-cc configures (-Db_staticpic=false -Ddebug=false)"
   else fail "meson: lean-cc setup fails: $(tail -3 "$d/lean-setup.log")"; fi
-  configure_ok "meson: setup" "$d/inv-setup"
+  configure_ok "meson: setup" "$LEANCC_INVOCATIONS"
+  probe_reached_linker "meson: setup" "$LEANCC_INVOCATIONS" mini_no_such_function
   grep -q "C compiler for the host machine: $wrap (gcc " "$d/lean-setup.log" \
     && pass "meson: Meson identifies lean-cc as a GCC-compatible compiler" || fail "meson: Meson does not identify lean-cc as GCC-compatible"
   same_header meson "$d/lean/config.h" "$d/gcc/config.h"
-  new_invocations "$d/inv-build"
+  new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS
   if (cd "$d" && timeout 1800 meson compile -C lean > lean-build.log 2>&1); then
     if (cd "$d" && timeout 600 meson test -C lean > lean-test.log 2>&1) && grep -qE "^Ok: +1 *$" "$d/lean-test.log" && grep -qE "^Fail: +0 *$" "$d/lean-test.log"; then
       pass "meson: lean-cc builds the project and meson test passes (1 test)"
     else fail "meson: meson test with lean-cc: $(tail -5 "$d/lean-test.log" | tr '\n' ' ')"; fi
   else fail "meson: the build with lean-cc fails: $(grep -E 'lean-cc|FAILED' "$d/lean-build.log" | head -3)"; fi
-  lean_objects "$d/lean" "$d/gcc" meson
-  demo_output meson "$d/lean/demo"
+  build_ok "meson: the build" "$inv_build"
+  objects_by_lean meson "$d/lean" 4 "$inv_build"
+  demo_output meson "$d/lean/demo" "$d/demo.out"
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers
   # for every object as gcc's. One line per object (its block of the
   # log), sorted: the order of the log is the order of the build.
@@ -283,9 +276,11 @@ else
     pass "meson: Ninja's dependency log is gcc's"
   else fail "meson: Ninja's dependency log differs from gcc's: $(diff "$d/lean-deps.txt" "$d/gcc-deps.txt" | head -3 | tr '\n' ' ')"; fi
   sleep 1; touch "$d/src/mini.h" "$d/stamp"
+  new_invocations "$d" inv-rebuild
   if (cd "$d/lean" && ninja > rebuild.log 2>&1) && [ "$d/lean/libmini.a.p/arith.c.o" -nt "$d/stamp" ] && [ "$d/lean/libmini.a.p/seq.c.o" -nt "$d/stamp" ]; then
     pass "meson: touching mini.h rebuilds the objects that include it"
   else fail "meson: no rebuild after mini.h changed"; fi
+  build_ok "meson: the rebuild" "$LEANCC_INVOCATIONS"
   image_checks meson "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini"
 fi
 
@@ -311,20 +306,25 @@ real() {
 # expat (Autoconf + Libtool): its configure requires a C99 compiler.
 if real expat expat-2.6.4 make; then
   d="$out/real/expat"; mkdir -p "$d/gcc" "$d/lean"
-  cfg=(--disable-shared --without-docbook --without-examples --without-tests)
-  if (cd "$d/gcc" && timeout 1800 ../src/configure "${cfg[@]}" CC=gcc > configure.log 2>&1 && timeout 1800 make -C lib -j$jobs > build.log 2>&1); then
+  # Each build gets its own copy of the verified tree, and maintainer
+  # mode is off, so that neither regenerates the pinned configure (with
+  # the host's Autoconf) for the other (PR 50's second review); the
+  # copies' configure is checked after the builds.
+  mv "$d/src" "$d/src-gcc" && cp -R "$cache/expat/unpacked/expat-2.6.4" "$d/src" || fail "expat: the copies of the tree"
+  cfg=(--disable-shared --disable-maintainer-mode --without-docbook --without-examples --without-tests)
+  if (cd "$d/gcc" && timeout 1800 ../src-gcc/configure "${cfg[@]}" CC=gcc > configure.log 2>&1 && timeout 1800 make -C lib -j$jobs > build.log 2>&1); then
     pass "expat: the control (gcc) configures and builds the library"
   else fail "expat: the control (gcc) fails: $(tail -3 "$d/gcc/configure.log" "$d/gcc/build.log" 2>/dev/null | tr '\n' ' ')"; fi
-  new_invocations "$d/inv-configure"
+  new_invocations "$d" inv-configure
   (cd "$d/lean" && timeout 1800 ../src/configure "${cfg[@]}" --build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu \
      CC="$wrap" > configure.log 2>&1); crc=$?
-  configure_ok "expat: configure" "$d/inv-configure"
+  configure_ok "expat: configure" "$LEANCC_INVOCATIONS"
   if [ "$crc" -eq 0 ]; then
-    new_invocations "$d/inv-build"
+    new_invocations "$d" inv-build
     (cd "$d/lean" && timeout 1800 make -C lib -k -j$jobs > build.log 2>&1); brc=$?
-    if [ "$brc" -eq 0 ]; then pass "expat: lean-cc builds expat's library (now in the slice: add its tests)"
-    else clean_failure "expat: the build" "$d/inv-build" "$brc"; fi
-    objects_by_lean expat "$d/lean"
+    if [ "$brc" -eq 0 ]; then pass "expat: lean-cc builds expat's library (now in the slice: add its tests)"; build_ok "expat: the build" "$LEANCC_INVOCATIONS"
+    else clean_failure "expat: the build" "$LEANCC_INVOCATIONS" "$brc"; fi
+    objects_by_lean expat "$d/lean" $(( brc == 0 ? 1 : 0 )) "$LEANCC_INVOCATIONS"
   elif [ "$crc" -eq 124 ] || [ "$crc" -gt 128 ]; then fail "expat: configure was stopped (exit status $crc)"
   else
     # The check that decided it: AC_PROG_CC's C99 probe, run long before
@@ -337,6 +337,8 @@ if real expat expat-2.6.4 make; then
       note "expat: the C99 test program's errors:$ids"
     else fail "expat: configure fails, not on a rejection of its C99 test program: $(tail -2 "$d/lean/configure.log" | tr '\n' ' ')"; fi
   fi
+  pinned_unchanged "expat: the gcc build" "$d/src-gcc/configure" expat-2.6.4/configure
+  pinned_unchanged "expat: the lean-cc build" "$d/src/configure" expat-2.6.4/configure
 fi
 
 # zlib (CMake): configures; its sources are outside the slice.
@@ -348,15 +350,15 @@ if real zlib zlib-1.3.1 cmake make; then
         && cd gcc && timeout 600 ctest > ctest.log 2>&1); then
     pass "zlib: the control (gcc) configures, builds and passes ctest"
   else fail "zlib: the control (gcc) fails: $(tail -3 "$d/gcc-configure.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
-  new_invocations "$d/inv-configure"
+  new_invocations "$d" inv-configure
   if (cd "$d" && CC="$wrap" timeout 1800 cmake "${cmgen[@]}" -S src-lean -B lean > lean-configure.log 2>&1); then
     pass "zlib: lean-cc configures"
-    configure_ok "zlib: configure" "$d/inv-configure"
-    new_invocations "$d/inv-build"
+    configure_ok "zlib: configure" "$LEANCC_INVOCATIONS"
+    new_invocations "$d" inv-build
     (cd "$d" && timeout 1800 cmake --build lean -j $jobs -- -k > lean-build.log 2>&1); brc=$?
-    if [ "$brc" -eq 0 ]; then pass "zlib: lean-cc builds zlib (now in the slice: run its ctest)"
-    else clean_failure "zlib: the build" "$d/inv-build" "$brc"; fi
-    objects_by_lean zlib "$d/lean"
+    if [ "$brc" -eq 0 ]; then pass "zlib: lean-cc builds zlib (now in the slice: run its ctest)"; build_ok "zlib: the build" "$LEANCC_INVOCATIONS"
+    else clean_failure "zlib: the build" "$LEANCC_INVOCATIONS" "$brc"; fi
+    objects_by_lean zlib "$d/lean" $(( brc == 0 ? 1 : 0 )) "$LEANCC_INVOCATIONS"
   else fail "zlib: lean-cc configure fails: $(tail -3 "$d/lean-configure.log")"; fi
 fi
 
@@ -367,19 +369,19 @@ if real inih inih-r58 meson ninja; then
   if (cd "$d" && CC=gcc timeout 1800 meson setup "${mopts[@]}" src gcc > gcc-setup.log 2>&1 && timeout 1800 ninja -C gcc > gcc-build.log 2>&1); then
     pass "inih: the control (gcc) configures and builds"
   else fail "inih: the control (gcc) fails: $(tail -3 "$d/gcc-setup.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
-  new_invocations "$d/inv-setup"
+  new_invocations "$d" inv-setup
   if (cd "$d" && CC="$wrap" timeout 1800 meson setup "${mopts[@]}" -Db_staticpic=false -Ddebug=false src lean > lean-setup.log 2>&1); then
     pass "inih: lean-cc configures"
-    configure_ok "inih: setup" "$d/inv-setup"
-    new_invocations "$d/inv-build"
+    configure_ok "inih: setup" "$LEANCC_INVOCATIONS"
+    new_invocations "$d" inv-build
     (cd "$d" && timeout 1800 ninja -C lean -k 0 > lean-build.log 2>&1); brc=$?
-    if [ "$brc" -eq 0 ]; then pass "inih: lean-cc builds inih (now supported: add its tests)"
-    else clean_failure "inih: the build" "$d/inv-build" "$brc"; fi
-    objects_by_lean inih "$d/lean"
+    if [ "$brc" -eq 0 ]; then pass "inih: lean-cc builds inih (now supported: add its tests)"; build_ok "inih: the build" "$LEANCC_INVOCATIONS"
+    else clean_failure "inih: the build" "$LEANCC_INVOCATIONS" "$brc"; fi
+    objects_by_lean inih "$d/lean" $(( brc == 0 ? 1 : 0 )) "$LEANCC_INVOCATIONS"
     # What its source waits for, beyond the refused option.
-    new_invocations "$d/inv-syntax"
+    new_invocations "$d" inv-syntax
     timeout 600 "$wrap" -fsyntax-only -I"$d/src" "$d/src/ini.c" > "$d/syntax.log" 2>&1; src=$?
-    [ "$src" -eq 0 ] && pass "inih: ini.c is in the slice" || clean_failure "inih: ini.c under -fsyntax-only" "$d/inv-syntax" "$src"
+    [ "$src" -eq 0 ] && pass "inih: ini.c is in the slice" || clean_failure "inih: ini.c under -fsyntax-only" "$LEANCC_INVOCATIONS" "$src"
   else fail "inih: lean-cc setup fails: $(tail -3 "$d/lean-setup.log")"; fi
 fi
 
