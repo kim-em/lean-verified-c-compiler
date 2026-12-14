@@ -376,9 +376,9 @@ validation seeds (`0x3415,0x3415,0x66`), with a 2000-byte buffer. There are
 two modes:
 
 - **Target mode** (`--mode target`, the default, and the only mode
-  `compare.py --targets` accepts): 400000 iterations, about 16 s at
-  `gcc -O1` on the pinned machine (about 24000 iterations/s), so a
-  compiler up to about 1.6x faster than `gcc -O1` on CoreMark still meets
+  `compare.py --targets` accepts): 400000 iterations, about 14.2 s at
+  `gcc -O1` on the pinned machine (about 28000 iterations/s), so a
+  compiler up to about 1.4x faster than `gcc -O1` on CoreMark still meets
   the 10 s minimum. Both the timed performance runs and the untimed
   validation run (same iteration count) must print CoreMark's
   "Correct operation validated." with no `ERROR!` and no "Errors
@@ -435,22 +435,22 @@ tree on a cache hit just as after a download.
 
 `bench/results/` holds results files from the pinned machine (our own
 measurements, not third-party material), taken on 2026-12-14 under
-protocol version 3 from commit `47045f3`:
+protocol version 3 from commit `88d7b23`:
 
 - `gcc-O1.json`: the baseline, full run in target mode (load averages
-  0.08 at the start, 0.98 at the end). `compare.py --targets` of the
+  at most 0.15 at the start and 0.94 at the end). `compare.py --targets` of the
   baseline against itself gives a verdict, so it is protocol-grade.
-- `gcc-O0.json`: `gcc -O0`, full run (start 0.39, end 1.04).
+- `gcc-O0.json`: `gcc -O0`, full run (at most 0.28 at the start, 1.0 at the end).
 - `gcc-Os-size.json`: `gcc -Os`, sizes only (`--size-only`).
 - `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`: `compare.py` output.
 
 Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under
 both; the runtime geometric mean is **1.79x** (13 workloads, worst
-`embench-depthconv` 3.38x, CoreMark 3.15x in target mode); total loadable
+`embench-depthconv` 3.38x, CoreMark 3.08x in target mode); total loadable
 size 1.16x, object `.text` 1.53x; and `-O0` compiles `sqlite3.c` in 0.38x
 the time (2.94 s against 7.74 s). `embench-tarfind` is faster at `-O0`
 (0.73x); this is GCC's behaviour on this program, reproduced across runs.
-`bg-binarytrees` is marked noisy in the `-O0` run (spread 9%).
+`embench-tarfind` is marked noisy in the `-O0` run (spread 7%).
 `gcc -Os` against `gcc -O1`: total loadable size 0.93x, object `.text`
 0.76x.
 
