@@ -257,7 +257,7 @@ theorem body_good (ht : Frontend.Typed1 p) {f : FunctionDecl} {b : FunctionBody}
     (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
     rfl rfl hl rfl rfl htf.1.2 (stmtRefs_used hf hb)
   have h2 : fn.body.check fn.sig.ret 0 = true := by
-    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.2
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)).mono (fun _ h => h) (fun _ h => h.1) (fun _ h => h)
 
 /-- The blocks of the linearisation of a lowered function. -/

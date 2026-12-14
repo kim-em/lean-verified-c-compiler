@@ -88,6 +88,11 @@ def tags : Lc.Stmt → List String
   | .scope ss b => [s!"scope {ss}"] ++ tags b ++ ["end"]
   | .ret none => ["ret"]
   | .ret (some _) => ["ret value"]
+  | .label l b => [s!"label {l}"] ++ tags b
+  | .case l lo hi b => [s!"case {l} {lo} {hi}"] ++ tags b
+  | .dflt l b => [s!"default {l}"] ++ tags b
+  | .goto l _ => [s!"goto {l}"]
+  | .switch _ b => ["switch"] ++ tags b ++ ["end"]
 
 /-- The tags of function `f` of a lowered source. -/
 def bodyTags (src : String) (f : String) : List String :=

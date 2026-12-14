@@ -202,7 +202,9 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     simp only [List.map_map, List.map_id] at this
     rw [← List.zipIdx_map_snd 0]; exact this
   simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq]
-  refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0⟩
+  have hlab := jumpFree_labels hbody.2.2
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0⟩, by rw [hlab]; exact List.nodup_nil⟩, by simp [hlab]⟩,
+    by simp [hlab]⟩, jumpFree_gotosOk _ hbody.2.2⟩
   · rw [hids]; exact List.nodup_range'
   · intro d hd
     have : (d.id, d.align) ∈ slots.map (fun d : SlotDecl => (d.id, d.align)) := List.mem_map_of_mem hd
@@ -210,7 +212,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     obtain ⟨x, hx, he⟩ := List.mem_map.mp this
     simp only [Prod.mk.injEq] at he
     rw [← he.2]; simpa using (hsz x.1 (fst_mem_of_mem_zipIdx hx)).2
-  · rw [hpids, hbody.2]
+  · rw [hpids, hbody.2.1]
     refine List.nodup_append.mpr ⟨List.nodup_range', nodup_filterMap_findIdx (List.nodup_append.mp hbnd).2.1, ?_⟩
     intro a ha c hc' hac
     subst hac
@@ -224,7 +226,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     exact List.mem_map.mpr ⟨_, List.getElem_mem _, rfl⟩
   · intro a ha
     rw [hids, List.mem_range'_1]
-    rw [List.mem_append, hpids, hbody.2] at ha
+    rw [List.mem_append, hpids, hbody.2.1] at ha
     rcases ha with ha | ha
     · simp only [List.mem_range'_1] at ha
       simp only [List.length_append, List.length_map]; omega

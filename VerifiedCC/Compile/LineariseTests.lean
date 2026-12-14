@@ -110,4 +110,50 @@ def unitSym : Lc.Unit :=
 
 theorem lin_syms_order : Cfg.syms [linearise unitSym] = [⟨none, "g"⟩, ⟨none, "f"⟩, ⟨none, "h"⟩] := by decide
 
+/-! ### `switch` and `goto` -/
+
+/-- `x0` in `lo ... hi`, the test of a `case` label. -/
+def inRange (lo hi : BitVec 32) : Expr .cint :=
+  .bin .and (.cmp .ge (.temp x0) (.const (s := true) (w := .b32) lo))
+    (.cmp .le (.temp x0) (.const (s := true) (w := .b32) hi))
+
+/-- `switch (x0) { case 1: x0 = 1; case 2 ... 3: x1 = 2; break; default: ; }`
+(labels 0, 1, 2): block 5, the entry, tests `case 1`, then block 4
+`case 2 ... 3`, then the `default` label's block 2; `case 1`'s block 0
+falls through to `case 2`'s block 1, whose `break` goes to block 3,
+after the `switch`. -/
+def sw1 : Lc.Stmt :=
+  .switch (.temp x0) (.seq (.case 0 1 1 (.instr set1)) (.seq (.case 1 2 3 (.seq (.instr set2) (.exit 0))) (.dflt 2 .skip)))
+
+theorem lin_switch :
+    lineariseFunc (fnOf sw1) =
+    { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := slots4, params := [], entry := 5,
+      blocks := [(3, blk [] (.ret none)), (2, blk [] (.jump ⟨3, []⟩)), (1, blk [.op set2] (.jump ⟨3, []⟩)),
+                 (0, blk [.op set1] (.jump ⟨1, []⟩)), (4, blk [] (.branch (inRange 2 3) ⟨1, []⟩ ⟨2, []⟩)),
+                 (5, blk [] (.branch (inRange 1 1) ⟨0, []⟩ ⟨4, []⟩))] } := rfl
+
+/-- `{ slot 0: goto L; { slot 1: L: return; } }`: the `goto` keeps slot
+0's scope, which encloses it, and enters slot 1's (an `alloc`) before
+the jump to label 0. -/
+def gt1 : Lc.Stmt := .scope [0] (.seq (.goto 0 [[0], [1]]) (.scope [1] (.label 0 (.ret none))))
+
+theorem lin_goto_enter :
+    (lineariseFunc (fnOf gt1)).blocks =
+      [(0, blk [] (.ret none)), (1, blk [.alloc [0], .alloc [1]] (.jump ⟨0, []⟩))] := rfl
+
+/-- `{ slot 0: { slot 1: goto L; } } L: return;`: the `goto` frees slots
+1 and 0, innermost first, with one `free`. -/
+def gt2 : Lc.Stmt := .seq (.scope [0] (.scope [1] (.goto 0 []))) (.label 0 (.ret none))
+
+theorem lin_goto_leave :
+    (lineariseFunc (fnOf gt2)).blocks =
+      [(0, blk [] (.ret none)), (1, blk [.alloc [0], .alloc [1], .free [1, 0]] (.jump ⟨0, []⟩))] := rfl
+
+/-- `Lc.Func.check` asks a `goto`'s path to be the scopes on the way to
+its label, and the labels to be `0`, ..., `n - 1`. -/
+theorem lc_goto_checked :
+    (fnOf gt1).check = true ∧ (fnOf (.scope [0] (.seq (.goto 0 [[1]]) (.scope [1] (.label 0 (.ret none)))))).check = false ∧
+      (fnOf (.label 1 .skip)).check = false ∧ (fnOf sw1).check = true := by
+  decide
+
 end VerifiedCC.Compile.LineariseTests

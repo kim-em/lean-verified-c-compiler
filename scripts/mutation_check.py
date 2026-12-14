@@ -4779,6 +4779,46 @@ MUTATIONS += [
          test=(JUMPTESTS, "goto_back_keeps")),
 ]
 
+LC_IR = "VerifiedCC/IR/Lc.lean"
+MUTATIONS += [
+    dict(id="m4-lin-case-lo",
+         what="caseTest: a case range excludes its low end",
+         file=LIN,
+         hunks=[(".bin .and (.cmp .ge e (.const (BitVec.ofInt w.n lo)))", ".bin .and (.cmp .gt e (.const (BitVec.ofInt w.n lo)))")],
+         test=(LIN_TESTS, "lin_switch")),
+    dict(id="m4-lin-nodefault",
+         what="switchFallback: a switch with no matching case skips its default label",
+         file=LIN,
+         hunks=[("  | some (fs, t) => enterTail (Lc.PathFrame.scopes fs) (t.labelId.getD 0)\n  | none => ([], goto after)",
+                 "  | some _ => ([], goto after)\n  | none => ([], goto after)")],
+         test=(LIN_TESTS, "lin_switch")),
+    dict(id="m4-lin-chain-swap",
+         what="chain: a test that holds goes on to the next test, one that fails to its case",
+         file=LIN,
+         hunks=[("    (([], .branch c ⟨lt.1, []⟩ ⟨lr.1, []⟩), lt.2)", "    (([], .branch c ⟨lr.1, []⟩ ⟨lt.1, []⟩), lt.2)")],
+         test=(LIN_TESTS, "lin_switch")),
+    dict(id="m4-lin-goto-noalloc",
+         what="linearise: a goto enters the scopes on its path without allocating them",
+         file=LIN,
+         hunks=[("allocs (path.drop (Lc.keptScopes S path).length), goto l), s)", "allocs [], goto l), s)")],
+         test=(LIN_TESTS, "lin_goto_enter")),
+    dict(id="m4-lin-goto-realloc",
+         what="linearise: a goto allocates anew the scopes it stays in",
+         file=LIN,
+         hunks=[("allocs (path.drop (Lc.keptScopes S path).length), goto l), s)", "allocs path, goto l), s)")],
+         test=(LIN_TESTS, "lin_goto_enter")),
+    dict(id="m4-lin-goto-nofree",
+         what="linearise: a goto leaves scopes without freeing them",
+         file=LIN,
+         hunks=[("((freeOf (S.filter (· ∉ Lc.keptSlots S path)) ++ allocs", "((allocs")],
+         test=(LIN_TESTS, "lin_goto_leave")),
+    dict(id="m4-lc-goto-path",
+         what="Stmt.gotosOk: a goto's path need not be the scopes on the way to its label",
+         file=LC_IR,
+         hunks=[("    | some (fs, _) => PathFrame.scopes fs == path && S.filter", "    | some (fs, _) => S.filter")],
+         test=(LIN_TESTS, "lc_goto_checked")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

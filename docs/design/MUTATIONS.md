@@ -2313,3 +2313,19 @@ The C semantics' jumps (`VerifiedCC/C/Step.lean`; docs/C-SEMANTICS.md,
 | `m4-switch-indet` | C/Step | Step.switchUB: a switch on an indeterminate value is not undefined | C/SemTestsJump `switch_indet_ub` | not measured |
 | `m4-goto-nofree` | C/Step | Step.gotoLeave: leaving a block by goto keeps its objects | C/SemTestsJump `goto_out_frees` | not measured |
 | `m4-goto-keep-all` | C/Step | Step.gotoS: every block of the path is entered anew | C/SemTestsJump `goto_back_keeps` | not measured |
+
+The linearisation of the jumps (`VerifiedCC/Compile/Linearise.lean`: the
+compare chain of a `switch`, the frees and allocations of a `goto`) and
+`Lc.Func.check`'s `goto` paths (`VerifiedCC/IR/Lc.lean`), killed by the
+exact-output tests of `VerifiedCC/Compile/LineariseTests.lean`; each also
+breaks `Linearise.correct`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-lin-case-lo` | Compile/Linearise | caseTest: a case range excludes its low end | Compile/LineariseTests `lin_switch` | `Linearise.correct` |
+| `m4-lin-nodefault` | Compile/Linearise | switchFallback: no match skips the default label | Compile/LineariseTests `lin_switch` | `Linearise.correct` |
+| `m4-lin-chain-swap` | Compile/Linearise | chain: a test that holds goes on, one that fails goes to its case | Compile/LineariseTests `lin_switch` | `Linearise.correct` |
+| `m4-lin-goto-noalloc` | Compile/Linearise | a goto enters scopes without allocating them | Compile/LineariseTests `lin_goto_enter` | `Linearise.correct` |
+| `m4-lin-goto-realloc` | Compile/Linearise | a goto allocates anew the scopes it stays in | Compile/LineariseTests `lin_goto_enter` | `Linearise.correct` |
+| `m4-lin-goto-nofree` | Compile/Linearise | a goto leaves scopes without freeing them | Compile/LineariseTests `lin_goto_leave` | `Linearise.correct` |
+| `m4-lc-goto-path` | IR/Lc | Stmt.gotosOk: a goto's path is not checked | Compile/LineariseTests `lc_goto_checked` | `Linearise.correct` |

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.MatchCont
+import VerifiedCC.Proof.Lc.Jump
 
 /-!
 # The code still to run has a next step
@@ -29,6 +30,10 @@ a `scope`'s slots are declared. -/
 def StOK (fn : Lc.Func) (B : Lc.Cont) : St → Prop
   | .exit n => (B.exitOut n).isSome
   | .scope ss _ => ∀ s ∈ ss, (slotDecl fn.slots s).isSome
+  | .goto l _ => ∃ fs t, Lc.seek (.label l) fn.body = some (fs, t) ∧
+      ∀ ss, Lc.PathFrame.scope ss ∈ fs → ∀ s ∈ ss, (slotDecl fn.slots s).isSome
+  | .switch _ b => ∀ n fs t, Lc.selectCase n b = some (fs, t) →
+      ∀ ss, Lc.PathFrame.scope ss ∈ fs → ∀ s ∈ ss, (slotDecl fn.slots s).isSome
   | _ => True
 
 /-- **The first statement** of the code still to run is `StOK`. -/

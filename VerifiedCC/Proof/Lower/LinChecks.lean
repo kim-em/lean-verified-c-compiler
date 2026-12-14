@@ -54,6 +54,10 @@ def Stmt.Every : Stmt → Prop
   | .ite c a b => PC c ∧ a.Every ∧ b.Every
   | .block b | .loop b | .scope _ b => b.Every
   | .ret v => PR v
+  | .label _ b | .case _ _ _ b | .dflt _ b => b.Every
+  | .goto _ _ => True
+  -- The compare chain's tests (`Linearise.caseTest`) branch on `e`.
+  | .switch e b => (PC (.cmp .eq e e) ∧ ∀ lo hi, PC (Compile.Linearise.caseTest e lo hi)) ∧ b.Every
 end
 
 section
@@ -69,6 +73,9 @@ theorem Stmt.Every.and (s : Stmt) (h : s.Every PI PC PR) (h' : s.Every PI' PC' P
   | ite c a b iha ihb => exact ⟨⟨h.1, h'.1⟩, iha h.2.1 h'.2.1, ihb h.2.2 h'.2.2⟩
   | block b ih | loop b ih | scope _ b ih => exact ih h h'
   | ret _ => exact ⟨h, h'⟩
+  | label _ b ih | case _ _ _ b ih | dflt _ b ih => exact ih h h'
+  | goto => trivial
+  | switch e b ih => exact ⟨⟨⟨h.1.1, h'.1.1⟩, fun lo hi => ⟨h.1.2 lo hi, h'.1.2 lo hi⟩⟩, ih h.2 h'.2⟩
 
 theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (.int w s)), PC c → PC' c)
     (hR : ∀ v, PR v → PR' v) (s : Stmt) (h : s.Every PI PC PR) : s.Every PI' PC' PR' := by
@@ -79,6 +86,9 @@ theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (
   | ite c a b iha ihb => exact ⟨hC _ h.1, iha h.2.1, ihb h.2.2⟩
   | block b ih | loop b ih | scope _ b ih => exact ih h
   | ret _ => exact hR _ h
+  | label _ b ih | case _ _ _ b ih | dflt _ b ih => exact ih h
+  | goto => trivial
+  | switch e b ih => exact ⟨⟨hC _ h.1.1, fun lo hi => hC _ (h.1.2 lo hi)⟩, ih h.2⟩
 
 /-- An `Lc.Ok` body (`Stmt.check`): calls agree with their signatures,
 returned values have the result type. -/
@@ -92,6 +102,10 @@ theorem Stmt.Every.of_check {ret : Option Sty} (s : Stmt) : ∀ {depth : Nat}, s
   | ite c a b iha ihb =>
     intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨trivial, iha h.1, ihb h.2⟩
   | block b ih | loop b ih | scope _ b ih => intro _ h; simp only [Stmt.check] at h; exact ih h
+  | label _ b ih | case _ _ _ b ih | dflt _ b ih => intro _ h; simp only [Stmt.check] at h; exact ih h
+  | goto => intros; trivial
+  | switch e b ih =>
+    intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨⟨trivial, fun _ _ => trivial⟩, ih h.1⟩
   | ret v =>
     intro _ h e he; subst he
     simp only [Stmt.check, beq_iff_eq, Option.map_some] at h; exact h
@@ -176,6 +190,41 @@ theorem tailEvery_exit (hn : PR none) : ∀ (env : List Ctl) (n : Nat) (acc : Li
     | cons a acc => simp only [exitTail, freeOf, List.mem_singleton] at hi; subst hi; trivial
   | .target _ :: env, n + 1, _ => by simp only [exitTail]; exact tailEvery_exit hn env n _
 
+theorem tailEvery_enter (sss : List (List SlotId)) (l : IR.Label) : TailEvery PI PC PR (enterTail sss l) :=
+  ⟨by simp [enterTail, allocs, InstEvery], rfl⟩
+
+theorem tailEvery_gotoCode (fr : List SlotId) (sss : List (List SlotId)) (l : IR.Label) :
+    TailEvery PI PC PR (freeOf fr ++ allocs sss, goto l) := by
+  refine ⟨fun i hi => ?_, rfl⟩
+  rcases List.mem_append.1 hi with hi | hi
+  · unfold freeOf at hi; split at hi
+    · simp at hi
+    · simp only [List.mem_singleton] at hi; subst hi; trivial
+  · simp only [allocs, List.mem_map] at hi; obtain ⟨_, -, rfl⟩ := hi; trivial
+
+theorem chain_every : ∀ (cs : List (Expr .cint × Tail)) (fb : Tail) (st : St),
+    (∀ c ∈ cs, PC c.1 ∧ TailEvery PI PC PR c.2) → TailEvery PI PC PR fb → StEvery PI PC PR st →
+      TailEvery PI PC PR (chain cs fb st).1 ∧ StEvery PI PC PR (chain cs fb st).2
+  | [], _, _, _, hf, hs => ⟨hf, hs⟩
+  | (c, tt) :: cs, fb, st, h, hf, hs => by
+    obtain ⟨hk, hs'⟩ := chain_every cs fb st (fun c hc => h c (List.mem_cons_of_mem _ hc)) hf hs
+    have h0 := h (c, tt) (List.mem_cons_self ..)
+    exact ⟨tailEvery_branch h0.1, stEvery_mat (stEvery_mat hs' hk) h0.2⟩
+
+theorem switch_every {w : Bits} {s : Bool} {e : Expr (.int w s)} {body : Lc.Stmt} {fb : Tail}
+    (h : PC (.cmp .eq e e) ∧ ∀ lo hi, PC (caseTest e lo hi)) (hf : TailEvery PI PC PR fb) :
+    ∀ c ∈ switchTests e body fb, PC c.1 ∧ TailEvery PI PC PR c.2 := by
+  intro c hc
+  unfold switchTests at hc
+  split at hc
+  · simp only [List.mem_singleton] at hc; subst hc; exact ⟨h.1, hf⟩
+  · simp only [List.mem_map] at hc; obtain ⟨_, -, rfl⟩ := hc; exact ⟨h.2 _ _, tailEvery_enter _ _⟩
+
+theorem fallback_every (body : Lc.Stmt) (l : IR.Label) : TailEvery PI PC PR (switchFallback body l) := by
+  unfold switchFallback; split
+  · exact tailEvery_enter _ _
+  · exact tailEvery_goto _
+
 /-- **Linearising an `Every` statement** in front of an `Every` tail,
 from `Every` blocks: the tail and the blocks it returns are `Every`. -/
 theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) (st : St),
@@ -214,12 +263,20 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
     · trivial
     · exact kb.1 i hi
   | .ret v, _, _, _, h, _, hs => ⟨tailEvery_ret h, hs⟩
+  | .label l b, env, k, st, h, hk, hs | .case l _ _ b, env, k, st, h, hk, hs | .dflt l b, env, k, st, h, hk, hs => by
+    obtain ⟨kb, sb⟩ := go_every hn b env k st h hk hs
+    exact ⟨tailEvery_goto _, stEvery_emit sb kb⟩
+  | .goto l path, env, _, _, _, _, hs => ⟨tailEvery_gotoCode _ _ _, hs⟩
+  | .switch e b, env, k, st, h, hk, hs => by
+    obtain ⟨-, sb⟩ := go_every hn b (.target (mat k st).1 :: env) ([], goto (mat k st).1) _ h.2 (tailEvery_goto _)
+      (stEvery_mat hs hk)
+    exact chain_every _ _ _ (switch_every h.1 (fallback_every _ _)) (fallback_every _ _) sb
 
 /-- **Every block of a linearised function** is `BlockEvery`, if its
 body is `Every`. -/
 theorem every_blocks (hn : PR none) {f : Lc.Func} (h : f.body.Every PI PC PR) :
     ∀ lb ∈ (lineariseFunc f).blocks, BlockEvery PI PC PR lb.2 := by
-  have := go_every hn f.body [] ([], .ret none) ⟨0, []⟩ h ⟨by simp, hn⟩ (fun _ h => nomatch h)
+  have := go_every hn f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩ h ⟨by simp, hn⟩ (fun _ h => nomatch h)
   exact stEvery_emit (stEvery_fresh this.2) this.1
 
 end
@@ -655,7 +712,7 @@ theorem body_every (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body 
   have h1 := lowS_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
     hl (fun x s hs => slotOf_lt hs) htf.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
-    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.2
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
 /-- A slot number below the number of objects is declared. -/
