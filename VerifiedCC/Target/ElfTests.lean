@@ -70,6 +70,12 @@ section-name table, a symbol table with a local and two global symbols.
   loader walks), `dyn_lookup_meta` (their ranges are the loader's
   metadata), `dyn_phdr_mapped` (the program headers mapped where
   `AT_PHDR` says) and `dyn_relro_empty` (an empty segment maps no page).
+* PR 21's ninth review: `dyn_rela_layout` (the `DT_RELA` and `DT_JMPREL`
+  ranges in a layout glibc applies as they are), `dyn_pltrel_tags`
+  (`DT_PLTREL`, `DT_JMPREL` and `DT_PLTRELSZ` together), `dyn_interp_mapped`
+  (the interpreter's name at `p_vaddr`), `dyn_hash_chains` (every chain a
+  `DT_HASH` bucket reaches ends at 0) and `loader_relro_exec` (no
+  executable page under `PT_GNU_RELRO`, in the loader's view too).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -986,6 +992,102 @@ theorem loader_relro_unmapped : True := by
   run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x1000) { sections := [], symbols := [] } none) []
   run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x2000) { sections := [], symbols := [] } none) [.relroUnmapped 0x400000 0x402000]
   run_tac expectEq (ImageCheck.relroMapProblems (relroF 0x2000)) [.relroUnmapped 0x400000 0x402000]
+  trivial
+
+/-! ### PR 21's ninth review -/
+
+def layoutMsg : String :=
+  "DT_RELA and DT_JMPREL: a layout the loader may merge or skip (a table empty at the end of or inside the other, or the tables overlapping other than as a tail)"
+
+/-- `dynF` with `DT_RELA`/`DT_RELASZ` or `DT_JMPREL`/`DT_PLTRELSZ`
+replaced. -/
+def relaTags (t a sz : Nat) : List (Nat × Nat) :=
+  dynTagsOk.map fun (u, v) => if u == t then (u, a) else if u == (if t == 7 then 8 else 2) then (u, sz) else (u, v)
+
+/-- **The relocation ranges are applied as they are** (PR 21's ninth
+review): glibc takes `DT_PLTRELSZ` off `DT_RELASZ` when the ranges end
+together, so an empty `DT_RELA` at the end of `.rela.plt`
+(`[0x400140, 0x400158)`) would make the PLT's relocations an empty range;
+it is refused, as is an empty `DT_RELA` inside it, or an empty
+`DT_JMPREL` at the end of `.rela.dyn` (`[0x400160, 0x400178)`). The
+decision (`relaLayoutOk`) accepts disjoint nonempty ranges (adjacent in
+either order), `DT_JMPREL` as `DT_RELA`'s tail, and an empty range at
+the other's start or outside it; it refuses other overlaps. -/
+theorem dyn_rela_layout : True := by
+  run_tac expectEq (dynErr (dynF (tags := relaTags 7 0x400158 0))) (some (.dynamic layoutMsg))
+  run_tac expectEq (dynErr (dynF (tags := relaTags 7 0x400148 0))) (some (.dynamic layoutMsg))
+  run_tac expectEq (dynErr (dynF (tags := relaTags 23 0x400178 0))) (some (.dynamic layoutMsg))
+  run_tac expectEq ([(0x158, 0, 0x140, 24), (0x148, 0, 0x140, 24), (0x160, 24, 0x178, 0), (0x160, 24, 0x168, 0),
+      (0x140, 48, 0x148, 24), (0x140, 24, 0x148, 24), (0x148, 24, 0x140, 24)].map fun (r, rs, j, js) =>
+      Elf.File.relaLayoutOk r rs j js) [false, false, false, false, false, false, false]
+  run_tac expectEq ([(0x160, 24, 0x140, 24), (0x158, 24, 0x140, 24), (0x140, 24, 0x158, 24), (0x140, 48, 0x158, 24),
+      (0x140, 0, 0x140, 24), (0x160, 24, 0x160, 0), (0x100, 0, 0x140, 24), (0x160, 24, 0x200, 0)].map fun (r, rs, j, js) =>
+      Elf.File.relaLayoutOk r rs j js) [true, true, true, true, true, true, true, true]
+  trivial
+
+def pltTagsMsg : String := "DT_PLTREL, DT_JMPREL and DT_PLTRELSZ: all three or none"
+
+/-- **The PLT's tags come together** (PR 21's ninth review): glibc enters
+the PLT's relocations on `DT_PLTREL` and reads `DT_JMPREL` and
+`DT_PLTRELSZ`. `DT_PLTREL` alone, or `DT_JMPREL` and `DT_PLTRELSZ`
+without it, is refused. -/
+theorem dyn_pltrel_tags : True := by
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.filter fun (t, _) => t != 23 && t != 2))) (some (.dynamic pltTagsMsg))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.filter fun (t, _) => t != 20))) (some (.dynamic pltTagsMsg))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk.filter fun (t, _) => t != 2))) (some (.dynamic pltTagsMsg))
+  trivial
+
+/-- `dynF` with `PT_INTERP`'s `p_vaddr` at `v`. -/
+def interpAt (v : Nat) : Elf.File :=
+  { dynF with segments := dynF.segments.map fun g => if g.type == Elf.PT_INTERP then { g with vaddr := v } else g }
+
+/-- A loadable segment at `0x600000` mapping the interpreter's name from
+the file, but not readable (`PF_W` alone). -/
+def unreadable : Elf.Segment :=
+  { index := 3, type := Elf.PT_LOAD, flags := 2, offset := 0, vaddr := 0x600000, filesz := 0x40, memsz := 0x40, align := 0x1000 }
+
+/-- **The interpreter's name is mapped at `p_vaddr`** (PR 21's ninth
+review): glibc records that address as the name. `dynF`'s `PT_INTERP`
+at `0x400000` is in its readable loadable segment, with the name's
+bytes; at `0x500000` (unmapped) or `0x400040` (other bytes) it is
+refused, as at `0x600000` in a segment that maps the name but is not
+readable. -/
+theorem dyn_interp_mapped : True := by
+  run_tac expectEq (dynErr (interpAt 0x400000)) none
+  run_tac expectEq (dynErr (interpAt 0x500000)) (some (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr"))
+  run_tac expectEq (dynErr (interpAt 0x400040)) (some (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr"))
+  run_tac (expectEq (dynErr { interpAt 0x600000 with segments := (interpAt 0x600000).segments ++ [unreadable] })
+    (some (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr")))
+  trivial
+
+/-- **The SysV hash chains end** (PR 21's ninth review): glibc follows a
+bucket's chain until index 0, so a cycle it reaches (`labs` → `environ`
+→ `labs`, or `labs` → `labs`) is refused; a cycle no bucket reaches
+(the bucket empty) is not walked, and passes. -/
+theorem dyn_hash_chains : True := by
+  run_tac expectEq (dynErr (lkF)) none
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (hash := [1, 3, 1, 0, 2, 1])))) (some (.dynamic "DT_HASH: the chain from bucket 0 does not end at index 0"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (hash := [1, 3, 1, 0, 1, 0])))) (some (.dynamic "DT_HASH: the chain from bucket 0 does not end at index 0"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (hash := [1, 3, 2, 0, 0, 0])))) none
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (hash := [1, 3, 0, 0, 2, 1])))) none
+  trivial
+
+/-- `relroF sz` with its loadable segment executable (`R E`, holding the
+entry point `0x400050`). -/
+def relroExecF (sz : Nat) : Elf.File :=
+  { relroF sz with segments := (relroF sz).segments.map fun g => if g.type == Elf.PT_LOAD then { g with flags := 5 } else g }
+
+/-- **RELRO over the entry point, in the loader's view** (PR 21's ninth
+review): glibc's `mprotect(PROT_READ)` would take execute permission from
+the page of `_start`. `--loader-only` refuses it with the test
+`dynamicProblems` applies (`relroMeetsExec`); a range rounded to nothing
+(`[0x400000, 0x400800)`) protects nothing and passes, as does RELRO over
+the non-executable segment. -/
+theorem loader_relro_exec : True := by
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroExecF 0x1000) { sections := [], symbols := [] } none) [.relro 0x400000 0x401000]
+  run_tac expectEq (ImageCheck.relroExecProblems (relroExecF 0x1000)) [.relro 0x400000 0x401000]
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroExecF 0x800) { sections := [], symbols := [] } none) []
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x1000) { sections := [], symbols := [] } none) []
   trivial
 
 end VerifiedCC.Target.ElfTests

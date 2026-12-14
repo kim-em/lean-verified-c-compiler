@@ -345,6 +345,17 @@ corrupt_from dyn-now dyn-relro-gap relro 0x100000 \
   && reject "PT_GNU_RELRO past the mapped pages (--loader-only)" "(PT_GNU_RELRO) has a page no loadable segment maps" "$cc" --check-image="$out/dyn-relro-gap" --loader-only
 corrupt_from dyn-now dyn-needed dyntag 1 0x10000 \
   && reject "DT_NEEDED outside the dynamic string table" "dynamic tag 0x1: an offset that names no string of the dynamic string table" "$cc" --check-image="$out/dyn-needed" --loader-only
+# PR 21's ninth review: DT_PLTREL alone, the interpreter's name not
+# mapped at PT_INTERP's p_vaddr, a DT_HASH chain cycle a bucket reaches,
+# PT_GNU_RELRO over the entry point's executable page (--loader-only).
+corrupt_from dyn-now dyn-pltrel dynadd 20 7 \
+  && reject "DT_PLTREL without DT_JMPREL and DT_PLTRELSZ" "DT_PLTREL, DT_JMPREL and DT_PLTRELSZ: all three or none" "$cc" --check-image="$out/dyn-pltrel" --loader-only
+corrupt_from dyn-now dyn-interp-va interpvaddr 0x10000000 \
+  && reject "PT_INTERP's p_vaddr unmapped" "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr" "$cc" --check-image="$out/dyn-interp-va" --loader-only
+corrupt_from dyn-both dyn-hashloop hashloop \
+  && reject "a DT_HASH chain cycle reachable from a bucket" "does not end at index 0" "$cc" --check-image="$out/dyn-hashloop" --loader-only
+corrupt_from dyn-now dyn-relro-entry relroentry \
+  && reject "PT_GNU_RELRO over the entry point (--loader-only)" "(PT_GNU_RELRO) meets our pieces, code or an object" "$cc" --check-image="$out/dyn-relro-entry" --loader-only
 "$cc" --emit-unit=dynMain -o "$out/dynMain.s" && as "$out/dynMain.s" -o "$out/dynMain.o" \
   && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/dynMain.o" -o "$out/dynm" \
   && gcc -no-pie -Wl,-z,now,-z,ibtplt,--emit-relocs "$out/dynMain.o" -o "$out/dynm-ibt" \
@@ -384,6 +395,12 @@ corrupt_from dynm dynm-interp secbyte .interp 1 \
 # the bytes the reader decodes.
 corrupt_from dynm dynm-relacount dynadd 0x6ffffff9 1 \
   && reject "a nonzero DT_RELACOUNT" "DT_RELACOUNT is not 0" checkd "$out/dynm-relacount"
+# PR 21's ninth review: a zero-length DT_RELA at the end of DT_JMPREL,
+# which glibc merges into an empty range (the PLT's relocations never
+# applied); gcc's own layout (.rela.dyn, then .rela.plt, adjacent) passes
+# above.
+corrupt_from dynm dynm-rela-end1 dynend 7 .rela.plt && corrupt_from dynm-rela-end1 dynm-rela-end dyntag 8 0 \
+  && reject "a zero-length DT_RELA at the end of DT_JMPREL" "DT_RELA and DT_JMPREL: a layout the loader may merge or skip" checkd "$out/dynm-rela-end"
 corrupt_from dynm dynm-relacount0 dynadd 0x6ffffff9 0 \
   && { if checkd "$out/dynm-relacount0" 2>"$out/err"; then pass "DT_RELACOUNT 0 passes"
        else fail "DT_RELACOUNT 0 must pass: $(head -3 "$out/err")"; fi; }

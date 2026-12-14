@@ -670,6 +670,21 @@ loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
 def relroMapProblems (f : Elf.File) : List Problem :=
   (relroRanges f).filterMap fun (lo, hi) => if relroCovered f lo hi then none else some (.relroUnmapped lo hi)
 
+/-- The range `[lo, hi)` the loader makes read-only meets an executable
+loadable segment: glibc's `mprotect(PROT_READ)` takes execute permission
+away from its pages there before `e_entry` (PR 21's fifth review). -/
+def relroMeetsExec (f : Elf.File) (lo hi : Nat) : Bool :=
+  f.loads.any fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi
+
+/-- **No page the loader makes read-only is executable** (PR 21's ninth
+review): every nonempty range of `relroRanges` meets no executable
+loadable segment (`relroMeetsExec`). It depends on the file alone, so the
+loader's view (`loaderFileProblems`, `--loader-only`) checks it as
+`dynamicProblems` does, with the same test. -/
+def relroExecProblems (f : Elf.File) : List Problem :=
+  ((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
+    if relroMeetsExec f lo hi then some (.relro lo hi) else none
+
 /-- **The dynamic loader's writes and permissions** (lane D;
 docs/TRUST.md, *The dynamic loader*): the fields the dynamic relocations
 write (`Elf.File.dynTargets`) meet none of our pieces, so our bytes are
@@ -706,8 +721,7 @@ def dynamicProblems (f : Elf.File) (L : Linked) : List Problem :=
     -- `PROT_READ` takes execute permission away too: no code, ours or
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).
-    let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) ||
-      f.loads.any (fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi)
+    let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
     if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi)
     else none) ++
   -- Every page of it is mapped (PR 21's sixth review).
@@ -791,7 +805,7 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
 def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
   (R.sections.filterMap fun s => if s.write && s.exec then some (.image (.writeExec s.name)) else none) ++
-    startProblems f.definedSymbols f.header.entry start ++ relroMapProblems f
+    startProblems f.definedSymbols f.header.entry start ++ relroMapProblems f ++ relroExecProblems f
 
 /-- **The loader's view alone** (`lean-cc --check-image --loader-only`):
 the file is a static executable the reader accepts and turns into the
@@ -799,7 +813,9 @@ loader's view (`Elf.File.toRawImage`), no section is writable and
 executable, with a startup contract the entry point is the startup
 symbol, and, for a dynamically linked file, every page the loader makes
 read-only after relocation is mapped (`relroMapProblems`, which depends
-on the file alone; PR 21's eighth review). No model is built (so no environment return label is needed) and
+on the file alone; PR 21's eighth review) and meets no executable
+segment (`relroExecProblems`, the test `dynamicProblems` applies; PR 21's
+ninth review: `_start` there would lose its execute permission). No model is built (so no environment return label is needed) and
 nothing is disassembled (so no `objdump`): with no unit of ours, there is
 nothing to compare (PR 18's third review). -/
 def loaderProblems (b : ByteArray) (start : Option Label) : List Problem :=

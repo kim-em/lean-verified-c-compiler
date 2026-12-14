@@ -614,8 +614,10 @@ libraries outside the image and applies the dynamic relocations
 (docs/TRUST.md, *The dynamic loader*). The reader checks that the file
 asks the loader for no more than that (`dynamicErrors`):
 
-* one `PT_INTERP`, naming the psABI's interpreter, and one `PT_DYNAMIC`,
-  the dynamic section (`SHT_DYNAMIC`), with one dynamic symbol table;
+* one `PT_INTERP`, naming the psABI's interpreter (the same bytes mapped,
+  readable, at its `p_vaddr`, where the loader reads the name; PR 21's
+  ninth review), and one `PT_DYNAMIC`, the dynamic section
+  (`SHT_DYNAMIC`), with one dynamic symbol table;
 * the dynamic section's tags are among those the reader knows
   (`knownTags`), each that it reads at most once; no text relocations
   (`DT_TEXTREL`, `DF_TEXTREL`), no `SHT_REL`/`DT_RELR` relocations;
@@ -626,7 +628,9 @@ asks the loader for no more than that (`dynamicErrors`):
   `DT_SYMTAB`/`DT_SYMENT` the dynamic symbol table, `DT_STRTAB`/`DT_STRSZ`
   its string table, `DT_RELA`/`DT_RELASZ`/`DT_RELAENT` and
   `DT_JMPREL`/`DT_PLTRELSZ`/`DT_PLTREL` exactly the dynamic relocation
-  sections, each once; `DT_HASH`, `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED`
+  sections, each once, `DT_PLTREL`, `DT_JMPREL` and `DT_PLTRELSZ` all or
+  none, and the two ranges in a layout the loader applies as they are
+  (`relaLayoutOk`; PR 21's ninth review); `DT_HASH`, `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED`
   and `DT_VERDEF` the one section of their table's type, loaded from its
   contents, and what the loader walks there stays inside it
   (`lookupTableErrors`; PR 21's seventh review);
@@ -824,7 +828,8 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
 
 * `DT_HASH` (`SHT_HASH`): `nbucket` (nonzero, the loader divides by it)
   and `nchain` (the dynamic symbol count), then exactly the buckets and
-  chains, each entry a symbol index below `nchain`;
+  chains, each entry a symbol index below `nchain`, and every chain a
+  bucket reaches ends at index 0, with no cycle (PR 21's ninth review);
 * `DT_GNU_HASH` (`SHT_GNU_HASH`): `nbuckets` and the Bloom filter's word
   count nonzero, the word count a power of two (glibc's `_dl_setup_hash`
   asserts it; PR 21's eighth review), the shift below 64, `symoffset` at most the symbol
@@ -858,6 +863,23 @@ def lookupTableErrors (strs : Section) : R Unit := do
       throw (.dynamic "DT_HASH: the header's counts are not the table's buckets and its dynamic symbols' chain")
     for i in List.range (nb + nc) do
       unless f.secWord s (8 + 4 * i) 4 < nc do throw (.dynamic s!"DT_HASH: entry {i} is no dynamic symbol")
+    -- glibc follows a chain from its bucket until it finds the symbol or
+    -- reaches index 0 (PR 21's ninth review): every chain a bucket
+    -- reaches ends at 0. A walk of `nc` steps that has not ended repeats
+    -- an index (a cycle, which a lookup with no match would follow
+    -- forever); the indices known to end are kept, so the walks take
+    -- `nb + nc` steps in all.
+    let mut ends := Array.replicate nc false
+    for b in List.range nb do
+      let mut y := f.secWord s (8 + 4 * b) 4
+      let mut path : List Nat := []
+      for _ in List.range nc do
+        if y == 0 || ends.getD y false then break
+        path := y :: path
+        y := f.secWord s (8 + 4 * (nb + y)) 4
+      unless y == 0 || ends.getD y false do
+        throw (.dynamic s!"DT_HASH: the chain from bucket {b} does not end at index 0")
+      for p in path do ends := ends.set! p true
   if let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH then
     unless s.size ≥ 16 do throw (.dynamic "DT_GNU_HASH: the table is shorter than its header")
     let nb := f.secWord s 0 4
@@ -927,6 +949,24 @@ def lookupTableErrors (strs : Section) : R Unit := do
     unless s.size == 2 * nsyms do throw (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol")
     for i in List.range nsyms do
       unless f.secWord s (2 * i) 2 % 0x8000 ≤ hi do throw (.dynamic s!"DT_VERSYM: symbol {i}'s version index is not defined")
+
+/-- **The relocation ranges glibc's loader applies as they are** (PR 21's
+ninth review): `DT_RELA` `[r, r + rs)` and `DT_JMPREL` `[j, j + js)`.
+Eager binding applies them as at most two ranges: when the ends
+coincide it takes `js` off `rs`, and when the first then ends where the
+second starts it merges them into one. So a `DT_RELASZ` of 0 at the end
+of a nonempty `DT_JMPREL` becomes an empty range, and the PLT's
+relocations are never applied. Only simple layouts are accepted: two
+nonempty ranges that are disjoint (adjacent or not), or `DT_JMPREL`
+exactly the tail of `DT_RELA` (as GNU ld may emit it); an empty range
+anywhere but strictly inside, or at the end of, the other (its start is
+harmless: the merge or the separate range applies the other whole). -/
+def relaLayoutOk (r rs j js : Nat) : Bool :=
+  -- `p` is strictly inside `[q, q + n)`, or at its end.
+  let within (p q n : Nat) := q < p && p ≤ q + n
+  if rs == 0 then !within r j js
+  else if js == 0 then !within j r rs
+  else r + rs ≤ j || j + js ≤ r || (r < j && j + js == r + rs)
 
 /-- **The dynamic linking information** (see the section documentation). -/
 def dynamicErrors : R Unit := do
@@ -1003,13 +1043,29 @@ def dynamicErrors : R Unit := do
   for g in phdrs do
     unless g.offset == f.header.phoff && f.phdrAddr == some g.vaddr && g.filesz == phSz && g.memsz == phSz do
       throw (.dynamic "PT_PHDR is not the program-header table where the first loadable segment maps it")
+  -- glibc's loader records `p_vaddr` as the interpreter's name and may
+  -- read it there (PR 21's ninth review): the same bytes are mapped from
+  -- the file there by a readable loadable segment.
+  unless f.loads.any (fun g => g.read && g.vaddr ≤ ip.vaddr && ip.vaddr + ip.filesz ≤ g.vaddr + g.filesz &&
+      f.bytes.extract (g.offset + (ip.vaddr - g.vaddr)) (g.offset + (ip.vaddr - g.vaddr) + ip.filesz) ==
+        (interpreter.toUTF8.push 0)) do
+    throw (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr")
   let named := (match f.tag 7, f.tag 8 with
     | some a, some n => [(a, n)] | _, _ => []) ++ (match f.tag 23, f.tag 2 with
     | some a, some n => [(a, n)] | _, _ => [])
   if (f.tag 7).isSome != (f.tag 8).isSome || ((f.tag 7).isSome && f.tag 9 != some 24) then
     throw (.dynamic "DT_RELA needs DT_RELASZ and DT_RELAENT = 24")
-  if (f.tag 23).isSome != (f.tag 2).isSome || ((f.tag 23).isSome && f.tag 20 != some 7) then
+  -- glibc enters the PLT's relocations on `DT_PLTREL` alone, then reads
+  -- `DT_JMPREL` and `DT_PLTRELSZ` (PR 21's ninth review): all or none.
+  unless (f.tag 23).isSome == (f.tag 2).isSome && (f.tag 23).isSome == (f.tag 20).isSome do
+    throw (.dynamic "DT_PLTREL, DT_JMPREL and DT_PLTRELSZ: all three or none")
+  if (f.tag 23).isSome && f.tag 20 != some 7 then
     throw (.dynamic "DT_JMPREL needs DT_PLTRELSZ and DT_PLTREL = DT_RELA")
+  -- The two ranges in a layout glibc's loader applies as they are
+  -- (`relaLayoutOk`; PR 21's ninth review).
+  if let (some r, some rs, some j, some js) := (f.tag 7, f.tag 8, f.tag 23, f.tag 2) then
+    unless relaLayoutOk r rs j js do
+      throw (.dynamic "DT_RELA and DT_JMPREL: a layout the loader may merge or skip (a table empty at the end of or inside the other, or the tables overlapping other than as a tail)")
   for (a, n) in named do
     unless n == 0 || (f.dynRelaAt a n).length == 1 do throw (.dynamic s!"the relocation table at {hex a} is no dynamic relocation section")
     for rs in f.dynRelaAt a n do

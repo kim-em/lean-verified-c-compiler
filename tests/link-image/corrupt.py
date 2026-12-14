@@ -38,6 +38,12 @@ usage: corrupt.py IN OUT KIND ARG...
   secunalloc SECTION  clear SHF_ALLOC on SECTION (its address is kept)
   dynadd TAG V      turn the first DT_NULL entry of the dynamic section into (TAG, V),
                     keeping a DT_NULL after it
+  dynend TAG SECTION  set the value of every dynamic-section entry with tag TAG to the
+                    end address of SECTION (sh_addr + sh_size)
+  interpvaddr D     add D to p_vaddr of PT_INTERP
+  hashloop          in .hash, make the chain of the first nonempty bucket's symbol y
+                    point back to y (a cycle reachable from a bucket)
+  relroentry        set PT_GNU_RELRO to the page holding e_entry (p_vaddr, p_memsz 0x1000)
 """
 import struct
 import sys
@@ -237,6 +243,36 @@ def main():
         if 0 not in tags[i + 1:]:
             raise SystemExit("no spare DT_NULL entry")
         struct.pack_into("<QQ", b, h["off"] + 16 * i, int(args[0], 0), int(args[1], 0))
+    elif kind == "dynend":
+        e = section(b, args[1])
+        h = next(h for h in sections(b) if h["type"] == 6)
+        n = 0
+        for i in range(h["size"] // 16):
+            t, = struct.unpack_from("<Q", b, h["off"] + 16 * i)
+            if t == int(args[0], 0):
+                struct.pack_into("<Q", b, h["off"] + 16 * i + 8, e["addr"] + e["size"])
+                n += 1
+        if n == 0:
+            raise SystemExit(f"no dynamic tag {args[0]}")
+    elif kind == "interpvaddr":
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        o = next(phoff + 56 * i for i in range(phnum) if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 3)
+        vaddr, = struct.unpack_from("<Q", b, o + 16)
+        struct.pack_into("<Q", b, o + 16, vaddr + int(args[0], 0))
+    elif kind == "hashloop":
+        h = section(b, ".hash")
+        nb, nc = struct.unpack_from("<II", b, h["off"])
+        y = next(v for v in struct.unpack_from(f"<{nb}I", b, h["off"] + 8) if v != 0)
+        struct.pack_into("<I", b, h["off"] + 8 + 4 * (nb + y), y)
+    elif kind == "relroentry":
+        entry, = struct.unpack_from("<Q", b, 24)
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        o = next(phoff + 56 * i for i in range(phnum)
+                 if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 0x6474E552)
+        struct.pack_into("<Q", b, o + 16, entry // 4096 * 4096)
+        struct.pack_into("<Q", b, o + 40, 0x1000)
     else:
         raise SystemExit(f"unknown corruption {kind}")
     open(dst, "wb").write(b)
