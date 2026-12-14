@@ -228,7 +228,7 @@ theorem defSlice {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .
   have htf : Typed1.func Target.x86_64_linux P d body = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨hnames, -⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hnames, -⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
   refine ⟨hv, fun p hp => ?_, fun v hv' => ?_, hnames⟩
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (hpsl p hp)
     obtain ⟨hloc, hinc⟩ := hps p hp

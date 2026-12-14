@@ -148,20 +148,28 @@ inductive LowK : SCtx → C.Cont → List St → Lc.Cont → Prop
   | loopWhile {X c body k n test n₁ b n₂ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
       TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ → kflat K₀ = ([], .loop (.seq test (.block b)) K) →
       LowK X.loopBody (.loopWhile c body k) [] (.block K₀)
-  /-- The end of the body of `do body while (c)`. -/
-  | loopDo {X body c k n b n₁ test n₂ K} : LowK X k (kflat K).1 (kflat K).2 →
+  /-- The end of the body of `do body while (c)`: the `block` around it,
+  then the test, in the loop. -/
+  | loopDo {X body c k n b n₁ test n₂ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
       LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
-      LowK X.loopBody (.loopDo body c k) [] (.block (.seq test (.loop (.seq (.block b) test) K)))
-  /-- The end of the body of `for (; c; step) body`. -/
-  | loopForTest {X c step body k n test n₁ b n₂ st n₃ K} : LowK X k (kflat K).1 (kflat K).2 →
+      kflat K₀ = (flatS test, .loop (.seq (.block b) test) K) →
+      LowK X.loopBody (.loopDo body c k) [] (.block K₀)
+  /-- The end of the body of `for (; c; step) body`: the `block` around
+  it, then the step, in the loop. -/
+  | loopForTest {X c step body k n test n₁ b n₂ st n₃ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
       TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
-      LowK X.loopBody (.loopFor (some c) step body k) []
-        (.block (.seq st (.loop (.seq test (.seq (.block b) st)) K)))
+      kflat K₀ = (flatS st, .loop (.seq test (.seq (.block b) st)) K) →
+      LowK X.loopBody (.loopFor (some c) step body k) [] (.block K₀)
   /-- The end of the body of `for (; ; step) body`. -/
-  | loopForNone {X step body k n b n₂ st n₃ K} : LowK X k (kflat K).1 (kflat K).2 →
+  | loopForNone {X step body k n b n₂ st n₃ K K₀} : LowK X k (kflat K).1 (kflat K).2 →
       LowS X.loopBody body n b n₂ → LowStep X step n₂ st n₃ →
-      LowK X.loopBody (.loopFor none step body k) []
-        (.block (.seq st (.loop (.seq .skip (.seq (.block b) st)) K)))
+      kflat K₀ = (flatS st, .loop (.seq .skip (.seq (.block b) st)) K) →
+      LowK X.loopBody (.loopFor none step body k) [] (.block K₀)
+
+/-- A loop's continuation in the C semantics: the end of its body. -/
+def LoopK : C.Cont → Prop
+  | .loopWhile .. | .loopDo .. | .loopFor .. => True
+  | _ => False
 
 theorem LowK.boundary {X k L B} (h : LowK X k L B) : Boundary B := by
   induction h <;> first | trivial | assumption
@@ -170,56 +178,54 @@ theorem LowK.boundary {X k L B} (h : LowK X k L B) : Boundary B := by
 semantics' `break`, to the continuation after the loop. -/
 theorem lowK_break {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.brk = some d) :
     ∃ bs k' K' X', k.breakOut = some (bs, k') ∧ B.exitOut d = some (bs, K') ∧
-      LowK X' k' (kflat K').1 (kflat K').2 := by
+      LowK X' k' (kflat K').1 (kflat K').2 ∧ X'.E = X.E ∧ X'.vars = X.vars := by
   induction h generalizing d with
   | stop hb _ => simp [hb] at hd
   | seq _ _ ih => exact ih hd
   | @endBlock _ bs₀ _ K _ ih =>
-    obtain ⟨bs, k', K', X', h₁, h₂, h₃⟩ := ih hd
-    refine ⟨bs₀ ++ bs, k', K', X', by simp [C.Cont.breakOut, h₁], ?_, h₃⟩
+    obtain ⟨bs, k', K', X', h₁, h₂, h₃, h₄⟩ := ih hd
+    refine ⟨bs₀ ++ bs, k', K', X', by simp [C.Cont.breakOut, h₁], ?_, h₃, h₄⟩
     have := exitOut_kflat K d
     rw [Lc.Cont.exitOut.eq_3, this, h₂]; rfl
   | @loopWhile _ _ _ _ _ _ _ _ _ K K₀ hk _ _ hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    refine ⟨[], _, K, _, rfl, ?_, hk⟩
+    refine ⟨[], _, K, _, rfl, ?_, hk, rfl, rfl⟩
     show K₀.exitOut 0 = _
     rw [exitOut_kflat, hK₀]; rfl
-  | loopDo hk _ _ =>
+  | @loopDo _ _ _ _ _ _ _ _ _ K K₀ hk _ _ hK₀ | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K K₀ hk _ _ _ hK₀
+  | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ hk _ _ hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, hk⟩
-  | loopForTest hk _ _ _ =>
-    simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, hk⟩
-  | loopForNone hk _ _ =>
-    simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, hk⟩
+    refine ⟨[], _, K, _, rfl, ?_, hk, rfl, rfl⟩
+    show K₀.exitOut 0 = _
+    rw [exitOut_kflat, hK₀]; rfl
 
 /-- `continue`, lowered to `exit d`, leaves the same blocks as the C
 semantics' `continue`, to where the end of the loop's body continues: the
 C continuation of the loop, which the lowered code runs from the end of
 the `block` around the body (one `Lc.Step.skipBlock` before `K'`). -/
 theorem lowK_continue {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.cont = some d) :
-    ∃ bs k' K' X', k.continueAt = some (bs, k') ∧ B.exitOut d = some (bs, K') ∧ LowK X' k' [] (.block K') := by
+    ∃ bs k' K' X', k.continueAt = some (bs, k') ∧ B.exitOut d = some (bs, K') ∧ LowK X' k' [] (.block K') ∧
+      LoopK k' ∧ X'.E = X.E ∧ X'.vars = X.vars := by
   induction h generalizing d with
   | stop _ hc => simp [hc] at hd
   | seq _ _ ih => exact ih hd
   | @endBlock _ bs₀ _ K _ ih =>
-    obtain ⟨bs, k', K', X', h₁, h₂, h₃⟩ := ih hd
-    refine ⟨bs₀ ++ bs, k', K', X', by simp [C.Cont.continueAt, h₁], ?_, h₃⟩
+    obtain ⟨bs, k', K', X', h₁, h₂, h₃, h₄⟩ := ih hd
+    refine ⟨bs₀ ++ bs, k', K', X', by simp [C.Cont.continueAt, h₁], ?_, h₃, h₄⟩
     have := exitOut_kflat K d
     rw [Lc.Cont.exitOut.eq_3, this, h₂]; rfl
   | loopWhile hk ht hb hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, .loopWhile hk ht hb hK₀⟩
-  | loopDo hk hb ht =>
+    exact ⟨[], _, _, _, rfl, rfl, .loopWhile hk ht hb hK₀, trivial, rfl, rfl⟩
+  | loopDo hk hb ht hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, .loopDo hk hb ht⟩
-  | loopForTest hk ht hb hs =>
+    exact ⟨[], _, _, _, rfl, rfl, .loopDo hk hb ht hK₀, trivial, rfl, rfl⟩
+  | loopForTest hk ht hb hs hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, .loopForTest hk ht hb hs⟩
-  | loopForNone hk hb hs =>
+    exact ⟨[], _, _, _, rfl, rfl, .loopForTest hk ht hb hs hK₀, trivial, rfl, rfl⟩
+  | loopForNone hk hb hs hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
-    exact ⟨[], _, _, _, rfl, rfl, .loopForNone hk hb hs⟩
+    exact ⟨[], _, _, _, rfl, rfl, .loopForNone hk hb hs hK₀, trivial, rfl, rfl⟩
 
 /-- The blocks the activation frees when it returns: those of the
 enclosing blocks, the same in both. -/
@@ -230,13 +236,29 @@ theorem lowK_scopes {X k L B} (h : LowK X k L B) : k.scopes = B.scopes := by
   | @endBlock _ bs _ K _ ih =>
     show bs ++ _ = bs ++ K.scopes
     rw [ih, ← scopes_kflat]
-  | @loopWhile _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih =>
+  | @loopWhile _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih | @loopDo _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih
+  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K K₀ _ _ _ _ hK₀ ih
+  | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih =>
     show _ = K₀.scopes
     rw [scopes_kflat K₀, hK₀, ← scopes_kflat] at *; exact ih
-  | @loopDo _ _ _ _ _ _ _ _ _ K _ _ _ ih
-  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ K _ _ _ _ ih | @loopForNone _ _ _ _ _ _ _ _ _ K _ _ _ ih =>
-    show _ = K.scopes
-    rw [← scopes_kflat] at ih; exact ih
+
+/-- A continuation that only the end of the block around a loop's body
+reaches, up to `kflat`. -/
+theorem LowK.block_congr {X k K₀ K} (h : LowK X k [] (.block K₀)) (he : kflat K = kflat K₀) :
+    LowK X k [] (.block K) := by
+  generalize hL : ([] : List St) = L at h
+  generalize hB : Lc.Cont.block K₀ = B at h
+  induction h generalizing K₀ with
+  | stop => cases hB
+  | endBlock => cases hB
+  | @seq _ _ _ _ sts _ L' _ hsl _ ih =>
+    obtain ⟨h₁, rfl⟩ := List.append_eq_nil_iff.1 hL.symm
+    have := LowK.seq hsl (ih he rfl hB)
+    simpa [h₁] using this
+  | loopWhile hk ht hb hK₀ => cases hB; exact .loopWhile hk ht hb (he.trans hK₀)
+  | loopDo hk hb ht hK₀ => cases hB; exact .loopDo hk hb ht (he.trans hK₀)
+  | loopForTest hk ht hb hs hK₀ => cases hB; exact .loopForTest hk ht hb hs (he.trans hK₀)
+  | loopForNone hk hb hs hK₀ => cases hB; exact .loopForNone hk hb hs (he.trans hK₀)
 
 
 /-! ### The code of an expression runs as a list of statements -/

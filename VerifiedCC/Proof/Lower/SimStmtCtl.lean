@@ -11,9 +11,9 @@ The steps from a C statement state at `null` (a statement has ended),
 related by `StR.run` or `StR.ahead`: the end of the function body
 (`nullStop`), of a compound statement's statement (`nullSeq`,
 `nullSeqEnd`, C's silent steps, then the step lemmas of the next
-statement: `StmtIH`), of a block (`nullEnd`), of a `while` body (the
-target's `skipBlock`, to `StR.ahead`; then its `skipLoop`, with C's
-`nullWhile`).
+statement: `StmtIH`), of a block (`nullEnd`), of a loop's body (the
+target's `skipBlock`, to `StR.ahead`; what follows is in
+`SimStmtExpr.lean`, `null_ahead`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -75,7 +75,6 @@ theorem null_run (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
     (hd : DstChain a'.fn.sig.ret stk') (hlt : CMeas (.stmt .null k a stk m) ≤ n) (hinv : Inv ps (.stmt .null k a stk m))
     (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach EM ps us E i (.stmt .null k a stk m, log) l t' := by
-  obtain ⟨P₀, B₀, -, hgk⟩ := hinv.goodK
   cases hk with
   | stop _ _ =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
@@ -96,30 +95,25 @@ theorem null_run (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
     cases h
     exact reach_step .nullEnd (.stmt (i := meas .skip K₀) hA hX hV (.run (LowS.null (n := 0)) hk' (by simp [cfg_skip, flatS]) (hm.freeAll bs).2)
       (Nat.le_refl _) hstk hd)
-  | @loopWhile X₀ c body k' n₀ test n₁ b n₂ K' K₀ hk' ht hb hK₀ =>
+  | @loopWhile _ _ _ _ _ _ _ _ _ _ K₀ hk' ht hb hK₀ =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
     cases h
-    exact reach_stay (.stmt hA hX hV (.ahead (.loopWhile hk' ht hb hK₀) (cfg_skip _) hm) (Nat.le_refl _) hstk hd)
+    exact reach_stay (.stmt hA hX hV (.ahead (.loopWhile hk' ht hb hK₀) trivial (cfg_skip _) hm) (Nat.le_refl _) hstk hd)
       (by have := meas_skipBlock K₀; omega)
-  | loopDo => exact hgk.elim
-  | loopForTest => exact hgk.elim
-  | loopForNone => exact hgk.elim
-
-/-- **The next iteration of a `while`**: the target leaves the loop's
-iteration (`skipLoop`), C runs the `while` again (`nullWhile`). -/
-theorem null_ahead {i S K a' stk' m' c body k a stk m log l t' P X K₀}
-    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hV : X.vars = funcVars a.body)
-    (hk : LowK X (.loopWhile c body k) [] (.block K₀)) (hc : cfg S K = kflat K₀) (hm : MemEq m m')
-    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
-    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach EM ps us E i (.stmt .null (.loopWhile c body k) a stk m, log) l t' := by
-  cases hk with
-  | @loopWhile X₀ _ _ _ n₀ test n₁ b n₂ K' _ hk' ht hb hK₀ =>
-    rw [hK₀] at hc
+  | @loopDo _ _ _ _ _ _ _ _ _ _ K₀ hk' hb ht hK₀ =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
     cases h
-    exact reach_step .nullWhile (.stmt (X := X₀) (i := meas (.loop (.seq test (.block b))) K') hA hX hV
-      (.run (.while ht hb) hk' (by simp [cfg, flatS]) hm) (Nat.le_refl _) hstk hd)
+    exact reach_stay (.stmt hA hX hV (.ahead (.loopDo hk' hb ht hK₀) trivial (cfg_skip _) hm) (Nat.le_refl _) hstk hd)
+      (by have := meas_skipBlock K₀; omega)
+  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ _ K₀ hk' ht hb hs hK₀ =>
+    obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
+    cases h
+    exact reach_stay (.stmt hA hX hV (.ahead (.loopForTest hk' ht hb hs hK₀) trivial (cfg_skip _) hm) (Nat.le_refl _)
+      hstk hd) (by have := meas_skipBlock K₀; omega)
+  | @loopForNone _ _ _ _ _ _ _ _ _ _ K₀ hk' hb hs hK₀ =>
+    obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
+    cases h
+    exact reach_stay (.stmt hA hX hV (.ahead (.loopForNone hk' hb hs hK₀) trivial (cfg_skip _) hm) (Nat.le_refl _)
+      hstk hd) (by have := meas_skipBlock K₀; omega)
 
 end VerifiedCC.Proof.Lower

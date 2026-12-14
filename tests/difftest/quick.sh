@@ -102,7 +102,8 @@ if [ "$real_slice" -eq 1 ]; then
   for size in small medium large; do
     dt slice --seeds 0:120 --size $size > "$out/real-slice-$size.log" 2>&1 || ok=0
   done
-  if [ "$ok" -eq 1 ]; then pass "360 generated programs (seeds 0-119, three sizes) pass the real slice check (lean-cc -fsyntax-only)"
+  dt slice --seeds 0:120 --size large --features +loops > "$out/real-slice-loops.log" 2>&1 || ok=0
+  if [ "$ok" -eq 1 ]; then pass "480 generated programs (seeds 0-119, three sizes, and large with +loops) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
@@ -427,6 +428,10 @@ else
   if dtc run --seeds "$SEEDS" --features +ints --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, the integer types (+ints): $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0 (+ints): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-loops"
+  if dtc run --seeds "$SEEDS" --features +loops --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
+  then pass "$cut vs gcc -O0, do, for, break and continue (+loops): $nseeds seeds, zero disagreements"
+  else fail "$cut vs gcc -O0 (+loops): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi

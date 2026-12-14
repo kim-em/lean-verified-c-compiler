@@ -239,7 +239,7 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
     simpa [hb] using this
   have hpsl : ∀ p ∈ b.params.toList, (Frontend.Slice1.QualType.slice? p.var.type).isSome = true := by
     simp only [Frontend.Typed1.func, Bool.and_eq_true, List.all_eq_true] at htf
-    exact htf.1.1.1.1.1.2
+    exact htf.1.1.1.1.1.1.2
   have hA : (b.params.toList.map (·.incoming.ty)).mapM (C.abiWidth Target.x86_64_linux) =
       some (lf.params.map fun p => (Mx.width p.2).n) := by
     apply mapM_some_of_get

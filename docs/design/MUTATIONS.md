@@ -2367,3 +2367,27 @@ docs/DRIVER.md, *C input and predefined macros*).
 |---|---|---|---|---|
 | `m4-switchS-discard` | C/Step | Step.switchS: the controlling expression's value is discarded | C/SemTestsJump `switch_entry_skip` | not measured |
 | `m4-switch-enterub-always` | C/Step | Step.switchEnterUB: a jump whose blocks can be placed may be undefined too | C/SemTestsJump `switch_placed_defined` | not measured |
+
+## Milestone 4, lane B2a (`do`, `for`, `break`, `continue` in the intake)
+
+The typing of the loops' conditions, steps and bodies, their scoping (by
+`Typed1.stmtScoped` and by `Scoped1`), `Slice1`'s checks of their parts,
+and `Typed1.jumps`, which keeps every `break` and `continue` inside a
+loop (C17 6.8.6.2p1, 6.8.6.3p1).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-jumps-anywhere` | Frontend/Typed1 | Typed1.jumps: break and continue may be outside every loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
+| `m4-jumps-loop-context` | Frontend/Typed1 | Typed1.jumps: a loop's body has the context of the loop, not inside it | IR/Lc/LowerTests `typed1_jumps` | not measured |
+| `m4-func-jumps` | Frontend/Typed1 | Typed1.func: a function body's break and continue need not be inside a loop | IR/Lc/LowerTests `typed1_func_jumps` | not measured |
+| `m4-dowhile-scalar` | Frontend/Typed1 | Typed1.stmt: the condition of a do statement need not be scalar | IR/Lc/LowerTests `typed1_loop_conds` | not measured |
+| `m4-dowhile-body` | Frontend/Typed1 | Typed1.stmt: the body of a do statement is not typed | IR/Lc/LowerTests `typed1_loop_parts` | not measured |
+| `m4-for-scalar` | Frontend/Typed1 | Typed1.stmt: the condition of a for statement need not be scalar | IR/Lc/LowerTests `typed1_loop_conds` | not measured |
+| `m4-for-step` | Frontend/Typed1 | Typed1.stmt: the step of a for statement is not typed | IR/Lc/LowerTests `typed1_loop_parts` | not measured |
+| `m4-for-scoped` | Frontend/Typed1 | Typed1.stmtScoped: the condition of a for statement is not scoped | IR/Lc/LowerTests `typed1_loop_scoped` | not measured |
+| `m4-dowhile-scoped` | Frontend/Typed1 | Typed1.stmtScoped: the condition of a do statement is not scoped | IR/Lc/LowerTests `typed1_loop_scoped` | not measured |
+| `m4-slice1-dowhile-cond` | Frontend/Slice1 | Slice1.checkStmt: the condition of a do statement is not checked | tests/lean/Slice1Tests `doWhile_parts_checked` | not measured |
+| `m4-slice1-for-step` | Frontend/Slice1 | Slice1.checkStmt: the step of a for statement is not checked | tests/lean/Slice1Tests `for_parts_checked` | not measured |
+| `m4-slice1-for-body` | Frontend/Slice1 | Slice1.checkStmt: the body of a for statement is not checked | tests/lean/Slice1Tests `for_parts_checked` | not measured |
+| `m4-scoped1-for-cond` | Proof/Progress/Scope | Scoped1 (scS): the condition of a for statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+| `m4-scoped1-dowhile-cond` | Proof/Progress/Scope | Scoped1 (scS): the condition of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |

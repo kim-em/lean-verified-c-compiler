@@ -2,7 +2,7 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 """A lexical check that a C file stays inside the first slice
 (docs/TESTING.md, *Slice restriction*): the only keywords are int, void,
-if, else, while, return, static and extern; there are no string,
+if, else, while, do, for, break, continue, return, static and extern; there are no string,
 character or floating literals, no integer suffixes, no preprocessing
 directives, no casts, no `...`, no `.` or `->`, and (unless allowed) no
 function-pointer declarators `( * name ) (`.
@@ -23,7 +23,8 @@ Exit status 0 iff every file passes; each violation is printed.
 import re
 import sys
 
-ALLOWED_KEYWORDS = {"int", "void", "if", "else", "while", "return", "static", "extern"}
+ALLOWED_KEYWORDS = {"int", "void", "if", "else", "while", "do", "for", "break", "continue",
+                    "return", "static", "extern"}
 C_KEYWORDS = {
     "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
     "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",

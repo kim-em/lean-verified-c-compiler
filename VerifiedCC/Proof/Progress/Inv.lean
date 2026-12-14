@@ -109,7 +109,9 @@ def GoodK (P : Program) (a : Act) : List String → Cont → Prop
   | B, .loopWhile c body k => GoodS P a B (.while c body) ∧ GoodK P a B k
   | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStep P a B ty st) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodK P a B k
-  | _, .loopDo .. | _, .loopFor .. | _, .endSwitch _ => False
+  | B, .loopDo body c k => GoodS P a B (.doWhile body c) ∧ GoodK P a B k
+  | B, .loopFor cond step body k => GoodS P a B (.for cond step body) ∧ GoodK P a B k
+  | _, .endSwitch _ => False
 
 /-- An expression context of the activation `a`. -/
 def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
@@ -117,7 +119,9 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .ite t e => GoodS P a B t ∧ GoodS P a B e
   | .whileCond c body => GoodS P a B (.while c body)
   | .init _ _ ty => (accessOf L.target ty).isSome
-  | .doCond .. | .forCond .. | .forStep .. | .switchCond _ => False
+  | .doCond body c => GoodS P a B (.doWhile body c)
+  | .forCond cond step body | .forStep cond step body => GoodS P a B (.for cond step body)
+  | .switchCond _ => False
 
 /-! ### Activations, frames and scopes -/
 

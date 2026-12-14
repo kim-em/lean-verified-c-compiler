@@ -544,6 +544,14 @@ theorem testS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} 
 theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRefs a.toList := by
   cases a; rfl
 
+theorem stmt_for_parts {c st : Option Ast.Expr} {b : Stmt} (h : Typed1.stmt Y ret (.for c st b) = true) :
+    (∀ e, c = some e → Typed1.expr Y e = true) ∧ (∀ e, st = some e → Typed1.expr Y e = true) ∧
+      Typed1.stmt Y ret b = true := by
+  simp only [Typed1.stmt, Bool.and_eq_true] at h
+  refine ⟨fun e he => ?_, fun e he => ?_, h.2⟩
+  · subst he; simp only [Bool.and_eq_true] at h; exact h.1.1.1
+  · subst he; exact h.1.2
+
 /-- **The lowered code of a `Typed1` statement** names only good symbols
 and makes only good calls. -/
 theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {st n st' n'}
@@ -553,7 +561,8 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
   apply LowS.rec
     (motive_1 := fun X st _ st' _ _ => X.E = E → X.vars = Y.vars → Typed1.stmt Y ret st = true →
       (∀ x ∈ C.stmtRefs st, x ∈ S) → st'.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
-    (motive_2 := fun _ _ _ _ _ _ => True)
+    (motive_2 := fun X step _ st _ _ => X.E = E → (∀ e, step = some e → Typed1.expr Y e = true) →
+      (∀ x ∈ C.optRefs step, x ∈ S) → st.Every (IGood E.P S) (CGood E.P S) (RGood E.P S))
     (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed1.stmtList Y ret ss = true →
       (∀ x ∈ C.stmtListRefs ss, x ∈ S) → CodeGood E.P S sts) (t := h)
   case expr =>
@@ -588,11 +597,24 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
     simp only [C.stmtRefs, List.mem_append] at hr
     exact ⟨testS_good hT hY hE hTe ht.1.1 (fun x hx => hr x (.inl hx)),
       ih hE hv ht.2 (fun x hx => hr x (.inr hx))⟩
-  case doWhile => intros; simp_all [Typed1.stmt]
-  case forTest => intros; simp_all [Typed1.stmt]
-  case forNone => intros; simp_all [Typed1.stmt]
-  case brk => intros; simp_all [Typed1.stmt]
-  case cont => intros; simp_all [Typed1.stmt]
+  case doWhile =>
+    intro X body c n b n₁ test n₂ hB hTe ih hE hv ht hr
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [C.stmtRefs, List.mem_append] at hr
+    exact ⟨ih hE hv ht.2 (fun x hx => hr x (.inl hx)), testS_good hT hY hE hTe ht.1.1 (fun x hx => hr x (.inr hx))⟩
+  case forTest =>
+    intro X c step body n test n₁ b n₂ st n₃ hTe hB hSt ihb ihs hE hv ht hr
+    obtain ⟨h1, h2, h3⟩ := stmt_for_parts ht
+    simp only [C.stmtRefs, C.optRefs, List.mem_append] at hr
+    exact ⟨testS_good hT hY hE hTe (h1 _ rfl) (fun x hx => hr x (.inl (.inl hx))),
+      ihb hE hv h3 (fun x hx => hr x (.inr hx)), ihs hE h2 (fun x hx => hr x (.inl (.inr hx)))⟩
+  case forNone =>
+    intro X step body n b n₂ st n₃ hB hSt ihb ihs hE hv ht hr
+    obtain ⟨-, h2, h3⟩ := stmt_for_parts ht
+    simp only [C.stmtRefs, C.optRefs, List.mem_append] at hr
+    exact ⟨trivial, ihb hE hv h3 (fun x hx => hr x (.inr hx)), ihs hE h2 (fun x hx => hr x (.inl (.inr hx)))⟩
+  case brk => intros; trivial
+  case cont => intros; trivial
   case retSome =>
     intro X e n code r n₁ hR hE _ ht hr
     subst hE
@@ -601,7 +623,10 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
     exact ⟨CodeGood.seq this.1, this.2⟩
   case retNone => intros; exact RGood.none
   case null => intros; trivial
-  case some => intros; trivial
+  case some =>
+    intro X e n code r n₁ hR hE ht hr
+    subst hE
+    exact CodeGood.seq (lowR_good hT hY hR (ht _ rfl) (by simpa [C.optRefs] using hr)).1
   case none => intros; trivial
   case nil => intros; exact CodeGood.nil
   case cons =>

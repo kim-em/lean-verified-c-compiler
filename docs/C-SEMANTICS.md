@@ -74,7 +74,7 @@ is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
 will restrict their domain by the compiler's slice predicate
 (`InSlice1`, `VerifiedCC/Frontend/Slice1.lean` on the frontend-intake
 branch), which accepts a subset of what the semantics covers (it rejects,
-for example, `for`, function pointers, pointer–integer casts and pointer
+for example, `switch`, function pointers, pointer–integer casts and pointer
 subtraction). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.

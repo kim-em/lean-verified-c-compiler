@@ -93,15 +93,17 @@ theorem stmt_reach (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps 
         | block hxs hb => exact block_run hS hA hX hV hxs hb hk (by simpa [flatS] using hc) hm hstk hd hst hinv h
         | ite hcs ht he => exact ite_run F hS hcall ih hA hX hV hcs ht he hk hc hm hi hstk hd hle hinv h
         | «while» ht hb => exact while_run F hS hA hX hV ht hb hk (by simpa [flatS] using hc) hm hstk hd hinv hst h
-        | doWhile => exact (not_typed_of hinv fun _ _ => by simp [Frontend.Typed1.stmt]).elim
-        | forTest => exact (not_typed_of hinv fun _ _ => by simp [Frontend.Typed1.stmt]).elim
-        | forNone => exact (not_typed_of hinv fun _ _ => by simp [Frontend.Typed1.stmt]).elim
-        | brk => exact (not_typed_of hinv fun _ _ => by simp [Frontend.Typed1.stmt]).elim
-        | cont => exact (not_typed_of hinv fun _ _ => by simp [Frontend.Typed1.stmt]).elim
+        | doWhile hb ht => exact doWhile_run hA hX hV hb ht hk (by simpa [flatS] using hc) hm hstk hd hst h
+        | forTest ht hb hs =>
+          exact forTest_run F hS hA hX hV ht hb hs hk (by simpa [flatS] using hc) hm hstk hd hinv hst h
+        | forNone hb hs => exact forNone_run hA hX hV hb hs hk (by simpa [flatS] using hc) hm hstk hd hst h
+        | brk hb => exact brk_run hA hX hV hb hk (by simpa [flatS] using hc) hm hstk hd hst h
+        | cont hb => exact cont_run hA hX hV hb hk (by simpa [flatS] using hc) hm hstk hd hst h
         | retSome hl => exact retSome_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv h
         | retNone => exact retNone_run hA hk (by simpa [flatS] using hc) hm hstk hd hst h
         | null => exact null_run hS ih hA hX hV hk (by simpa [flatS] using hc) hm hi hstk hd hle hinv hst h
-      | ahead hk hc hm => exact null_ahead hA hX hV hk hc hm hstk hd hst h
+      | ahead hk hlk hc hm => exact null_ahead F hS hcall ih hA hX hV hk hlk hc hm hi hstk hd hle hinv hst h
+      | enter hs hk hc hm => exact enter_run hA hX hV hs hk hc hm hi hstk hd hst h
       | init hb his hk hc hm => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm hi hstk hd hle hinv h
       | zero hb his hk hc hz =>
         cases hz with

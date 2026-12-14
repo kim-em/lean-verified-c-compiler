@@ -87,7 +87,14 @@ def scS (B : List String) : Stmt → Bool
   | .init x steps => decide (x ∈ B) && steps.toList.all (scStep B)
   | .block xs body => scSs (xs.toList ++ B) body
   | .ite c t e => scE B c && scS B t && scS B e
-  | .while c b => scE B c && scS B b
+  | .while c b | .doWhile b c => scE B c && scS B b
+  | .for c st b =>
+    (match c with
+      | some c => scE B c
+      | none => true) &&
+    (match st with
+      | some e => scE B e
+      | none => true) && scS B b
   | .ret (some e) => scE B e
   | _ => true
 

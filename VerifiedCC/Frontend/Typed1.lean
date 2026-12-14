@@ -46,6 +46,9 @@ The facts, all at the slice's types (`Slice1.Ty`: the integer types of
   occurs in a `void` function;
 * every automatic object a statement names is in scope there: a
   parameter, or a local of an enclosing block (`stmtScoped`);
+* the controlling expression of an `if`, `while`, `do` or `for` is
+  scalar, and every `break` and `continue` is inside a loop of the
+  function (`jumps`; C17 6.8.6.2p1, 6.8.6.3p1);
 * each parameter and each local has an object type of the slice, and
   their names are distinct; each local is an object of at most one
   block and no parameter is (so that the lowering's slots are each bound
@@ -280,6 +283,15 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → Bool
   | .block xs body => xs.toList.all (fun x => (X.varTy x).isSome) && stmts X ret body
   | .ite c t e => expr X c && isScalar c && stmt X ret t && stmt X ret e
   | .while c b => expr X c && isScalar c && stmt X ret b
+  | .doWhile b c => expr X c && isScalar c && stmt X ret b
+  | .for c st b =>
+    (match c with
+      | some c => expr X c && isScalar c
+      | none => true) &&
+    (match st with
+      | some e => expr X e
+      | none => true) && stmt X ret b
+  | .break | .continue => true
   | .ret (some e) => expr X e && (QualType.slice? ret).isSome && tyOf e == QualType.slice? ret
   | .ret none => isVoidTy ret
   | .null => true
@@ -352,9 +364,16 @@ def stmtScoped (inScope : List String) : Stmt → Bool
       | _ => true
   | .block xs body => stmtArrScoped (inScope ++ xs.toList) body
   | .ite c t e => exprScoped inScope c && stmtScoped inScope t && stmtScoped inScope e
-  | .while c b => exprScoped inScope c && stmtScoped inScope b
+  | .while c b | .doWhile b c => exprScoped inScope c && stmtScoped inScope b
+  | .for c st b =>
+    (match c with
+      | some c => exprScoped inScope c
+      | none => true) &&
+    (match st with
+      | some e => exprScoped inScope e
+      | none => true) && stmtScoped inScope b
   | .ret (some e) => exprScoped inScope e
-  | .ret none | .null => true
+  | .ret none | .null | .break | .continue => true
   | _ => false
 
 def stmtArrScoped (inScope : List String) : Array Stmt → Bool
@@ -363,6 +382,27 @@ def stmtArrScoped (inScope : List String) : Array Stmt → Bool
 def stmtListScoped (inScope : List String) : List Stmt → Bool
   | [] => true
   | s :: ss => stmtScoped inScope s && stmtListScoped inScope ss
+end
+
+mutual
+/-- Every `break` and `continue` of the statement is inside a loop of it,
+or, where `inLoop`, the statement is inside one (C17 6.8.6.2p1,
+6.8.6.3p1): so the C semantics' `Cont.breakOut` and `Cont.continueAt`
+find the loop, and the lowering its exit. -/
+def jumps (inLoop : Bool) : Stmt → Bool
+  | .break | .continue => inLoop
+  | .block _ body => jumpsArr inLoop body
+  | .ite _ t e => jumps inLoop t && jumps inLoop e
+  | .while _ b | .doWhile b _ | .for _ _ b => jumps true b
+  | .switch _ b | .case _ _ b | .default b | .label _ b => jumps inLoop b
+  | _ => true
+
+def jumpsArr (inLoop : Bool) : Array Stmt → Bool
+  | ⟨ss⟩ => jumpsList inLoop ss
+
+def jumpsList (inLoop : Bool) : List Stmt → Bool
+  | [] => true
+  | s :: ss => jumps inLoop s && jumpsList inLoop ss
 end
 
 /-- The typing facts of a function definition. -/
@@ -376,7 +416,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
   funTypeOk f.type &&
   (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
   stmt X f.type.ret b.body &&
-  stmtScoped (b.params.toList.map (·.var.name)) b.body
+  stmtScoped (b.params.toList.map (·.var.name)) b.body &&
+  jumps false b.body
 
 /-- A function type with a signature of the slice: its parameters and
 result slice types (or `void`), so that the lowering gives it a signature

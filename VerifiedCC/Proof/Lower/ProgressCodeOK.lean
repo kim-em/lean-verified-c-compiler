@@ -219,12 +219,10 @@ theorem lowK_block_allOK {fn X k L B} (h : LowK X k L B) :
     exact ih (List.append_eq_nil_iff.1 hL).2 K₀ hB
   | endBlock => intro _ _ h; cases h
   | loopWhile _ _ _ hK₀ => intro _ K₀ h; cases h; rw [hK₀]; exact AllOK.nil
-  | loopDo _ _ ht =>
-    intro _ K₀ h; cases h
-    simp only [kflat, List.append_nil]; exact (testS_plain ht).allOK
-  | loopForTest _ _ _ hst | loopForNone _ _ hst =>
-    intro _ K₀ h; cases h
-    simp only [kflat, List.append_nil]; exact (lowStep_plain hst).allOK
+  | loopDo _ _ ht hK₀ =>
+    intro _ K₀ h; cases h; rw [hK₀]; exact (testS_plain ht).allOK
+  | loopForTest _ _ _ hst hK₀ | loopForNone _ _ hst hK₀ =>
+    intro _ K₀ h; cases h; rw [hK₀]; exact (lowStep_plain hst).allOK
 
 /-! ### The expression match -/
 
@@ -291,7 +289,8 @@ theorem StR.allOK {fn G ρ X s k m S K m'} (h : StR G ρ X s k m S K m') (hs : S
     AllOK fn (cfg S K).1 (cfg S K).2 := by
   cases h with
   | run hS hk hc _ => rw [hc]; exact (lowS_allOK hS (hk.ctxOK hs)).append (lowK_allOK hk hs)
-  | ahead hk hc _ => rw [hc]; exact lowK_block_allOK hk rfl _ rfl
+  | ahead hk _ hc _ => rw [hc]; exact lowK_block_allOK hk rfl _ rfl
+  | enter _ hk hc _ => rw [hc]; exact AllOK.cons (by trivial) (lowK_block_allOK hk rfl _ rfl)
   | init _ hi hk hc _ => rw [hc]; exact (lowIs_plain hi).allOK.append (lowK_allOK hk hs)
   | zero _ hi hk hc hz =>
     rw [hc]; exact ((zeroRun_plain hz).allOK.append (lowIs_plain hi).allOK).append (lowK_allOK hk hs)

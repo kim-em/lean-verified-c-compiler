@@ -10,8 +10,8 @@ import VerifiedCC.Proof.Progress.Step
 `C.progress1`: linked units of the first slice, typed (`Typed1`) and
 scoped (`Scoped1`), for the target of the slice, never get stuck in the
 open semantics from a startup memory. Every reachable state satisfies
-the invariant (`SInv.star`, `sInv_init`), and every state satisfying it
-is final, undefined behaviour or an environment violation, or has a step
+the invariants (`SJInv.star`, `sjInv_init`), and every state satisfying
+them is final, undefined behaviour or an environment violation, or has a step
 (`SInv.progress`).
 
 `progress1_units` has the shape of lane G's `ProgressStatement`, for the
@@ -35,7 +35,8 @@ theorem progress1 (E : EnvSpec) (L : Linked) (hU : Units L) {m₀ : Mem} (h₀ :
   cases hb with
   | @stuck _ s₁ hst hstk =>
     obtain ⟨hf, hu, -, he, hn⟩ := hstk
-    rcases (SInv.star hU hst (sInv_init h₀)).progress (E := E) (log := s₁.2) hU with h | h | h | ⟨l, s', h⟩
+    have hi := SJInv.star hU hst (sjInv_init h₀)
+    rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2 with h | h | h | ⟨l, s', h⟩
     · exact hf h
     · exact hu h
     · exact he h

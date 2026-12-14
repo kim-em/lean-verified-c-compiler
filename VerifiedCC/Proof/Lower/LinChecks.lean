@@ -629,6 +629,12 @@ theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl 
       have h4 := zeroR_ok hz h3.2
       exact every_seqList' (by simp_all)
 
+theorem lowStep_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {step n st n'} (h : LowStep X step n st n')
+    (ht : ∀ e, step = some e → Typed1.expr Y e = true) : st.Every (IOk N) (COk N) (ROk N) := by
+  cases h with
+  | some hl => exact every_seqList' (lowR_ok hN hl (ht _ rfl)).1
+  | none => trivial
+
 theorem stmts_toList {X : Typed1.Ctx} {ret : QualType} (b : Array Ast.Stmt) :
     Typed1.stmts X ret b = Typed1.stmtList X ret b.toList := by
   cases b; rfl
@@ -656,9 +662,20 @@ theorem lowS_ok {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowS X st n s n' 
     simp only [Typed1.stmt, Bool.and_eq_true] at ht
     have hb' := lowS_ok hb hN ht.2
     exact ⟨testS_ok hN hc ht.1.1, hb'⟩
-  | _, _, _, _, _, .doWhile .., _, ht => by simp [Typed1.stmt] at ht
-  | _, _, _, _, _, .forTest .., _, ht => by simp [Typed1.stmt] at ht
-  | _, _, _, _, _, .forNone .., _, ht => by simp [Typed1.stmt] at ht
+  | _, _, _, _, _, .doWhile hb hc, hN, ht => by
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    have hb' := lowS_ok hb hN ht.2
+    exact ⟨hb', testS_ok hN hc ht.1.1⟩
+  | _, _, _, _, _, .forTest hc hb hs, hN, ht => by
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    obtain ⟨⟨⟨hc', -⟩, hs'⟩, hb'⟩ := ht
+    have hb'' := lowS_ok hb hN hb'
+    exact ⟨testS_ok hN hc hc', hb'', lowStep_ok hN hs fun e he => by subst he; exact hs'⟩
+  | _, _, _, _, _, .forNone hb hs, hN, ht => by
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    obtain ⟨⟨-, hs'⟩, hb'⟩ := ht
+    have hb'' := lowS_ok hb hN hb'
+    exact ⟨trivial, hb'', lowStep_ok hN hs fun e he => by subst he; exact hs'⟩
   | _, _, _, _, _, .brk _, _, _ => trivial
   | _, _, _, _, _, .cont _, _, _ => trivial
   | _, _, _, _, _, .retSome hl, hN, ht => by
@@ -710,7 +727,7 @@ theorem body_every (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body 
   have htf := typed1_func' ht hf hb
   simp only [Typed1.func, Bool.and_eq_true] at htf
   have h1 := lowS_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-    hl (fun x s hs => slotOf_lt hs) htf.1.2
+    hl (fun x s hs => slotOf_lt hs) htf.1.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
@@ -772,7 +789,7 @@ theorem param_ok (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = 
   obtain ⟨d, hd, hsz, hid, -⟩ := func_slot hfn (funcVars_param hprm)
   have htf := typed1_func' ht hf hb
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true] at htf
-  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (htf.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm))
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (htf.1.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm))
   rw [styOf?_slice hτ] at hst; cases hst
   rw [slice_size hτ] at hsz
   have hsz' := Option.some.inj hsz

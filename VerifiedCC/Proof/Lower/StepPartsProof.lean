@@ -14,9 +14,8 @@ import VerifiedCC.Proof.Lower.ExprStuck
 `stepParts : StepParts`. The full-expression step once the expression's
 code has run (`done_step`) is split by what is done with the value
 (`FullR`): an expression statement (`done_discard`), a condition
-(`done_cond`), `return` (`fullRet_step`), an initialiser (`done_init`);
-`do` and `for` conditions and the step of a `for` are not typed in the
-first slice. The other parts are `dec_step`, `ready_step`, `cond_heads`,
+(`done_cond`), `return` (`fullRet_step`), an initialiser (`done_init`), the step of a
+`for` (`done_forStep`). The other parts are `dec_step`, `ready_step`, `cond_heads`,
 `ptrConv_heads` and the stuck lemmas of `ExprStuck.lean`.
 
 Owner: lane A (`Lower.correct`).
@@ -28,6 +27,26 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+
+/-- **The step of a `for` has run**: the target starts the next
+iteration of its `loop` (`skipLoop`), C runs the `for` statement again
+(`forStepV`). -/
+theorem done_forStep (hS : Setting ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
+    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e (.forStep cond st body) k a stk m))
+    (hns : NoStutter S K) (hmr : MR X.E (a'.ctx us) a'.temps m e n [] r n')
+    (hl : LowS X (.for cond st body) n₀ (.loop body') n₁) (hk : LowK X k (kflat K₁).1 (kflat K₁).2)
+    (hT : (cfg S K).1 = []) (hB : (cfg S K).2 = .loop body' K₁)
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (exprMatch us) ps us E i (.expr e (.forStep cond st body) k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := cfg_nilD hT hns
+  rw [hB] at hK
+  subst hK
+  cases hst with
+  | skipLoop =>
+    rcases full_forStep (E := E) (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with hp | hb
+    · exact .inr ⟨_, _, .inl hp, .inl (.stmt hx.act hx.ctx hx.vars (.run hl hk (by simp [cfg, flatS]) hx.mem)
+        (Nat.le_refl _) hx.stk hx.dst)⟩
+    · exact .inl hb
 
 /-- **The expression's lowered code has run.** -/
 theorem done_step (hS : Setting ps us) {i S K a' stk' m' e c k a stk m l t' P X n r n'}
@@ -43,9 +62,9 @@ theorem done_step (hS : Setting ps us) {i S K a' stk' m' e c k a stk m l t' P X 
   | discard hk => subst hT hB; exact done_discard hS hx hinv hmr hk
   | ite => exact done_cond hS hx hinv hns trivial hmr hf₀ hst
   | whileCond => exact done_cond hS hx hinv hns trivial hmr hf₀ hst
-  | doCond => exact (typedC_doCond hinv).elim
-  | forCond => exact (typedC_forCond hinv).elim
-  | forStep => exact (typedC_forStep hinv).elim
+  | doCond => exact done_cond hS hx hinv hns trivial hmr hf₀ hst
+  | forCond => exact done_cond hS hx hinv hns trivial hmr hf₀ hst
+  | forStep hl hk => exact .inl (done_forStep hS hx hinv hns hmr hl hk hT hB hst)
   | ret => exact .inl (fullRet_step hS hx hinv hns hmr hf₀ hst)
   | init hb hst' hal ho his hk hsl => exact done_init hS hx hinv hmr hb hst' hal ho his hk hsl rfl hT hB
 

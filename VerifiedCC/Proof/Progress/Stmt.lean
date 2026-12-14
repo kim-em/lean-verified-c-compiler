@@ -34,8 +34,60 @@ theorem GoodK.bound : ∀ {B : List String} {k : Cont}, GoodK P a B k → ∀ x 
       exact ⟨b, List.mem_append_left _ hb, he⟩
     · obtain ⟨b, hb, he⟩ := GoodK.bound hk x hx
       exact ⟨b, List.mem_append_right _ hb, he⟩
-  | _, .loopDo .., h, _, _ => h.elim
-  | _, .loopFor .., h, _, _ => h.elim
+  | _, .loopDo _ _ k, h, x, hx => GoodK.bound (k := k) h.2 x hx
+  | _, .loopFor _ _ _ k, h, x, hx => GoodK.bound (k := k) h.2 x hx
+
+/-- `break` leaves the blocks of a continuation up to its loop: the rest
+is a continuation of the same activation, for the names in scope there. -/
+theorem GoodK.breakOut : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}, GoodK P a B k →
+    k.breakOut = some (bs, k') → ∃ B', GoodK P a B' k' ∧ k.scopes = bs ++ k'.scopes
+  | _, .stop, _, _, _, h => by simp [Cont.breakOut] at h
+  | _, .seq _ k, _, _, hk, h => GoodK.breakOut (k := k) hk.2 h
+  | _, .initRest _ _ _ k, _, _, hk, h => GoodK.breakOut (k := k) hk.2.2 h
+  | _, .endBlock bs₀ k, k', bs, ⟨xs, B', rfl, _, hk⟩, h => by
+    simp only [Cont.breakOut, Option.map_eq_some_iff, Prod.mk.injEq] at h
+    obtain ⟨⟨bs', k''⟩, h', rfl, rfl⟩ := h
+    obtain ⟨B'', hk', hsc⟩ := GoodK.breakOut hk h'
+    exact ⟨B'', hk', by simp [Cont.scopes, hsc]⟩
+  | B, .loopWhile _ _ k, _, _, hk, h => by
+    simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨B, hk.2, by simp [Cont.scopes]⟩
+  | B, .loopDo _ _ k, _, _, hk, h => by
+    simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨B, hk.2, by simp [Cont.scopes]⟩
+  | B, .loopFor _ _ _ k, _, _, hk, h => by
+    simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨B, hk.2, by simp [Cont.scopes]⟩
+  | _, .endSwitch _, _, _, hk, _ => hk.elim
+
+/-- `continue` leaves the blocks of a continuation up to its loop, which
+it continues. -/
+theorem GoodK.continueAt : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}, GoodK P a B k →
+    k.continueAt = some (bs, k') → ∃ B', GoodK P a B' k' ∧ k.scopes = bs ++ k'.scopes
+  | _, .stop, _, _, _, h => by simp [Cont.continueAt] at h
+  | _, .seq _ k, _, _, hk, h => GoodK.continueAt (k := k) hk.2 h
+  | _, .initRest _ _ _ k, _, _, hk, h => GoodK.continueAt (k := k) hk.2.2 h
+  | _, .endBlock bs₀ k, k', bs, ⟨xs, B', rfl, _, hk⟩, h => by
+    simp only [Cont.continueAt, Option.map_eq_some_iff, Prod.mk.injEq] at h
+    obtain ⟨⟨bs', k''⟩, h', rfl, rfl⟩ := h
+    obtain ⟨B'', hk', hsc⟩ := GoodK.continueAt hk h'
+    exact ⟨B'', hk', by simp [Cont.scopes, hsc]⟩
+  | B, .loopWhile _ _ k, _, _, hk, h => by
+    simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨B, hk, by simp⟩
+  | B, .loopDo _ _ k, _, _, hk, h => by
+    simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨B, hk, by simp⟩
+  | B, .loopFor _ _ _ k, _, _, hk, h => by
+    simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨B, hk, by simp⟩
+  | _, .endSwitch _, _, _, hk, _ => hk.elim
 
 /-- The context of the expression induction, at a continuation. -/
 theorem sctx (hU : Units L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : GoodK P a B k) : SCtx L a P B :=
@@ -127,6 +179,33 @@ theorem GoodS.while {c : Ast.Expr} {b : Stmt} (h : GoodS P a B (.while c b)) :
   simp only [stmtRefs, List.mem_append] at h₅
   exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inl hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inr hs)⟩⟩
 
+theorem GoodS.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodS P a B (.doWhile b c)) :
+    (Typed1.expr (ctxOf P a) c = true ∧ scE B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodS P a B b := by
+  obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := h
+  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [scS, Bool.and_eq_true] at h₂
+  simp only [Typed1.blockVars] at h₃ h₄
+  simp only [stmtRefs, List.mem_append] at h₅
+  exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inr hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inl hs)⟩⟩
+
+theorem GoodS.for {c st : Option Ast.Expr} {b : Stmt} (h : GoodS P a B (.for c st b)) :
+    (∀ e, c = some e → Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
+      (∀ e, st = some e → Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
+      GoodS P a B b := by
+  obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := h
+  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [scS, Bool.and_eq_true] at h₂
+  simp only [Typed1.blockVars] at h₃ h₄
+  simp only [stmtRefs, List.mem_append] at h₅
+  obtain ⟨⟨hc₁, hs₁⟩, hb₁⟩ := h₁
+  obtain ⟨⟨hc₂, hs₂⟩, hb₂⟩ := h₂
+  refine ⟨fun e he => ?_, fun e he => ?_, ⟨hb₁, hb₂, h₃, h₄, fun s hs => h₅ s (.inr hs)⟩⟩
+  · subst he
+    simp only [Bool.and_eq_true] at hc₁
+    exact ⟨hc₁.1, hc₂, fun s hs => h₅ s (.inl (.inl (by simpa [optRefs] using hs)))⟩
+  · subst he
+    exact ⟨hs₁, hs₂, fun s hs => h₅ s (.inl (.inr (by simpa [optRefs] using hs)))⟩
+
 theorem GoodS.block {xs : Array String} {body : Array Stmt} (h : GoodS P a B (.block xs body)) :
     (∀ x ∈ xs.toList, x ∉ B) ∧ (∀ x ∈ xs.toList, ((ctxOf P a).varTy x).isSome) ∧
       ∀ s ∈ body.toList, GoodS P a (xs.toList ++ B) s := by
@@ -185,14 +264,14 @@ theorem GoodK.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
     subst he
     exact ⟨xs, B', rfl, fun x hx => by rw [hl x (List.mem_append_left _ hx)]; exact hxs x hx,
       GoodK.congr hb hf (k := k) (fun x hx => hl x (List.mem_append_right _ hx)) hk⟩
-  | _, .loopDo .., _, h => h.elim
-  | _, .loopFor .., _, h => h.elim
+  | _, .loopDo _ _ k, hl, h => ⟨h.1.congr hb hf, GoodK.congr hb hf (k := k) hl h.2⟩
+  | _, .loopFor _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodK.congr hb hf (k := k) hl h.2⟩
 
 theorem GoodC.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (h : GoodC L P a B c) :
     GoodC L P a' B c := by
   cases c with
   | ite => exact ⟨h.1.congr hb hf, h.2.congr hb hf⟩
-  | whileCond => exact GoodS.congr hb hf h
+  | whileCond | doCond | forCond | forStep => exact GoodS.congr hb hf h
   | _ => exact h
 
 /-! ### Variables of the activation -/

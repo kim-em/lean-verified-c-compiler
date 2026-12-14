@@ -159,6 +159,33 @@ private def unit (fs : Array FunctionDecl) : Program :=
 
 private def idsOf (rs : Array Rejection) : List String := rs.toList.map (·.id)
 
+/-! The loops of milestone 4 (`do`, `for`, `break`, `continue`, C17
+6.8.5, 6.8.6.2, 6.8.6.3) are in the slice, and every part of them is
+checked: a `double` (outside the slice) in the condition, the step or the
+body is rejected. -/
+
+private def d0 : Expr := .mk (.intConst 0) dblQ .rvalue (at_ "t.c")
+private def i0 : Expr := .mk (.intConst 0) intQ .rvalue (at_ "t.c")
+
+/-- `int f(void) { ss; return 0; }` -/
+private def inBody (ss : Array Stmt) : Program :=
+  unit #[mkFn "f" "t.c" .external [] #[] (.block #[] (ss.push (.ret (some i0))))]
+
+theorem loops_accepted :
+    idsOf (check (inBody #[.for (some i0) (some i0) (.block #[] #[.break, .continue]), .doWhile .continue i0,
+      .for none none .break])) = [] := by
+  decide +kernel
+
+theorem doWhile_parts_checked :
+    (idsOf (check (inBody #[.doWhile .null d0])), idsOf (check (inBody #[.doWhile (.expr d0) i0]))) =
+      (["slice1.type"], ["slice1.type"]) := by
+  decide +kernel
+
+theorem for_parts_checked :
+    (idsOf (check (inBody #[.for (some d0) none .null])), idsOf (check (inBody #[.for none (some d0) .null])),
+      idsOf (check (inBody #[.for none none (.expr d0)]))) = (["slice1.type"], ["slice1.type"], ["slice1.type"]) := by
+  decide +kernel
+
 theorem range_temp_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
