@@ -679,8 +679,10 @@ integers.
   the `switch` (`Cont.endSwitch`) under the body's frames (`switchV`).
   Without a match or a `default`, none of the body runs (`switchSkip`,
   6.8.4.2p5). A `switch` on an indeterminate value is undefined
-  (`switchUB`), as branching on one is (*Uninitialised reads*); one on a
-  pointer is ill-typed and has no rule.
+  (`switchUB`), as branching on one is (*Uninitialised reads*), and so is
+  one on the missing value of a call that reached the `}` of a
+  non-`void` function (`.void`, 6.9.1p12); one on a pointer is ill-typed
+  and has no rule.
 * **`break` and `continue`** (6.8.6.3, 6.8.6.2). `break` leaves the
   innermost loop or `switch` (`Cont.breakOut` stops at `endSwitch`);
   `continue` passes over a `switch` to the innermost loop
@@ -716,6 +718,20 @@ integers.
   instructions. Entering blocks whose objects cannot be placed is
   undefined, as for a block entered in order (`gotoUB`,
   `switchEnterUB`; *Restrictions*, 1).
+* **A declaration reached again** (6.8p3). Each time a declaration is
+  reached in the order of execution, its initialiser runs again, and the
+  value of an object declared without one becomes indeterminate. Only a
+  backward `goto` inside the object's block reaches its declaration again
+  without leaving the block, so the object keeps its instance
+  (`goto_back_keeps`). With an initialiser, the frontend's `init`
+  statement runs again and stores again. Without one, the frontend emits
+  no statement at the declaration (its elaborator returns none for an
+  automatic object without an initialiser), so the object keeps its
+  value: `{ int i = 0; L: ; int x; if (i) return x; x = 7; i = 1; goto L; }`
+  returns 7 here, where C makes the read of `x` undefined. This is more
+  defined than C, so, as for 6.3.2.1p2 (*Bytes and the uninitialised-read
+  rule*), it only restricts the compiler, which must keep the value. It
+  is a known imprecision (*Known imprecisions*).
 
 ## Calls (`CallStep`)
 
@@ -1430,6 +1446,16 @@ not identical to, its definition's" is gone: calls and declarations are
 checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
+
+* A declaration without an initialiser, reached again by a backward
+  `goto` without its block being left, does not make its object's value
+  indeterminate (C17 6.8p3; *`switch`, labels and `goto`*): the frontend's
+  AST has no statement at that declaration. The fix needs the frontend to
+  emit one there, for example `Stmt.init x #[]` (an initialisation with
+  no steps) for every automatic object `x` declared without an
+  initialiser. The semantics would then make `init` first store an
+  indeterminate value over the whole object (keeping its block and its
+  lifetime) and then run the steps.
 
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer

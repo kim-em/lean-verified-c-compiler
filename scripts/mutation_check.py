@@ -4763,7 +4763,7 @@ MUTATIONS += [
     dict(id="m4-switch-indet",
          what="Step.switchUB: a switch on an indeterminate value is not undefined",
          file=C_STEP,
-         hunks=[("  | switchUB {v fp body k a stk m} : v.Indet →", "  | switchUB {v fp body k a stk m} : v = .void →")],
+         hunks=[("  | switchUB {v fp body k a stk m} : v.Indet ∨ v = .void →", "  | switchUB {v fp body k a stk m} : v = .void →")],
          test=(JUMPTESTS, "switch_indet_ub")),
     dict(id="m4-goto-nofree",
          what="Step.gotoLeave: leaving a block by goto does not end its objects",
@@ -4832,6 +4832,22 @@ MUTATIONS += [
          file=LC_IR,
          hunks=[("  (if s then (BitVec.ofInt w.n v).toInt else", "  (if true then (BitVec.ofInt w.n v).toInt else")],
          test=(LIN_TESTS, "case_fits_types")),
+]
+
+# PR 49, Codex round 1: a switch on a missing value, and the blocks
+# switchV enters.
+MUTATIONS += [
+    dict(id="m4-switch-void",
+         what="Step.switchUB: a switch on the missing value of a call is not undefined",
+         file=C_STEP,
+         hunks=[("  | switchUB {v fp body k a stk m} : v.Indet ∨ v = .void →", "  | switchUB {v fp body k a stk m} : v.Indet →")],
+         test=(JUMPTESTS, "switch_void_ub")),
+    dict(id="m4-switchv-path",
+         what="Step.switchV: the jump enters none of the blocks on its path",
+         file=C_STEP,
+         hunks=[("      Enter L a m fs (.endSwitch k) a' m' k' →\n      Step (.expr (.val (.int n) fp) (.switchCond body) k a stk m) none (.stmt t k' a' stk m')",
+                 "      Enter L a m [] (.endSwitch k) a' m' k' →\n      Step (.expr (.val (.int n) fp) (.switchCond body) k a stk m) none (.stmt t k' a' stk m')")],
+         test=(JUMPTESTS, "switch_enters_scope")),
 ]
 
 def module_of(path):

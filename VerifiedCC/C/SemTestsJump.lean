@@ -20,7 +20,10 @@ rules of `C.Step`; docs/C-SEMANTICS.md, *`switch`, labels and `goto`*).
   (`case_range`); the labels of a nested `switch` are its own
   (`nested_case_hidden`), but a `goto` finds a label inside it
   (`goto_into_nested_switch`); a `switch` on an indeterminate value is
-  undefined (`switch_indet_ub`);
+  undefined (`switch_indet_ub`), and so is one on the missing value of
+  a call (`switch_void_ub`); the jump enters the blocks on its way with
+  new, indeterminate objects, past their initialisers
+  (`switch_enters_scope`);
 * `break` inside a `switch` leaves only the `switch`, `continue` inside
   one continues the enclosing loop (`break_leaves_switch`,
   `continue_skips_switch`); a `case` label reached in order falls
@@ -121,7 +124,14 @@ theorem switch_skip_step (E : EnvSpec) (fp : Footprint) (k : Cont) (a : Act) (st
 
 /-- A `switch` on an indeterminate value is undefined. -/
 theorem switch_indet_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
-    Step LU E log (.expr (.val .undef fp) (.switchCond duffBody) k a stk m) none .wrong := .switchUB trivial
+    Step LU E log (.expr (.val .undef fp) (.switchCond duffBody) k a stk m) none .wrong := .switchUB (.inl trivial)
+
+/-- A `switch` on the missing value of a call that reached the `}` of
+an `int` function (`switch (f())` with `int f(void) {}`) is undefined
+(6.9.1p12): the value is `.void`, as no promotion applies to an `int`
+result. -/
+theorem switch_void_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step LU E log (.expr (.val .void fp) (.switchCond duffBody) k a stk m) none .wrong := .switchUB (.inr rfl)
 
 /-- The jump to `case 2` enters the switch body as `Enter` says: on top
 of the end of the `switch`, the blocks without objects, the rest of
@@ -206,5 +216,51 @@ theorem goto_out_frees (E : EnvSpec) (stk : List Frame) (m : Mem) :
   have h := @Step.gotoLeave LU E log "B" kInner actF' stk m [.block ["x"], .seq [inner, .goto "L"]] (.label "B" sx)
     (.seq [inner, .goto "L"] (.endBlock [0] (.endBlock [] .stop))) [] rfl rfl ⟨1, by decide, by decide⟩
   exact h
+
+/-! ### `switch` entering a block -/
+
+/-- `{ int y = 1; case 2: x; ; }`, a `switch` body with its `case`
+label past a local initialiser. -/
+def sw2 : Stmt := .block #["y"] #[.init "y" #[.store #[] (ex (.intConst 1))], .case 2 2 sx, .null]
+
+/-- `case 2` is inside `y`'s block, with the rest of the block after it. -/
+theorem sw2_select : selectCase 2 sw2 = some ([.block ["y"], .seq [.null]], .case 2 2 sx) := rfl
+
+/-- A value is its own only evaluable subexpression. -/
+theorem plug_val {v fp r r' e'} (h : Plug (.val v fp) r r' e') : r = .val v fp := by cases h; rfl
+
+/-- `switch (2)` on that body (`Step.switchV`) enters `y`'s block
+without running its initialiser: `y` is a new object (block `m.next`),
+alive, of indeterminate contents (6.8.4.2p4, 6.2.4p6, 6.8p3), and
+control continues at the `case` label, with the rest of the block, the
+block's end and the end of the `switch` after it; every other step is
+undefined. -/
+theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) (m : Mem) (s' : State)
+    (h : Step LU E log (.expr (.val (.int 2) fp) (.switchCond sw2) k actF stk m) none s') :
+    s' = .wrong ∨
+      (s' = .stmt (.case 2 2 sx) (.seq [.null] (.endBlock [m.next] (.endSwitch k))) (actF.bind "y" m.next) stk
+          (m.alloc 4 4 (localKind intTy)).1 ∧
+        ∃ blk, (m.alloc 4 4 (localKind intTy)).1.blocks m.next = some blk ∧ blk.alive = true ∧ ∀ i, blk.contents i = .undef) := by
+  cases h
+  case switchV hsel hen =>
+    rw [sw2_select] at hsel; cases hsel
+    cases hen with
+    | block hal hen =>
+      cases hal with
+      | cons hlv hsz _ hal =>
+        cases hal
+        cases hen with
+        | seq hen =>
+          cases hen
+          have h1 : actF.localVar "y" = some lvy := rfl
+          rw [h1] at hlv; cases hlv
+          have h2 : sizeOf LU.target lvy.type.ty = some 4 := rfl
+          rw [h2] at hsz; cases hsz
+          refine .inr ⟨rfl, ?_⟩
+          simp [Mem.alloc, Mem.update]
+  case switchSkip hsel => rw [sw2_select] at hsel; cases hsel
+  all_goals first | exact .inl rfl | skip
+  case exprStep hp hr => cases plug_val hp; cases hr
+  case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
 
 end VerifiedCC.C.SemTestsJump

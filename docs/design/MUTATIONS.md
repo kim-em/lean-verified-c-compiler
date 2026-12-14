@@ -2331,3 +2331,12 @@ breaks `Linearise.correct`.
 | `m4-lc-goto-path` | IR/Lc | Stmt.gotosOk: a goto's path is not checked | Compile/LineariseTests `lc_goto_checked` | `Linearise.correct` |
 | `m4-lin-case-32` | Compile/Linearise | caseTest: a case range's upper end truncated to 32 bits | Compile/LineariseTests `lin_switch_u64` | not measured |
 | `m4-lc-casefits-signed` | IR/Lc | caseFits: an unsigned controlling type's values read as signed | Compile/LineariseTests `case_fits_types` | not measured |
+
+## PR 49, Codex round 1 (`switch`, `goto`)
+
+A `switch` on a missing value, and the blocks `switchV` enters.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-switch-void` | C/Step | Step.switchUB: a switch on the missing value of a call is not undefined | C/SemTestsJump `switch_void_ub` | not measured |
+| `m4-switchv-path` | C/Step | Step.switchV: the jump enters none of the blocks on its path | C/SemTestsJump `switch_enters_scope` | not measured |

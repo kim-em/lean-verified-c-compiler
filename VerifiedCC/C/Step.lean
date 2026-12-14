@@ -698,8 +698,10 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ a' m' k', Enter L a m fs (.endSwitch k) a' m' k') →
       Step (.expr (.val (.int n) fp) (.switchCond body) k a stk m) none .wrong
   /-- A `switch` on an indeterminate value is undefined, as branching on
-  one is (docs/C-SEMANTICS.md, *Uninitialised reads*). -/
-  | switchUB {v fp body k a stk m} : v.Indet →
+  one is (docs/C-SEMANTICS.md, *Uninitialised reads*), and so is one on
+  the missing value of a call that reached the `}` of a non-`void`
+  function (`.void`, C11 6.9.1p12). -/
+  | switchUB {v fp body k a stk m} : v.Indet ∨ v = .void →
       Step (.expr (.val v fp) (.switchCond body) k a stk m) none .wrong
   /-- Branching on an indeterminate value, or on a pointer to a dead
   object (C11 6.2.4p2), is undefined. -/
