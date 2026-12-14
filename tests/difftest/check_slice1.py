@@ -50,6 +50,8 @@ INT_LIT = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)$")
 # With --allow ints: the integer types, casts to them, sizeof and
 # suffixed constants (the integer-types slice).
 INT_KEYWORDS = {"_Bool", "char", "short", "long", "signed", "unsigned", "sizeof"}
+# The keywords that may end the declaration specifiers before a declarator.
+DECL_KEYWORDS = (INT_KEYWORDS - {"sizeof"}) | {"int", "void", "const", "volatile", "static"}
 INT_LIT_SUFFIX = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)([uU](l|L|ll|LL)?|(l|L|ll|LL)[uU]?)?$")
 
 
@@ -124,7 +126,11 @@ def check(text, allow=()):
                     # (int *)p;`, PR #53 review 3) is no declarator, even
                     # when it starts with "*".
                     control = k >= 1 and toks[k - 1][2] in ("if", "while", "for", "switch")
-                    if control or not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*"):
+                    # A parenthesised declarator name after a type keyword
+                    # (`int (f)(void);`, PR #53 review 4) is a declarator too.
+                    named = (k >= 1 and k + 2 == i - 1 and toks[k + 1][1] == "id"
+                             and toks[k + 1][2] not in C_KEYWORDS and toks[k - 1][2] in DECL_KEYWORDS)
+                    if control or not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*" or named):
                         prev = None
                 j = i + 1
                 base = []

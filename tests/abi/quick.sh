@@ -216,7 +216,11 @@ else skip "narrow integers: fault self-test (no clang)"; fi
 # The probe itself has no undefined behaviour (PR #53, review 1: its
 # _Bool inputs shifted negative values): built with clang's shift and
 # undefined-behaviour sanitizers, against narrow.c by gcc -O0, it passes.
-if command -v clang > /dev/null; then
+# Clang may lack the sanitizer runtime: the test is skipped unless a
+# trivial program links and runs with the same flags (PR #53, review 4).
+printf 'int main(void) { return 0; }\n' > "$no/san-probe.c"
+if command -v clang > /dev/null && clang -O0 -fno-pie -no-pie -fsanitize=shift,undefined -fno-sanitize-recover=all \
+     "$no/san-probe.c" -o "$no/san-probe" > /dev/null 2>&1 && "$no/san-probe"; then
   nd="$root/tests/abi/narrow"
   gcc -O0 -fno-pie -c "$nd/narrow.c" -o "$no/san-narrow.o" \
     && clang -O0 -fno-pie -no-pie -w -fsanitize=shift,undefined -fno-sanitize-recover=all "$nd/probe.c" "$no/san-narrow.o" \
@@ -224,7 +228,7 @@ if command -v clang > /dev/null; then
     && "$no/san" > "$no/san.out" 2>&1 && grep -q "^narrow abi ok$" "$no/san.out" \
     && pass "narrow integers: the probe runs clean under the shift and undefined-behaviour sanitizers" \
     || fail "narrow integers: sanitized probe: $(head -3 "$no/san.err" "$no/san.out")"
-else skip "narrow integers: sanitized probe (no clang)"; fi
+else skip "narrow integers: sanitized probe (no clang, or no sanitizer runtime)"; fi
 if [ "$prc" -ne 0 ]; then skip "narrow integers: compiler under test does not compile C"
 else
   abi narrow --cc "$cut" > "$no/cut.out" 2>&1; rc=$?

@@ -522,7 +522,7 @@ or xor eq ltu` on integers) and `Stmt` (`load`/`store` at `u8`, `i64`,
 `||` is `ite`; `(int)` on the small non-negative values returned is the
 identity; the loop bounds `i < 2` and `i < sizeof p` are on non-negative
 values, where `ltu` agrees with `<`; the null pointer is `intToPtr 0`
-(`Examples.null_add_zero_ub`). Every probe except p18 and p20-p30 is in
+(`Examples.null_add_zero_ub`). Every probe except p18 and p20-p32 is in
 the overlap. p18 uses relational pointer comparison (`&x < &y`), which the spike lacks
 (`ptrEq` is its only pointer comparison). It is marked
 `// overlap: outside`, carries a `// c11-expectation:` line instead of a
