@@ -2237,7 +2237,8 @@ of `DT_RELA` (`Elf.File.relaLayoutOk`; GNU ld never emits it). The
 steps per bucket (`Elf.File.hashWalk`, `hashBuckets`,
 `hashUnendedBucket`); the existing mutation `r9-elf-hash-cycle` was
 updated for the moved text. An empty executable segment meets no
-`PT_GNU_RELRO` range (`ImageCheck.relroMeetsExec`). The existing mutation
+`PT_GNU_RELRO` range (`ImageCheck.relroMeetsExec`); the existing
+mutation `r5-relro-seg-code` was updated for the changed text. The existing mutation
 `r9-drv-object-only` was updated for the renamed predicate.
 
 | Mutation | File | Change | Killed by | Also rejected by |

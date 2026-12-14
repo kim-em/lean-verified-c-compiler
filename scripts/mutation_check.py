@@ -4197,8 +4197,8 @@ MUTATIONS += [
     dict(id="r5-relro-seg-code",
          what="dynamicProblems: PT_GNU_RELRO may cover an executable segment",
          file=IMGCHECK,
-         hunks=[("  f.loads.any fun s => s.exec && lo < s.vaddr + s.memsz && s.vaddr < hi",
-                 "  f.loads.any fun s => false && lo < s.vaddr + s.memsz && s.vaddr < hi")],
+         hunks=[("  f.loads.any fun s => s.exec && s.memsz > 0 && lo < s.vaddr + s.memsz && s.vaddr < hi",
+                 "  f.loads.any fun s => false && s.memsz > 0 && lo < s.vaddr + s.memsz && s.vaddr < hi")],
          test=(ELFTESTS, "dyn_relro_code")),
 ]
 
