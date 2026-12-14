@@ -2627,10 +2627,37 @@ changed text.
 |---|---|---|---|---|
 | `p43r4-outdir-unstable` | Driver/Build | stagingPath: an unstable output directory accepted | tests/lean/DriverTests `staging_publish` | tests/run.sh (not measured) |
 | `p43r4-outdir-lexical` | Driver/Build | stagingPath: the output's directory as given, not its real path | tests/lean/DriverTests `staging_publish` | not measured |
-| `p43r4-publish-rename-first` | Driver/Build | publish: always copied | tests/lean/DriverTests `staging_publish` | not measured |
-| `p43r4-publish-mode` | Driver/Build | publish: the copy's mode 0644 | tests/lean/DriverTests `staging_publish` (cross-file-system case) | not measured |
-| `p43r4-publish-taken` | Driver/Build | publish: a taken name fails the publication | tests/lean/DriverTests `staging_publish` (cross-file-system case) | not measured |
-| `p43r4-publish-tmp-left` | Driver/Build | publish: a failed copy's file left | tests/lean/DriverTests `staging_publish` | not measured |
 | `p43r4-dst-any-dollar` | Target/Elf | hasDst: every `$` a token | Target/ElfTests `dst_tokens` | `dyn_verneed_file` (not measured) |
 | `p43r4-dst-boundary` | Target/Elf | hasDst: `$ORIGINAL` a token | Target/ElfTests `dst_tokens` | not measured |
 | `p43r4-dst-braced` | Target/Elf | hasDst: `${ORIGIN}` not a token | Target/ElfTests `dst_tokens` | not measured |
+
+## PR #43, Codex round 5
+
+One publication path (`Build.Staging.publish`), whatever the file
+systems: a private directory (`mkdir -m 0700`, a fresh `.lean-cc-` name,
+taken names passed over, checked `privateStaging`) is made in the
+validated output directory, the checked bytes are written to a new file
+there and flushed, given the checked file's mode and renamed onto the
+output; the directory is then removed, and on a failure the file and
+the directory are. So the output gets a set-group-ID directory's group,
+and no other user can open the copy before the rename. The rename of
+the staged file, and its round-4 mutations (`p43r4-publish-rename-first`,
+`-mode`, `-taken`, `-tmp-left`, the last three replaced below), are
+gone; `staging_publish` now exercises the copy on every layout, and its
+taken-names case succeeds on the third name. Not told apart by a test:
+the `privateStaging` check of the private directory (defence in depth
+behind `mkdir -m 0700`), the flush (an error shows only on a full file
+system or quota), and the identity check before the failure cleanup.
+`scripts/statement-deps.sh` requires each positive probe's run to
+succeed (self-test P: a probe with a refused later name fails, though
+the earlier names' files are written).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43r5-rename-first` | Driver/Build | publish: the staged file renamed first | tests/lean/DriverTests `staging_publish` | tests/run.sh set-group-ID case (not measured) |
+| `p43r5-private-mode` | Driver/Build | publish: the private directory made 0755 | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-publish-mode` | Driver/Build | publish: the copy's mode 0644 | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-publish-taken` | Driver/Build | publish: a taken name fails the publication | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-failed-copy-left` | Driver/Build | publish: a failed publication's copy left | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-failed-dir-left` | Driver/Build | publish: a failed publication's directory left | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-dir-left` | Driver/Build | publish: the private directory left after success | tests/lean/DriverTests `staging_publish` | not measured |

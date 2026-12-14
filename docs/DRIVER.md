@@ -383,8 +383,12 @@ from `/`, is one no other user can rename or remove entries of, else
 `/tmp` if it is, else the build is refused (`Driver.stableDir`,
 `unstableReason`: a directory, examined with `lstat` numerically, so in
 any locale, owned by the user or root and writable by neither its group
-nor others, or sticky, as `/tmp` is; an access control list granting
-another user write shows as group-writable, its mask, and is refused).
+nor others, or sticky, as `/tmp` is; in a directory that is not sticky,
+an access control list granting another user write shows as
+group-writable, its mask, and is refused; a sticky directory of the user
+or root is accepted whatever its group bits, and so whatever its access
+control list, as the sticky bit keeps other users from renaming or
+removing the entries they do not own).
 Root is trusted. Every check of the image and every removal happen in
 that directory, which no other user can change: the staging directory's
 identity (`lstat`'s device, inode, owner and mode, the user's with
@@ -397,27 +401,38 @@ link. The path is short and independent of the output's name, so an
 output name near the file system's length limit still fits (PR 21's
 ninth and eleventh reviews).
 
-*Publication* (`Driver.Staging.publish`; PR #43's fourth review). A
-checked link is published only into an output directory no other user
-can change: before anything is staged, the output's directory is
-resolved once to its real path and must be stable by the same rule
+*Publication* (`Driver.Staging.publish`; PR #43's fourth and fifth
+reviews). A checked link is published only into an output directory no
+other user can change: before anything is staged, the output's directory
+is resolved once to its real path and must be stable by the same rule
 (`Driver.stagingPath`, `stableDir`); otherwise the build is refused (a
 directory writable by others or by its group, without the sticky bit,
 whoever its group's members are). Every name used afterwards is in that
-validated real directory. The checked file is renamed onto the output;
-if the rename fails (another file system, or another mount of the same
-one, `EXDEV`), its bytes are copied to a new file there, `.lean-cc-` and
-16 random digits, created exclusively (`O_CREAT|O_EXCL`: a name taken by
-anything, a symbolic link or a FIFO included, is skipped for another and
-never opened), given the checked file's mode, and renamed onto the
-output; if that fails, the new file is removed.
+validated real directory. There is one path, whatever the file systems
+of the staging and the output: a private directory is made in the
+output's directory under a fresh name, `.lean-cc-` and 16 random digits
+(`mkdir -m 0700`, which never follows or reuses an entry: a name taken by
+anything, a symbolic link or a FIFO included, is passed over for
+another), and checked to be the user's with permission bits 0700; the
+checked bytes are written to a new file in it (`O_CREAT|O_EXCL`),
+flushed (an error writing or flushing refuses the build), given the
+checked file's mode (the one the linker gave it), and renamed onto the
+output; then the private directory is removed. As the directory is
+private, no other user can open the copy before the rename, whatever the
+umask or a default access control list; and as it is made in the
+output's directory, a set-group-ID output directory gives it, and so the
+output, its group, as a link by gcc there would. On a failure the copy
+and the private directory are removed (only while the entry at the
+directory's path is still the directory made) and the build is refused.
+The copy is not synced to disk (`fsync`), as a linker's output is not.
 
 *The threat model.* The guarantees are these: the bytes published are
-exactly the bytes checked (the staging directory and the output's
-directory are both ones no other user can change, so neither the staged
-file nor a copy's temporary name can be replaced before its rename);
+exactly the bytes checked (the staging directory and the publication's
+private directory are the user's, mode 0700, in directories no other
+user can change, so neither the staged file nor the copy can be opened,
+changed or replaced by another user before the rename);
 nothing outside the private staging directory, the build's scratch
-directories and a failed copy's own temporary file is removed (the
+directories and the publication's private directory is removed (the
 scratch directories, of the build, of the freestanding startup object
 and of the plan's read check, are made in the stable root by
 `Driver.mkTempDir`, so their recursive removal is in a directory no other

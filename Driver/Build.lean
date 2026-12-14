@@ -957,50 +957,76 @@ def Staging.cleanup (s : Staging) : IO Unit := do
 def octal (n : Nat) : String :=
   if n < 8 then toString n else octal (n / 8) ++ toString (n % 8)
 
-/-- A fresh name for the temporary file of a publication:
+/-- A fresh name for the private directory of a publication:
 `.lean-cc-` and 16 random hexadecimal digits. -/
 def freshName : IO String := do
   let b ← IO.getRandomBytes 8
   let hex := fun (n : Nat) => if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
   return ".lean-cc-" ++ String.ofList (b.toList.flatMap fun x => [hex (x.toNat / 16), hex (x.toNat % 16)])
 
-/-- Publish the checked image at the output (PR #43's third and fourth
+/-- Publish the checked image at the output (PR #43's third to fifth
 reviews), if the staging directory is still the one made (`ours`); else
-refuse (the file checked might not be the file there). The output's
-directory is the real directory checked stable before the staging
-(`Staging.outDir`), so no other user can rename or remove entries there,
-and every name used here is in it. The staged file is renamed onto the
-output; if that fails (another file system, or another mount of the same
-one: `EXDEV`), its bytes are copied to a new file there, created
-exclusively (`O_CREAT|O_EXCL`, `.writeNew`: a name taken by anything,
-a FIFO or a symbolic link included, is skipped for another, never
-opened), given the checked file's mode, and renamed onto the output; if
-that fails, the new file is removed. `shown` is the output's name for
-diagnostics. -/
+refuse (the file checked might not be the file there). One path, on
+every file system layout (PR #43's fifth review). In the output's
+directory (`Staging.outDir`: its real path, checked stable before the
+staging, so no other user can rename or remove entries there) a private
+directory is made, under a fresh name, by `mkdir -m 0700`, which creates
+it or fails, never following or reusing an entry there (a name taken by
+anything, a FIFO or a symbolic link included, is passed over for
+another), and checked private (`privateStaging`; a set-group-ID bit it
+inherits is allowed, and gives it, and the file in it, the directory's
+group, as a linker writing there would). In it the checked bytes are
+written to a new file (`O_CREAT|O_EXCL`, `.writeNew`), flushed (an error
+writing or flushing refuses), given the checked file's mode, and renamed
+onto the output; then the private directory is removed. No other user
+can open the copy before the rename, whatever the umask or a default
+ACL: the directory is private. On any failure the file and the
+directory are removed, only if the entry at the directory's path is
+still the directory made, and the build is refused. `shown` is the
+output's name for diagnostics; `fresh` gives the names (for the
+tests). -/
 def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String := freshName) : IO Unit := do
   unless ← s.ours do
     die s!"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
   let some img ← entryInfo s.path
     | die s!"lean-cc: {shown}: the checked image {s.path} is gone; it is not published"
-  match ← (IO.FS.rename s.path s.out).toBaseIO with
-  | .ok _ => return
-  | .error _ => pure ()
   let bytes ← IO.FS.readBinFile s.path
+  let euid ← effectiveUid
+  let mut made : Option (String × EntryInfo) := none
   for _ in [0:64] do
-    let tmp := (System.FilePath.mk s.outDir / (← fresh)).toString
-    match ← (IO.FS.withFile tmp .writeNew fun h => h.write bytes).toBaseIO with
-    | .error (.alreadyExists ..) => continue
-    | .error e => die s!"lean-cc: {shown}: the checked image could not be published: writing {tmp}: {e}"
-    | .ok _ => pure ()
-    let r ← IO.Process.output { cmd := "chmod", args := #[octal (img.mode &&& 0o777), "--", tmp] }
-    let renamed ← if r.exitCode != 0 then pure (.error (IO.userError r.stderr.trimAscii.toString))
-      else (IO.FS.rename tmp s.out).toBaseIO
-    match renamed with
-    | .ok _ => return
-    | .error e =>
-      try IO.FS.removeFile tmp catch _ => pure ()
-      die s!"lean-cc: {shown}: the checked image could not be published: {tmp} to {s.out}: {e}"
-  die s!"lean-cc: {shown}: no fresh temporary name in {s.outDir}; the checked image is not published"
+    let pd := (System.FilePath.mk s.outDir / (← fresh)).toString
+    let r ← IO.Process.output { cmd := "mkdir", args := #["-m", "0700", "--", pd], env := #[("LC_ALL", some "C")] }
+    if r.exitCode != 0 then
+      if (← entryInfo pd).isSome then continue
+      die s!"lean-cc: {shown}: the checked image could not be published: cannot create a private directory in {s.outDir}: {r.stderr.trimAscii}"
+    let some e ← entryInfo pd
+      | die s!"lean-cc: {shown}: the checked image could not be published: the private directory {pd} is gone"
+    unless privateStaging euid e do
+      try IO.FS.removeDir pd catch _ => pure ()
+      die s!"lean-cc: {shown}: the checked image could not be published: {pd} was not made private to this user"
+    made := some (pd, e)
+    break
+  let some (pd, pid) := made
+    | die s!"lean-cc: {shown}: no fresh name for a private directory in {s.outDir}; the checked image is not published"
+  let f := (System.FilePath.mk pd / stagedName).toString
+  let res : Except String Unit ← do
+    match ← (IO.FS.withFile f .writeNew fun h => do h.write bytes; h.flush).toBaseIO with
+    | .error e => pure (.error s!"writing {f}: {e}")
+    | .ok _ =>
+      let r ← IO.Process.output { cmd := "chmod", args := #[octal (img.mode &&& 0o777), "--", f] }
+      if r.exitCode != 0 then pure (.error s!"setting the mode of {f}: {r.stderr.trimAscii}")
+      else match ← (IO.FS.rename f s.out).toBaseIO with
+        | .ok _ => pure (.ok ())
+        | .error e => pure (.error s!"{f} to {s.out}: {e}")
+  let ours := (← entryInfo pd) == some pid
+  if let .error msg := res then
+    if ours then
+      if (← entryInfo f).isSome then
+        try IO.FS.removeFile f catch _ => pure ()
+      try IO.FS.removeDir pd catch _ => pure ()
+    die s!"lean-cc: {shown}: the checked image could not be published: {msg}"
+  if ours then
+    try IO.FS.removeDir pd catch _ => pure ()
 
 /-- The staging of a link to `out`, reserved and private (PR 21's
 eleventh review; PR #43's third and fourth reviews). First the output's
@@ -1206,8 +1232,8 @@ With `stage`, the link writes to a staging path in a private directory
 of a stable root (`stagingPath`: `TMPDIR` or `/tmp`, reserved and mode
 0700, so the file `postLink` checks is the file published), `postLink`
 checks that file, and only then are its bytes published at the output
-(`Staging.publish`: renamed, or written to a new file of the output's
-directory renamed onto it): an image the check rejects (or a link or check
+(`Staging.publish`: copied into a private directory made in the output's
+directory and renamed from there onto it): an image the check rejects (or a link or check
 that fails) is removed and never published, so a timestamp-based build
 cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
 link to the output itself. The output is a write of the build, checked

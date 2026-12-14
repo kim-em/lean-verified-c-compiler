@@ -817,9 +817,9 @@ file published is the file checked, and every check and removal is in
 that directory; the check, the publication and the cleanup only while
 the entry is still the directory made, `Driver.Staging`, and the
 cleanup by `unlink` and `rmdir` only; PR #43's first review), runs the check on
-it, and only then publishes its bytes at the output (renamed, or
-written to a new file of the output's directory, created exclusively,
-and renamed onto it; only into an output directory no other user can
+it, and only then publishes its bytes at the output (copied
+into a private directory, mode 0700, made in the output's directory,
+and renamed from there onto it; only into an output directory no other user can
 change, by its real path, else the build is refused; docs/DRIVER.md,
 *The threat model*); a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as

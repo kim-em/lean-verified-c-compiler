@@ -471,9 +471,8 @@ mkdir -p "$r11/probe"
 # directory no other user can change: one writable by others (0777) or by
 # its group (0775) is refused before anything is staged, and nothing is
 # written there; a sticky one (as /tmp) is fine; an unstable TMPDIR is
-# passed over for /tmp; with the staging in /tmp on another file system
-# the bytes are copied (else that case is skipped, and says so); the
-# staging's checks are numeric (a German locale links).
+# passed over for /tmp; the staging's checks are numeric (a German
+# locale links).
 r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s" "$r12/g"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"; chmod 0775 "$r12/g"
 for x in w g; do
   "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/$x/app" 2>"$r11/err" \
@@ -488,12 +487,19 @@ done
 TMPDIR="$r12/w" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tw" 2>"$r11/err" && [ -z "$(ls -A "$r12/w")" ] \
   && check_run "delivery: an unstable TMPDIR is passed over for /tmp, nothing staged in it" "$r12/tw" \
   || fail "delivery: an unstable TMPDIR: $(head -3 "$r11/err"); $(ls -A "$r12/w")"
-if [ "$(stat -c %d /tmp)" != "$(stat -c %d "$r12")" ]; then
-  mkdir -p "$r12/x"
-  TMPDIR=/tmp "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/x/app" 2>"$r11/err" && [ "$(ls -A "$r12/x")" = app ] \
-    && check_run "delivery: staged in /tmp on another file system, the checked bytes are copied, nothing else left" "$r12/x/app" \
-    || fail "delivery: cross-file-system publication: $(head -3 "$r11/err"); $(ls -A "$r12/x")"
-else echo "SKIP delivery: cross-file-system publication (/tmp is on the output's file system here)"; fi
+# PR #43's fifth review: the checked bytes are copied into a private
+# directory made in the output's directory and renamed from there, so the
+# output has the group and mode a link by gcc there gives it: under umask
+# 027, in a set-group-ID directory of another of the user's groups (else
+# the user's own group, which is noted).
+g2=$(id -G | tr ' ' '\n' | grep -v -x "$(id -g)" | head -1)
+mkdir -p "$r12/sg"; [ -n "$g2" ] && chgrp "$g2" "$r12/sg"; chmod 2755 "$r12/sg"
+[ -n "$g2" ] || echo "NOTE delivery: the user has one group, so the set-group-ID directory has the user's own group"
+( umask 027; gcc "$fx/a.c" "$fx/b.c" -o "$r12/sg/gcc-app" && "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/sg/app" ) 2>"$r11/err" \
+  && [ "$(stat -c '%a %g' "$r12/sg/app")" = "$(stat -c '%a %g' "$r12/sg/gcc-app")" ] && [ "$(stat -c %g "$r12/sg/app")" = "$(stat -c %g "$r12/sg")" ] \
+  && [ "$(ls -A "$r12/sg" | sort | tr '\n' ' ')" = "app gcc-app " ] \
+  && check_run "delivery: in a set-group-ID directory under umask 027, the group and mode gcc gives ($(stat -c '%a %G' "$r12/sg/app")), nothing else left" "$r12/sg/app" \
+  || fail "delivery: a set-group-ID output directory: $(head -3 "$r11/err"); $(stat -c '%n %a %G' "$r12/sg"/* 2>&1)"
 loc=$(locale -a 2>/dev/null | grep -i -m1 '^de_.*\.utf-\?8$')
 if [ -n "$loc" ]; then
   LC_ALL="$loc" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/de" 2>"$r11/err" && ! ls -a "$r12" | grep -q "lean-cc" \

@@ -743,32 +743,34 @@ theorem scratch_root : True := by
   run_tac do expectEq (← scratchRoot) [true, true, true]
   trivial
 
-/-- PR #43's third and fourth reviews: the publication. With a scratch
-directory `d` as the staging root and a staged image `IMG` of mode
-0751: (1) an output directory other users can change (`w`, 0777) is
-refused before anything is staged (nothing in the root or in `w`); (2)
-an output directory reached through a symbolic link to a stable one
-(`ls → s`, 1777) is used by its real path; (3) into a stable directory on
-the staging's file system the staged file itself is renamed (the output
-has its inode); (4) fresh names taken by a symbolic link to `victim` and
-by a FIFO are skipped, never opened (the victim is unchanged, no
-blocking), when the rename fails and the bytes are copied (the output is
-a non-empty directory, so that rename fails too, and the copy is
-removed); (5) with the staging in `/tmp` on another file system (the
-rename fails with `EXDEV`) the bytes and mode are copied, past two taken
-names (a symbolic link and a FIFO), and nothing else is left; when `/tmp` is on `d`'s file system that case is skipped
-(and noted). -/
+/-- PR #43's fourth and fifth reviews, in a scratch directory `d`, with
+the staged file of mode 0751: (1) an output directory writable by others
+(0777) is refused before anything is staged (nothing in `d`'s staging
+root, nothing in it); (2) an output directory named through a symbolic
+link (`ls → s`, 1777) is used by its real path; (3) the checked bytes
+and mode are published, the staged file itself left in the staging (a
+copy: another inode), nothing else left in the output's directory; (4)
+fresh names taken by a symbolic link to `victim` and by a FIFO are
+passed over, never followed or opened (the victim is unchanged, no
+blocking), and the next name is used: the publication succeeds and its
+private directory is gone; (5) when the rename fails (the output is a
+non-empty directory) the copy and its private directory are removed;
+(6) in a set-group-ID output directory of another of the user's groups
+(if the user has one; else of the user's own group, noted) the output
+gets that group, and the checked mode. -/
 def stagingPublish : IO (List Bool) := do
   let d ← scratchDir "publish"
   let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
-  let stage (out : String) (root := d) : IO Staging := do
-    let g ← stagingPath out (tmpdir := some root)
+  let stage (out : String) : IO Staging := do
+    let g ← stagingPath out (tmpdir := some d)
     IO.FS.writeFile g.path "IMG"; chmod "0751" g.path
     pure g
   let modeOf (p : String) : IO Nat := do return ((← entryInfo p).map (·.mode &&& 0o7777)).getD 0
-  let names (l : List String) : IO (IO String) := do
+  let ls (p : String) : IO (List String) := do
+    return ((← System.FilePath.readDir p).toList.map (·.fileName)).mergeSort (· ≤ ·)
+  let names (l : List String) : IO (IO String × IO.Ref (List String)) := do
     let r ← IO.mkRef l
-    pure do match ← r.get with | n :: t => r.set t; pure n | [] => freshName
+    pure (do match ← r.get with | n :: t => r.set t; pure n | [] => freshName, r)
   try
     let real := (← IO.FS.realPath d).toString
     IO.FS.createDirAll (d ++ "/w"); chmod "0777" (d ++ "/w")
@@ -779,41 +781,51 @@ def stagingPublish : IO (List Bool) := do
     let g ← stage (d ++ "/ls/app")
     let two := g.outDir == real ++ "/s"
     let ino := (← entryInfo g.path).map (·.ino)
-    g.publish; g.cleanup
-    let three := (← entryInfo (d ++ "/s/app")).map (·.ino) == ino && (← IO.FS.readFile (d ++ "/s/app")) == "IMG"
+    g.publish
+    let kept := (← entryInfo g.path).map (·.ino) == ino
+    g.cleanup
+    let three := kept && (← entryInfo (d ++ "/s/app")).map (·.ino) != ino &&
+      (← IO.FS.readFile (d ++ "/s/app")) == "IMG" && (← modeOf (d ++ "/s/app")) == 0o751 &&
+      (← ls (d ++ "/s")) == ["app"]
     IO.FS.writeFile (d ++ "/victim") "victim"
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/victim", d ++ "/s/.lean-cc-taken"] }
     discard <| IO.Process.output { cmd := "mkfifo", args := #["--", d ++ "/s/.lean-cc-fifo"] }
-    IO.FS.createDirAll (d ++ "/s/busy/x")
-    let g ← stage (d ++ "/s/busy")
-    let failed ← try g.publish (fresh := ← names [".lean-cc-taken", ".lean-cc-fifo", ".lean-cc-next"]); pure false
-      catch _ => pure true
-    g.cleanup
-    let four := failed && (← IO.FS.readFile (d ++ "/victim")) == "victim" &&
+    let g ← stage (d ++ "/s/app2")
+    let (f, left) ← names [".lean-cc-taken", ".lean-cc-fifo", ".lean-cc-next", ".lean-cc-unused"]
+    g.publish (fresh := f); g.cleanup
+    let four := (← IO.FS.readFile (d ++ "/victim")) == "victim" && (← left.get) == [".lean-cc-unused"] &&
+      (← IO.FS.readFile (d ++ "/s/app2")) == "IMG" && (← modeOf (d ++ "/s/app2")) == 0o751 &&
       ((← entryInfo (d ++ "/s/.lean-cc-taken")).map (·.mode &&& 0o170000)) == some 0o120000 &&
       ((← entryInfo (d ++ "/s/.lean-cc-fifo")).map (·.mode &&& 0o170000)) == some 0o010000 &&
-      !(← System.FilePath.pathExists (d ++ "/s/.lean-cc-next"))
-    let tmpDev := (← entryInfo "/tmp").map (·.dev)
-    let tmpOk := match ← stableDir "/tmp" with | .ok _ => true | .error _ => false
-    let five ← if tmpDev == (← entryInfo d).map (·.dev) || !tmpOk then do
-        IO.println "SKIP staging_publish (5): /tmp is on the scratch directory's file system (or not stable), so the cross-file-system copy is not exercised here (tests/run.sh runs it when it can)"
-        pure true
-      else do
-        IO.FS.createDirAll (d ++ "/o")
-        discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/victim", d ++ "/o/.lean-cc-taken2"] }
-        discard <| IO.Process.output { cmd := "mkfifo", args := #["--", d ++ "/o/.lean-cc-fifo2"] }
-        let g ← stage (d ++ "/o/app") (root := "/tmp")
-        g.publish (fresh := ← names [".lean-cc-taken2", ".lean-cc-fifo2"]); g.cleanup
-        IO.FS.removeFile (d ++ "/o/.lean-cc-taken2"); IO.FS.removeFile (d ++ "/o/.lean-cc-fifo2")
-        pure ((← IO.FS.readFile (d ++ "/o/app")) == "IMG" && (← modeOf (d ++ "/o/app")) == 0o751 &&
-          ((← System.FilePath.readDir (d ++ "/o")).toList.map (·.fileName)) == ["app"])
-    return [one, two, three, four, five]
+      (← ls (d ++ "/s")) == [".lean-cc-fifo", ".lean-cc-taken", "app", "app2"]
+    IO.FS.createDirAll (d ++ "/s/busy/x")
+    let g ← stage (d ++ "/s/busy")
+    let (f, _) ← names [".lean-cc-busy"]
+    let failed ← try g.publish (fresh := f); pure false catch _ => pure true
+    g.cleanup
+    let five := failed && (← ls (d ++ "/s")) == [".lean-cc-fifo", ".lean-cc-taken", "app", "app2", "busy"] &&
+      (← ls (d ++ "/s/busy")) == ["x"]
+    let gid := (← IO.Process.output { cmd := "id", args := #["-g"] }).stdout.trimAscii.toString
+    let gs := (← IO.Process.output { cmd := "id", args := #["-G"] }).stdout.trimAscii.toString.splitOn " "
+    let g2 := (gs.filter (· != gid)).head?
+    IO.FS.createDirAll (d ++ "/sg")
+    match g2 with
+    | some x => discard <| IO.Process.output { cmd := "chgrp", args := #[x, "--", d ++ "/sg"] }
+    | none => IO.println "NOTE staging_publish (6): the user has one group, so the set-group-ID directory has the user's own group"
+    chmod "2755" (d ++ "/sg")
+    let want := ((g2.getD gid).toNat?).getD 0
+    let g ← stage (d ++ "/sg/app")
+    let staged := (← entryInfo g.path).map (·.gid)
+    g.publish; g.cleanup
+    let six := (← entryInfo (d ++ "/sg/app")).map (·.gid) == some want && (g2.isNone || staged != some want) &&
+      (← modeOf (d ++ "/sg/app")) == 0o751 && (← ls (d ++ "/sg")) == ["app"]
+    return [one, two, three, four, five, six]
   finally
     chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
 theorem staging_publish : True := by
-  run_tac do expectEq (← stagingPublish) [true, true, true, true, true]
+  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true]
   trivial
 
 /-! PR 21's seventh review: the alias check of every auxiliary write
