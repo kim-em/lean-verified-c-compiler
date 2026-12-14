@@ -32,6 +32,9 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   `place_weak_anchor`: a piece is placed at its anchor's one symbol (a
   local anchor at the local symbol); an anchor naming two symbols, or
   none, or a weak symbol of the unit, is refused;
+* `model_linkedFrom_order`, `model_link_order` (PR 21's eighth review):
+  the model links our units before the foreign component, the order of
+  `Main.LinkedFrom`;
 * `symtype_object`, `symtype_func`: our winning symbols have the ELF type
   the unit declares (`STT_OBJECT`, `STT_FUNC`);
 * `iface_fit_checked` (PR 21's second review): with our units' source
@@ -347,6 +350,38 @@ theorem model_piece_align : True := by
   run_tac expectEq ((modelProblems 0x403010).contains (.image (.misaligned 0x403010))) false
   run_tac expectEq ((modelProblems 0x403018).contains (.image (.misaligned 0x403018))) true
   run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
+  trivial
+
+/-! ### The model's link order (PR 21's eighth review) -/
+
+/-- **The model links in `Main.LinkedFrom`'s order**: a successful
+`model` is the link of a list of our components followed by a list of
+foreign ones (`link (ours ++ foreign) envRet = .ok L`, every component
+of `foreign` foreign), the shape of `LinkedFrom`'s last clause. `Link.link`
+keeps the order of first occurrences in `L.symbols`, so linking the
+foreign component first gives another `Linked`. -/
+theorem model_linkedFrom_order {f : Elf.File} {R : RawImage} {units : List CompiledUnit}
+    {foreign : List ForeignFn} {envRet : Label} {ps : List Problem} {L : Linked}
+    (h : model f R units foreign envRet = .ok (ps, L)) :
+    ∃ ours fcs, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧
+      (∀ c ∈ fcs, Component.foreign c = true) ∧ link (ours ++ fcs) envRet = .ok L := by
+  obtain ⟨ours, fc, hu, hf, hl⟩ := model_link h
+  exact ⟨ours, [fc], hu, by simpa using hf, hl⟩
+
+/-- `alignRaw` with a foreign function `fstart` in its `.text`. -/
+def orderRaw : RawImage :=
+  { alignRaw with symbols := [{ name := "fstart", value := 0x401004, size := 4, func := true }] }
+
+/-- The symbols of the model of `alignFile` with `orderRaw`'s foreign
+`fstart`: ours (`aux`, `tally`) first, then the foreign one, as in the link of
+our units followed by the foreign components. -/
+def orderSymbols : Option (List Label) :=
+  match model (alignFile 0x403010) orderRaw [auxAligned] [] envRetL with
+  | .ok (_, L) => some (L.symbols.map (·.name))
+  | .error _ => none
+
+theorem model_link_order : True := by
+  run_tac expectEq orderSymbols (some ["aux", "tally", "fstart"])
   trivial
 
 /-! ### The foreign definitions of our declarations (PR 21's second review) -/

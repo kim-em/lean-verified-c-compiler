@@ -3660,9 +3660,9 @@ MUTATIONS += [
     dict(id="imagecheck-no-align",
          what="ImageCheck.model: our pieces' alignment is not checked (no alignErrors of placements)",
          file=IMGCHECK,
-         hunks=[("    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours) ++\n"
+         hunks=[("    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++\n"
                  "    (alignErrors (placements units ours)).map .image\n",
-                 "    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours)\n")],
+                 "    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc])\n")],
          test=(IMGTESTS, "model_piece_align")),
     dict(id="cunit-drop-align",
          what="CUnit.unitOfObj: the compiled sections' alignment is not carried to the check",
@@ -4457,6 +4457,19 @@ MUTATIONS += [
 ]
 
 
+# PR 21's eighth review (lane R8).
+MUTATIONS += [
+    dict(id="r8-model-order",
+         what="ImageCheck.model: the foreign component is linked before our units (fc :: ours), not in Main.LinkedFrom's order",
+         file=IMGCHECK,
+         hunks=[("symTypeProblems syms (ours ++ [fc]) ++", "symTypeProblems syms (fc :: ours) ++"),
+                ("  match link (ours ++ [fc]) envRet with", "  match link (fc :: ours) envRet with"),
+                ("      link (ours ++ [fc]) envRet = .ok L := by", "      link (fc :: ours) envRet = .ok L := by"),
+                ("        link (ours ++ [fc]) envRet = .ok L) ∧", "        link (fc :: ours) envRet = .ok L) ∧")],
+         test=(IMGTESTS, "model_linkedFrom_order")),
+]
+
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]
@@ -4887,3 +4900,4 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+

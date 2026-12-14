@@ -393,7 +393,7 @@ units** and **the declared foreign components**:
   no value (PR 18's fifth review);
 * our symbols' ELF types (`symTypeProblems`, in `model`): for every name
   our units define whose winner in the link model (`Link.winner` over
-  `fc :: ours`) is ours, the image's symbol has the winner's type,
+  `ours ++ [fc]`) is ours, the image's symbol has the winner's type,
   `STT_FUNC` or `STT_OBJECT`. The winner is the model's, not found by
   address: a weak object label at the end of one unit's piece may share
   its address with a strong function of the next (PR 18's fourth and
@@ -435,8 +435,10 @@ nothing; `pieceMapped_spec` and `bssOk_spec` give the byte-wise facts
 `check_initMem` uses.
 
 `checkFile_nil`: a file that passes parses, its loader view is `R`, and
-`L` is the exact result of `model` (with no problem): the link of a
-foreign component and our units placed by `place`; `check L R = []`, and
+`L` is the exact result of `model` (with no problem): the link of our
+units placed by `place` and then a foreign component (`ours ++ [fc]`,
+the order of `Main.LinkedFrom`: compiled units first; PR 21's eighth
+review, `ImageTests.model_linkedFrom_order`); `check L R = []`, and
 the relocation, read-back and `imageProblems` lists are empty. Hence
 `L.wfErrors = []`, `InitMem L R.dataByte`, no code mapped as data by a
 section or by a segment (nor writable), no writable or executable
@@ -627,12 +629,13 @@ environment's return addresses outside the image.
 
 ### Weak ties (a restriction)
 
-`checkFile_nil` describes the link `fc :: ours` (the image's foreign part
-first), but `SepCompCorrect` links our compiled units first. The two
-resolve every name alike except a tie between weak definitions, where
-the linker takes the first in link order. The image's symbol table shows
-only the winner, so the check cannot recover the order in which `ld`
-saw the losers. It therefore refuses a name with a weak definition in
+`checkFile_nil` describes the link `ours ++ [fc]` (our units first, the
+order of `Main.LinkedFrom` and `SepCompCorrect`), but the image's linker
+may have seen the foreign objects first (`crt1.o` before ours, say). The
+two orders resolve every name alike except a tie between weak
+definitions, where the linker takes the first in link order. The image's
+symbol table shows only the winner, so the check cannot recover the
+order in which `ld` saw the losers. It therefore refuses a name with a weak definition in
 one of our units whose image symbol is a weak foreign one (`weakTies`,
 `Problem.weakTie`): with our units first, ours would have won. Every
 other case agrees in both orders: a strong definition wins in any order

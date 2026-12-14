@@ -85,8 +85,9 @@ A declared foreign function must be a function the image defines outside
 our pieces (`foreignMissing`).
 
 `checkFile_nil`: a file passing the check parses, its image is `R`, `L`
-is exactly `model`'s result (the link of a foreign component and our
-units as `place` puts them), every problem list is empty, `L.wfErrors =
+is exactly `model`'s result (the link of our units as `place` puts them
+and then a foreign component, `ours ++ [fc]`: the order of `Main.LinkedFrom`,
+compiled units before the foreign components; PR 21's eighth review), every problem list is empty, `L.wfErrors =
 []` (the `wf` part of `Link.LinkLoaded`), the data the loader maps from
 the file is `L`'s initial memory (`InitMem`, the `init` part), none of
 `L`'s code is mapped as data by a section or a segment (the image's part
@@ -450,9 +451,9 @@ def model (f : Elf.File) (R : RawImage) (units : List CompiledUnit) (foreign : L
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
-    weakTies fsyms weakOurs ++ symTypeProblems syms (fc :: ours) ++
+    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
-  match link (fc :: ours) envRet with
+  match link (ours ++ [fc]) envRet with
   | .ok L => pure (missing, L)
   | .error es => throw (missing ++ es.map .link)
 
@@ -819,12 +820,14 @@ theorem model_error_ne_nil {f : Elf.File} {R : RawImage} {units : List CompiledU
       · rename_i hl; intro h; cases h; have := link_error_ne_nil hl; simp_all
     · intro h; cases h; simp
 
-/-- A successful model is the link of a foreign component and the
-placement of our units (`place`), in that order. -/
+/-- A successful model is the link of the placement of our units
+(`place`) and a foreign component, in that order (`ours ++ [fc]`): the
+order `Main.LinkedFrom` links the compiled units and the foreign
+components in (PR 21's eighth review). -/
 theorem model_link {f : Elf.File} {R : RawImage} {units : List CompiledUnit} {foreign : List ForeignFn}
     {envRet : Label} {ps : List Problem} {L : Linked} (h : model f R units foreign envRet = .ok (ps, L)) :
     ∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
-      link (fc :: ours) envRet = .ok L := by
+      link (ours ++ [fc]) envRet = .ok L := by
   unfold model at h
   cases hu : units.mapM (place f.sections f.definedSymbols) with
   | error e => simp [hu, bind, Except.bind, Except.mapError] at h
@@ -999,8 +1002,9 @@ theorem entryProblems_nil {syms : List Elf.Symbol} {R : RawImage} {L : Linked} {
 
 /-- **A file passing the check** parses to `f`, its image is `R`, and `L`
 is the model of the file built from our units and the declared foreign
-components (`model`, with no problem): the link of a foreign component
-and our units placed in the image (`place`). Every other check passed:
+components (`model`, with no problem): the link of our units placed in
+the image (`place`) and then a foreign component (`ours ++ [fc]`, the
+order of `Main.LinkedFrom`). Every other check passed:
 `LinkCheck.check` (so the loader's data from the file is `L`'s initial
 memory, the `init` part of `Link.LinkLoaded`, `LinkCheck.check_initMem`,
 and `L`'s code is not mapped as data by the sections,
@@ -1018,7 +1022,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
     (h : checkFile b listing units foreign envRet start iface = []) :
     ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
-        link (fc :: ours) envRet = .ok L) ∧
+        link (ours ++ [fc]) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
       imageProblems f R L start = [] ∧
       L.wfErrors = [] ∧ InitMem L R.dataByte ∧
