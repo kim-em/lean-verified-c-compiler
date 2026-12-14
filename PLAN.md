@@ -53,7 +53,10 @@ companions' public types live in this repository, and are proved.
 profile, agreed with the companions. Each decision has a single owning
 repository:
 - **Floating point:**
-  - the C dialect, and MXCSR at its default for every covered execution;
+  - the C dialect, and the MXCSR control bits at their default
+    whenever compiled code has control (foreign code may change and
+    restore them, as the psABI allows), as a premise on concrete
+    executions;
   - which NaN bits each producing operation may yield, preserved
     unchanged through stores, `memcpy` and `signbit`;
   - the distinction between ordinary C's undefined out-of-range
