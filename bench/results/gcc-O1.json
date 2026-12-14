@@ -1,8 +1,12 @@
 {
  "schema": "lvcc-bench-results/1",
  "tag": "gcc-O1",
- "date": "2026-12-12T07:06:05Z",
+ "date": "2026-12-14T05:38:25Z",
  "cc": "gcc",
+ "cc_argv": [
+  "gcc"
+ ],
+ "cc_resolved": "gcc",
  "cc_version": "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)",
  "cflags": [
   "-O1"
@@ -10,29 +14,46 @@
  "ldflags": [],
  "host": {
   "machine": "x86_64",
-  "kernel": "6.12.116-143.222.amzn2023.x86_64",
+  "kernel": "6.12.120-145.219.amzn2023.x86_64",
   "cpu_model": "AMD EPYC 9R14",
-  "os": "Amazon Linux 2023.12.20261204",
+  "os": "Amazon Linux 2023.12.20261211",
   "libc": "glibc 2.34",
+  "libc_release": "glibc-2.34-231.amzn2023.0.8.x86_64",
+  "machine_id": "cca2b18fb3d40396b88369eb59722628",
   "pinned_cpu": 8,
   "online_cpus": 192,
   "loadavg_start": [
-   226.28,
-   163.19,
-   150.08
+   0.0,
+   0.03,
+   0.15
   ],
   "loadavg_end": [
-   247.13,
-   198.08,
-   165.69
+   0.94,
+   0.45,
+   0.3
   ]
  },
  "protocol": {
+  "version": 3,
+  "mode": "target",
   "metric": "wall-clock seconds of the whole process",
   "statistic": "median",
   "reps": 5,
   "warmup": 1,
   "size_only": false,
+  "workloads": "all",
+  "compile_reps": 3,
+  "compile_input": null,
+  "manifest": "tests/MANIFEST",
+  "inputs": {
+   "manifest_sha256": "8f02fed132a0be19bcf4ffe8bebfbbe2e09587b5320c6e0bf964db2c9fcd2eb6",
+   "repo": {
+    "bench/embench/harness.c": "8cf7ecf296c83006e63e3c5a674fcbae209424b91a73ad7bfeee58bf4f855c55",
+    "bench/embench/support.h": "ee704361a284a55adb1ae753890ba534927986eed811df674a4c897c1c0b0847",
+    "bench/lua/objects.lua": "7f139cc27bed10a579c9dbd0b7aa97ddef021c220a40da9ba2584f37ed0a0599",
+    "bench/lua/tables.lua": "86d2755427d07aa500ce5405fbb87e88a9a6bd8b94dd25330ece45a9a79f516c"
+   }
+  },
   "doc": "docs/BENCHMARKS.md"
  },
  "workloads": {
@@ -44,7 +65,7 @@
     "0x0",
     "0x0",
     "0x66",
-    "20000",
+    "400000",
     "7",
     "1",
     "2000"
@@ -69,37 +90,37 @@
    },
    "compile": {
     "core_list_join.c": {
-     "seconds": 0.1289,
-     "max_rss_kib": 24784
+     "seconds": 0.0435,
+     "max_rss_kib": 23284
     },
     "core_main.c": {
-     "seconds": 0.1216,
-     "max_rss_kib": 26416
+     "seconds": 0.0417,
+     "max_rss_kib": 26352
     },
     "core_matrix.c": {
-     "seconds": 0.1195,
-     "max_rss_kib": 23208
+     "seconds": 0.0386,
+     "max_rss_kib": 23236
     },
     "core_state.c": {
-     "seconds": 0.1009,
-     "max_rss_kib": 23404
+     "seconds": 0.0316,
+     "max_rss_kib": 23232
     },
     "core_util.c": {
-     "seconds": 0.1002,
-     "max_rss_kib": 23276
+     "seconds": 0.0246,
+     "max_rss_kib": 23344
     },
     "core_portme.c": {
-     "seconds": 0.0782,
-     "max_rss_kib": 21728
+     "seconds": 0.0216,
+     "max_rss_kib": 21744
     }
    },
-   "link_seconds": 0.0673,
+   "link_seconds": 0.0157,
    "validation_run": {
     "args": [
      "0x3415",
      "0x3415",
      "0x66",
-     "2000",
+     "400000",
      "7",
      "1",
      "2000"
@@ -108,20 +129,20 @@
    },
    "check": "ok",
    "runtime": {
-    "median": 1.544871,
-    "min": 1.493834,
-    "max": 1.68206,
-    "mean": 1.558473,
-    "stdev": 0.073186,
-    "rel_spread": 0.1218,
-    "cpu_median": 0.779089,
-    "max_rss_kib": 17072,
+    "median": 14.223256,
+    "min": 14.05904,
+    "max": 14.256658,
+    "mean": 14.17205,
+    "stdev": 0.09364,
+    "rel_spread": 0.0139,
+    "cpu_median": 14.219287,
+    "max_rss_kib": 9300,
     "samples": [
-     1.555292,
-     1.68206,
-     1.493834,
-     1.516308,
-     1.544871
+     14.223256,
+     14.238949,
+     14.256658,
+     14.082347,
+     14.05904
     ]
    }
   },
@@ -132,49 +153,49 @@
    "args": [],
    "size": {
     "exe": {
-     "text": 2704,
-     "rodata": 143,
-     "eh_frame": 664,
-     "data": 584,
-     "bss": 3168,
-     "load_memsz": 9057,
-     "load_filesz": 5873
+     "text": 2830,
+     "rodata": 199,
+     "eh_frame": 672,
+     "data": 608,
+     "bss": 3176,
+     "load_memsz": 9449,
+     "load_filesz": 6249
     },
     "obj": {
-     "text": 2338,
-     "rodata": 127,
-     "eh_frame": 464,
+     "text": 2416,
+     "rodata": 183,
+     "eh_frame": 472,
      "data": 4,
-     "bss": 3136
+     "bss": 3144
     }
    },
    "compile": {
     "md5.c": {
-     "seconds": 0.1462,
-     "max_rss_kib": 23340
+     "seconds": 0.0395,
+     "max_rss_kib": 23304
     },
     "harness.c": {
-     "seconds": 0.1029,
-     "max_rss_kib": 23244
+     "seconds": 0.0245,
+     "max_rss_kib": 23180
     }
    },
-   "link_seconds": 0.0526,
+   "link_seconds": 0.0148,
    "check": "ok",
    "runtime": {
-    "median": 1.06873,
-    "min": 1.049072,
-    "max": 1.080116,
-    "mean": 1.067108,
-    "stdev": 0.011736,
-    "rel_spread": 0.029,
-    "cpu_median": 0.529728,
-    "max_rss_kib": 17072,
+    "median": 0.410781,
+    "min": 0.410133,
+    "max": 0.410879,
+    "mean": 0.410601,
+    "stdev": 0.000327,
+    "rel_spread": 0.0018,
+    "cpu_median": 0.409713,
+    "max_rss_kib": 9328,
     "samples": [
-     1.049072,
-     1.06873,
-     1.063912,
-     1.080116,
-     1.073711
+     0.41083,
+     0.410879,
+     0.410133,
+     0.410383,
+     0.410781
     ]
    }
   },
@@ -185,49 +206,49 @@
    "args": [],
    "size": {
     "exe": {
-     "text": 1256,
-     "rodata": 143,
-     "eh_frame": 584,
-     "data": 576,
-     "bss": 9040,
-     "load_memsz": 13313,
-     "load_filesz": 4249
+     "text": 1382,
+     "rodata": 199,
+     "eh_frame": 592,
+     "data": 600,
+     "bss": 9048,
+     "load_memsz": 13681,
+     "load_filesz": 4633
     },
     "obj": {
-     "text": 906,
-     "rodata": 127,
-     "eh_frame": 392,
+     "text": 984,
+     "rodata": 183,
+     "eh_frame": 400,
      "data": 4,
-     "bss": 9024
+     "bss": 9032
     }
    },
    "compile": {
     "tarfind.c": {
-     "seconds": 0.0976,
-     "max_rss_kib": 23328
+     "seconds": 0.0299,
+     "max_rss_kib": 23344
     },
     "harness.c": {
-     "seconds": 0.091,
-     "max_rss_kib": 23236
+     "seconds": 0.0242,
+     "max_rss_kib": 23288
     }
    },
-   "link_seconds": 0.0558,
+   "link_seconds": 0.0148,
    "check": "ok",
    "runtime": {
-    "median": 0.931715,
-    "min": 0.931245,
-    "max": 0.949452,
-    "mean": 0.938407,
-    "stdev": 0.009421,
-    "rel_spread": 0.0195,
-    "cpu_median": 0.460445,
-    "max_rss_kib": 17072,
+    "median": 0.400955,
+    "min": 0.400768,
+    "max": 0.40164,
+    "mean": 0.401152,
+    "stdev": 0.000408,
+    "rel_spread": 0.0022,
+    "cpu_median": 0.399867,
+    "max_rss_kib": 9336,
     "samples": [
-     0.931657,
-     0.931245,
-     0.947967,
-     0.949452,
-     0.931715
+     0.400854,
+     0.401542,
+     0.40164,
+     0.400768,
+     0.400955
     ]
    }
   },
@@ -238,49 +259,49 @@
    "args": [],
    "size": {
     "exe": {
-     "text": 1871,
-     "rodata": 143,
-     "eh_frame": 656,
-     "data": 1348,
-     "bss": 216,
-     "load_memsz": 5945,
-     "load_filesz": 5709
+     "text": 1997,
+     "rodata": 199,
+     "eh_frame": 664,
+     "data": 1372,
+     "bss": 224,
+     "load_memsz": 6345,
+     "load_filesz": 6101
     },
     "obj": {
-     "text": 1521,
-     "rodata": 127,
-     "eh_frame": 456,
+     "text": 1599,
+     "rodata": 183,
+     "eh_frame": 464,
      "data": 748,
-     "bss": 184
+     "bss": 192
     }
    },
    "compile": {
     "depthconv.c": {
-     "seconds": 0.1019,
-     "max_rss_kib": 23256
+     "seconds": 0.035,
+     "max_rss_kib": 23340
     },
     "harness.c": {
-     "seconds": 0.0982,
-     "max_rss_kib": 23184
+     "seconds": 0.0246,
+     "max_rss_kib": 23244
     }
    },
-   "link_seconds": 0.0526,
+   "link_seconds": 0.0149,
    "check": "ok",
    "runtime": {
-    "median": 0.95993,
-    "min": 0.949555,
-    "max": 0.990617,
-    "mean": 0.96771,
-    "stdev": 0.016865,
-    "rel_spread": 0.0428,
-    "cpu_median": 0.466674,
-    "max_rss_kib": 17072,
+    "median": 0.417676,
+    "min": 0.41747,
+    "max": 0.417739,
+    "mean": 0.417647,
+    "stdev": 0.000104,
+    "rel_spread": 0.0006,
+    "cpu_median": 0.416595,
+    "max_rss_kib": 9336,
     "samples": [
-     0.979673,
-     0.949555,
-     0.958777,
-     0.990617,
-     0.95993
+     0.417676,
+     0.417654,
+     0.417739,
+     0.41747,
+     0.417697
     ]
    }
   },
@@ -311,11 +332,11 @@
    },
    "compile": {
     "nbody.gcc": {
-     "seconds": 0.1181,
-     "max_rss_kib": 26280
+     "seconds": 0.0383,
+     "max_rss_kib": 26352
     }
    },
-   "link_seconds": 0.0612,
+   "link_seconds": 0.0183,
    "reference_check": {
     "args": [
      "1000"
@@ -325,20 +346,20 @@
    },
    "check": "ok",
    "runtime": {
-    "median": 1.015351,
-    "min": 0.981484,
-    "max": 1.036179,
-    "mean": 1.013585,
-    "stdev": 0.020079,
-    "rel_spread": 0.0539,
-    "cpu_median": 0.503183,
-    "max_rss_kib": 17072,
+    "median": 0.458145,
+    "min": 0.458077,
+    "max": 0.462119,
+    "mean": 0.458941,
+    "stdev": 0.001778,
+    "rel_spread": 0.0088,
+    "cpu_median": 0.45706,
+    "max_rss_kib": 9336,
     "samples": [
-     1.021852,
-     1.015351,
-     1.013061,
-     0.981484,
-     1.036179
+     0.458077,
+     0.458283,
+     0.458083,
+     0.462119,
+     0.458145
     ]
    }
   },
@@ -369,11 +390,11 @@
    },
    "compile": {
     "fannkuchredux.gcc": {
-     "seconds": 0.1018,
-     "max_rss_kib": 23376
+     "seconds": 0.0281,
+     "max_rss_kib": 23276
     }
    },
-   "link_seconds": 0.0602,
+   "link_seconds": 0.0147,
    "reference_check": {
     "args": [
      "7"
@@ -383,20 +404,20 @@
    },
    "check": "ok",
    "runtime": {
-    "median": 0.401351,
-    "min": 0.389592,
-    "max": 0.405542,
-    "mean": 0.398099,
-    "stdev": 0.00789,
-    "rel_spread": 0.0397,
-    "cpu_median": 0.192853,
-    "max_rss_kib": 17072,
+    "median": 0.179015,
+    "min": 0.17868,
+    "max": 0.17939,
+    "mean": 0.179046,
+    "stdev": 0.000276,
+    "rel_spread": 0.004,
+    "cpu_median": 0.177975,
+    "max_rss_kib": 9344,
     "samples": [
-     0.401351,
-     0.389649,
-     0.389592,
-     0.405542,
-     0.404362
+     0.179015,
+     0.17939,
+     0.178915,
+     0.179229,
+     0.17868
     ]
    }
   },
@@ -427,11 +448,11 @@
    },
    "compile": {
     "spectralnorm.gcc-8.gcc": {
-     "seconds": 0.1032,
-     "max_rss_kib": 26376
+     "seconds": 0.0341,
+     "max_rss_kib": 26308
     }
    },
-   "link_seconds": 0.058,
+   "link_seconds": 0.0184,
    "reference_check": {
     "args": [
      "100"
@@ -441,20 +462,20 @@
    },
    "check": "ok",
    "runtime": {
-    "median": 0.929606,
-    "min": 0.919607,
-    "max": 0.960452,
-    "mean": 0.93557,
-    "stdev": 0.016747,
-    "rel_spread": 0.0439,
-    "cpu_median": 0.45827,
-    "max_rss_kib": 17072,
+    "median": 0.421873,
+    "min": 0.421812,
+    "max": 0.422044,
+    "mean": 0.421917,
+    "stdev": 0.000114,
+    "rel_spread": 0.0006,
+    "cpu_median": 0.420858,
+    "max_rss_kib": 9348,
     "samples": [
-     0.960452,
-     0.929606,
-     0.944292,
-     0.923895,
-     0.919607
+     0.42182,
+     0.421812,
+     0.421873,
+     0.422044,
+     0.422035
     ]
    }
   },
@@ -485,11 +506,11 @@
    },
    "compile": {
     "mandelbrot.gcc-8.gcc": {
-     "seconds": 0.0791,
-     "max_rss_kib": 23312
+     "seconds": 0.0242,
+     "max_rss_kib": 23212
     }
    },
-   "link_seconds": 0.0559,
+   "link_seconds": 0.0146,
    "reference_check": {
     "args": [
      "200"
@@ -499,20 +520,20 @@
    },
    "check": "ok",
    "runtime": {
-    "median": 1.173992,
-    "min": 1.157257,
-    "max": 1.193657,
-    "mean": 1.174196,
-    "stdev": 0.015595,
-    "rel_spread": 0.031,
-    "cpu_median": 0.580698,
-    "max_rss_kib": 21680,
+    "median": 0.527746,
+    "min": 0.527669,
+    "max": 0.527956,
+    "mean": 0.527776,
+    "stdev": 0.000109,
+    "rel_spread": 0.0005,
+    "cpu_median": 0.526714,
+    "max_rss_kib": 14936,
     "samples": [
-     1.173992,
-     1.185374,
-     1.193657,
-     1.157257,
-     1.1607
+     0.527669,
+     0.527722,
+     0.527789,
+     0.527956,
+     0.527746
     ]
    }
   },
@@ -543,11 +564,11 @@
    },
    "compile": {
     "fasta.gcc": {
-     "seconds": 0.1103,
-     "max_rss_kib": 24752
+     "seconds": 0.0325,
+     "max_rss_kib": 23316
     }
    },
-   "link_seconds": 0.0446,
+   "link_seconds": 0.015,
    "reference_check": {
     "args": [
      "1000"
@@ -557,20 +578,20 @@
    },
    "check": "ok",
    "runtime": {
-    "median": 0.889231,
-    "min": 0.878449,
-    "max": 0.898748,
-    "mean": 0.889775,
-    "stdev": 0.007725,
-    "rel_spread": 0.0228,
-    "cpu_median": 0.443375,
-    "max_rss_kib": 73904,
+    "median": 0.399052,
+    "min": 0.398804,
+    "max": 0.399331,
+    "mean": 0.399079,
+    "stdev": 0.000191,
+    "rel_spread": 0.0013,
+    "cpu_median": 0.397892,
+    "max_rss_kib": 16976,
     "samples": [
-     0.889231,
-     0.894789,
-     0.887658,
-     0.898748,
-     0.878449
+     0.399052,
+     0.399331,
+     0.39905,
+     0.398804,
+     0.399157
     ]
    }
   },
@@ -601,11 +622,11 @@
    },
    "compile": {
     "binarytrees.gcc": {
-     "seconds": 0.0844,
-     "max_rss_kib": 73904
+     "seconds": 0.0314,
+     "max_rss_kib": 24840
     }
    },
-   "link_seconds": 0.0643,
+   "link_seconds": 0.0187,
    "reference_check": {
     "args": [
      "10"
@@ -615,20 +636,20 @@
    },
    "check": "ok",
    "runtime": {
-    "median": 0.588803,
-    "min": 0.570303,
-    "max": 0.598725,
-    "mean": 0.58459,
-    "stdev": 0.012675,
-    "rel_spread": 0.0483,
-    "cpu_median": 0.290635,
-    "max_rss_kib": 73904,
+    "median": 0.259282,
+    "min": 0.258655,
+    "max": 0.26081,
+    "mean": 0.259498,
+    "stdev": 0.000881,
+    "rel_spread": 0.0083,
+    "cpu_median": 0.258131,
+    "max_rss_kib": 16980,
     "samples": [
-     0.588803,
-     0.598725,
-     0.572247,
-     0.59287,
-     0.570303
+     0.26081,
+     0.258655,
+     0.259918,
+     0.259282,
+     0.258827
     ]
    }
   },
@@ -645,16 +666,16 @@
    "size": {
     "exe": {
      "text": 669462,
-     "rodata": 115473,
+     "rodata": 115377,
      "eh_frame": 103912,
      "data": 13821,
      "bss": 4680,
-     "load_memsz": 912673,
-     "load_filesz": 907990
+     "load_memsz": 912577,
+     "load_filesz": 907894
     },
     "obj": {
      "text": 668488,
-     "rodata": 116599,
+     "rodata": 116519,
      "eh_frame": 88624,
      "data": 12885,
      "bss": 4612
@@ -662,31 +683,31 @@
    },
    "compile": {
     "sqlite3.c": {
-     "seconds": 20.4087,
-     "max_rss_kib": 342360
+     "seconds": 7.7334,
+     "max_rss_kib": 342408
     },
     "speedtest1.c": {
-     "seconds": 0.5186,
-     "max_rss_kib": 73904
+     "seconds": 0.2064,
+     "max_rss_kib": 37092
     }
    },
-   "link_seconds": 0.0865,
+   "link_seconds": 0.0278,
    "check": "ok",
    "runtime": {
-    "median": 1.377333,
-    "min": 1.34077,
-    "max": 1.393777,
-    "mean": 1.366115,
-    "stdev": 0.024032,
-    "rel_spread": 0.0385,
-    "cpu_median": 0.674187,
-    "max_rss_kib": 73904,
+    "median": 0.591666,
+    "min": 0.588303,
+    "max": 0.595372,
+    "mean": 0.591527,
+    "stdev": 0.002554,
+    "rel_spread": 0.0119,
+    "cpu_median": 0.590328,
+    "max_rss_kib": 37292,
     "samples": [
-     1.340839,
-     1.34077,
-     1.377859,
-     1.377333,
-     1.393777
+     0.591697,
+     0.591666,
+     0.595372,
+     0.588303,
+     0.590597
     ]
    }
   },
@@ -718,155 +739,155 @@
    },
    "compile": {
     "lapi.c": {
-     "seconds": 0.4258,
-     "max_rss_kib": 73904
+     "seconds": 0.1505,
+     "max_rss_kib": 30872
     },
     "lcode.c": {
-     "seconds": 0.3647,
-     "max_rss_kib": 73904
+     "seconds": 0.1415,
+     "max_rss_kib": 32556
     },
     "lctype.c": {
-     "seconds": 0.0509,
-     "max_rss_kib": 73904
+     "seconds": 0.0129,
+     "max_rss_kib": 16996
     },
     "ldebug.c": {
-     "seconds": 0.2603,
-     "max_rss_kib": 73904
+     "seconds": 0.0918,
+     "max_rss_kib": 27844
     },
     "ldo.c": {
-     "seconds": 0.263,
-     "max_rss_kib": 73904
+     "seconds": 0.103,
+     "max_rss_kib": 27940
     },
     "ldump.c": {
-     "seconds": 0.113,
-     "max_rss_kib": 73904
+     "seconds": 0.035,
+     "max_rss_kib": 24892
     },
     "lfunc.c": {
-     "seconds": 0.1213,
-     "max_rss_kib": 73904
+     "seconds": 0.0402,
+     "max_rss_kib": 24812
     },
     "lgc.c": {
-     "seconds": 0.352,
-     "max_rss_kib": 73904
+     "seconds": 0.1395,
+     "max_rss_kib": 30916
     },
     "llex.c": {
-     "seconds": 0.2208,
-     "max_rss_kib": 73904
+     "seconds": 0.0844,
+     "max_rss_kib": 27924
     },
     "lmem.c": {
-     "seconds": 0.1016,
-     "max_rss_kib": 73904
+     "seconds": 0.0285,
+     "max_rss_kib": 23216
     },
     "lobject.c": {
-     "seconds": 0.2089,
-     "max_rss_kib": 73904
+     "seconds": 0.0727,
+     "max_rss_kib": 29340
     },
     "lopcodes.c": {
-     "seconds": 0.0483,
-     "max_rss_kib": 73904
+     "seconds": 0.013,
+     "max_rss_kib": 16996
     },
     "lparser.c": {
-     "seconds": 0.3808,
-     "max_rss_kib": 73904
+     "seconds": 0.1467,
+     "max_rss_kib": 30980
     },
     "lstate.c": {
-     "seconds": 0.1462,
-     "max_rss_kib": 73904
+     "seconds": 0.0472,
+     "max_rss_kib": 24744
     },
     "lstring.c": {
-     "seconds": 0.1342,
-     "max_rss_kib": 73904
+     "seconds": 0.0457,
+     "max_rss_kib": 24808
     },
     "ltable.c": {
-     "seconds": 0.256,
-     "max_rss_kib": 73904
+     "seconds": 0.0903,
+     "max_rss_kib": 29404
     },
     "ltm.c": {
-     "seconds": 0.1378,
-     "max_rss_kib": 73904
+     "seconds": 0.047,
+     "max_rss_kib": 24748
     },
     "lundump.c": {
-     "seconds": 0.1446,
-     "max_rss_kib": 73904
+     "seconds": 0.047,
+     "max_rss_kib": 26440
     },
     "lvm.c": {
-     "seconds": 0.7528,
-     "max_rss_kib": 73904
+     "seconds": 0.3073,
+     "max_rss_kib": 54012
     },
     "lzio.c": {
-     "seconds": 0.0673,
-     "max_rss_kib": 73904
+     "seconds": 0.0233,
+     "max_rss_kib": 23216
     },
     "lauxlib.c": {
-     "seconds": 0.2839,
-     "max_rss_kib": 73904
+     "seconds": 0.1027,
+     "max_rss_kib": 27868
     },
     "lbaselib.c": {
-     "seconds": 0.1692,
-     "max_rss_kib": 73904
+     "seconds": 0.0607,
+     "max_rss_kib": 24824
     },
     "lcorolib.c": {
-     "seconds": 0.1086,
-     "max_rss_kib": 73904
+     "seconds": 0.032,
+     "max_rss_kib": 23236
     },
     "ldblib.c": {
-     "seconds": 0.1767,
-     "max_rss_kib": 73904
+     "seconds": 0.0562,
+     "max_rss_kib": 24744
     },
     "liolib.c": {
-     "seconds": 0.2147,
-     "max_rss_kib": 73904
+     "seconds": 0.0793,
+     "max_rss_kib": 26384
     },
     "lmathlib.c": {
-     "seconds": 0.1728,
-     "max_rss_kib": 73904
+     "seconds": 0.0614,
+     "max_rss_kib": 29408
     },
     "loadlib.c": {
-     "seconds": 0.134,
-     "max_rss_kib": 73904
+     "seconds": 0.051,
+     "max_rss_kib": 24768
     },
     "loslib.c": {
-     "seconds": 0.1347,
-     "max_rss_kib": 73904
+     "seconds": 0.0445,
+     "max_rss_kib": 24736
     },
     "lstrlib.c": {
-     "seconds": 0.4571,
-     "max_rss_kib": 73904
+     "seconds": 0.1701,
+     "max_rss_kib": 34136
     },
     "ltablib.c": {
-     "seconds": 0.1376,
-     "max_rss_kib": 73904
+     "seconds": 0.0501,
+     "max_rss_kib": 24824
     },
     "lutf8lib.c": {
-     "seconds": 0.1356,
-     "max_rss_kib": 73904
+     "seconds": 0.0447,
+     "max_rss_kib": 24764
     },
     "linit.c": {
-     "seconds": 0.0607,
-     "max_rss_kib": 73904
+     "seconds": 0.0177,
+     "max_rss_kib": 20120
     },
     "lua.c": {
-     "seconds": 0.1788,
-     "max_rss_kib": 73904
+     "seconds": 0.0598,
+     "max_rss_kib": 26444
     }
    },
-   "link_seconds": 0.1042,
+   "link_seconds": 0.0261,
    "check": "ok",
    "runtime": {
-    "median": 0.934918,
-    "min": 0.907779,
-    "max": 0.974769,
-    "mean": 0.938051,
-    "stdev": 0.02395,
-    "rel_spread": 0.0717,
-    "cpu_median": 0.458391,
-    "max_rss_kib": 73904,
+    "median": 0.366786,
+    "min": 0.364392,
+    "max": 0.36831,
+    "mean": 0.366639,
+    "stdev": 0.001416,
+    "rel_spread": 0.0107,
+    "cpu_median": 0.365642,
+    "max_rss_kib": 17020,
     "samples": [
-     0.907779,
-     0.934918,
-     0.974769,
-     0.939093,
-     0.933697
+     0.366786,
+     0.364392,
+     0.36831,
+     0.367041,
+     0.366668
     ]
    }
   },
@@ -898,155 +919,155 @@
    },
    "compile": {
     "lapi.c": {
-     "seconds": 0.4028,
-     "max_rss_kib": 73904
+     "seconds": 0.1505,
+     "max_rss_kib": 30976
     },
     "lcode.c": {
-     "seconds": 0.3749,
-     "max_rss_kib": 73904
+     "seconds": 0.1422,
+     "max_rss_kib": 32564
     },
     "lctype.c": {
-     "seconds": 0.0434,
-     "max_rss_kib": 73904
+     "seconds": 0.0128,
+     "max_rss_kib": 17020
     },
     "ldebug.c": {
-     "seconds": 0.232,
-     "max_rss_kib": 73904
+     "seconds": 0.0916,
+     "max_rss_kib": 27916
     },
     "ldo.c": {
-     "seconds": 0.2662,
-     "max_rss_kib": 73904
+     "seconds": 0.1024,
+     "max_rss_kib": 27848
     },
     "ldump.c": {
-     "seconds": 0.1085,
-     "max_rss_kib": 73904
+     "seconds": 0.0352,
+     "max_rss_kib": 24808
     },
     "lfunc.c": {
-     "seconds": 0.1397,
-     "max_rss_kib": 73904
+     "seconds": 0.0399,
+     "max_rss_kib": 24780
     },
     "lgc.c": {
-     "seconds": 0.3936,
-     "max_rss_kib": 73904
+     "seconds": 0.1398,
+     "max_rss_kib": 31048
     },
     "llex.c": {
-     "seconds": 0.2128,
-     "max_rss_kib": 73904
+     "seconds": 0.0847,
+     "max_rss_kib": 27924
     },
     "lmem.c": {
-     "seconds": 0.0828,
-     "max_rss_kib": 73904
+     "seconds": 0.0283,
+     "max_rss_kib": 23196
     },
     "lobject.c": {
-     "seconds": 0.2194,
-     "max_rss_kib": 73904
+     "seconds": 0.0726,
+     "max_rss_kib": 29340
     },
     "lopcodes.c": {
-     "seconds": 0.0467,
-     "max_rss_kib": 73904
+     "seconds": 0.0131,
+     "max_rss_kib": 17020
     },
     "lparser.c": {
-     "seconds": 0.3916,
-     "max_rss_kib": 73904
+     "seconds": 0.147,
+     "max_rss_kib": 30932
     },
     "lstate.c": {
-     "seconds": 0.1419,
-     "max_rss_kib": 73904
+     "seconds": 0.0471,
+     "max_rss_kib": 24764
     },
     "lstring.c": {
-     "seconds": 0.1472,
-     "max_rss_kib": 73904
+     "seconds": 0.0455,
+     "max_rss_kib": 24800
     },
     "ltable.c": {
-     "seconds": 0.2367,
-     "max_rss_kib": 73904
+     "seconds": 0.0908,
+     "max_rss_kib": 27880
     },
     "ltm.c": {
-     "seconds": 0.1426,
-     "max_rss_kib": 73904
+     "seconds": 0.0472,
+     "max_rss_kib": 24764
     },
     "lundump.c": {
-     "seconds": 0.1214,
-     "max_rss_kib": 73904
+     "seconds": 0.0468,
+     "max_rss_kib": 24868
     },
     "lvm.c": {
-     "seconds": 0.7772,
-     "max_rss_kib": 73904
+     "seconds": 0.3081,
+     "max_rss_kib": 54100
     },
     "lzio.c": {
-     "seconds": 0.0795,
-     "max_rss_kib": 73904
+     "seconds": 0.0234,
+     "max_rss_kib": 23228
     },
     "lauxlib.c": {
-     "seconds": 0.2626,
-     "max_rss_kib": 73904
+     "seconds": 0.1027,
+     "max_rss_kib": 27884
     },
     "lbaselib.c": {
-     "seconds": 0.1808,
-     "max_rss_kib": 73904
+     "seconds": 0.0608,
+     "max_rss_kib": 24740
     },
     "lcorolib.c": {
-     "seconds": 0.1023,
-     "max_rss_kib": 73904
+     "seconds": 0.0323,
+     "max_rss_kib": 23208
     },
     "ldblib.c": {
-     "seconds": 0.1669,
-     "max_rss_kib": 73904
+     "seconds": 0.0556,
+     "max_rss_kib": 24692
     },
     "liolib.c": {
-     "seconds": 0.2209,
-     "max_rss_kib": 73904
+     "seconds": 0.0787,
+     "max_rss_kib": 26476
     },
     "lmathlib.c": {
-     "seconds": 0.1935,
-     "max_rss_kib": 73904
+     "seconds": 0.0612,
+     "max_rss_kib": 29460
     },
     "loadlib.c": {
-     "seconds": 0.147,
-     "max_rss_kib": 73904
+     "seconds": 0.0511,
+     "max_rss_kib": 24840
     },
     "loslib.c": {
-     "seconds": 0.1228,
-     "max_rss_kib": 73904
+     "seconds": 0.0443,
+     "max_rss_kib": 24816
     },
     "lstrlib.c": {
-     "seconds": 0.4531,
-     "max_rss_kib": 73904
+     "seconds": 0.1698,
+     "max_rss_kib": 34100
     },
     "ltablib.c": {
-     "seconds": 0.148,
-     "max_rss_kib": 73904
+     "seconds": 0.0505,
+     "max_rss_kib": 24788
     },
     "lutf8lib.c": {
-     "seconds": 0.1247,
-     "max_rss_kib": 73904
+     "seconds": 0.0447,
+     "max_rss_kib": 24832
     },
     "linit.c": {
-     "seconds": 0.0741,
-     "max_rss_kib": 73904
+     "seconds": 0.0179,
+     "max_rss_kib": 20128
     },
     "lua.c": {
-     "seconds": 0.1776,
-     "max_rss_kib": 73904
+     "seconds": 0.0592,
+     "max_rss_kib": 26328
     }
    },
-   "link_seconds": 0.0929,
+   "link_seconds": 0.0262,
    "check": "ok",
    "runtime": {
-    "median": 1.469268,
-    "min": 1.450091,
-    "max": 1.570407,
-    "mean": 1.489693,
-    "stdev": 0.048734,
-    "rel_spread": 0.0819,
-    "cpu_median": 0.723581,
-    "max_rss_kib": 73904,
+    "median": 0.677921,
+    "min": 0.672419,
+    "max": 0.683679,
+    "mean": 0.678269,
+    "stdev": 0.005169,
+    "rel_spread": 0.0166,
+    "cpu_median": 0.676622,
+    "max_rss_kib": 17040,
     "samples": [
-     1.450091,
-     1.459525,
-     1.469268,
-     1.499175,
-     1.570407
+     0.677921,
+     0.683679,
+     0.672419,
+     0.674031,
+     0.683297
     ]
    }
   }
@@ -1067,16 +1088,17 @@
     "-o",
     "sqlite3.o"
    ],
-   "median": 21.0968,
-   "min": 21.0189,
-   "max": 21.4854,
+   "median": 7.7416,
+   "min": 7.7215,
+   "max": 7.7651,
    "samples": [
-    21.4854,
-    21.0968,
-    21.0189
+    7.7416,
+    7.7215,
+    7.7651
    ],
-   "max_rss_kib": 342440,
-   "per_pass": "TODO: lean-cc per-pass timings"
+   "max_rss_kib": 342436,
+   "per_pass": null,
+   "per_pass_note": "the compiler does not support --time-report"
   }
  }
 }

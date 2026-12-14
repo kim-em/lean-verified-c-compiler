@@ -8,6 +8,13 @@ machine, compiler, flags, inputs and repetitions. Changing anything below
 it here, in the same PR as the change to `bench/`, and re-measure the
 baseline.
 
+Protocol changes:
+
+- **Version 3** (2026-12-14, ledger decisions 14 and 15): the pinned
+  machine is a dedicated instance (kernel, OS build and glibc release as
+  in the table below), and the idle rule allows an end load of up to 2 for
+  the benchmark's own process. The sample results were re-measured.
+
 The scripts are:
 
 | Script | Does |
@@ -23,14 +30,14 @@ current directory or in a fetched tree can be imported.
 
 | | |
 |---|---|
-| Instance | AWS EC2 `m7a.48xlarge` (KVM guest) |
+| Instance | AWS EC2 `m7a.48xlarge` (KVM guest), dedicated to the benchmarks: instance `i-0267e5889b3fe5443`, `us-west-2c`, AMI `ami-06d408b5739effba2` (`al2023-ami-2023.12.20261211.0-kernel-6.12-x86_64`) |
 | CPU | AMD EPYC 9R14 (Zen 4, family 25 model 17 stepping 1, microcode 0xa10115b), 2 sockets x 96 cores, 1 thread per core, 192 CPUs |
 | Caches | per core 32 KiB L1d, 32 KiB L1i, 1 MiB L2; 32 MiB L3 per 8-core CCX (24 instances) |
 | NUMA | 2 nodes: CPUs 0-95 and 96-191 |
 | Frequency | no cpufreq interface in the guest (frequency is controlled by the hypervisor); `/proc/cpuinfo` reports 3194 MHz |
-| OS | Amazon Linux 2023 (`Amazon Linux 2023.12.20261204`) |
-| Kernel | `6.12.116-143.222.amzn2023.x86_64` |
-| C library | glibc 2.34 (`glibc-2.34-231.amzn2023.0.7`) |
+| OS | Amazon Linux 2023 (`Amazon Linux 2023.12.20261211`) |
+| Kernel | `6.12.120-145.219.amzn2023.x86_64` |
+| C library | glibc 2.34 (`glibc-2.34-231.amzn2023.0.8`) |
 | Binutils | GNU as/ld 2.41 (`binutils-2.41-50.amzn2023.0.5`) |
 | ASLR | on (`randomize_va_space = 2`), left on |
 | THP | `madvise` |
@@ -181,10 +188,12 @@ mismatch in a record the run does not use is not.
   exceeds 5%. A protocol-grade result has no noisy workloads; rerun noisy
   ones.
 - **Quiet host.** A protocol-grade measurement needs a machine with no
-  other load. `run.sh` records the load average at start and end and warns
-  (as does `compare.py`) if either exceeds 1. The sample results committed
-  under `bench/results/` were taken on a shared, loaded host, and are not
-  protocol-grade.
+  other load. `run.sh` records the 1-, 5- and 15-minute load averages at
+  the start and at the end. The run is protocol-grade only if each is at
+  most 1 at the start and at most 2 at the end; the end allows for the
+  benchmark's own pinned process, which by itself is a load of about 1.
+  `run.sh` warns, and `compare.py` gives no verdict, otherwise
+  (`run.idle_problem`).
 
 ### Ratios and the geometric mean
 
@@ -213,7 +222,7 @@ time, no exclusions) fails; the code-size target is reported only.
 **A verdict needs protocol-grade inputs.** `--targets` gives PASS or FAIL
 only when both results files were measured under this protocol:
 
-- protocol version 2, `--mode target`, 5 timed runs after 1 warm-up, and
+- protocol version 3, `--mode target`, 5 timed runs after 1 warm-up, and
   the pinned compile-time experiment (`sqlite3.c`, 3 times);
 - every workload of the suite accounted for (measured, or recorded as a
   failure, which then fails the "no excluded workloads" target), no
@@ -226,9 +235,11 @@ only when both results files were measured under this protocol:
 - the compiler command (`--cc`) a single program, with every flag in the
   checked flag list; BASE the pinned GCC with exactly `-O1` and no link
   flags, NEW with the same flags;
-- pinned to CPU 8, on the pinned machine's configuration (CPU model, 192
-  CPUs, kernel, libc), with a load average of at most 1 throughout and no
-  noisy workload;
+- pinned to CPU 8, on the dedicated pinned instance (its recorded machine
+  identity, CPU model, 192 CPUs, kernel, OS build and C library package,
+  as in the table above), idle by the *Quiet host* rule (load averages at
+  most 1 at the start and at most 2 at the end), and with no noisy
+  workload;
 - BASE and NEW from the same machine: the same machine identity (a salted
   hash of `/etc/machine-id`), CPU number, CPU model, kernel, OS and libc.
 
@@ -365,9 +376,9 @@ validation seeds (`0x3415,0x3415,0x66`), with a 2000-byte buffer. There are
 two modes:
 
 - **Target mode** (`--mode target`, the default, and the only mode
-  `compare.py --targets` accepts): 400000 iterations, about 16 s at
-  `gcc -O1` on the pinned machine (about 24000 iterations/s), so a
-  compiler up to about 1.6x faster than `gcc -O1` on CoreMark still meets
+  `compare.py --targets` accepts): 400000 iterations, about 14.2 s at
+  `gcc -O1` on the pinned machine (about 28000 iterations/s), so a
+  compiler up to about 1.4x faster than `gcc -O1` on CoreMark still meets
   the 10 s minimum. Both the timed performance runs and the untimed
   validation run (same iteration count) must print CoreMark's
   "Correct operation validated." with no `ERROR!` and no "Errors
@@ -387,8 +398,9 @@ CoreMark's reporting rules.
 ## Nightly runs
 
 PLAN.md requires benchmarks to run nightly on the pinned machine, not on
-shared CI runners. The pinned machine has a GitHub Actions self-hosted
-runner (decided by the human, ledger decision 3), with these restrictions:
+shared CI runners. The pinned machine is an EC2 instance that runs nothing
+else (ledger decision 14), with a GitHub Actions self-hosted runner
+(`vcc-bench-ec2`; ledger decision 3), with these restrictions:
 
 - it carries only the label `bench-pinned`, and only the `pinned` job of
   `.github/workflows/nightly.yml` uses it;
@@ -397,14 +409,20 @@ runner (decided by the human, ledger decision 3), with these restrictions:
   repository, and its token is read-only;
 - the repository requires approval for workflows from every outside
   contributor;
-- the runner runs as a separate unprivileged local user with no cloud
-  credentials and no access to other users' files, as a systemd service.
+- the runner runs as a separate unprivileged local user (`runner`) with
+  no cloud credentials, as a systemd service. The instance's role grants
+  only the AWS Systems Manager agent's permissions, and a firewall rule
+  (the systemd unit `runner-imds-block`) stops the `runner` user from
+  reaching the instance metadata service, so jobs cannot obtain even
+  those;
+- the instance accepts no inbound connections (a security group with no
+  inbound rules, no public address); it reaches GitHub through a NAT
+  gateway, and is administered only through Systems Manager.
 
 The `pinned` job runs `bench/fetch.sh`, the `gcc -O1` baseline in target
 mode pinned to CPU 8, and the `-Os` sizes, and uploads the result files as
-an artifact. The host is a shared development machine, so a result whose
-recorded load average exceeds the protocol's limit gets no verdict from
-`compare.py --targets`; the job still records it.
+an artifact. A result that breaks the *Quiet host* rule gets no verdict
+from `compare.py --targets`; the job still records it.
 
 The hosted nightly job (`.github/workflows/nightly.yml`) runs a smoke
 check only: `bench/fetch.sh`, then `bench/run.sh --cc gcc -O1 --mode smoke
@@ -415,28 +433,24 @@ tree on a cache hit just as after a download.
 
 ## Sample results
 
-`bench/results/` holds results files from this machine (our own
-measurements, not third-party material):
+`bench/results/` holds results files from the pinned machine (our own
+measurements, not third-party material), taken on 2026-12-14 under
+protocol version 3 from commit `88d7b23`:
 
-- `gcc-O1.json`: the baseline, full run.
-- `gcc-O0.json`: `gcc -O0`, full run.
+- `gcc-O1.json`: the baseline, full run in target mode (load averages
+  at most 0.15 at the start and 0.94 at the end). `compare.py --targets` of the
+  baseline against itself gives a verdict, so it is protocol-grade.
+- `gcc-O0.json`: `gcc -O0`, full run (at most 0.28 at the start, 1.0 at the end).
 - `gcc-Os-size.json`: `gcc -Os`, sizes only (`--size-only`).
 - `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`: `compare.py` output.
 
-They were taken on a shared host under heavy load from other jobs (load
-average 80-170 on 192 CPUs), before the target mode existed (CoreMark ran
-20000 iterations, as in today's smoke mode, and the files carry no
-protocol version), so they show that the harness works but are
-**not protocol-grade**, and `compare.py --targets` gives them no verdict; several workloads are marked noisy, and the
-`sqlite3.c` compile took about 17-21 s at `-O1` against about 10.5 s on a
-lighter load.
-
 Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under
-both; the runtime geometric mean is **1.58x** (13 workloads, worst
-`embench-depthconv` 2.94x); total loadable size 1.16x, object `.text`
-1.53x; and `-O0` compiles `sqlite3.c` in 0.32x the time. Two workloads are
-not slower at `-O0`: `embench-tarfind` (0.63x) and `bg-binarytrees`
-(0.98x); this is GCC's behaviour on these programs, reproduced across runs.
+both; the runtime geometric mean is **1.79x** (13 workloads, worst
+`embench-depthconv` 3.38x, CoreMark 3.08x in target mode); total loadable
+size 1.16x, object `.text` 1.53x; and `-O0` compiles `sqlite3.c` in 0.38x
+the time (2.94 s against 7.74 s). `embench-tarfind` is faster at `-O0`
+(0.73x); this is GCC's behaviour on this program, reproduced across runs.
+`embench-tarfind` is marked noisy in the `-O0` run (spread 7%).
 `gcc -Os` against `gcc -O1`: total loadable size 0.93x, object `.text`
 0.76x.
 
@@ -445,8 +459,6 @@ not slower at `-O0`: `embench-tarfind` (0.63x) and `bg-binarytrees`
 - **The pinned-machine nightly gate** (PLAN.md, *CI*): the `pinned` job
   (see *Nightly runs*). Once `lean-cc` compiles the workloads, add its
   target-mode run and `compare.py --targets` against the baseline.
-- **Quiet-host baseline.** Re-run the `gcc -O1` baseline on an otherwise
-  idle machine, and replace the sample results.
 - **Per-pass compile time on `sqlite3.c`**, once `sqlite3.c` is inside
   the slices `lean-cc` compiles (collection from `--time-report` is in
   place and tested on a fixture source).

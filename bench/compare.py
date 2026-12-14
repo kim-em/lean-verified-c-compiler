@@ -43,13 +43,18 @@ COMPILE_TIME_MAX = 3.0
 NOISY_SPREAD = 0.05
 
 # The pinned protocol (docs/BENCHMARKS.md).
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = bench_run.PROTOCOL_VERSION
 PINNED_GCC = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
 PINNED_CPU = "AMD EPYC 9R14"
 PINNED_CPU_NUMBER = 8
 PINNED_ONLINE_CPUS = 192
-PINNED_KERNEL = "6.12.116-143.222.amzn2023.x86_64"
+PINNED_KERNEL = "6.12.120-145.219.amzn2023.x86_64"
 PINNED_LIBC = "glibc 2.34"
+# The dedicated pinned instance (docs/BENCHMARKS.md, *The pinned machine*):
+# its salted machine identity, OS build and C library package.
+PINNED_MACHINE_ID = "cca2b18fb3d40396b88369eb59722628"
+PINNED_OS = "Amazon Linux 2023.12.20261211"
+PINNED_LIBC_RELEASE = "glibc-2.34-231.amzn2023.0.8.x86_64"
 PINNED_REPS, PINNED_WARMUP, PINNED_COMPILE_REPS = 5, 1, 3
 HOST_KEYS = ("machine", "cpu_model", "kernel", "os", "libc")
 
@@ -109,6 +114,12 @@ def protocol_problems(base, new):
                          f"{host.get('libc')!r})")
         if not host.get("machine_id"):
             probs.append(f"{h}: no machine identity recorded")
+        elif host.get("machine_id") != PINNED_MACHINE_ID:
+            probs.append(f"{h}: not the dedicated pinned instance (machine_id {host.get('machine_id')!r})")
+        if host.get("os") != PINNED_OS or host.get("libc_release") != PINNED_LIBC_RELEASE:
+            probs.append(f"{h}: OS build {host.get('os')!r} or C library package "
+                         f"{host.get('libc_release')!r} is not the pinned "
+                         f"{PINNED_OS!r} / {PINNED_LIBC_RELEASE!r}")
         if p.get("version") != PROTOCOL_VERSION:
             probs.append(f"{h}: protocol version {p.get('version')!r}, not {PROTOCOL_VERSION}")
         if p.get("mode") != "target":
@@ -126,9 +137,9 @@ def protocol_problems(base, new):
             probs.append(f"{h}: inputs verified against {p.get('manifest')!r}, not tests/MANIFEST")
         if not str(host.get("cpu_model", "")).startswith(PINNED_CPU):
             probs.append(f"{h}: host CPU {host.get('cpu_model')!r} is not the pinned {PINNED_CPU}")
-        la = host.get("loadavg_start", [99]) + host.get("loadavg_end", [99])
-        if max(la) > 1.0:
-            probs.append(f"{h}: host not idle (load average up to {max(la):.1f})")
+        idle = bench_run.idle_problem(host)
+        if idle:
+            probs.append(f"{h}: host not idle ({idle})")
         noisy = [n for n, w in d.get("workloads", {}).items()
                  if w.get("runtime", {}).get("rel_spread", 0) > NOISY_SPREAD]
         if noisy:
@@ -251,8 +262,7 @@ def main():
                   f"ratio {ct:.3f}; peak RSS {cb[k]['max_rss_kib']} / {cn[k]['max_rss_kib']} KiB")
 
     for h, d in (("BASE", base), ("NEW", new)):
-        la = d.get("host", {})
-        if max(la.get("loadavg_start", [0]) + la.get("loadavg_end", [0])) > 1.0:
+        if bench_run.idle_problem(d.get("host", {})):
             print(f"\nwarning: {h} was measured on a host that was not idle; not protocol-grade")
 
     status = 0

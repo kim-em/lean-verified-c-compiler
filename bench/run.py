@@ -12,6 +12,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -37,7 +38,37 @@ EXPECTED = os.path.join(REPO, "bench", "expected.tsv")
 SCHEMA = "lvcc-bench-results/1"
 # The measurement protocol's version (docs/BENCHMARKS.md). compare.py
 # --targets accepts only results recorded under this version in target mode.
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
+# The idle rule (docs/BENCHMARKS.md, *Quiet host*): every load average at
+# most IDLE_START_MAX when the run starts, and at most IDLE_END_MAX when it
+# ends. The end allows for the benchmark's own pinned process, which by
+# itself is a load of about 1 (protocol version 3, ledger decision 15).
+IDLE_START_MAX = 1.0
+IDLE_END_MAX = 2.0
+
+
+def idle_problem(host):
+    """Why HOST's recorded load averages break the idle rule (None if they don't)."""
+    def readings(key):
+        v = host.get(key)
+        def reading(x):
+            # An integer is checked without converting it to a float (a huge
+            # one would overflow); no real load average exceeds 10^6.
+            if isinstance(x, bool):
+                return False
+            if isinstance(x, int):
+                return 0 <= x <= 10**6
+            return isinstance(x, float) and math.isfinite(x) and 0 <= x <= 1e6
+        ok = isinstance(v, list) and len(v) == 3 and all(reading(x) for x in v)
+        return v if ok else None
+    start, end = readings("loadavg_start"), readings("loadavg_end")
+    if start is None or end is None:
+        return "load averages not recorded as three finite numbers at the start and the end"
+    if max(start) > IDLE_START_MAX:
+        return f"load average up to {max(start):.2f} at the start (limit {IDLE_START_MAX:g})"
+    if max(end) > IDLE_END_MAX:
+        return f"load average up to {max(end):.2f} at the end (limit {IDLE_END_MAX:g})"
+    return None
 
 # ---------------------------------------------------------------------------
 # The workload table (pinned; see docs/BENCHMARKS.md).
@@ -770,6 +801,13 @@ def host_info(cpu):
         info["libc"] = " ".join(platform.libc_ver())
     except Exception:
         pass
+    # The exact C library package (the version alone, "2.34", does not
+    # change with a distribution update).
+    try:
+        r = subprocess.run(["rpm", "-q", "--queryformat", "%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n", "glibc.x86_64"], capture_output=True, text=True, timeout=30)
+        info["libc_release"] = r.stdout.strip() if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        info["libc_release"] = None
     # Machine identity: a salted hash of /etc/machine-id (systemd's
     # advice is never to publish the id itself). compare.py --targets
     # requires BASE and NEW to come from the same machine.
@@ -949,8 +987,9 @@ def main():
             results["failures"]["compile-time"] = str(e).splitlines()[0]
             print(f"  FAILED: {e}", file=sys.stderr)
     results["host"]["loadavg_end"] = list(os.getloadavg())
-    if max(results["host"]["loadavg_start"] + results["host"]["loadavg_end"]) > 1.0:
-        print("warning: the host was not idle (load average above 1); "
+    idle = idle_problem(results["host"])
+    if idle:
+        print(f"warning: the host was not idle ({idle}); "
               "these numbers are not protocol-grade (docs/BENCHMARKS.md)", file=sys.stderr)
     if b.expected_dirty:
         save_expected(b.expected)
