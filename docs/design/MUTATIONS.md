@@ -2677,7 +2677,7 @@ updated for the changed texts (`c-subobject-offset`,
 `objsof-unused-decl`: `sizeOf` became `objSize` with the unit's table).
 The link check's agreement of sizes (`symOK`, `Linked.WF.sameSize`) has
 the regression test `link_sizes_agree` but no mutation: weakening it
-breaks `wfCheck_sound`, which the mutant's build of the test module
+breaks `wfCore_sound` (`wfCheck_sound` before issue #91), which the mutant's build of the test module
 already compiles.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -3308,9 +3308,42 @@ are scanned), and `m4s-r3-enum-reach-roots` for the roots of
 | `m4s-r4-align-allow-user` | Driver/Frontend | alignedMemberAt: `max_align_t` admitted from any file | tests/lean/DriverTests `aligned_member_at` | not measured |
 | `m4s-r4-member-nested-array` | Frontend/Slice1 | memberAlign: one level of arrays only | tests/lean/StructsTests `comp_member_nested_array` | not measured |
 | `m4s-r4-enum-unused` | Frontend/Slice1 | checkEnumReach: unused declarations' types checked too | tests/lean/StructsTests `enum_reach_unit` | not measured |
-| `m4s-r4-enum-link` | Driver/CLinkCheck | problem: no enumerated-member check of a linked symbol's declarations | tests/lean/DriverTests `link_enum_unused` | not measured |
-| `m4s-r4-enum-link-fun` | Driver/CLinkCheck | enumOK: function declarations not checked | tests/lean/DriverTests `link_enum_unused` | not measured |
-| `m4s-r4-enum-link-obj` | Driver/CLinkCheck | enumOK: object declarations not checked | tests/lean/DriverTests `link_enum_unused` | not measured |
+| `m4s-r4-enum-link` | Driver/CLinkCheck | wfCheck (problem before #91): no enumerated-member check of a linked symbol's declarations | tests/lean/DriverTests `link_enum_unused` | not measured |
+| `m4s-r4-enum-link-fun` | Driver/CLinkCheck | enumUnitsOK (enumOK before #91): function declarations not checked | tests/lean/DriverTests `link_enum_unused` | not measured |
+| `m4s-r4-enum-link-obj` | Driver/CLinkCheck | enumUnitsOK (enumOK before #91): object declarations not checked | tests/lean/DriverTests `link_enum_unused` | not measured |
 | `m4s-r4-decl-used` | Driver/CLinkCheck | declUsedB: every declaration counts as used | tests/lean/DriverTests `link_incomplete_unused` | not measured |
 | `m4s-r4-enum-unused-fun` | Frontend/Slice1 | checkEnumReach: unused function declarations' types checked too | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
 | `m4s-r4-enum-used-fun` | Frontend/Slice1 | checkEnumReach: a declared and called function left to the link check | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
+
+**Issue #91 (Codex round 1 on PR #90).** `wfCheck` is now the whole link
+check, `C.Linked.WF` (`wfCore`) with the enumerated-type guard, so that a
+caller with elaborated units cannot skip it; `problem` is `none` exactly when
+`wfCheck` holds. The enumerated-type guard walks each unit's table once
+(`enumUnitsOK`), not once per declaration (`enumOK`, which now only
+names the symbol at fault). `m4s-r4-enum-link`, `m4s-r4-enum-link-fun`
+and `m4s-r4-enum-link-obj` were updated for the changed texts (the guard
+is `enumUnitsOK`, a conjunct of `wfCheck`). `r4-link-gate` (`problem`
+reporting units that do not link as linking) is removed: `problem` now
+tests `wfCheck` alone, and `problem_eq_none` proves it `none` exactly
+when `wfCheck` holds, so any such weakening breaks the build of
+Driver/CLinkCheck.lean itself, before the test module (as weakening
+`symOK` breaks `wfCore_sound`); `c_units_link` still tests it. The scan of member alignment
+specifiers reports why it refuses (`AlignHit`: a member's specifier, or a
+brace in an attribute's arguments, with a message of its own);
+`m4s-r3-align-alignas`, `m4s-r3-align-attr`, `m4s-r3-align-sys` and
+`m4s-r4-align-allow-user` were updated for the changed texts. A
+comparison of alignment specifiers (`alignSpecOK`, with mutations
+`i91-align-spec-equal`, `i91-align-spec-def`, `i91-plain-align-array`,
+`i91-plain-align-incomplete` and `i91-wfcheck-align`) was removed after
+Codex round 1 on PR #102: the units cannot tell `_Alignas` from GNU's
+`aligned`, so it refused valid GNU C that main accepts; the link check
+again asks only divisibility (`symOK`, proved by `wfCore_sound`, so no
+mutation), and `link_align_specifiers` tests the GNU link.
+`enum_units_once` counts the walks (`enumWalks`) instead of timing them.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i91-wfcheck-ast` | Driver/CLinkCheck | wfCheck: enumOK's conjunct always true, for a caller with ASTs | tests/lean/DriverTests `link_check_ast` | not measured |
+| `i91-enum-per-decl` | Driver/CLinkCheck | enumWalks: one walk per root, not per unit | tests/lean/DriverTests `enum_units_once` | not measured |
+| `i91-align-brace-reason` | Driver/Frontend | alignGroupHit: a brace reported as a member's specifier | tests/lean/DriverTests `aligned_brace_reason` | not measured |
+| `i91-align-brace-std` | Driver/Frontend | alignedScan: no brace refusal on the `[[...]]` branch | tests/lean/DriverTests `aligned_brace_reason` | not measured |

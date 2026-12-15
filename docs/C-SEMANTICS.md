@@ -1499,7 +1499,10 @@ type of the slice, or as an array of scalars of unknown length (6.7.6.2p4,
 completed by another declaration), except a declaration its unit does
 not use (`Linked.DeclUsed`), which may have any type, `struct s;
 extern struct s g;` included (6.7.2.3p8), as long as it is compatible
-with the others and its alignment divides the definition's; the units
+with the others and its alignment divides the definition's (C17
+6.7.5p7 also asks that `_Alignas` specifiers be equivalent, which
+neither this nor the driver's link check sees: the elaborated units
+keep only the effective alignment; docs/TRUST.md, issue #91); the units
 were elaborated for the
 same target; an old-style definition (a K&R one, or `int f() { ... }`,
 which the frontend gives no prototype and `knr = false`) agrees with
@@ -1541,10 +1544,22 @@ order; 6.2.7p1), and, within one unit, relates an entry only to itself.
 For recursive types (`struct node { struct node *next; }`) compatibility
 is the largest such relation, so any one shows it; the linking check
 builds a candidate from the pairs the types meet and checks it
-(`Driver.CLinkCheck.compatB`, `compatB_sound`). Two departures, both
-incomplete rather than unsound: 6.2.7p1 lets the members of two unions
-be listed in any order, which `compMatch` does not, and enumerated
-types are still compared by index (they are outside the slice). For a
+(`Driver.CLinkCheck.compatB`, `compatB_sound`). Two departures from
+6.2.7p1. One is incomplete: the members of two unions may be listed in
+any order, which `compMatch` does not allow. The other is not:
+enumerated types are compared by their table indices, not by their
+constants, so two units whose `struct in` holds different enumerated
+types at one index pass `Linked.WF`, although C makes the link
+undefined. Programs of the slice never meet it: the intake refuses a
+structure or union reaching an enumerated member from any symbol a unit
+defines or uses (`Slice1.checkEnumReach`), and the link check refuses
+one reached from any declaration of a linked symbol
+(`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
+which the driver's post-link gate runs, and `--check-image` of C units
+alone; `--check-image` mixing a registry `--unit` with a `--c-unit`
+does not run it, as it does not run the rest of the link check:
+`Driver/CheckImage.lean`; `Linked.WF` alone, decided by `wfCore`, does
+not see it; issue #91). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
 the definition's promoted ones (`funCompat` cannot: a function type does
 not record the definition's parameters); the linking check does

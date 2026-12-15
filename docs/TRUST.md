@@ -858,7 +858,8 @@ change, by its real path, else the build is refused; docs/DRIVER.md,
 rejected image is never published (and an existing output is left as
 it was). The post-link gate also checks that the compiled C units link
 as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
-procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`), so that
+procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
+`problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
 `ld` links, is refused. `C.Linked.WF` compares structures member by
 member but cannot see a member's alignment specifier, which C17 6.2.7p1
@@ -869,12 +870,25 @@ scan of the printed syntax tree in `Driver/Frontend.lean`, trusted), in
 system headers too, but for GCC's `max_align_t` exactly as printed
 (`Driver.alignedAllowed`: no tag and members of reserved names, so no
 program's own type is compatible with it), and refuses any brace inside
-an attribute's arguments, which could define a structure the scan would
-not see. `C.Linked.WF` also compares enumerated types by table index, not
+an attribute's arguments (`__attribute__((...))` or `[[...]]`), which
+could define a structure the scan would not see, with a message saying
+so (`Driver.AlignHit`, issue #91). `C.Linked.WF` also compares enumerated types by table index, not
 by definition: the gate refuses any declaration of a linked symbol, used
 or not, whose type reaches a structure or union with an enumerated member
-(`Driver.CLinkCheck.enumOK`; the intake refuses those of the symbols a
-unit defines or uses). A partial link (`-r`, `Driver.isPartialLink`, decided on
+(`Driver.CLinkCheck.enumUnitsOK`, one walk of each unit's table;
+`enumOK` names the symbol at fault; the intake refuses those of the
+symbols a unit defines or uses). Of an object's alignment, `C.Linked.WF`
+and the gate ask only that each declaration's divide the definition's,
+which is what the program needs. They do not check C17 6.7.5p7, that
+the `_Alignas` specifiers of an object's declarations are equivalent
+and that the definition has one if another declaration does (issue
+#91): the elaborated units keep one effective alignment per object,
+merged over its declarations, and record neither the defining
+declaration's own specifier, nor a specifier equal to the type's
+alignment, nor whether it was `_Alignas` or GNU's `aligned`, a minimum
+that GCC links with a larger one on the definition. So `_Alignas(4)`
+declared against `_Alignas(8)` defined links, although C17 makes it
+undefined; refusing it would also refuse valid GNU C. A partial link (`-r`, `Driver.isPartialLink`, decided on
 the link options read with their operands, so that `-Wl,-Map,-r` is not
 one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no
