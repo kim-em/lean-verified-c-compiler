@@ -122,13 +122,13 @@ theorem slice_params {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (ht : Typed1.func Target.x86_64_linux P d body = true) :
     ∀ p ∈ body.params.toList, (Slice1.QualType.slice? p.var.type).isSome := by
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true] at ht
-  exact ht.1.1.1.1.1.1.2
+  exact ht.1.1.1.1.1.1.1.2
 
 theorem params_not_bool {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (ht : Typed1.func Target.x86_64_linux P d body = true) :
     ∀ p ∈ body.params.toList, Typed1.qIsBool p.var.type = false := by
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
-  exact ht.1.1.1.1.1.1.1.1.1
+  exact ht.1.1.1.1.1.1.1.1.1.1
 
 /-- **Whenever C can make the call, so can `Lc`.** -/
 theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args

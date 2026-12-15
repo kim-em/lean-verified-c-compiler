@@ -100,4 +100,10 @@ theorem scS_switch :
       (false, false, false, true) := by
   decide
 
+/-- The statement of a label is scoped (`scS`). -/
+theorem scS_label :
+    (scS [] (.label "L" (.expr readX)), scS ["x"] (.label "L" (.expr readX)), scS [] (.goto "L")) =
+      (false, true, true) := by
+  decide
+
 end VerifiedCC.Proof.Progress.ScopeTests

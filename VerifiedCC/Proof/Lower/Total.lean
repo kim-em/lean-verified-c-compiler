@@ -156,7 +156,9 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     (h : Typed1.func Target.x86_64_linux P f b = true) :
     ∃ fn, Lower.func Target.x86_64_linux P f b = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hnames, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩, -⟩, hj⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hnames, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+  simp only [Typed1.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hlabs
+  have hnd : ((labs b.body).filterMap id).Nodup := by rw [← labelNames_eq]; exact hlabs.1
   unfold Lower.func
   dsimp only
   obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
@@ -181,7 +183,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
   obtain ⟨sig, hsig, hret⟩ := sigOf?_ok hft
   rw [retFnPtr_ok hft]; simp only [Bool.false_eq_true, ↓reduceIte]; rw [hsig]
   have hc : SCompat
-      { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
+      { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
     refine ⟨⟨rfl, rfl, fun x hx => ?_⟩, rfl, rfl⟩
     simp only [Typed1.Ctx.varTy, Option.isSome_map] at hx
@@ -189,7 +191,14 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     exact List.find?_isSome.mp hx
   have hr : RetOk f.type.ret sig.ret := ⟨hret, sigOf?_void hsig⟩
   obtain ⟨body, s', hrun, -, hbody⟩ :=
-    stmt_succ hr _ b.body false false hc ⟨(fun h => by cases h), (fun h => by cases h)⟩ hst hj {} (by simp [OutOk])
+    stmt_succ hr _ b.body false false hc ⟨(fun h => by cases h), (fun h => by cases h)⟩ hst hj
+      (labAt_func rfl rfl hnd) (fun x hx => by
+        show ((labs b.body).idxOf? (some x)).isSome
+        rw [List.isSome_idxOf?]
+        have := hlabs.2 x hx
+        rw [labelNames_eq] at this
+        obtain ⟨a, ha, e⟩ := List.mem_filterMap.1 this
+        cases e; exact ha) {} (by simp [OutOk])
   refine ⟨_, by simp only [run, hrun]; rfl, ?_, rfl⟩
   -- The checks.
   have hN := List.zipIdx_map_snd 0 (List.map (fun x => x.var) b.params.toList ++ b.locals.toList)
@@ -202,11 +211,23 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     have := congrArg (List.map Prod.fst) hpm
     simp only [List.map_map, List.map_id] at this
     rw [← List.zipIdx_map_snd 0]; exact this
-  simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq]
+  -- The `goto`s' paths: every `goto`'s label is found, in C and so in the lowering.
+  have hbnd' : body.binders.Nodup := by
+    rw [hbody.2.1]; exact nodup_filterMap_findIdx (List.nodup_append.mp hbnd).2.1
+  have hg : ∀ l ∈ gotoTargets body, (Lc.seek (.label l) body).isSome := by
+    intro l hl
+    obtain ⟨x, hx, hxl⟩ := hbody.2.2.2.1 l hl
+    have hc' := c_seek_label b.body (hlabs.2 x hx)
+    obtain ⟨hlow, -⟩ := stmt_inv _ _ _ _ _ hrun
+    have hs := lowS_seek (swJ_label (L := labs b.body) rfl hxl) hlow rfl
+    revert hs hc'
+    cases C.seek (.label x) b.body <;> cases Lc.seek (.label l) body <;> simp [SeekR]
+  simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq,
+    binders_setPaths, labels_setPaths, check_setPaths]
   have hlab := hbody.2.2.1
   refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
     by rw [hlab]; exact List.nodup_range'⟩, by simp [hlab, List.mem_range'_1]⟩,
-    by simp [hlab, List.mem_range'_1]⟩, gotoFree_gotosOk _ hbody.2.2.2.1⟩
+    by simp [hlab, List.mem_range'_1]⟩, setPaths_gotosOk hbnd' hg⟩
   · rw [hids]; exact List.nodup_range'
   · intro d hd
     have : (d.id, d.align) ∈ slots.map (fun d : SlotDecl => (d.id, d.align)) := List.mem_map_of_mem hd

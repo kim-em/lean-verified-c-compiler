@@ -95,9 +95,7 @@ theorem BuildK.base {σ fs k k'} (h : BuildK σ fs k k') {bs : List BlockId} (hk
   | seq _ ih | block _ ih | loop _ ih => exact ih hk
   | @scope ss bs' fs k k' _ _ ih =>
     apply ih
-    cases k with
-    | stop => simp [Lc.Cont.base] at hk
-    | _ => exact hk
+    simp only [Lc.Cont.base, hk]
 
 /-! ### What `keptPart` keeps -/
 
@@ -439,9 +437,7 @@ theorem KI.base {F σ env k kt} (h : KI B F σ env k kt) :
   | @scope env k kt ss bs hk _ _ _ ih =>
     obtain ⟨bs', h1, h2⟩ := ih
     refine ⟨bs', ?_, h2⟩
-    cases k with
-    | stop => simp [Lc.Cont.base] at h1
-    | _ => exact h1
+    simp only [Lc.Cont.base, h1]
 
 /-- The instances of the continuation's scopes: the enclosing scopes',
 then the parameters'. -/

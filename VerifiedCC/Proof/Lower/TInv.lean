@@ -132,7 +132,7 @@ theorem tinv_entry {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {
       simp only [Typed1.func, Bool.and_eq_true] at h
       refine ⟨P, by rw [hu]; exact hP, ?_, trivial⟩
       subst hu hfn hb
-      exact h.1.1.2
+      exact h.1.1.1.2
 
 /-! ### C's redex steps -/
 

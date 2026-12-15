@@ -234,7 +234,7 @@ theorem defSlice {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .
   have htf : Typed1.func Target.x86_64_linux P d body = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hnb, hnames⟩, -⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnb, hnames⟩, -⟩, hpsl⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
   refine ⟨hv, fun p hp => ?_, fun v hv' => ?_, hnames, fun p hp => by simpa using hnb p hp⟩
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (hpsl p hp)
     obtain ⟨hloc, hinc⟩ := hps p hp
@@ -266,7 +266,7 @@ theorem defObjsPos {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower =
   have htf : Typed1.func Target.x86_64_linux P d body = true := by
     have := ht.funcs d hd; rw [hb] at this; exact this
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
   intro v hv n hn
   have := (hsz v hv).2.2
   rw [hn] at this

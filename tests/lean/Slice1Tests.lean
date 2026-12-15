@@ -217,6 +217,38 @@ theorem switch_past_init_rejected :
       (["slice1.jump-init"], ["slice1.jump-init"], ["slice1.jump-init"]) := by
   decide +kernel
 
+/-! Labels and `goto` (C17 6.8.6.1, milestone 4) are in the slice
+(`checkGotos`). Accepted: a forward and a backward jump, a jump into a
+block past a declaration without an initialiser, out of a block, back
+past an initialisation it is already past, and forward inside a block
+with an object that has no initialisation. Refused: a `goto` with
+no label (`slice1.goto`), a label defined twice (`slice1.goto`), a jump
+into an object's scope past its initialisation, also from before the
+initialisation in the same block, or into a loop body
+(`slice1.jump-init`), and a jump back inside a block with an object that
+has no initialisation (`slice1.goto-back`, C17 6.8p3). -/
+
+theorem goto_accepted :
+    (idsOf (check (inBody #[.goto "L", .label "L" .null])),
+      idsOf (check (inBody #[.label "L" .null, .ite i0 (.goto "L") .null])),
+      idsOf (check (inBody #[.goto "L", .block #["x"] #[.label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .goto "L"], .label "L" .null])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .label "L" .null, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[.goto "L", .label "L" .null]]))) =
+      ([], [], [], [], [], []) := by
+  decide +kernel
+
+theorem goto_rejected :
+    (idsOf (check (inBody #[.goto "M", .label "L" .null])),
+      idsOf (check (inBody #[.label "L" .null, .label "L" .null])),
+      idsOf (check (inBody #[.goto "L", .block #["x"] #[initX, .label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[.goto "L", initX, .label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .while i0 (.label "L" .null)], .goto "L"])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, .goto "L"]]))) =
+      (["slice1.goto"], ["slice1.goto"], ["slice1.jump-init"], ["slice1.jump-init"], ["slice1.jump-init"],
+        ["slice1.goto-back"]) := by
+  decide +kernel
+
 theorem range_temp_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =

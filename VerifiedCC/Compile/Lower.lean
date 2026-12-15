@@ -52,6 +52,10 @@ parentheses, `docs/C-SEMANTICS.md`):
   `case` and `default` labels are `Lc.case` and `Lc.dflt`, numbered with
   the other labels of the function in source order (`SCtx.lb`,
   `nlabels`), from 0, as `Lc.Func.check` requires.
+* **Labels and `goto`.** A label is `Lc.label` with its number among the
+  function's labels (`SCtx.lab`, `labs`); `goto` is `Lc.goto` to that
+  number, with the scopes on the way to the label in the lowered body as
+  its path (`setPaths`).
 * **Objects.** Every parameter and block-scope object is a slot, numbered
   by its position among the function's parameters and locals (the
   frontend makes their names unique); each C block is a `scope` of its
@@ -282,6 +286,9 @@ structure ECtx where
   P : Program
   /-- The slot of each automatic object, by the frontend's unique name. -/
   slotOf : String → Option SlotId
+  /-- The number of each label of the function (`labs`, in source order
+  among the labels, `case` and `default` labels of the function body). -/
+  lab : String → Option Nat := fun _ => none
 
 /-- The reference to global `s` of the unit, with its linkage. -/
 def symRef (X : ECtx) (s : String) : LM SymRef :=
@@ -539,6 +546,9 @@ structure SCtx where
   order. -/
   lb : Nat := 0
 
+/-- The number of each label of the function (`ECtx.lab`). -/
+abbrev SCtx.lab (X : SCtx) : String → Option Nat := X.E.lab
+
 /-- Inside one more `block` or `loop`. -/
 def SCtx.deeper (X : SCtx) : SCtx := { X with brk := X.brk.map (· + 1), cont := X.cont.map (· + 1) }
 
@@ -569,6 +579,45 @@ def nlabelsList : List Ast.Stmt → Nat
   | [] => 0
   | s :: ss => nlabels s + nlabelsList ss
 end
+
+mutual
+/-- The labels (`label`, `case`, `default`) of a statement, in source
+order: a label's name, none for a `case` or `default` label. -/
+def labs : Ast.Stmt → List (Option String)
+  | .label l s => some l :: labs s
+  | .case _ _ s | .default s => none :: labs s
+  | .block _ body => labsArr body
+  | .ite _ t e => labs t ++ labs e
+  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => labs b
+  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => []
+
+def labsArr : Array Ast.Stmt → List (Option String)
+  | ⟨ss⟩ => labsList ss
+
+def labsList : List Ast.Stmt → List (Option String)
+  | [] => []
+  | s :: ss => labs s ++ labsList ss
+end
+
+/-- The `goto`s of `s` with their paths: the scopes on the way to their
+labels in the function body `B` (`Lc.Stmt.goto`'s `path`). -/
+def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
+  | .goto l _ => .goto l (match Lc.seek (.label l) B with
+    | some (fs, _) => Lc.PathFrame.scopes fs
+    | none => [])
+  | .label l t => .label l (setPaths B t)
+  | .case l lo hi t => .case l lo hi (setPaths B t)
+  | .dflt l t => .dflt l (setPaths B t)
+  | .block t => .block (setPaths B t)
+  | .loop t => .loop (setPaths B t)
+  | .scope ss t => .scope ss (setPaths B t)
+  | .switch e t => .switch e (setPaths B t)
+  | .seq a b => .seq (setPaths B a) (setPaths B b)
+  | .ite c a b => .ite c (setPaths B a) (setPaths B b)
+  | .skip => .skip
+  | .instr i => .instr i
+  | .exit n => .exit n
+  | .ret v => .ret v
 
 /-- A full expression as a statement (its value discarded). -/
 def exprStmt (X : SCtx) (e : Ast.Expr) : LM Lc.Stmt := do
@@ -763,8 +812,12 @@ def stmt (X : SCtx) : Ast.Stmt → LM Lc.Stmt
     pure (.seq sc (.switch ev (← stmt X.switchBody body)))
   | .case lo hi t => do pure (.case X.lb lo hi (← stmt (X.shift 1) t))
   | .default t => do pure (.dflt X.lb (← stmt (X.shift 1) t))
-  | .label _ _ | .goto _ =>
-    fail "labels and goto are outside the lowering's scope"
+  | .label l t => do
+    if X.lab l = some X.lb then pure (.label X.lb (← stmt (X.shift 1) t))
+    else fail s!"the label '{l}' is not numbered in source order"
+  | .goto l => match X.lab l with
+    | some n => pure (.goto n [])
+    | none => fail s!"'goto {l}' has no label in the function"
 
 def stmts (X : SCtx) : Array Ast.Stmt → LM Lc.Stmt
   | ⟨ss⟩ => do pure (seqList (← stmtList X ss))
@@ -810,8 +863,12 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : E
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
     (if retFnPtr f.type.ret then none else sigOf? T f.type)
-  let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x) }, vars }
+  let L := labs body.body
+  let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
+                           lab := fun x => L.idxOf? (some x) }, vars }
   let b ← run (stmt X body.body)
+  -- The `goto`s' paths, from the lowered body (`Lc.Func.check`'s `gotosOk`).
+  let b := setPaths b b
   pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b }
 
 /-- Lower a global object. A tentative definition is zero-initialised

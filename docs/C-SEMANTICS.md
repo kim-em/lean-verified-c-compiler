@@ -899,15 +899,17 @@ integers.
   for a `goto` back across a declaration without an initialiser, keeping
   the old bytes disagrees with the semantics' chosen rule for
   indeterminate objects, and a proof against it could miss behaviour
-  that rule allows. The goto slice (milestone 4, lane B2b; not yet in
-  the intake, whose `Slice1.checkStmt` rejects every `goto` today) is
-  therefore planned to refuse such a jump until the frontend marks the
-  declaration (*Known imprecisions*, kim-em/lean-c-frontend#60). The AST
-  does not say where such a declaration was, so the planned rule is
-  coarse. A `goto` whose label is at or before it in source order will
-  be refused if a block enclosing both has an object without an `init`
-  statement. Only such a `goto` reaches a declaration again while its
-  block stays live: a `switch` and a loop enter their blocks anew.
+  that rule allows. The first slice (`Slice1.checkGotos`) therefore
+  refuses such a jump until the frontend marks the declaration (*Known
+  imprecisions*, kim-em/lean-c-frontend#60). The AST does not say where
+  such a declaration was, so the rule is coarse. A `goto` whose label is
+  at or before it in source order is refused (`slice1.goto-back`) if a
+  block enclosing both has an object without an `init` statement. Only
+  such a `goto` reaches a declaration again while its block stays live:
+  a `switch` and a loop enter their blocks anew. The slice also refuses
+  a `goto` that jumps into the scope of an object past its initialiser
+  (`slice1.jump-init`; 6.8.6.1 allows it, and the object would be
+  indeterminate where the program may read it).
 
 ## Calls (`CallStep`)
 

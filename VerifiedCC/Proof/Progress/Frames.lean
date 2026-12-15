@@ -31,10 +31,16 @@ theorem Keep.sizeKeep {m m' : Mem} (h : Keep m m') : SizeKeep m m' := fun b blk 
   obtain ⟨blk', h1, h2, -⟩ := h b blk hb; exact ⟨blk', h1, h2⟩
 
 theorem ActOK.sk {a : Act} {m m' : Mem} (h : ActOK L a m) (hk : SizeKeep m m') : ActOK L a m' := by
-  refine ⟨h.sizes, fun x b hx => ?_⟩
+  refine ⟨h.sizes, fun x b hx => ?_, h.defn, h.inj⟩
   obtain ⟨lv, blk, hlv, hb, hs⟩ := h.bound x b hx
   obtain ⟨blk', hb', hs'⟩ := hk b blk hb
   exact ⟨lv, blk', hlv, hb', by rw [hs']; exact hs⟩
+
+/-- The blocks an activation binds are below the next block. -/
+theorem ActOK.lt_next {a : Act} {m : Mem} (h : ActOK L a m) (hw : MInv m) :
+    ∀ x b, a.locals x = some b → b < m.next := fun x b hx => by
+  obtain ⟨_, blk, -, hb, -⟩ := h.bound x b hx
+  exact hw.lt_next hb
 
 theorem SuspOK.sk {m m' : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} (h : SuspOK L m e c k a)
     (hk : SizeKeep m m') : SuspOK L m' e c k a := ⟨h.1.sk hk, h.2⟩

@@ -30,6 +30,9 @@ theorem BoundOK.keep {L : Linked} {a : Act} {m m' : Mem} (h : BoundOK L a m) (hk
   obtain ⟨blk', hb', hs', -⟩ := hk b blk hb
   exact ⟨lv, blk', hlv, hb', by rw [hs']; exact hs⟩
 
+/-- The activation binds distinct locals to distinct blocks. -/
+def LocInj (a : Act) : Prop := ∀ x y b, a.locals x = some b → a.locals y = some b → x = y
+
 /-- What allocating the objects `names` of an activation does. -/
 structure AllocFacts (L : Linked) (a : Act) (m : Mem) (names : List String) (a' : Act) (m' : Mem)
     (bs : List BlockId) : Prop where
@@ -45,6 +48,8 @@ structure AllocFacts (L : Linked) (a : Act) (m : Mem) (names : List String) (a' 
   next : m.next ≤ m'.next
   live : ∀ b ∈ bs, ∃ blk, m'.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit
   boundOK : BoundOK L a m → BoundOK L a' m'
+  inj : LocInj a → (∀ x b, a.locals x = some b → b < m.next) → LocInj a'
+  onto : names.Nodup → ∀ b ∈ bs, ∃ x ∈ names, a'.locals x = some b
 
 theorem bind_locals (a : Act) (x : String) (b : BlockId) (y : String) :
     (a.bind x b).locals y = if y = x then some b else a.locals y := rfl
@@ -69,6 +74,8 @@ theorem AllocFacts.nil {L : Linked} {a : Act} {m : Mem} (hw : MInv m) : AllocFac
   next := Nat.le_refl _
   live _ h := by cases h
   boundOK := id
+  inj h _ := h
+  onto _ _ h := by cases h
 
 theorem next_of_pres {m m' : Mem} (h : Keep m m') (hw : MInv m') : ∀ b blk, m.blocks b = some blk → b < m'.next :=
   fun b blk hb => by obtain ⟨blk', hb', -⟩ := h b blk hb; exact hw.lt_next hb'
@@ -91,7 +98,7 @@ theorem AllocFacts.cons {L : Linked} {a : Act} {m : Mem} {x : String} {xs : List
     obtain ⟨blk', hb', hs, ho, ha⟩ := hk₁ m.next _ (alloc_new m n al _ _)
     exact ⟨blk', hb', ha rfl (by simp [newBlock]), by simpa [newBlock] using ho, by simpa [newBlock] using hs⟩
   refine ⟨ih.minv, hk, ih.unit, ih.fn, ih.body, fun y hy => ?_, fun y hy => ?_, ?_, fun b hb => ?_, ?_,
-    fun b hb => ?_, fun hbo => ih.boundOK fun y b hy => ?_⟩
+    fun b hb => ?_, fun hbo => ih.boundOK fun y b hy => ?_, fun hi hlt => ih.inj ?_ ?_, fun hnd b hb => ?_⟩
   · have hne : y ≠ x := fun h => hy (by rw [h]; exact List.mem_cons_self ..)
     rw [ih.other y (fun h => hy (List.mem_cons_of_mem _ h))]
     simp only [bind_locals, hne, ↓reduceIte]
@@ -122,6 +129,24 @@ theorem AllocFacts.cons {L : Linked} {a : Act} {m : Mem} {x : String} {xs : List
       obtain ⟨blk, h1, -, -, h4⟩ := hnew
       exact ⟨lv, blk, hlv, h1, by rw [h4]; exact hsz⟩
     · exact (hbo.keep (hk₀.trans hk₁)) y b hy
+  · intro y z b hy hz
+    rw [bind_locals] at hy hz
+    split at hy <;> split at hz
+    · rename_i h1 h2; rw [h1, h2]
+    · cases hy; exact absurd (hlt z _ hz) (Nat.lt_irrefl _)
+    · cases hz; exact absurd (hlt y _ hy) (Nat.lt_irrefl _)
+    · exact hi y z b hy hz
+  · intro y b hy
+    rw [bind_locals] at hy
+    rw [hn]
+    split at hy
+    · cases hy; exact Nat.lt_succ_self _
+    · exact Nat.lt_succ_of_lt (hlt y b hy)
+  · obtain ⟨hx, hnd'⟩ := List.nodup_cons.1 hnd
+    rcases List.mem_cons.1 hb with rfl | hb
+    · exact ⟨x, List.mem_cons_self .., by rw [ih.other x hx]; simp [bind_locals]⟩
+    · obtain ⟨y, hy, he⟩ := ih.onto hnd' b hb
+      exact ⟨y, List.mem_cons_of_mem _ hy, he⟩
 
 /-- **Entering a block**. -/
 theorem allocLocals_facts {L : Linked} {a : Act} {m : Mem} {xs : List String} {a' : Act} {m' : Mem}

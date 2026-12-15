@@ -269,7 +269,7 @@ gcc in both directions (`tests/abi`).
 
 The intake now accepts `switch (e) body` with `case` and `default`
 labels in its body (C17 6.8.4.2), and `break` inside a `switch`. Labels
-and `goto` are still rejected. The intake and the proofs cover the GNU
+and `goto` came next (below). The intake and the proofs cover the GNU
 ranges `case lo ... hi` too, but the driver refuses every one before
 elaboration (`Driver/CaseRange.lean`, `[slice1.case-range]`): the pinned
 frontend drops a range that is empty before its endpoints are converted
@@ -309,3 +309,42 @@ the body; the progress invariant, the jump invariant and the typing
 invariant hold along it (`Progress.PathGood`, `JPath`, `TPath`), and
 the simulation relates it to the path `Lc.seek` finds in the lowered
 body.
+
+## Labels and `goto` (milestone 4, lane B)
+
+The intake now accepts labelled statements and `goto` (C17 6.8.6.1).
+
+* `Slice1.checkGotos` (over the function body's `sites`, its labels
+  and `goto`s in source order) rejects a `goto` whose label is not in
+  the function (`[slice1.goto]`), one that jumps into the scope of an
+  object past its initialiser (`[slice1.jump-init]`, as for a `case`
+  label: every initialised object is initialised before it is used), and
+  one that goes back (its label at or before it) while a block around
+  both has an object declared without an initialiser
+  (`[slice1.goto-back]`: C17 6.8p3 makes the object indeterminate again,
+  but the frontend's AST has no statement at the declaration;
+  docs/C-SEMANTICS.md, *`switch`, labels and `goto`*). Jumps into a
+  block past a declaration without an initialiser, into a loop body and
+  into a `switch` body are accepted.
+* `Typed1.labelsOk`: the labels of a function are distinct and every
+  `goto` names one (`Typed1.func`); `Typed1.stmt` and `stmtScoped` type
+  and scope the labelled statement.
+
+The lowering numbers each label among the function's labels, `case` and
+`default` labels in source order (`labs`, `ECtx.lab`), and gives `goto`
+the path of scopes to its label in the lowered body (`setPaths`), which
+`Lc.Func.check` checks.
+
+In the proofs, `C.seek` and `Lc.seek` find related targets
+(`lowS_seek` with `swJ_label`). The progress invariant knows that the
+base of every continuation is the parameters' block (`GoodK` has no
+`.stop`; `GoodK.base`), that the activation is a definition of its unit
+whose objects' blocks are distinct (`ActOK.defn`, `ActOK.inj`), and that
+every `goto` names a label of the body (`GoodS`); so what `C.keptPart`
+keeps is good (`keptPart_good`, `goto_kept`), and `gotoLeave`, `gotoS`
+and `gotoUB` cover every `goto`. The simulation relates `Lc.keptPart` to
+`C.keptPart` along related paths (`keptR`: a scope's instances are its
+block's objects' blocks, `keptOf_eq`), from related bases (`lowK_base`).
+For that, `Lc.Cont.base` takes the outermost `scope` with whatever runs
+after it dropped (nothing does: the function returns), so that
+continuations equal up to `kflat` have the same base.

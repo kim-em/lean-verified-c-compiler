@@ -125,11 +125,14 @@ def Cont.exitOut : Nat → Cont → Option (List BlockId × Cont)
 /-! ### Jumps (`C.Cont.base`, `C.keptPart`, `C.Enter`) -/
 
 /-- The outermost frame of an activation's continuation: the end of the
-function body, with the parameters' scope. -/
+function body, with the parameters' scope (the outermost `scope`, with
+whatever runs after it dropped: nothing does, as the function returns). -/
 def Cont.base : Cont → Cont
   | .stop => .stop
-  | .scope bs .stop => .scope bs .stop
-  | .seq _ k | .block k | .loop _ k | .scope _ k => k.base
+  | .seq _ k | .block k | .loop _ k => k.base
+  | .scope bs k => match k.base with
+    | .stop => .scope bs .stop
+    | b => b
 
 /-- The current instances of the slots `ss` of a scope, if they are
 among the instances `keep` of the scopes the jump starts in: the scope

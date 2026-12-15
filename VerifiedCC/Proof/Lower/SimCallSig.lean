@@ -168,7 +168,7 @@ theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : Funct
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hdft⟩, -⟩, -⟩, -⟩, -⟩ := htf
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hdft⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
   have hdp : d.type.prototyped = true := by
     simp only [Typed1.funTypeOk, Bool.and_eq_true] at hdft; exact hdft.1.1
   have hfp : fty.prototyped = true := by

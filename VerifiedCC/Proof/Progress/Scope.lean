@@ -98,7 +98,7 @@ def scS (B : List String) : Stmt → Bool
       | none => true) && scS B b
   | .ret (some e) => scE B e
   | .switch e b => scE B e && scS B b
-  | .case _ _ s | .default s => scS B s
+  | .case _ _ s | .default s | .label _ s => scS B s
   | _ => true
 
 def scSs (B : List String) : Array Stmt → Bool

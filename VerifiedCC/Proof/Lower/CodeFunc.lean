@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.CodeStmt
+import VerifiedCC.Proof.Lower.SwitchSeek
 import VerifiedCC.Proof.Lower.Syms
 
 /-!
@@ -25,7 +26,8 @@ def funcVars (body : FunctionBody) : List LocalVar := body.params.toList.map (·
 
 /-- The context `func` lowers a function's body in. -/
 def funcCtx (T : Target) (P : Program) (body : FunctionBody) : SCtx :=
-  { E := { T, P, slotOf := fun x => (funcVars body).findIdx? (·.name == x) }, vars := funcVars body }
+  { E := { T, P, slotOf := fun x => (funcVars body).findIdx? (·.name == x),
+           lab := fun x => (labs body.body).idxOf? (some x) }, vars := funcVars body }
 
 theorem liftOpt_ok {α : Type} {msg : String} {o : Option α} {a : α} (h : liftOpt msg o = .ok a) : o = some a := by
   cases o <;> cases h; rfl
@@ -57,7 +59,7 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
   | ok p =>
     have hr' := hr
     rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
-    exact ⟨_, (stmt_inv _ _ _ _ _ hr').1⟩
+    exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
 
 /-- A function `func` lowers returns no pointer to a function. -/
 theorem func_retFnPtr {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
