@@ -442,10 +442,11 @@ def run(d):
     t("generator: default programs have no goto",
       not any(re.search(r"\bgoto\b", x) for x in texts))
     gts = [gen_slice1.generate(s, gen_slice1.parse_features("+goto,+switch,+loops"), "medium") for s in range(40)]
-    for what, pat in (("a backward goto (its label on a block, its counter decremented first)",
-                       r"^\s+(L\d+): \{\n\s+gc\d+ = gc\d+ - 1;\n(?:.*\n)*?\s+goto \1;"),
-                      ("a forward goto into the start of a sibling block",
-                       r"^\s+goto (L\d+);\n(?:.*\n)*?\s+\}\n\s+\{\n\s+\1: ;$"),
+    goto_back = ("a backward goto (its label on a block, its counter decremented first)",
+                 r"^\s+(L\d+): \{\n\s+gc\d+ = gc\d+ - 1;\n(?:.*\n)*?\s+goto \1;")
+    goto_sib = ("a forward goto into the start of a sibling block",
+                r"^\s+goto (L\d+);\n(?:.*\n)*?\s+\}\n\s+\{\n\s+\1: ;$")
+    for what, pat in (goto_back, goto_sib,
                       # Issue #87: the variant of #78, with locals in the
                       # shared block, in the block the jump leaves (before
                       # it) and in the one it enters (after the label);
@@ -458,8 +459,20 @@ def run(d):
     # Issue #87: without nested declarations, the goto variants declare
     # nothing in a nested block but their own counters (gc, and lc of loops).
     gtn = [gen_slice1.generate(s, gen_slice1.parse_features("+goto,-nested"), "medium") for s in range(40)]
+    # Issue #113: any declaration, pointers included (`int *p7 = ...`).
+    nested_decl = (r"^\s{4,}(?:_Bool|char|short|int|long|signed|unsigned|struct|union|const|volatile)\b"
+                   r"[\w *]*?[ *](?!gc\d|lc\d)\w+ *(?:=|;|\[)")
+    t("generator: the nested-declaration pattern sees pointer locals and skips counters",
+      re.search(nested_decl, "    int *p7 = &x;", re.M) is not None
+      and re.search(nested_decl, "      unsigned long x3;", re.M) is not None
+      and re.search(nested_decl, "    int gc2 = 3;\n    int lc0 = 4;", re.M) is None)
     t("generator: +goto,-nested declares nothing in a nested block but counters",
-      not any(re.search(r"^\s{4,}int (?!gc\d|lc\d)\w", x, re.M) for x in gtn))
+      not any(re.search(nested_decl, x, re.M) for x in gtn))
+    # Issue #113: the gate on nested is the sibling variant's only; the
+    # other goto forms remain without nested declarations.
+    for what, pat in (goto_back, goto_sib):
+        n = sum(1 for x in gtn if re.search(pat, x, re.M))
+        t(f"generator: {what} occurs with +goto,-nested ({n} of {len(gtn)})", n >= len(gtn) // 4)
     t("lexical slice check: +goto programs are in the first slice",
       all(not check_slice1.check(x, ()) for x in gts))
     t("generator: default programs have no builtins", not any("__builtin_" in x for x in texts))
