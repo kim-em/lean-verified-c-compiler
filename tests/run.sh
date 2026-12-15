@@ -453,11 +453,15 @@ for v in DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES; do
   elif grep -q "environment variable $v is set" "$r11/err"; then
     pass "--emit-c-unit with $v set empty is refused before the frontend's probe"
   else fail "--emit-c-unit with $v set empty: $(head -3 "$r11/err")"; fi
-  if env "$v=" "$cc" "$fx/a.c" "$fx/b.c" -o "$r11/env-app" 2>"$r11/err"; then
+  # PR #74's first review: refused at preflight, before any step: with
+  # -save-temps=obj the host preprocessing would leave env-app-a.i
+  # before the frontend's own guard refused.
+  rm -f "$r11"/env-app*
+  if env "$v=" "$cc" -save-temps=obj "$fx/a.c" "$fx/b.c" -o "$r11/env-app" 2>"$r11/err"; then
     fail "a build of C with $v set empty must be refused"
-  elif grep -q "environment variable $v is set" "$r11/err" && [ ! -e "$r11/env-app" ]; then
-    pass "a build of C with $v set empty is refused before any step"
-  else fail "a build of C with $v set empty: $(head -3 "$r11/err")"; fi
+  elif grep -q "environment variable $v is set" "$r11/err" && [ -z "$(ls "$r11" | grep '^env-app')" ]; then
+    pass "a build of C with $v set empty is refused before any step (no -save-temps file)"
+  else fail "a build of C with $v set empty: $(head -3 "$r11/err"); $(ls "$r11" | grep '^env-app')"; fi
 done
 #     Issue #39: a pure linker query (Meson's probe -Wl,--version) is not
 #     refused under -fvcc-require-image-check, gets no note and writes no

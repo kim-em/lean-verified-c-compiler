@@ -271,7 +271,11 @@ def main (args : List String) : IO UInt32 := do
       finally
         -- `-###` runs nothing, so it writes no time report either.
         if let some f := o.timeReport then
-          unless o.dryRun do writeTiming f args (← ref.get)
+          unless o.dryRun do
+            -- Not where it aliases the output as `build` resolved it
+            -- (`timeReportAllowed`; PR #74's first review).
+            if ← timeReportAllowed f (← ref.get) then writeTiming f args (← ref.get)
+            else IO.eprintln s!"lean-cc: {f}: the time report is not written: it names the output"
       return 0
   catch e =>
     IO.eprintln (toString e)
