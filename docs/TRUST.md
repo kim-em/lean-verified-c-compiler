@@ -169,8 +169,10 @@ are written to be read.
   (`VerifiedCC/Sem/Behaviour.lean:131`).
 - **Behaviours and refinement.** `VerifiedCC/Sem/Behaviour.lean`:
   `Behaves`, `Beh.Improves` (`:131`) and `Refines` (`:138`). A target
-  behaviour is permitted if it equals a source behaviour (a trap,
-  `Beh.trap tr`, only by a source trap after the same trace), or if it
+  behaviour is permitted if it equals a source behaviour (so a target
+  trap, `Beh.trap tr`, needs a source trap after the same trace; a source
+  trap need not be matched, as the target may stop earlier by a permitted
+  fault such as stack exhaustion), or if it
   extends a trace after which the source reaches UB or `envBad`, or if
   it is a permitted fault after a trace the source can also produce.
   `Beh.Improves` alone also permits a stuck target behaviour

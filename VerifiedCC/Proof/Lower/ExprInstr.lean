@@ -149,7 +149,7 @@ theorem step_unary {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty : QualT
 theorem nis_bitExpr {b : Builtin} {e : Ast.Expr} {ty : QualType} {w s} {v : Expr (.int w s)} {r : AExpr}
     (hb : BitOps.bitExpr? b v = some r) : C.NodeInSlice L.target (.builtin b ⟨[e]⟩) ty := by
   obtain ⟨-, -, hw⟩ := Proof.Lower.BitOps.bitExpr?_ty hb
-  cases b <;> simp [BitOps.widthOf] at hw <;> trivial
+  cases b <;> simp [BitOps.widthOf] at hw <;> simp [C.NodeInSlice, C.bitWidthOk] <;> omega
 
 /-- **A byte swap or bit count**: the lowered `set` is C's `Red.builtin`,
 or C's builtin is undefined (`clz` and `ctz` of zero). -/

@@ -151,15 +151,15 @@ happen before either call. -/
 def KidsConflict (kids : List RExpr) : Prop :=
   ∃ (i j : Nat) (ki kj : RExpr), i ≠ j ∧ kids[i]? = some ki ∧ kids[j]? = some kj ∧ Conflict ki.touched kj.touched
 
-/-- The operands of a builtin, if it has a semantics (the byte swaps, the
-bit counts, `__builtin_unreachable` and `__builtin_trap`, which has none:
+/-- The operands of a builtin, if it has a semantics (the byte swaps and
+bit counts at this slice's widths, `bitWidthOk`; `__builtin_unreachable`;
+and `__builtin_trap`, which has none:
 it unfolds so that `Step.trap` sees it). Another builtin's operands are
 not evaluated, so an execution that reaches it is stuck, not undefined
 behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
-  | .bswap _, args | .clz _, args | .ctz _, args | .popcount _, args | .unreachable, args
-  | .trap, args => some args.toList
-  | _, _ => none
+  | .unreachable, args | .trap, args => some args.toList
+  | b, args => if bitWidthOk b then some args.toList else none
 
 /-- The operands of a node, in order, that are evaluated before the node
 itself (for a sequenced operator, only the first). `none` for the leaves,
@@ -433,10 +433,12 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer
   | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
   | .comma .., _ | .deref _, _ | .addrOf _, _ => True
-  -- The byte swap and bit counts (`Red.builtin`), and
-  -- `__builtin_unreachable()`, which has no rule: reaching it is undefined.
-  | .builtin (.bswap _) _, _ | .builtin (.clz _) _, _ | .builtin (.ctz _) _, _
-  | .builtin (.popcount _) _, _ | .builtin .unreachable _, _ => True
+  -- The byte swap and bit counts at this slice's widths (`Red.builtin`,
+  -- `bitWidthOk`; at another width the node is stuck, as `kidsOf` does not
+  -- unfold it), and `__builtin_unreachable()`, which has no rule: reaching
+  -- it is undefined.
+  | .builtin .unreachable _, _ => True
+  | .builtin b _, _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome

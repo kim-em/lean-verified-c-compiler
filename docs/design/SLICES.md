@@ -359,7 +359,8 @@ continuations equal up to `kflat` have the same base.
 
 The intake now accepts GCC's byte swaps and bit counts
 (`__builtin_bswap16/32/64`, `__builtin_clz`, `ctz`, `popcount` and their
-`l` and `ll` forms) and `__builtin_unreachable()`; `__builtin_expect`,
+`l` and `ll` forms), `__builtin_unreachable()` and (B-2)
+`__builtin_trap()`; `__builtin_expect`,
 `__builtin_constant_p` and `offsetof` were accepted already, since the
 frontend elaborates them away. The semantics is new (`C.bitBuiltin`,
 `Red.builtin`, `NodeInSlice`; *Builtins* in `docs/C-SEMANTICS.md`).
@@ -372,7 +373,11 @@ frontend elaborates them away. The semantics is new (`C.bitBuiltin`,
   frontend supplies exact types, such as `unsigned long` for
   `__builtin_bswap64`; `Typed1` checks only the width and the
   unsignedness (*Builtins* in `docs/C-SEMANTICS.md`).
-  `__builtin_unreachable()` has no operand and type `void`. `Scoped1` (`scN`) scopes the operands, and
+  `__builtin_unreachable()` and `__builtin_trap()` have no operand and
+  type `void`. `__builtin_trap()` lowers to `Lc.Stmt.trap`, which ends
+  its block with the terminator `trap` and is emitted as `ud2`; its
+  semantics is the observable `Beh.trap` (*Builtins* in
+  `docs/C-SEMANTICS.md`). `Scoped1` (`scN`) scopes the operands, and
   `C.kidsOf` evaluates them.
 * The lowering (`Compile/BitOps.lean`) gives a byte swap or bit count
   one `set` of a tree of existing `unsigned long` operations of the
@@ -402,6 +407,10 @@ static initialiser
 (`static unsigned m = __builtin_bswap32(1u);`, `init.not-constant`) or a
 case label (`const.not-constant`), before the slice check
 (`tests/slice1/reject/builtin-static.c`, `builtin-case.c`). Accepting
-them needs that folding in the frontend. An operand of `sizeof`, which
-is not evaluated, is accepted (`sizeof(__builtin_clz(0))`,
-tests/slice1/accept/builtins.c).
+them needs that folding in the frontend. An operand that is not
+evaluated (of `sizeof`, or a `_Generic` controlling expression) is
+accepted (`sizeof(__builtin_clz(0))`, tests/slice1/accept/builtins.c),
+unless it contains a `%`: the driver refuses a `%` or `%=` whose node
+elaboration folded or discarded (`Driver/FoldedRem.lean`), which an
+operand of `sizeof` or a controlling expression is. A `%` kept but not
+evaluated (`0 && __builtin_popcount(7 % 3)`) is accepted.

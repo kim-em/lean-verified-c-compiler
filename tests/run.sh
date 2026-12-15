@@ -1030,6 +1030,22 @@ chmod 0700 "$r12/w"
 #     gcc), with the C library and freestanding (the check required on
 #     lean-cc's links of both kinds); the
 #     program must print and exit as gcc's.
+# accept/trap.c ends by __builtin_trap, after marking where with
+# unbuffered output: GCC guarantees only abnormal termination (it may call
+# abort), lean-cc's ud2 raises SIGILL. Both are read from the wait status,
+# not the shell's 128 + N, and the shell-status comparison is skipped.
+trap_run() { # name exe (sigill|abnormal)
+  if python3 -I -c 'import signal, subprocess, sys
+r = subprocess.run([sys.argv[1]], stdout=subprocess.PIPE)
+ok = r.returncode == -signal.SIGILL if sys.argv[2] == "sigill" else r.returncode < 0
+sys.exit(0 if ok and r.stdout == b"0123456789:T" else 1)' "$2" "$3"
+  then pass "$1"; else fail "$1 (wrong termination or output)"; fi
+}
+run_as_gcc() { # name exe: as gcc's program, or for trap.c killed by SIGILL
+  local suf=", runs as gcc's"
+  if [ "$n" = trap ]; then trap_run "${1%"$suf"}, killed by SIGILL after printing 0123456789:T" "$2" sigill
+  else check_run "$1" "$2"; fi
+}
 for f in "$root"/tests/slice1/accept/*.c; do
   n=$(basename "$f" .c); o="$out/accept-$n"; mkdir -p "$o"; env=()
   if [ -e "$root/tests/slice1/accept-env/$n.c" ]; then
@@ -1041,15 +1057,16 @@ for f in "$root"/tests/slice1/accept/*.c; do
   gcc "$o/gcc.o" "${env[@]}" -o "$o/gcc-run" || { fail "accept $n: gcc link"; continue; }
   "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
+  [ "$n" = trap ] && trap_run "accept trap: gcc's program terminates abnormally after printing 0123456789:T" "$o/gcc-run" abnormal
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
-    && check_run "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
+    && run_as_gcc "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
     || fail "accept $n: lean-cc -c and gcc link"
   "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
-    && check_run "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
+    && run_as_gcc "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
   if nm "$o/gcc.o" | has " T main$"; then
     "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
-      && check_run "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \
+      && run_as_gcc "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \
       || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"
   else
     # The freestanding startup calls main unchecked if a foreign component

@@ -86,9 +86,11 @@ theorem bit_counts : bitBuiltin (.clz 32) 1 = some 31 ∧ bitBuiltin (.clz 64) 0
 theorem byte_swaps : bitBuiltin (.bswap 32) 0x12345678 = some 0x78563412 ∧ bitBuiltin (.bswap 16) 0x1234 = some 0x3412 ∧
     bitBuiltin (.bswap 64) 0x0102030405060708 = some 0x0807060504030201 := by decide
 
-/-- Other widths are outside this slice: GCC has no 16-bit `clz` or 8-bit
-byte swap, and its `__builtin_bswap128` (of `unsigned __int128`) is left
-out, as `__int128` is. -/
+/-- Other widths are outside this slice's fixed-width set (`bitWidthOk`):
+a 16-bit `clz` or an 8-bit byte swap (which GCC has only in its
+type-generic builtins, for example `__builtin_clzg`), and
+`__builtin_bswap128` (of `unsigned __int128`, left out as `__int128`
+is). -/
 theorem bit_widths : bitBuiltin (.clz 16) 1 = none ∧ bitBuiltin (.bswap 8) 1 = none ∧
     bitBuiltin (.bswap 128) 1 = none ∧ bitBuiltin .unreachable 0 = none := by decide
 
@@ -121,13 +123,13 @@ theorem bit_none_ub {b : Builtin} {a : Int} (X : Ctx) (args : Array Ast.Expr) (t
 theorem clz64_zero_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
     RedInSlice T (.op (.builtin (.clz 64) args) ty [.val (.int 0) fp]) ∧
       ¬ ∃ r m', Red X (.op (.builtin (.clz 64) args) ty [.val (.int 0) fp]) m r m' :=
-  bit_none_ub X args ty fp m trivial (by decide)
+  bit_none_ub X args ty fp m rfl (by decide)
 
 /-- `__builtin_ctz(0)` (32 bits) is undefined. -/
 theorem ctz32_zero_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
     RedInSlice T (.op (.builtin (.ctz 32) args) ty [.val (.int 0) fp]) ∧
       ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args) ty [.val (.int 0) fp]) m r m' :=
-  bit_none_ub X args ty fp m trivial (by decide)
+  bit_none_ub X args ty fp m rfl (by decide)
 
 /-- `__builtin_ctz(1ULL << 32)`: the operand is converted to `unsigned
 int` (the parameter type GCC gives `__builtin_ctz`), which makes it
@@ -138,7 +140,7 @@ theorem ctz32_high_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Fo
     convInt T .uint (2 ^ 32) = 0 ∧ bitBuiltin (.ctz 64) (2 ^ 32) = some 32 ∧
       (RedInSlice T (.op (.builtin (.ctz 32) args) ty [.val (.int (2 ^ 32)) fp]) ∧
         ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args) ty [.val (.int (2 ^ 32)) fp]) m r m') :=
-  ⟨by decide, by decide, bit_none_ub X args ty fp m trivial (by decide)⟩
+  ⟨by decide, by decide, bit_none_ub X args ty fp m rfl (by decide)⟩
 
 /-- `__builtin_unreachable()` has no step: reaching it is undefined. -/
 theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m m' : Mem) (r : RExpr) :
@@ -159,6 +161,34 @@ theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualTy
     kidsOf (.builtin .memcpy args) = none ∧ kidsOf (.builtin (.popcount 32) args) = some args.toList ∧
       ¬ Red X (.src (.mk (.builtin .memcpy args) ty cat loc)) m r m' := by
   refine ⟨rfl, rfl, ?_⟩
+  intro h
+  cases h with
+  | unfold hk => cases hk
+
+/-- A byte swap or bit count at a width outside this slice's set
+(`bitWidthOk`; here a 128-bit byte swap, which the frontend never gives)
+is stuck, not undefined: `kidsOf` does not unfold it, and with an
+evaluated operand it is not a redex of the slice (`RedInSlice`), so
+`Step.exprUB` does not apply. -/
+theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
+    (loc : SrcPos) (fp : Footprint) (m m' : Mem) (r : RExpr) :
+    kidsOf (.builtin (.bswap 128) args) = none ∧
+      ¬ RedInSlice T (.op (.builtin (.bswap 128) args) ty [.val (.int 1) fp]) ∧
+      ¬ Red X (.src (.mk (.builtin (.bswap 128) args) ty cat loc)) m r m' := by
+  refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice, bitWidthOk] at h, ?_⟩
+  intro h
+  cases h with
+  | unfold hk => cases hk
+
+/-- A bit count at a width outside the slice's set (`.clz 16`) is stuck
+too: `kidsOf` does not unfold it, and with an evaluated operand it is not
+a redex of the slice. -/
+theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
+    (loc : SrcPos) (fp : Footprint) (m m' : Mem) (r : RExpr) :
+    kidsOf (.builtin (.clz 16) args) = none ∧
+      ¬ RedInSlice T (.op (.builtin (.clz 16) args) ty [.val (.int 1) fp]) ∧
+      ¬ Red X (.src (.mk (.builtin (.clz 16) args) ty cat loc)) m r m' := by
+  refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice, bitWidthOk] at h, ?_⟩
   intro h
   cases h with
   | unfold hk => cases hk

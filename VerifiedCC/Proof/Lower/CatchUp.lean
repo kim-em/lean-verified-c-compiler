@@ -60,7 +60,7 @@ theorem callee_kid {Y : Typed1.Ctx} {k e ty c l} (h : Typed1.callee Y (.mk (.con
 /-- A builtin that unfolds evaluates its arguments. -/
 theorem builtinKids_eq {b : Builtin} {args : Array Ast.Expr} {es : List Ast.Expr}
     (h : C.builtinKids b args = some es) : es = args.toList := by
-  cases b <;> simp [C.builtinKids] at h <;> exact h.symm
+  cases b <;> simp [C.builtinKids] at h <;> first | exact h.symm | exact h.2.symm
 
 /-- The operands of a typed node are typed. -/
 theorem srcT_kids {Y : Typed1.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk : C.kidsOf n = some es) :

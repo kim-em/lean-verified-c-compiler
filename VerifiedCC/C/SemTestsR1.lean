@@ -763,4 +763,35 @@ theorem trapped_traps (L : Linked) (E : EnvSpec) :
       (closedLTS L E).trap (.run .trapped log) ∧ ¬ (closedLTS L E).final (.run .trapped log) :=
   ⟨trivial, fun h => h, trivial, fun h => h⟩
 
+/-! #### What a target trap is permitted by (`Beh.Improves`)
+
+A target trap is permitted by a source trap after the same trace, or by
+source UB or `envBad` after a prefix of its trace, and by nothing else.
+These pin the definitions; no mutation of `Beh.Improves` or
+`Beh.HasPrefix` that would break them leaves the refinement proofs of
+`Sem/Behaviour.lean` intact (`a target trap permitted like a fault`, or
+`every trace a prefix of a trap's`, both fail there first). -/
+
+open VerifiedCC.Sem in
+theorem target_trap_improves :
+    (Beh.trap [1, 2] : Beh Nat).Improves (.trap [1, 2]) ∧
+      (Beh.trap [1, 2] : Beh Nat).Improves (.ub [1]) ∧
+      (Beh.trap [1, 2] : Beh Nat).Improves (.envBad [1, 2]) := by
+  refine ⟨.inl rfl, .inr (.inl ⟨[1], .inl rfl, by simp [Beh.HasPrefix]⟩),
+    .inr (.inl ⟨[1, 2], .inr rfl, by simp [Beh.HasPrefix]⟩)⟩
+
+open VerifiedCC.Sem in
+/-- A target trap does not refine normal termination, a source trap
+after another trace (longer, shorter or different), a fault, or UB or
+`envBad` after a trace that is not a prefix of the trap's. -/
+theorem target_trap_not_improves :
+    ¬ (Beh.trap [1] : Beh Nat).Improves (.term [1]) ∧
+      ¬ (Beh.trap [1] : Beh Nat).Improves (.trap [2]) ∧
+      ¬ (Beh.trap [1] : Beh Nat).Improves (.trap []) ∧
+      ¬ (Beh.trap [1] : Beh Nat).Improves (.trap [1, 2]) ∧
+      ¬ (Beh.trap [1] : Beh Nat).Improves (.fault [1]) ∧
+      ¬ (Beh.trap [1] : Beh Nat).Improves (.ub [2]) ∧
+      ¬ (Beh.trap [1] : Beh Nat).Improves (.envBad [1, 2]) := by
+  simp [Beh.Improves, Beh.HasPrefix]
+
 end VerifiedCC.C.SemTestsR1

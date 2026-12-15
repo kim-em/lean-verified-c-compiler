@@ -351,6 +351,18 @@ def byteSwap : Nat → Nat → Nat
   | 0, _ => 0
   | n + 1, x => x % 256 * 256 ^ n + byteSwap n (x / 256)
 
+/-- The byte swaps and bit counts at the widths of this slice's fixed-width
+set: 16, 32 and 64 bits for a byte swap, 32 and 64 for a count (the
+widths the frontend gives `__builtin_bswap16/32/64` and the `clz`, `ctz`
+and `popcount` forms). Others, such as `__builtin_bswap128` or the
+generic `__builtin_clzg`, are outside the slice. `kidsOf` and
+`NodeInSlice` use it, so a node at another width is stuck, not
+undefined. -/
+def bitWidthOk : Builtin → Bool
+  | .bswap w => w == 16 || w == 32 || w == 64
+  | .clz w | .ctz w | .popcount w => w == 32 || w == 64
+  | _ => false
+
 /-- The value of a byte-swap or bit-count builtin on the operand `a`;
 none for zero under `clz` and `ctz` (undefined), for a width the
 frontend does not give, and for every other builtin. -/

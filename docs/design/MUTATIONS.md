@@ -2873,7 +2873,10 @@ of `LowerTests` and tests/slice1/accept/builtins.c cover it).
 | `m4-bi-bswap-width` | C/Value | bitBuiltin: a byte swap of width 8 is defined | C/SemTests `bit_widths` | not measured |
 | `m4-bi-red-builtin-operand` | C/Expr | Red.builtin: the value is the operand | C/SemTests `popcount_step` | not measured |
 | `m4-bi-builtin-settle` | C/Expr | Red.builtin: the operand's accesses stay unsettled | C/SemTestsR1 `builtin_return_settles` | not measured |
-| `m4-bi-kids-unsupported` | C/Expr | builtinKids (`kidsOf`): every builtin evaluates its operands | C/SemTests `unsupported_builtin_stuck` | not measured |
+| `m4-bi-kids-unsupported` | C/Expr | builtinKids (`kidsOf`): every builtin of any width evaluates its operands | C/SemTests `unsupported_builtin_stuck` | not measured |
+| `m4-bi-width-128` | C/Value | bitWidthOk: a 128-bit byte swap is in the width set | C/SemTests `bswap128_stuck` | not measured |
+| `m4-bi-width-clz16` | C/Value | bitWidthOk: a 16-bit bit count is in the width set | C/SemTests `clz16_stuck` | not measured |
+| `m4-bi-nis-width` | C/Expr | NodeInSlice: a builtin of any width is in the slice | C/SemTests `bswap128_stuck` | not measured |
 | `m4-bi-ctz-zero` | C/Value | bitBuiltin: ctz of zero is defined | C/SemTests `ctz32_high_ub` | not measured |
 | `m4-bi-unreachable-outside` | C/Expr | NodeInSlice: `__builtin_unreachable` is outside the slice | C/SemTests `unreachable_inSlice` | not measured |
 | `m4-bi-slice1-memcpy` | Frontend/Slice1 | forbidden?: `__builtin_memcpy` is not refused | tests/lean/Slice1Tests `other_builtins_rejected` | not measured |

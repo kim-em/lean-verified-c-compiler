@@ -37,14 +37,23 @@ int check(unsigned x, unsigned long y) {
   /* The result types are fixed: a byte swap's is its parameter type
      (unsigned long for bswap64), a count's is int. _Generic matches the
      exact type, with no promotion (C17 6.5.1.1p2). */
-  if (!_Generic(__builtin_bswap16((unsigned short)x), unsigned short: 1, default: 0)) return 23;
-  if (!_Generic(__builtin_bswap32(x), unsigned int: 1, default: 0)) return 24;
-  if (!_Generic(__builtin_bswap64(y), unsigned long: 1, default: 0)) return 25;
-  if (!_Generic(__builtin_clzll(1ull), int: 1, default: 0)) return 26;
-  if (!_Generic(__builtin_popcountl(y), int: 1, default: 0)) return 27;
+  /* Each argument has another type than the result, and converts to the
+     parameter type: the result type is the builtin's, not the
+     argument's. */
+  unsigned long long yy = y;
+  if (!_Generic(__builtin_bswap16(x), unsigned short: 1, default: 0)) return 23;
+  if (!_Generic(__builtin_bswap32(y), unsigned int: 1, default: 0)) return 24;
+  if (!_Generic(__builtin_bswap64(yy), unsigned long: 1, default: 0)) return 25;
+  if (!_Generic(__builtin_clzll(1u), int: 1, default: 0)) return 26;
+  if (!_Generic(__builtin_popcountl(yy), int: 1, default: 0)) return 27;
   /* sizeof does not evaluate its operand (C17 6.5.3.4p2), so clz of zero
-     is fine there; only constant folding is missing (C-SEMANTICS.md). */
+     is fine there; nor does a _Generic its controlling expression
+     (6.5.1.1p3), so neither increment of w happens. */
   if (sizeof(__builtin_clz(0)) != sizeof(int)) return 28;
+  int w = 5;
+  if (sizeof(__builtin_popcount(w++)) != sizeof(int)) return 29;
+  if (!_Generic(__builtin_ctz(w++), int: 1, default: 0)) return 30;
+  if (w != 5) return 31;
   return 42;
 }
 int main(void) { return check(0x12345678u, 0x0102030405060708ul); }
