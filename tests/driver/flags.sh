@@ -100,9 +100,9 @@ rejected() {
   elif [ -e "$work/rej.o" ]; then fail "rejects $*: an output was written"
   elif ! (cd "$work" && gcc "$@" "${ctl[@]}" >/dev/null 2>&1); then
     fail "rejects $*: gcc rejects it too at its stage, so the test proves nothing"
-  elif [ -n "${KIND:-}" ] && ! file -b "$work/ctl.o" | grep -q -- "$KIND"; then
+  elif [ -n "${KIND:-}" ] && ! file -b "$work/ctl.o" | has -- "$KIND"; then
     fail "rejects $*: with gcc it does not give $KIND ($(file -b "$work/ctl.o" | cut -c1-40))"
-  elif [ -n "${NOKIND:-}" ] && file -b "$work/ctl.o" | grep -q -- "$NOKIND"; then
+  elif [ -n "${NOKIND:-}" ] && file -b "$work/ctl.o" | has -- "$NOKIND"; then
     fail "rejects $*: with gcc its output has $NOKIND ($(file -b "$work/ctl.o" | cut -c1-60))"
   else pass "rejects $* ($(sed -e "s/^lean-cc: '[^']*' is not supported: //" -e 's/^lean-cc: //' "$out/rej.err" | head -1 | cut -c1-60)...)${KIND:+ (gcc: $KIND)}"; fi
 }
@@ -503,7 +503,7 @@ same_as_gcc "-Wa,-al listing" -c -Wa,-al f.s
 # Operands are not options: in -Wa,-I,--32, --32 is the include directory.
 same_as_gcc "-Wa,-I,--32 (an include directory named --32)" -c -Wa,-I,--32 f.s -o x.o
 rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && "$cc" -c -Wa,-I,--32 f.s -o x.o) && file -b "$work/x.o" | grep -q "ELF 64-bit" \
+(cd "$work" && "$cc" -c -Wa,-I,--32 f.s -o x.o) && file -b "$work/x.o" | has "ELF 64-bit" \
   && pass "-Wa,-I,--32 gives an ELF64 object, as gcc" || fail "-Wa,-I,--32"
 same_as_gcc "-Xassembler -I -Xassembler --64" -c -Xassembler -I -Xassembler --64 f.s -o x.o
 same_as_gcc "-Wa,--defsym,-x=1 (an operand starting with a dash)" -c -Wa,--defsym,-x=1 f.s -o x.o
@@ -541,7 +541,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   || { grep -q "unsupported assembler option '--bogus-option-for-the-test'" "$out/asu.err" \
        && pass "an -Wa, word the assembler model does not know is refused" || fail "unknown -Wa, word: $(head -1 "$out/asu.err")"; }
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf -- '--32\n' > "$work/as.rsp"
-(cd "$work" && gcc -Wa,@as.rsp -c f.s -o g.o) && file -b "$work/g.o" | grep -q "ELF 32-bit" \
+(cd "$work" && gcc -Wa,@as.rsp -c f.s -o g.o) && file -b "$work/g.o" | has "ELF 32-bit" \
   || fail "-Wa,@file: gcc's assembler does not read --32 from it (test setup)"
 (cd "$work" && "$cc" -Wa,@as.rsp -c f.s -o l.o 2>"$out/rsp.err") && fail "-Wa,@file accepted" \
   || { grep -q "'-Wa,@as.rsp' is not supported: a response file" "$out/rsp.err" && [ ! -e "$work/l.o" ] \
@@ -549,7 +549,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf -- '--32\n' > "$work/as.rsp"
 (cd "$work" && "$cc" -Xassembler @as.rsp -c f.s -o l.o 2>/dev/null) && fail "-Xassembler @file accepted" \
   || pass "-Xassembler @file refused"
 rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && as -32 f.s -o a32.o 2>/dev/null) && file "$work/a32.o" | grep -q "ELF 32-bit" \
+(cd "$work" && as -32 f.s -o a32.o 2>/dev/null) && file "$work/a32.o" | has "ELF 32-bit" \
   && pass "as -32 does make an ELF32 object (why -Wa,-32 is refused)" || fail "as -32 (test setup)"
 
 echo "# tool selection (-B)"
@@ -653,7 +653,7 @@ rm -f "$work/-shared"
 # Each spelling ld reads as --shared does make a shared object.
 for w in --share -sh -Bsh; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
-  (cd "$work" && gcc -nostartfiles -Wl,$w f.s -o so 2>/dev/null) && file "$work/so" | grep -q "shared object" \
+  (cd "$work" && gcc -nostartfiles -Wl,$w f.s -o so 2>/dev/null) && file "$work/so" | has "shared object" \
     && pass "ld reads $w as --shared (why -Wl,$w is refused)" || fail "ld $w (test setup)"
 done
 rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -671,7 +671,7 @@ for f in -Wl,-shared -Wl,--shared "-Xlinker -shared" -Wl,-G "-Xlinker -G" \
   KIND="shared object" rejected $f
 done
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf -- '--shared\n' > "$work/ld.rsp"
-(cd "$work" && gcc -nostartfiles -Wl,@ld.rsp f.s -o gso) && file -b "$work/gso" | grep -q "shared object" \
+(cd "$work" && gcc -nostartfiles -Wl,@ld.rsp f.s -o gso) && file -b "$work/gso" | has "shared object" \
   || fail "-Wl,@file: gcc's linker does not read --shared from it (test setup)"
 (cd "$work" && "$cc" -nostartfiles -Wl,@ld.rsp f.s -o lso 2>"$out/rsp.err") && fail "-Wl,@file accepted" \
   || { grep -q "'-Wl,@ld.rsp' is not supported: a response file" "$out/rsp.err" && [ ! -e "$work/lso" ] \
@@ -695,7 +695,7 @@ for q in -print-prog-name=ld -print-prog-name=as -print-file-name=libc.so -print
     else pass "$q as gcc (exit $gr)"; fi
   else fail "$q (gcc exit $gr, lean-cc exit $lr)"; fi
 done
-"$cc" --version > "$out/v.txt" && head -1 "$out/v.txt" | grep -q "^lean-cc " \
+"$cc" --version > "$out/v.txt" && head -1 "$out/v.txt" | has "^lean-cc " \
   && grep -qF "$(gcc --version | head -1)" "$out/v.txt" \
   && pass "--version names lean-cc and the host toolchain" || fail "--version"
 [ "$("$cc" -dumpversion)" == "$("$cc" -dumpfullversion)" ] && [ -n "$("$cc" -dumpversion)" ] \

@@ -70,7 +70,9 @@ do_export() { # file, modules, names...
   local f=$1 mods=$2; shift 2
   # shellcheck disable=SC2046
   lake env "$bin/leanexport" $(tr , ' ' <<<"$mods") -- "$@" > "$f" || return 1
-  head -1 "$f" | grep -q "\"format\":{\"version\":\"$export_format\"}" \
+  # (A process substitution: its producer's SIGPIPE, when grep stops at
+  # the match, is no failure of the test; #58, #68.)
+  grep -q "\"format\":{\"version\":\"$export_format\"}" < <(head -1 "$f") \
     || { echo "kernel-check: export format is not $export_format: $(head -c 300 "$f")" >&2; return 1; }
 }
 run_nanoda() { # export, names...
