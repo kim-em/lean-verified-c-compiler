@@ -271,12 +271,12 @@ m["config"]["sanitizers"]=harness.detect_sanitizers(); json.dump(m, open(sys.arg
   done
 }
 if [ -z "$sans" ]; then skip "undefined-behaviour rejection (no sanitizer)"
-elif ! echo "$sans" | grep -q ubsan; then skip "undefined-behaviour rejection (no UBSan build here: $sans)"
+elif ! grep -q ubsan <<<"$sans"; then skip "undefined-behaviour rejection (no UBSan build here: $sans)"
 else ub_test "$sans"; fi
 # On a host with only MSan the test must be skipped, not fail.
-if echo "$sans" | grep -q msan; then
+if grep -q msan <<<"$sans"; then
   only=$(DIFFTEST_SANITIZERS=clang-msan dt sanitizers | tr '\n' ' ')
-  if [ "$only" = "clang-msan " ] && ! echo "$only" | grep -q ubsan; then pass "an MSan-only configuration is recognised as having no UBSan (the signed-overflow test is skipped there)"
+  if [ "$only" = "clang-msan " ] && ! grep -q ubsan <<<"$only"; then pass "an MSan-only configuration is recognised as having no UBSan (the signed-overflow test is skipped there)"
   else fail "DIFFTEST_SANITIZERS=clang-msan gives '$only'"; fi
 fi
 

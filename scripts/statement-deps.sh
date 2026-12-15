@@ -62,7 +62,7 @@ if [ $update -eq 1 ]; then
   # Golden files of theorems no longer listed.
   for f in "$golden"/*.txt; do
     b=$(basename "$f" .txt); [ "$b" = elided ] && continue
-    printf '%s\n' "${mt_names[@]}" | grep -qxF "$b" && continue
+    grep -qxF "$b" < <(printf '%s\n' "${mt_names[@]}") && continue
     if rm -f "$f" && [ ! -e "$f" ]; then echo "removed $f"
     else echo "FAIL statement-deps: could not remove $f" >&2; status=1; fi
   done
@@ -87,7 +87,7 @@ else
   done
   for f in "$golden"/*.txt; do
     b=$(basename "$f" .txt); [ "$b" = elided ] && continue
-    printf '%s\n' "${mt_names[@]}" | grep -qxF "$b" || { echo "FAIL statement-deps: $f names no listed main theorem"; status=1; }
+    grep -qxF "$b" < <(printf '%s\n' "${mt_names[@]}") || { echo "FAIL statement-deps: $f names no listed main theorem"; status=1; }
   done
   if [ $status -ne 0 ]; then
     cat <<'MSG'

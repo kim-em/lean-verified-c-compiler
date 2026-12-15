@@ -681,23 +681,58 @@ done
 # --- #58: under pipefail, `PRODUCER | grep -q` fails with the producer's
 #     SIGPIPE (exit 141) when grep stops at a match while the producer
 #     still writes. The slice1 check of reject/fpclassify.c failed so under
-#     load: its [slice1.type] lines are 4108 bytes, over the 4096-byte
-#     output buffer of the grep feeding grep -q, so that grep wrote twice.
-#     `has` reads all of its input. A producer that writes after the match
-#     passes through `has`, and fails through grep -q (so this test can
-#     fail); and the test scripts use no `| grep -q` after a producer that
-#     may write more than once (echo, printf, head -1 and file write once).
+#     load. In the setup that reproduced it, its [slice1.type] lines came
+#     to 4108 bytes (they hold absolute paths, so the size differs between
+#     checkouts), over the 4096-byte output buffer of the grep feeding
+#     grep -q, so that grep wrote twice. `has` reads all of its input. A
+#     producer that writes after the match passes through `has`, and fails
+#     through grep -q (so this test can fail); `has` keeps grep's status
+#     (1 for no match, #68); and no tracked script pipes into a quiet grep
+#     (scripts/pipefail-lint.sh, every *.sh whether or not it sets
+#     pipefail, as a sourced helper inherits it), but where a site gives
+#     its own reason (`# pipefail-ok: REASON`).
 late_writer() { echo match; sleep 0.3; head -c 200000 /dev/zero | tr '\0' x; echo; }
 if late_writer | has match; then pass "#58: has reads a producer that writes after the match"
 else fail "#58: has fails on a producer that writes after the match (exit ${PIPESTATUS[0]})"; fi
-late_writer | grep -q match  # pipefail-ok: the idiom has replaces
-r=$?; [ "$r" -eq 141 ] && pass "#58: the plain pipe into grep -q fails with SIGPIPE there (141), so the test above can fail" \
-  || fail "#58: the plain pipe into grep -q exits $r, not 141: the has test cannot fail"
-pipeq=$(cd "$root" && grep -lE pipefail $(git ls-files 'tests/*.sh' 'scripts/*.sh' 'bench/*.sh') \
-  | xargs grep -nHE '(^|[^|])\| *grep -[a-zA-Z]*q' | grep -vE '^[^:]+:[0-9]+: *#|pipefail-ok' \
-  | grep -vE '(echo|printf|head -1|file( -b)?) [^|]*\| *grep')
-[ -z "$pipeq" ] && pass "#58: no test script pipes a multi-write producer into grep -q under pipefail" \
-  || fail "#58: pipes into grep -q under pipefail (use has): $(head -3 <<<"$pipeq")"
+late_writer | has nomatch; r=$?
+[ "$r" -eq 1 ] && pass "#68: has returns 1, as grep does, for no match (with all of its input read)" \
+  || fail "#68: has returns $r, not 1, for no match"
+has match <<<"other"; r=$?
+[ "$r" -eq 1 ] && pass "#68: has returns 1 for no match in a short input" || fail "#68: has returns $r, not 1, for a short input without a match"
+# The control: the producer fails (141 from SIGPIPE, or a write error
+# where the launcher ignores SIGPIPE), grep -q itself succeeds.
+late_writer | grep -q match  # pipefail-ok: the idiom has replaces, run to see it fail
+st=("${PIPESTATUS[@]}")
+[ "${st[0]}" -ne 0 ] && [ "${st[1]}" -eq 0 ] \
+  && pass "#58: the plain pipe into grep -q fails with its producer (exit ${st[0]}), so the test above can fail" \
+  || fail "#58: the plain pipe into grep -q exits ${st[*]}: the has test cannot fail"
+lint=$("$root/scripts/pipefail-lint.sh" --repo "$root" 2>&1); r=$?
+case $r in
+  0) pass "#58: no tracked script pipes into a quiet grep (scripts/pipefail-lint.sh)" ;;
+  1) fail "#58: pipes into a quiet grep (use has, or give the site its reason): $(head -3 <<<"$lint")" ;;
+  *) fail "#68: the pipefail lint could not scan the scripts (exit $r): $(head -3 <<<"$lint")" ;;
+esac
+#     The lint's own fixtures: every spelling is reported, at the line its
+#     command starts on; nothing else is; and a scan that cannot be done
+#     (no files, a file it cannot read, no git checkout) fails.
+pl="$root/tests/pipefail-lint"
+got=$("$root/scripts/pipefail-lint.sh" "$pl/reported.txt" | cut -d: -f2 | tr '\n' ' '); r=$?
+want=$(sed -n 's/^# expect: //p' "$pl/reported.txt")
+[ "$got" = "$want " ] && pass "#68: the lint reports -F -q, -Fxq, --quiet, --silent, |&, continued lines, -q after operands and an exemption without a reason" \
+  || fail "#68: the lint reports lines '$got', not '$want'"
+"$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > /dev/null; r=$?
+[ "$r" -eq 1 ] && pass "#68: the lint exits 1 on findings" || fail "#68: the lint exits $r on findings"
+"$root/scripts/pipefail-lint.sh" "$pl/clean.txt" > "$out/pl.out" 2>&1 \
+  && [ ! -s "$out/pl.out" ] && pass "#68: has, other greps, ||, process substitution, here-strings, comments and reasoned exemptions are not reported" \
+  || fail "#68: the lint reports clean sites: $(head -3 "$out/pl.out")"
+nogit=$(mktemp -d)  # outside any git checkout
+for args in "" "$nogit/missing.sh" "--repo $nogit"; do
+  # shellcheck disable=SC2086
+  "$root/scripts/pipefail-lint.sh" $args < /dev/null > /dev/null 2>&1; r=$?
+  [ "$r" -eq 2 ] && pass "#68: the lint fails (2) when it cannot scan: '${args:-no files}'" \
+    || fail "#68: the lint exits $r, not 2, for '${args:-no files}'"
+done
+rm -rf "$nogit"
 
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every

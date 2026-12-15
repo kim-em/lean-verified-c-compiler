@@ -1,0 +1,20 @@
+# Each command below pipes into a quiet grep and is reported, at the line
+# it starts on: tests/run.sh checks that the lint names exactly the lines
+# of the expect: line (those marked R, a continued command at its first
+# line, and the one whose exemption gives no reason). Not a script: the
+# lint is given this file by name.
+# expect: 7 8 9 10 11 12 13 15 17 18 19 20
+producer | grep -q pat                  # R: -q
+producer | grep -F -q pat               # R: -q after another option
+producer | grep -Fxq pat                # R: q in an option group
+producer | grep --quiet pat             # R: --quiet
+producer | egrep --silent pat           # R: --silent
+producer |& grep -q pat                 # R: |&
+producer |
+  grep -q pat                           # R: the pipe continued on the next line
+producer \
+  | grep -q pat                         # R: a backslash continuation
+x=$(producer | grep -c pat) && y | grep -sq pat   # R: the second pipe
+producer | grep -q pat  # pipefail-ok:
+producer | grep pat -q                  # R: -q after the pattern
+producer | grep -e x -q                 # R: -q after an option's value

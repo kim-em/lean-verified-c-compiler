@@ -1,0 +1,12 @@
+# Nothing here is reported.
+producer | has pat
+producer | grep -c pat
+producer | grep -e -q
+false || grep -q pat file
+grep -q pat < <(producer)
+grep -q pat <<<"$text"
+producer | grep -q pat  # pipefail-ok: the producer is one printf of a short line
+# producer | grep -q pat  (a comment)
+producer | grep -- -q
+producer | grep -e-q
+producer | grep --regexp -q
