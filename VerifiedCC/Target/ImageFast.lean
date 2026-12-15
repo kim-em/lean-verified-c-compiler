@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.Disasm
 
 /-!
-# The linked-image check in one pass (issues #70 and #94)
+# The linked-image check in one pass (issues #70, #94 and #109)
 
 The specifications of the image check (`LinkCheck.check`,
 `Disasm.decodeErrors` and `Disasm.disasmErrors`) look up each label in
@@ -13,20 +13,31 @@ the whole program. `Linked.addr` lays the program out again
 (`Linked.exe`) and searches it, and the model's symbol values
 (`Linked.symValue`, `Linked.modValue`) are `Linked.addr`'s. They also
 number each piece's directives by `Piece.withAddrs`, which appends to the
-end of a list for each directive. Both are quadratic in the size of the
+end of a list for each directive, and search the image's symbol table
+for each symbol (`LinkCheck.symOk`). All are quadratic in the size of the
 image; on a large generated program they took most of the delivery time
 (issue #94).
 
-This file gives the same checks with the labels' addresses in a hash map
-(`labelMap`, built from one layout: `ofFirst`, `labelsAt`) and each
-piece's directives numbered in one pass (`addrsOf`). Each check is
-written once more, over a link model `M` and a numbering `dirs`
-(`contentErrorsOf`, `decodeErrorsOf`, `disasmErrorsOf`). Each is the
-specification at the model's own values by definition
-(`contentErrors_eq`, `decodeErrors_eq`, `disasmErrors_eq`), and the fast
-check at the fast values. `checkFast_eq`, `decodeErrorsFast_eq` and
-`disasmErrorsFast_eq` prove the fast checks equal to the specifications,
-which `ImageCheck.checkFile` therefore need not run.
+The specifications are instances of checks over the looked-up values and
+the numbering: `LinkCheck.contentErrorsWith`, `LinkCheck.symErrorsWith`,
+`Disasm.decodeErrorsWith` and `Disasm.disasmErrorsWith`, at the model's
+values, `Piece.withAddrs` and the lists' searches. The fast checks here
+(`checkFast`, `decodeErrorsFast`, `disasmErrorsFast`) run the same
+definitions with the labels' addresses in a hash map (`labelMap`, from
+one layout of the program, built without stack growth: `addressed`;
+issue #109), the model of that map (`modelOfMap`), each piece's
+directives numbered in one pass (`addrsOf`), and the image's symbols and
+the external functions in hash maps (`symErrorsFast`). `checkFast_eq`,
+`decodeErrorsFast_eq` and `disasmErrorsFast_eq` prove them equal to the
+specifications at `labelMap L`, so `ImageCheck.checkFile`, which builds
+that map once for the three, need not run the specifications.
+
+Only these checks, the relocation check (`relocProblemsFast`) and our
+branches' targets (`callTargetProblemsFast`) are in one pass. The rest of
+`checkFile` (the link model, `ImageCheck.model`, which sorts the foreign
+labels by insertion; the boundary's, the exports' and the dynamic
+loader's checks, which use `Linked.addr` for each foreign function,
+export or object symbol) is not.
 -/
 
 namespace VerifiedCC.Target.ImageCheck
@@ -123,11 +134,57 @@ theorem addrsOf_eq (a : Nat) (ds : List SDir) : addrsOf a ds = addrsFrom a ds :=
 theorem addrsOf_withAddrs : (fun p : Piece => addrsOf p.base p.dirs) = Piece.withAddrs :=
   funext fun p => by rw [addrsOf_eq, withAddrs_eq]
 
-/-- The labels' addresses in the model from one layout of the program, in
-a hash map (`labelMap_get`). -/
-def labelMap (L : Linked) : Std.HashMap Label Int64 := ofFirst (labelsAt L.exe.withAddresses)
+/-! ## The layout without stack growth
 
-theorem labelMap_get (L : Linked) : (fun l => (labelMap L)[l]?) = L.addr := funext (fastAddr_eq L)
+`Linked.exe`'s program (`layoutFrom`) and Kraken's `withAddresses` recur
+once for each piece and each directive without a tail call: on a program
+of hundreds of thousands of labels they overflow the stack (issue #109).
+`layoutRev` and `addressedRev` build the same lists in reverse by
+accumulation, and `addressed` reverses them. -/
+
+/-- `Linked.layoutFrom pos ps`, reversed, onto `acc` (`layoutRev_eq`). -/
+def layoutRev : Nat → List Piece → List SDir → List SDir
+  | _, [], acc => acc
+  | pos, p :: ps, acc => layoutRev p.hi ps (p.dirs.reverse ++ ((if pos < p.base then [blank (p.base - pos)] else []) ++ acc))
+
+theorem layoutRev_eq : ∀ (pos : Nat) (ps : List Piece) (acc : List SDir),
+    layoutRev pos ps acc = (Linked.layoutFrom pos ps).reverse ++ acc
+  | _, [], acc => by simp [layoutRev, Linked.layoutFrom]
+  | pos, p :: ps, acc => by
+    rw [layoutRev, layoutRev_eq p.hi ps, Linked.layoutFrom]
+    split <;> simp
+
+/-- The directives `ds` laid out from `a`, reversed, onto `acc`
+(`addressedRev_eq`). -/
+def addressedRev : Int64 → List SDir → List (Kraken.Addressable Directive) → List (Kraken.Addressable Directive)
+  | _, [], acc => acc
+  | a, d :: ds, acc => addressedRev (a + .ofNat d.size) ds ({ d with addr := a } :: acc)
+
+theorem addressedRev_eq : ∀ (ds : List SDir) (a : Int64) (acc : List (Kraken.Addressable Directive)),
+    addressedRev a ds acc = (Kraken.Executable.withAddresses { startAddr := a, program := ds }).reverse ++ acc
+  | [], a, acc => by rw [Kraken.Executable.withAddresses]; simp [addressedRev]
+  | d :: ds, a, acc => by
+    rw [addressedRev, addressedRev_eq ds, Kraken.Executable.withAddresses]
+    simp
+
+/-- **`Linked.exe.withAddresses` without stack growth** (`addressed_eq`). -/
+def addressed (L : Linked) : List (Kraken.Addressable Directive) :=
+  match L.pieces with
+  | [] => []
+  | p :: ps => (addressedRev (Int64.ofNat p.base) (layoutRev p.base (p :: ps) []).reverse []).reverse
+
+theorem addressed_eq (L : Linked) : addressed L = L.exe.withAddresses := by
+  unfold addressed Linked.exe
+  cases L.pieces with
+  | nil => rw [Kraken.Executable.withAddresses]
+  | cons p ps => simp [addressedRev_eq, layoutRev_eq]
+
+/-- The labels' addresses in the model from one layout of the program, in
+a hash map (`labelMap_get`), built without stack growth (`addressed`). -/
+def labelMap (L : Linked) : Std.HashMap Label Int64 := ofFirst (labelsAt (addressed L))
+
+theorem labelMap_get (L : Linked) : (fun l => (labelMap L)[l]?) = L.addr := by
+  funext l; simp only [labelMap, addressed_eq]; exact fastAddr_eq L l
 
 /-! ## The link model of a labelling -/
 
@@ -189,33 +246,65 @@ def dirBytesOf (M : X86Asm.Link.LinkModel) (d : SDir) (a : Nat) : Option (List U
 
 theorem dirBytes_eq (L : Linked) : L.dirBytes = dirBytesOf L.model := rfl
 
-/-! ## The fast checks -/
+/-! ## The symbols in hash maps -/
+
+/-- The image's symbols by name, the first of each name (`symMap_get`). -/
+def symMap (R : RawImage) : Std.HashMap String RawSym := ofFirst (R.symbols.map fun s => (s.name, s))
+
+theorem symMap_get (R : RawImage) : (fun n => (symMap R)[n]?) = fun n => R.symbols.find? (·.name == n) := by
+  funext n; rw [symMap, ofFirst_get, List.find?_map, Option.map_map]
+  exact Option.map_id'
+
+/-- The names of the model's external functions (`extMap_get`). -/
+def extMap (L : Linked) : Std.HashMap Label Unit := ofFirst (L.externs.map fun e => (e.1, ()))
+
+theorem extMap_get (L : Linked) : (fun n => ((extMap L)[n]?).isSome) = fun n => L.externs.any (·.1 == n) := by
+  funext n; rw [extMap, ofFirst_get, List.find?_map, Option.isSome_map, Option.isSome_map]
+  rw [Bool.eq_iff_iff, List.find?_isSome, List.any_eq_true]; rfl
+
+/-- **`LinkCheck.symErrors` in one pass** (`symErrorsFast_eq`): the image's
+symbols, the model's labels (`m`, `labelMap`) and its external
+functions in hash maps. -/
+def symErrorsFast (m : Std.HashMap Label Int64) (L : Linked) (R : RawImage) : List ImageError :=
+  let syms := symMap R
+  let exts := extMap L
+  symErrorsWith L (fun n => syms[n]?) (fun l => m[l]?) fun n => (exts[n]?).isSome
+
+theorem symErrorsFast_eq (L : Linked) (R : RawImage) : symErrorsFast (labelMap L) L R = symErrors L R := by
+  simp only [symErrorsFast, symMap_get, labelMap_get, extMap_get]; rfl
+
+/-! ## The fast checks
+
+Each takes the labels' map `m`, so that the driver lays the program out
+once for all three (`ImageCheck.checkFile`); at `labelMap L` each is its
+specification. -/
 
 /-- **`LinkCheck.check` in one pass** (`checkFast_eq`). -/
-def checkFast (L : Linked) (R : RawImage) : List ImageError :=
-  let M := modelOfMap (labelMap L)
+def checkFast (m : Std.HashMap Label Int64) (L : Linked) (R : RawImage) : List ImageError :=
+  let M := modelOfMap m
   sectionErrors L R ++ pieceErrors L R ++
     contentErrorsWith L R (instrOkWith R M.symValue M.modValue) (dirBytesOf M) (fun p => addrsOf p.base p.dirs) ++
-    symErrors L R
+    symErrorsFast m L R
 
-theorem checkFast_eq (L : Linked) (R : RawImage) : checkFast L R = check L R := by
-  simp only [checkFast, modelOfMap_eq, addrsOf_withAddrs]; rfl
+theorem checkFast_eq (L : Linked) (R : RawImage) : checkFast (labelMap L) L R = check L R := by
+  simp only [checkFast, modelOfMap_eq, addrsOf_withAddrs, symErrorsFast_eq]; rfl
 
 /-- **`Disasm.decodeErrors` in one pass** (`decodeErrorsFast_eq`). -/
-def decodeErrorsFast (L : Linked) (R : RawImage) : List (Nat × String) :=
-  let M := modelOfMap (labelMap L)
+def decodeErrorsFast (m : Std.HashMap Label Int64) (L : Linked) (R : RawImage) : List (Nat × String) :=
+  let M := modelOfMap m
   decodeErrorsWith R (ourInstrsWith L fun p => addrsOf p.base p.dirs) (expectedWith M.symValue M.modValue)
 
-theorem decodeErrorsFast_eq (L : Linked) (R : RawImage) : decodeErrorsFast L R = decodeErrors L R := by
+theorem decodeErrorsFast_eq (L : Linked) (R : RawImage) : decodeErrorsFast (labelMap L) L R = decodeErrors L R := by
   simp only [decodeErrorsFast, modelOfMap_eq, addrsOf_withAddrs]; rfl
 
 /-- **`Disasm.disasmErrors` in one pass** (`disasmErrorsFast_eq`). -/
-def disasmErrorsFast (L : Linked) (R : RawImage) (listing : String) : List (Nat × String) :=
-  let M := modelOfMap (labelMap L)
+def disasmErrorsFast (m : Std.HashMap Label Int64) (L : Linked) (R : RawImage) (listing : String) :
+    List (Nat × String) :=
+  let M := modelOfMap m
   disasmErrorsWith R listing (ourInstrsWith L fun p => addrsOf p.base p.dirs) (expectedWith M.symValue M.modValue)
 
 theorem disasmErrorsFast_eq (L : Linked) (R : RawImage) (listing : String) :
-    disasmErrorsFast L R listing = disasmErrors L R listing := by
+    disasmErrorsFast (labelMap L) L R listing = disasmErrors L R listing := by
   simp only [disasmErrorsFast, modelOfMap_eq, addrsOf_withAddrs]; rfl
 
 end VerifiedCC.Target.ImageCheck

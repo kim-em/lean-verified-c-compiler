@@ -6697,7 +6697,7 @@ MUTATIONS += [
     dict(id="i95-index-eager",
          what="callTargetProblemsFast: the index is built even when our pieces have no direct branch",
          file=IMGCHECK,
-         hunks=[("  if hasBranches L then\n    let ws := L.exe.withAddresses", "  if true then\n    let ws := L.exe.withAddresses")],
+         hunks=[("  if hasBranches L then\n    let ws := addressed L", "  if true then\n    let ws := addressed L")],
          test=(IMGTESTS, "call_target_index")),
     dict(id="i95-has-branches-any",
          what="hasBranches: a label of ours counts as a direct branch",
@@ -6715,7 +6715,7 @@ MUTATIONS += [
     dict(id="i94-check-slow",
          what="checkFile: the image check by the quadratic LinkCheck.check, not checkFast",
          file=IMGCHECK,
-         hunks=[("ps ++ (checkFast L R).map .image ++", "ps ++ (check L R).map .image ++")],
+         hunks=[("ps ++ (checkFast m L R).map .image ++", "ps ++ (check L R).map .image ++")],
          test=(IMGTESTS, "check_fast")),
     dict(id="i94-reloc-slow",
          what="checkFile: the relocations checked by relocProblems, a piece's size summed for each relocation",
@@ -6725,12 +6725,12 @@ MUTATIONS += [
     dict(id="i94-readback-slow",
          what="checkFile: the read-back by the quadratic readBackProblems, not readBackProblemsFast",
          file=IMGCHECK,
-         hunks=[("++ readBackProblemsFast L R listing ++", "++ readBackProblems L R listing ++")],
+         hunks=[("++ readBackProblemsFast m L R listing ++", "++ readBackProblems L R listing ++")],
          test=(IMGTESTS, "check_fast")),
     dict(id="i94-check-relayout",
          what="checkFast: the model's own symbol values (a layout for each lookup), not the label map's",
          file=IMGFAST,
-         hunks=[("  let M := modelOfMap (labelMap L)\n  sectionErrors L R",
+         hunks=[("  let M := modelOfMap m\n  sectionErrors L R",
                  "  let M := L.model\n  sectionErrors L R")],
          test=(IMGTESTS, "check_fast")),
     dict(id="i94-decode-withaddrs",
@@ -6838,6 +6838,38 @@ MUTATIONS += [
                  "  | .builtin .memcpy _ => some \"__builtin_memcpy is outside the first slice\"\n"
                  "  | .builtin .trap _ => some \"__builtin_trap is outside the first slice\"\n")],
          test=(SLICE1_TESTS, "trap_accepted")),
+]
+
+# --- Issue #109: the layout without stack growth, one labels' map for the
+# image check and the read-back, the symbols in hash maps
+# (docs/design/MUTATIONS.md, *Issue 109*).
+MUTATIONS += [
+    dict(id="i109-labels-relayout",
+         what="labelMap: the labels of Linked.exe's withAddresses, which recurs for each directive",
+         file=IMGFAST,
+         hunks=[("ofFirst (labelsAt (addressed L))", "ofFirst (labelsAt L.exe.withAddresses)")],
+         test=(IMGTESTS, "layout_tail")),
+    dict(id="i109-calltarget-relayout",
+         what="callTargetProblemsFast: the program laid out by Linked.exe's withAddresses",
+         file=IMGCHECK,
+         hunks=[("    let ws := addressed L\n", "    let ws := L.exe.withAddresses\n")],
+         test=(IMGTESTS, "layout_tail")),
+    dict(id="i109-sym-slow",
+         what="checkFast: the symbols by LinkCheck.symErrors, a search and a layout for each symbol",
+         file=IMGFAST,
+         hunks=[("    symErrorsFast m L R\n", "    symErrors L R\n")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i109-sym-find",
+         what="symErrorsFast: the image's symbols searched for each symbol, not by symMap",
+         file=IMGFAST,
+         hunks=[("  let syms := symMap R\n", ""),
+                ("symErrorsWith L (fun n => syms[n]?)", "symErrorsWith L (fun n => R.symbols.find? (·.name == n))")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i109-readback-own-map",
+         what="checkFile: the read-back builds its own labels' map, a second layout",
+         file=IMGCHECK,
+         hunks=[("++ readBackProblemsFast m L R listing ++", "++ readBackProblemsFast (labelMap L) L R listing ++")],
+         test=(IMGTESTS, "check_fast")),
 ]
 
 def module_of(path):

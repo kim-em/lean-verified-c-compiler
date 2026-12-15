@@ -639,11 +639,12 @@ half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with C units' interface, that every declared
 foreign function the units call is declared (`--foreign=NAME:ARITY`)
 with the arity of their prototype (`arityProblems`; PR 21's third
-review). The driver runs one-pass versions of these checks
-(`checkFast`, `readBackProblemsFast`, `relocProblemsFast` and
-`callTargetProblemsFast`; `Target/ImageFast.lean`, issues #70 and #94),
-each proved equal to the check `checkFile_nil` names, so they add
-nothing to trust.
+review). The driver runs one-pass versions of four of these checks (the
+image check, the read-back, the relocations and our branches' targets:
+`checkFast`, `readBackProblemsFast`, `relocProblemsFast` and
+`callTargetProblemsFast`; `Target/ImageFast.lean`, issues #70, #94 and
+#109), each proved equal to the check `checkFile_nil` names, so they add
+nothing to trust; the other checks run as specified.
 The statements' link premise
 places each of our sections at a multiple of its alignment
 (`LinkedFrom`, integration round 3); it is decidable and checked on a

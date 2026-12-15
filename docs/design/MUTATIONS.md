@@ -3323,7 +3323,11 @@ and `Disasm.disasmErrors` are `contentErrorsWith`, `decodeErrorsWith` and
 `disasmErrorsWith` at the model's values and `Piece.withAddrs`, and the
 fast checks call the same definitions with `labelMap`'s model and
 `addrsOf`. So the `chk-*` and `dis-*` mutations change both, and their
-tests still kill them. The mutations below change only the cost.
+tests still kill them. The mutations below change only the cost. (Until
+issue #109, each of `checkFast`, `decodeErrorsFast` and
+`disasmErrorsFast` built its own map, and the symbols' check,
+`LinkCheck.symOk`, still searched the image's symbols and laid the
+program out for each symbol: see *Issue 109*.)
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3332,6 +3336,34 @@ tests still kill them. The mutations below change only the cost.
 | `i94-readback-slow` | Target/ImageCheck | checkFile: `readBackProblems` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
 | `i94-check-relayout` | Target/ImageFast | checkFast: `Linked.model` (a layout for each lookup) | VerifiedCC/Target/ImageTests `check_fast` (the constants `checkFast` uses) | not measured |
 | `i94-decode-withaddrs` | Target/ImageFast | decodeErrorsFast: `Piece.withAddrs` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
+
+## Issue 109 (the one-pass image check: Codex round 1 on PR #106)
+
+`labelMap` and `callTargetProblemsFast` lay the program out by
+`addressed` (`Target/ImageFast.lean`), which builds `Linked.exe`'s
+`withAddresses` by accumulation (`layoutRev`, `addressedRev`;
+`addressed_eq`), not by Kraken's `withAddresses`, which recurs once for
+each directive. `checkFile` builds the labels' map once and passes it to
+`checkFast` and `readBackProblemsFast` (so to `decodeErrorsFast` and
+`disasmErrorsFast`), which are their specifications at `labelMap L`.
+The symbols' check is `LinkCheck.symErrorsWith`, which `symErrors` is an
+instance of; `checkFast` runs it with the image's symbols and the
+external functions in hash maps and the labels' map (`symErrorsFast`,
+`symErrorsFast_eq`). Changes to what these compute break their equality
+proofs in ImageFast and ImageCheck, so they have no mutation here; the
+relocation cases of ImageTests (`reloc_static`, `reloc_gotpcrel`,
+`reloc_by_address`, `reloc_unloaded`) run through both
+`relocProblems` and `relocProblemsFast`, and `layout_tail` checks a
+relocation at either end of each of our pieces by both. The mutations
+below change only the cost.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i109-labels-relayout` | Target/ImageFast | labelMap: `Linked.exe.withAddresses` | VerifiedCC/Target/ImageTests `layout_tail` (the constants `labelMap` uses) | not measured |
+| `i109-calltarget-relayout` | Target/ImageCheck | callTargetProblemsFast: `Linked.exe.withAddresses` | VerifiedCC/Target/ImageTests `layout_tail` | not measured |
+| `i109-sym-slow` | Target/ImageFast | checkFast: `LinkCheck.symErrors` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
+| `i109-sym-find` | Target/ImageFast | symErrorsFast: the image's symbols searched, not `symMap` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
+| `i109-readback-own-map` | Target/ImageCheck | checkFile: the read-back with its own `labelMap` | VerifiedCC/Target/ImageTests `check_fast` (one `labelMap` in `checkFile`) | not measured |
 
 **Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
 mutations; `m4s-r3-align-attr` and `m4s-r3-align-sys` were updated for

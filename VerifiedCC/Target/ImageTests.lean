@@ -91,7 +91,11 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   of 20000 functions;
 * `call_target_index` (issue #95): the index of the directives at each
   address has one entry per run (20000 labels at one address), and a
-  program with no direct branch of ours builds no index.
+  program with no direct branch of ours builds no index;
+* `layout_tail` (issue #109): the fast checks lay the program out
+  without stack growth (200000 labels), the symbols' check with hash maps
+  agrees with `LinkCheck.symErrors`, and a relocation at either end of
+  our pieces is judged alike by both relocation checks.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -203,16 +207,24 @@ def relocFile (t : Nat) : Elf.File :=
     hasSymtab := true
     relocs := [{ index := 2, name := ".rela.text", target := 1, relocs := [relocOf t] }] }
 
-def relocsAt (t : Nat) : List (Nat × Nat) :=
-  (relocProblems (relocFile t) fixtureL).filterMap fun | .reloc a t => some (a, t) | _ => none
+/-- What `relocProblems` and `relocProblemsFast` report (issue #109: the
+relocation cases run through both). -/
+def relocsBoth (f : Elf.File) (L : Linked) : List Problem × List Problem :=
+  (relocProblems f L, relocProblemsFast f L)
+
+def relocPairs (ps : List Problem) : List (Nat × Nat) :=
+  ps.filterMap fun | .reloc a t => some (a, t) | _ => none
+
+def relocsAt (t : Nat) : List (Nat × Nat) × List (Nat × Nat) :=
+  Prod.map relocPairs relocPairs (relocsBoth (relocFile t) fixtureL)
 
 theorem reloc_static : True := by
-  run_tac expectEq (relocsAt 2) []
+  run_tac expectEq (relocsAt 2) ([], [])
   trivial
 
 /-- `R_X86_64_GOTPCREL` (9): a GOT, which milestone 3 does not have. -/
 theorem reloc_gotpcrel : True := by
-  run_tac expectEq (relocsAt 9) [(0x401001, 9)]
+  run_tac expectEq (relocsAt 9) ([(0x401001, 9)], [(0x401001, 9)])
   trivial
 
 /-! ### The foreign pieces' intervals -/
@@ -543,8 +555,8 @@ def relocFileNonalloc (t : Nat) : Elf.File :=
   { relocFile t with relocs := [{ index := 2, name := ".rela.text", target := 0, relocs := [relocOf t] }] }
 
 theorem reloc_by_address : True := by
-  run_tac expectEq ((relocProblems (relocFileNonalloc 9) fixtureL).length) 1
-  run_tac expectEq ((relocProblems (relocFileNonalloc 2) fixtureL).length) 0
+  run_tac expectEq (Prod.map List.length List.length (relocsBoth (relocFileNonalloc 9) fixtureL)) (1, 1)
+  run_tac expectEq (Prod.map List.length List.length (relocsBoth (relocFileNonalloc 2) fixtureL)) (0, 0)
   trivial
 
 /-- The fixture's read-only data range is `[0x402000, 0x402003)`: a
@@ -842,12 +854,32 @@ def callChainImage (n : Nat) : RawImage :=
   let text : RawSection := { name := ".text", addr := 0x401000, size := 5 * n + 1, exec := true, bytes := ⟨(callChainBytes n).toArray⟩ }
   { sections := [text], symbols := [] }
 
+/-- The number of occurrences of the constant `n` in `e`. -/
+def constCount (n : Lean.Name) : Lean.Expr → Nat
+  | .const m _ => if m == n then 1 else 0
+  | .app f a => constCount n f + constCount n a
+  | .lam _ t b _ => constCount n t + constCount n b
+  | .forallE _ t b _ => constCount n t + constCount n b
+  | .letE _ t v b _ => constCount n t + constCount n v + constCount n b
+  | .mdata _ e => constCount n e
+  | .proj _ _ e => constCount n e
+  | _ => 0
+
+/-- The fast checks with the labels' map of `L` (issue #109: one map for
+the three). -/
+def checkF (L : Linked) (R : RawImage) : List ImageError := checkFast (labelMap L) L R
+def decodeF (L : Linked) (R : RawImage) : List (Nat × String) := decodeErrorsFast (labelMap L) L R
+def disasmF (L : Linked) (R : RawImage) (listing : String) : List (Nat × String) :=
+  disasmErrorsFast (labelMap L) L R listing
+
 /-- `checkFile` runs the one-pass checks (`checkFast`, `relocProblemsFast`,
 `readBackProblemsFast`), not the specifications (`LinkCheck.check`,
 `relocProblems`, `readBackProblems`), which `checkFast_eq`,
 `relocProblemsFast_eq` and `readBackProblemsFast_eq` prove them equal to;
-these build the labels' hash map once (`labelMap`, `modelOfMap`) and
-number the directives in one pass (`addrsOf`).
+these build the labels' hash map once (`labelMap`, `modelOfMap`; one map
+for the image check and the read-back, issue #109), number the directives
+in one pass (`addrsOf`), and check the symbols with hash maps
+(`symErrorsFast`, not `LinkCheck.symErrors`).
 They agree with the specifications on the fixture, its corrupted images
 and listings, and a program of 3 functions, and pass a program of 20000
 functions, read back by the decoder. -/
@@ -857,25 +889,70 @@ theorem check_fast : True := by
     let c := v.getUsedConstants
     expectEq ([``checkFast, ``relocProblemsFast, ``readBackProblemsFast].map c.contains) [true, true, true]
     expectEq ([``LinkCheck.check, ``relocProblems, ``readBackProblems].map c.contains) [false, false, false]
+    expectEq (constCount ``labelMap v) 1
   run_tac do
     for n in [``checkFast, ``decodeErrorsFast, ``disasmErrorsFast] do
       let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
       let c := v.getUsedConstants
-      expectEq (n, [``labelMap, ``modelOfMap, ``addrsOf].map c.contains) (n, [true, true, true])
-  run_tac expectEq (checkFast fixtureL image) (check fixtureL image)
-  run_tac expectEq (checkFast fixtureL (withText 7 0x0d)) (check fixtureL (withText 7 0x0d))
-  run_tac expectEq (checkFast fixtureL (withText 7 0x0d)).isEmpty false
-  run_tac expectEq (decodeErrorsFast fixtureL (withText 7 0x0d)) (decodeErrors fixtureL (withText 7 0x0d))
-  run_tac expectEq (decodeErrorsFast fixtureL (withText 0 0xc3)) (decodeErrors fixtureL (withText 0 0xc3))
-  run_tac expectEq (disasmErrorsFast fixtureL image okListing) (disasmErrors fixtureL image okListing)
-  run_tac expectEq (disasmErrorsFast fixtureL image rcxListing) (disasmErrors fixtureL image rcxListing)
-  run_tac expectEq (disasmErrorsFast fixtureL image targetListing) (disasmErrors fixtureL image targetListing)
+      expectEq (n, [``modelOfMap, ``addrsOf, ``labelMap].map c.contains) (n, [true, true, false])
+    let some v := (← Lean.getConstInfo ``checkFast).value? | Lean.throwError "no value"
+    expectEq ([``symErrorsFast, ``LinkCheck.symErrors].map v.getUsedConstants.contains) [true, false]
+    let some v := (← Lean.getConstInfo ``symErrorsFast).value? | Lean.throwError "no value"
+    expectEq ([``symMap, ``extMap, ``Linked.addr].map v.getUsedConstants.contains) [true, true, false]
+  run_tac expectEq (checkF fixtureL image) (check fixtureL image)
+  run_tac expectEq (checkF fixtureL (withText 7 0x0d)) (check fixtureL (withText 7 0x0d))
+  run_tac expectEq (checkF fixtureL (withText 7 0x0d)).isEmpty false
+  run_tac expectEq (decodeF fixtureL (withText 7 0x0d)) (decodeErrors fixtureL (withText 7 0x0d))
+  run_tac expectEq (decodeF fixtureL (withText 0 0xc3)) (decodeErrors fixtureL (withText 0 0xc3))
+  run_tac expectEq (disasmF fixtureL image okListing) (disasmErrors fixtureL image okListing)
+  run_tac expectEq (disasmF fixtureL image rcxListing) (disasmErrors fixtureL image rcxListing)
+  run_tac expectEq (disasmF fixtureL image targetListing) (disasmErrors fixtureL image targetListing)
   run_tac expectEq (check (callChain 3) (callChainImage 3)) []
-  run_tac expectEq (checkFast (callChain 3) (callChainImage 3)) []
+  run_tac expectEq (checkF (callChain 3) (callChainImage 3)) []
   run_tac expectEq (decodeErrors (callChain 3) (callChainImage 3)) []
-  run_tac expectEq (decodeErrorsFast (callChain 3) (callChainImage 3)) []
-  run_tac expectEq (checkFast (callChain 20000) (callChainImage 20000)) []
-  run_tac expectEq (decodeErrorsFast (callChain 20000) (callChainImage 20000)) []
+  run_tac expectEq (decodeF (callChain 3) (callChainImage 3)) []
+  run_tac expectEq (checkF (callChain 20000) (callChainImage 20000)) []
+  run_tac expectEq (decodeF (callChain 20000) (callChainImage 20000)) []
+  trivial
+
+/-- Issue #109: the fast checks lay the program out without stack growth
+(`addressed`: `layoutRev`, `addressedRev`), not by `Linked.exe` and
+Kraken's `withAddresses`, which recur once for each directive; the
+layout agrees with `Linked.exe`'s, and the labels' map of 200000 labels
+is built. The symbols' check with hash maps (`symErrorsFast`) agrees with
+`LinkCheck.symErrors`, with a symbol missing, of another size, and of an
+external function. A relocation at either end of each of our pieces is
+ours or not by both relocation checks. -/
+theorem layout_tail : True := by
+  run_tac do
+    for n in [``labelMap, ``callTargetProblemsFast] do
+      let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
+      let c := v.getUsedConstants
+      expectEq (n, [``addressed, ``Kraken.Executable.withAddresses, ``Linked.exe].map c.contains) (n, [true, false, false])
+    let some v := (← Lean.getConstInfo ``addressed).value? | Lean.throwError "no value"
+    let c := v.getUsedConstants
+    expectEq ([``addressedRev, ``layoutRev, ``Linked.layoutFrom].map c.contains) [true, true, false]
+  run_tac do
+    for L in [fixtureL, noBranch 3, aliased 5, manyCalls 4, { fixtureL with pieces := [] }] do
+      expectEq ((addressed L).map fun x => (x.addr, x.size)) (L.exe.withAddresses.map fun x => (x.addr, x.size))
+  run_tac expectEq (labelMap (noBranch 200000)).size 200001
+  run_tac expectEq (callTargetProblemsFast (aliased 200000)) []
+  run_tac do
+    let noSyms : RawImage := { image with symbols := [] }
+    let bigger : RawImage := { image with symbols := image.symbols.map fun s => { s with size := s.size + 1 } }
+    for R in [image, noSyms, bigger] do
+      for L in [fixtureL, { fixtureL with externs := [] }] do
+        expectEq (symErrorsFast (labelMap L) L R) (symErrors L R)
+    expectEq (symErrorsFast (labelMap fixtureL) fixtureL noSyms).isEmpty false
+  run_tac do
+    for p in fixtureL.pieces.filter (!·.foreign) do
+      for o in [p.base - 1, p.base, p.hi - 1, p.hi] do
+        let r : Elf.Reloc := { relocOf 9 with offset := o }
+        let f : Elf.File := { relocFile 9 with relocs := [{ index := 2, name := ".rela.text", target := 1, relocs := [r] }] }
+        let (spec, fast) := relocsBoth f fixtureL
+        expectEq fast spec
+        if o == p.hi && !(fixtureL.pieces.any fun q => !q.foreign && q.base ≤ o && o < q.hi) then expectEq spec []
+        if o == p.base then expectEq spec.length 1
   trivial
 
 /-- Only the two-byte `nop`'s `xchg %ax,%ax` passes for a `nop`: not
@@ -899,8 +976,8 @@ def dbgFile (name : String) (target : Nat) (t : Elf.Section) : Elf.File :=
     sections := [sec0, textSec, t]
     relocs := [{ index := 3, name, target, relocs := [relocOf 12] }] }
 
-def dbgRelocs (name : String) (target : Nat) (t : Elf.Section := dbgSec) : Nat :=
-  (relocProblems (dbgFile name target t) fixtureL).length
+def dbgRelocs (name : String) (target : Nat) (t : Elf.Section := dbgSec) : Nat × Nat :=
+  Prod.map List.length List.length (relocsBoth (dbgFile name target t) fixtureL)
 
 /-- The relocations of `.rela.debug_vcc`, applying to `.debug_vcc`, are
 not ours, though at our address; a relocation section naming that
@@ -908,14 +985,14 @@ section under another name, or naming `SHT_NULL`, or the allocated
 `.text`, is read by address; so is one whose relocation is outside the
 section's addresses, unless the section is compressed. -/
 theorem reloc_unloaded : True := by
-  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2) 0
-  run_tac expectEq (dbgRelocs ".rela.text" 2) 1
-  run_tac expectEq (dbgRelocs ".rela" 0) 1
-  run_tac expectEq (dbgRelocs ".rela" 2 { dbgSec with type := 0, name := "" }) 1
-  run_tac expectEq (dbgRelocs ".rela.text" 1) 1
-  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with addr := 0 }) 1
-  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with addr := 0, flags := 0x800 }) 0
-  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with flags := 2 }) 1
+  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2) (0, 0)
+  run_tac expectEq (dbgRelocs ".rela.text" 2) (1, 1)
+  run_tac expectEq (dbgRelocs ".rela" 0) (1, 1)
+  run_tac expectEq (dbgRelocs ".rela" 2 { dbgSec with type := 0, name := "" }) (1, 1)
+  run_tac expectEq (dbgRelocs ".rela.text" 1) (1, 1)
+  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with addr := 0 }) (1, 1)
+  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with addr := 0, flags := 0x800 }) (0, 0)
+  run_tac expectEq (dbgRelocs ".rela.debug_vcc" 2 { dbgSec with flags := 2 }) (1, 1)
   trivial
 
 /-- A weak object `tally` at the end of one unit's `.text` piece
