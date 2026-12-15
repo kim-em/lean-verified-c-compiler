@@ -2851,6 +2851,33 @@ with the variable set empty).
 | `i65-publish-throw-left` | Driver/Build | publish: a tool that cannot be started skips the cleanup | tests/lean/DriverTests `staging_publish` | not measured |
 | `i65-dep-env-empty` | Driver/Frontend | depEnvSet: an empty value does not count | tests/lean/DriverTests `dep_env_guard` | tests/run.sh (not measured) |
 
+## PR 74, Codex round 1 (issue #75)
+
+A staged link's output is classified (published, or discarded for
+`/dev/null`) on the path as resolved (`Build.outputTarget`, with a test
+hook between the resolution and the classification), not as spelled.
+`build` records the resolved output (`Timing.output`), and `Main.main`
+writes the time report only if it does not name it
+(`timeReportAllowed`). `Staging.publish` reads identities through an
+injectable `info`; when `stat` cannot be run, the private directory is
+identified in the process (`lstat`'s type), and if that fails too the
+diagnostic says what is left. The test fixtures' expected modes come
+from a probe file in each output directory (so a default ACL on
+`TMPDIR` is allowed for), `setfacl` failing to start skips only the ACL
+case, and tests/run.sh's empty-variable build uses `-save-temps=obj`, so
+a refusal later than preflight would leave `env-app-a.i` (checked by
+hand with `checkDepEnv` disabled). `p43r5-publish-taken`,
+`-failed-copy-left` and `-dir-left` were updated for the changed text.
+Not told apart by a Lean test: `build`'s recording of the resolved
+output in `Timing.output` (`timeReportAllowed` is tested on its own).
+The test-only fixes have no product code to mutate.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i75-classify-spelled` | Driver/Build | outputTarget: classified as spelled | tests/lean/DriverTests `output_target_pinned` | not measured |
+| `i75-report-ignored` | Driver/Build | timeReportAllowed: always written | tests/lean/DriverTests `time_report_aliases_resolved` | not measured |
+| `i75-identity-fallback` | Driver/Build | publish: no in-process identity when stat cannot run | tests/lean/DriverTests `staging_publish` | not measured |
+
 Milestone 4, lane B2b: labels and `goto` in the first slice. The intake
 refuses a `goto` with no label and a label defined twice
 (`slice1.goto`), a `goto` into an object's scope past its initialisation

@@ -414,7 +414,9 @@ whoever its group's members are). Every name used afterwards is in that
 validated real directory, and `Driver.build` resolves it once, before
 any check of the output: the checks that the output is no input and no
 auxiliary output's name, the staging and the publication all use that
-one resolved path (`Driver.resolveOutput`; issue #65), so a symbolic
+one resolved path (`Driver.resolveOutput`; issue #65), and whether the
+output is published or, for `/dev/null`, discarded is decided on that
+path too (`Driver.outputTarget`; PR #74's first review), so a symbolic
 link on the way to the output that changes during the build cannot make
 them name different files. There is one path, whatever the file systems
 of the staging and the output: a private directory is made in the
@@ -433,9 +435,14 @@ output; then the private directory is removed. As the directory is
 private, no other user can open the copy before the rename, whatever the
 umask or a default access control list; and as it is made in the
 output's directory, a set-group-ID output directory gives it, and so the
-output, its group, as a link by gcc there would. On a failure, a tool that cannot be started included, the copy
-and the private directory are removed (only while the entry at the
-directory's path is still the directory made) and the build is refused.
+output, its group, as a link by gcc there would. On a failure, a tool
+that cannot be started included, the copy and the private directory are
+removed (only while the entry at the directory's path is still the
+directory made: identified by `stat`, or, if `stat` cannot be run, by
+its type read in the process, a directory and not a symbolic link, as
+no other user can replace an entry of the stable output directory; if
+neither works, the diagnostic says that both are left; PR #74's first
+review) and the build is refused.
 The copy is not synced to disk (`fsync`), as a linker's output is not.
 
 *The threat model.* The guarantees are these: the bytes published are
@@ -480,7 +487,9 @@ compiled source includes `defs.h`); nor may any other write of the
 build be the output (`checkAuxNotFinal`, every step's planned writes:
 a linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, a
 `-save-temps` file, and the time report `--time-report=OUT`, which is
-written after the build whatever its outcome), which would change it
+written after the build whatever its outcome, though never where it
+names the output as the build resolved it, `Driver.timeReportAllowed`,
+PR #74's first review), which would change it
 outside the check: such a build is refused before anything runs, and an
 existing output is left as it was (PR 21's sixth review). Two names are
 compared with their symbolic links resolved (`samePath`): a dangling

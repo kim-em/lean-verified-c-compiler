@@ -5871,12 +5871,12 @@ MUTATIONS += [
     dict(id="p43r5-publish-taken",
          what="Staging.publish: a taken name (a link, a FIFO) fails the publication instead of trying another",
          file="Driver/Build.lean",
-         hunks=[("      if (← entryInfo pd).isSome then continue\n", "")],
+         hunks=[("      if (← info pd).isSome then continue\n", "")],
          test=(DTESTS, "staging_publish")),
     dict(id="p43r5-failed-copy-left",
          what="Staging.publish: a failed publication's copy left in its private directory",
          file="Driver/Build.lean",
-         hunks=[("    if ours then\n      try IO.FS.removeFile f catch _ => pure ()\n", "    if ours then\n")],
+         hunks=[("    | some true =>\n      try IO.FS.removeFile f catch _ => pure ()\n", "    | some true =>\n")],
          test=(DTESTS, "staging_publish")),
     dict(id="p43r5-failed-dir-left",
          what="Staging.publish: a failed publication's private directory left in the output's directory",
@@ -5887,7 +5887,7 @@ MUTATIONS += [
     dict(id="p43r5-dir-left",
          what="Staging.publish: the private directory left after a successful publication",
          file="Driver/Build.lean",
-         hunks=[("  if ours then\n    try IO.FS.removeDir pd catch _ => pure ()\n", "")],
+         hunks=[("  if ours == some true then\n    try IO.FS.removeDir pd catch _ => pure ()\n", "")],
          test=(DTESTS, "staging_publish")),
 ]
 
@@ -6294,6 +6294,28 @@ MUTATIONS += [
          hunks=[("      ty.quals.volatile = true → m.Initialise c al (.blk b off) v b off m₁ → m₁.Reveal b m₂ base →\n",
                  "      ty.quals.volatile = true → m.Initialise c al (.blk b off) v b off m₁ → m₁.Reveal b m₂ base → m₂ = m₁ →\n")],
          test=(VOL_TESTS, "vol_param_entry_trace")),
+]
+
+# PR #74, Codex round 1 (issue #75): the output classified on the pinned
+# path; the time report checked against it; the cleanup's identity when
+# stat cannot be run.
+MUTATIONS += [
+    dict(id="i75-classify-spelled",
+         what="outputTarget: the output classified on its path as spelled, not as resolved",
+         file="Driver/Build.lean",
+         hunks=[("  return (r, target, ← publishMode target)\n", "  return (r, target, ← publishMode final)\n")],
+         test=(DTESTS, "output_target_pinned")),
+    dict(id="i75-report-ignored",
+         what="timeReportAllowed: the time report written over the resolved output",
+         file="Driver/Build.lean",
+         hunks=[("  | some o => try pure !(← samePath f o) catch _ => pure false\n", "  | some _ => pure true\n")],
+         test=(DTESTS, "time_report_aliases_resolved")),
+    dict(id="i75-identity-fallback",
+         what="Staging.publish: no in-process identity when stat cannot be run (the copy and its directory left)",
+         file="Driver/Build.lean",
+         hunks=[("    match ← (System.FilePath.symlinkMetadata pd).toBaseIO with\n    | .ok m => pure (some (m.type == .dir))\n    | .error _ => pure none\n",
+                 "    pure none\n")],
+         test=(DTESTS, "staging_publish")),
 ]
 
 def module_of(path):

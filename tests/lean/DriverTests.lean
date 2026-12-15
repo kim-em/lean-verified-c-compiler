@@ -776,12 +776,22 @@ output has the bits a link by GNU ld there gets (0600 as created, with
 the execute bits the umask allows), not the staged file's (issue #65);
 (8) when setting the mode fails (here: throws, as a `chmod` that cannot
 be started does), the copy and its private directory are removed and
-nothing is published (issue #65). Every published mode is the linker's
-(`linkerMode`) for a file created under the umask, unless stated. -/
+nothing is published (issue #65); (9) when `stat` cannot be run after
+the copy is written (`info` throws from then on), the copy and its
+private directory are still removed, identified in the process (PR #74's
+first review). Every published mode is the linker's (`linkerMode`) for
+a file created in the output's directory, as a probe file created there
+shows (so under the umask, or a default access control list `TMPDIR`
+passes on; PR #74's first review), unless stated. -/
 def stagingPublish : IO (List Bool) := do
   let d ← scratchDir "publish"
   let um ← currentUmask
-  let want := linkerMode (0o666 &&& (0o777 - um)) um true
+  let wantIn (dir : String) : IO Nat := do
+    let probe := dir ++ "/.probe"
+    IO.FS.writeFile probe ""
+    let m := ((← entryInfo probe).map (·.mode)).getD 0
+    IO.FS.removeFile probe
+    return linkerMode m um true
   let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
   let stage (out : String) : IO Staging := do
     let g ← stagingPath out (tmpdir := some d)
@@ -807,7 +817,7 @@ def stagingPublish : IO (List Bool) := do
     let kept := (← entryInfo g.path).map (·.ino) == ino
     g.cleanup
     let three := kept && (← entryInfo (d ++ "/s/app")).map (·.ino) != ino &&
-      (← IO.FS.readFile (d ++ "/s/app")) == "IMG" && (← modeOf (d ++ "/s/app")) == want &&
+      (← IO.FS.readFile (d ++ "/s/app")) == "IMG" && (← modeOf (d ++ "/s/app")) == (← wantIn (d ++ "/s")) &&
       (← ls (d ++ "/s")) == ["app"]
     IO.FS.writeFile (d ++ "/victim") "victim"
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/victim", d ++ "/s/.lean-cc-taken"] }
@@ -816,7 +826,7 @@ def stagingPublish : IO (List Bool) := do
     let (f, left) ← names [".lean-cc-taken", ".lean-cc-fifo", ".lean-cc-next", ".lean-cc-unused"]
     g.publish (fresh := f); g.cleanup
     let four := (← IO.FS.readFile (d ++ "/victim")) == "victim" && (← left.get) == [".lean-cc-unused"] &&
-      (← IO.FS.readFile (d ++ "/s/app2")) == "IMG" && (← modeOf (d ++ "/s/app2")) == want &&
+      (← IO.FS.readFile (d ++ "/s/app2")) == "IMG" && (← modeOf (d ++ "/s/app2")) == (← wantIn (d ++ "/s")) &&
       ((← entryInfo (d ++ "/s/.lean-cc-taken")).map (·.mode &&& 0o170000)) == some 0o120000 &&
       ((← entryInfo (d ++ "/s/.lean-cc-fifo")).map (·.mode &&& 0o170000)) == some 0o010000 &&
       (← ls (d ++ "/s")) == [".lean-cc-fifo", ".lean-cc-taken", "app", "app2"]
@@ -840,11 +850,13 @@ def stagingPublish : IO (List Bool) := do
     let staged := (← entryInfo g.path).map (·.gid)
     g.publish; g.cleanup
     let six := (← entryInfo (d ++ "/sg/app")).map (·.gid) == some wantGid && (g2.isNone || staged != some wantGid) &&
-      (← modeOf (d ++ "/sg/app")) == want && (← ls (d ++ "/sg")) == ["app"]
+      (← modeOf (d ++ "/sg/app")) == (← wantIn (d ++ "/sg")) && (← ls (d ++ "/sg")) == ["app"]
     IO.FS.createDirAll (d ++ "/acl"); chmod "0755" (d ++ "/acl")
-    let acl ← IO.Process.output { cmd := "setfacl", args := #["-d", "-m", "u::rwx,g::---,o::---", "--", d ++ "/acl"] }
-    let seven ← if acl.exitCode != 0 then do
-        IO.println s!"NOTE staging_publish (7): setfacl does not work here ({acl.stderr.trimAscii}); the default-ACL case is not run"
+    -- `setfacl` may be missing (the process cannot start) or fail.
+    let acl ← try (some <$> IO.Process.output
+        { cmd := "setfacl", args := #["-d", "-m", "u::rwx,g::---,o::---", "--", d ++ "/acl"] }) catch _ => pure none
+    let seven ← if acl.all (·.exitCode != 0) then do
+        IO.println s!"NOTE staging_publish (7): setfacl is missing or does not work here; the default-ACL case is not run"
         pure true
       else do
         let g ← stage (d ++ "/acl/app")
@@ -856,13 +868,23 @@ def stagingPublish : IO (List Bool) := do
       catch _ => pure true
     g.cleanup
     let eight := failed && (← ls (d ++ "/m")) == []
-    return [one, two, three, four, five, six, seven, eight]
+    IO.FS.createDirAll (d ++ "/st")
+    let g ← stage (d ++ "/st/app")
+    let broken ← IO.mkRef false
+    let info (p : String) : IO (Option EntryInfo) := do
+      if ← broken.get then throw (IO.userError "stat: not found")
+      if p.endsWith ("/" ++ stagedName) && !p.startsWith g.dir then broken.set true; throw (IO.userError "stat: not found")
+      entryInfo p
+    let failed ← try g.publish (info := info); pure false catch _ => pure true
+    g.cleanup
+    let nine := failed && (← broken.get) && (← ls (d ++ "/st")) == []
+    return [one, two, three, four, five, six, seven, eight, nine]
   finally
     chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
 theorem staging_publish : True := by
-  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true]
+  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true, true]
   trivial
 
 /-- Issue #65: the mode GNU ld gives its output: as created, with the
@@ -894,6 +916,50 @@ def stagingResolved : IO Bool := do
 
 theorem staging_resolved : True := by
   run_tac do expectEq (← stagingResolved) true
+  trivial
+
+/-- PR #74's first review: the output is classified on the path as
+resolved (`outputTarget`), not as spelled. `ls → n`, where `n/app` is a
+link to `/dev/null`, is resolved; then `ls` is pointed at `a` (no `app`
+there): the output is the pinned `n/app`, discarded. And the other way:
+`ls → a` resolved, then pointed at `n`: published, at `a/app`. -/
+def outputTargets : IO (List Bool) := do
+  let d ← scratchDir "target"
+  try
+    IO.FS.createDirAll (d ++ "/a"); IO.FS.createDirAll (d ++ "/n")
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/n/app"] }
+    let point (t : String) : IO Unit := do
+      try IO.FS.removeFile (d ++ "/ls") catch _ => pure ()
+      discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/" ++ t, d ++ "/ls"] }
+    let real := (← IO.FS.realPath d).toString
+    point "n"
+    let (_, t1, m1) ← outputTarget (d ++ "/ls/app") (afterResolve := point "a")
+    point "a"
+    let (_, t2, m2) ← outputTarget (d ++ "/ls/app") (afterResolve := point "n")
+    return [t1 == real ++ "/n/app" && m1 == .discard, t2 == real ++ "/a/app" && m2 == .file]
+  finally
+    IO.FS.removeDirAll d
+
+theorem output_target_pinned : True := by
+  run_tac do expectEq (← outputTargets) [true, true]
+  trivial
+
+/-- PR #74's first review: the time report is not written where it names
+the output as `build` resolved it (`Timing.output`), through a link
+too, and is written elsewhere or when no output was recorded. -/
+def reportAllowed : IO (List Bool) := do
+  let d ← scratchDir "report"
+  try
+    IO.FS.writeFile (d ++ "/app") ""
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
+    let t : Timing := { output := some (d ++ "/app") }
+    return [← timeReportAllowed (d ++ "/app") t, ← timeReportAllowed (d ++ "/r") t,
+      ← timeReportAllowed (d ++ "/report.json") t, ← timeReportAllowed (d ++ "/app") {}]
+  finally
+    IO.FS.removeDirAll d
+
+theorem time_report_aliases_resolved : True := by
+  run_tac do expectEq (← reportAllowed) [false, false, true, true]
   trivial
 
 /-! PR 21's seventh review: the alias check of every auxiliary write

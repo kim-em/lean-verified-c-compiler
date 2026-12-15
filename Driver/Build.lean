@@ -46,6 +46,9 @@ def peakRssKb : IO Nat := do
 /-- Per-pass timing, recorded from the first milestone (PLAN.md, *Compile time*). -/
 structure Timing where
   passes : Array (String × Nat) := #[]
+  /-- The output of a staged link as `build` resolved it (`outputTarget`),
+  against which the time report is checked before it is written. -/
+  output : Option String := none
 
 def timed {α : Type} (ref : IO.Ref Timing) (name : String) (act : IO α) : IO α := do
   let t0 ← IO.monoNanosNow
@@ -1008,10 +1011,17 @@ before the rename, whatever the umask or a default access control list:
 the directory is private. On any failure, a tool that cannot be started
 included, the file and the directory are removed, only if the entry at
 the directory's path is still the directory made, and the build is
-refused. `shown` is the output's name for diagnostics; `fresh` gives
-the names and `setMode` sets the mode (for the tests). -/
+refused. The identity is checked with `stat` (`info`); if that cannot
+be run (PR #74's first review), the entry's type is read in the process
+(`lstat`): a directory, not a symbolic link, is the one made, as no other
+user can replace an entry of the stable output directory; if even that
+fails, the diagnostic says that the private directory and the copy are
+left. `shown` is the output's name for diagnostics; `fresh` gives the
+names, `setMode` sets the mode and `info` reads an entry's identity
+(for the tests). -/
 def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String := freshName)
-    (setMode : String → Nat → IO Unit := chmodFile) : IO Unit := do
+    (setMode : String → Nat → IO Unit := chmodFile)
+    (info : String → IO (Option EntryInfo) := entryInfo) : IO Unit := do
   unless ← s.ours do
     die s!"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
   let some img ← entryInfo s.path
@@ -1023,9 +1033,9 @@ def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String :
     let pd := (System.FilePath.mk s.outDir / (← fresh)).toString
     let r ← IO.Process.output { cmd := "mkdir", args := #["-m", "0700", "--", pd], env := #[("LC_ALL", some "C")] }
     if r.exitCode != 0 then
-      if (← entryInfo pd).isSome then continue
+      if (← info pd).isSome then continue
       die s!"lean-cc: {shown}: the checked image could not be published: cannot create a private directory in {s.outDir}: {r.stderr.trimAscii}"
-    let some e ← entryInfo pd
+    let some e ← info pd
       | die s!"lean-cc: {shown}: the checked image could not be published: the private directory {pd} is gone"
     unless privateStaging euid e do
       try IO.FS.removeDir pd catch _ => pure ()
@@ -1039,7 +1049,7 @@ def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String :
       match ← (IO.FS.withFile f .writeNew fun h => do h.write bytes; h.flush).toBaseIO with
       | .error e => pure (.error s!"writing {f}: {e}")
       | .ok _ =>
-        match ← entryInfo f with
+        match ← info f with
         | none => pure (.error s!"the copy {f} is gone")
         | some c =>
           setMode f (linkerMode c.mode (← currentUmask) (img.mode &&& 0o111 != 0))
@@ -1047,13 +1057,22 @@ def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String :
           | .ok _ => pure (.ok ())
           | .error e => pure (.error s!"{f} to {s.out}: {e}")
     catch e => pure (.error (toString e))
-  let ours ← try pure ((← entryInfo pd) == some pid) catch _ => pure false
+  -- `some true`: the directory made; `none`: it cannot be identified.
+  let ours : Option Bool ← try pure (some ((← info pd) == some pid)) catch _ =>
+    match ← (System.FilePath.symlinkMetadata pd).toBaseIO with
+    | .ok m => pure (some (m.type == .dir))
+    | .error _ => pure none
   if let .error msg := res then
-    if ours then
+    match ours with
+    | some true =>
       try IO.FS.removeFile f catch _ => pure ()
       try IO.FS.removeDir pd catch _ => pure ()
-    die s!"lean-cc: {shown}: the checked image could not be published: {msg}"
-  if ours then
+      die s!"lean-cc: {shown}: the checked image could not be published: {msg}"
+    | some false =>
+      die s!"lean-cc: {shown}: the checked image could not be published: {msg}; {pd} is no longer the directory made, and is left"
+    | none =>
+      die s!"lean-cc: {shown}: the checked image could not be published: {msg}; {pd} cannot be identified, so it and the copy in it are left"
+  if ours == some true then
     try IO.FS.removeDir pd catch _ => pure ()
 
 /-- The output of a checked link, resolved once (PR #43's fourth review;
@@ -1258,6 +1277,32 @@ def publishMode (final : String) : IO Publish := do
   if md.type == .file then return .file
   die s!"lean-cc: {final}: not a regular file; a checked link publishes its image by renaming it over the output, so only a regular file, a new name or /dev/null is supported"
 
+/-- Whether the time report `f` may be written after a build that
+recorded `t` (PR #74's first review): not if it names the output as the
+build resolved it (`Timing.output`), where it would append to the
+output, refused or published (`samePath`; a name that cannot be compared
+counts as the output). -/
+def timeReportAllowed (f : String) (t : Timing) : IO Bool := do
+  match t.output with
+  | none => pure true
+  | some o => try pure !(← samePath f o) catch _ => pure false
+
+/-- The destination of a staged link to `final` (issue #65; PR #74's
+first review): the output resolved once (`resolveOutput`), its path in
+the resolved directory (`target`), and how it is published, decided on
+that pinned path (`publishMode target`), not on `final` as spelled, so a
+symbolic link on the way that changes after the resolution cannot make
+the build discard an output it would publish, or the reverse: a link to
+`/dev/null` (`/dev` is stable) is resolved and discarded like any other.
+`afterResolve` runs between the resolution and the classification (for
+the tests). -/
+def outputTarget (final : String) (afterResolve : IO Unit := pure ()) :
+    IO ((String × String) × String × Publish) := do
+  let r ← resolveOutput final
+  afterResolve
+  let target := (System.FilePath.mk r.1 / r.2).toString
+  return (r, target, ← publishMode target)
+
 /-- `-S`, `-c` and linking, with `compile` as the backend. The backend gets
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
@@ -1305,14 +1350,16 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   -- Without `-o`, gcc links to `a.out`.
   let final := o.output.getD "a.out"
   let staging := stage && o.mode == .link
-  let publish ← if staging then publishMode final else pure .file
-  -- The output resolved once (`resolveOutput`; issue #65): every check
-  -- of it, the staging and the publication use `target`.
-  let resolved ← if staging && publish == .file then some <$> resolveOutput final else pure none
-  let target := match resolved with
-    | some (d, n) => (System.FilePath.mk d / n).toString
-    | none => final
-  let publish ← if resolved.isSome then publishMode target else pure publish
+  -- The output resolved once, and classified on that pinned path
+  -- (`outputTarget`; issue #65, PR #74's first review): every check of
+  -- it, the staging and the publication use `target`.
+  let (resolved, target, publish) ← if staging then do
+      let (r, t, m) ← outputTarget final
+      pure (some r, t, m)
+    else pure (none, final, Publish.file)
+  -- The time report is not written where it would alias the pinned
+  -- output (`Timing.output`, read by `Main.main`; PR #74's first review).
+  if resolved.isSome then ref.modify fun t => { t with output := some target }
   let tmp ← mkTempDir
   -- The staging, once made (after every check that needs no file:
   -- `stagingPath` makes a directory in the staging root).
