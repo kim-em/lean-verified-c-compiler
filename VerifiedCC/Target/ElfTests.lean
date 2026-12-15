@@ -76,6 +76,8 @@ section-name table, a symbol table with a local and two global symbols.
   (the interpreter's name at `p_vaddr`), `dyn_hash_chains` (every chain a
   `DT_HASH` bucket reaches ends at 0) and `loader_relro_exec` (no
   executable page under `PT_GNU_RELRO`, in the loader's view too).
+* PR 21's eleventh review: `dyn_verneed_file` (a version requirement
+  names one of the `DT_NEEDED` dependencies).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -1208,6 +1210,51 @@ theorem loader_relro_empty_exec : True := by
   run_tac expectEq (ImageCheck.relroExecProblems (relroEmptyExecF 0)) []
   run_tac expectEq (ImageCheck.loaderFileProblems (relroEmptyExecF 0) { sections := [], symbols := [] } none) []
   run_tac expectEq (ImageCheck.relroExecProblems (relroEmptyExecF 1)) [.relro 0x400000 0x402000]
+  trivial
+
+/-! ### PR 21's eleventh review -/
+
+/-- `lkF` with names in `.dynstr` (`0x400128`, 20 bytes): `liba` at
+offsets 1 and 6 (the same name twice) and `libx` at 11; `DT_NEEDED` entries at the offsets `needed`,
+and the version requirement's `vn_file` at `vnFile`. -/
+def vnF (needed : List Nat) (vnFile : Nat) : Elf.File :=
+  let f := lkF (bytes := lkBytes (vnFile := vnFile))
+    (tags := (dynTagsOk.filter (·.1 != 1)) ++ needed.map (1, ·) ++ lkTags)
+  let strs := [0] ++ "liba".toUTF8.toList ++ [0] ++ "liba".toUTF8.toList ++ [0] ++ "$LIB".toUTF8.toList ++ [0] ++
+    "$A".toUTF8.toList ++ [0]
+  let b := f.bytes.toList
+  { f with bytes := ⟨(b.take 0x128 ++ strs ++ b.drop (0x128 + strs.length)).toArray⟩ }
+
+/-- **A version requirement names a dependency** (PR 21's eleventh
+review): glibc's `_dl_check_map_versions` stops before `e_entry` when the
+object a `DT_VERNEED` entry's `vn_file` names is not loaded. `vn_file`
+naming `liba`, the one `DT_NEEDED`, passes, also at another offset of the
+same name (names are compared, not offsets; PR #43's first review);
+naming `$A` (a string of the table, but no dependency) or the empty
+string is refused, and passes once `$A` is a `DT_NEEDED` entry too (a
+literal `$`; PR #43's fourth review). A name with a dynamic string token
+(`$LIB`, at offset 11) is refused even as a `DT_NEEDED` entry (PR #43's
+second review: the loader knows the object by the expansion, and
+compares `vn_file` unexpanded). -/
+theorem dyn_verneed_file : True := by
+  run_tac expectEq (dynErr (vnF [1] 1)) none
+  run_tac expectEq (dynErr (vnF [1] 6)) none
+  run_tac expectEq (dynErr (vnF [6] 1)) none
+  run_tac expectEq (dynErr (vnF [1] 16)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
+  run_tac expectEq (dynErr (vnF [1] 0)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
+  run_tac expectEq (dynErr (vnF [1, 16] 16)) none
+  run_tac expectEq (dynErr (vnF [] 1)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
+  run_tac expectEq (dynErr (vnF [1, 11] 11)) (some (.dynamic "DT_VERNEED: entry 0's file has a dynamic string token ($ORIGIN, $LIB, $PLATFORM), which the loader expands in DT_NEEDED but compares unexpanded in a version requirement"))
+  run_tac expectEq (dynErr (vnF [11] 1)) (some (.dynamic "DT_VERNEED: entry 0's file is not one of the DT_NEEDED dependencies"))
+  trivial
+
+/-- PR #43's fourth review: the dynamic string tokens glibc expands
+(`Elf.hasDst`): `$ORIGIN`, `${ORIGIN}`, `$LIB`, `${PLATFORM}`, anywhere in
+the name; not `$debug`, `$ORIGINAL`, `$ORIGIN_x`, an unclosed `${ORIGIN`,
+nor a lone `$`. -/
+theorem dst_tokens : True := by
+  run_tac expectEq (["$ORIGIN/x", "${ORIGIN}/x", "$LIB", "${PLATFORM}", "a/$ORIGIN"].map Elf.hasDst) [true, true, true, true, true]
+  run_tac expectEq (["libvcc$debug.so", "$ORIGINAL", "$ORIGIN_x", "${ORIGIN", "$", "lib$"].map Elf.hasDst) [false, false, false, false, false, false]
   trivial
 
 end VerifiedCC.Target.ElfTests

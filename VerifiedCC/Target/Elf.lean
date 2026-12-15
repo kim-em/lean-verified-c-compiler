@@ -564,6 +564,30 @@ def parse (b : ByteArray) : R File := do
   pure { bytes := b, header := h, segments, sections, symbols, hasSymtab := !symtabs.isEmpty, relocs,
          dynsyms, dynRelocs, dynamic }
 
+/-- The dynamic string tokens glibc expands in a dependency's name
+(`_dl_dst_count`, `is_dst`): `$ORIGIN`, `$LIB` and `$PLATFORM`, or the
+same in braces (`${ORIGIN}`). Unbraced, the name must not go on with a
+letter, a digit or `_`; braced, it must be closed. -/
+def dstNames : List String := ["ORIGIN", "LIB", "PLATFORM"]
+
+/-- The name `s` has a dynamic string token glibc expands (`dstNames`;
+PR #43's fourth review: another `$`, as in `libvcc$debug.so`, is a
+literal character of the name). -/
+def hasDst (s : String) : Bool :=
+  let cs := s.toList
+  let rec go : List Char → Bool
+    | [] => false
+    | '$' :: rest =>
+      let braced := match rest with
+        | '{' :: r => dstNames.any fun n => r.take n.length == n.toList && (r.drop n.length).head? == some '}'
+        | _ => false
+      let bare := dstNames.any fun n =>
+        rest.take n.length == n.toList &&
+          !((rest.drop n.length).head?.any fun c => c.isAlphanum || c == '_')
+      braced || bare || go rest
+    | _ :: rest => go rest
+  go cs
+
 /-! ## The loader's view -/
 
 namespace File
@@ -633,7 +657,9 @@ asks the loader for no more than that (`dynamicErrors`):
   (`relaLayoutOk`; PR 21's ninth review); `DT_HASH`, `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED`
   and `DT_VERDEF` the one section of their table's type, loaded from its
   contents, and what the loader walks there stays inside it
-  (`lookupTableErrors`; PR 21's seventh review);
+  (`lookupTableErrors`; PR 21's seventh review), and the file each
+  version requirement names (`vn_file`) is one of the `DT_NEEDED`
+  entries (PR 21's eleventh review);
 * the names the loader reads by offset in the dynamic string table
   (`DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`) are NUL-terminated strings of
   it (PR 21's eighth review);
@@ -939,6 +965,10 @@ def lookupTableErrors (strs : Section) : R Unit := do
       unless v == 0 || (off ≤ v && v < off + nc) do throw (.dynamic s!"DT_GNU_HASH: bucket {i} is no hashed symbol")
     if nc > 0 && f.secWord s (s.size - 4) 4 % 2 == 0 then
       throw (.dynamic "DT_GNU_HASH: the last chain word does not end a chain")
+  -- The names the `DT_NEEDED` entries give (each checked a string of the
+  -- table in `dynamicErrors`).
+  let needed := f.dynamic.filterMap fun (t, v) =>
+    if t == 1 then (str f.bytes strs.index strs v).toOption else none
   -- The version-needed and version-definition tables, walked as their
   -- counts say; the largest version index each defines.
   let walk (tag numTag ty entSz auxSz : Nat) (nm : String) (ndx : Section → Nat → Nat)
@@ -959,7 +989,23 @@ def lookupTableErrors (strs : Section) : R Unit := do
       unless p + entSz ≤ s.size do throw (.dynamic s!"{nm}: entry {i} is outside the table")
       unless f.secWord s p 2 == 1 do throw (.dynamic s!"{nm}: entry {i}'s version is not 1")
       hi := max hi (ndx s p)
-      if let some k := fileOff then name nm (f.secWord s (p + k) 4)
+      if let some k := fileOff then
+        let off := f.secWord s (p + k) 4
+        name nm off
+        -- glibc's `_dl_check_map_versions` looks the object `vn_file` names
+        -- up among the loaded dependencies and stops before `e_entry` when
+        -- there is none (PR 21's eleventh review): it must be one of the
+        -- `DT_NEEDED` entries, by name.
+        -- A name with a dynamic string token (`$ORIGIN`, `$LIB`,
+        -- `$PLATFORM`, braced or not: `hasDst`) is expanded before its
+        -- object is loaded, and the object is known by the expansion,
+        -- while `vn_file` is compared as it is (PR #43's second review):
+        -- never a match. Another `$` is literal (PR #43's fourth review).
+        let file := (str f.bytes strs.index strs off).toOption
+        if file.any hasDst then
+          throw (.dynamic s!"{nm}: entry {i}'s file has a dynamic string token ($ORIGIN, $LIB, $PLATFORM), which the loader expands in DT_NEEDED but compares unexpanded in a version requirement")
+        unless file.any needed.contains do
+          throw (.dynamic s!"{nm}: entry {i}'s file is not one of the DT_NEEDED dependencies")
       let cnt := f.secWord s (p + cntOff) 2
       if cnt == 0 then throw (.dynamic s!"{nm}: entry {i} has no auxiliary entry")
       let mut q := p + f.secWord s (p + auxOff) 4
@@ -1074,15 +1120,17 @@ def dynamicErrors : R Unit := do
       let some s := f.tagSection t ty
         | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
       unless f.loadBacked s do throw (.dynamic s!"the table {nm} names is not loaded from its file contents")
-  f.lookupTableErrors strs
   -- The loader reads the names `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH`
   -- give at their offsets in the dynamic string table: each must be a
-  -- NUL-terminated string of it (PR 21's eighth review).
+  -- NUL-terminated string of it (PR 21's eighth review);
+  -- checked before the version requirements, which name `DT_NEEDED`
+  -- entries (PR 21's eleventh review).
   for (t, v) in f.dynamic do
     if t == 1 || t == 15 || t == 29 then
       match str f.bytes strs.index strs v with
       | .ok _ => pure ()
       | .error _ => throw (.dynamic s!"dynamic tag {hex t}: an offset that names no string of the dynamic string table")
+  f.lookupTableErrors strs
   -- The program-header table, which the loader reads at `AT_PHDR` (the
   -- kernel's address for `e_phoff`: in the first loadable segment), is
   -- mapped from the file there; a `PT_PHDR`, from which glibc computes

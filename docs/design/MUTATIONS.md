@@ -2204,7 +2204,7 @@ the test the full check applies (`ImageCheck.relroMeetsExec`,
 `relroExecProblems`, `loaderFileProblems`); the driver refuses a final
 link of objects alone under `-fvcc-require-image-check`
 (`Build.linkRefusal`, `objectOnlyLink`) and stages links under a short
-name independent of the output's (`Build.stagingName`, `stagingPath`).
+name independent of the output's (`Build.stagingPath`; round 11: `stagedName`).
 The existing mutations `r5-relro-seg-code` and `r8-loader-relro` were
 updated for the moved text.
 
@@ -2477,3 +2477,187 @@ first) and the docs.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4c-boolinit-typeof` | Driver/BoolInit | intInitBad: a type name spelled with `typeof` accepted | tests/lean/DriverTests `bool_init_typeof` | tests/run.sh `booltypeof.c` (not measured) |
+
+## PR 21, round 11 (issue #40), and issue #39
+
+A checked link is staged in a private directory (`mktemp -d`, mode
+0700) of the output's directory, its file reserved there before the link
+(`Build.stagingPath`, `stagedName`, `stagingDir`); only a link the check
+reads is staged (`Build.stagedLink`). A `DT_VERNEED` entry's `vn_file`
+must name one of the `DT_NEEDED` entries (`Elf.File.lookupTableErrors`).
+`--check-image --c-unit` declares the foreign functions the units call
+with their prototypes' arities, as the post-link check does
+(`CheckImage.replayForeign`, `CUnit.foreignOf`), and the frontend is
+not run while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` is set
+(`Frontend.frontendSlice1`, `depEnvSet`). A pure linker query
+(`-Wl,--version`, `--help`) is no unchecked final link
+(`Build.linkerQuery`, `ldQueryNames`). The existing mutation
+`r9-drv-staging-name` was updated for the new staging path.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `r11-drv-staging-private` | Driver/Build | stagingPath: staged in the output's directory itself | tests/lean/DriverTests `staging_name_short` | tests/run.sh (not measured) |
+| `r11-drv-staging-reserved` | Driver/Build | stagingPath: the staged file not reserved | tests/lean/DriverTests `staging_name_short` | not measured |
+| `r11-elf-verneed-file` | Target/Elf | lookupTableErrors: vn_file need not be a DT_NEEDED entry | Target/ElfTests `dyn_verneed_file` | not measured |
+| `r11-replay-foreign` | Driver/CheckImage | replayForeign: explicit --foreign only | tests/lean/DriverTests `replay_foreign` | tests/run.sh (not measured) |
+| `r11-replay-foreign-override` | Driver/CheckImage | replayForeign: the derived arity kept beside an explicit one | tests/lean/DriverTests `replay_foreign` | not measured |
+| `r11-dep-env-guard` | Driver/Frontend | frontendSlice1: runs with DEPENDENCIES_OUTPUT set | tests/lean/DriverTests `dep_env_guard` | tests/run.sh (not measured) |
+| `r11-drv-stage-unchecked` | Driver/Build | stagedLink: an unchecked (-pie) link staged | tests/lean/DriverTests `staged_only_checked` | tests/run.sh (not measured) |
+| `i39-linker-query` | Driver/Build | uncheckedFinalLink: -Wl,--version refused | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
+| `i39-linker-query-v` | Driver/Build | ldQueryNames: -v a pure query | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
+| `i39-linker-query-operand` | Driver/Build | linkerQuery: an operand --version counts | tests/lean/DriverTests `linker_queries` | not measured |
+
+## PR #43, Codex round 1
+
+The staging is a `Driver.Staging` (its directory's `lstat` identity,
+`entryId`): the check, the rename (`Staging.publish`) and the cleanup
+(`Staging.cleanup`: `unlink` of the image and `rmdir`, no recursion)
+run only while the entry is still the directory made; `mktemp`'s output
+loses only its newline; a failed reservation removes the directory. A
+mixed `--check-image` (`--unit` with `--c-unit`) derives no foreign
+functions (`CheckImage.replayForeign`); a link of C with a pure linker
+query is refused (`Build.linkRefusal`). `vn_file` is compared with the
+`DT_NEEDED` names, now tested with one name at two offsets. Inherited
+elision (`scripts/StatementDeps.lean`) is limited to statement wrappers
+(`wrapped`), self-tested in `scripts/statement-deps.sh` (the harness
+builds Lean test modules only, so its two mutations were run by hand:
+both make the self-test fail). The existing mutations
+`r9-drv-staging-name`, `r11-drv-staging-private`,
+`r11-drv-staging-reserved`, `r11-replay-foreign` and
+`r11-replay-foreign-override` were updated for the changed text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43-staging-cleanup-ours` | Driver/Build | Staging.cleanup: through a replaced entry | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43-staging-publish-ours` | Driver/Build | Staging.publish: from a replaced entry | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43-staging-reserve-cleanup` | Driver/Build | stagingPath: a failed reservation leaves the directory | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43-staging-mode` | Driver/Build | stagingPath: the directory mode 750 | tests/lean/DriverTests `staging_name_short` | tests/run.sh (not measured) |
+| `p43-replay-mixed` | Driver/CheckImage | replayForeign: derived with registry units | tests/lean/DriverTests `replay_foreign` | not measured |
+| `p43-c-linker-query` | Driver/Build | linkRefusal: C with -Wl,--version not refused | tests/lean/DriverTests `linker_queries` | tests/run.sh (not measured) |
+| `p43-elf-verneed-offset` | Target/Elf | lookupTableErrors: vn_file compared by offset | Target/ElfTests `dyn_verneed_file` | not measured |
+
+## PR #43, Codex round 2
+
+A checked link is staged only where every directory on the real path of
+the output's directory, from `/`, is one no other user can rename or
+remove entries of (`Build.stableDir`, `unstableReason`, `dirChain`): a
+directory owned by the user or root, writable by neither group nor
+others unless sticky; examined with `lstat` numerically
+(`entryInfo`, `parseEntryInfo`: `stat`'s `%f`, in the C locale), so a
+non-English locale no longer breaks the staging. The staging is made in
+that real path, its directory recorded and required to be the user's
+with permission bits 0700 (`privateStaging`), and the output published
+in the same real directory (`Staging.final`). A `vn_file` with a dynamic
+string token (`$`) is refused (`Elf.File.lookupTableErrors`). Inherited
+elision (`scripts/StatementDeps.lean`) applies only to the exact wrapper
+occurrence (`constCount`: once, as the head of the value it wraps), and
+only up to the last wrapper eliding something the statement elides;
+self-tested in `scripts/statement-deps.sh` (cases J to M), and its two
+mutations (the occurrence check disabled; every tracked head a wrapper
+again) run by hand: each makes the self-test fail. `p43-staging-newline`
+is retired: `mktemp` is now given an absolute real path, so its output
+starts with `/` and trimming it as well is an equivalent mutant (the
+leading-space case is still tested, in `staging_cleanup`). The existing
+mutations `p43-staging-cleanup-ours`, `p43-staging-publish-ours`,
+`p43-staging-mode`, `r11-elf-verneed-file` and `p43-elf-verneed-offset`
+were updated for the changed text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43r2-stable-chain` | Driver/Build | stableDir: the parents not examined | tests/lean/DriverTests `staging_stable` | not measured |
+| `p43r2-stable-real` | Driver/Build | stableDir: the path as given, not the real path | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43r2-stable-owner` | Driver/Build | unstableReason: another user's directory accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-stable-group` | Driver/Build | unstableReason: group-writable accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-stable-other` | Driver/Build | unstableReason: other-writable accepted | tests/lean/DriverTests `staging_stable_rule` | tests/run.sh (not measured) |
+| `p43r2-stable-sticky` | Driver/Build | unstableReason: a sticky directory refused | tests/lean/DriverTests `staging_stable` | tests/run.sh (not measured) |
+| `p43r2-stable-symlink` | Driver/Build | unstableReason: a non-directory accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-numeric-mode` | Driver/Build | parseEntryInfo: the mode read as decimal | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-private-owner` | Driver/Build | privateStaging: another user's directory | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-private-mode` | Driver/Build | privateStaging: mode 0701 accepted | tests/lean/DriverTests `staging_stable_rule` | not measured |
+| `p43r2-elf-verneed-token` | Target/Elf | lookupTableErrors: a tokenised vn_file matched as written | Target/ElfTests `dyn_verneed_file` | not measured |
+
+## PR #43, Codex round 3
+
+The image is staged and checked in a private directory of a stable root
+(`Build.stagingRoot`: `TMPDIR` if stable, else `/tmp`, else the build is
+refused), so the output's directory need not be stable; the checked
+bytes are published by `Staging.publish`: a rename into a stable output
+directory on the staging's file system, else a copy to a new file of the
+output's directory created exclusively (`writeExclusive`, `freshName`,
+with the checked file's mode set through the same descriptor) renamed
+onto the output; a failed publication's temporary file is removed only
+from a stable directory. The build's scratch directory is made in the
+stable root too (`Build.mkTempDir`). The round-2 private-group exception is
+withdrawn (its mutations with it). The cleanup's sentinel case shows it
+is not recursive. An inherited elided constant may not occur directly in
+the statement (`scripts/StatementDeps.lean`, self-test N; its mutation,
+the check disabled, run by hand: the self-test fails). The existing
+mutations `p43r2-stable-real`, `p43r2-stable-group` and
+`r11-drv-staging-private` were updated for the changed text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43r3-root-unchecked` | Driver/Build | stagingRoot: an unstable TMPDIR used | tests/lean/DriverTests `staging_stable` | not measured |
+| `p43r3-root-no-fallback` | Driver/Build | stagingRoot: no /tmp fallback | tests/lean/DriverTests `staging_stable` | tests/run.sh (not measured) |
+| `p43r3-cleanup-recursive` | Driver/Build | Staging.cleanup: recursive | tests/lean/DriverTests `staging_cleanup` | not measured |
+| `p43r3-scratch-root` | Driver/Build | mkTempDir: the scratch directory in an unstable TMPDIR | tests/lean/DriverTests `scratch_root` | not measured |
+
+## PR #43, Codex round 4
+
+A checked link is published only into an output directory no other user
+can change, resolved once to its real path before the staging
+(`Build.stagingPath`, `Staging.outDir`); every later name is in it. The
+staged file is renamed onto the output, and only if that fails (`EXDEV`)
+copied to a new file created with `O_CREAT|O_EXCL` (`.writeNew`; a taken
+name, a FIFO included, is skipped), given the checked file's mode and
+renamed; a failed copy's file is removed. The unstable-directory
+branches of round 3 are gone, and their mutations (`p43r3-publish-mode`,
+`-excl`, `-leave`, `-stable-remove`, `-fast-dev`, `-fast-off`) with them.
+The plan's read check makes its scratch directory with `mkTempDir` (in
+the stable root; no mutation tells it apart from the old `mktemp -t`
+once it is removed). A `vn_file` is refused only for a glibc dynamic
+string token (`Elf.hasDst`: `$ORIGIN`, `$LIB`, `$PLATFORM`, braced or
+not), not for a literal `$`. The retained type of an elided definition
+gets the wrapper-use guard (`scripts/StatementDeps.lean`, self-test O;
+the guard disabled was run by hand: the case is then accepted, with the
+inherited elision). `p43r2-elf-verneed-token` was updated for the
+changed text.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43r4-outdir-unstable` | Driver/Build | stagingPath: an unstable output directory accepted | tests/lean/DriverTests `staging_publish` | tests/run.sh (not measured) |
+| `p43r4-outdir-lexical` | Driver/Build | stagingPath: the output's directory as given, not its real path | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r4-dst-any-dollar` | Target/Elf | hasDst: every `$` a token | Target/ElfTests `dst_tokens` | `dyn_verneed_file` (not measured) |
+| `p43r4-dst-boundary` | Target/Elf | hasDst: `$ORIGINAL` a token | Target/ElfTests `dst_tokens` | not measured |
+| `p43r4-dst-braced` | Target/Elf | hasDst: `${ORIGIN}` not a token | Target/ElfTests `dst_tokens` | not measured |
+
+## PR #43, Codex round 5
+
+One publication path (`Build.Staging.publish`), whatever the file
+systems: a private directory (`mkdir -m 0700`, a fresh `.lean-cc-` name,
+taken names passed over, checked `privateStaging`) is made in the
+validated output directory, the checked bytes are written to a new file
+there and flushed, given the checked file's mode and renamed onto the
+output; the directory is then removed, and on a failure the file and
+the directory are. So the output gets a set-group-ID directory's group,
+and no other user can open the copy before the rename. The rename of
+the staged file, and its round-4 mutations (`p43r4-publish-rename-first`,
+`-mode`, `-taken`, `-tmp-left`, the last three replaced below), are
+gone; `staging_publish` now exercises the copy on every layout, and its
+taken-names case succeeds on the third name. Not told apart by a test:
+the `privateStaging` check of the private directory (defence in depth
+behind `mkdir -m 0700`), the flush (an error shows only on a full file
+system or quota), and the identity check before the failure cleanup.
+`scripts/statement-deps.sh` requires each positive probe's run to
+succeed (self-test P: a probe with a refused later name fails, though
+the earlier names' files are written).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p43r5-rename-first` | Driver/Build | publish: the staged file renamed first | tests/lean/DriverTests `staging_publish` | tests/run.sh set-group-ID case (not measured) |
+| `p43r5-private-mode` | Driver/Build | publish: the private directory made 0755 | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-publish-mode` | Driver/Build | publish: the copy's mode 0644 | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-publish-taken` | Driver/Build | publish: a taken name fails the publication | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-failed-copy-left` | Driver/Build | publish: a failed publication's copy left | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-failed-dir-left` | Driver/Build | publish: a failed publication's directory left | tests/lean/DriverTests `staging_publish` | not measured |
+| `p43r5-dir-left` | Driver/Build | publish: the private directory left after success | tests/lean/DriverTests `staging_publish` | not measured |

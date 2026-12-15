@@ -535,10 +535,6 @@ def fileIds (paths : Array String) : IO (Array String) := do
     die s!"lean-cc: cannot identify the files {paths.toList}"
   return ids
 
-/-- The environment variables with which GCC's preprocessor writes a
-dependency file that no option names. -/
-def depEnvVars : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
-
 def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) : IO Unit := do
   let child ← IO.Process.spawn { cmd, args, env, stdin := .inherit, stdout := .inherit, stderr := .inherit }
   let rc ← child.wait
@@ -708,6 +704,124 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List Str
       die s!"lean-cc: cannot identify the file '{f}' that the host tools read for '{i.path}' (a name the dependency output cannot spell); not supported"
   return reads
 
+/-- An entry's metadata, not followed if it is a symbolic link (the
+`lstat` of the entry), numeric (PR #43's second review: `stat`'s `%F`
+names the file type in the user's language): device, inode, owner,
+group and mode (file type and permission bits). -/
+structure EntryInfo where
+  dev : Nat
+  ino : Nat
+  uid : Nat
+  gid : Nat
+  mode : Nat
+  deriving BEq, Repr
+
+/-- The value of a string of hexadecimal digits (`stat`'s `%f`). -/
+def hexValue? (s : String) : Option Nat :=
+  if s.isEmpty then none else
+  s.toList.foldlM (init := 0) fun n c =>
+    if '0' ≤ c && c ≤ '9' then some (16 * n + (c.toNat - '0'.toNat))
+    else if 'a' ≤ c && c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
+    else none
+
+/-- `stat -c '%d %i %u %g %f'`'s line: decimal device, inode, owner and
+group, and the mode in hexadecimal. -/
+def parseEntryInfo (line : String) : Option EntryInfo :=
+  match (line.trimAscii.toString.splitOn " ") with
+  | [d, i, u, g, f] => do
+    pure { dev := ← d.toNat?, ino := ← i.toNat?, uid := ← u.toNat?, gid := ← g.toNat?, mode := ← hexValue? f }
+  | _ => none
+
+/-- The metadata of the entry at `p` (`stat` without `-L`, numeric, in
+the C locale); `none` if there is no entry. -/
+def entryInfo (p : String) : IO (Option EntryInfo) := do
+  let r ← IO.Process.output
+    { cmd := "stat", args := #["-c", "%d %i %u %g %f", "--", p], env := #[("LC_ALL", some "C")] }
+  if r.exitCode != 0 then return none
+  return parseEntryInfo r.stdout
+
+/-- The effective user ID (`id -u`). -/
+def effectiveUid : IO Nat := do
+  let r ← IO.Process.output { cmd := "id", args := #["-u"], env := #[("LC_ALL", some "C")] }
+  match r.stdout.trimAscii.toString.toNat? with
+  | some u => if r.exitCode == 0 then pure u else die "lean-cc: cannot determine the effective user ID"
+  | none => die "lean-cc: cannot determine the effective user ID"
+
+/-- The mode is a directory's. -/
+def isDirMode (m : Nat) : Bool := m &&& 0o170000 == 0o040000
+
+/-- Why no user but `euid` (and root) is kept from renaming or removing
+entries of a directory with metadata `e`, if one is not (PR #43's second
+review): it must be a directory (not a symbolic link: an `lstat`), owned
+by `euid` or root, and writable by neither others nor its group, unless
+it is sticky (then only an entry's owner, the directory's owner or root
+may rename or remove it, as in `/tmp`). The group bits of a directory
+with an access control list are its mask, which bounds every entry of the
+list: a list granting another user write access shows as group-writable. -/
+def unstableReason (euid : Nat) (e : EntryInfo) : Option String :=
+  if !isDirMode e.mode then some "is not a directory"
+  else if e.uid != euid && e.uid != 0 then some s!"is owned by another user (uid {e.uid})"
+  else if e.mode &&& 0o1000 != 0 then none
+  else if e.mode &&& 0o002 != 0 then some "is writable by other users and not sticky"
+  else if e.mode &&& 0o020 != 0 then some s!"is writable by its group (gid {e.gid}) and not sticky"
+  else none
+
+/-- The directories a path to an entry of the absolute, symbolic-link
+free directory `real` passes through: `/`, and each of `real`'s
+prefixes, `real` itself last. -/
+def dirChain (real : String) : List String :=
+  let parts := (real.splitOn "/").filter (· ≠ "")
+  "/" :: (parts.foldl (fun (acc : List String × String) c =>
+    let q := acc.2 ++ "/" ++ c
+    (acc.1 ++ [q], q)) ([], "")).1
+
+/-- The directory `dir` by its real path, if it is stable; else why not
+(PR #43's second review): every directory on its real path, `/` to it,
+is one no other user can rename or remove entries of (`unstableReason`),
+looked at with `lstat`, numerically. Once they all are, none can be
+changed by another user (but root) before or after the check, so the real
+path names the same directory for the whole build. -/
+def stableDir (dir : String) : IO (Except String String) := do
+  let real ← match ← (IO.FS.realPath dir).toBaseIO with
+    | .ok r => pure r.toString
+    | .error e => return .error s!"{dir} cannot be resolved: {e}"
+  let euid ← effectiveUid
+  for d in dirChain real do
+    match ← entryInfo d with
+    | none => return .error s!"{d} cannot be examined"
+    | some e =>
+      if let some why := unstableReason euid e then
+        return .error s!"{d} {why}"
+  return .ok real
+
+/-- The root the staging directory is made in (PR #43's third review):
+`TMPDIR` if it is set and stable (`stableDir`), else `/tmp` if it is;
+else why neither is. -/
+def stagingRoot (tmpdir : Option String) : IO (Except String String) := do
+  let cands := (match tmpdir with | some t => if t.isEmpty then [] else [t] | none => []) ++ ["/tmp"]
+  let mut why : List String := []
+  for c in cands do
+    match ← stableDir c with
+    | .ok r => return .ok r
+    | .error w => why := why ++ [w]
+  return .error ("; ".intercalate why)
+
+/-- The build's scratch directory (`lean-cc.XXXXXX`, by `mktemp -d`, mode
+0700), in the stable root (`stagingRoot`, as the staging is; PR #43's
+third review), so that its recursive removal after the build happens
+only in a directory no other user can change; no stable root refuses the
+build. `tmpdir` overrides `TMPDIR` (for the tests). -/
+def mkTempDir (tmpdir : Option String := none) : IO String := do
+  let t ← match tmpdir with
+    | some t => pure (some t)
+    | none => IO.getEnv "TMPDIR"
+  let root ← match ← stagingRoot t with
+    | .ok r => pure r
+    | .error why => die s!"lean-cc: a scratch directory is made only in a directory no other user can change, and neither TMPDIR nor /tmp is one: {why}; refused (docs/DRIVER.md, *Staging*)"
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, "lean-cc.XXXXXX"] }
+  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
+  return out.stdout.trimAscii.toString
+
 /-- Refuse a plan that would write over a file it reads: an intermediate
 (a `-save-temps` file, a dependency file) can have the name of another
 input, as in `-c -save-temps a.c a.s` or `-c -save-temps a.S a.s`, which
@@ -752,9 +866,9 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : 
   let mut named : List String := o.inputs.toList.filterMap fun i =>
     if i.path == "-" then none else some i.path
   named := named ++ forwardedReads o
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-reads.XXXXXX"] }
-  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
-  let tmp := out.stdout.trimAscii.toString
+  -- In the stable root, as every scratch directory (PR #43's fourth
+  -- review: it is removed recursively).
+  let tmp ← mkTempDir
   try
     let mut n := 0
     for i in o.inputs do
@@ -779,11 +893,6 @@ def checkInputsExist (o : Options) : IO Unit := do
     if i.path != "-" && !(← System.FilePath.pathExists i.path) then
       die s!"lean-cc: error: {i.path}: No such file or directory"
 
-def mkTempDir : IO String := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc.XXXXXX"] }
-  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
-  return out.stdout.trimAscii.toString
-
 /-- `-E`, `-M` and `-MM`. -/
 def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp) : IO Unit := do
   -- `-###` only prints the plan: no input need exist (as with GCC).
@@ -798,28 +907,172 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
 creating one. -/
 def dryRunScratch : String := "/tmp/lean-cc.XXXXXX"
 
-/-- The staging name in a directory: `.lean-cc-PID-N.tmp`, short and
-independent of the output's name (PR 21's ninth review: a valid output
-name near the file system's name-length limit would not fit with a
-suffix). -/
-def stagingName (pid n : Nat) : String := s!".lean-cc-{pid}-{n}.tmp"
+/-- The name of the staged image in its private staging directory
+(`stagingPath`): short, so that the path fits wherever the output's does
+less a short directory name (PR 21's ninth review: a valid output name
+near the file system's name-length limit would not fit with a suffix). -/
+def stagedName : String := "image"
 
-/-- The staging path of a link to `out`: a hidden file in `out`'s
-directory (so that publishing it is a `rename` within one file system),
-named after this process (`stagingName`), with the first `N` whose name
-is not taken. -/
-def stagingPath (out : String) : IO String := do
+/-- The staging directory's metadata as made (PR #43's second review): a
+directory owned by `euid`, private to it (permission bits 0700; a
+set-group-ID bit inherited from a parent is allowed: it grants nothing). -/
+def privateStaging (euid : Nat) (e : EntryInfo) : Bool :=
+  isDirMode e.mode && e.uid == euid && e.mode &&& 0o777 == 0o700
+
+/-- A private staging directory (`stagingPath`): its path and the
+directory made there (`entryInfo`), so that every later use checks that
+the entry at the path is still that directory (PR #43's first review;
+defence in depth: it is in a stable root); and the output's directory by
+its real path, checked stable once before the staging (`outDir`), with
+the output's name in it (`outName`; PR #43's fourth review). -/
+structure Staging where
+  dir : String
+  id : EntryInfo
+  outDir : String
+  outName : String
+
+/-- The staged image in the staging directory. -/
+def Staging.path (s : Staging) : String := (System.FilePath.mk s.dir / stagedName).toString
+
+/-- The output, in the validated real directory. -/
+def Staging.out (s : Staging) : String := (System.FilePath.mk s.outDir / s.outName).toString
+
+/-- The entry at the staging directory's path is still the directory
+made there (not a replacement, nor a symbolic link to another). -/
+def Staging.ours (s : Staging) : IO Bool := return (← entryInfo s.dir) == some s.id
+
+/-- Remove what the staging made, and nothing else (PR #43's first
+review): no recursive removal and no symbolic link followed. Only if
+the entry at the path is still the directory made (`ours`): the file
+`stagedName` in it, unlinked (a symbolic link there would be removed,
+not followed), then the directory, by `rmdir` (which removes only an
+empty directory, and never follows a link). Anything else is left. -/
+def Staging.cleanup (s : Staging) : IO Unit := do
+  unless ← s.ours do return
+  if (← entryInfo s.path).isSome then
+    try IO.FS.removeFile s.path catch _ => pure ()
+  try IO.FS.removeDir s.dir catch _ => pure ()
+
+/-- `n` in octal digits (for `chmod`). -/
+def octal (n : Nat) : String :=
+  if n < 8 then toString n else octal (n / 8) ++ toString (n % 8)
+
+/-- A fresh name for the private directory of a publication:
+`.lean-cc-` and 16 random hexadecimal digits. -/
+def freshName : IO String := do
+  let b ← IO.getRandomBytes 8
+  let hex := fun (n : Nat) => if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
+  return ".lean-cc-" ++ String.ofList (b.toList.flatMap fun x => [hex (x.toNat / 16), hex (x.toNat % 16)])
+
+/-- Publish the checked image at the output (PR #43's third to fifth
+reviews), if the staging directory is still the one made (`ours`); else
+refuse (the file checked might not be the file there). One path, on
+every file system layout (PR #43's fifth review). In the output's
+directory (`Staging.outDir`: its real path, checked stable before the
+staging, so no other user can rename or remove entries there) a private
+directory is made, under a fresh name, by `mkdir -m 0700`, which creates
+it or fails, never following or reusing an entry there (a name taken by
+anything, a FIFO or a symbolic link included, is passed over for
+another), and checked private (`privateStaging`; a set-group-ID bit it
+inherits is allowed, and gives it, and the file in it, the directory's
+group, as a linker writing there would). In it the checked bytes are
+written to a new file (`O_CREAT|O_EXCL`, `.writeNew`), flushed (an error
+writing or flushing refuses), given the checked file's mode, and renamed
+onto the output; then the private directory is removed. No other user
+can open the copy before the rename, whatever the umask or a default
+ACL: the directory is private. On any failure the file and the
+directory are removed, only if the entry at the directory's path is
+still the directory made, and the build is refused. `shown` is the
+output's name for diagnostics; `fresh` gives the names (for the
+tests). -/
+def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String := freshName) : IO Unit := do
+  unless ← s.ours do
+    die s!"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
+  let some img ← entryInfo s.path
+    | die s!"lean-cc: {shown}: the checked image {s.path} is gone; it is not published"
+  let bytes ← IO.FS.readBinFile s.path
+  let euid ← effectiveUid
+  let mut made : Option (String × EntryInfo) := none
+  for _ in [0:64] do
+    let pd := (System.FilePath.mk s.outDir / (← fresh)).toString
+    let r ← IO.Process.output { cmd := "mkdir", args := #["-m", "0700", "--", pd], env := #[("LC_ALL", some "C")] }
+    if r.exitCode != 0 then
+      if (← entryInfo pd).isSome then continue
+      die s!"lean-cc: {shown}: the checked image could not be published: cannot create a private directory in {s.outDir}: {r.stderr.trimAscii}"
+    let some e ← entryInfo pd
+      | die s!"lean-cc: {shown}: the checked image could not be published: the private directory {pd} is gone"
+    unless privateStaging euid e do
+      try IO.FS.removeDir pd catch _ => pure ()
+      die s!"lean-cc: {shown}: the checked image could not be published: {pd} was not made private to this user"
+    made := some (pd, e)
+    break
+  let some (pd, pid) := made
+    | die s!"lean-cc: {shown}: no fresh name for a private directory in {s.outDir}; the checked image is not published"
+  let f := (System.FilePath.mk pd / stagedName).toString
+  let res : Except String Unit ← do
+    match ← (IO.FS.withFile f .writeNew fun h => do h.write bytes; h.flush).toBaseIO with
+    | .error e => pure (.error s!"writing {f}: {e}")
+    | .ok _ =>
+      let r ← IO.Process.output { cmd := "chmod", args := #[octal (img.mode &&& 0o777), "--", f] }
+      if r.exitCode != 0 then pure (.error s!"setting the mode of {f}: {r.stderr.trimAscii}")
+      else match ← (IO.FS.rename f s.out).toBaseIO with
+        | .ok _ => pure (.ok ())
+        | .error e => pure (.error s!"{f} to {s.out}: {e}")
+  let ours := (← entryInfo pd) == some pid
+  if let .error msg := res then
+    if ours then
+      if (← entryInfo f).isSome then
+        try IO.FS.removeFile f catch _ => pure ()
+      try IO.FS.removeDir pd catch _ => pure ()
+    die s!"lean-cc: {shown}: the checked image could not be published: {msg}"
+  if ours then
+    try IO.FS.removeDir pd catch _ => pure ()
+
+/-- The staging of a link to `out`, reserved and private (PR 21's
+eleventh review; PR #43's third and fourth reviews). First the output's
+directory, resolved once to its real path, must be stable
+(`stableDir`): else the build is refused before anything is staged, as
+the checked image could not be kept the published one there. Then a
+fresh directory `.lean-cc-XXXXXX` in a stable root (`stagingRoot`:
+`TMPDIR`, else `/tmp`; neither stable refuses the build), made by
+`mktemp -d`, which creates it with mode 0700, so no other user can
+create, replace or change an entry in it (checked: `privateStaging`); in
+it the file `stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by
+`reserve`), which the linker then writes and the check reads, and which
+is then published (`Staging.publish`). Only `mktemp`'s terminating
+newline is stripped from its output. If reserving the file fails, the
+directory is removed (`Staging.cleanup`); otherwise `build` removes what
+is left after the build. `tmpdir` overrides `TMPDIR` (for the tests). -/
+def stagingPath (out : String)
+    (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew)
+    (tmpdir : Option String := none) : IO Staging := do
   let fp := System.FilePath.mk out
-  let dir := (fp.parent.map (·.toString)).getD ""
-  let pid ← IO.Process.getPID
-  let path (n : Nat) := if dir.isEmpty then stagingName pid.toNat n else (System.FilePath.mk dir / stagingName pid.toNat n).toString
-  for n in List.range 100 do
-    -- Taken: any entry, a dangling symbolic link included (not followed).
-    let taken ← match ← (System.FilePath.symlinkMetadata (path n)).toBaseIO with
-      | .ok _ => pure true
-      | .error _ => pure false
-    unless taken do return path n
-  die s!"lean-cc: {out}: no free staging name in its directory ({path 0} to {path 99} all exist)"
+  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
+  let odir := (fp.parent.map (·.toString)).getD ""
+  let odir := if odir.isEmpty then "." else odir
+  let outDir ← match ← stableDir odir with
+    | .ok r => pure r
+    | .error why => die s!"lean-cc: {out}: a checked link is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
+  let t ← match tmpdir with
+    | some t => pure (some t)
+    | none => IO.getEnv "TMPDIR"
+  let root ← match ← stagingRoot t with
+    | .ok r => pure r
+    | .error why => die s!"lean-cc: {out}: a checked link is staged only in a directory no other user can change, and neither TMPDIR nor /tmp is one: {why}; refused (docs/DRIVER.md, *Staging*)"
+  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, ".lean-cc-XXXXXX"] }
+  if r.exitCode != 0 then
+    die s!"lean-cc: {out}: cannot create a private staging directory in {root}: {r.stderr.trimAscii}"
+  let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
+  let some id ← entryInfo d
+    | do (try IO.FS.removeDir d catch _ => pure ()); die s!"lean-cc: {out}: cannot identify the staging directory {d}"
+  let s : Staging := { dir := d, id, outDir, outName := base }
+  unless privateStaging (← effectiveUid) id do
+    s.cleanup
+    die s!"lean-cc: {out}: the staging path {d} is not a private directory of this user (mode 0700)"
+  -- Reserved: created here, failing if anything is at that name.
+  try reserve s.path
+  catch e => s.cleanup; throw e
+  return s
 
 /-- `p` is a symbolic link itself (not followed). -/
 def isSymlink (p : String) : IO Bool := do
@@ -975,9 +1228,12 @@ after a link has succeeded (not under `-###`), on the linked file: the
 linked-image check (`Driver/CheckImage.lean`). It gets the path of the
 file to check and the output's name (for diagnostics).
 
-With `stage`, the link writes to a staging path in the output's
-directory (`stagingPath`), `postLink` checks that file, and only then is
-it renamed to the output: an image the check rejects (or a link or check
+With `stage`, the link writes to a staging path in a private directory
+of a stable root (`stagingPath`: `TMPDIR` or `/tmp`, reserved and mode
+0700, so the file `postLink` checks is the file published), `postLink`
+checks that file, and only then are its bytes published at the output
+(`Staging.publish`: copied into a private directory made in the output's
+directory and renamed from there onto it): an image the check rejects (or a link or check
 that fails) is removed and never published, so a timestamp-based build
 cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
 link to the output itself. The output is a write of the build, checked
@@ -1010,31 +1266,48 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   let staging := stage && o.mode == .link
   let publish ← if staging then publishMode final else pure .file
   let tmp ← mkTempDir
-  let staged ← if !staging then pure none
-    else if publish == .discard then pure (some (tmp ++ "/discarded.out"))
-    else some <$> stagingPath final
+  -- The staging, once made (after every check that needs no file:
+  -- `stagingPath` makes a directory in the staging root).
+  let stagedRef ← IO.mkRef (none : Option Staging)
   try
-    match planBuild o cpp tmp staged with
+    -- Planned with the staged name a link to `/dev/null` uses for every
+    -- check made before anything is written: the plan's writes other than
+    -- the link's output do not depend on that name.
+    let pre := if staging then some (tmp ++ "/discarded.out") else none
+    match planBuild o cpp tmp pre with
     | .error e => die e
     | .ok p =>
       preflight
       -- The final output is written too, by the rename (PR 21's fifth review).
       checkWritesNotInputs o p (if staging then [final] else [])
-      if let some s := staged then
+      if let some s := pre then
         checkStagedLink o
         unless publish == .discard do checkAuxNotFinal o p s final
-      let run : IO Unit := do
-        execute ref o (compile o.codegen) p
-        if o.mode == .link then
-          postLink (staged.getD final) final
-          if let some s := staged then
-            if publish == .discard then IO.FS.removeFile s else IO.FS.rename s final
-      let unstage : IO Unit := do
-        if let some s := staged then
-          if ← System.FilePath.pathExists s then IO.FS.removeFile s
-      tryCatch run fun e => do unstage; throw e
+      let stg ← if !staging || publish == .discard then pure none
+        else some <$> stagingPath final
+      stagedRef.set stg
+      let staged := match stg with
+        | some g => some g.path
+        | none => pre
+      let p ← match planBuild o cpp tmp staged with
+        | .ok p => pure p
+        | .error e => die e
+      execute ref o (compile o.codegen) p
+      if o.mode == .link then
+        -- The file checked is in the staging directory made (`Staging.ours`),
+        -- and is published only from it (`Staging.publish`).
+        if let some g := stg then
+          unless ← g.ours do
+            die s!"lean-cc: {final}: the staging directory {g.dir} was replaced during the build; the image is not checked or published"
+        postLink (staged.getD final) final
+        match stg with
+        | some g => g.publish (shown := final)
+        | none => if let some s := staged then IO.FS.removeFile s
   finally
     IO.FS.removeDirAll tmp
+    -- What the staging made, and nothing else (`Staging.cleanup`: the
+    -- image if it is left, then the empty directory, neither followed).
+    if let some g ← stagedRef.get then g.cleanup
 
 /-! ## What the verified backend honours -/
 
@@ -1181,6 +1454,17 @@ def uncheckedReason (o : Options) : Option String :=
   else if effectiveLazy items then some "-z lazy binds the C library's functions lazily"
   else none
 
+/-- Is the link of `o` staged (`build`'s `stage`): a final link of an
+executable (not `-r`, `isPartialLink`) of C compiled here that the
+linked-image check reads, freestanding (`isFreestanding`) or with the C
+library and no `uncheckedReason`. A link the check does not read is not
+staged, so the restrictions of staging (`checkStagedLink`) do not apply
+to it (PR 21's eleventh review); it still gets its note, or the refusal
+of `-fvcc-require-image-check` (`linkRefusal`). -/
+def stagedLink (o : Options) : Bool :=
+  o.mode == .link && o.inputs.any (·.lang == .c) && !isPartialLink o &&
+    (isFreestanding o || (uncheckedReason o).isNone)
+
 /-- Does the plan `p` for the options `o` link an executable: a final
 (not partial, `isPartialLink`) link step? -/
 def Plan.linksExecutable (o : Options) (p : Plan) : Bool :=
@@ -1193,6 +1477,27 @@ units the linked-image check runs with. -/
 def Plan.compiledUnits (p : Plan) : Nat :=
   p.steps.foldl (fun n s => match s with | .compile .. => n + 1 | _ => n) 0
 
+/-- The linker options that are pure queries (issue #39): the linker
+prints its answer and exits with status 0 before it reads an input or
+writes an output, whatever else the command line says. GNU ld's
+`--version` and `--help` (either dash; ld exits at once, as gold and
+lld do). Not `-v` or `-V`: ld prints its version and goes on to link
+(gcc's startup files are inputs, so it writes the output), and not
+`--target-help`, `--print-*` and the like. -/
+def ldQueryNames : List String := ["--version", "-version", "--help", "-help"]
+
+/-- A link that is a pure linker query (issue #39: Meson's probe
+`cc -Wl,--version`): an option of `ldQueryNames` among the words the
+linker reads, read with their operands (`linkerWords`,
+`parseLdForwarded`: in `-Wl,-Map,--version` the map is `--version`). It
+links no executable, so it is no unchecked link (`uncheckedFinalLink`):
+it gets no note, and `-fvcc-require-image-check` does not refuse it.
+With C compiled here it is refused (`linkRefusal`): there is no image to
+check. -/
+def linkerQuery (o : Options) : Bool :=
+  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
+    as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false
+
 /-- A final link of an executable for which the plan compiles no unit
 here (PR 21's ninth and tenth reviews), decided from the build plan, not
 from the kinds of the inputs: the driver does not know the units of what
@@ -1202,11 +1507,12 @@ it links (objects compiled earlier by `lean-cc -c`, a partial link
 plan's shape (which steps compile, whether one links) does not depend on
 the preprocessor command or the scratch directory, so it is planned with
 `hostCpp` and `dryRunScratch`. An invocation that builds nothing (a
-query such as `--version` or `-print-*`, `-M`, `-fsyntax-only`, or no
-items at all: `-v`, `-###` alone) and one the planner rejects (which
-fails when built) are not such links. -/
+query such as `--version` or `-print-*`, `-M`, `-fsyntax-only`, a pure
+linker query `-Wl,--version` (`linkerQuery`), or no items at all: `-v`,
+`-###` alone) and one the planner rejects (which fails when built) are
+not such links. -/
 def uncheckedFinalLink (o : Options) : Bool :=
-  o.queries.isEmpty && !o.depsOnly && !o.syntaxOnly && !o.items.isEmpty &&
+  o.queries.isEmpty && !o.depsOnly && !o.syntaxOnly && !o.items.isEmpty && !linkerQuery o &&
     match planBuild o hostCpp dryRunScratch with
     | .ok p => p.linksExecutable o && p.compiledUnits == 0
     | .error _ => false
@@ -1215,7 +1521,8 @@ def uncheckedFinalLink (o : Options) : Bool :=
 `-fvcc-require-image-check`, a final link for which the plan compiles no
 unit here (`uncheckedFinalLink`, which the driver cannot check; PR 21's
 ninth and tenth reviews);
-and for a link of C compiled here, an effective `-pie` with a
+and for a link of C compiled here, a pure linker query (`linkerQuery`,
+which writes no image to check), an effective `-pie` with a
 freestanding link (the check reads static non-PIE executables), and,
 under `-fvcc-require-image-check`, a link outside the check's scope
 (`uncheckedReason`). A partial link (`-r`, `isPartialLink`) is an object,
@@ -1225,6 +1532,10 @@ def linkRefusal (o : Options) : Option String :=
   if o.requireImageCheck && uncheckedFinalLink o then
     some "lean-cc: -fvcc-require-image-check: a link of an executable with no C compiled in this invocation: the driver does not know the units of what it links (objects, archives, -l libraries, assembly), so the linked-image check cannot run (docs/DRIVER.md); link the .c sources in one invocation, or check the image with lean-cc --check-image=FILE --c-unit=FILE.c..."
   else if o.mode != .link || !o.inputs.any (·.lang == .c) || isPartialLink o then none
+  -- A pure linker query writes no image, so a link of C compiled here
+  -- with one has nothing to check or publish (PR #43's first review).
+  else if linkerQuery o then
+    some "lean-cc: a pure linker query (-Wl,--version, -Wl,--help) links no image, so a link of C compiled here with one is refused (the linked-image check would have no image); ask the linker without the .c inputs"
   else if isFreestanding o && effectivePie o.items == some true then
     some (rejectMsg "-pie" "a freestanding link (-nostdlib) of C is static and non-PIE, the executables the linked-image check reads")
   else if o.requireImageCheck && !isFreestanding o then

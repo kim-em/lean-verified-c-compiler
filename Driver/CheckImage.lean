@@ -265,6 +265,22 @@ def emitC (path : String) (args : List String) : IO UInt32 := do
   | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
   | .error e => fail e
 
+/-- The foreign functions a `--check-image` run declares: the explicit
+ones (`--foreign`), and those the C units `ps` call with their
+prototypes' arities, `derived`, as the driver's post-link check derives
+them (`CUnit.foreignOf`; PR 21's eleventh review: an image the driver checked
+is checked again with no `--foreign`). A derived function given
+explicitly too is declared as given, so that an arity that disagrees
+with the prototype is refused by the interface check
+(`ImageCheck.arityProblems`). With registry units (`mixed`) nothing is
+derived, only the explicit ones are declared (PR #43's first review: the
+C sources do not show which of their external functions a registry unit
+defines, so `CUnit.foreignOf` would declare a function of a checked unit
+foreign, and the model would refuse the image). -/
+def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List ForeignFn :=
+  if mixed then foreign else
+  (foreign ++ derived.filter fun d => !foreign.any (·.name == d.name)).eraseDups
+
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit status. -/
 def main (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
@@ -343,7 +359,8 @@ def main (args : List String) : IO UInt32 := do
         -- The C units link as C (`C.Linked.WF`, `CLinkCheck`).
         let wf := if registryUnits then [] else
           ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
-        pure (wf ++ (← checkPath path units.toList foreign.toList envRet start objdump ifc))
+        pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
+          envRet start objdump ifc))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

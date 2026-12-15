@@ -165,4 +165,103 @@ elif ! out=$(lake env lean --run scripts/StatementDeps.lean "$scratch/C" Verifie
     --elide="$scratch/elide" probeThm 2>&1) && grep -q "elided constant probeCompile is used by probeSem" <<<"$out"; then
   echo "PASS statement-deps selftest: elided body used by a semantic definition is refused"
 else echo "FAIL statement-deps selftest: elided body used by a semantic definition was accepted"; status=1; fi
+# Issue #27 and PR #43's first review: a statement that wraps another
+# tracked statement (is an application of it) may elide what that one
+# elides; only on the wrapper path. pd ID ELIDE-ROWS SOURCE [NAME...]:
+# list probeTop, probeStmt and the NAMEs; the output (or the error) in
+# $scratch/ID. A positive probe passes only if pd succeeds (PR #43's
+# fifth review: a later name's refusal leaves the earlier files).
+pd() {
+  printf '%s\n' "$3" > "$probe"; printf "$2" > "$scratch/elide-$1"
+  lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 || { echo "FAIL statement-deps selftest: probe $1 did not build"; status=1; return 1; }
+  lake env lean --run scripts/StatementDeps.lean "$scratch/$1" VerifiedCC.StatementDepsProbe \
+    --elide="$scratch/elide-$1" probeTop probeStmt "${@:4}" > "$scratch/$1.out" 2>&1
+}
+rows='probeTop probeCompile\nprobeStmt probeCompile\n'
+wrap() { printf '%s\n' "def probeCompile (n : Nat) : Nat := $1" "def probeSem2 (n : Nat) : Prop := $2" \
+  'def probeStmt (P : Nat → Prop) : Prop := ∀ n, P (probeCompile n)' 'def probeTop : Prop := probeStmt probeSem2'; }
+pd EA "$rows" "$(wrap 'n + 1' 'n > 0')"; ea=$?; pd EB "$rows" "$(wrap '1 + n' 'n > 0')"; eb=$?
+pd EC "$rows" "$(wrap 'n + 1' 'n ≥ 0')"; ec=$?
+if [ $ea -eq 0 ] && [ $eb -eq 0 ] && [ -r "$scratch/EA/probeTop.txt" ] && grep -q '^probeCompile elided' "$scratch/EA/probeTop.txt" &&
+    grep -q '^probeStmt def' "$scratch/EA/probeTop.txt" && cmp -s "$scratch/EA/probeTop.txt" "$scratch/EB/probeTop.txt"; then
+  echo "PASS statement-deps selftest: a statement wrapping a tracked statement elides what that one elides (same)"
+else echo "FAIL statement-deps selftest: wrapper elision"; status=1; fi
+if [ $ea -eq 0 ] && [ $ec -eq 0 ] && [ -r "$scratch/EC/probeTop.txt" ] && ! cmp -s "$scratch/EA/probeTop.txt" "$scratch/EC/probeTop.txt"; then
+  echo "PASS statement-deps selftest: a semantic definition reached through the wrapper is still followed (differs)"
+else echo "FAIL statement-deps selftest: a semantic argument of the wrapper is not followed"; status=1; fi
+# Without the inner statement's own elision: refused.
+pd F 'probeTop probeCompile\n' "$(wrap 'n + 1' 'n > 0')"
+grep -q "elided constant probeCompile is used by probeStmt" "$scratch/F.out" \
+  && echo "PASS statement-deps selftest: a definition that does not elide the constant itself still refuses it" \
+  || { echo "FAIL statement-deps selftest: nested elision accepted without the inner statement's own elision"; status=1; }
+# Not a wrapper: the tracked statement under a negation, directly or
+# through a semantic definition (probeTop := probeSem, probeSem := ¬ probeStmt 0).
+neg() { printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeStmt (k : Nat) : Prop := probeCompile k = k + 1' "$1"; }
+pd G "$rows" "$(neg 'def probeTop : Prop := ¬ probeStmt 0')"
+grep -q "elided constant probeCompile is used by probeStmt" "$scratch/G.out" \
+  && echo "PASS statement-deps selftest: a negated tracked statement is no wrapper (refused)" \
+  || { echo "FAIL statement-deps selftest: a negated tracked statement inherited the elision"; status=1; }
+pd H "$rows" "$(neg 'def probeSem : Prop := ¬ probeStmt 0')"$'\n''def probeTop : Prop := probeSem'
+grep -q "elided constant probeCompile is used by probeStmt" "$scratch/H.out" \
+  && echo "PASS statement-deps selftest: a tracked statement reached through a semantic definition is no wrapper (refused)" \
+  || { echo "FAIL statement-deps selftest: elision inherited through a semantic definition"; status=1; }
+# Reached both as the wrapper and from a semantic argument: refused.
+pd I "$rows" "$(neg 'def probeSem (n : Nat) : Prop := ¬ probeStmt n')"$'\n''def probeTop : Prop := probeStmt (@ite _ (probeSem 0) (Classical.propDecidable _) 0 1)'
+grep -q "is used by probeSem, which is not a statement wrapper\|elided constant probeCompile is used by probeStmt" "$scratch/I.out" \
+  && echo "PASS statement-deps selftest: a wrapper also used by a semantic definition is refused" \
+  || { echo "FAIL statement-deps selftest: a wrapper used by a semantic definition was accepted"; status=1; }
+# PR #43's second review: inherited elision applies only to the exact
+# wrapper occurrence. Two wrapper levels (probeTop wraps probeMid, which
+# wraps probeStmt): accepted alone (J), refused when the inner wrapper
+# also occurs in an argument (K, the reviewer's probeMid (¬ probeStmt …))
+# or a binder type (L).
+rows3='probeTop probeCompile\nprobeMid probeCompile\nprobeStmt probeCompile\n'
+two() { printf '%s\n' 'def probeCompile (n : Nat) : Nat := n + 1' 'def probeSem2 (n : Nat) : Prop := n > 0' \
+  'def probeStmt (P : Nat → Prop) : Prop := ∀ n, P (probeCompile n)' \
+  'def probeMid (P : Nat → Prop) : Prop := probeStmt P' "$1"; }
+if pd J "$rows3" "$(two 'def probeTop : Prop := probeMid probeSem2')" probeMid && [ -r "$scratch/J/probeTop.txt" ] && grep -q '^probeCompile elided' "$scratch/J/probeTop.txt"; then
+  echo "PASS statement-deps selftest: two wrapper levels elide what the innermost elides"
+else echo "FAIL statement-deps selftest: two wrapper levels"; status=1; fi
+pd K "$rows3" "$(two 'def probeTop : Prop := probeMid (fun _ => ¬ probeStmt (fun n => n = 1))')" probeMid
+grep -q "the statement wrapper probeStmt occurs in probeTop other than as the head" "$scratch/K.out" \
+  && echo "PASS statement-deps selftest: an inner wrapper also in an argument is refused" \
+  || { echo "FAIL statement-deps selftest: an inner wrapper in an argument inherited the elision"; status=1; }
+pd L "$rows3" "$(two 'def probeTop (_h : probeStmt (fun _ => False)) : Prop := probeMid probeSem2')" probeMid
+grep -q "the statement wrapper probeStmt occurs in probeTop other than as the head" "$scratch/L.out" \
+  && echo "PASS statement-deps selftest: a wrapper in a binder type is refused" \
+  || { echo "FAIL statement-deps selftest: a wrapper in a binder type inherited the elision"; status=1; }
+# A statement that elides nothing inherits nothing, so a semantic use of
+# the tracked statement it applies is no refusal: every body is listed (M).
+if pd M 'probeStmt probeCompile\n' "$(neg 'def probeSem (n : Nat) : Prop := ¬ probeStmt n')"$'\n''def probeTop : Prop := probeStmt (@ite _ (probeSem 0) (Classical.propDecidable _) 0 1)' && [ -r "$scratch/M/probeTop.txt" ] && grep -q '^probeCompile def' "$scratch/M/probeTop.txt"; then
+  echo "PASS statement-deps selftest: an unelided statement lists every body (no wrapper guard)"
+else echo "FAIL statement-deps selftest: an unelided statement was refused or elided"; status=1; fi
+# PR #43's third review: an inherited elision does not cover a direct
+# use of the elided constant in the wrapper's argument (N, the reviewer's
+# Top := Inner (fun _ => impl 0 = 0)).
+pd N "$rows" "$(wrap 'n + 1' 'n > 0' | sed 's/^def probeTop .*/def probeTop : Prop := probeStmt (fun _ => probeCompile 0 = 0)/')"
+grep -q "the elided constant probeCompile, inherited from the statement wrapper probeStmt, occurs directly in probeTop" "$scratch/N.out" \
+  && echo "PASS statement-deps selftest: a direct use of an inherited elided constant is refused" \
+  || { echo "FAIL statement-deps selftest: a direct use of an inherited elided constant was elided"; status=1; }
+# PR #43's fourth review: a wrapper reached through the retained type of
+# an elided definition is outside the wrapper path (O: probeImpl2's type
+# names probeStmt; probeTop names probeImpl2 only, at a type equal to it
+# by definition).
+pd O 'probeTop probeCompile\nprobeTop probeImpl2\nprobeStmt probeCompile\n' "$(printf '%s\n' \
+  'def probeCompile (n : Nat) : Nat := n + 1' \
+  'def probeStmt (P : Nat → Prop) : Prop := ∀ n, P (probeCompile n)' \
+  'def probeImpl2 : probeStmt (fun _ => True) → Nat := fun _ => 0' \
+  'def probeUse {α : Type} (_ : α) : Prop := True' \
+  'def probeTop : Prop := probeStmt (fun _ => @probeUse ((∀ _ : Nat, True) → Nat) probeImpl2)')"
+grep -q "the statement wrapper probeStmt is used by the type of probeImpl2" "$scratch/O.out" \
+  && echo "PASS statement-deps selftest: a wrapper in an elided definition's type is refused" \
+  || { echo "FAIL statement-deps selftest: a wrapper in an elided definition's type was accepted: $(head -2 "$scratch/O.out")"; status=1; }
+# PR #43's fifth review: a probe whose later name is refused fails,
+# though the files of the names before it are written (P: probeTop is
+# listed, then the unknown probeNone refused), which is why each
+# positive probe above requires pd to succeed.
+if pd P "$rows" "$(wrap 'n + 1' 'n > 0')" probeNone; then
+  echo "FAIL statement-deps selftest: a probe with a refused name succeeded"; status=1
+elif [ -r "$scratch/P/probeTop.txt" ]; then
+  echo "PASS statement-deps selftest: a probe with a refused later name fails though earlier files exist"
+else echo "FAIL statement-deps selftest: probe P: $(head -2 "$scratch/P.out")"; status=1; fi
 exit $status

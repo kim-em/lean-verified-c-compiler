@@ -161,9 +161,37 @@ code-generator change a statement change. So
 lines), constants listed with kind `elided`, by name and type fingerprint
 only, whose bodies are not followed; for these two theorems,
 `Codegen.compile`. The types they mention (`Prog`, `Output`, ...) are
-still followed. An elided constant may occur only in the statement itself:
-if any listed definition uses it, its body matters and the listing fails
-(self-tested). So `tiny_spike_correct` elides nothing: its statement is
+still followed. An elided constant may occur only in the statement itself,
+or in a *statement wrapper* that elides it too: a tracked statement (a
+definition named in `elided.txt`) of which the statement is an
+application, the wrapper occurring only as the head (or one such wrapper
+is, in turn; `StatementDeps.wrapped`), and used by no listed definition
+that is not a wrapper (PR #43's first review: `¬ S`, or `S` reached
+through a semantic predicate, is not a wrapper path). Each wrapper may
+occur exactly once in the listing, as the head of the value of the
+statement or of the wrapper before it: an occurrence in an argument, a
+binder type or another definition is refused (PR #43's second review;
+self-tested with two wrapper levels, `probeMid (¬ probeStmt …)`, and a
+binder type). The wrappers are only those up to the last that elides
+something the statement elides: a statement that elides nothing lists
+every body and inherits nothing, so it is not refused. An inherited
+elided constant (one a wrapper elides) may not occur directly in the
+statement, nor in a wrapper before the first that elides it: such a use
+is semantic, so the listing is refused (PR #43's third review:
+`Top := Inner (fun _ => impl 0 = 0)`, self-tested). The retained type of
+an elided definition is checked the same way: a wrapper there is a use
+outside the wrapper path (PR #43's fourth review, self-tested). If any other
+listed definition uses it, its body matters and the listing fails
+(self-tested, also for the semantic arguments of a wrapper, which are
+followed). The wrapper case is a statement that unfolds to another
+(issue #27): `TotalIntakeStatement` and
+`TotalWTStatement` are `TotalStatement` of their predicates, which
+elides `compileUnit` in its own listing; they elide it too, so
+`TotalStatement` is listed with its body (which names `compileUnit`) and
+`compileUnit`'s body is not followed, and their goldens move only when
+the statements, `TotalStatement` or the predicates change (self-tested:
+a nested statement's elided body may change; without the inner
+statement's own elision the listing is refused). So `tiny_spike_correct` elides nothing: its statement is
 about `CodegenProof.tinyOut`, the code `compile` produces for `tinyProg`,
 and its list includes the whole code generator. The elision list is part
 of what the reviewer reviews: eliding a semantic definition would hide

@@ -14,10 +14,28 @@
   (`VerifiedCC/Spike/EndToEnd.lean`, `spike_correct`, `spike_no_stuck`,
   `tiny_spike_correct`); PR #6, merged at `2374811`.
 
-Milestone 3 (the first slice) is in progress: the dependencies, the
-first-slice intake, linked programs, the draft C semantics and the proof
-hygiene checks are in (below); code generation for C and its proof are
-not.
+- 3 (the first slice): C in the first slice compiled by `lean-cc`
+  through `Compile.compileUnit`, and proved end to end against the C
+  semantics of the slice and Kraken x86-64, with the linked-image check
+  on the driver's links. The four main theorems are proved and
+  kernel-checked, with only `propext`, `Classical.choice` and
+  `Quot.sound` (`Main/Theorems.lean`): `compile_refines`
+  (`RefinesStatement`), `compile_no_stuck` (`NoStuckStatement`),
+  `compile_safe` (`SafeStatement`) and `compile_total`
+  (`TotalIntakeStatement`); PR #21, merged at `1b3b05f`.
+  Known restrictions and deferred items:
+  [#22](https://github.com/kim-em/lean-verified-c-compiler/issues/22),
+  [#24](https://github.com/kim-em/lean-verified-c-compiler/issues/24),
+  [#27](https://github.com/kim-em/lean-verified-c-compiler/issues/27),
+  [#28](https://github.com/kim-em/lean-verified-c-compiler/issues/28),
+  [#29](https://github.com/kim-em/lean-verified-c-compiler/issues/29),
+  [#30](https://github.com/kim-em/lean-verified-c-compiler/issues/30),
+  [#35](https://github.com/kim-em/lean-verified-c-compiler/issues/35),
+  [#36](https://github.com/kim-em/lean-verified-c-compiler/issues/36),
+  [#37](https://github.com/kim-em/lean-verified-c-compiler/issues/37),
+  [#38](https://github.com/kim-em/lean-verified-c-compiler/issues/38),
+  [#39](https://github.com/kim-em/lean-verified-c-compiler/issues/39),
+  [#40](https://github.com/kim-em/lean-verified-c-compiler/issues/40).
 
 Milestone 4 (language slices) has started: *all the integer types* (lanes
 A and A2, below) is in the intake, `_Bool` included.
@@ -89,43 +107,51 @@ waiting for the language slices.
   with the host C library (non-PIE, `-z now`; lane D's dynamic reader);
   only a user's `-pie`, `-static` or `-z lazy` link is not checked (a
   note, or a refusal under `-fvcc-require-image-check`; docs/TRUST.md).
-- *(milestone 3, in progress)* `VerifiedCC.Frontend.Slice1`: the decidable
+- *(milestone 3)* `VerifiedCC.Frontend.Slice1`: the decidable
   first-slice predicate `InSlice1` over `CFrontend.Ast.Program`
   (`check` lists every reason a unit is outside the slice). `lean-cc`
   refuses a program that the frontend's own checker
   (`CFrontend.Check.checkWellTyped`) rejects before it checks the slice.
-- *(milestone 3, in progress)* Linked programs (`VerifiedCC/Target/Link.lean`,
+- *(milestone 3)* Linked programs (`VerifiedCC/Target/Link.lean`,
   `docs/design/LINKING.md`): static linking of our units with foreign
   pieces, read-only data in the image (`Image.readOnly`,
   `Loaded.readOnly`), the linked-image check `VerifiedCC/Target/LinkCheck.lean`,
   and the spike theorems restated for the image of a one-unit linked
   program (`VerifiedCC/Spike/LinkedSingle.lean`, `compile_correct_single`,
   `spike_correct_single`).
-- *(milestone 3, draft for review)* The C source semantics of the first
-  slice over `CFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`),
-  definitions and tests only; no theorem uses it yet.
-- *(milestone 3, draft for review)* The open target semantics with the C
+- *(milestone 3)* The C source semantics of the first slice over
+  `CFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`), the source
+  side of the main theorems.
+- *(milestone 3)* The open target semantics with the C
   semantics' events (`VerifiedCC/Target/Open.lean`, `Open.lts`,
   `Open.closedLTS`; docs/TARGET-SEMANTICS.md, *The open semantics with
   the C events*): ABI-width values, `void` results, the environment's
   allocations and frees and observable I/O, `exit`/`abort` with their
   operations, `envStep`, calls in by address with a return address per
-  call, the boot of `int main(void)`; definitions and tests only.
-- *(milestone 3, in progress)* The statements of the main theorems
-  (`Main/Correctness.lean`: `TotalStatement`, `RefinesStatement`,
-  `NoStuckStatement`, `SafeStatement`) and their composition from the
-  lanes' lemmas (`Main/Compose.lean`: `Chain.refines`, `Chain.noStuck`,
-  `total_of_passes`, `safe_of_refines`, `ProgressStatement.of_units`);
-  the pipeline's checks between passes (`Compile.checkLowered`); the
-  failure census `docs/COMPLETENESS.md`. Not proved: the per-pass lemmas
-  are the lanes', and the open premises of the composition are in
-  COMPILER-ARCH.md, *Open points*.
+  call, the boot of `int main(void)`; the target side of the main
+  theorems.
+- *(milestone 3)* The main theorems (`Main/Theorems.lean`:
+  `compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`),
+  their statements (`Main/Correctness.lean`: `RefinesStatement`,
+  `NoStuckStatement`, `SafeStatement`, `TotalIntakeStatement`) and their
+  composition from the lanes' lemmas (`Main/Compose.lean`: `Chain.refines`,
+  `Chain.noStuck`, `total_of_passes`, `safe_of_refines`,
+  `ProgressStatement.of_units`); the pipeline's checks between passes
+  (`Compile.checkLowered`); the failure census `docs/COMPLETENESS.md`.
+  `TotalStatement` is the totality schema, over an acceptance predicate
+  (`Main/Correctness.lean`); `compile_total` proves its instance
+  `TotalIntakeStatement` (the intake check, `Bounds1` and `Names1`).
+  `TotalWTStatement`, its instance for units the frontend's `WellTyped`
+  judgement accepts that are also in the first slice (`InSlice1`) and
+  satisfy `Bounds1` and `Names1`, for an admissible unit tag, is stated,
+  not yet proved (#28): it is not totality over all of the frontend's
+  well-typed programs.
 - *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check
   on the main theorems (`scripts/check-axioms.sh`, list in
   `scripts/main-theorems.txt`), independent kernel checks
   (`scripts/kernel-check.sh`) and golden statement dependencies
-  (`scripts/statement-deps.sh`, `tests/statement-deps/`), also of the
-  milestone-3 statements not yet proved (`scripts/main-statements.txt`).
+  (`scripts/statement-deps.sh`, `tests/statement-deps/`) of the
+  milestone-3 statements (`scripts/main-statements.txt`), proved or not.
 - *(pending)* The integration gates of `lean-c-frontend` and
   `lean-verified-asm` (their milestone 2): the adapters from your public
   types live in this repository. When your elaborated AST (frontend) or
@@ -142,9 +168,8 @@ waiting for the language slices.
   delivery path through lean-cc's own link, and a corpus mode for
   c-testsuite and the frontend corpus) and ABI interop in all four
   lean-cc/gcc combinations (`tests/abi/`); see `docs/TESTING.md`. Slice
-  membership is checked with `lean-cc -fsyntax-only` once lean-cc has the
-  frontend. They run against gcc as a self-test until `lean-cc` compiles
-  C, then test `lean-cc` with no change. Interpreter coverage is pending
+  membership is checked with `lean-cc -fsyntax-only`, and they test
+  `lean-cc` (or gcc, as a self-test). Interpreter coverage is pending
   until the frontend's interpreter is connected.
 
 ## Waiting on

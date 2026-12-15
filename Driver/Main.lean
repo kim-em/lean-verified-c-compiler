@@ -201,6 +201,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- A freestanding link gets the driver's startup object, assembled in a
   -- private directory (shown, not made, under `-###`).
   let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
+  let o₀ := o
   try
     let o ← if free then do
         let start := (startDir.getD dryRunScratch) ++ "/vcc-start.o"
@@ -211,8 +212,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       else if exe then pure (hostLink o)
       else pure o
     -- The executable is linked to a staging path and published only after
-    -- the check passes (`build`'s `stage`).
-    build ref o (compileToAsm ref units fo) verifiedRefusal (preflight := cPreflight o fo) (stage := exe)
+    -- the check passes (`build`'s `stage`); a link the check will not read
+    -- (`unchecked`) is not staged (`stagedLink`, decided on the user's
+    -- options), so the restrictions of staging (`checkStagedLink`) do not
+    -- apply to it (PR 21's eleventh review).
+    build ref o (compileToAsm ref units fo) verifiedRefusal (preflight := cPreflight o fo)
+      (stage := stagedLink o₀)
       (postLink := fun path out => do
         let us := (← units.get).toList
         if us.isEmpty || !exe then return
