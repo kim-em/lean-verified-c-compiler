@@ -796,11 +796,13 @@ image `L.toImage st`), and the states `fault`, `failHw` and
 `unsupported` mean what they mean there, with one exception (milestone
 4, `__builtin_trap()`): the invalid-opcode exception (`#UD`, Kraken's
 `invalid_opcode`, which only `ud2` raises) is the rule **trap**, to the
-state `trap`, rather than `hwFault` (whose fault is now any other). The
-process then ends by `SIGILL`; `trap` is the LTS's `trap`, so the
-execution's behaviour is `Beh.trap tr`, which refinement matches only
-with a source trap after the same trace (docs/C-SEMANTICS.md,
-*Builtins*). What changes is the boundary,
+state `trap`, rather than `hwFault` (whose fault is now any other). Linux
+then ends the process by `SIGILL`; `trap` is the LTS's `trap`, so the
+execution's behaviour is `Beh.trap tr`. Refinement permits it only if the
+source traps after the same trace, or reaches UB or `envBad` after a
+prefix of it (`Beh.Improves`). The converse is not required: a source
+trap may be matched by an earlier permitted fault, such as stack
+exhaustion (docs/C-SEMANTICS.md, *Builtins*). What changes is the boundary,
 whose events are now the C semantics' (`C.Event`, docs/C-SEMANTICS.md,
 *The environment*), so that source and target traces are compared event
 for event (docs/design/COMPILER-ARCH.md, decision D7). The milestone-2

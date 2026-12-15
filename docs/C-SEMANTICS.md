@@ -499,18 +499,27 @@ value (`Red.builtin`, `Footprint.settle`; C17 6.5.2.2p10, as for
 stores `3` when `x` is `7`, as GCC gives (`builtin_return_settles` and
 `assign_builtin_ok` in `SemTestsR1.lean`; `tests/slice1/accept/builtins.c`).
 
-The one missing use is constant folding. GCC folds a byte swap or bit
+The main missing use is constant folding. GCC folds a byte swap or bit
 count of a constant to an integer constant expression, so it can use one
 where C requires a constant expression, such as a static initialiser or
 a case label. lean-c-frontend does not fold them, and it rejects both
 uses: a static
 initialiser with `init.not-constant`, and a case label with
 `const.not-constant` (`tests/slice1/reject/builtin-static.c` and
-`builtin-case.c`). Folding them is a frontend change. Other uses outside
-evaluation are accepted: `sizeof(__builtin_clz(0))` is `sizeof(int)`,
-since `sizeof` does not evaluate its operand (C17 6.5.3.4p2), and
-`_Generic` sees the result type (both in
-`tests/slice1/accept/builtins.c`).
+`builtin-case.c`). Folding them is a frontend change. Operands that are
+not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
+`sizeof(int)`, since `sizeof` does not evaluate its operand (C17
+6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
+either (6.5.1.1p3) and contributes only its type. Neither evaluates an
+increment in the builtin's operand (all in
+`tests/slice1/accept/builtins.c`). One more restriction applies there:
+the driver refuses a `%` or `%=` whose node elaboration folded to a
+constant or discarded (`Driver/FoldedRem.lean`, *Restrictions of the
+supported domain*). An operand of `sizeof` and a `_Generic` controlling
+expression are discarded, so `sizeof(__builtin_popcount(x % 2))`, or a
+`_Generic` whose controlling expression contains a `%`, is refused. A
+`%` that stays in the program but is not evaluated, as in
+`0 && __builtin_popcount(7 % 3)`, is accepted.
 
 | Builtin | Value | Where |
 |---|---|---|
@@ -526,12 +535,18 @@ any redex of the slice with no step is (*Redex rules and undefined
 behaviour*). `__builtin_expect(e, c)` (the value of `e`, converted to
 `long`), `__builtin_constant_p(e)` and `offsetof` (`__builtin_offsetof`)
 never reach the semantics: the frontend elaborates them to a conversion
-and to constants. GCC's manual says `__builtin_trap()` makes the program
-execute an instruction that traps, so it "abnormally terminates" (on
-x86-64 GCC emits `ud2`, raising `SIGILL`). It is not undefined: reaching
-it is the observable behaviour `Beh.trap tr` after the trace so far,
-which a target must match with a trap after the same trace (the open
-target semantics' `trap`, which only `ud2` reaches, docs/TARGET-SEMANTICS.md).
+and to constants. GCC's manual guarantees only that `__builtin_trap()`
+makes the program terminate abnormally (it may also call `abort`, and the
+instruction it uses is GCC's choice). The `ud2` and the resulting `SIGILL`
+are not part of that guarantee: `ud2` is lean-cc's x86-64 lowering, and
+`SIGILL` is what GCC happens to do on the test toolchain. Reaching it is
+not undefined: it is the observable behaviour `Beh.trap tr` after the
+trace so far. The refinement goes one way. A target trap (the open target
+semantics' `trap`, which only `ud2` reaches, docs/TARGET-SEMANTICS.md)
+requires a source trap after the same trace, unless the source can reach
+UB or `envBad` after a prefix of that trace (`Beh.Improves`). A source
+trap does not have to be matched: the target may stop earlier, for
+example by exhausting its stack, which is a permitted fault.
 `Step.trap` takes the step once the call is the whole of what is left to
 evaluate at its position (it has no operands), unless an unsequenced
 conflict makes the expression undefined first. `kidsOf` (`builtinKids`)
@@ -540,9 +555,17 @@ builtins (the varargs, floating, `memcpy` and overflow-checking ones) are
 outside the slice (`Slice1`, `slice1.expr`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
-(`unsupported_builtin_stuck`). Semantics tests: `VerifiedCC/C/SemTests.lean`
+(`unsupported_builtin_stuck`). The same holds for a byte swap or bit
+count at a width outside this slice's set (`bitWidthOk`: 16, 32 and 64
+bits for a byte swap, 32 and 64 for a count), such as an AST node for a
+128-bit byte swap, which the frontend never gives: `kidsOf` does not
+unfold it and `NodeInSlice` excludes it, so it is stuck
+(`bswap128_stuck`). Semantics tests: `VerifiedCC/C/SemTests.lean`
 (*Byte swaps and bit counts*); end to end, `tests/slice1/accept/builtins.c`
-and `tests/slice1/accept/trap.c` (gcc's exit status 132, `SIGILL`).
+and `tests/slice1/accept/trap.c`, which prints where it is before it
+traps. tests/run.sh checks from the wait status that lean-cc's programs
+die by `SIGILL`, and that gcc's terminates abnormally (by any signal,
+since GCC may call `abort`), each after the same output.
 
 ## Structures and unions (`Value.lean`, `Red.member`, milestone 4)
 
