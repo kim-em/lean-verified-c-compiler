@@ -54,6 +54,14 @@ theorem lowR_void {X : ECtx} {Y : Typed1.Ctx} :
   | _, _, _, _, _, .toVoid _, _, _ => rfl
   | _, _, _, _, _, .condVoid .., _, _ => rfl
   | _, _, _, _, _, .callVoid .., _, _ => rfl
+  | _, _, _, _, _, .unreachable, _, _ => rfl
+  | _, _, _, _, _, .builtin (b := b) .., ht, hv => by
+    simp only [Ast.Expr.ty] at hv
+    have hs := slice_none_of_void hv
+    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true, hs] at ht
+    obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
+    rw [hk] at ht
+    cases b <;> simp [Typed1.bitBuiltinOk] at ht
   | _, _, _, _, _, .comma (b := b) _ hb, ht, hv => by
     simp only [Ast.Expr.ty] at hv
     simp only [Typed1.expr, Typed1.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht

@@ -15,10 +15,11 @@ lexical check cannot see (pointer subtraction, operand types, calls
 through function-typed values) is excluded by construction in the
 generators.
 
-Usage: python3 -I check_slice1.py [--allow fnptr,ints] FILE...
+Usage: python3 -I check_slice1.py [--allow fnptr,ints,bits] FILE...
   ints allows the integer types, casts to them (not casts to pointer
   types or void), sizeof and integer suffixes (the integer-types slice,
-  gen_ints.py).
+  gen_ints.py). bits allows GCC's byte-swap and bit-count builtins
+  (BIT_BUILTINS, in the first slice since milestone 4).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -46,6 +47,10 @@ TOKEN = re.compile(r"""
   | (?P<id>[A-Za-z_][A-Za-z_0-9]*)
   | (?P<punct>\.\.\.|<<=|>>=|->|\+\+|--|[-+*/%&|^]=|<<|>>|<=|>=|==|!=|&&|\|\||[][(){};,?:~!<>=+\-*/%&|^.#])
 """, re.X | re.S)
+
+# With --allow bits: GCC's byte swaps and bit counts.
+BIT_BUILTINS = {"__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64"} | {
+    f"__builtin_{op}{sfx}" for op in ("clz", "ctz", "popcount") for sfx in ("", "l", "ll")}
 
 INT_LIT = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)$")
 # With --allow ints: the integer types, casts to them, sizeof and
@@ -76,7 +81,7 @@ def tokens(text):
 def check(text, allow=()):
     errs = []
     ints = "ints" in allow
-    allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set())
+    allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | (BIT_BUILTINS if "bits" in allow else set())
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     for i, (ln, kind, val) in enumerate(toks):

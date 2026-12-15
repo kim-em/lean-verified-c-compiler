@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Code
+import VerifiedCC.Proof.Lower.BitOps
 
 /-!
 # The result type of a lowered expression
@@ -93,6 +94,23 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} 
     | @unary op k e _ _ _ _ _ w s v _ he _ =>
       simp only [Typed1.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOk_retag (valOk_congr ht.2 (lowR_valOk hT e he ht.1.1.2))
+    | @builtin b e _ _ _ _ _ w s v _ r he hr =>
+      simp only [Typed1.node', Bool.and_eq_true] at ht
+      obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
+      have hv := lowR_valOk hT e he ht.1
+      have hb := ht.2
+      rw [hk] at hb
+      obtain ⟨-, -, hres⟩ := bitBuiltinOk_spec hb
+      obtain ⟨h1, -, -⟩ := BitOps.bitExpr?_ty hr
+      obtain ⟨_, hv', hs⟩ := hv _ hk
+      cases hv'
+      simp only [sty, Sty.int.injEq] at hs
+      obtain ⟨rfl, rfl⟩ := hs
+      exact valOk_some fun τ hτ => by rw [h1, hres τ hτ]
+    | unreachable =>
+      simp only [Typed1.node', Bool.and_eq_true] at ht
+      obtain ⟨hb, hv⟩ := ht
+      exact valOk_none (slice_void hv)
     | logNot _ _ =>
       simp only [Typed1.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
     | toBool _ _ =>

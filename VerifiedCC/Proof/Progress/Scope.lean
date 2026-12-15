@@ -65,6 +65,7 @@ def scN (B : List String) : ExprNode → Bool
   | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
   | .cond c a b => scE B c && scE B a && scE B b
   | .call f args _ => scE B f && scArgs B args
+  | .builtin _ args => scArgs B args
   | _ => true
 
 def scArgs (B : List String) : Array Expr → Bool

@@ -317,6 +317,7 @@ theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c 
   | intToPtr h => simpa using MR.intToPtr h
   | convInt hck h hs => simpa using MR.convInt hck h hs
   | @unary op _ _ _ _ _ _ _ _ _ h hk => cases op <;> simpa using MR.unary h hk
+  | builtin h hb => simpa using MR.builtin h hb
   | logNot h hc => simpa using MR.logNot h hc
   | logNotReady hr hn => exact .logNotReady hr hn
   | toBool h hc => simpa using MR.toBool h hc
@@ -368,6 +369,8 @@ theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m)
   | @unary op _ _ _ _ _ _ _ _ _ h hk =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
     cases op <;> exact head_unary hA hP hg ht h hk
+  | builtin h hb =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_builtin hA hg ht h hb
   | logNot h hcr => exact head_logNot hA hg ht h hcr hc
   | logNotReady hr hn =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logNotReady hr hn

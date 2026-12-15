@@ -106,4 +106,9 @@ theorem scS_label :
       (false, true, true) := by
   decide
 
+/-- The operand of a builtin is scoped (`scN`). -/
+theorem scN_builtin :
+    (scN [] (.builtin (.popcount 32) #[readX]), scN ["x"] (.builtin (.popcount 32) #[readX])) = (false, true) := by
+  decide
+
 end VerifiedCC.Proof.Progress.ScopeTests

@@ -207,7 +207,7 @@ theorem MR.good : ∀ {k n code r n'}, MR X G ρ m k n code r n' → Good k ∧ 
   | _, _, _, _, _, .ptrPtr h | _, _, _, _, _, .convPtr _ h _ =>
     ⟨good_one (MR.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MR.good h).2 hc)⟩
   | _, _, _, _, _, .ptrToInt h _ | _, _, _, _, _, .intToPtr h | _, _, _, _, _, .convInt _ h _
-  | _, _, _, _, _, .unary h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .unary h _ | _, _, _, _, _, .builtin h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logNot h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logNotReady .. => ⟨good_one quiet_val.good, fun hc => by cases hc⟩
   | _, _, _, _, _, .toBool h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩

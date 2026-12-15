@@ -1231,7 +1231,9 @@ rm -rf "$nogit"
 
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every
-# file in reject/ is not, for the reason its `expect:` line names.
+# file in reject/ is not, for the reason its `expect:` line names. An
+# `expect: ID (frontend)` line means lean-c-frontend itself rejects it,
+# before the slice check.
 for f in "$root"/tests/slice1/accept/*.c "$root"/tests/fixtures/*/[ab].c; do
   n=${f#"$root"/tests/}
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "slice1: accepts $n"
@@ -1240,9 +1242,10 @@ done
 for f in "$root"/tests/slice1/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "slice1: $n has no expect: line"; continue; }
+  why="outside the first slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "slice1: rejects $n (it was accepted)"
   elif grep -F -- "[$id]" "$out/s1.err" | has -F -- "$f:" \
-       && grep -q "lean-cc: .*: outside the first slice" "$out/s1.err"; then pass "slice1: rejects $n ($id)"
+       && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "slice1: rejects $n ($id)"
   else fail "slice1: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
 done
 s1="$root/tests/slice1"

@@ -186,6 +186,30 @@ theorem for_parts_checked :
       idsOf (check (inBody #[.for none none (.expr d0)]))) = (["slice1.type"], ["slice1.type"], ["slice1.type"]) := by
   decide +kernel
 
+/-! The byte swaps and bit counts and `__builtin_unreachable` are in the
+slice (milestone 4), and the operands are checked; the other builtins are
+rejected (`slice1.expr`). -/
+
+private def uQ : QualType := .mk (.int .uint) {} none
+private def voidQ : QualType := .mk .void {} none
+private def u0 : Expr := .mk (.intConst 0) uQ .rvalue (at_ "t.c")
+private def bi (b : Builtin) (args : Array Expr) (q : QualType) : Expr := .mk (.builtin b args) q .rvalue (at_ "t.c")
+
+theorem bit_builtins_accepted :
+    idsOf (check (inBody #[.expr (bi (.popcount 32) #[u0] intQ), .expr (bi (.bswap 32) #[u0] uQ),
+      .expr (bi (.clz 64) #[u0] intQ), .expr (bi .unreachable #[] voidQ)])) = [] := by
+  decide +kernel
+
+theorem bit_builtin_operand_checked :
+    idsOf (check (inBody #[.expr (bi (.popcount 32) #[d0] intQ)])) = ["slice1.type"] := by
+  decide +kernel
+
+theorem other_builtins_rejected :
+    (idsOf (check (inBody #[.expr (bi .trap #[] voidQ)])), idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] voidQ)]))) =
+      (["slice1.expr"], ["slice1.expr"], ["slice1.expr"]) := by
+  decide +kernel
+
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
 `switch` one of whose labels is past the initialisation of an object in

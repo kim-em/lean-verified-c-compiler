@@ -143,7 +143,8 @@ TODO (later slices): copies, arguments and results of structures and
 unions, bit-fields,
 floating point, varargs, volatile compound assignment and `++`/`--`
 (volatile reads and stores have rules: *Volatile accesses*), string literals, compound literals,
-statement expressions, builtins, TLS, atomics.
+statement expressions, the builtins other than those of *Builtins*,
+TLS, atomics.
 
 ## Values
 
@@ -463,6 +464,67 @@ Each rule has its semantics tests (`VerifiedCC/C/SemTests*.lean`), and the
 intake's end-to-end fixture `tests/slice1/accept/ints.c` runs every
 type through the compiler against gcc.
 
+### Builtins (`Value.lean`, `bitBuiltin`, `Red.builtin`, milestone 4)
+
+GCC's builtins are not C17; the semantics follows GCC's manual (*Other
+Builtins*) for the ones in the slice.
+
+The frontend (lean-c-frontend `CFrontend/Elab/Body.lean`, `docs/AST.md`,
+*Builtins*) gives each byte swap or bit count one operand, converted to
+an exact parameter type, and an exact result type:
+
+| Builtin | Operand converted to | Result type |
+|---|---|---|
+| `__builtin_bswap16` | `unsigned short` | `unsigned short` |
+| `__builtin_bswap32` | `unsigned int` | `unsigned int` |
+| `__builtin_bswap64` | `unsigned long` | `unsigned long` |
+| `__builtin_clz`, `ctz`, `popcount` | `unsigned int` | `int` |
+| `__builtin_clzl`, `ctzl`, `popcountl` | `unsigned long` | `int` |
+| `__builtin_clzll`, `ctzll`, `popcountll` | `unsigned long long` | `int` |
+
+`Typed1` (`bitOperandOk`, `bitBuiltinOk`) checks less than these exact
+types, only what the semantics and the lowering rely on. The operand
+must be of an unsigned integer type, not `_Bool`, whose width is the
+builtin's (16, 32 or 64). A byte swap's result type must be its
+operand's, and a count's must be `int`. So `unsigned long long` would
+pass for `__builtin_bswap64` and `unsigned long` for `clzll`, since they
+have the same width. The semantics reads only the operand's value at the
+builtin's width (`bitBuiltin`), so it does not depend on which of the
+two types the operand has.
+
+A byte swap or bit count is evaluated like a call (GCC documents them
+as functions). Its operand's accesses are settled when it returns its
+value (`Red.builtin`, `Footprint.settle`; C17 6.5.2.2p10, as for
+`Step.retInternal`). So `x = __builtin_popcount(x++)` is defined and
+stores `3` when `x` is `7`, as GCC gives (`builtin_return_settles` and
+`assign_builtin_ok` in `SemTestsR1.lean`; `tests/slice1/accept/builtins.c`).
+
+The builtins are in the slice only where they are evaluated at run time.
+GCC folds a byte swap or bit count of a constant to an integer constant
+expression, so it can use one in a static initialiser or a case label.
+lean-c-frontend does not fold them, and it rejects both uses: a static
+initialiser with `init.not-constant`, and a case label with
+`const.not-constant` (`tests/slice1/reject/builtin-static.c` and
+`builtin-case.c`). Folding them is a frontend change.
+
+| Builtin | Value | Where |
+|---|---|---|
+| `__builtin_bswap16/32/64(x)` | `x` with its 2, 4 or 8 bytes in reverse order, of `x`'s type | `bitBuiltin`, `byteSwap` |
+| `__builtin_clz`, `clzl`, `clzll` | the number of leading zero bits of the 32- or 64-bit operand, an `int`; undefined for `0` | `bitBuiltin` (`BitVec.clz`) |
+| `__builtin_ctz`, `ctzl`, `ctzll` | the number of trailing zero bits, an `int`; undefined for `0` | `bitBuiltin` (`BitVec.ctz`) |
+| `__builtin_popcount`, `popcountl`, `popcountll` | the number of one bits, an `int` | `bitBuiltin` (`BitVec.cpop`) |
+| `__builtin_unreachable()` | none: reaching it is undefined | no `Red` rule, in `NodeInSlice` |
+
+`clz` and `ctz` of zero, and `__builtin_unreachable()`, are undefined as
+any redex of the slice with no step is (*Redex rules and undefined
+behaviour*). `__builtin_expect(e, c)` (the value of `e`, converted to
+`long`), `__builtin_constant_p(e)` and `offsetof` (`__builtin_offsetof`)
+never reach the semantics: the frontend elaborates them to a conversion
+and to constants. The other builtins (`__builtin_trap`, the varargs,
+floating, `memcpy` and overflow-checking ones) are outside the slice
+(`Slice1`, `slice1.expr`). Semantics tests: `VerifiedCC/C/SemTests.lean`
+(*Byte swaps and bit counts*); end to end, `tests/slice1/accept/builtins.c`.
+
 ## Structures and unions (`Value.lean`, `Red.member`, milestone 4)
 
 The layout is the frontend's: each unit carries a composite table
@@ -692,7 +754,9 @@ before it: the first operand of `,`, `&&`, `||` and `?:` (6.5.17p2,
 operand is skipped, so `x = (x++ && 1)` is defined,
 `and_short_circuit_settles`), and a call's designator and arguments
 (6.5.2.2p10: the sequence point before the call; settled when the call's
-value fills its `hole`, `Step.retInternal`, `Step.extRet`).
+value fills its `hole`, `Step.retInternal`, `Step.extRet`), and likewise
+the operand of a byte swap or bit count when it returns (`Red.builtin`,
+*Builtins*).
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's

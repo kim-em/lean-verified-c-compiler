@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Error
+import VerifiedCC.Compile.BitOps
 import VerifiedCC.Frontend.Bounds1
 import VerifiedCC.Frontend.Names1
 import VerifiedCC.Frontend.Typed1
@@ -491,6 +492,17 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
       let x ← fresh t
       emitI (.call (some ⟨t, x⟩) callee sig vs)
       pure (some ⟨t, .temp x⟩)
+  | .builtin b ⟨[e]⟩ => do
+    -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
+    -- of its tree (`BitOps.bitExpr?`).
+    let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e))
+    match BitOps.bitExpr? b v with
+    | some r => some <$> setFresh r
+    | none => fail "a builtin outside the lowering's scope"
+  | .builtin .unreachable ⟨[]⟩ =>
+    -- `__builtin_unreachable()` has no `Red` rule (reaching it is
+    -- undefined), so it needs no code.
+    pure none
   | .var _ => fail "a designator used as a value"
   | .deref _ => fail "a dereference used as a value"
   | .floatConst _ | .stringLit _ | .member _ _ _ | .bitField _ _ _ | .builtin _ _ | .vaArg _

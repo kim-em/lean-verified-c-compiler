@@ -183,6 +183,9 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       MR (.op (.unary op ak e) ty [k]) n
         (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v))])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  | builtin {b e ty k n code w s v n₁ r} : MR k n code (some ⟨.int w s, v⟩) n₁ → BitOps.bitExpr? b v = some r →
+      MR (.op (.builtin b ⟨[e]⟩) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
+        (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | logNot {e ty k n code v n₁ cc cv n₂} : MR k n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       MR (.op (.logNot e) ty [k]) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -406,7 +409,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .valSet .., hc, _ => by cases hc
   | _, _, _, _, _, .load .., hc, _ | _, _, _, _, _, .ptrToInt .., hc, _ | _, _, _, _, _, .intToPtr .., hc, _
   | _, _, _, _, _, .convInt .., hc, _ | _, _, _, _, _, .unary .., hc, _ | _, _, _, _, _, .logNot .., hc, _
-  | _, _, _, _, _, .toBool .., hc, _
+  | _, _, _, _, _, .toBool .., hc, _ | _, _, _, _, _, .builtin .., hc, _
   | _, _, _, _, _, .arith .., hc, _ | _, _, _, _, _, .cmpPtr .., hc, _ | _, _, _, _, _, .cmpInt .., hc, _
   | _, _, _, _, _, .ptrDiff .., hc, _ | _, _, _, _, _, .logAnd .., hc, _ | _, _, _, _, _, .logOr .., hc, _
   | _, _, _, _, _, .condVoid .., hc, _ | _, _, _, _, _, .condVal .., hc, _ | _, _, _, _, _, .assign .., hc, _
@@ -456,7 +459,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     exact ⟨h₁, h₂, .some (fun p hp => by simp [Expr.temps] at hp)⟩
   | _, _, _, _, _, .ptrPtr h | _, _, _, _, _, .convPtr _ h _ | _, _, _, _, _, .nullKeep h => MR.bounds h
   | _, _, _, _, _, .ptrToInt h _ | _, _, _, _, _, .intToPtr h | _, _, _, _, _, .convInt _ h _
-  | _, _, _, _, _, .unary h _ => by
+  | _, _, _, _, _, .unary h _ | _, _, _, _, _, .builtin h _ => by
     obtain ⟨h₁, h₂, -⟩ := MR.bounds h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | _, _, _, _, _, .logNot h hc | _, _, _, _, _, .toBool h hc => by

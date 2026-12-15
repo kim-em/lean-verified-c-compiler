@@ -72,6 +72,12 @@ theorem srcT_kids {Y : Typed1.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk
     case cmp k _ _ =>
       unfold Typed1.node' at h
       cases k <;> simp_all [SrcT]
+    case builtin b args =>
+      rcases args with ⟨_ | ⟨e, _ | ⟨_, _⟩⟩⟩
+      · simp
+      · simp only [Typed1.node', Bool.and_eq_true] at h
+        intro x hx; simp at hx; subst hx; exact .inl h.1
+      · simp [Typed1.node'] at h
     all_goals first
       | (rename_i k _; cases k) <;> simp_all [Typed1.node', SrcT]
       | simp_all [Typed1.node', SrcT]
@@ -412,10 +418,13 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
     obtain ⟨hca, hcb⟩ := nil_of_append_nil hc
     exact unfold_cu hk (cu_comma (LowR.catchUp hA ha hca (hes _ (by simp)) (srcT_kids ht hk _ (by simp)))
       (LowR.catchUp hA hb hcb (hseq _ (by simp [seqRest])) (srcT_seqRest ht _ (by simp [seqRest]))))
+  | _, _, _, _, _, .unreachable, _, _, _ => by
+    have hk : C.kidsOf (.builtin .unreachable ⟨[]⟩) = some [] := rfl
+    exact unfold_cu hk (CU.of_red ⟨by simp, trivial⟩ fun _ _ h => by cases h)
   | _, _, _, _, _, .load .., hc, _, _ | _, _, _, _, _, .ptrToInt .., hc, _, _
   | _, _, _, _, _, .intToPtr .., hc, _, _ | _, _, _, _, _, .convInt .., hc, _, _
   | _, _, _, _, _, .unary .., hc, _, _ | _, _, _, _, _, .logNot .., hc, _, _
-  | _, _, _, _, _, .toBool .., hc, _, _
+  | _, _, _, _, _, .toBool .., hc, _, _ | _, _, _, _, _, .builtin .., hc, _, _
   | _, _, _, _, _, .arith .., hc, _, _ | _, _, _, _, _, .cmpPtr .., hc, _, _
   | _, _, _, _, _, .cmpInt .., hc, _, _ | _, _, _, _, _, .ptrDiff .., hc, _, _
   | _, _, _, _, _, .logAnd .., hc, _, _ | _, _, _, _, _, .logOr .., hc, _, _
@@ -506,6 +515,7 @@ theorem MR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .valSet .., hc, _, _ | _, _, _, _, _, .load .., hc, _, _
   | _, _, _, _, _, .ptrToInt .., hc, _, _ | _, _, _, _, _, .intToPtr .., hc, _, _
   | _, _, _, _, _, .convInt .., hc, _, _ | _, _, _, _, _, .unary .., hc, _, _
+  | _, _, _, _, _, .builtin .., hc, _, _
   | _, _, _, _, _, .logNot .., hc, _, _ | _, _, _, _, _, .logNotReady .., hc, _, _
   | _, _, _, _, _, .toBool .., hc, _, _ | _, _, _, _, _, .toBoolReady .., hc, _, _
   | _, _, _, _, _, .arith .., hc, _, _ | _, _, _, _, _, .cmpPtr .., hc, _, _
