@@ -111,6 +111,10 @@ inductive Start (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont → C.Cont → 
       LowIs X s ty rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice1.QualType.slice? sty).isSome = true →
       Start G X e (.init b off sty) (.initRest b ty rest k)
         (code ++ co ++ [.instr (.init addr v al)] ++ sts.flatMap flatS ++ L) B
+  /-- The controlling expression of `switch` (`C.Step.switchS`), of
+  integer result `x`. -/
+  | switchCond {X e body k n code w sg x n₁ b n₂ L B} : LowR X.E e n code (some ⟨.int w sg, x⟩) n₁ →
+      LowS X.switchBody body n₁ b n₂ → LowK X k L B → Start G X e (.switchCond body) k (code ++ .switch x b :: L) B
 
 /-- **What a target step is matched by**, from the C state `s` (with
 its trace): C silently goes wrong; or it reaches, with the target's

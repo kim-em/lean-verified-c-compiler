@@ -427,6 +427,18 @@ def run(d):
         t(f"generator: {what} occurs with +loops ({n} of {len(loops)})", n >= len(loops) // 4)
     t("lexical slice check: +loops programs are in the first slice",
       all(not check_slice1.check(x, ()) for x in loops))
+    t("generator: default programs have no switch, case or default",
+      not any(re.search(r"\b(switch|case|default)\b", x) for x in texts))
+    sws = [gen_slice1.generate(s, gen_slice1.parse_features("+switch,+loops"), "medium") for s in range(40)]
+    for what, pat in (("switch", r"^\s+switch \("), ("case", r"^\s+case -?\d+: \{"), ("default", r"^\s+default: \{"),
+                      ("break after a label's block", r"^\s+\}\n\s+break;")):
+        n = sum(1 for x in sws if re.search(pat, x, re.M))
+        t(f"generator: {what} occurs with +switch ({n} of {len(sws)})", n >= len(sws) // 4)
+    t("generator: with +switch, a label is followed by a block (no declaration a jump could pass)",
+      all(re.match(r"^\s+(case -?\d+|default): \{$", ln) for x in sws for ln in x.splitlines()
+          if re.match(r"^\s+(case|default)\b", ln)))
+    t("lexical slice check: +switch programs are in the first slice",
+      all(not check_slice1.check(x, ()) for x in sws))
 
     # --- The ABI generator: no function pointers; no out-of-bounds pointer.
     abi = [gen_abi.generate(s)[0] for s in range(30)]

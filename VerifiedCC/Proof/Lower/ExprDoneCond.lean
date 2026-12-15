@@ -59,7 +59,7 @@ theorem int_of_truthD {w s} {v : C.Val} {m : C.Mem} {b : Bool} (hv : TyOK (.int 
 theorem fullR_condD {G : Cfg.Ctx} {X : SCtx} {c k r n tail B} {rt : Option Sty} (h : FullR G rt X c k (some r) n tail B) (hc : IsCond c) :
     ∃ cc cv n₁ rest, CondR r n cc cv n₁ ∧ tail = cc ++ rest := by
   cases h with
-  | discard | forStep | ret | init => simp [IsCond] at hc
+  | discard | forStep | ret | init | switchCond => simp [IsCond] at hc
   | ite hc' => exact ⟨_, _, _, _, hc', List.append_assoc _ _ _⟩
   | whileCond _ hc' => exact ⟨_, _, _, _, hc', rfl⟩
   | doCond _ _ hc' => exact ⟨_, _, _, _, hc', rfl⟩

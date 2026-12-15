@@ -23,9 +23,9 @@ conversions; `SimVoid.lean`: a `void` operand has no result).
   `endBlock bs stop` are typed.
 * `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStep.tr`).
 
-The statements' half of its preservation is with the statement steps.
-`Typed1` has no `do` or `for` statements, so their continuations and
-expression contexts are not typed (`False`): they never arise.
+The statements' half of its preservation is with the statement steps;
+a `switch`'s jump to its `case` or `default` label is typed along the
+path to it (`TPath`, `enter_typed`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -50,7 +50,7 @@ def TypedK (Y : Typed1.Ctx) (ret : QualType) : C.Cont → Prop
       Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true ∧ TypedK Y ret k
   | .loopDo body c k => Typed1.stmt Y ret (.doWhile body c) = true ∧ TypedK Y ret k
   | .loopFor cond step body k => Typed1.stmt Y ret (.for cond step body) = true ∧ TypedK Y ret k
-  | .endSwitch _ => False
+  | .endSwitch k => TypedK Y ret k
   | .initRest _ ty steps k => (∀ st ∈ steps, Typed1.initStep Y ty st = true) ∧ TypedK Y ret k
 
 /-- What is done with the value of the full expression `e`, with the
@@ -65,7 +65,7 @@ def TypedC (Y : Typed1.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
   | .whileCond c body => Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret body = true
   | .doCond body c => Typed1.stmt Y ret (.doWhile body c) = true
   | .forCond cond step body | .forStep cond step body => Typed1.stmt Y ret (.for cond step body) = true
-  | .switchCond _ => False
+  | .switchCond body => Typed1.stmt Y ret body = true
 
 /-- A property of the typing context of activation `a`, in its unit. -/
 def ActT (ps : List Program) (a : C.Act) (f : Typed1.Ctx → QualType → Prop) : Prop :=

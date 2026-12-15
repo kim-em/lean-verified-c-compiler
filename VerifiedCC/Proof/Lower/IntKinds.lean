@@ -65,4 +65,20 @@ theorem convTo_fits {w : Bits} {s : Bool} {v : Int} (h : Sty.IntFits w s v) : co
       rw [Int.pow_succ]; omega
     apply Int.bmod_eq_of_le <;> push_cast <;> omega
 
+/-- A `case` value that fits the type of the controlling expression is
+a value of the `Lc.switch`'s type (`Lc.caseFits`). -/
+theorem caseFits_of_intFits {w : Bits} {s : Bool} {v : Int} (h : Sty.IntFits w s v) :
+    IR.Lc.caseFits w s v = true := by
+  have hc := convTo_fits h
+  unfold IR.Lc.caseFits
+  unfold convTo at hc
+  cases s
+  · simp only [Bool.false_eq_true, ite_false, C.wrapU] at hc ⊢
+    rw [BitVec.toNat_ofInt]
+    simp only [beq_iff_eq]
+    push_cast
+    rw [Int.toNat_of_nonneg (Int.emod_nonneg _ (Int.ne_of_gt (Int.pow_pos (by decide)))), hc]
+  · simp only [if_true, C.wrapS] at hc ⊢
+    simp [hc]
+
 end VerifiedCC.Proof.Lower

@@ -116,7 +116,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
   generalize hB : (cfg S K).2 = B at hf
   generalize hro : (some r : Option AExpr) = ro at hf
   cases hf with
-  | discard | forStep | ret | init => simp [IsCond] at hcond
+  | discard | forStep | ret | init | switchCond => simp [IsCond] at hcond
   | @doCond _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb hl hc' hk =>
     cases hro
     obtain ⟨rfl, rfl⟩ := condR_detD hc hc'

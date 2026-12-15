@@ -188,7 +188,8 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     rw [List.findIdx?_isSome, List.any_eq_true]
     exact List.find?_isSome.mp hx
   have hr : RetOk f.type.ret sig.ret := ⟨hret, sigOf?_void hsig⟩
-  obtain ⟨body, s', hrun, -, hbody⟩ := stmt_succ hr _ b.body false hc (fun h => by cases h) hst hj {} (by simp [OutOk])
+  obtain ⟨body, s', hrun, -, hbody⟩ :=
+    stmt_succ hr _ b.body false false hc ⟨(fun h => by cases h), (fun h => by cases h)⟩ hst hj {} (by simp [OutOk])
   refine ⟨_, by simp only [run, hrun]; rfl, ?_, rfl⟩
   -- The checks.
   have hN := List.zipIdx_map_snd 0 (List.map (fun x => x.var) b.params.toList ++ b.locals.toList)
@@ -202,9 +203,10 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     simp only [List.map_map, List.map_id] at this
     rw [← List.zipIdx_map_snd 0]; exact this
   simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq]
-  have hlab := jumpFree_labels hbody.2.2
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩, by rw [hlab]; exact List.nodup_nil⟩, by simp [hlab]⟩,
-    by simp [hlab]⟩, jumpFree_gotosOk _ hbody.2.2⟩
+  have hlab := hbody.2.2.1
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
+    by rw [hlab]; exact List.nodup_range'⟩, by simp [hlab, List.mem_range'_1]⟩,
+    by simp [hlab, List.mem_range'_1]⟩, gotoFree_gotosOk _ hbody.2.2.2.1⟩
   · rw [hids]; exact List.nodup_range'
   · intro d hd
     have : (d.id, d.align) ∈ slots.map (fun d : SlotDecl => (d.id, d.align)) := List.mem_map_of_mem hd

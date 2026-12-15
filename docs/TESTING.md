@@ -144,7 +144,7 @@ cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
 none). This is the first slice as `VerifiedCC/Frontend/Slice1.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 480 generated programs (120 of them with `+loops`), and the lexical check to
+quick mode applies it to 600 generated programs (120 of them with `+loops` and 120 with `+switch,+loops`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
@@ -167,8 +167,14 @@ feature `+loops` adds `do`-`while` and `for` loops (with and without a
 step, and `for (;;)` left by `break`) and guarded `break` and `continue`
 inside loop bodies, all in the first slice since milestone 4; every loop
 still counts down its own counter, which is decremented before any
-`continue` can run, so each loop terminates. The quick mode runs the
-compiler under test on it too. `gen_slice1.py --list-features` lists all
+`continue` can run, so each loop terminates. The opt-in feature
+`+switch` adds `switch` statements (in the first slice since milestone
+4): a few distinct `case` values in -3 to 5, often with a `default`
+label, over a controlling expression often masked into that range; each
+label's statements are a block of their own, so the body declares
+nothing a jump to a label could pass, and each block ends with `break`
+or falls through to the next label. The quick mode runs the compiler
+under test on both (`+loops`, and `+switch,+loops`). `gen_slice1.py --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**

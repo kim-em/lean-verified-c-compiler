@@ -68,7 +68,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       · exact ⟨_, _, .retOutUB hne hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr ?_))
-    obtain ⟨-, -, P, B, -, he, hh, hl, hc, -⟩ := hs
+    obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
     cases hd : e.done with
     | none => exact expr_step E he hh hd
     | some fp₀ =>
@@ -93,7 +93,18 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
           | some b => exact ⟨_, _, .forV ht⟩
           | none => exact ⟨_, _, .condUB (.inr (.inr (.inr ⟨_, _, _, rfl⟩))) ht⟩
         | forStep => exact ⟨_, _, .forStepV⟩
-        | switchCond _ => exact hc.elim
+        | switchCond body =>
+          by_cases hv : ∃ n, v = .int n
+          · obtain ⟨n, rfl⟩ := hv
+            cases hsel : selectCase n body with
+            | none => exact ⟨_, _, .switchSkip hsel⟩
+            | some p =>
+              obtain ⟨fs, t⟩ := p
+              by_cases hen : ∃ a' m' k', Enter L a m fs (.endSwitch k) a' m' k'
+              · obtain ⟨a', m', k', hen⟩ := hen
+                exact ⟨_, _, .switchV hsel hen⟩
+              · exact ⟨_, _, .switchEnterUB hsel (pathGood_sized hact (selectCase_good hc hsel)) hen⟩
+          · exact ⟨_, _, .switchUB fun n h => hv ⟨n, h⟩⟩
         | ret =>
           by_cases hv : v = .void
           · subst hv
@@ -198,11 +209,14 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
             · cases h₁
           | string => simp [Typed1.initStep] at h₁
     | «break» =>
-      obtain ⟨bs, k', h⟩ := inLoop_breakOut (k := k) (by simpa [Typed1.jumps] using hj.1)
+      obtain ⟨bs, k', h⟩ := inBrk_breakOut (k := k) (by simpa [Typed1.jumps] using hj.1)
       exact ⟨_, _, .breakS h⟩
     | «continue» =>
       obtain ⟨bs, k', h⟩ := inLoop_continueAt (k := k) (by simpa [Typed1.jumps] using hj.1)
       exact ⟨_, _, .continueS h⟩
+    | switch e body => exact ⟨_, _, .switchS⟩
+    | case lo hi s => exact ⟨_, _, .caseS⟩
+    | default s => exact ⟨_, _, .defaultS⟩
     | _ => exact absurd hg.1 (by simp [Typed1.stmt])
 
 end VerifiedCC.Proof.Progress

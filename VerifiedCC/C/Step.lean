@@ -379,7 +379,8 @@ inductive Enter : Act → Mem → List PathFrame → Cont → Act → Mem → Co
 activation with a size: a jump that cannot enter them is undefined, as
 `Step.blockUB` is, not stuck. -/
 def PathSized (L : Linked) (a : Act) (fs : List PathFrame) : Prop :=
-  ∀ xs, PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv ∧ (sizeOf L.target lv.type.ty).isSome
+  ∀ xs, PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv ∧
+    (objSize L.target (L.comps a.unit) lv.type.ty).isSome
 
 /-- The value a parameter holds on entry (C11 6.9.1p10): the argument,
 of the type the caller passes (`Param.incoming`), converted as if by
@@ -752,11 +753,13 @@ inductive Step : State → Option Event → State → Prop
   | switchEnterUB {n fp body k a stk m fs t} : selectCase n body = some (fs, t) → PathSized L a fs →
       (¬ ∃ a' m' k', Enter L a m fs (.endSwitch k) a' m' k') →
       Step (.expr (.val (.int n) fp) (.switchCond body) k a stk m) none .wrong
-  /-- A `switch` on an indeterminate value is undefined, as branching on
-  one is (docs/C-SEMANTICS.md, *Uninitialised reads*), and so is one on
-  the missing value of a call that reached the `}` of a non-`void`
-  function (`.void`, C11 6.9.1p12). -/
-  | switchUB {v fp body k a stk m} : v.Indet ∨ v = .void →
+  /-- A `switch` on what is not an integer is undefined: on an
+  indeterminate value, as branching on one is (docs/C-SEMANTICS.md,
+  *Uninitialised reads*), on the missing value of a call that reached the
+  `}` of a non-`void` function (`.void`, C11 6.9.1p12), and on a pointer,
+  which the constraint of C11 6.8.4.2p1 (an integer controlling
+  expression) excludes from well-typed programs. -/
+  | switchUB {v fp body k a stk m} : (∀ n, v ≠ .int n) →
       Step (.expr (.val v fp) (.switchCond body) k a stk m) none .wrong
   /-- Branching on an indeterminate value, or on a pointer to a dead
   object (C11 6.2.4p2), is undefined. -/

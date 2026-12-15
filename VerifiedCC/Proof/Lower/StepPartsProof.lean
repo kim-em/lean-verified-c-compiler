@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Lower.ExprPtrConv
 import VerifiedCC.Proof.Lower.ExprInit
 import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.ExprStuck
+import VerifiedCC.Proof.Lower.ExprSwitch
 
 /-!
 # The parts of the expression-step theorem
@@ -15,7 +16,7 @@ import VerifiedCC.Proof.Lower.ExprStuck
 code has run (`done_step`) is split by what is done with the value
 (`FullR`): an expression statement (`done_discard`), a condition
 (`done_cond`), `return` (`fullRet_step`), an initialiser (`done_init`), the step of a
-`for` (`done_forStep`). The other parts are `dec_step`, `ready_step`, `cond_heads`,
+`for` (`done_forStep`), the controlling expression of a `switch` (`done_switch`). The other parts are `dec_step`, `ready_step`, `cond_heads`,
 `ptrConv_heads` and the stuck lemmas of `ExprStuck.lean`.
 
 Owner: lane A (`Lower.correct`).
@@ -67,6 +68,7 @@ theorem done_step (hS : Setting ps us) {i S K a' stk' m' e c k a stk m l t' P X 
   | forStep hl hk => exact .inl (done_forStep hS hx hinv hns hmr hl hk hT hB hst)
   | ret => exact .inl (fullRet_step hS hx hinv hns hmr hf₀ hst)
   | init hb hst' hal ho his hk hsl => exact done_init hS hx hinv hmr hb hst' hal ho his hk hsl rfl hT hB
+  | switchCond => exact .inl (done_switch hS hx hinv hns hmr hf₀ hst)
 
 /-- **The parts of the expression-step theorem.** -/
 theorem stepParts : StepParts where

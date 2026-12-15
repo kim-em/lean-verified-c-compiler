@@ -13,7 +13,9 @@ and calls back from it into named functions of the unit. They never use
 `int`, `int *`, `int [N]` and `void` (as a return type), function
 pointers, casts, pointer subtraction, string, character or floating
 literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
-which are outside the first slice, for later slices.)
+which are outside the first slice, for later slices; `loops` adds `do`,
+`for`, `break` and `continue`, and `switch` adds `switch` statements,
+both in the first slice since milestone 4.)
 
 Every program is free of undefined behaviour and has a unique
 observation (its standard output and exit status), by construction:
@@ -80,6 +82,7 @@ FEATURES = {
     "compound": (True, "compound assignment += -= &= |= ^="),
     "incdec": (True, "++ and -- on int"),
     "loops": (False, "do-while and for loops, break and continue (each loop still counts down its own counter, decremented before break or continue can run)"),
+    "switch": (False, "switch statements with case and default labels, fall through and break (each label's statements in a block of their own, so no jump passes an initialised declaration)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
 
@@ -544,6 +547,8 @@ class Gen:
             opts.append("cassign")
         if self.has("loops") and self.loopdepth > 0:
             opts.append("jump")
+        if self.has("switch") and depth < self.maxdepth:
+            opts.append("switch")
         k = r.choice(opts)
         if k == "assign":
             lv = self.int_lvalues()
@@ -637,12 +642,37 @@ class Gen:
             return [f"{ind}if ({self.int_expr(1)}) {{", f"{ind}  {r.choice(['break', 'continue'])};", f"{ind}}}"]
         if k == "block":
             return [f"{ind}{{"] + self.block(ind + "  ", depth + 1) + [f"{ind}}}"]
+        if k == "switch":
+            # Distinct small case values, so that the controlling
+            # expression (any int) sometimes matches; each label's
+            # statements are a block, so the body declares nothing a jump
+            # to a label could pass; a clause ends in break or falls
+            # through to the next. A clause holds at most two statements:
+            # with up to four clauses of full blocks, the programs grew
+            # past the delivery path's timeout (the linked-image check's
+            # cost grows with branches times code size).
+            vals = r.sample(range(-3, 6), r.randrange(1, 4))
+            labels = [f"case {v}" for v in vals]
+            if self.p(0.6):
+                labels.insert(r.randrange(len(labels) + 1), "default")
+            ce = self.int_expr()
+            if self.p(0.7):
+                ce = f"(({ce}) & 7) - 2"
+            out = [f"{ind}switch ({ce}) {{"]
+            for lab in labels:
+                out.append(f"{ind}{lab}: {{")
+                out += self.block(ind + "  ", depth + 1, 2)
+                out.append(f"{ind}}}")
+                if self.p(0.6):
+                    out.append(f"{ind}  break;")
+            out.append(f"{ind}}}")
+            return out
         raise AssertionError(k)
 
-    def block(self, ind, depth):
+    def block(self, ind, depth, most=None):
         self.scopes.append([])
         out = []
-        n = self.r.randrange(1, self.nstmts + 1)
+        n = self.r.randrange(1, min(self.nstmts, most or self.nstmts) + 1)
         for _ in range(n):
             out += self.stmt(ind, depth)
             if out[-1].lstrip().startswith("return"):

@@ -5153,7 +5153,7 @@ MUTATIONS += [
     dict(id="m4-switch-indet",
          what="Step.switchUB: a switch on an indeterminate value is not undefined",
          file=C_STEP,
-         hunks=[("  | switchUB {v fp body k a stk m} : v.Indet ∨ v = .void →", "  | switchUB {v fp body k a stk m} : v = .void →")],
+         hunks=[("  | switchUB {v fp body k a stk m} : (∀ n, v ≠ .int n) →", "  | switchUB {v fp body k a stk m} : (∀ n, v ≠ .int n) → v ≠ .undef →")],
          test=(JUMPTESTS, "switch_indet_ub")),
     dict(id="m4-goto-nofree",
          what="Step.gotoLeave: leaving a block by goto does not end its objects",
@@ -5230,7 +5230,7 @@ MUTATIONS += [
     dict(id="m4-switch-void",
          what="Step.switchUB: a switch on the missing value of a call is not undefined",
          file=C_STEP,
-         hunks=[("  | switchUB {v fp body k a stk m} : v.Indet ∨ v = .void →", "  | switchUB {v fp body k a stk m} : v.Indet →")],
+         hunks=[("  | switchUB {v fp body k a stk m} : (∀ n, v ≠ .int n) →", "  | switchUB {v fp body k a stk m} : (∀ n, v ≠ .int n) → v ≠ .void →")],
          test=(JUMPTESTS, "switch_void_ub")),
     dict(id="m4-switchv-path",
          what="Step.switchV: the jump enters none of the blocks on its path",
@@ -5288,20 +5288,20 @@ SCOPE1 = "VerifiedCC/Proof/Progress/Scope.lean"
 SCOPE_TESTS = "VerifiedCC/Proof/Progress/ScopeTests.lean"
 MUTATIONS += [
     dict(id="m4-jumps-anywhere",
-         what="Typed1.jumps: break and continue may be outside every loop (Cont.breakOut finds none)",
+         what="Typed1.jumps: break may be outside every loop and switch (Cont.breakOut finds none)",
          file=TYPED1,
-         hunks=[("  | .break | .continue => inLoop\n", "  | .break | .continue => true\n")],
+         hunks=[("  | .break => brk\n", "  | .break => true\n")],
          test=(LOWER_TESTS, "typed1_jumps")),
     dict(id="m4-jumps-loop-context",
          what="Typed1.jumps: a loop's body has the context of the loop, not inside it",
          file=TYPED1,
-         hunks=[("  | .while _ b | .doWhile b _ | .for _ _ b => jumps true b",
-                 "  | .while _ b | .doWhile b _ | .for _ _ b => jumps inLoop b")],
+         hunks=[("  | .while _ b | .doWhile b _ | .for _ _ b => jumps true true b",
+                 "  | .while _ b | .doWhile b _ | .for _ _ b => jumps brk cont b")],
          test=(LOWER_TESTS, "typed1_jumps")),
     dict(id="m4-func-jumps",
          what="Typed1.func: a function body's break and continue need not be inside a loop",
          file=TYPED1,
-         hunks=[("  stmtScoped (b.params.toList.map (·.var.name)) b.body &&\n  jumps false b.body",
+         hunks=[("  stmtScoped (b.params.toList.map (·.var.name)) b.body &&\n  jumps false false b.body",
                  "  stmtScoped (b.params.toList.map (·.var.name)) b.body")],
          test=(LOWER_TESTS, "typed1_func_jumps")),
     dict(id="m4-dowhile-scalar",
@@ -5885,6 +5885,105 @@ MUTATIONS += [
          test=(DTESTS, "staging_publish")),
 ]
 
+# --- Milestone 4, lane B2b: switch, case and default in the first slice
+#     (Frontend/Slice1.lean, Frontend/Typed1.lean, Proof/Progress/Scope.lean,
+#     C/Step.lean) ---
+MUTATIONS += [
+    dict(id="m4-slice1-switch-init",
+         what="Slice1.checkStmt: a switch label past an initialisation is not refused (slice1.jump-init)",
+         file=SLICE1,
+         hunks=[("      (if casePastInit false b then", "      (if false then")],
+         test=(SLICE1_TESTS, "switch_past_init_rejected")),
+    dict(id="m4-slice1-switch-init-seq",
+         what="casePastInitList: the initialisations earlier in a block are forgotten",
+         file=SLICE1,
+         hunks=[("  | s :: ss => casePastInit seen s || casePastInitList (seen || initsAt s) ss",
+                 "  | s :: ss => casePastInit seen s || casePastInitList seen ss")],
+         test=(SLICE1_TESTS, "switch_past_init_rejected")),
+    dict(id="m4-slice1-switch-init-block",
+         what="casePastInit: a nested block forgets the initialisations of the blocks around it",
+         file=SLICE1,
+         hunks=[("  | .block _ body => casePastInitArr seen body", "  | .block _ body => casePastInitArr false body")],
+         test=(SLICE1_TESTS, "switch_past_init_rejected")),
+    dict(id="m4-slice1-switch-init-loop",
+         what="casePastInit: the labels inside a loop of the switch body are not looked at",
+         file=SLICE1,
+         hunks=[("  | .while _ b | .doWhile b _ | .for _ _ b => casePastInit seen b\n",
+                 "  | .while _ _ | .doWhile _ _ | .for _ _ _ => false\n")],
+         test=(SLICE1_TESTS, "switch_past_init_rejected")),
+    dict(id="m4-slice1-switch-init-nested",
+         what="casePastInit: the labels of a nested switch count for the outer one",
+         file=SLICE1,
+         hunks=[("  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => false\n\ndef casePastInitArr",
+                 "  | .switch _ b => casePastInit seen b\n  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => false\n\ndef casePastInitArr")],
+         test=(SLICE1_TESTS, "switch_accepted")),
+    dict(id="m4-slice1-switch-body",
+         what="Slice1.checkStmt: the body of a switch is not checked",
+         file=SLICE1,
+         hunks=[("    checkExpr e ++ checkStmt e.loc b ++\n", "    checkExpr e ++\n")],
+         test=(SLICE1_TESTS, "switch_parts_checked")),
+    dict(id="m4-typed1-switch-int",
+         what="Typed1.stmt: the controlling expression of a switch need not have an integer type",
+         file=TYPED1,
+         hunks=[("  | .switch e b => expr X e && isIntTy e && stmt X ret b &&", "  | .switch e b => expr X e && stmt X ret b &&")],
+         test=(LOWER_TESTS, "typed1_switch")),
+    dict(id="m4-typed1-case-fits",
+         what="Typed1.stmt: a case value need not be a value of the controlling expression's type",
+         file=TYPED1,
+         hunks=[("      (caseRanges b).all fun r => constOk e.ty r.1 && constOk e.ty r.2\n",
+                 "      (caseRanges b).all fun r => constOk e.ty r.1\n")],
+         test=(LOWER_TESTS, "typed1_switch")),
+    dict(id="m4-typed1-switch-body",
+         what="Typed1.stmt: the statement of a default label is not typed",
+         file=TYPED1,
+         hunks=[("  | .case _ _ s | .default s => stmt X ret s\n  | _ => false", "  | .case _ _ s => stmt X ret s\n  | .default _ => true\n  | _ => false")],
+         test=(LOWER_TESTS, "typed1_switch")),
+    dict(id="m4-typed1-jumps-switch-cont",
+         what="Typed1.jumps: a continue inside a switch needs no loop",
+         file=TYPED1,
+         hunks=[("  | .switch _ b => jumps true cont b", "  | .switch _ b => jumps true true b")],
+         test=(LOWER_TESTS, "typed1_jumps")),
+    dict(id="m4-typed1-jumps-switch-brk",
+         what="Typed1.jumps: a break inside a switch needs a loop",
+         file=TYPED1,
+         hunks=[("  | .switch _ b => jumps true cont b", "  | .switch _ b => jumps brk cont b")],
+         test=(LOWER_TESTS, "typed1_jumps")),
+    dict(id="m4-scoped1-switch-cond",
+         what="Scoped1 (scS): the controlling expression of a switch is not scoped",
+         file=SCOPE1,
+         hunks=[("  | .switch e b => scE B e && scS B b", "  | .switch _ b => scS B b")],
+         test=(SCOPE_TESTS, "scS_switch")),
+    dict(id="m4-scoped1-case-body",
+         what="Scoped1 (scS): the statement of a case label is not scoped",
+         file=SCOPE1,
+         hunks=[("  | .case _ _ s | .default s => scS B s", "  | .case _ _ _ => true\n  | .default s => scS B s")],
+         test=(SCOPE_TESTS, "scS_switch")),
+    dict(id="m4-switch-ptr-ub",
+         what="switchUB: a switch on a pointer has no rule",
+         file=C_STEP,
+         hunks=[("  | switchUB {v fp body k a stk m} : (∀ n, v ≠ .int n) →", "  | switchUB {v fp body k a stk m} : (∀ n p, v ≠ .int n ∧ v ≠ .ptr p) →")],
+         test=(JUMPTESTS, "switch_ptr_ub")),
+]
+
+# PR #69, Codex round 1: every GNU case range is refused before
+# elaboration (kim-em/lean-c-frontend#92).
+MUTATIONS += [
+    dict(id="m4-case-range-off",
+         what="CaseRange.isRange: a '...' at depth 0 does not make a case label a range, so a GNU "
+              "range the frontend drops as empty before conversion is accepted",
+         file="Driver/CaseRange.lean",
+         hunks=[("    | .punct .ellipsis => if d = 0 then true else isRange ts d q",
+                 "    | .punct .ellipsis => if d = 0 then false else isRange ts d q")],
+         test=(DTESTS, "case_ranges")),
+    dict(id="m4-case-range-ternary",
+         what="CaseRange.isRange: the ':' of a conditional expression in a case label ends the label, "
+              "so a range after it is missed",
+         file="Driver/CaseRange.lean",
+         hunks=[("      if d = 0 then (if q = 0 then false else isRange ts d (q - 1)) else isRange ts d q",
+                 "      if d = 0 then false else isRange ts d q")],
+         test=(DTESTS, "case_ranges")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]
@@ -6255,6 +6354,23 @@ def check(base, work, m, keep, full):
             shutil.rmtree(scratch, ignore_errors=True)
 
 
+
+# PR 69, Codex round 2: the separate break and continue flags of
+# Typed1.jumps.
+MUTATIONS += [
+    dict(id="m4-continue-anywhere",
+         what="Typed1.jumps: continue may be outside every loop (Cont.continueAt finds none)",
+         file=TYPED1,
+         hunks=[("  | .continue => cont\n", "  | .continue => true\n")],
+         test=(LOWER_TESTS, "typed1_jumps")),
+    dict(id="m4-switch-continue",
+         what="Typed1.jumps: a switch is a target for continue, as a loop is",
+         file=TYPED1,
+         hunks=[("  | .switch _ b => jumps true cont b\n", "  | .switch _ b => jumps true true b\n")],
+         test=(LOWER_TESTS, "typed1_jumps")),
+]
+
+
 def main(argv):
     jobs, keep, full, ids = 4, False, False, []
     it = iter(argv)
@@ -6361,5 +6477,6 @@ MUTATIONS += [
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
+
 
 

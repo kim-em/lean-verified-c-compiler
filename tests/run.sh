@@ -735,6 +735,30 @@ done
 printf 'int x = 2147483646 + 1;\nint main(void) { return x; }\n' > "$out/novf.c"
 "$cc" -fsyntax-only "$out/novf.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
   && pass "slice1: static initialiser at the int bound accepted" || fail "slice1: no overflow: $(head -3 "$out/s1.err")"
+# PR #69, Codex round 1: the frontend drops a GNU case range that is
+# empty only before its endpoints are converted (kim-em/lean-c-frontend#92),
+# so a program gcc runs to exit status 1 would compile to one exiting with 2.
+# Every GNU case range is refused (Driver/CaseRange.lean); a variadic
+# prototype and a range designator elsewhere are not case ranges.
+printf 'int pick(unsigned int u) {\n  switch (u) {\n  case 4294967296UL ... 1: return 1;\n  default: return 2;\n  }\n}\nint main(void) { return pick(0); }\n' > "$out/crange.c"
+gcc -std=gnu17 -w "$out/crange.c" -o "$out/crange-gcc" && { "$out/crange-gcc"; grc=$?; } || grc=x
+rm -f "$out/crange.o"
+if [ "$grc" != 1 ]; then fail "slice1: crange.c: gcc's program should exit with 1 (got $grc)"
+elif "$cc" -std=gnu17 -c "$out/crange.c" -o "$out/crange.o" 2>"$out/s1.err"; then fail "slice1: a GNU case range (crange.c, gcc exits 1) must be refused"
+else grep -q "^$out/crange.c:3:3: .*\[slice1.case-range\]" "$out/s1.err" && [ ! -e "$out/crange.o" ] \
+  && pass "slice1: a GNU case range the frontend would drop (gcc exits 1) is refused" || fail "slice1: crange.c: $(head -3 "$out/s1.err")"; fi
+# The other direction (Codex round 2 on PR #69): a range empty only once
+# its endpoints are converted, which the frontend reports as a duplicate
+# case during elaboration; the refusal must come first.
+printf 'int pick(unsigned int u) {\n  switch (u) {\n  case 0: return 3;\n  case 4294967295UL ... 4294967296UL: return 1;\n  default: return 2;\n  }\n}\nint main(void) { return pick(0); }\n' > "$out/crange3.c"
+rm -f "$out/crange3.o"
+if "$cc" -std=gnu17 -c "$out/crange3.c" -o "$out/crange3.o" 2>"$out/s1.err"; then fail "slice1: a GNU case range (crange3.c) must be refused"
+else grep -q "^$out/crange3.c:4:3: .*\[slice1.case-range\]" "$out/s1.err" && [ ! -e "$out/crange3.o" ] \
+  && pass "slice1: a GNU case range is refused before the frontend's elaboration diagnostics" || fail "slice1: crange3.c: $(head -3 "$out/s1.err")"; fi
+printf 'int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint main(void) { switch (a[0]) { case 1 ? 1 : 2: return g(0, 1) - 7; default: return 3; } }\nint g(int n, ...) { return n + 7; }\n' > "$out/crange2.c"
+"$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err"
+grep -q "slice1.function" "$out/s1.err" && ! grep -q "slice1.case-range" "$out/s1.err" \
+  && pass "slice1: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "slice1: crange2.c: $(head -3 "$out/s1.err")"
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
 # quotient (C17 6.5.5p6), which its fold does not check: refused, also

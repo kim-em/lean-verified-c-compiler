@@ -96,6 +96,11 @@ inductive CondS (X : SCtx) : Ast.Expr → Nat → St → ((w : Bits) × (s : Boo
   | mk {c n code v n₁ cc cv n₂} : LowR X.E c n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       CondS X c n (seqList (code ++ cc)) cv n₂
 
+/-- `switchVal X e`: the controlling expression's code and its integer
+value. -/
+inductive SwV (X : SCtx) : Ast.Expr → Nat → St → ((w : Bits) × (s : Bool) × Expr (.int w s)) → Nat → Prop
+  | mk {e n code w sg x n₁} : LowR X.E e n code (some ⟨.int w sg, x⟩) n₁ → SwV X e n (seqList code) ⟨w, sg, x⟩ n₁
+
 /-- `loopTest X c`. -/
 inductive TestS (X : SCtx) : Ast.Expr → Nat → St → Nat → Prop
   | mk {c n sc cv n₁} : CondS X c n sc cv n₁ → TestS X c n (.seq sc (.ite cv.2.2 .skip (.exit 0))) n₁
@@ -108,8 +113,8 @@ inductive LowS : SCtx → Ast.Stmt → Nat → St → Nat → Prop
       LowIs X s lv.type (C.initPre lv.type steps) n sts n₁ → LowS X (.init x steps) n (seqList sts) n₁
   | block {X xs body n ss sts n₁} : xs.toList.map X.E.slotOf = ss.map some →
       LowSL X body.toList n sts n₁ → LowS X (.block xs body) n (.scope ss (seqList sts)) n₁
-  | ite {X c t e n sc cv n₁ st n₂ se n₃} : CondS X c n sc cv n₁ → LowS X t n₁ st n₂ → LowS X e n₂ se n₃ →
-      LowS X (.ite c t e) n (.seq sc (.ite cv.2.2 st se)) n₃
+  | ite {X c t e n sc cv n₁ st n₂ se n₃} : CondS X c n sc cv n₁ → LowS X t n₁ st n₂ →
+      LowS X e n₂ se n₃ → LowS X (.ite c t e) n (.seq sc (.ite cv.2.2 st se)) n₃
   | while {X c body n test n₁ b n₂} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
       LowS X (.while c body) n (.loop (.seq test (.block b))) n₂
   | doWhile {X body c n b n₁ test n₂} : LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
@@ -123,6 +128,12 @@ inductive LowS : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   | retSome {X e n code r n₁} : LowR X.E e n code r n₁ → LowS X (.ret (some e)) n (.seq (seqList code) (.ret r)) n₁
   | retNone {X n} : LowS X (.ret none) n (.ret none) n
   | null {X n} : LowS X .null n .skip n
+  | switch {X e body n sc v n₁ b n₂} : SwV X e n sc v n₁ → LowS X.switchBody body n₁ b n₂ →
+      LowS X (.switch e body) n (.seq sc (.switch v.2.2 b)) n₂
+  /-- A `case` label, at any label number: the numbers matter only to
+  `Lc.Ok` (`Lower.stmt_succ`), not to the simulation. -/
+  | case {X lo hi t n b n₁ l} : LowS X t n b n₁ → LowS X (.case lo hi t) n (.case l lo hi b) n₁
+  | dflt {X t n b n₁ l} : LowS X t n b n₁ → LowS X (.default t) n (.dflt l b) n₁
 
 /-- The step of a `for`. -/
 inductive LowStep : SCtx → Option Ast.Expr → Nat → St → Nat → Prop
@@ -370,13 +381,43 @@ theorem lowIs_of_groups {X : SCtx} {sl ty} :
 
 /-! ### Statements -/
 
+/-- The context without its first label number, which the relational
+lowering does not track (`LowS.case`). -/
+def _root_.VerifiedCC.Compile.Lower.SCtx.noLb (X : SCtx) : SCtx := { X with lb := 0 }
+
+theorem CondS.noLb {X : SCtx} {c n sc cv n'} : CondS X c n sc cv n' → CondS X.noLb c n sc cv n'
+  | .mk h₁ h₂ => .mk h₁ h₂
+
+theorem TestS.noLb {X : SCtx} {c n t n'} : TestS X c n t n' → TestS X.noLb c n t n'
+  | .mk h => .mk h.noLb
+
+theorem SwV.noLb {X : SCtx} {e n sc v n'} : SwV X e n sc v n' → SwV X.noLb e n sc v n'
+  | .mk h => .mk h
+
+theorem LowStep.noLb {X : SCtx} {e n st n'} : LowStep X e n st n' → LowStep X.noLb e n st n'
+  | .some h => .some h
+  | .none => .none
+
+theorem LowI.noLb {X : SCtx} {sl ty i n st n'} : LowI X sl ty i n st n' → LowI X.noLb sl ty i n st n'
+  | .store h₁ h₂ h₃ h₄ h₅ => .store h₁ h₂ h₃ h₄ h₅
+  | .zero h₁ h₂ h₃ h₄ => .zero h₁ h₂ h₃ h₄
+
+theorem ZRun.noLb {X : SCtx} {ty} : ∀ {off es zs K}, ZRun X ty off es zs K → ZRun X.noLb ty off es zs K
+  | _, _, _, _, .nil => .nil
+  | _, _, _, _, .cons h₁ h₂ hs => .cons h₁ h₂ hs.noLb
+
+theorem LowIs.noLb {X : SCtx} {sl ty} : ∀ {is n sts n'}, LowIs X sl ty is n sts n' → LowIs X.noLb sl ty is n sts n'
+  | _, _, _, _, .nil => .nil
+  | _, _, _, _, .cons h hs => .cons h.noLb hs.noLb
+  | _, _, _, _, .zrun h₁ h₂ h₃ h₄ h₅ h₆ hs => .zrun h₁ h₂ h₃ h₄.noLb h₅ h₆ hs.noLb
+
 /-- The inversion property of a statement. -/
 def SInv (X : SCtx) (st : Ast.Stmt) : Prop :=
-  ∀ s st' s', (stmt X st).run s = .ok (st', s') → LowS X st s.next st' s'.next ∧ s'.out = s.out
+  ∀ s st' s', (stmt X st).run s = .ok (st', s') → LowS X.noLb st s.next st' s'.next ∧ s'.out = s.out
 
 /-- The inversion property of a statement list. -/
 def SLInv (X : SCtx) (ss : List Ast.Stmt) : Prop :=
-  ∀ s sts s', (stmtList X ss).run s = .ok (sts, s') → LowSL X ss s.next sts s'.next ∧ s'.out = s.out
+  ∀ s sts s', (stmtList X ss).run s = .ok (sts, s') → LowSL X.noLb ss s.next sts s'.next ∧ s'.out = s.out
 
 theorem lowIs_of_pw {X : SCtx} {sl ty} :
     ∀ {is n sts n'}, Pw₃ (LowI X sl ty) is n sts n' → LowIs X sl ty is n sts n'
@@ -421,12 +462,12 @@ theorem sinv_init {X : SCtx} {x steps} : SInv X (.init x steps) := by
     obtain ⟨st, s₃, h₃, k₃⟩ := run_bind h₁
     obtain ⟨rfl, rfl⟩ := run_pure k₃
     obtain ⟨hI, ho₃⟩ := run_initStep h₃
-    refine ⟨.init hsl hlv ?_, ho₂.trans ho₃⟩
+    refine ⟨.init hsl hlv (LowIs.noLb ?_), ho₂.trans ho₃⟩
     simp only [C.initPre, hco, ite_true, List.cons_append, List.nil_append]
     exact .cons hI hl
   · rename_i hco
     obtain ⟨rfl, rfl⟩ := run_pure h₁
-    refine ⟨.init hsl hlv ?_, ho₂⟩
+    refine ⟨.init hsl hlv (LowIs.noLb ?_), ho₂⟩
     simpa [C.initPre, hco] using hl
 
 theorem sinv_block {X : SCtx} {xs body} (ih : SLInv X body.toList) : SInv X (.block xs body) := by
@@ -447,7 +488,7 @@ theorem sinv_block {X : SCtx} {xs body} (ih : SLInv X body.toList) : SInv X (.bl
   obtain ⟨hl, ho₃⟩ := ih _ _ _ h₃
   refine ⟨.block hm (by rw [← hn₁]; exact hl), ho₃.trans ho₁⟩
 
-theorem sinv_ite {X : SCtx} {c t e} (iht : SInv X t) (ihe : SInv X e) : SInv X (.ite c t e) := by
+theorem sinv_ite {X : SCtx} {c t e} (iht : SInv X t) (ihe : SInv (X.shift (nlabels t)) e) : SInv X (.ite c t e) := by
   intro s st s' h
   rw [stmt] at h
   obtain ⟨⟨sc, ⟨w, sg, ec⟩⟩, s₁, h₁, k₁⟩ := run_bind h
@@ -457,7 +498,7 @@ theorem sinv_ite {X : SCtx} {c t e} (iht : SInv X t) (ihe : SInv X e) : SInv X (
   obtain ⟨st₂, s₃, h₃, k₃⟩ := run_bind k₂
   obtain ⟨hl₂, ho₃⟩ := ihe _ _ _ h₃
   obtain ⟨rfl, rfl⟩ := run_pure k₃
-  exact ⟨.ite hc hl₁ hl₂, ho₃.trans (ho₂.trans ho₁)⟩
+  exact ⟨.ite hc.noLb hl₁ hl₂, ho₃.trans (ho₂.trans ho₁)⟩
 
 theorem sinv_while {X : SCtx} {c body} (ih : SInv X.loopBody body) : SInv X (.while c body) := by
   intro s st s' h
@@ -467,7 +508,7 @@ theorem sinv_while {X : SCtx} {c body} (ih : SInv X.loopBody body) : SInv X (.wh
   obtain ⟨b, s₂, h₂, k₂⟩ := run_bind k₁
   obtain ⟨hl, ho₂⟩ := ih _ _ _ h₂
   obtain ⟨rfl, rfl⟩ := run_pure k₂
-  exact ⟨.while ht hl, ho₂.trans ho₁⟩
+  exact ⟨.while ht.noLb hl, ho₂.trans ho₁⟩
 
 theorem sinv_doWhile {X : SCtx} {c body} (ih : SInv X.loopBody body) : SInv X (.doWhile body c) := by
   intro s st s' h
@@ -477,7 +518,7 @@ theorem sinv_doWhile {X : SCtx} {c body} (ih : SInv X.loopBody body) : SInv X (.
   obtain ⟨test, s₂, h₂, k₂⟩ := run_bind k₁
   obtain ⟨ht, ho₂⟩ := run_loopTest h₂
   obtain ⟨rfl, rfl⟩ := run_pure k₂
-  exact ⟨.doWhile hl ht, ho₂.trans ho₁⟩
+  exact ⟨.doWhile hl ht.noLb, ho₂.trans ho₁⟩
 
 theorem sinv_for {X : SCtx} {c step body} (ih : SInv X.loopBody body) : SInv X (.for c step body) := by
   intro s st s' h
@@ -494,7 +535,7 @@ theorem sinv_for {X : SCtx} {c step body} (ih : SInv X.loopBody body) : SInv X (
       have hst : LowStep X none s₂.next st₃ s'.next ∧ s'.out = s₂.out := by
         (obtain ⟨rfl, rfl⟩ := run_pure h₃; exact ⟨.none, rfl⟩)
       obtain ⟨hst, ho₃⟩ := hst
-      (obtain ⟨rfl, rfl⟩ := run_pure h₁; exact ⟨.forNone hl hst, ho₃.trans ho₂⟩)
+      (obtain ⟨rfl, rfl⟩ := run_pure h₁; exact ⟨.forNone hl hst.noLb, ho₃.trans ho₂⟩)
     | some e =>
       rw [stmt] at h
       obtain ⟨test, s₁, h₁, k₁⟩ := run_bind h
@@ -505,7 +546,7 @@ theorem sinv_for {X : SCtx} {c step body} (ih : SInv X.loopBody body) : SInv X (
       have hst : LowStep X (some e) s₂.next st₃ s'.next ∧ s'.out = s₂.out := by
         (obtain ⟨code, r, hl', rfl, ho⟩ := run_exprStmt h₃; exact ⟨.some hl', ho⟩)
       obtain ⟨hst, ho₃⟩ := hst
-      (obtain ⟨rfl, rfl⟩ := run_pure h₁; exact ⟨.forNone hl hst, ho₃.trans ho₂⟩)
+      (obtain ⟨rfl, rfl⟩ := run_pure h₁; exact ⟨.forNone hl hst.noLb, ho₃.trans ho₂⟩)
   | some c =>
     cases step with
     | none =>
@@ -518,7 +559,7 @@ theorem sinv_for {X : SCtx} {c step body} (ih : SInv X.loopBody body) : SInv X (
       have hst : LowStep X none s₂.next st₃ s'.next ∧ s'.out = s₂.out := by
         (obtain ⟨rfl, rfl⟩ := run_pure h₃; exact ⟨.none, rfl⟩)
       obtain ⟨hst, ho₃⟩ := hst
-      (obtain ⟨ht, ho₁⟩ := run_loopTest h₁; exact ⟨.forTest ht hl hst, ho₃.trans (ho₂.trans ho₁)⟩)
+      (obtain ⟨ht, ho₁⟩ := run_loopTest h₁; exact ⟨.forTest ht.noLb hl hst.noLb, ho₃.trans (ho₂.trans ho₁)⟩)
     | some e =>
       rw [stmt] at h
       obtain ⟨test, s₁, h₁, k₁⟩ := run_bind h
@@ -529,7 +570,45 @@ theorem sinv_for {X : SCtx} {c step body} (ih : SInv X.loopBody body) : SInv X (
       have hst : LowStep X (some e) s₂.next st₃ s'.next ∧ s'.out = s₂.out := by
         (obtain ⟨code, r, hl', rfl, ho⟩ := run_exprStmt h₃; exact ⟨.some hl', ho⟩)
       obtain ⟨hst, ho₃⟩ := hst
-      (obtain ⟨ht, ho₁⟩ := run_loopTest h₁; exact ⟨.forTest ht hl hst, ho₃.trans (ho₂.trans ho₁)⟩)
+      (obtain ⟨ht, ho₁⟩ := run_loopTest h₁; exact ⟨.forTest ht.noLb hl hst.noLb, ho₃.trans (ho₂.trans ho₁)⟩)
+
+theorem run_switchVal {X : SCtx} {e s sc v s'} (h : (switchVal X e).run s = .ok ((sc, v), s')) :
+    SwV X e s.next sc v s'.next ∧ s'.out = s.out := by
+  unfold switchVal at h
+  obtain ⟨s₁, h₁, rfl, hn, ho⟩ := run_sub h
+  obtain ⟨code, ⟨t, x⟩, s₂, hem, hl, k₂⟩ := bindRV (rvalue_inv _) h₁
+  cases t with
+  | ptr => exact (run_fail k₂).elim
+  | int w sg =>
+    obtain ⟨rfl, rfl⟩ := run_pure k₂
+    refine ⟨?_, ho⟩
+    rw [em_nil hem, hn]; exact .mk hl
+
+theorem sinv_switch {X : SCtx} {e body} (ih : SInv X.switchBody body) : SInv X (.switch e body) := by
+  intro s st s' h
+  rw [stmt] at h
+  obtain ⟨⟨sc, ⟨w, sg, ev⟩⟩, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨hv, ho₁⟩ := run_switchVal h₁
+  obtain ⟨b, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨hl, ho₂⟩ := ih _ _ _ h₂
+  obtain ⟨rfl, rfl⟩ := run_pure k₂
+  exact ⟨.switch hv.noLb hl, ho₂.trans ho₁⟩
+
+theorem sinv_case {X : SCtx} {lo hi t} (ih : SInv (X.shift 1) t) : SInv X (.case lo hi t) := by
+  intro s st s' h
+  rw [stmt] at h
+  obtain ⟨b, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨hl, ho₁⟩ := ih _ _ _ h₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  exact ⟨.case hl, ho₁⟩
+
+theorem sinv_default {X : SCtx} {t} (ih : SInv (X.shift 1) t) : SInv X (.default t) := by
+  intro s st s' h
+  rw [stmt] at h
+  obtain ⟨b, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨hl, ho₁⟩ := ih _ _ _ h₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  exact ⟨.dflt hl, ho₁⟩
 
 theorem sinv_break {X : SCtx} : SInv X .break := by
   intro s st s' h
@@ -572,7 +651,7 @@ theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInv X st
   | _, .expr _ => sinv_expr
   | _, .init _ _ => sinv_init
   | X, .block _ body => sinv_block (stmtList_inv X body.toList)
-  | X, .ite _ t e => sinv_ite (stmt_inv X t) (stmt_inv X e)
+  | X, .ite _ t e => sinv_ite (stmt_inv X t) (stmt_inv (X.shift (nlabels t)) e)
   | X, .while _ body => sinv_while (stmt_inv X.loopBody body)
   | X, .doWhile body _ => sinv_doWhile (stmt_inv X.loopBody body)
   | X, .for _ _ body => sinv_for (stmt_inv X.loopBody body)
@@ -581,9 +660,9 @@ theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInv X st
   | _, .ret (some _) => sinv_retSome
   | _, .ret none => sinv_retNone
   | _, .null => sinv_null
-  | _, .switch _ _ => sinv_fail (fun _ _ h => by rw [stmt] at h; exact run_fail h)
-  | _, .case _ _ _ => sinv_fail (fun _ _ h => by rw [stmt] at h; exact run_fail h)
-  | _, .default _ => sinv_fail (fun _ _ h => by rw [stmt] at h; exact run_fail h)
+  | X, .switch _ body => sinv_switch (stmt_inv X.switchBody body)
+  | X, .case _ _ t => sinv_case (stmt_inv (X.shift 1) t)
+  | X, .default t => sinv_default (stmt_inv (X.shift 1) t)
   | _, .label _ _ => sinv_fail (fun _ _ h => by rw [stmt] at h; exact run_fail h)
   | _, .goto _ => sinv_fail (fun _ _ h => by rw [stmt] at h; exact run_fail h)
 
@@ -595,7 +674,7 @@ theorem stmtList_inv : ∀ (X : SCtx) (ss : List Ast.Stmt), SLInv X ss
     obtain ⟨st₁, s₁, h₁, k₁⟩ := run_bind h
     obtain ⟨hl, ho₁⟩ := stmt_inv X st _ _ _ h₁
     obtain ⟨sts₁, s₂, h₂, k₂⟩ := run_bind k₁
-    obtain ⟨hls, ho₂⟩ := stmtList_inv X ss _ _ _ h₂
+    obtain ⟨hls, ho₂⟩ := stmtList_inv (X.shift (nlabels st)) ss _ _ _ h₂
     obtain ⟨rfl, rfl⟩ := run_pure k₂
     exact ⟨.cons hl hls, ho₂.trans ho₁⟩
 end

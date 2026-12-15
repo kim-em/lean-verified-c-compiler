@@ -186,6 +186,37 @@ theorem for_parts_checked :
       idsOf (check (inBody #[.for none none (.expr d0)]))) = (["slice1.type"], ["slice1.type"], ["slice1.type"]) := by
   decide +kernel
 
+/-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
+slice; the controlling expression and the body are checked; and a
+`switch` one of whose labels is past the initialisation of an object in
+whose scope the label is (in the same block or one around it inside the
+body) is refused (`slice1.jump-init`): the jump would bypass the
+initialiser. A label before the initialisation, one past a block whose
+object's scope has ended, and the labels of a nested `switch` (which
+`casePastInit` checks for that `switch`) are accepted. -/
+
+/-- `int x = 0;` -/
+private def initX : Stmt := .init "x" #[.store #[] i0]
+
+theorem switch_accepted :
+    (idsOf (check (inBody #[.switch i0 (.block #["x"] #[.case 1 1 .null, initX, .break, .null])])),
+      idsOf (check (inBody #[.switch i0 (.block #[] #[.block #["x"] #[initX], .case 1 3 .break, .default .break])])),
+      idsOf (check (inBody #[.switch i0 (.block #["x"] #[initX, .switch i0 (.default .break)])]))) =
+      ([], [], []) := by
+  decide +kernel
+
+theorem switch_parts_checked :
+    (idsOf (check (inBody #[.switch d0 .null])), idsOf (check (inBody #[.switch i0 (.default (.expr d0))]))) =
+      (["slice1.type"], ["slice1.type"]) := by
+  decide +kernel
+
+theorem switch_past_init_rejected :
+    (idsOf (check (inBody #[.switch i0 (.block #["x"] #[initX, .case 1 1 .break])])),
+      idsOf (check (inBody #[.switch i0 (.block #["x"] #[initX, .block #[] #[.default .break]])])),
+      idsOf (check (inBody #[.switch i0 (.block #["x"] #[initX, .while i0 (.case 1 1 .break)])]))) =
+      (["slice1.jump-init"], ["slice1.jump-init"], ["slice1.jump-init"]) := by
+  decide +kernel
+
 theorem range_temp_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =

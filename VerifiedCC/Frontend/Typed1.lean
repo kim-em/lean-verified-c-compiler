@@ -51,8 +51,10 @@ The facts, all at the slice's types (`Slice1.Ty`: the integer types of
 * every automatic object a statement names is in scope there: a
   parameter, or a local of an enclosing block (`stmtScoped`);
 * the controlling expression of an `if`, `while`, `do` or `for` is
-  scalar, and every `break` and `continue` is inside a loop of the
-  function (`jumps`; C17 6.8.6.2p1, 6.8.6.3p1);
+  scalar, and that of a `switch` has an integer type, of which every
+  `case` value of the `switch` is a value (`caseRanges`); every `break`
+  is inside a loop or `switch` of the function, and every `continue`
+  inside a loop (`jumps`; C17 6.8.6.3p1, 6.8.6.2p1);
 * each parameter and each local has an object type of the slice, and
   their names are distinct; each local is an object of at most one
   block and no parameter is (so that the lowering's slots are each bound
@@ -310,6 +312,25 @@ def initStep (X : Ctx) (ty : QualType) : InitStep → Bool
   | .string _ _ _ => false
 
 mutual
+/-- The ranges of the `case` labels of a statement, outside nested
+`switch`es (those of the `switch` whose body it is), in order. -/
+def caseRanges : Stmt → List (Int × Int)
+  | .case lo hi s => (lo, hi) :: caseRanges s
+  | .default s | .label _ s => caseRanges s
+  | .block _ body => caseRangesArr body
+  | .ite _ t e => caseRanges t ++ caseRanges e
+  | .while _ b | .doWhile b _ | .for _ _ b => caseRanges b
+  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => []
+
+def caseRangesArr : Array Stmt → List (Int × Int)
+  | ⟨ss⟩ => caseRangesList ss
+
+def caseRangesList : List Stmt → List (Int × Int)
+  | [] => []
+  | s :: ss => caseRanges s ++ caseRangesList ss
+end
+
+mutual
 /-- The typing facts of a statement of a function with result type `ret`. -/
 def stmt (X : Ctx) (ret : QualType) : Stmt → Bool
   | .expr e => expr X e
@@ -331,6 +352,9 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → Bool
   | .ret (some e) => expr X e && (QualType.slice? ret).isSome && tyOf e == QualType.slice? ret
   | .ret none => isVoidTy ret
   | .null => true
+  | .switch e b => expr X e && isIntTy e && stmt X ret b &&
+      (caseRanges b).all fun r => constOk e.ty r.1 && constOk e.ty r.2
+  | .case _ _ s | .default s => stmt X ret s
   | _ => false
 
 def stmts (X : Ctx) (ret : QualType) : Array Stmt → Bool
@@ -410,6 +434,8 @@ def stmtScoped (inScope : List String) : Stmt → Bool
       | none => true) && stmtScoped inScope b
   | .ret (some e) => exprScoped inScope e
   | .ret none | .null | .break | .continue => true
+  | .switch e b => exprScoped inScope e && stmtScoped inScope b
+  | .case _ _ s | .default s => stmtScoped inScope s
   | _ => false
 
 def stmtArrScoped (inScope : List String) : Array Stmt → Bool
@@ -421,24 +447,27 @@ def stmtListScoped (inScope : List String) : List Stmt → Bool
 end
 
 mutual
-/-- Every `break` and `continue` of the statement is inside a loop of it,
-or, where `inLoop`, the statement is inside one (C17 6.8.6.2p1,
-6.8.6.3p1): so the C semantics' `Cont.breakOut` and `Cont.continueAt`
-find the loop, and the lowering its exit. -/
-def jumps (inLoop : Bool) : Stmt → Bool
-  | .break | .continue => inLoop
-  | .block _ body => jumpsArr inLoop body
-  | .ite _ t e => jumps inLoop t && jumps inLoop e
-  | .while _ b | .doWhile b _ | .for _ _ b => jumps true b
-  | .switch _ b | .case _ _ b | .default b | .label _ b => jumps inLoop b
+/-- Every `break` of the statement is inside a loop or `switch` of it,
+or, where `brk`, the statement is inside one; every `continue` is inside
+a loop of it, or, where `cont`, the statement is inside one (C17
+6.8.6.3p1, 6.8.6.2p1): so the C semantics' `Cont.breakOut` and
+`Cont.continueAt` find their targets, and the lowering their exits. -/
+def jumps (brk cont : Bool) : Stmt → Bool
+  | .break => brk
+  | .continue => cont
+  | .block _ body => jumpsArr brk cont body
+  | .ite _ t e => jumps brk cont t && jumps brk cont e
+  | .while _ b | .doWhile b _ | .for _ _ b => jumps true true b
+  | .switch _ b => jumps true cont b
+  | .case _ _ b | .default b | .label _ b => jumps brk cont b
   | _ => true
 
-def jumpsArr (inLoop : Bool) : Array Stmt → Bool
-  | ⟨ss⟩ => jumpsList inLoop ss
+def jumpsArr (brk cont : Bool) : Array Stmt → Bool
+  | ⟨ss⟩ => jumpsList brk cont ss
 
-def jumpsList (inLoop : Bool) : List Stmt → Bool
+def jumpsList (brk cont : Bool) : List Stmt → Bool
   | [] => true
-  | s :: ss => jumps inLoop s && jumpsList inLoop ss
+  | s :: ss => jumps brk cont s && jumpsList brk cont ss
 end
 
 /-- The typing facts of a function definition: no parameter is a
@@ -464,7 +493,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
   (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
   stmt X f.type.ret b.body &&
   stmtScoped (b.params.toList.map (·.var.name)) b.body &&
-  jumps false b.body
+  jumps false false b.body
 
 /-- A function type with a signature of the slice: its parameters and
 result slice types (or `void`), so that the lowering gives it a signature

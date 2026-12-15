@@ -36,6 +36,7 @@ theorem GoodK.bound : ∀ {B : List String} {k : Cont}, GoodK P a B k → ∀ x 
       exact ⟨b, List.mem_append_right _ hb, he⟩
   | _, .loopDo _ _ k, h, x, hx => GoodK.bound (k := k) h.2 x hx
   | _, .loopFor _ _ _ k, h, x, hx => GoodK.bound (k := k) h.2 x hx
+  | _, .endSwitch k, h, x, hx => GoodK.bound (k := k) h x hx
 
 /-- `break` leaves the blocks of a continuation up to its loop: the rest
 is a continuation of the same activation, for the names in scope there. -/
@@ -61,7 +62,10 @@ theorem GoodK.breakOut : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}
     simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨B, hk.2, by simp [Cont.scopes]⟩
-  | _, .endSwitch _, _, _, hk, _ => hk.elim
+  | B, .endSwitch k, _, _, hk, h => by
+    simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨B, hk, by simp [Cont.scopes]⟩
 
 /-- `continue` leaves the blocks of a continuation up to its loop, which
 it continues. -/
@@ -87,7 +91,7 @@ theorem GoodK.continueAt : ∀ {B : List String} {k k' : Cont} {bs : List BlockI
     simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨B, hk, by simp⟩
-  | _, .endSwitch _, _, _, hk, _ => hk.elim
+  | _, .endSwitch k, _, _, hk, h => GoodK.continueAt (k := k) hk h
 
 /-- The context of the expression induction, at a continuation. -/
 theorem sctx (hU : Units L) (hP : L.units[a.unit]? = some P) {k : Cont} (hk : GoodK P a B k) : SCtx L a P B :=
@@ -241,6 +245,22 @@ theorem GoodS.init {x : String} {steps : Array InitStep} (h : GoodS P a B (.init
     exact ⟨h₂.1, ty, hty, fun s hs => ⟨h₁ s (List.mem_append_right _ hs), h₂.2 s hs, fun r hr => h₅ r (stepListRefs_mem hs r hr)⟩⟩
   · cases h₁
 
+theorem GoodS.switch {e : Ast.Expr} {b : Stmt} (h : GoodS P a B (.switch e b)) :
+    (Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧ GoodS P a B b := by
+  obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := h
+  simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+  simp only [scS, Bool.and_eq_true] at h₂
+  simp only [Typed1.blockVars] at h₃ h₄
+  simp only [stmtRefs, List.mem_append] at h₅
+  exact ⟨⟨h₁.1.1.1, h₂.1, fun s hs => h₅ s (.inl hs)⟩, ⟨h₁.1.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inr hs)⟩⟩
+
+/-- A `case` or `default` label's statement. -/
+theorem GoodS.label {s t : Stmt} {lo hi : Int} (hl : s = .case lo hi t ∨ s = .default t) (h : GoodS P a B s) : GoodS P a B t := by
+  obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := h
+  rcases hl with rfl | rfl <;>
+  · simp only [Typed1.stmt, scS, Typed1.blockVars, stmtRefs] at h₁ h₂ h₃ h₄ h₅
+    exact ⟨h₁, h₂, h₃, h₄, h₅⟩
+
 /-- `GoodS` depends on the activation only through its function. -/
 theorem GoodS.congr {a' : Act} {s : Stmt} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (h : GoodS P a B s) :
     GoodS P a' B s := by
@@ -266,12 +286,13 @@ theorem GoodK.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
       GoodK.congr hb hf (k := k) (fun x hx => hl x (List.mem_append_right _ hx)) hk⟩
   | _, .loopDo _ _ k, hl, h => ⟨h.1.congr hb hf, GoodK.congr hb hf (k := k) hl h.2⟩
   | _, .loopFor _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodK.congr hb hf (k := k) hl h.2⟩
+  | _, .endSwitch k, hl, h => GoodK.congr hb hf (k := k) hl h
 
 theorem GoodC.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (h : GoodC L P a B c) :
     GoodC L P a' B c := by
   cases c with
   | ite => exact ⟨h.1.congr hb hf, h.2.congr hb hf⟩
-  | whileCond | doCond | forCond | forStep => exact GoodS.congr hb hf h
+  | whileCond | doCond | forCond | forStep | switchCond => exact GoodS.congr hb hf h
   | _ => exact h
 
 /-! ### Variables of the activation -/

@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.SimStmtCtl
 # Step lemmas: statements that start a full expression
 
 A statement that starts a full expression (`C.Step.exprS`, `iteS`,
-`retSome`, `initStore`, `whileS`) moves C to the expression state, which
+`retSome`, `initStore`, `whileS`, `switchS`) moves C to the expression state, which
 matches the target's code (`Start`, `ExprFacts.start`). The target's
 step from there is the expression match's (`ExprFacts.step`, or, at a
 call instruction, `CallH`), whose hand-offs back to the statements
@@ -17,8 +17,8 @@ statement step lemmas apply again (`StmtIH`): `expr_dispatch`,
 `start_stay`. A `while` starts its condition with the target's `loop`
 step (`while_step`); `return;` returns with it (`retNone_step`). The
 other loops (`doWhile_run`, `forTest_run`, `forNone_run`, `enter_run`,
-`null_ahead`) and `break` and `continue` (`brk_run`, `cont_run`) are
-here too.
+`null_ahead`), `break` and `continue` (`brk_run`, `cont_run`) and the
+`case` and `default` labels (`case_run`, `dflt_run`) are here too.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -128,6 +128,48 @@ theorem retSome_run (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps
   refine start_stay F hS hcall IH .retSome hA hX hV (by rw [h1, h2]; simpa [flatS] using Start.ret (G := a'.ctx us) hl hk)
     hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
+
+/-- **`switch`**: C starts the controlling expression, whose lowered
+code is followed by the lowered `switch`. -/
+theorem switch_run (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIH (F.EM ps us) ps us E n) {log i S K a' stk' m' ex body k a stk m l t' P X n₀ sc v n₁ b n₂ L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body)
+    (hv : SwV X ex n₀ sc v n₁) (hb : LowS X.switchBody body n₁ b n₂) (hk : LowK X k L B)
+    (hc : cfg S K = (flatS (.seq sc (.switch v.2.2 b)) ++ L, B))
+    (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkR (F.EM ps us) ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (hlt : CMeas (.stmt (.switch ex body) k a stk m) ≤ n) (hinv : Inv ps (.stmt (.switch ex body) k a stk m))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (F.EM ps us) ps us E i (.stmt (.switch ex body) k a stk m, log) l t' := by
+  cases hv with
+  | mk hl =>
+  rw [flatS, (lowR_atoms hl).seqList] at hc
+  obtain ⟨h1, h2⟩ := cfg_eq_parts hc
+  refine start_stay F hS hcall IH .switchS hA hX hV
+    (by rw [h1, h2]; simpa [flatS] using Start.switchCond (G := a'.ctx us) hl hb hk) hm hi hstk hd ?_ hinv h
+  simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
+
+/-- **A `case` label**: both go on with the labelled statement. -/
+theorem case_run {EM : EMatch} {log i S K a' stk' m' lo hi t k a stk m l t' P X n₀ b n₁ lb L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body) (ht : LowS X t n₀ b n₁) (hk : LowK X k L B)
+    (hc : cfg S K = (.case lb lo hi b :: L, B)) (hm : MemEq m m') (hstk : StkR EM ps us stk stk')
+    (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt (.case lo hi t) k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  cases h
+  exact reach_step .caseS (.stmt (i := meas b K) hA hX hV (.run ht hk (by rw [cfg, hK]) hm) (Nat.le_refl _) hstk hd)
+
+/-- **A `default` label**: both go on with the labelled statement. -/
+theorem dflt_run {EM : EMatch} {log i S K a' stk' m' t k a stk m l t' P X n₀ b n₁ lb L B}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hV : X.vars = funcVars a.body) (ht : LowS X t n₀ b n₁) (hk : LowK X k L B)
+    (hc : cfg S K = (.dflt lb b :: L, B)) (hm : MemEq m m') (hstk : StkR EM ps us stk stk')
+    (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach EM ps us E i (.stmt (.default t) k a stk m, log) l t' := by
+  obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
+  cases h
+  exact reach_step .defaultS (.stmt (i := meas b K) hA hX hV (.run ht hk (by rw [cfg, hK]) hm) (Nat.le_refl _) hstk hd)
 
 /-- **`return;`**: both return no value. -/
 theorem retNone_run {EM : EMatch} {log i S K a' stk' m' k a stk m l t' P X L B}
@@ -288,7 +330,7 @@ theorem null_ahead (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps 
   generalize hL : ([] : List St) = L at hk
   generalize hB : Lc.Cont.block K₀ = B at hk
   cases hk with
-  | seq => exact hlk.elim
+  | seq | endSwitch => exact hlk.elim
   | stop | endBlock => cases hB
   | @loopWhile X₀ _ _ _ n₀ test n₁ b n₂ K' _ hk' ht hb hK₀ =>
     cases hB

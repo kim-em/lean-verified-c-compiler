@@ -61,6 +61,24 @@ nothing of alignments), is now `Bounds1`'s (`bounds1.align`). A further
 gap is known and filed: `Slice1` checks the declarations its own
 references reach, `Typed1` those of `C.usedSyms`.
 
+**Callers of the AST API check `WellTyped` first** (PR #69, Codex round
+1). The theorems are about the semantics of the AST they are given, but
+that AST stands for a C program only if it satisfies the constraints the
+frontend checks: for `switch`, that the controlling expression is
+promoted (6.8.4.2p5), that `case` and `default` labels are only inside a
+`switch` (6.8.1p2), and that no two `case` values of one `switch` are
+equal and there is at most one `default` (6.8.4.2p3). `Typed1` checks only
+that every `case` value is a value of the controlling type; a hand-built
+AST with a stray `case`, duplicate labels or an unpromoted `unsigned
+char` controller passes `Compile.sourceCheck` and `Compile.compileUnit`,
+and is compiled correctly with respect to the semantics' rules
+(`selectCase` takes the first match), but those rules then describe no C
+program. The driver runs the frontend's checker
+(`CFrontend.Check.checkWellTyped`) on every unit before the intake
+(`Driver.frontendSlice1`); any other caller of `sourceCheck` or
+`compileUnit` must do the same. (TODO, issue #72: check these
+constraints in `Typed1` itself, so the API boundary enforces them.)
+
 ## 1. Lean
 
 - **The Lean kernel**, at the toolchain in `lean-toolchain`
