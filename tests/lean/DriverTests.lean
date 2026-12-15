@@ -1490,18 +1490,35 @@ def elabUnitIn? (d : CFrontend.Dialect) (src : String) : Option CFrontend.Ast.Pr
   let (p, ds') := CFrontend.Elab.elaborate { dialect := d } sys tu
   if ds'.any (·.severity == .error) then none else some p
 
-/-- Issue #111: the known gap, pinned. Under strict C17 (`-std=c17`, no
-GNU extensions, so the specifier can only be `_Alignas`), `_Alignas(4)`
-declared against `_Alignas(8)` defined is undefined (C17 6.7.5p7), and
-the link check accepts it: the units keep only the effective alignment
-(kim-em/lean-c-frontend#111 asks for the specifier). When the frontend
-records it, this test is to change with the check. -/
+/-- Issue #111: the known gap, pinned. Under strict C17 (`-std=c17`),
+`_Alignas(4)` declared against `_Alignas(16)` defined is undefined (C17
+6.7.5p7), and the link check accepts it: the units keep only the
+effective alignment, not which specifier was written
+(kim-em/lean-c-frontend#111 asks for the specifier). The frontend
+accepts GNU's `aligned` in this mode too (`gnu := false` does not refuse
+it), so the dialect does not settle the specifier either (issue #121).
+The units are in the slice (tests/link-units/align-arr-decl-4.c, using
+`a`, declared `int a[4]`, and its definition), so it is a link the driver could
+see. When the frontend records the specifier, this test is to change
+with the check. -/
+def alignArrDef : String := "_Alignas(16) int a[4]; int main(void) { return 0; }"
+
 theorem link_align_c17_gap : True := by
   run_tac do
-    let decl ← alignDecl "4"
-    let r := ([decl, alignDef "_Alignas(8)"].mapM (elabUnitIn? ⟨.c17, false⟩)).map fun ps =>
-      (CLinkCheck.problem ps).isNone
-    expectEq r (some true)
+    let decl ← linkUnit "align-arr-decl-4"
+    let r := ([decl, alignArrDef].mapM (elabUnitIn? ⟨.c17, false⟩)).map fun ps =>
+      (ps.all fun p => (VerifiedCC.Frontend.Slice.check p).isEmpty, (CLinkCheck.problem ps).isNone)
+    expectEq r (some (true, true))
+  trivial
+
+/-- Issue #121: `coreProblem` names the link's own target, not a fixed
+one. -/
+theorem core_problem_target : True := by
+  run_tac do
+    let some p := elabUnit? "int main(void) { return 0; }" | throwError "the unit does not elaborate"
+    let L0 : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := [p] }
+    let L : VerifiedCC.C.Linked := { L0 with target := { L0.target with name := "t9" } }
+    expectEq (CLinkCheck.coreProblem L) (some "a unit was not elaborated for t9")
   trivial
 
 /-- An unused declaration that reaches an enumerated member, which the
@@ -1589,6 +1606,17 @@ theorem enum_units_once : True := by
     expectEq (L.syms.all (CLinkCheck.enumOK L)) true
   trivial
 
+/-- Issue #121: the guard walks every unit, not only the first. The
+first unit defines `f` with `struct in` incomplete, so its walk is
+clean; the second declares `f` (unused) with `struct in` holding an
+enumerated member, so only its walk fails. -/
+theorem enum_second_unit : True := by
+  run_tac expectEq (wfLinks? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some (true, false))
+  run_tac expectEq (links? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some false)
+  run_tac expectEq ((["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl].mapM elabUnit?).map
+    fun ps => (countedWalks { target := CFrontend.Target.x86_64_linux, units := ps }).1) (some false)
+  trivial
+
 /-- Issue #111: when the units pass `wfCore`, `problem` runs only the
 enumerated-type guard and its diagnosis (`enumProblem`), not `symOK`
 over every symbol again. -/
@@ -1623,10 +1651,25 @@ keeps it out of the driver's links. -/
 def enumRetCall : String := "enum e { A }; enum e f(void); int main(void) { return f(); }"
 def enumRetDef : String := "enum d { B, C }; enum d f(void) { return C; }"
 
+/-- The intake's refusals of `u`, as (id, message). -/
+def sliceMsgs? (u : String) : Option (List (String × String)) :=
+  (elabUnit? u).map fun p => (VerifiedCC.Frontend.Slice.check p).toList.map fun r => (r.id, r.message)
+
+/-- Whether some refusal of `u` has the id `id` and a message starting
+with `pre`. -/
+def refusedWith? (u id pre : String) : Option Bool :=
+  (sliceMsgs? u).map (·.any fun (i, m) => i == id && m.startsWith pre)
+
 theorem link_enum_signature_gap : True := by
   run_tac expectEq (wfLinks? [enumRetCall, enumRetDef]) (some (true, true))
-  run_tac expectEq ((enumIds? enumRetCall).map (·.contains "slice.type")) (some true)
-  run_tac expectEq ((enumIds? enumRetDef).map (·.contains "slice.type")) (some true)
+  -- Issue #121: the refusals for the enumerated types themselves, not
+  -- only the id, which `return C;` (a conversion of an enumerated
+  -- value) also produces: the call's type, and `f`'s result type.
+  run_tac expectEq (refusedWith? enumRetCall "slice.type" "a call has type 'an enumerated type'") (some true)
+  run_tac expectEq (refusedWith? enumRetDef "slice.type" "the result of 'f' has type 'an enumerated type'") (some true)
+  -- Unused, the prototype is not refused: it is left to the link check,
+  -- and the definition it links with is refused.
+  run_tac expectEq (sliceMsgs? "enum e { A }; enum e f(void); int main(void) { return 0; }") (some [])
   trivial
 
 /-! Separate links (#57): a unit record reads back as written

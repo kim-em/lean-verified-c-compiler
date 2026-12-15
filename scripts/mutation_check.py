@@ -7668,5 +7668,22 @@ MUTATIONS += [
 ]
 
 
+# Issue #121 (Codex round 1 on PR #120): coreProblem names the link's
+# target, and the enumerated-type guard walks every unit, not the first.
+MUTATIONS += [
+    dict(id="i121-core-target-fixed",
+         what="CLinkCheck.coreProblem: names x86_64-linux whatever the link's target",
+         file="Driver/CLinkCheck.lean",
+         hunks=[('    some s!"a unit was not elaborated for {L.target.name}"\n',
+                 '    some "a unit was not elaborated for x86_64-linux"\n')],
+         test=(DTESTS, "core_problem_target")),
+    dict(id="i121-walk-first-unit",
+         what="CLinkCheck.enumWalks: only the first unit is walked",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("  L.units.zipIdx.map fun (P, u) =>\n",
+                 "  (L.units.zipIdx.take 1).map fun (P, u) =>\n")],
+         test=(DTESTS, "enum_second_unit")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
