@@ -147,6 +147,20 @@ theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m
 theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
     RedInSlice T (.op (.builtin .unreachable args) ty []) := ⟨by simp, trivial⟩
 
+/-- A builtin without a semantics (here `__builtin_memcpy`) does not
+evaluate its operands: it has no `Red` step at all, so an execution that
+reaches it is stuck, even if an operand would be undefined
+(`__builtin_memcpy(d, s, 1 / n)` with `n` zero). The builtins with a
+semantics unfold to their operands. -/
+theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
+    (loc : SrcPos) (m m' : Mem) (r : RExpr) :
+    kidsOf (.builtin .memcpy args) = none ∧ kidsOf (.builtin (.popcount 32) args) = some args.toList ∧
+      ¬ Red X (.src (.mk (.builtin .memcpy args) ty cat loc)) m r m' := by
+  refine ⟨rfl, rfl, ?_⟩
+  intro h
+  cases h with
+  | unfold hk => cases hk
+
 /-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
 
 def tableTy : QualType := .mk (.array intTy (.fixed 4)) {} none

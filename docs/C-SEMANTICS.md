@@ -522,7 +522,10 @@ behaviour*). `__builtin_expect(e, c)` (the value of `e`, converted to
 never reach the semantics: the frontend elaborates them to a conversion
 and to constants. The other builtins (`__builtin_trap`, the varargs,
 floating, `memcpy` and overflow-checking ones) are outside the slice
-(`Slice1`, `slice1.expr`). Semantics tests: `VerifiedCC/C/SemTests.lean`
+(`Slice1`, `slice1.expr`), and outside the semantics too: `kidsOf`
+(`builtinKids`) does not unfold them, so their operands are not evaluated and an execution
+that reaches one is stuck, not undefined in an operand
+(`unsupported_builtin_stuck`). Semantics tests: `VerifiedCC/C/SemTests.lean`
 (*Byte swaps and bit counts*); end to end, `tests/slice1/accept/builtins.c`.
 
 ## Structures and unions (`Value.lean`, `Red.member`, milestone 4)

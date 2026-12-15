@@ -57,12 +57,17 @@ theorem callee_kid {Y : Typed1.Ctx} {k e ty c l} (h : Typed1.callee Y (.mk (.con
   · next heq => cases heq; simpa [Typed1.lvalue] using h
   · cases h
 
+/-- A builtin that unfolds evaluates its arguments. -/
+theorem builtinKids_eq {b : Builtin} {args : Array Ast.Expr} {es : List Ast.Expr}
+    (h : C.builtinKids b args = some es) : es = args.toList := by
+  cases b <;> simp [C.builtinKids] at h <;> exact h.symm
+
 /-- The operands of a typed node are typed. -/
 theorem srcT_kids {Y : Typed1.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk : C.kidsOf n = some es) :
     ∀ e ∈ es, SrcT Y e := by
   rcases h with h | h | h
   · simp only [Typed1.expr] at h
-    cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> subst hk
+    cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk)
     case call =>
       simp only [Typed1.node', Bool.and_eq_true] at h
       intro x hx
@@ -73,6 +78,7 @@ theorem srcT_kids {Y : Typed1.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk
       unfold Typed1.node' at h
       cases k <;> simp_all [SrcT]
     case builtin b args =>
+      obtain rfl := builtinKids_eq hk
       rcases args with ⟨_ | ⟨e, _ | ⟨_, _⟩⟩⟩
       · simp
       · simp only [Typed1.node', Bool.and_eq_true] at h
@@ -81,9 +87,9 @@ theorem srcT_kids {Y : Typed1.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk
     all_goals first
       | (rename_i k _; cases k) <;> simp_all [Typed1.node', SrcT]
       | simp_all [Typed1.node', SrcT]
-  · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;>
+  · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk) <;>
       simp_all [Typed1.lvalue, SrcT]
-  · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> subst hk <;>
+  · cases n <;> simp only [C.kidsOf, Option.some.injEq, reduceCtorEq] at hk <;> (try subst hk) <;>
       first
         | exact fun x hx => by simp at hx; subst hx; exact .inr (.inl (callee_kid h))
         | simp_all [Typed1.callee]

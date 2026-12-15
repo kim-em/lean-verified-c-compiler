@@ -713,6 +713,12 @@ theorem dec_call {nd ty kf ks n cc callee n₁ ca vs n₂ s r n'} (hcal : MCalle
         simpa using hmk ρ' m' e ks c ca h (hargs.src_any hsrc) (.inr hsrc)
     simpa using this
 
+/-- A builtin the lowering computes unfolds to its operand. -/
+theorem kidsOf_bitExpr {b : Builtin} {e : Ast.Expr} {w : Bits} {s : Bool} {v : Expr (.int w s)} {r : AExpr}
+    (hb : BitOps.bitExpr? b v = some r) : C.kidsOf (.builtin b ⟨[e]⟩) = some [e] := by
+  obtain ⟨-, -, hw⟩ := Proof.Lower.BitOps.bitExpr?_ty hb
+  cases b <;> simp [BitOps.widthOf] at hw <;> rfl
+
 theorem dec_unfold {nd ty c l es lo code P} (hk : C.kidsOf nd = some es) (hg : GE L a (.mk nd ty c l))
     (ht : SrcT Y (.mk nd ty c l))
     (d : GR L a (.op nd ty (es.map .src)) → TR Y (.op nd ty (es.map .src)) →
@@ -796,7 +802,7 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
     dec_convInt hk (.src h) hs (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .unary h hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_unary (.src h) hk (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .builtin h hb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+  | _, _, _, _, _, .builtin h hb, _, hg, ht => dec_unfold (kidsOf_bitExpr hb) hg ht fun gg tt =>
     dec_builtin (.src h) hb (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .unreachable, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, .logNot h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>

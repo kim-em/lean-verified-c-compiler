@@ -151,6 +151,14 @@ happen before either call. -/
 def KidsConflict (kids : List RExpr) : Prop :=
   ∃ (i j : Nat) (ki kj : RExpr), i ≠ j ∧ kids[i]? = some ki ∧ kids[j]? = some kj ∧ Conflict ki.touched kj.touched
 
+/-- The operands of a builtin, if it has a semantics (the byte swaps, the
+bit counts and `__builtin_unreachable`). Another builtin's operands are
+not evaluated, so an execution that reaches it is stuck, not undefined
+behaviour in an operand. -/
+def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
+  | .bswap _, args | .clz _, args | .ctz _, args | .popcount _, args | .unreachable, args => some args.toList
+  | _, _ => none
+
 /-- The operands of a node, in order, that are evaluated before the node
 itself (for a sequenced operator, only the first). `none` for the leaves,
 which have their own rules, and for the nodes outside the slice. -/
@@ -161,7 +169,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
   | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
   | .call f args _ => some (f :: args.toList)
-  | .builtin _ args => some args.toList
+  | .builtin b args => builtinKids b args
   | _ => none
 
 /-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated
