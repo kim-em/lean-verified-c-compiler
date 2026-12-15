@@ -459,6 +459,10 @@ def run(d):
     t("lexical slice check: +bits programs are in the first slice with --allow bits, and refused without",
       all(not check_slice1.check(x, ("bits",)) for x in bits)
       and all(check_slice1.check(x, ()) for x in bits if "__builtin_" in x))
+    big = [gen_slice1.generate(s, gen_slice1.parse_features("+bits,+loops,+switch"), "large") for s in (27, 61, 95)]
+    t(f"generator: at most {gen_slice1.BITS_CAP} byte swaps and bit counts in a unit (seed 27 had 29, issue #92)",
+      all(len(re.findall(r"__builtin_", x)) <= gen_slice1.BITS_CAP for x in big)
+      and len(re.findall(r"__builtin_", big[0])) == gen_slice1.BITS_CAP)
     t("difftest: +bits allows the builtins in the lexical check",
       difftest.Config(["gcc"], gen_slice1.parse_features("+bits"), "small", 10, [], None, d).lexical_allow() == ("bits",))
 

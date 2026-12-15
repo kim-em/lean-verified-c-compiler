@@ -369,7 +369,9 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
   | _, _, _, .builtin b ⟨[e]⟩, h₁, h₂, h₃ => by
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     simp only [scN, scArgs, scList, Bool.and_true] at h₂
-    exact ge_one rfl (.inl (bit_nodeInSlice h₁.2)) rfl
+    have hk : kidsOf (.builtin b ⟨[e]⟩) = some [e] := by
+      cases b <;> simp_all [kidsOf, builtinKids, Typed1.bitBuiltinOk]
+    exact ge_one hk (.inl (bit_nodeInSlice h₁.2)) rfl
       (ge_expr hc e h₁.1 h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
   | _, _, _, .builtin b ⟨[]⟩, h₁, _, _ => by
     simp only [Typed1.node', Bool.and_eq_true] at h₁

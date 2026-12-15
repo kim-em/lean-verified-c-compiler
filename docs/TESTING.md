@@ -193,7 +193,10 @@ right, so that the enclosing arithmetic, which it may make unsigned,
 wraps rather than overflows. They are rarer than the other operators:
 each lowers to a tree of up to 64 terms (`Compile/BitOps.lean`), and a
 program with many of them links too slowly with the image check for the
-harness's timeout (the check's call-target pass is quadratic, issue #70). The lexical check admits the builtins only
+harness's timeout (the check's call-target pass is quadratic, issue #70),
+so a unit has at most 16 of them (`BITS_CAP`; seed 27 at `--size large`
+with `+bits,+loops,+switch` had 29, and its checked link took over 125 s,
+issue #92). The lexical check admits the builtins only
 with `--allow bits` (`difftest.py` passes it for `+bits`). The quick mode runs the compiler
 under test on all four (`+loops`, `+switch,+loops`, `+goto,+switch,+loops`
 and `+bits,+loops,+switch`). `gen_slice1.py --list-features` lists all
