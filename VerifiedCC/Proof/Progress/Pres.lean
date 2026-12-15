@@ -22,7 +22,7 @@ open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.C
 variable {L : Linked} {E : EnvSpec}
 
 theorem goodS_null {P : Program} {a : Act} {B : List String} : GoodS P a B .null :=
-  ⟨rfl, rfl, by simp [Typed1.blockVars], by simp [Typed1.blockVars], by simp [stmtRefs], by simp [Typed1.gotoNames]⟩
+  ⟨rfl, rfl, by simp [Typed.blockVars], by simp [Typed.blockVars], by simp [stmtRefs], by simp [Typed.gotoNames]⟩
 
 /-- A statement other than the end `.null` of a `.stop` continuation runs
 in a `GoodK` one. -/
@@ -32,11 +32,11 @@ theorem goodK_of {P : Program} {a : Act} {B : List String} {s : Stmt} {k : Cont}
 
 macro "nostop" : tactic => `(tactic| (rintro ⟨h1, h2⟩; first | (cases h1; done) | (cases h2; done)))
 
-/-- A new full expression: `Typed1`-typed, scoped, using the unit's
+/-- A new full expression: `Typed`-typed, scoped, using the unit's
 globals. -/
 theorem src_ok (hU : Units L) {P : Program} {a : Act} {B : List String} {k : Cont}
     (hP : L.units[a.unit]? = some P) (hk : GoodK P a B k) {e : Ast.Expr}
-    (h : Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) :
+    (h : Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) :
     GR L a (.src e) ∧ (RExpr.src e).holes = 0 ∧ NotLv (.src e) :=
   ⟨.src (ge_expr (sctx hU hP hk) e h.1 h.2.1 h.2.2), rfl, notLv_of_expr h.1⟩
 
@@ -53,7 +53,7 @@ theorem def_noVolParam (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  exact Typed1.func_noVolParam (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+  exact Typed.func_noVolParam (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
 
 /-- **Entering a function** of the units, by a call or a callback. -/
 theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
@@ -94,7 +94,7 @@ theorem GoodStep.zero {P : Program} {a : Act} {B : List String} {ty sty : QualTy
     (hs : subobject Target.x86_64_linux P.composites ty path.toList = some (off, sty)) :
     hasVolatile sty = false := by
   obtain ⟨h₁, -, -⟩ := h
-  simp only [Typed1.initStep] at h₁
+  simp only [Typed.initStep] at h₁
   have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
   rw [hT, show (ctxOf P a).P.composites = P.composites from rfl, hs] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁; exact h₁.2
@@ -102,10 +102,10 @@ theorem GoodStep.zero {P : Program} {a : Act} {B : List String} {ty sty : QualTy
 theorem GoodStep.store {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
     {e : Ast.Expr} {off : Nat} (h : GoodStep P a B ty (.store path e))
     (hs : subobject Target.x86_64_linux P.composites ty path.toList = some (off, sty)) :
-    (Slice1.QualType.slice? sty).isSome = true ∧
-      (Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) := by
+    (Slice.QualType.slice? sty).isSome = true ∧
+      (Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) := by
   obtain ⟨h₁, h₂, h₃⟩ := h
-  simp only [Typed1.initStep] at h₁
+  simp only [Typed.initStep] at h₁
   have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
   have hP : (ctxOf P a).P = P := rfl
   rw [hT, hP, hs] at h₁

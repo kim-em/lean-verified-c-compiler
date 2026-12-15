@@ -143,8 +143,8 @@ q="'"
 # Driver/Overflow, Driver/BoolInit, PR #53), which say they are outside
 # the verified subset.
 driver_refusal="^lean-cc: .+: .*outside the verified subset([ :;(]|$)"
-clean_line="$driver_refusal|^lean-cc: note: |^lean-cc: .+: outside the first slice \\([0-9]+ reasons? above\\)$|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: [0-9]+ of [0-9]+ C inputs? rejected$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
-rejection_line="$driver_refusal|^lean-cc: .+: outside the first slice \\(|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
+clean_line="$driver_refusal|^lean-cc: note: |^lean-cc: .+: outside the (first )?slice \\([0-9]+ reasons? above\\)$|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: [0-9]+ of [0-9]+ C inputs? rejected$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
+rejection_line="$driver_refusal|^lean-cc: .+: outside the (first )?slice \\(|^lean-cc: .+: rejected by lean-c-frontend$|^lean-cc: ${q}[^${q}]+${q} is not supported:? +[^[:space:]]|^lean-cc: unsupported option ${q}[^${q}]+${q} \\([^[:space:])]"
 # Lines that are a bug of lean-cc, or a failure of its infrastructure
 # (the external preprocessor stopped, crashed or could not be probed;
 # the host gcc failing a query), wherever they appear and whatever the
@@ -170,7 +170,10 @@ host_fail_line="^lean-cc: '[^']+' failed with exit status 1$"
 # (CMake's compiler identification runs the compiler with no argument).
 probe_fail_line="$host_fail_line|^lean-cc: no input files$"
 # The intake's reason ids, and any diagnostic id.
-intake_id='\[(slice1|bounds1|names1|typed1|scoped1)\.[a-z0-9.-]*\]'
+# The old spellings too (slice1.*, ..., and "outside the first slice"), for
+# one milestone: the compiler under test may be an older lean-cc
+# (docs/DRIVER.md, *Stable ids*).
+intake_id='\[(slice1?|bounds1?|names1?|typed1?|scoped1?)\.[a-z0-9.-]*\]'
 diag_id='\[[a-z0-9]+\.[a-z0-9.-]+\]$'
 
 # record_problem REC MODE ALLOW: why the failing (status 1) record REC is
@@ -183,7 +186,7 @@ record_problem() {
   local r=$1 allow=$3 err="$1.err" want have
   if ! grep -qE "$rejection_line" "$err"; then echo "failed with no rejection: $(grep -m1 . "$err")"; return; fi
   if grep -E '^lean-cc: ' "$err" | has -vE "$clean_line"; then grep -E '^lean-cc: ' "$err" | grep -vE "$clean_line" | head -1; return; fi
-  want=$(grep -oE "outside the first slice \\([0-9]+ reasons? above\\)" "$err" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')
+  want=$(grep -oE "outside the (first )?slice \\([0-9]+ reasons? above\\)" "$err" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')
   have=$(grep -E ": error: .*$intake_id\$" "$err" | grep -c .)
   [ "$want" -eq "$have" ] || { echo "its slice summaries count $want reasons, but it reports $have"; return; }
   if grep -qE '^lean-cc: .+: rejected by lean-c-frontend$' "$err" \
@@ -273,7 +276,7 @@ clean_failure() {
   if [ "$brc" -eq 124 ] || [ "$brc" -gt 128 ]; then fail "$name: the build was stopped (exit status $brc: a timeout or a signal)"; return; fi
   if ! check_invocations "$name" "$dir" build "$allow"; then fail "$name: ${CI_BAD#; }"; return; fi
   if [ "$CI_FAILED" -eq 0 ]; then fail "$name: the build failed (exit status $brc) with no failing lean-cc invocation"; return; fi
-  units=$(grep -cE "^lean-cc: .+: outside the first slice \(" "$all")
+  units=$(grep -cE "^lean-cc: .+: outside the (first )?slice \(" "$all")
   feunits=$(grep -cE "^lean-cc: .+: rejected by lean-c-frontend$" "$all")
   CF_REFUSED=$(grep -oE "^lean-cc: '[^']+' is not supported|^lean-cc: unsupported option '[^']+'" "$all" \
     | sed -e "s/^lean-cc: unsupported option '//" -e "s/^lean-cc: '//" -e "s/'.*//" | sort -u | tr '\n' ' ')

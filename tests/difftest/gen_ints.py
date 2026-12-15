@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
-"""Integer-types part of the difftest generator (gen_slice1.py, feature
+"""Integer-types part of the difftest generator (gen_slice.py, feature
 `ints`): functions over every integer type of the intake (_Bool, char,
 signed char, unsigned char, short, unsigned short, int, unsigned, long,
 unsigned long, long long, unsigned long long), with the integer

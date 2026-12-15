@@ -217,7 +217,7 @@ def boolTypedefs (toks : Array Token) : Std.HashSet String :=
 /-- The first token of a structure or union object's initialiser that
 may convert to `_Bool`: a `_Bool` or `typeof` keyword, or a typedef name
 of `bt` (`boolTypedefs`), anywhere, the operands of `sizeof` included
-(refusing more). A member is not of type `_Bool` (`Slice1.memberOk`), so
+(refusing more). A member is not of type `_Bool` (`Slice.memberOk`), so
 an initialiser converts to `_Bool` only by a cast, which names the type
 one of these ways; the initialiser may name objects (`&g`), as an
 integer object's may not. -/

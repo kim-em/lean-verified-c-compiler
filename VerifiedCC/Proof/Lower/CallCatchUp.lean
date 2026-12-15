@@ -27,7 +27,7 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 /-- **The head whose own code starts with a call is a call node.** -/
 theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r₀ n₀') {tail : List St} {i : Instr}

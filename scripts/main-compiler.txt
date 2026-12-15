@@ -31,5 +31,5 @@ exe lean-cc Driver.Main
 pipeline VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Bridge VerifiedCC.Backend
 data VerifiedCC.Backend.X64.Obj
 # The intake's check (`Except CompileError Unit`), run by `-fsyntax-only`
-# and before the compile (`Driver.frontendSlice1`).
+# and before the compile (`Driver.frontendSlice`).
 allow VerifiedCC.Compile.sourceCheck

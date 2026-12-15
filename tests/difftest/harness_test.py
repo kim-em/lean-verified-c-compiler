@@ -21,8 +21,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "abi"))
 import difftest  # noqa: E402
 import gen_abi  # noqa: E402
-import gen_slice1  # noqa: E402
-import check_slice1  # noqa: E402
+import gen_slice  # noqa: E402
+import check_slice  # noqa: E402
 import harness  # noqa: E402
 import reduce as reducer  # noqa: E402
 
@@ -129,8 +129,8 @@ def run(d):
     # --- A program that cannot be started fails the test, never agrees.
     src = os.path.join(d, "prog.c")
     with open(src, "w") as f:
-        f.write(gen_slice1.generate(1, size="small"))
-    cfg = difftest.Config(["gcc"], gen_slice1.parse_features(""), "small", 10, [], None, d, deliver=False)
+        f.write(gen_slice.generate(1, size="small"))
+    cfg = difftest.Config(["gcc"], gen_slice.parse_features(""), "small", 10, [], None, d, deliver=False)
     saved = difftest.observe
     difftest.observe = lambda exe, timeout, env=None, merge=False: {"status": harness.LAUNCH_ERROR, "stdout": b"",
                                                        "stderr": b"Permission denied"}
@@ -148,7 +148,7 @@ def run(d):
         f.write("int f(int x) { return x; }\n")
     for body, want, what in (
             ("exit 0\n", "in", "exit 0 is in the slice"),
-            ('echo "$2:1:1: error: outside the first slice [slice1.type]" >&2\nexit 1\n', "out",
+            ('echo "$2:1:1: error: outside the slice [slice.type]" >&2\nexit 1\n', "out",
              "exit 1 with a diagnostic is a rejection"),
             ("kill -SEGV $$\n", "error", "a death by signal is a checker error"),
             ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
@@ -195,9 +195,9 @@ def run(d):
     cfgi = difftest.Config(fault, frozenset(), "small", 10, [], unsup, d, runtime="none", deliver=False)
     t("corpus: a difference from gcc under an inconclusive verdict is interp-inconclusive, not disagree",
       difftest.classify(p, cfgi, os.path.join(d, "w-inc"))["class"] == "interp-inconclusive")
-    cfgg = difftest.Config(fault, gen_slice1.parse_features(""), "small", 10, [], unsup, d, deliver=False)
+    cfgg = difftest.Config(fault, gen_slice.parse_features(""), "small", 10, [], unsup, d, deliver=False)
     with open(src, "w") as f:
-        f.write(gen_slice1.generate(4, size="small"))  # sub-as-add disagrees on seed 4
+        f.write(gen_slice.generate(4, size="small"))  # sub-as-add disagrees on seed 4
     t("generated: a difference from gcc is a disagreement even under an inconclusive verdict",
       difftest.classify(src, cfgg, os.path.join(d, "w-gen"))["class"] == "disagree")
 
@@ -373,15 +373,15 @@ def run(d):
 
     # --- Slice diagnostics: paths with spaces; the probe's rejection rule.
     sp = wfile("has space.c", "int f(int x) { return x; }\n")
-    chk = script(d, "chk-space", 'echo "$2:1:1: error: outside the first slice [slice1.type]" >&2\nexit 1\n')
+    chk = script(d, "chk-space", 'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nexit 1\n')
     t("slice check: a rejection of a path with a space is a rejection", harness.slice_check([chk], sp)[0] == "out")
     chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
-                 'echo "$2:1:1: error: outside the first slice [slice1.type]" >&2\nkill -SEGV $$\n')
+                 'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -SEGV $$\n')
     t("slice probe: a checker that crashes after a slice diagnostic is broken",
       harness.probe_slice([chk], d)[0] == "broken")
-    cfgf = difftest.Config(["gcc"], gen_slice1.parse_features("+fnptr"), "small", 10, [], None, d)
-    fp = wfile("fp.c", gen_slice1.generate(3, gen_slice1.parse_features("+fnptr"), "small"))
-    t("lexical slice check: function pointers are outside the first slice even with +fnptr",
+    cfgf = difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d)
+    fp = wfile("fp.c", gen_slice.generate(3, gen_slice.parse_features("+fnptr"), "small"))
+    t("lexical slice check: function pointers are outside the slice even with +fnptr",
       re.search(r"\(\*\w+\)\(", open(fp).read()) and difftest.membership(fp, cfgf)[0] == "out")
 
     # --- A slice-check error is not reduced.
@@ -401,7 +401,7 @@ def run(d):
 
     # --- The generator: the slice's features, no function pointers, and
     #     a fresh budget for every top-level call.
-    texts = [gen_slice1.generate(s, size=z) for s in range(40) for z in ("small", "medium")]
+    texts = [gen_slice.generate(s, size=z) for s in range(40) for z in ("small", "medium")]
     t("generator: default programs have no function pointers",
       not any(re.search(r"\(\*\w+\)\(", x) or "dt_apply" in x for x in texts))
     for what, pat in (("arrays", r"\w+\[dt_idx\("), ("pointer arithmetic", r"\(\w+ \+ \d+\)"),
@@ -420,16 +420,16 @@ def run(d):
     t("generator: main resets the call budget before every top-level call", ok)
     t("generator: default programs have no do, for, break or continue",
       not any(re.search(r"\b(do|for|break|continue)\b", x) for x in texts))
-    loops = [gen_slice1.generate(s, gen_slice1.parse_features("+loops"), "medium") for s in range(40)]
+    loops = [gen_slice.generate(s, gen_slice.parse_features("+loops"), "medium") for s in range(40)]
     for what, pat in (("do-while", r"\} while \("), ("for with a step", r"for \(; .*; lc\d+ = lc\d+ - 1\)"),
                       ("for (;;)", r"for \(;;\)"), ("break", r"^\s+break;"), ("continue", r"^\s+continue;")):
         n = sum(1 for x in loops if re.search(pat, x, re.M))
         t(f"generator: {what} occurs with +loops ({n} of {len(loops)})", n >= len(loops) // 4)
     t("lexical slice check: +loops programs are in the first slice",
-      all(not check_slice1.check(x, ()) for x in loops))
+      all(not check_slice.check(x, ()) for x in loops))
     t("generator: default programs have no switch, case or default",
       not any(re.search(r"\b(switch|case|default)\b", x) for x in texts))
-    sws = [gen_slice1.generate(s, gen_slice1.parse_features("+switch,+loops"), "medium") for s in range(40)]
+    sws = [gen_slice.generate(s, gen_slice.parse_features("+switch,+loops"), "medium") for s in range(40)]
     for what, pat in (("switch", r"^\s+switch \("), ("case", r"^\s+case -?\d+: \{"), ("default", r"^\s+default: \{"),
                       ("break after a label's block", r"^\s+\}\n\s+break;")):
         n = sum(1 for x in sws if re.search(pat, x, re.M))
@@ -438,10 +438,10 @@ def run(d):
       all(re.match(r"^\s+(case -?\d+|default): \{$", ln) for x in sws for ln in x.splitlines()
           if re.match(r"^\s+(case|default)\b", ln)))
     t("lexical slice check: +switch programs are in the first slice",
-      all(not check_slice1.check(x, ()) for x in sws))
+      all(not check_slice.check(x, ()) for x in sws))
     t("generator: default programs have no goto",
       not any(re.search(r"\bgoto\b", x) for x in texts))
-    gts = [gen_slice1.generate(s, gen_slice1.parse_features("+goto,+switch,+loops"), "medium") for s in range(40)]
+    gts = [gen_slice.generate(s, gen_slice.parse_features("+goto,+switch,+loops"), "medium") for s in range(40)]
     goto_back = ("a backward goto (its label on a block, its counter decremented first)",
                  r"^\s+(L\d+): \{\n\s+gc\d+ = gc\d+ - 1;\n(?:.*\n)*?\s+goto \1;")
     goto_sib = ("a forward goto into the start of a sibling block",
@@ -458,7 +458,7 @@ def run(d):
         t(f"generator: {what} occurs with +goto ({n} of {len(gts)})", n >= len(gts) // 4)
     # Issue #87: without nested declarations, the goto variants declare
     # nothing in a nested block but their own counters (gc, and lc of loops).
-    gtn = [gen_slice1.generate(s, gen_slice1.parse_features("+goto,-nested"), "medium") for s in range(40)]
+    gtn = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested"), "medium") for s in range(40)]
     # Issue #113: any declaration, pointers included (`int *p7 = ...`).
     nested_decl = (r"^\s{4,}(?:_Bool|char|short|int|long|signed|unsigned|struct|union|const|volatile)\b"
                    r"[\w *]*?[ *](?!gc\d|lc\d)\w+ *(?:=|;|\[)")
@@ -474,22 +474,22 @@ def run(d):
         n = sum(1 for x in gtn if re.search(pat, x, re.M))
         t(f"generator: {what} occurs with +goto,-nested ({n} of {len(gtn)})", n >= len(gtn) // 4)
     t("lexical slice check: +goto programs are in the first slice",
-      all(not check_slice1.check(x, ()) for x in gts))
+      all(not check_slice.check(x, ()) for x in gts))
     t("generator: default programs have no builtins", not any("__builtin_" in x for x in texts))
-    bits = [gen_slice1.generate(s, gen_slice1.parse_features("+bits"), "medium") for s in range(40)]
+    bits = [gen_slice.generate(s, gen_slice.parse_features("+bits"), "medium") for s in range(40)]
     for what, pat in (("popcount", r"__builtin_popcount"), ("clz", r"__builtin_clzl?l?\("),
                       ("ctz", r"__builtin_ctzl?l?\("), ("bswap", r"__builtin_bswap(16|32|64)\(")):
         n = sum(1 for x in bits if re.search(pat, x))
         t(f"generator: {what} occurs with +bits ({n} of {len(bits)})", n >= len(bits) // 4)
     t("lexical slice check: +bits programs are in the first slice with --allow bits, and refused without",
-      all(not check_slice1.check(x, ("bits",)) for x in bits)
-      and all(check_slice1.check(x, ()) for x in bits if "__builtin_" in x))
-    big = [gen_slice1.generate(s, gen_slice1.parse_features("+bits,+loops,+switch"), "large") for s in (27, 61, 95)]
-    t(f"generator: at most {gen_slice1.BITS_CAP} byte swaps and bit counts in a unit (seed 27 had 29, issue #92)",
-      all(len(re.findall(r"__builtin_", x)) <= gen_slice1.BITS_CAP for x in big)
-      and len(re.findall(r"__builtin_", big[0])) == gen_slice1.BITS_CAP)
+      all(not check_slice.check(x, ("bits",)) for x in bits)
+      and all(check_slice.check(x, ()) for x in bits if "__builtin_" in x))
+    big = [gen_slice.generate(s, gen_slice.parse_features("+bits,+loops,+switch"), "large") for s in (27, 61, 95)]
+    t(f"generator: at most {gen_slice.BITS_CAP} byte swaps and bit counts in a unit (seed 27 had 29, issue #92)",
+      all(len(re.findall(r"__builtin_", x)) <= gen_slice.BITS_CAP for x in big)
+      and len(re.findall(r"__builtin_", big[0])) == gen_slice.BITS_CAP)
     t("difftest: +bits allows the builtins in the lexical check",
-      difftest.Config(["gcc"], gen_slice1.parse_features("+bits"), "small", 10, [], None, d).lexical_allow() == ("bits",))
+      difftest.Config(["gcc"], gen_slice.parse_features("+bits"), "small", 10, [], None, d).lexical_allow() == ("bits",))
 
     # --- The ABI generator: no function pointers; no out-of-bounds pointer.
     abi = [gen_abi.generate(s)[0] for s in range(30)]

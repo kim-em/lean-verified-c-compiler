@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Slice
 
 /-!
 # Compilation errors and options
@@ -12,7 +12,7 @@ error branch of the compiler is one of two kinds (PLAN.md, *Failure
 census*; `docs/COMPLETENESS.md`, lane G):
 
 * `rejected`: a documented rejection, decided by a named source predicate
-  that is a premise of the totality theorem (`InSlice1`, `Bounds1`);
+  that is a premise of the totality theorem (`InSlice`, `Bounds`);
 * `internal`: proved unreachable on every accepted unit. Until the
   milestone-3 passes land, the placeholder passes return this.
 
@@ -25,7 +25,7 @@ namespace VerifiedCC.Compile
 inductive CompileError where
   /-- The unit is outside the supported source domain: the reasons, each
   from a named source predicate. -/
-  | rejected (reasons : Array Frontend.Slice1.Rejection)
+  | rejected (reasons : Array Frontend.Slice.Rejection)
   /-- An internal error of pass `pass`, proved unreachable on accepted
   units (or a placeholder that has not been replaced yet). -/
   | internal (pass : String) (msg : String)

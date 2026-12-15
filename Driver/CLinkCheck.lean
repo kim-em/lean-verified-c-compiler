@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Program
-import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Slice
 
 /-!
 # The source units link: a decision procedure for `C.Linked.WF`
@@ -327,18 +327,18 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
-enumerated type (`Slice1.enumFree`). The semantics compares enumerated
+enumerated type (`Slice.enumFree`). The semantics compares enumerated
 types across units by their table indices (`C.tyCompatIn`), so two
 units whose `struct in` holds different enumerated types at one index
 would pass `C.Linked.WF` (C17 6.2.7p1). The intake refuses this of the
-symbols a unit defines or uses (`Slice1.checkEnumReach`); this refuses
+symbols a unit defines or uses (`Slice.checkEnumReach`); this refuses
 it of the unused declarations of a symbol another unit contributes,
 which `C.Linked.WF` compares too. -/
 def enumOK (L : Linked) (s : Sym) : Bool :=
-  (L.objDecls s).all (fun d => VerifiedCC.Frontend.Slice1.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice1.enumFree
-      (VerifiedCC.Frontend.Slice1.QualType.comps d.2.type)) &&
-    (L.funDecls s).all fun d => VerifiedCC.Frontend.Slice1.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice1.enumFree
-      (VerifiedCC.Frontend.Slice1.FunType.comps d.2.type)
+  (L.objDecls s).all (fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.enumFree
+      (VerifiedCC.Frontend.Slice.QualType.comps d.2.type)) &&
+    (L.funDecls s).all fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.enumFree
+      (VerifiedCC.Frontend.Slice.FunType.comps d.2.type)
 
 /-- The walks of `enumUnitsOK`: one per unit (issue #91), of its table,
 from the combined roots of every declaration in the unit of a symbol of
@@ -350,9 +350,9 @@ def enumWalks (L : Linked) : List (Array Composite × List Nat) :=
   L.units.zipIdx.map fun (P, u) =>
     (P.composites,
       (P.globals.toList.filter fun g => decide (symOf u g.symbol g.linkage ∈ syms)).flatMap
-          (fun g => VerifiedCC.Frontend.Slice1.QualType.comps g.type) ++
+          (fun g => VerifiedCC.Frontend.Slice.QualType.comps g.type) ++
         (P.functions.toList.filter fun f => decide (symOf u f.symbol f.linkage ∈ syms)).flatMap
-          (fun f => VerifiedCC.Frontend.Slice1.FunType.comps f.type))
+          (fun f => VerifiedCC.Frontend.Slice.FunType.comps f.type))
 
 /-- `enumOK` of every symbol of the linked program, with one walk of each
 unit's table (`enumWalks`), not one per declaration: each `reachAll`
@@ -362,7 +362,7 @@ times table entries (1,000 globals over 4,000 structures: 2.5 s against
 at fault once this fails. -/
 def enumUnitsOK (L : Linked) : Bool :=
   (enumWalks L).all fun (cs, roots) =>
-    VerifiedCC.Frontend.Slice1.reachAll cs VerifiedCC.Frontend.Slice1.enumFree roots
+    VerifiedCC.Frontend.Slice.reachAll cs VerifiedCC.Frontend.Slice.enumFree roots
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`

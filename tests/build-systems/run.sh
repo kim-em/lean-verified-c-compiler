@@ -50,7 +50,7 @@
 #    cleanly: judged per lean-cc invocation (the build tools get
 #    copies of lean-cc-wrap.sh as CC and first in PATH, which records each invocation's exit status
 #    and diagnostics), every failing one must be a slice rejection with
-#    its reasons ([slice1.*], ...), a rejection by lean-c-frontend with its
+#    its reasons ([slice.*], ...), a rejection by lean-c-frontend with its
 #    diagnostics, or the refusal of a named option with its reason; a
 #    crash, a signal, a timeout or an internal error is a failure,
 #    whatever else the build reports. Every object and ELF file left in
@@ -192,9 +192,9 @@ else
     else
       decisive_autoconf "$d/native/config.log" > "$d/native/decisive.log"
       if grep -q "checking whether we are cross compiling" "$d/native/decisive.log" \
-         && grep -qE "lean-cc: conftest\.c: outside the first slice" "$d/native/decisive.log" \
+         && grep -qE "lean-cc: conftest\.c: outside the (first )?slice" "$d/native/decisive.log" \
          && grep -q "pointer to a structure or union type" "$d/native/decisive.log"; then
-        pass "autoconf: native configure stops at the cross-compilation check, an expected rejection (its FILE * program, [slice1.type])"
+        pass "autoconf: native configure stops at the cross-compilation check, an expected rejection (its FILE * program, [slice.type])"
       else fail "autoconf: native configure fails, not on the cross-compilation check's slice rejection: $(head -5 "$d/native/decisive.log" | tr '\n' ' ')"; fi
       configure_ok "autoconf: native configure" "$inv_native"
       new_invocations "$d" inv-configure
@@ -398,7 +398,7 @@ if real expat expat-2.6.4 make; then
     # the decisive check's log shows the errors with their ids.
     ids=$(grep -oE ': error: .*\[[a-z0-9]+\.[a-z0-9.-]+\]$' "$d/lean/decisive.log" | grep -oE '\[[a-z0-9.-]+\]$' | sort | uniq -c | awk '{printf " %s(%s)", $2, $1}')
     if grep -q "Expat requires a C99 compiler" "$d/lean/configure.log" && grep -q "option to enable C99 features... unsupported" "$d/lean/configure.log" \
-       && grep -qE "lean-cc: conftest\.c: (outside the first slice|rejected by lean-c-frontend)" "$d/lean/decisive.log" && [ -n "$ids" ]; then
+       && grep -qE "lean-cc: conftest\.c: (outside the (first )?slice|rejected by lean-c-frontend)" "$d/lean/decisive.log" && [ -n "$ids" ]; then
       pass "expat: configure stops at \"Expat requires a C99 compiler\": Autoconf's C99 test program is rejected"
       note "expat: the C99 test program's errors:$ids"
     else fail "expat: configure fails, not on a rejection of its C99 test program: $(tail -2 "$d/lean/configure.log" | tr '\n' ' ')"; fi

@@ -14,10 +14,10 @@ import VerifiedCCSpec.Target.X64.Open
 
 The driver compiles every C input with `Compile.compileUnit`, the function
 both main theorems are about (`Driver/Main.lean`): lean-c-frontend and the
-first-slice intake (`frontendSlice1`), then `compileUnit` with a unit tag
+first-slice intake (`frontendSlice`), then `compileUnit` with a unit tag
 derived from the file's name (`tagOf`), and the asm library's program
 (`Obj.asm`) printed as GNU `as` source. A unit the compiler rejects
-(`CompileError.rejected`: outside the source domain, such as `Bounds1`)
+(`CompileError.rejected`: outside the source domain, such as `Bounds`)
 or fails on (`CompileError.internal`, proved unreachable or owed,
 docs/COMPLETENESS.md) gets a diagnostic (`errorMessage`) and a non-zero
 exit, never a crash.
@@ -117,7 +117,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
-  match ← frontendSlice1 fo path with
+  match ← frontendSlice fo path with
   | .error e => return .error e
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) p).map (p, ·)
 
@@ -255,7 +255,7 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
 `replayClearedEnv` unset): its preprocessor (`replayCppScript`) unsets
 those before it runs the compiler, so a dependency variable the user set
 writes no file there, and the frontend's guard against them
-(`frontendSlice1`, `depEnvSet`) does not refuse the replay (PR #43 added
+(`frontendSlice`, `depEnvSet`) does not refuse the replay (PR #43 added
 the guard; the replay already clears them). -/
 def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Option String) :=
   if replayClearedEnv.contains v then pure none else getEnv v
@@ -270,7 +270,7 @@ changed since the compile: a diagnostic only, the image decides). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
-    match ← frontendSlice1 fo r.path (replayGetEnv fun v => IO.getEnv v) with
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
       return (compileProgram r.path r.tag p).map fun ob =>

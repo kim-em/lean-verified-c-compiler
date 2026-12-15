@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
 import VerifiedCC.IR.Lc.Sem
-import VerifiedCC.Frontend.Typed1Facts
+import VerifiedCC.Frontend.TypedFacts
 
 /-!
 # Symbols of lowered units
@@ -72,10 +72,10 @@ theorem unit_syms {T : Target} {P : Program} {U : Lc.Unit} (h : Lower.unit T P =
     · cases h
     · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
 
-/-- What the intake's decision accepts: the source predicates, `Typed1`
-and `Scoped1`. -/
+/-- What the intake's decision accepts: the source predicates, `Typed`
+and `Scoped`. -/
 theorem sourceCheck_ok {p : Program} (h : sourceCheck p = .ok ()) :
-    (sourceRejections p).isEmpty = true ∧ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p := by
+    (sourceRejections p).isEmpty = true ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p := by
   unfold sourceCheck at h
   dsimp only at h
   split at h
@@ -88,17 +88,17 @@ theorem sourceCheck_ok {p : Program} (h : sourceCheck p = .ok ()) :
   · cases h
 
 /-- The intake's decision accepts every unit with the source predicates,
-`Typed1` and `Scoped1`. -/
-theorem sourceCheck_of {p : Program} (hr : (sourceRejections p).isEmpty = true) (ht : Frontend.Typed1 p)
-    (hs : Proof.Progress.Scoped1 p) : sourceCheck p = .ok () := by
+`Typed` and `Scoped`. -/
+theorem sourceCheck_of {p : Program} (hr : (sourceRejections p).isEmpty = true) (ht : Frontend.Typed p)
+    (hs : Proof.Progress.Scoped p) : sourceCheck p = .ok () := by
   unfold sourceCheck
-  simp only [hr, ite_true, show Frontend.Typed1.check p = true from ht,
-    show Proof.Progress.Scoped1.check p = true from hs, Bool.and_self]
+  simp only [hr, ite_true, show Frontend.Typed.check p = true from ht,
+    show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
-/-- What a successful lowering gives: the source predicates, `Typed1`, and
+/-- What a successful lowering gives: the source predicates, `Typed`, and
 the lowered unit. -/
 theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
-    (sourceRejections p).isEmpty = true ∧ Frontend.Typed1 p ∧ Lower.unit Target.x86_64_linux p = .ok U := by
+    (sourceRejections p).isEmpty = true ∧ Frontend.Typed p ∧ Lower.unit Target.x86_64_linux p = .ok U := by
   unfold lower at h
   split at h
   · rename_i hc
@@ -317,7 +317,7 @@ theorem funcIn_of_funDefIn {ps : List Program} {us : List Lc.Unit} (h : ps.mapM 
         exact ⟨P, fn, h1, by unfold Lc.funcIn; rw [h2]; exact h3, h4⟩
     · cases hd
 
-/-- The converse, for `Typed1` units (whose function symbols are
+/-- The converse, for `Typed` units (whose function symbols are
 distinct). -/
 theorem funDefIn_of_funcIn {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
@@ -353,7 +353,7 @@ theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} (h : Lower.unit T P 
 /-- **Every external declaration of the lowered units is a prototyped C
 declaration of its symbol, of its signature** (the premise of
 `Proof.Common.extSigOK_of_extCallOK`): `Lower.unit` lowers the used
-declarations, which `Typed1` asks to be prototyped. -/
+declarations, which `Typed` asks to be prototyped. -/
 theorem decls_proto {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧

@@ -754,7 +754,7 @@ well-formedness says of the units' declarations); the main statements take `F :=
 (`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx`), which keeps the C functions'
 names, the parameters' widths as passed (`Param.incoming`) and the
 declared functions' prototypes (intake rejects functions without one,
-`Slice1.checkFunType`).
+`Slice.checkFunType`).
 -/
 
 
@@ -780,7 +780,7 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   /-- A direct call of an external function no unit defines has a
   declaration of the function in its unit, of the call's widths (emission
   checks it, `callDeclared`; `Lower` emits a direct call with `sigOf?` of
-  a type compatible with its declaration's, `Typed1.calleeCompat`). -/
+  a type compatible with its declaration's, `Typed.calleeCompat`). -/
   callDecl : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
     (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →

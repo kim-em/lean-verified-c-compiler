@@ -12,7 +12,7 @@ import VerifiedCC.Proof.Asm.CheckSpec
 
 `total_of_passes` (`Main/Compose.lean`) with every premise discharged:
 the lowering's totality (`Proof.Lower.total`, from the first slice,
-`Bounds1`, `Names1` and `Typed1`), linearisation's and selection's
+`Bounds`, `Names` and `Typed`), linearisation's and selection's
 (`Linearise.ok`, `Select.ok_of_cfgOk`), the checks after linearisation
 (`lin_checks_of_slice`), and emission's (`Emit.total'`, from the asm
 library's checker's specification `checkSpec`, `NamesOk'` of the
@@ -27,7 +27,7 @@ open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
 within the first slice's bounds and names compiles. -/
 theorem total_intake : TotalIntakeStatement compileObj :=
-  total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds1 p ∧ Frontend.Names1 p)
+  total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
     (CfgOk := IR.Cfg.Ok) (MxOk := X64.Mx.Unit.Ok)
     (NamesOk := fun o m => NamesOk' o m ∧ X64.unitChecks m (X64.emitUnit o m X64.spillAll).sections = true)
     (fun _ h => Proof.Lower.total h.1.1 h.2.1 h.2.2 h.1.2.1 h.1.2.2)
@@ -40,10 +40,10 @@ theorem total_intake : TotalIntakeStatement compileObj :=
 
 /-- **The intake's decision is the totality premise**: `sourceCheck`,
 which `lower` and the driver's `-fsyntax-only` both call, accepts
-exactly the units of `TotalIntakeStatement` (`Intake ∧ Bounds1 ∧
-Names1`). -/
+exactly the units of `TotalIntakeStatement` (`Intake ∧ Bounds ∧
+Names`). -/
 theorem sourceCheck_ok_iff (p : CFrontend.Ast.Program) :
-    sourceCheck p = .ok () ↔ Intake p ∧ Frontend.Bounds1 p ∧ Frontend.Names1 p := by
+    sourceCheck p = .ok () ↔ Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p := by
   constructor
   · intro h
     obtain ⟨hr, ht, hs⟩ := Proof.Lower.sourceCheck_ok h

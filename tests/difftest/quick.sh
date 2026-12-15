@@ -68,30 +68,30 @@ if [ "$lrc" -eq 0 ] || [ "$lrc" -eq 4 ] || [ -n "${SLICE_CHECK:-}" ]; then SL="-
 else SL="--slice auto"; real_slice=0; fi
 
 # --- The generator.
-py "$here/gen_slice1.py" --seed 7 > "$out/g1.c"; py "$here/gen_slice1.py" --seed 7 > "$out/g2.c"
-py "$here/gen_slice1.py" --seed 8 > "$out/g3.c"
+py "$here/gen_slice.py" --seed 7 > "$out/g1.c"; py "$here/gen_slice.py" --seed 7 > "$out/g2.c"
+py "$here/gen_slice.py" --seed 8 > "$out/g3.c"
 if cmp -s "$out/g1.c" "$out/g2.c" && ! cmp -s "$out/g1.c" "$out/g3.c"; then pass "generator is seed-reproducible"
 else fail "generator is not seed-reproducible"; fi
 mkdir -p "$out/slice"
 for s in $(seq 0 39); do
-  for size in small medium large; do py "$here/gen_slice1.py" --seed "$s" --size $size > "$out/slice/$s-$size.c"; done
+  for size in small medium large; do py "$here/gen_slice.py" --seed "$s" --size $size > "$out/slice/$s-$size.c"; done
 done
-if py "$here/check_slice1.py" "$out"/slice/*.c > "$out/slice.log"; then pass "120 generated programs stay in the first slice (lexical check)"
+if py "$here/check_slice.py" "$out"/slice/*.c > "$out/slice.log"; then pass "120 generated programs stay in the first slice (lexical check)"
 else fail "generated programs leave the first slice: $(head -3 "$out/slice.log")"; fi
-py "$here/gen_slice1.py" --seed 3 --features +fnptr > "$out/fnptr.c"
-if ! py "$here/check_slice1.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice1.py" --allow fnptr "$out/fnptr.c" >/dev/null
+py "$here/gen_slice.py" --seed 3 --features +fnptr > "$out/fnptr.c"
+if ! py "$here/check_slice.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice.py" --allow fnptr "$out/fnptr.c" >/dev/null
 then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the slice)"; else fail "slice checker on function pointers"; fi
-py "$here/gen_slice1.py" --seed 3 --features +bits --size large > "$out/bits.c"
-if grep -q '__builtin_' "$out/bits.c" && ! py "$here/check_slice1.py" "$out/bits.c" >/dev/null \
-   && py "$here/check_slice1.py" --allow bits "$out/bits.c" >/dev/null
+py "$here/gen_slice.py" --seed 3 --features +bits --size large > "$out/bits.c"
+if grep -q '__builtin_' "$out/bits.c" && ! py "$here/check_slice.py" "$out/bits.c" >/dev/null \
+   && py "$here/check_slice.py" --allow bits "$out/bits.c" >/dev/null
 then pass "feature bits: the byte swaps and bit counts, admitted lexically only with --allow bits"; else fail "feature bits: generator or lexical check"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.
-py "$here/gen_slice1.py" --seed 3 --features +ints > "$out/ints.c"
-py "$here/gen_slice1.py" --seed 3 > "$out/noints.c"
-if grep -q 'unsigned long long' "$out/ints.c" && ! py "$here/check_slice1.py" "$out/ints.c" >/dev/null \
-   && py "$here/check_slice1.py" --allow ints "$out/ints.c" >/dev/null \
+py "$here/gen_slice.py" --seed 3 --features +ints > "$out/ints.c"
+py "$here/gen_slice.py" --seed 3 > "$out/noints.c"
+if grep -q 'unsigned long long' "$out/ints.c" && ! py "$here/check_slice.py" "$out/ints.c" >/dev/null \
+   && py "$here/check_slice.py" --allow ints "$out/ints.c" >/dev/null \
    && [ "$(grep -c '^static void dt_ints' "$out/ints.c")" -ge 1 ] \
    && diff <(sed '/^static void dt_ints/,/^}/d' "$out/ints.c" | grep -v -E '^(static [A-Za-z_ ]+ dt_h[0-9]+|  dt_ints[0-9]+\(\);|/\*|   generator)') \
            <(grep -v -E '^(/\*|   generator)' "$out/noints.c") > /dev/null
@@ -109,15 +109,15 @@ printf 'int (f)(void);\nint (f)(void) { return 0; }\nint g(void) { return f(); }
 printf 'int ((f))(void);\nint *(g)(void);\nint (f)(void) { return 0; }\nint h(void) { return f(); }\n' > "$out/fdecl2.c"
 printf 'int g(int *p, int a) { return a * (a)(int *)p; }\n' > "$out/ptrcast5.c"
 printf 'unsigned long f(int x) { return (long)x + (unsigned char)x + sizeof (int *) + sizeof(unsigned long); }\n' > "$out/intcast.c"
-if ! py "$here/check_slice1.py" --allow ints "$out/ptrcast.c" > "$out/ptrcast.log" && grep -q "cast to a pointer or void type" "$out/ptrcast.log" \
-   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast2.c" > "$out/ptrcast2.log" && grep -q "cast to a pointer or void type" "$out/ptrcast2.log" \
-   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast3.c" > "$out/ptrcast3.log" && grep -q "cast to a pointer or void type" "$out/ptrcast3.log" \
-   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast4.c" > "$out/ptrcast4.log" && [ "$(grep -c "cast to a pointer or void type" "$out/ptrcast4.log")" -eq 1 ] \
-   && py "$here/check_slice1.py" --allow ints "$out/intcast.c" > /dev/null \
-   && py "$here/check_slice1.py" --allow ints "$out/fdecl.c" > /dev/null \
-   && py "$here/check_slice1.py" --allow ints "$out/fdecl2.c" > /dev/null \
-   && ! py "$here/check_slice1.py" --allow ints "$out/ptrcast5.c" > "$out/ptrcast5.log" && grep -q "cast to a pointer or void type" "$out/ptrcast5.log" \
-   && py "$here/check_slice1.py" --allow ints,fnptr "$out/intcast2.c" > /dev/null
+if ! py "$here/check_slice.py" --allow ints "$out/ptrcast.c" > "$out/ptrcast.log" && grep -q "cast to a pointer or void type" "$out/ptrcast.log" \
+   && ! py "$here/check_slice.py" --allow ints "$out/ptrcast2.c" > "$out/ptrcast2.log" && grep -q "cast to a pointer or void type" "$out/ptrcast2.log" \
+   && ! py "$here/check_slice.py" --allow ints "$out/ptrcast3.c" > "$out/ptrcast3.log" && grep -q "cast to a pointer or void type" "$out/ptrcast3.log" \
+   && ! py "$here/check_slice.py" --allow ints "$out/ptrcast4.c" > "$out/ptrcast4.log" && [ "$(grep -c "cast to a pointer or void type" "$out/ptrcast4.log")" -eq 1 ] \
+   && py "$here/check_slice.py" --allow ints "$out/intcast.c" > /dev/null \
+   && py "$here/check_slice.py" --allow ints "$out/fdecl.c" > /dev/null \
+   && py "$here/check_slice.py" --allow ints "$out/fdecl2.c" > /dev/null \
+   && ! py "$here/check_slice.py" --allow ints "$out/ptrcast5.c" > "$out/ptrcast5.log" && grep -q "cast to a pointer or void type" "$out/ptrcast5.log" \
+   && py "$here/check_slice.py" --allow ints,fnptr "$out/intcast2.c" > /dev/null
 then pass "feature ints: the lexical check admits integer casts (also chained), sizeof of a pointer type and parenthesised function declarators, and still refuses pointer casts (also after an integer cast or a control statement's condition)"
 else fail "feature ints: the lexical check on casts: $(head -2 "$out/ptrcast.log")"; fi
 ok=1
@@ -138,7 +138,7 @@ if [ "$real_slice" -eq 1 ]; then
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
   dt slice --seeds 3:4 --features +fnptr > "$out/real-slice-fnptr.log" 2>&1; rc=$?
-  if [ "$rc" -eq 1 ] && grep -q "1 outside the first slice, 0 slice checker errors" "$out/real-slice-fnptr.log"
+  if [ "$rc" -eq 1 ] && grep -q "1 outside the slice, 0 slice checker errors" "$out/real-slice-fnptr.log"
   then pass "the real slice check rejects the opt-in function pointers"
   else fail "the real slice check on function pointers (exit $rc): $(tail -1 "$out/real-slice-fnptr.log")"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
@@ -175,7 +175,7 @@ if dt run --seeds "$SEEDS" --cc "$fcc --fault=none" --out "$d" $san > "$d.log" 2
 else fail "fault wrapper without a fault: $(grep -E '^FAIL' "$d.log" | head -2)"; fi
 for m in sub-as-add xor-as-or sar-as-shr lt-as-le stack-arg-shift clobber-rbx misalign-stack; do
   d="$out/fault-$m"
-  # Stack arguments are outside the first slice (Bounds1), so the generator
+  # Stack arguments are outside the slice (Bounds), so the generator
   # makes them only with +manyargs, and the slice check (which would call
   # those programs out of slice) is off for this fault.
   extra=""; [ "$m" = stack-arg-shift ] && extra="--features +manyargs --slice off"
@@ -360,7 +360,7 @@ cat > "$crash" <<'SH'
 # Copyright (c) 2026 Lean FRO, LLC.
 case "$2" in
   */slice-good.c) exit 0 ;;
-  */slice-bad.c) echo "$2:1:1: error: outside [slice1.type]" >&2; exit 1 ;;
+  */slice-bad.c) echo "$2:1:1: error: outside [slice.type]" >&2; exit 1 ;;
   *) echo "checker_quote_marker_5e1c" >&2; kill -SEGV $$ ;;
 esac
 SH

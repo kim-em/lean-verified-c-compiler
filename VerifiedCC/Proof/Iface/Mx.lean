@@ -18,15 +18,15 @@ chain's `iface_lower` (`Main/Compose.lean`) is this theorem.
 * `entries`: an entry is a definition of a unit (`Open.entriesOf`),
   lowered at its label (`Lower.refOf`, `symLabel`), with its parameters'
   widths as passed (`Param.incoming`, whose slice type is the declared
-  type's: `Slice1.checkFunction`) and its result's (`sigOf?`).
+  type's: `Slice.checkFunction`) and its result's (`sigOf?`).
 * `extDecl`: a declaration of a lowered unit is a used, prototyped
-  (`Typed1`) declaration of the C unit, with `sigOf?` of its type, whose
+  (`Typed`) declaration of the C unit, with `sigOf?` of its type, whose
   `abiSig` is its `abiOfSig` (`abiSig_of_sigOf`); no unit defines it
   (`funDefs_nil`), so `Open.extOf_lookup` gives it.
 * `callDecl`: emission's `callDeclared` (`unitChecks`).
 * `declExt`: a used declaration of internal linkage would be defined in
   its unit (`WF.localDef`), by an object (the unit's functions have
-  distinct symbols, `Typed1`), and a symbol is not both (`WF.oneKind`).
+  distinct symbols, `Typed`), and a symbol is not both (`WF.oneKind`).
 * `objDecl`, `objLocalDef`, `sameSize`, `alignDiv`, `oneKind`: the
   lowered globals are the objects a unit defines or declares and uses
   (`Lower.unit`), which are symbols of the link, so `WF`'s `localDef`,
@@ -228,17 +228,17 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   · simp only [selFunc_lin, hname, optsOf, ho, Option.getD_some]
     cases f.linkage <;> rfl
   -- The parameters as passed have the declared types' slice types.
-  have hS : (Frontend.Slice1.check P).isEmpty = true := by
+  have hS : (Frontend.Slice.check P).isEmpty = true := by
     have := hrej
     simp only [sourceRejections, Proof.Lower.SliceCheck.isEmpty_append] at this
     exact this.1.1
   have hcf := Proof.Lower.SliceCheck.checkFunction_facts hb
     (Proof.Lower.SliceCheck.check_function hS hf (by simp [hb]))
-  have htf : Frontend.Typed1.func Target.x86_64_linux P f b = true := by
+  have htf : Frontend.Typed.func Target.x86_64_linux P f b = true := by
     have := ht.funcs f hf
     simpa [hb] using this
-  have hpsl : ∀ p ∈ b.params.toList, (Frontend.Slice1.QualType.slice? p.var.type).isSome = true := by
-    simp only [Frontend.Typed1.func, Bool.and_eq_true, List.all_eq_true] at htf
+  have hpsl : ∀ p ∈ b.params.toList, (Frontend.Slice.QualType.slice? p.var.type).isSome = true := by
+    simp only [Frontend.Typed.func, Bool.and_eq_true, List.all_eq_true] at htf
     exact htf.1.1.1.1.1.1.1.2
   have hA : (b.params.toList.map (·.incoming.ty)).mapM (C.abiWidth Target.x86_64_linux) =
       some (lf.params.map fun p => (Mx.width p.2).n) := by
@@ -264,10 +264,10 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
 
 /-! ### Helpers -/
 
-theorem typed1_nodup {P : Ast.Program} (ht : Frontend.Typed1 P) : (P.functions.toList.map (·.symbol)).Nodup := by
+theorem typed_nodup {P : Ast.Program} (ht : Frontend.Typed P) : (P.functions.toList.map (·.symbol)).Nodup := by
   exact ht.funcsNodup
 
-theorem typed1_decl {P : Ast.Program} (ht : Frontend.Typed1 P) {f : FunctionDecl} (hf : f ∈ P.functions.toList)
+theorem typed_decl {P : Ast.Program} (ht : Frontend.Typed P) {f : FunctionDecl} (hf : f ∈ P.functions.toList)
     (hb : f.body = none) (hu : (C.usedSyms P).contains f.symbol = true) : f.type.prototyped = true := by
   have := ht.funcs f hf
   rw [hb] at this
@@ -346,7 +346,7 @@ theorem extDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     have := mem_syms hP (func_unitSyms (u := u) hf (by rw [hused, Bool.or_true]))
     simpa [C.symOf, hlk] using this
   have hfd' := VerifiedCC.Target.Open.mem_funDecls (S := srcL ps) hP hf hlk
-  exact VerifiedCC.Target.Open.extOf_lookup hwf hs hfd' (typed1_decl ht hf hb hused) hnd (abiSig_of_sigOf hsig)
+  exact VerifiedCC.Target.Open.extOf_lookup hwf hs hfd' (typed_decl ht hf hb hused) hnd (abiSig_of_sigOf hsig)
     (fun P' hP' => by
       have : P' = P := Option.some.inj (hP'.symm.trans hP)
       subst this; exact hused)
@@ -393,7 +393,7 @@ theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     obtain ⟨-, hu', hn'⟩ := symOf_some hs'
     rw [hu', hP] at hP'
     cases hP'
-    have := eq_of_nodup_map (typed1_nodup ht) hf' hf hn'
+    have := eq_of_nodup_map (typed_nodup ht) hf' hf hn'
     rw [this, hb] at hxb
     cases hxb
   rw [hfdn, List.length_nil, Nat.add_zero] at hone

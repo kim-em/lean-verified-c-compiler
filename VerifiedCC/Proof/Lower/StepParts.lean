@@ -80,7 +80,7 @@ no step makes C go wrong. The node has a rule everywhere (`GR`) and is
 typed (`TR`). -/
 def HeadSteps (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) :
     Prop :=
-  ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+  ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
     NodeEnv X G L a m → GR L a k → TR Y k → H X G ρ m k n (s :: rest) r n' →
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → Adv X L a G ρ' k m m' n (flatS s' ++ rest) r n') ∧
@@ -134,27 +134,27 @@ inductive CondHead : C.RExpr → Nat → List St → Option AExpr → Nat → Pr
           (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))]
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄
 
-/-- The index of typed pointer arithmetic is an `int` operand of `Typed1`. -/
-theorem ptrAdd_idx {Y : Typed1.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : Typed1.expr Y i = true ∧ Typed1.isIntTy i = true := by
+/-- The index of typed pointer arithmetic is an `int` operand of `Typed`. -/
+theorem ptrAdd_idx {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i = true ∧ Typed.isIntTy i = true := by
   rcases h with h | h | h
-  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+  · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
     exact ⟨h.1.1.1.1.2, h.1.1.2⟩
-  · simp [Typed1.lvalue] at h
-  · simp [Typed1.callee] at h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
 
 /-- The element size of typed pointer arithmetic is positive. -/
-theorem ptrAdd_sz {Y : Typed1.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+theorem ptrAdd_sz {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
     (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
   rcases h with h | h | h
-  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true, decide_eq_true_eq] at h
+  · simp only [Typed.expr, Typed.node', Bool.and_eq_true, decide_eq_true_eq] at h
     exact h.2
-  · simp [Typed1.lvalue] at h
-  · simp [Typed1.callee] at h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
 
 /-- The lowered index of typed pointer arithmetic has the lowered type of
 its slice type (`lowR_valOk`), for `MR.ptrAdd`. -/
-theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} {p i : Ast.Expr}
+theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {p i : Ast.Expr}
     {sz sub ty c l n code vi n'} (hb : LowR X i n code (some vi) n')
     (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : ValOk i.ty (some vi) :=
   lowR_valOk hT i hb (ptrAdd_idx h).1

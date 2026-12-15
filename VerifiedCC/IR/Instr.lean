@@ -28,7 +28,7 @@ Owner: lane A.
 
 namespace VerifiedCC.IR
 
-/-- The callee of a call. Function pointers are outside the first slice;
+/-- The callee of a call. Function pointers are outside the slice;
 `indirect` is there so that the later slice does not change the type. -/
 inductive Callee where
   | direct (f : SymRef)

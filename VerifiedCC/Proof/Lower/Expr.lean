@@ -3,13 +3,13 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Monad
-import VerifiedCCSpec.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Typed
 
 /-!
-# The lowering of expressions does not fail on `Typed1` expressions
+# The lowering of expressions does not fail on `Typed` expressions
 
 Part of `Lower.total` (`docs/design/COMPILER-ARCH.md`, *Lowering*,
-*Totality*): on an expression with the typing facts of `Typed1`, the
+*Totality*): on an expression with the typing facts of `Typed`, the
 lowering of the expression succeeds from every state, and its value has
 the lowered type of the expression's slice type.
 
@@ -20,7 +20,7 @@ namespace VerifiedCC.Proof.Lower
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
-open VerifiedCC.Frontend.Slice1 (Ty)
+open VerifiedCC.Frontend.Slice (Ty)
 
 /-- The width of an integer kind on x86-64 (its size, from the
 frontend's layout). -/
@@ -34,17 +34,17 @@ def sty : Ty → Sty
   | .ptr _ => .ptr
   | .comp _ => .ptr
 
-theorem slice_ty {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
-    ∃ t qs w, q = .mk t qs w ∧ qs.isNone = true ∧ Slice1.CType.slice? t = some τ := by
+theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    ∃ t qs w, q = .mk t qs w ∧ qs.isNone = true ∧ Slice.CType.slice? t = some τ := by
   obtain ⟨t, qs, w⟩ := q
-  simp only [Slice1.QualType.slice?] at h
+  simp only [Slice.QualType.slice?] at h
   split at h
   · exact ⟨t, qs, w, rfl, by assumption, h⟩
   · cases h
 
-theorem ctype_slice {t : CType} {τ : Ty} (h : Slice1.CType.slice? t = some τ) :
-    (∃ k, Slice1.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
-  unfold Slice1.CType.slice? at h
+theorem ctype_slice {t : CType} {τ : Ty} (h : Slice.CType.slice? t = some τ) :
+    (∃ k, Slice.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
+  unfold Slice.CType.slice? at h
   split at h
   · rename_i k
     split at h
@@ -54,56 +54,56 @@ theorem ctype_slice {t : CType} {τ : Ty} (h : Slice1.CType.slice? t = some τ) 
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
   · rename_i q _
-    cases h' : Slice1.QualType.slice? q <;> simp [h'] at h
+    cases h' : Slice.QualType.slice? q <;> simp [h'] at h
     exact .inr ⟨q, _, rfl, h.symm⟩
   · cases h
 
 /-- A slice type is no structure or union (those are only pointees). -/
-theorem slice_ne_comp {q : QualType} {c : Nat} (h : Slice1.QualType.slice? q = some (.comp c)) : False := by
+theorem slice_ne_comp {q : QualType} {c : Nat} (h : Slice.QualType.slice? q = some (.comp c)) : False := by
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
 /-- A pointer of the slice: to a structure or union, or to a slice type. -/
-theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice1.CType.slice? (.pointer q) = some τ) :
+theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
-      ∃ τ', Slice1.QualType.slice? q = some τ' ∧ τ = .ptr τ' := by
+      ∃ τ', Slice.QualType.slice? q = some τ' ∧ τ = .ptr τ' := by
   obtain ⟨t, qs, w⟩ := q
   cases t
   case composite c =>
     left
-    simp only [Slice1.CType.slice?] at h
+    simp only [Slice.CType.slice?] at h
     split at h
     · cases h; exact ⟨c, qs, w, rfl, rfl⟩
     · cases h
   all_goals
     right
-    simp only [Slice1.CType.slice?, Option.map_eq_some_iff] at h
+    simp only [Slice.CType.slice?, Option.map_eq_some_iff] at h
     obtain ⟨σ, h1, h2⟩ := h
     exact ⟨σ, h1, h2.symm⟩
 
 /-- The lowering's scalar type of an integer kind of the slice. -/
-theorem styOf?_int {k : IntKind} (hk : Slice1.intKindOk k = true) :
+theorem styOf?_int {k : IntKind} (hk : Slice.intKindOk k = true) :
     styOf? Target.x86_64_linux (.int k) = some (sty (.int k)) := by
   cases k <;> first | rfl | cases hk
 
 /-- The lowering's scalar type of a slice type. -/
-theorem styOf?_slice {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem styOf?_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     styOf? Target.x86_64_linux q.ty = some (sty τ) := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · exact styOf?_int hk
   · rfl
 
-theorem alignOf_slice {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem alignOf_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     (C.alignOf Target.x86_64_linux q.ty).isSome := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
 
-theorem succ_styOf {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem succ_styOf {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     Succ (styOf Target.x86_64_linux q) (· = sty τ) := by
   unfold styOf; rw [styOf?_slice h]; exact Succ.pure rfl
 
-theorem succ_alignOfQ {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem succ_alignOfQ {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     Succ (alignOfQ Target.x86_64_linux q) (fun _ => True) := by
   unfold alignOfQ
   obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (alignOf_slice h)
@@ -191,35 +191,35 @@ theorem isIntSty_sty (k : IntKind) : IsIntSty (sty (.int k)) := ⟨_, _, rfl⟩
 
 /-- The kind of an operation in integer type `.int k` of the slice is that
 of its lowered type, as `checkKind` checks. -/
-theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed1.arithOk k (some τ) = true) :
-    ∃ ik, τ = .int ik ∧ k = Typed1.kindOf ik := by
+theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some τ) = true) :
+    ∃ ik, τ = .int ik ∧ k = Typed.kindOf ik := by
   cases τ with
-  | int ik => exact ⟨ik, rfl, by simp only [Typed1.arithOk, Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.2⟩
-  | ptr _ => simp [Typed1.arithOk] at hk
-  | comp _ => simp [Typed1.arithOk] at hk
+  | int ik => exact ⟨ik, rfl, by simp only [Typed.arithOk, Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.2⟩
+  | ptr _ => simp [Typed.arithOk] at hk
+  | comp _ => simp [Typed.arithOk] at hk
 
-/-- An operation is never performed in `_Bool` (`Typed1.arithOk`). -/
-theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed1.arithOk k (some (.int ik)) = true) :
+/-- An operation is never performed in `_Bool` (`Typed.arithOk`). -/
+theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed.arithOk k (some (.int ik)) = true) :
     ik ≠ .bool := by
   rintro rfl
-  simp only [Typed1.arithOk, Bool.and_eq_true] at hk
+  simp only [Typed.arithOk, Bool.and_eq_true] at hk
   exact absurd hk.1 (by decide)
 
 /-- The integer kind of a slice type of the slice is one of `intKindOk`. -/
-theorem intKindOk_of_slice {q : QualType} {ik : IntKind} (h : Slice1.QualType.slice? q = some (.int ik)) :
-    Slice1.intKindOk ik = true := by
+theorem intKindOk_of_slice {q : QualType} {ik : IntKind} (h : Slice.QualType.slice? q = some (.int ik)) :
+    Slice.intKindOk ik = true := by
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
   exact hk
 
 theorem succ_checkKind' {T : Target} {k : ArithKind} {q : QualType} {τ : Ty}
-    (hτ : Slice1.QualType.slice? q = some τ) (hk : Typed1.arithOk k (some τ) = true) :
+    (hτ : Slice.QualType.slice? q = some τ) (hk : Typed.arithOk k (some τ) = true) :
     Succ (checkKind T k (sty τ)) (fun _ => True) := by
   have hnb := hk
   obtain ⟨ik, rfl, rfl⟩ := kindR_of_arithOk hk
   have hnb := arithOk_not_bool hnb
   have hok := intKindOk_of_slice hτ
-  cases ik <;> simp [Slice1.intKindOk] at hok hnb <;> exact Succ.pure trivial
+  cases ik <;> simp [Slice.intKindOk] at hok hnb <;> exact Succ.pure trivial
 
 end VerifiedCC.Proof.Lower
 
@@ -227,57 +227,57 @@ namespace VerifiedCC.Proof.Lower
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
-open VerifiedCC.Frontend.Slice1 (Ty)
+open VerifiedCC.Frontend.Slice (Ty)
 
 /-! ### Typing facts as equations -/
 
-theorem tyOf_int {e : Ast.Expr} (h : Typed1.isInt e = true) : Typed1.tyOf e = some (.int .int) := by
-  simpa [Typed1.isInt] using h
+theorem tyOf_int {e : Ast.Expr} (h : Typed.isInt e = true) : Typed.tyOf e = some (.int .int) := by
+  simpa [Typed.isInt] using h
 
-theorem slice_intTy {q : QualType} (h : Typed1.qIsIntTy q = true) :
-    ∃ k, Slice1.QualType.slice? q = some (.int k) := by
-  unfold Typed1.qIsIntTy at h
+theorem slice_intTy {q : QualType} (h : Typed.qIsIntTy q = true) :
+    ∃ k, Slice.QualType.slice? q = some (.int k) := by
+  unfold Typed.qIsIntTy at h
   split at h
   · exact ⟨_, by assumption⟩
   · cases h
 
-theorem tyOf_intTy {e : Ast.Expr} (h : Typed1.isIntTy e = true) : ∃ k, Typed1.tyOf e = some (.int k) :=
+theorem tyOf_intTy {e : Ast.Expr} (h : Typed.isIntTy e = true) : ∃ k, Typed.tyOf e = some (.int k) :=
   slice_intTy h
 
-theorem tyOf_ptr {e : Ast.Expr} (h : Typed1.isPtr e = true) : ∃ τ, Typed1.tyOf e = some (.ptr τ) := by
-  unfold Typed1.isPtr at h
+theorem tyOf_ptr {e : Ast.Expr} (h : Typed.isPtr e = true) : ∃ τ, Typed.tyOf e = some (.ptr τ) := by
+  unfold Typed.isPtr at h
   split at h
   · exact ⟨_, by assumption⟩
   · cases h
 
-theorem tyOf_scalar {e : Ast.Expr} (h : Typed1.isScalar e = true) : ∃ τ, Typed1.tyOf e = some τ :=
+theorem tyOf_scalar {e : Ast.Expr} (h : Typed.isScalar e = true) : ∃ τ, Typed.tyOf e = some τ :=
   Option.isSome_iff_exists.mp h
 
-theorem slice_int {q : QualType} (h : Typed1.qIsInt q = true) : Slice1.QualType.slice? q = some (.int .int) := by
-  simpa [Typed1.qIsInt] using h
+theorem slice_int {q : QualType} (h : Typed.qIsInt q = true) : Slice.QualType.slice? q = some (.int .int) := by
+  simpa [Typed.qIsInt] using h
 
-theorem slice_bool {q : QualType} (h : Typed1.qIsBool q = true) : Slice1.QualType.slice? q = some (.int .bool) := by
-  simpa [Typed1.qIsBool] using h
+theorem slice_bool {q : QualType} (h : Typed.qIsBool q = true) : Slice.QualType.slice? q = some (.int .bool) := by
+  simpa [Typed.qIsBool] using h
 
 /-- An integer type of the slice that is not `_Bool`. -/
-theorem ne_bool_of {q : QualType} {k : IntKind} (hi : Typed1.qIsIntTy q = true) (hb : Typed1.qIsBool q = false)
+theorem ne_bool_of {q : QualType} {k : IntKind} (hi : Typed.qIsIntTy q = true) (hb : Typed.qIsBool q = false)
     (hq : q.ty = .int k) : k ≠ .bool := by
   rintro rfl
-  unfold Typed1.qIsIntTy at hi
+  unfold Typed.qIsIntTy at hi
   split at hi
   · rename_i k' hτ
     obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
     simp only [QualType.ty] at hq; subst hq
     rcases ctype_slice ht with ⟨k'', -, h1, h2⟩ | ⟨_, _, h1, _⟩
-    · cases h1; cases h2; simp [Typed1.qIsBool, hτ] at hb
+    · cases h1; cases h2; simp [Typed.qIsBool, hτ] at hb
     · cases h1
   · cases hi
 
 /-- The computation type of arithmetic is not `_Bool`. -/
 theorem ne_bool_arith {k : ArithKind} {q : QualType} {kc : IntKind}
-    (h : Typed1.arithOk k (Slice1.QualType.slice? q) = true) (hq : q.ty = .int kc) : kc ≠ .bool := by
+    (h : Typed.arithOk k (Slice.QualType.slice? q) = true) (hq : q.ty = .int kc) : kc ≠ .bool := by
   rintro rfl
-  cases hs : Slice1.QualType.slice? q with
+  cases hs : Slice.QualType.slice? q with
   | none => rw [hs] at h; cases h
   | some τ =>
     rw [hs] at h
@@ -287,30 +287,30 @@ theorem ne_bool_arith {k : ArithKind} {q : QualType} {kc : IntKind}
     · cases h1; exact arithOk_not_bool h rfl
     · cases h1
 
-theorem slice_ptr {q : QualType} (h : Typed1.qIsPtr q = true) : ∃ τ, Slice1.QualType.slice? q = some (.ptr τ) := by
-  unfold Typed1.qIsPtr at h
+theorem slice_ptr {q : QualType} (h : Typed.qIsPtr q = true) : ∃ τ, Slice.QualType.slice? q = some (.ptr τ) := by
+  unfold Typed.qIsPtr at h
   split at h
   · exact ⟨_, by assumption⟩
   · cases h
 
-theorem slice_void {q : QualType} (h : Slice1.isVoidTy q = true) : Slice1.QualType.slice? q = none := by
+theorem slice_void {q : QualType} (h : Slice.isVoidTy q = true) : Slice.QualType.slice? q = none := by
   obtain ⟨t, qs, w⟩ := q
-  cases t <;> simp_all [Slice1.isVoidTy, Slice1.QualType.slice?, Slice1.CType.slice?]
+  cases t <;> simp_all [Slice.isVoidTy, Slice.QualType.slice?, Slice.CType.slice?]
 
 /-- The value of a lowered expression of type `ty`: if `ty` is a slice
 type, a value of its lowered type. -/
 def ValOk (ty : QualType) (r : Option AExpr) : Prop :=
-  ∀ τ, Slice1.QualType.slice? ty = some τ → ∃ v, r = some v ∧ v.1 = sty τ
+  ∀ τ, Slice.QualType.slice? ty = some τ → ∃ v, r = some v ∧ v.1 = sty τ
 
-theorem valOk_some {ty : QualType} {v : AExpr} (h : ∀ τ, Slice1.QualType.slice? ty = some τ → v.1 = sty τ) :
+theorem valOk_some {ty : QualType} {v : AExpr} (h : ∀ τ, Slice.QualType.slice? ty = some τ → v.1 = sty τ) :
     ValOk ty (some v) := fun τ hτ => ⟨v, rfl, h τ hτ⟩
 
-theorem valOk_none {ty : QualType} (h : Slice1.QualType.slice? ty = none) : ValOk ty none :=
+theorem valOk_none {ty : QualType} (h : Slice.QualType.slice? ty = none) : ValOk ty none :=
   fun τ hτ => by rw [h] at hτ; cases hτ
 
 /-- The value of an expression of slice type `τ`. -/
 theorem valOk_get {ty : QualType} {τ : Ty} {r : Option AExpr} (h : ValOk ty r)
-    (hτ : Slice1.QualType.slice? ty = some τ) : ∃ v, r = some v ∧ v.1 = sty τ := h τ hτ
+    (hτ : Slice.QualType.slice? ty = some τ) : ∃ v, r = some v ∧ v.1 = sty τ := h τ hτ
 
 theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
   cases τ
@@ -321,21 +321,21 @@ theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
 /-! ### The lowering's context agrees with the typing context -/
 
 /-- The expression context of the lowering and the typing context
-`Typed1.Ctx` describe the same function of the same unit. -/
-structure Compat (X : ECtx) (Y : Typed1.Ctx) : Prop where
+`Typed.Ctx` describe the same function of the same unit. -/
+structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   T : X.T = Target.x86_64_linux
   P : X.P = Y.P
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
 
 theorem succ_styOf' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
-    (h : Slice1.QualType.slice? q = some τ) : Succ (styOf T q) (· = sty τ) := by
+    (h : Slice.QualType.slice? q = some τ) : Succ (styOf T q) (· = sty τ) := by
   subst hT; exact succ_styOf h
 
 theorem succ_alignOfQ' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
-    (h : Slice1.QualType.slice? q = some τ) : Succ (alignOfQ T q) (fun _ => True) := by
+    (h : Slice.QualType.slice? q = some τ) : Succ (alignOfQ T q) (fun _ => True) := by
   subst hT; exact succ_alignOfQ h
 
-theorem succ_symRef {X : ECtx} {Y : Typed1.Ctx} (hc : Compat X Y) {s : String}
+theorem succ_symRef {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) {s : String}
     (h : (C.declLinkage Y.P s).isSome = true) : Succ (symRef X s) (fun _ => True) := by
   unfold symRef
   rw [hc.P]
@@ -354,12 +354,12 @@ theorem sigOf?_params {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = s
     · cases h; rfl
     · cases hs : styOf? T _ <;> rw [hs] at h <;> cases h; rfl
 
-theorem sigOf?_ok {f : FunType} (h : Typed1.funTypeOk f = true) :
+theorem sigOf?_ok {f : FunType} (h : Typed.funTypeOk f = true) :
     ∃ sig, sigOf? Target.x86_64_linux f = some sig ∧
-      ∀ τ, Slice1.QualType.slice? f.ret = some τ → sig.ret = some (sty τ) := by
-  simp only [Typed1.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
+      ∀ τ, Slice.QualType.slice? f.ret = some τ → sig.ret = some (sty τ) := by
+  simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
   obtain ⟨⟨-, hps⟩, hret⟩ := h
-  have key : ∀ l : List QualType, (∀ q ∈ l, (Slice1.QualType.slice? q).isSome = true) →
+  have key : ∀ l : List QualType, (∀ q ∈ l, (Slice.QualType.slice? q).isSome = true) →
       ∃ ps, l.mapM (fun q => styOf? Target.x86_64_linux q.ty) = some ps := by
     intro l hl
     induction l with
@@ -383,41 +383,41 @@ theorem sigOf?_ok {f : FunType} (h : Typed1.funTypeOk f = true) :
   · refine ⟨⟨ps, none⟩, ?_, fun τ' hτ' => by rw [slice_void hret] at hτ'; cases hτ'⟩
     revert hret
     obtain ⟨t, qs, w⟩ := f.ret
-    cases t <;> simp [Slice1.isVoidTy] <;> intro <;> rfl
+    cases t <;> simp [Slice.isVoidTy] <;> intro <;> rfl
 
 /-! ### Typing facts as slice types -/
 
-theorem int_of {e : Ast.Expr} (h : Typed1.isInt e = true) : Slice1.QualType.slice? e.ty = some (.int .int) :=
+theorem int_of {e : Ast.Expr} (h : Typed.isInt e = true) : Slice.QualType.slice? e.ty = some (.int .int) :=
   tyOf_int h
 
-theorem intTy_of {e : Ast.Expr} (h : Typed1.isIntTy e = true) : ∃ k, Slice1.QualType.slice? e.ty = some (.int k) :=
+theorem intTy_of {e : Ast.Expr} (h : Typed.isIntTy e = true) : ∃ k, Slice.QualType.slice? e.ty = some (.int k) :=
   tyOf_intTy h
 
-theorem ptr_of {e : Ast.Expr} (h : Typed1.isPtr e = true) : ∃ τ, Slice1.QualType.slice? e.ty = some (.ptr τ) :=
+theorem ptr_of {e : Ast.Expr} (h : Typed.isPtr e = true) : ∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ) :=
   tyOf_ptr h
 
-theorem scalar_of {e : Ast.Expr} (h : Typed1.isScalar e = true) : ∃ τ, Slice1.QualType.slice? e.ty = some τ :=
+theorem scalar_of {e : Ast.Expr} (h : Typed.isScalar e = true) : ∃ τ, Slice.QualType.slice? e.ty = some τ :=
   tyOf_scalar h
 
-theorem valOk_int {ty : QualType} (h : Typed1.qIsInt ty = true) (e : Expr .cint) : ValOk ty (some ⟨.cint, e⟩) :=
+theorem valOk_int {ty : QualType} (h : Typed.qIsInt ty = true) (e : Expr .cint) : ValOk ty (some ⟨.cint, e⟩) :=
   valOk_some fun τ hτ => by rw [slice_int h] at hτ; cases hτ; rfl
 
-theorem valOk_bool {ty : QualType} (h : Typed1.qIsBool ty = true) (e : Expr (.int .b8 false)) :
+theorem valOk_bool {ty : QualType} (h : Typed.qIsBool ty = true) (e : Expr (.int .b8 false)) :
     ValOk ty (some ⟨.int .b8 false, e⟩) :=
   valOk_some fun τ hτ => by rw [slice_bool h] at hτ; cases hτ; rfl
 
-theorem valOk_ptr {ty : QualType} (h : Typed1.qIsPtr ty = true) (e : Expr .ptr) : ValOk ty (some ⟨.ptr, e⟩) :=
+theorem valOk_ptr {ty : QualType} (h : Typed.qIsPtr ty = true) (e : Expr .ptr) : ValOk ty (some ⟨.ptr, e⟩) :=
   valOk_some fun τ hτ => by
     obtain ⟨τ', h'⟩ := slice_ptr h
     rw [h'] at hτ; cases hτ; rfl
 
-theorem valOk_sty {ty : QualType} {τ : Ty} (hτ : Slice1.QualType.slice? ty = some τ) (e : Expr (sty τ)) :
+theorem valOk_sty {ty : QualType} {τ : Ty} (hτ : Slice.QualType.slice? ty = some τ) (e : Expr (sty τ)) :
     ValOk ty (some ⟨sty τ, e⟩) :=
   valOk_some fun τ' h' => by rw [hτ] at h'; cases h'; rfl
 
 /-- Lower an operand of slice type `τ` as a value. -/
 theorem Succ.bindVal {β : Type} {x : LM (Option AExpr)} {ty : QualType} {τ : Ty} (hx : Succ x (ValOk ty))
-    (hτ : Slice1.QualType.slice? ty = some τ) {f : AExpr → LM β} {P : β → Prop}
+    (hτ : Slice.QualType.slice? ty = some τ) {f : AExpr → LM β} {P : β → Prop}
     (hf : ∀ v : AExpr, v.1 = sty τ → Succ (f v) P) : Succ (x >>= fun r => needVal r >>= f) P :=
   Succ.bind hx fun r hr => by
     obtain ⟨v, rfl, hv⟩ := hr τ hτ
@@ -428,14 +428,14 @@ theorem sty_int : sty (.int .int) = .cint := rfl
 theorem sty_ptr (τ : Ty) : sty (.ptr τ) = .ptr := rfl
 
 /-- The operand of a byte swap or bit count the typing accepts is an integer. -/
-theorem bitBuiltin_arg {b : Builtin} {t res : Option Ty} (hb : Typed1.bitBuiltinOk b t res = true) :
+theorem bitBuiltin_arg {b : Builtin} {t res : Option Ty} (hb : Typed.bitBuiltinOk b t res = true) :
     ∃ k, t = some (.int k) := by
-  cases b <;> simp only [Typed1.bitBuiltinOk, Bool.and_eq_true] at hb <;>
+  cases b <;> simp only [Typed.bitBuiltinOk, Bool.and_eq_true] at hb <;>
     first
     | (revert hb
        cases t with
-       | none => simp [Typed1.bitOperandOk]
-       | some t => cases t <;> simp_all [Typed1.bitOperandOk])
+       | none => simp [Typed.bitOperandOk]
+       | some t => cases t <;> simp_all [Typed.bitOperandOk])
     | simp at hb
 
 end VerifiedCC.Proof.Lower

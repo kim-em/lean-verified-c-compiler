@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Syms
-import VerifiedCCSpec.Frontend.Scoped1
+import VerifiedCCSpec.Frontend.Scoped
 
 /-!
 # The statement of `Lower.correct`
@@ -16,8 +16,8 @@ contract violation after a prefix of its trace).
 
 The premises are those of lane G's `Chain.lower_correct`
 (`Main/Compose.lean` on m3-laneG2): the units lower (`lower` decides the
-source predicates `InSlice1` and `Bounds1`), each unit is `Typed1` and
-`Scoped1` (the compiler checks both after lowering), the units link
+source predicates `InSlice` and `Bounds`), each unit is `Typed` and
+`Scoped` (the compiler checks both after lowering), the units link
 (`Linked.WF`), `m₀` is a startup memory of the C sources, and their
 static initialisers are defined in it (`C.StartupOK`; otherwise the C
 program is undefined from startup, `C.openInit`, which permits every
@@ -38,7 +38,7 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
 /-- **`Lower.correct`**, the statement. -/
 def CorrectStatement : Prop :=
   ∀ (ps : List Program) (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
-    ps.mapM lower = .ok lcs → (∀ p ∈ ps, Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p) →
+    ps.mapM lower = .ok lcs → (∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) →
     (srcL ps).WF → C.InitMem (srcL ps) m₀ → C.StartupOK (srcL ps) m₀ →
     Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, [])
 
@@ -53,7 +53,7 @@ theorem mapM_map' {α β γ ε : Type} (f : α → β) (g : β → Except ε γ)
 theorem chain_form (h : CorrectStatement) :
     ∀ (units : List (Opts × Program)) (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
       units.mapM (fun u => lower u.2) = .ok lcs →
-      (∀ u ∈ units, Frontend.Typed1 u.2 ∧ Proof.Progress.Scoped1 u.2) → (srcL (units.map (·.2))).WF →
+      (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) → (srcL (units.map (·.2))).WF →
       C.InitMem (srcL (units.map (·.2))) m₀ → C.StartupOK (srcL (units.map (·.2))) m₀ →
       Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcL (units.map (·.2))) E) (.wait [] m₀, []) :=
   fun units lcs E m₀ hl ht hwf hm hok => h _ lcs E m₀ (by rw [mapM_map']; exact hl)

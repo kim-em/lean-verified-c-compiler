@@ -279,7 +279,7 @@ try:
     # --- Module names: a test of the `Tests` library (srcDir tests/lean)
     #     is built by its module name, without the source directory.
     check("module_of: a VerifiedCC file", mc.module_of("VerifiedCC/C/SemTests.lean") == "VerifiedCC.C.SemTests")
-    check("module_of: a Tests file", mc.module_of("tests/lean/Slice1Tests.lean") == "Slice1Tests")
+    check("module_of: a Tests file", mc.module_of("tests/lean/IntakeTests.lean") == "IntakeTests")
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

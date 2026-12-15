@@ -9,10 +9,10 @@ import VerifiedCC.Proof.Progress.Pres
 
 `JInv`: every `break` a state may still execute is inside a loop or
 `switch` of its continuation, and every `continue` inside a loop
-(`Typed1.jumps`, with `Cont.inBrk` and `Cont.inLoop` for the context), in
+(`Typed.jumps`, with `Cont.inBrk` and `Cont.inLoop` for the context), in
 the current activation and in the suspended ones. Every
 step keeps it (`JInv.step`, given `SInv`, which rules out the statements
-outside the first slice), so every reachable state satisfies it
+outside the slice), so every reachable state satisfies it
 (`SJInv.star`), and in such a state `break` and `continue` step
 (`inBrk_breakOut`, `inLoop_continueAt`). A `switch` jumps to a `case`
 or `default` label along a path of its body (`seek`) whose frames keep
@@ -44,16 +44,16 @@ def _root_.VerifiedCC.C.Cont.inLoop : Cont → Bool
 and `switch`es. -/
 def JK : Cont → Prop
   | .stop => True
-  | .seq rest k => (∀ s ∈ rest, Typed1.jumps k.inBrk k.inLoop s = true) ∧ JK k
+  | .seq rest k => (∀ s ∈ rest, Typed.jumps k.inBrk k.inLoop s = true) ∧ JK k
   | .initRest _ _ _ k | .endBlock _ k | .endSwitch k => JK k
-  | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body k => Typed1.jumps true true body = true ∧ JK k
+  | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body k => Typed.jumps true true body = true ∧ JK k
 
 /-- The statements an expression context will run have their jumps
 inside loops and `switch`es. -/
 def JC (brk lp : Bool) : ExprCont → Prop
-  | .ite t e => Typed1.jumps brk lp t = true ∧ Typed1.jumps brk lp e = true
-  | .whileCond _ b | .doCond b _ | .forCond _ _ b | .forStep _ _ b => Typed1.jumps true true b = true
-  | .switchCond b => Typed1.jumps true lp b = true
+  | .ite t e => Typed.jumps brk lp t = true ∧ Typed.jumps brk lp e = true
+  | .whileCond _ b | .doCond b _ | .forCond _ _ b | .forStep _ _ b => Typed.jumps true true b = true
+  | .switchCond b => Typed.jumps true lp b = true
   | _ => True
 
 /-- A suspended activation's jumps are inside loops and `switch`es. -/
@@ -62,26 +62,26 @@ def JF : Frame → Prop
 
 /-- **The jump invariant.** -/
 def JInv : State → Prop
-  | .stmt s k _ stk _ => Typed1.jumps k.inBrk k.inLoop s = true ∧ JK k ∧ ∀ f ∈ stk, JF f
+  | .stmt s k _ stk _ => Typed.jumps k.inBrk k.inLoop s = true ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .expr _ c k _ stk _ => JC k.inBrk k.inLoop c ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, JF f
   | .wrong | .envWrong | .halted | .trapped => True
 
-theorem jumps_null {brk lp : Bool} : Typed1.jumps brk lp .null = true := by simp [Typed1.jumps]
+theorem jumps_null {brk lp : Bool} : Typed.jumps brk lp .null = true := by simp [Typed.jumps]
 
-theorem jumpsList_mem {brk lp : Bool} : ∀ {ss : List Stmt}, Typed1.jumpsList brk lp ss = true →
-    ∀ s ∈ ss, Typed1.jumps brk lp s = true
+theorem jumpsList_mem {brk lp : Bool} : ∀ {ss : List Stmt}, Typed.jumpsList brk lp ss = true →
+    ∀ s ∈ ss, Typed.jumps brk lp s = true
   | [], _, _, h => by cases h
   | s :: ss, h, t, ht => by
-    simp only [Typed1.jumpsList, Bool.and_eq_true] at h
+    simp only [Typed.jumpsList, Bool.and_eq_true] at h
     rcases List.mem_cons.1 ht with rfl | ht
     · exact h.1
     · exact jumpsList_mem h.2 t ht
 
-theorem jumpsArr_mem {brk lp : Bool} {xs : Array Stmt} (h : Typed1.jumpsArr brk lp xs = true) :
-    ∀ s ∈ xs.toList, Typed1.jumps brk lp s = true := by
+theorem jumpsArr_mem {brk lp : Bool} {xs : Array Stmt} (h : Typed.jumpsArr brk lp xs = true) :
+    ∀ s ∈ xs.toList, Typed.jumps brk lp s = true := by
   cases xs
-  simp only [Typed1.jumpsArr] at h
+  simp only [Typed.jumpsArr] at h
   exact jumpsList_mem h
 
 theorem JK.breakOut : ∀ {k k' : Cont} {bs : List BlockId}, JK k → k.breakOut = some (bs, k') → JK k'
@@ -138,16 +138,16 @@ theorem inLoop_continueAt : ∀ {k : Cont}, k.inLoop = true → ∃ bs k', k.con
 /-- The frames of a path into a statement whose `break`s and `continue`s
 have targets in the context `brk`, `lp`, and its target. -/
 def JPath : Bool → Bool → List PathFrame → Stmt → Prop
-  | brk, lp, [], t => Typed1.jumps brk lp t = true
-  | brk, lp, .seq rest :: fs, t => (∀ s ∈ rest, Typed1.jumps brk lp s = true) ∧ JPath brk lp fs t
+  | brk, lp, [], t => Typed.jumps brk lp t = true
+  | brk, lp, .seq rest :: fs, t => (∀ s ∈ rest, Typed.jumps brk lp s = true) ∧ JPath brk lp fs t
   | brk, lp, .block _ :: fs, t => JPath brk lp fs t
   | _, _, .loopWhile _ b :: fs, t | _, _, .loopDo b _ :: fs, t | _, _, .loopFor _ _ b :: fs, t =>
-      Typed1.jumps true true b = true ∧ JPath true true fs t
+      Typed.jumps true true b = true ∧ JPath true true fs t
   | _, lp, .endSwitch :: fs, t => JPath true lp fs t
 
 mutual
 theorem seek_jpath : ∀ {J : JumpTo} {brk lp : Bool} (s : Stmt) {fs : List PathFrame} {t : Stmt},
-    Typed1.jumps brk lp s = true → seek J s = some (fs, t) → JPath brk lp fs t
+    Typed.jumps brk lp s = true → seek J s = some (fs, t) → JPath brk lp fs t
   | _, _, _, .label _ s, _, _, hj, h | _, _, _, .case _ _ s, _, _, hj, h | _, _, _, .default s, _, _, hj, h => by
     simp only [seek] at h
     split at h
@@ -160,7 +160,7 @@ theorem seek_jpath : ∀ {J : JumpTo} {brk lp : Bool} (s : Stmt) {fs : List Path
     obtain ⟨rfl, rfl⟩ := he
     exact (seekList_jpath ss (jumpsList_mem hj) h' : JPath _ _ fs' t')
   | J, _, _, .ite _ t e, _, _, hj, h => by
-    simp only [Typed1.jumps, Bool.and_eq_true] at hj
+    simp only [Typed.jumps, Bool.and_eq_true] at hj
     simp only [seek] at h
     cases ht : seek J t with
     | some p => rw [ht] at h; cases h; exact seek_jpath t hj.1 ht
@@ -185,7 +185,7 @@ theorem seek_jpath : ∀ {J : JumpTo} {brk lp : Bool} (s : Stmt) {fs : List Path
   | _, _, _, .null, _, _, _, h => by simp [seek] at h
 
 theorem seekList_jpath : ∀ {J : JumpTo} {brk lp : Bool} (ss : List Stmt) {fs : List PathFrame} {t : Stmt},
-    (∀ s ∈ ss, Typed1.jumps brk lp s = true) → seekList J ss = some (fs, t) → JPath brk lp fs t
+    (∀ s ∈ ss, Typed.jumps brk lp s = true) → seekList J ss = some (fs, t) → JPath brk lp fs t
   | _, _, _, [], _, _, _, h => by simp [seekList] at h
   | _, _, _, s :: ss, _, _, hj, h => by
     simp only [seekList] at h
@@ -197,7 +197,7 @@ theorem seekList_jpath : ∀ {J : JumpTo} {brk lp : Bool} (ss : List Stmt) {fs :
 end
 
 theorem selectCase_jpath {brk lp : Bool} {n : Int} {body t : Stmt} {fs : List PathFrame}
-    (hj : Typed1.jumps brk lp body = true) (h : selectCase n body = some (fs, t)) : JPath brk lp fs t := by
+    (hj : Typed.jumps brk lp body = true) (h : selectCase n body = some (fs, t)) : JPath brk lp fs t := by
   unfold selectCase at h
   cases hc : seek (.case n) body with
   | some p => rw [hc] at h; cases h; exact seek_jpath body hj hc
@@ -206,7 +206,7 @@ theorem selectCase_jpath {brk lp : Bool} {n : Int} {body t : Stmt} {fs : List Pa
 /-- Entering a path keeps the jump invariant. -/
 theorem enter_jk {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Act} {m' : Mem} {k' : Cont}
     (h : Enter L a m fs k a' m' k') :
-    ∀ {t : Stmt}, JPath k.inBrk k.inLoop fs t → JK k → JK k' ∧ Typed1.jumps k'.inBrk k'.inLoop t = true := by
+    ∀ {t : Stmt}, JPath k.inBrk k.inLoop fs t → JK k → JK k' ∧ Typed.jumps k'.inBrk k'.inLoop t = true := by
   induction h with
   | nil => exact fun hp hk => ⟨hk, hp⟩
   | seq _ ih => exact fun hp hk => ih hp.2 ⟨hp.1, hk⟩
@@ -262,7 +262,7 @@ theorem JF.recordEv {stk : List Frame} (h : ∀ f ∈ stk, JF f) (ev : Event) : 
 
 /-- A function of the units has its jumps inside loops. -/
 theorem fun_jumps (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hdef : L.funDefIn u sym = some (d, body)) : Typed1.jumps false false body.body = true := by
+    (hdef : L.funDefIn u sym = some (d, body)) : Typed.jumps false false body.body = true := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
@@ -282,7 +282,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | nullFor => exact ⟨hj.2.1.1, hj.2.1.2, hj.2.2⟩
   | nullStop => exact hj.2.2
   | exprS => exact ⟨trivial, hj.2⟩
-  | block => exact ⟨jumps_null, ⟨jumpsArr_mem (by simpa [Typed1.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1), hj.2.1⟩, hj.2.2⟩
+  | block => exact ⟨jumps_null, ⟨jumpsArr_mem (by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1), hj.2.1⟩, hj.2.2⟩
   | blockUB => trivial
   | trap => trivial
   | initS | initAgg => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
@@ -291,10 +291,10 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | initZero => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initZeroVol => exact ⟨jumps_null, hj.2.1, JF.recordEv hj.2.2 _⟩
   | initZeroSplit => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
-  | iteS => exact ⟨by simpa [Typed1.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
-  | whileS | forS => exact ⟨by simpa [Typed1.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
+  | iteS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
+  | whileS | forS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
   | doS | forNone =>
-    exact ⟨by simpa [Typed1.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, ⟨by simpa [Typed1.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2.1⟩, hj.2.2⟩
+    exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2.1⟩, hj.2.2⟩
   | breakS hb => exact ⟨jumps_null, hj.2.1.breakOut hb, hj.2.2⟩
   | continueS hb => exact ⟨jumps_null, hj.2.1.continueAt hb, hj.2.2⟩
   | retNone => exact hj.2.2
@@ -343,9 +343,9 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     · exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | doV =>
     split
-    · exact ⟨by simpa [Typed1.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2.1, hj.2.2⟩
+    · exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2.1, hj.2.2⟩
     · exact ⟨jumps_null, hj.2.1, hj.2.2⟩
-  | forStepV => exact ⟨by simpa [Typed1.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2.1, hj.2.2⟩
+  | forStepV => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2.1, hj.2.2⟩
   | condUB => trivial
   | retV => exact hj.2.2
   | retMissingUB => trivial

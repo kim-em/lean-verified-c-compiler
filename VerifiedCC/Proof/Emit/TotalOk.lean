@@ -661,11 +661,11 @@ theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} (hn : NamesOk o m) (hr : EmitR
 specification on emission's fragment (`CheckSpec`, requested from the asm
 library) and the clauses of `EmitResidual` (owed), emission succeeds on
 every `Mx.Ok` unit satisfying `NamesOk` and emission's checks
-(`unitChecks`, owed: at most six parameters from the source's `Bounds1`,
+(`unitChecks`, owed: at most six parameters from the source's `Bounds`,
 the return widths from the pipeline's `progExtra`, the internal calls from
 the lowering, the declared external calls (`callDeclared`) from the
 lowering, which gives a direct call `sigOf?` of its type, compatible with
-the callee's declaration in its unit by `Typed1.calleeCompat`, and the
+the callee's declaration in its unit by `Typed.calleeCompat`, and the
 encoder's success on every emitted instruction). -/
 theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} (_hok : Mx.Unit.Ok m) (hn : NamesOk o m)
     (hr : EmitResidual o m) (hc : unitChecks m (emitUnit o m spillAll).sections = true) :

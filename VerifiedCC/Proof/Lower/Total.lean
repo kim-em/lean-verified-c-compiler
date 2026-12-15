@@ -4,8 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Syms
-import VerifiedCCSpec.Frontend.Bounds1
-import VerifiedCC.Frontend.Typed1Facts
+import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Proof.CStep.Size
 
 /-!
@@ -13,9 +13,9 @@ import VerifiedCC.Proof.CStep.Size
 
 `lower_succeeds`: the success half of `Lower.total`
 (`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*): `lower`
-succeeds on every unit in the first slice (`Slice1.InSlice1`), within the
-bounds of `Bounds1`, with the symbol names of `Names1` and the typing
-facts of `Typed1`.
+succeeds on every unit in the first slice (`Slice.InSlice`), within the
+bounds of `Bounds`, with the symbol names of `Names` and the typing
+facts of `Typed`.
 
 Owner: lane A.
 -/
@@ -56,9 +56,9 @@ theorem map_zipIdx_fst {α γ : Type} (k : α → γ) (l : List α) : (l.zipIdx)
     _ = l.map k := by rw [List.zipIdx_map_fst]
 
 theorem sigOf?_void {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = some sig)
-    (hv : Slice1.isVoidTy f.ret = true) : sig.ret = none := by
-  have key : ∀ r : QualType, Slice1.isVoidTy r = true → r.ty = .void := by
-    intro r; cases r with | mk t q w => cases t <;> simp [Slice1.isVoidTy, QualType.ty]
+    (hv : Slice.isVoidTy f.ret = true) : sig.ret = none := by
+  have key : ∀ r : QualType, Slice.isVoidTy r = true → r.ty = .void := by
+    intro r; cases r with | mk t q w => cases t <;> simp [Slice.isVoidTy, QualType.ty]
   have hty := key _ hv
   unfold sigOf? at h
   rw [hty] at h
@@ -94,15 +94,15 @@ theorem ex_filterMapM_map {α β γ ε : Type} {f : α → Except ε (Option β)
 /-! ### Functions -/
 
 /-- The lowered parameter types, from the slice types. -/
-theorem params_mapM : ∀ (l₁ l₂ : List QualType), (∀ q ∈ l₁, (Slice1.QualType.slice? q).isSome = true) →
-    l₁.map Slice1.QualType.slice? = l₂.map Slice1.QualType.slice? →
+theorem params_mapM : ∀ (l₁ l₂ : List QualType), (∀ q ∈ l₁, (Slice.QualType.slice? q).isSome = true) →
+    l₁.map Slice.QualType.slice? = l₂.map Slice.QualType.slice? →
     l₂.mapM (fun q => styOf? Target.x86_64_linux q.ty) =
       some (l₁.map fun q => (styOf? Target.x86_64_linux q.ty).getD .cint)
   | [], [], _, _ => rfl
   | q :: l₁, q' :: l₂, h, he => by
     simp only [List.map_cons, List.cons.injEq] at he
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (h q (by simp))
-    have hτ' : Slice1.QualType.slice? q' = some τ := he.1 ▸ hτ
+    have hτ' : Slice.QualType.slice? q' = some τ := he.1 ▸ hτ
     rw [List.mapM_cons, styOf?_slice hτ', params_mapM l₁ l₂ (fun x hx => h x (by simp [hx])) he.2]
     simp [styOf?_slice hτ]
   | [], _ :: _, _, he => by simp at he
@@ -132,32 +132,32 @@ theorem findIdx?_lt {vars : List LocalVar} {y : String} {i : Nat} (h : vars.find
   (List.findIdx?_eq_some_iff_getElem.mp h).1
 
 /-- A slice type is no pointer to a function. -/
-theorem retFnPtr_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
+theorem retFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
     retFnPtr q = false := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   unfold retFnPtr
   split
   · rename_i heq
     simp only [QualType.ty] at heq; subst heq
-    simp [Slice1.CType.slice?, Slice1.QualType.slice?] at ht
+    simp [Slice.CType.slice?, Slice.QualType.slice?] at ht
   · rfl
 
 /-- The result type of a function type of the slice is no pointer to a
 function. -/
-theorem retFnPtr_ok {f : FunType} (h : Typed1.funTypeOk f = true) : retFnPtr f.ret = false := by
-  simp only [Typed1.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at h
+theorem retFnPtr_ok {f : FunType} (h : Typed.funTypeOk f = true) : retFnPtr f.ret = false := by
+  simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at h
   rcases h.2 with h | h
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
     exact retFnPtr_slice hτ
   · cases hr : f.ret with
-    | mk t q w => rw [hr] at h; cases t <;> simp_all [Slice1.isVoidTy, retFnPtr, QualType.ty]
+    | mk t q w => rw [hr] at h; cases t <;> simp_all [Slice.isVoidTy, retFnPtr, QualType.ty]
 
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
-    (h : Typed1.func Target.x86_64_linux P f b = true) :
+    (h : Typed.func Target.x86_64_linux P f b = true) :
     ∃ fn, Lower.func Target.x86_64_linux P f b = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
-  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hnames, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
-  simp only [Typed1.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hlabs
+  simp only [Typed.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hlabs
   have hnd : ((labs b.body).filterMap id).Nodup := by rw [← labelNames_eq]; exact hlabs.1
   unfold Lower.func
   dsimp only
@@ -186,7 +186,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
       { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
     refine ⟨⟨rfl, rfl, fun x hx => ?_⟩, rfl, rfl⟩
-    simp only [Typed1.Ctx.varTy, Option.isSome_map] at hx
+    simp only [Typed.Ctx.varTy, Option.isSome_map] at hx
     rw [List.findIdx?_isSome, List.any_eq_true]
     exact List.find?_isSome.mp hx
   have hr : RetOk f.type.ret sig.ret := ⟨hret, sigOf?_void hsig⟩
@@ -291,9 +291,9 @@ theorem option_any {α : Type} {o : Option α} {p : α → Bool} (h : o.any p = 
   | none => cases h
   | some a => exact ⟨a, rfl, h⟩
 
-/-- **`Lower.total` on units**: lowering a `Typed1` unit succeeds, with
+/-- **`Lower.total` on units**: lowering a `Typed` unit succeeds, with
 a well-formed result. -/
-theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
+theorem unit_ok {p : Program} (h : Frontend.Typed p) :
     ∃ q, Lower.unit Target.x86_64_linux p = .ok q ∧ Lc.Ok q := by
   have hnd := h.defsNodup
   have hg := h.globalSize
@@ -321,20 +321,20 @@ theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
 /-- **`Lower.total`**: on every unit in the first slice, within
-`Bounds1` and `Names1`, with the typing facts of `Typed1` and `Scoped1`, `lower` succeeds with a
+`Bounds` and `Names`, with the typing facts of `Typed` and `Scoped`, `lower` succeeds with a
 well-formed `Lc` unit. -/
-theorem total {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (hn : Frontend.Names1 p)
-    (h3 : Frontend.Typed1 p) (h4 : Proof.Progress.Scoped1 p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
+theorem total {p : Program} (h1 : Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)
+    (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
   have he : (sourceRejections p).isEmpty = true := by
-    simp only [Slice1.InSlice1, Frontend.Bounds1, Frontend.Names1, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
+    simp only [Slice.InSlice, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejections, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lower
   rw [sourceCheck_of he h3 h4]
   exact unit_ok h3
 
 /-- The success half of `Lower.total`. -/
-theorem lower_succeeds {p : Program} (h1 : Slice1.InSlice1 p) (h2 : Frontend.Bounds1 p) (hn : Frontend.Names1 p)
-    (h3 : Frontend.Typed1 p) (h4 : Proof.Progress.Scoped1 p) : ∃ q, lower p = .ok q :=
+theorem lower_succeeds {p : Program} (h1 : Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)
+    (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q :=
   (total h1 h2 hn h3 h4).imp fun _ h => h.1
 
 end VerifiedCC.Proof.Lower

@@ -200,11 +200,11 @@ inv hostcrash; fake_rec "$I" 1 "lean-cc: 'gcc' failed with exit status 139\n"
 configure_ok "hostcrash" "$I"; expect fail "configure_ok: a host tool's crash (status 139), reported with lean-cc's status 1, fails"
 inv cfgfe; fake_rec "$I" 1 "lean-cc: conftest.c: rejected by lean-c-frontend\n"
 configure_ok "cfgfe" "$I"; expect fail "configure_ok: a probe's frontend rejection without its error fails"
-inv spaces; fake_rec "$I" 1 "/a b/y.c:3:4: error: a switch statement [slice1.stmt]\nlean-cc: /a b/y.c: outside the first slice (1 reason above)\n"
+inv spaces; fake_rec "$I" 1 "/a b/y.c:3:4: error: a switch statement [slice.stmt]\nlean-cc: /a b/y.c: outside the slice (1 reason above)\n"
 clean_failure "spaces" "$I" 2; expect pass "clean_failure: a rejection of a source whose path has a space is recognised"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null
 configure_ok "crashcfg" "$I"; expect fail "configure_ok: a crash during configure fails"
-inv lost; rej; fake_rec "$I" 1 "lean-cc: y.c: outside the first slice (2 reasons above)\n"
+inv lost; rej; fake_rec "$I" 1 "lean-cc: y.c: outside the slice (2 reasons above)\n"
 clean_failure "lost" "$I" 2; expect fail "clean_failure: an invocation whose rejection lost its reasons fails, beside a complete one"
 inv fe; fake_rec "$I" 1 "lean-cc: y.c: rejected by lean-c-frontend\n"
 clean_failure "fe" "$I" 2; expect fail "clean_failure: a frontend rejection without the frontend's error fails"
@@ -294,7 +294,7 @@ touch "$D/a.o"; rebuilt_after "fresh" "$D" "$D/stamp" 2; expect pass "rebuilt_af
 # --- The negative probe reached the linker.
 inv probe-link; fake_rec "$I" 1 "/usr/bin/ld: conftest.o: in function \`main':\nconftest.c:(.text+0x5): undefined reference to \`mini_no_such_function'\ncollect2: error: ld returned 1 exit status\n"
 probe_reached_linker "link" "$I" mini_no_such_function; expect pass "probe_reached_linker: an undefined reference at the link passes"
-inv probe-cc; fake_rec "$I" 1 "lean-cc: conftest.c: outside the first slice (1 reason above)\n"
+inv probe-cc; fake_rec "$I" 1 "lean-cc: conftest.c: outside the slice (1 reason above)\n"
 probe_reached_linker "cc" "$I" mini_no_such_function; expect fail "probe_reached_linker: a probe refused by the compiler fails"
 
 # --- A pinned file changed by the build.

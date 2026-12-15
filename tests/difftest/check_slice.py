@@ -1,0 +1,190 @@
+# Copyright (c) 2026 Lean FRO, LLC.
+# Released under the Apache License 2.0; see LICENSE and NOTICE.
+"""A lexical check that a C file stays inside the first slice
+(docs/TESTING.md, *Slice restriction*): the only keywords are int, void,
+if, else, while, do, for, break, continue, switch, case, default, goto, return,
+static and extern; there are no string,
+character or floating literals, no integer suffixes, no preprocessing
+directives, no casts, no `...`, no `.` or `->`, and (unless allowed) no
+function-pointer declarators `( * name ) (`.
+
+This is only an approximation: the authority on slice membership is the
+first-slice check itself, `lean-cc -fsyntax-only` (docs/TESTING.md, *The
+slice check*), which the harnesses use whenever it is available. What a
+lexical check cannot see (pointer subtraction, operand types, calls
+through function-typed values) is excluded by construction in the
+generators.
+
+Usage: python3 -I check_slice.py [--allow fnptr,ints,bits] FILE...
+  ints allows the integer types, casts to them (not casts to pointer
+  types or void), sizeof and integer suffixes (the integer-types slice,
+  gen_ints.py). bits allows GCC's byte-swap and bit-count builtins
+  (BIT_BUILTINS, in the first slice since milestone 4).
+Exit status 0 iff every file passes; each violation is printed.
+"""
+
+import re
+import sys
+
+ALLOWED_KEYWORDS = {"int", "void", "if", "else", "while", "do", "for", "break", "continue",
+                    "switch", "case", "default", "goto", "return", "static", "extern"}
+C_KEYWORDS = {
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
+    "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
+    "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
+    "union", "unsigned", "void", "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_Bool",
+    "_Complex", "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local",
+    "asm", "typeof", "bool", "true", "false", "nullptr", "constexpr", "alignas", "alignof",
+    "static_assert", "thread_local", "typeof_unqual", "_BitInt", "_Decimal32", "_Decimal64",
+    "_Decimal128",
+}
+
+TOKEN = re.compile(r"""
+    (?P<ws>\s+)
+  | (?P<comment>/\*.*?\*/|//[^\n]*)
+  | (?P<str>"|')
+  | (?P<num>\.?[0-9][0-9a-zA-Z_.]*(?:[eEpP][+-][0-9a-zA-Z_.]*)*)
+  | (?P<id>[A-Za-z_][A-Za-z_0-9]*)
+  | (?P<punct>\.\.\.|<<=|>>=|->|\+\+|--|[-+*/%&|^]=|<<|>>|<=|>=|==|!=|&&|\|\||[][(){};,?:~!<>=+\-*/%&|^.#])
+""", re.X | re.S)
+
+# With --allow bits: GCC's byte swaps and bit counts.
+BIT_BUILTINS = {"__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64"} | {
+    f"__builtin_{op}{sfx}" for op in ("clz", "ctz", "popcount") for sfx in ("", "l", "ll")}
+
+INT_LIT = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)$")
+# With --allow ints: the integer types, casts to them, sizeof and
+# suffixed constants (the integer-types slice).
+INT_KEYWORDS = {"_Bool", "char", "short", "long", "signed", "unsigned", "sizeof"}
+# The keywords that may end the declaration specifiers before a declarator.
+DECL_KEYWORDS = (INT_KEYWORDS - {"sizeof"}) | {"int", "void", "const", "volatile", "static"}
+INT_LIT_SUFFIX = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)([uU](l|L|ll|LL)?|(l|L|ll|LL)[uU]?)?$")
+
+
+def tokens(text):
+    pos = 0
+    line = 1
+    while pos < len(text):
+        m = TOKEN.match(text, pos)
+        if not m:
+            yield line, "bad", text[pos]
+            pos += 1
+            continue
+        kind = m.lastgroup
+        val = m.group()
+        if kind not in ("ws", "comment"):
+            yield line, kind, val
+        line += val.count("\n")
+        pos = m.end()
+
+
+def check(text, allow=()):
+    errs = []
+    ints = "ints" in allow
+    allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | (BIT_BUILTINS if "bits" in allow else set())
+    lit = INT_LIT_SUFFIX if ints else INT_LIT
+    toks = list(tokens(text))
+    for i, (ln, kind, val) in enumerate(toks):
+        if kind == "bad":
+            errs.append((ln, f"unexpected character {val!r}"))
+        elif kind == "str":
+            errs.append((ln, "string or character literal"))
+        elif kind == "num" and not lit.match(val):
+            errs.append((ln, f"not a plain int literal: {val}"))
+        elif kind == "id" and (val in C_KEYWORDS or val.startswith("__")) and val not in allowed:
+            errs.append((ln, f"keyword or extension outside the slice: {val}"))
+        elif kind == "punct":
+            if val in ("...", "->", ".", "#"):
+                errs.append((ln, f"punctuator outside the slice: {val}"))
+            elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
+                    and not (i and toks[i - 1][2] in ("if", "while", "for", "switch")) \
+                    and [t[1] for t in toks[i + 2:i + 3]] == ["id"] \
+                    and [t[2] for t in toks[i + 3:i + 5]] == [")", "("]:
+                errs.append((ln, "function-pointer declarator"))
+            elif val == "(":
+                # A cast: "(" type-name ")" where an expression is expected,
+                # i.e. not after an identifier (a call or declarator) or ")"
+                # (a function-pointer declarator), nor, with ints, after
+                # sizeof (whose operand may be a type name). Without ints
+                # every cast is outside; with ints a cast to an integer type
+                # is in, and a cast to a pointer or to void is still out
+                # (the real intake rejects pointer conversions, so a
+                # candidate with `*(int *)&u` must not pass as in-slice).
+                prev = toks[i - 1] if i else None
+                names = ("int", "void") + (tuple(INT_KEYWORDS - {"sizeof"}) if ints else ())
+                # A ")" before "(" ends a function-pointer declarator (its
+                # parameter list follows) only when its parenthesised group
+                # starts with "*" (`int (*g)(int)`); after a cast
+                # (`(_Bool)(int *)&u`) or a control statement's condition
+                # (`if (c) (_Bool *)c;`) the "(" is in an expression (PR #53
+                # reviews 1 to 3).
+                if prev and prev[2] == ")":
+                    depth, k = 0, i - 1
+                    while k >= 0:
+                        if toks[k][2] == ")":
+                            depth += 1
+                        elif toks[k][2] == "(":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        k -= 1
+                    # A condition of a control statement (`if (*p + 1)
+                    # (int *)p;`, PR #53 review 3) is no declarator, even
+                    # when it starts with "*".
+                    control = k >= 1 and toks[k - 1][2] in ("if", "while", "for", "switch")
+                    # A parenthesised declarator name (in any number of
+                    # parentheses) after a type keyword, or after the `*`s
+                    # (and qualifiers) that follow one, is a declarator too:
+                    # `int (f)(void);` (PR #53 review 4), `int ((f))(void);`
+                    # and `int *(f)(void);` (issue #62).
+                    inner = toks[k + 1:i - 1] if k >= 0 else []
+                    while len(inner) >= 3 and inner[0][2] == "(" and inner[-1][2] == ")":
+                        inner = inner[1:-1]
+                    b = k - 1
+                    while b >= 0 and toks[b][2] in ("*", "const", "volatile", "restrict"):
+                        b -= 1
+                    named = (k >= 1 and len(inner) == 1 and inner[0][1] == "id"
+                             and inner[0][2] not in C_KEYWORDS and b >= 0 and toks[b][2] in DECL_KEYWORDS)
+                    if control or not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*" or named):
+                        prev = None
+                j = i + 1
+                base = []
+                while j < len(toks) and toks[j][2] in names:
+                    base.append(toks[j][2])
+                    j += 1
+                stars = 0
+                while base and j < len(toks) and toks[j][2] == "*":
+                    stars += 1
+                    j += 1
+                if base and j < len(toks) and toks[j][2] == ")" and not (
+                        prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
+                                  or (ints and prev[2] == "sizeof"))):
+                    if not ints:
+                        errs.append((ln, "cast"))
+                    elif stars or "void" in base:
+                        errs.append((ln, "cast to a pointer or void type"))
+    return errs
+
+
+def main(argv):
+    allow = ()
+    files = []
+    k = 0
+    while k < len(argv):
+        if argv[k] == "--allow":
+            allow = tuple(argv[k + 1].split(","))
+            k += 2
+        else:
+            files.append(argv[k])
+            k += 1
+    bad = 0
+    for f in files:
+        with open(f) as fh:
+            for ln, msg in check(fh.read(), allow):
+                print(f"{f}:{ln}: {msg}")
+                bad += 1
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

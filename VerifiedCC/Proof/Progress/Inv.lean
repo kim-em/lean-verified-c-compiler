@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.Frontend.Scoped1
+import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
 
@@ -10,7 +10,7 @@ import VerifiedCC.Proof.CStep.Plug
 # The progress invariant
 
 The invariant of the reachable states of `C.openLTS` for units of the
-first slice (`SInv`), from which `C.progress1` follows:
+first slice (`SInv`), from which `C.progress` follows:
 
 * **expressions** (`GE`, on source expressions; `GR`, on runtime ones):
   every local named is bound in the activation, every global resolves,
@@ -20,7 +20,7 @@ first slice (`SInv`), from which `C.progress1` follows:
   expression whose value is used, not discarded, is not a designator
   (`NotLv`);
 * **statements** (`GoodS`), **continuations** (`GoodK`) and **expression
-  contexts** (`GoodC`): the typing facts of `Typed1`, scoping (`scS`)
+  contexts** (`GoodC`): the typing facts of `Typed`, scoping (`scS`)
   with the names in scope `B`, block names fresh for `B`, and the globals
   used by the unit, and every `goto` names a label of the function body;
   each `endBlock` of a continuation binds its names to its blocks, and
@@ -87,9 +87,9 @@ def NotLv : RExpr → Prop
 
 /-! ### Statements, continuations and expression contexts -/
 
-/-- The typing context of `Typed1` for the activation's function in
+/-- The typing context of `Typed` for the activation's function in
 unit `P`. -/
-def ctxOf (P : Program) (a : Act) : Typed1.Ctx :=
+def ctxOf (P : Program) (a : Act) : Typed.Ctx :=
   { P, vars := a.body.params.toList.map (·.var) ++ a.body.locals.toList }
 
 /-- The globals an initialisation step uses. -/
@@ -100,13 +100,13 @@ def stepRefs : InitStep → List String
 /-- A statement of the activation `a` (of a function of unit `P`) with
 the names `B` in scope. -/
 def GoodS (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  Typed1.stmt (ctxOf P a) a.fn.type.ret s = true ∧ scS B s = true ∧ (∀ x ∈ Typed1.blockVars s, x ∉ B) ∧
-    (Typed1.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
-    ∀ l ∈ Typed1.gotoNames s, l ∈ Typed1.labelNames a.body.body
+  Typed.stmt (ctxOf P a) a.fn.type.ret s = true ∧ scS B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+    (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
+    ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
 /-- An initialisation step of an object of type `ty`. -/
 def GoodStep (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  Typed1.initStep (ctxOf P a) ty st = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+  Typed.initStep (ctxOf P a) ty st = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- A continuation of the activation `a`, with the names `B` in scope at
 its top. -/
@@ -184,11 +184,11 @@ def SInv (L : Linked) : State → Prop
   | .wait stk m => MemOK L m [] stk
   | .wrong | .envWrong | .halted | .trapped => True
 
-/-- The units: in the first slice, with the typing facts of `Typed1` and
-the scoping of `Scoped1`, for the target of the slice. -/
+/-- The units: in the first slice, with the typing facts of `Typed` and
+the scoping of `Scoped`, for the target of the slice. -/
 structure Units (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
-  typed : ∀ P ∈ L.units, Typed1 P
-  scope : ∀ P ∈ L.units, Scoped1 P
+  typed : ∀ P ∈ L.units, Typed P
+  scope : ∀ P ∈ L.units, Scoped P
 
 end VerifiedCC.Proof.Progress

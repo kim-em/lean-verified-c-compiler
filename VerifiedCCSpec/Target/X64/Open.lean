@@ -614,7 +614,7 @@ are compatible, so every prototype gives the same signature:
 assumption on the intercepted functions (`Boundary.arity`: at most six)
 so asks nothing of the declarations the program does not intercept: an
 unused one, or one with more parameters, which slice 1 cannot call (a
-call has at most six arguments, `Bounds1`; function pointers are outside
+call has at most six arguments, `Bounds`; function pointers are outside
 the slice, so a used declaration is called). -/
 def extOf (S : C.Linked) : List (Label × AbiSig) :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>

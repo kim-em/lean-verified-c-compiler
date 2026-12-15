@@ -149,7 +149,7 @@ inductive OwnL : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
 end
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 variable (X G ρ) in
 /-- **A context of the match**: a match of the head's temporaries (from
@@ -292,7 +292,7 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 theorem MCallee.done {ρ' : Cfg.Temps} {m' : C.Mem} {k : C.RExpr} {n : Nat} {f : Callee} {n' : Nat}
     (h : MCallee X G ρ m k n [] f n') (ha : AgreeBelow n' ρ ρ') : MCallee X G ρ' m' k n [] f n' := by
@@ -550,27 +550,27 @@ theorem dec_compound {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr vr n₂ wl sl
     (fun _ _ _ _ h0 h hag => by subst h0; simpa using MR.compound (ML.done hl rfl hag) h (.inl rfl) h₁ h₂ hal hk har)
     (fun h0 h1 => by subst h0 h1; exact .compound hl hr h₁ h₂ hal hk har) hg ht
 
-/-- The index of a typed `p += i` is an `int` operand of `Typed1`. -/
-theorem ptrCompound_idx {Y : Typed1.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
-    (h : SrcT Y (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : Typed1.expr Y i = true ∧ Typed1.isIntTy i = true := by
+/-- The index of a typed `p += i` is an `int` operand of `Typed`. -/
+theorem ptrCompound_idx {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
+    (h : SrcT Y (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : Typed.expr Y i = true ∧ Typed.isIntTy i = true := by
   rcases h with h | h | h
-  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+  · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
     exact ⟨h.1.1.1.2, h.1.1.2⟩
-  · simp [Typed1.lvalue] at h
-  · simp [Typed1.callee] at h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
 
 /-- The element size of a typed `p += i` is positive. -/
-theorem ptrCompound_sz {Y : Typed1.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
+theorem ptrCompound_sz {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
     (h : SrcT Y (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : 0 < sz := by
   rcases h with h | h | h
-  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true, decide_eq_true_eq] at h
+  · simp only [Typed.expr, Typed.node', Bool.and_eq_true, decide_eq_true_eq] at h
     exact h.2
-  · simp [Typed1.lvalue] at h
-  · simp [Typed1.callee] at h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
 
 /-- The lowered index of a typed `p += i` has the lowered type of its
 slice type (`lowR_valOk`), for `MR.ptrCompound`. -/
-theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} {lv i : Ast.Expr}
+theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {lv i : Ast.Expr}
     {sz sub ty c l n code vi n'} (hb : LowR X i n code (some vi) n')
     (h : SrcT Y (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : ValOk i.ty (some vi) :=
   lowR_valOk hT i hb (ptrCompound_idx h).1
@@ -732,29 +732,29 @@ theorem dec_unfold {nd ty c l es lo code P} (hk : C.kidsOf nd = some es) (hg : G
   · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (hes e he)
   · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (srcT_kids ht hk e he)
 
-theorem argList_typed {Y : Typed1.Ctx} :
-    ∀ {es : List Ast.Expr} {qs}, Typed1.argList Y es qs = true → ∀ e ∈ es, Typed1.expr Y e = true
+theorem argList_typed {Y : Typed.Ctx} :
+    ∀ {es : List Ast.Expr} {qs}, Typed.argList Y es qs = true → ∀ e ∈ es, Typed.expr Y e = true
   | [], _, _ => by simp
   | e :: es, q :: qs, h => by
-    simp only [Typed1.argList, Bool.and_eq_true] at h
+    simp only [Typed.argList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
     · exact h.1.1.1
     · exact argList_typed h.2 x hx
-  | _ :: _, [], h => by simp [Typed1.argList] at h
+  | _ :: _, [], h => by simp [Typed.argList] at h
 
 /-- The arguments of a typed call are typed. -/
-theorem call_args_typed {Y : Typed1.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.call fn args fty) ty c l)) :
-    ∀ e ∈ args.toList, Typed1.expr Y e = true := by
+theorem call_args_typed {Y : Typed.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.call fn args fty) ty c l)) :
+    ∀ e ∈ args.toList, Typed.expr Y e = true := by
   rcases h with h | h | h
-  · simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at h
+  · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
     exact argList_typed h.1.2
-  · simp [Typed1.lvalue] at h
-  · simp [Typed1.callee] at h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
 
 /-- **The lowered arguments of a typed call are of their types.** -/
-theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed1.Ctx} :
-    ∀ {es n c vs n'}, LowArgs X es n c vs n' → (∀ e ∈ es, Typed1.expr Y e = true) →
+theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
+    ∀ {es n c vs n'}, LowArgs X es n c vs n' → (∀ e ∈ es, Typed.expr Y e = true) →
       Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) es vs
   | _, _, _, _, _, .nil, _ => .nil
   | _, _, _, _, _, .cons (e := e) h hs, ht =>

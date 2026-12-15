@@ -52,7 +52,7 @@ def gotoFree : IR.Lc.Stmt → Bool
   | .skip | .instr _ | .exit _ | .ret _ | .trap => true
 
 /-- The ranges of the statement's `case` labels outside nested
-`switch`es, in order (`Typed1.caseRanges`). -/
+`switch`es, in order (`Typed.caseRanges`). -/
 def caseRangesLc : IR.Lc.Stmt → List (Int × Int)
   | .case _ lo hi b => (lo, hi) :: caseRangesLc b
   | .label _ b | .dflt _ b | .block b | .loop b | .scope _ b => caseRangesLc b

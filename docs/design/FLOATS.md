@@ -653,8 +653,8 @@ a caller of a function without a prototype to pass `%al` as for a
 variadic call: for `double f(); … f(1.0)`, an upper bound on the vector
 registers used, between 1 and 8. `X86Asm.Call.classify` fills
 `CallLayout.al` only when `sig.variadic` is true, and the core sets no
-`%al` today. So `Slice1`'s existing rejection of unprototyped function
-types ("the first slice needs prototypes") is kept for every function
+`%al` today. So `Slice`'s existing rejection of unprototyped function
+types ("the slice needs prototypes") is kept for every function
 type, float-free ones and K&R definitions included. Admitting unprototyped calls belongs with the varargs slice, which
 handles `%al` (by setting it from the SSE count of the actual arguments,
 an exact and therefore valid upper bound).
@@ -697,7 +697,7 @@ an exact and therefore valid upper bound).
   return, so existing scripts keep their meaning. The exact syntax is
   checked in implementation. `Link.lean`, `ImageCheck` and the driver are trusted, so this
   is part of the TRUSTED lifting commit.
-  The compiler's intake (`Bounds1`'s `[bounds1.params]`) and the
+  The compiler's intake (`Bounds`'s `[bounds.params]`) and the
   interface construction use the same predicate (imported, not
   restated), so a signature the intake admits always has a boundary
   step. **So do emission's checks.** `Backend/X64/Emit.lean` caps, by
@@ -710,7 +710,7 @@ an exact and therefore valid upper bound).
   register classes), and `Emit.total`'s proof that the checks pass on
   every admitted unit (`Proof/Emit/EmitChecks.lean`) is updated with
   them: its premise becomes the intake's per-bank predicate instead of
-  `Bounds1`'s six. A test with 6 `long` and 8 `double` parameters, called in both
+  `Bounds`'s six. A test with 6 `long` and 8 `double` parameters, called in both
   directions, pins it, and a mutation that reverts any one of the seven
   uses to the total count is killed by it.
 
@@ -762,7 +762,7 @@ The design:
   depends on anyway (milestone 9's "seven named `double`s" test).
 - **Varargs** (a later slice): `%al` (the classifier's `CallLayout.al`)
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
-  Until then variadic functions stay rejected (`Slice1`).
+  Until then variadic functions stay rejected (`Slice`).
 
 ## 9. The compiler
 
@@ -1011,7 +1011,7 @@ excludes.
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists, unpinned) |
 | stepping each selected instruction | `Proof/Emit` | **missing in Kraken**: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
 | f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held; tested by the spill emission test (section 12) |
-| intake, interface, boundary and emission use one arity predicate | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | `AbiSig.fitsRegs` imported by `Bounds1`, `extOf` and emission's `callArgsOk`/`unitChecks`; `Emit.total` re-proved from the per-bank premise (section 8) |
+| intake, interface, boundary and emission use one arity predicate | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | `AbiSig.fitsRegs` imported by `Bounds`, `extOf` and emission's `callArgsOk`/`unitChecks`; `Emit.total` re-proved from the per-bank premise (section 8) |
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (new) | `X86Asm.Call.Properties` (exists, unpinned) |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
@@ -1020,7 +1020,7 @@ excludes.
 ## 12. Test plan
 
 **Differential testing** (`tests/difftest`; PLAN.md, *Testing* 1). This
-needs `gen_slice1.py` features `+float` and `+double`, and a bump of
+needs `gen_slice.py` features `+float` and `+double`, and a bump of
 `GENERATOR_VERSION`.
 - **Program shapes:** float and double locals, globals with
   initialisers, parameters, results and arrays. Mixed int/float

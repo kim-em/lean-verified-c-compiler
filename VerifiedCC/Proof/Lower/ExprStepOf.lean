@@ -146,7 +146,7 @@ theorem ptrAdd_nat_small {m : C.Mem} (hw : MInv m) {q q' : C.Ptr} {k : Nat} (h :
   | ambDown _ _ h₁ => omega
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 /-- **A member's `ptrAdd`** (the head of a designator, `OwnL`): C's
 `Red.member`, unless it has no rule (the result is outside the object). -/

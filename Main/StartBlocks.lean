@@ -26,7 +26,7 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL bind_ok)
 open VerifiedCC.Proof.Iface (lower_get_left lower_get_right kept mem_of_global global_of_mem global_ok
   funcsOf_mem_left funcsOf_mem_right cfg_symOfRef_refOf mem_objDecls objDecls_inv mem_funDecls funDecls_inv
-  funDefs_inv objDefs_iff kept_of_def eq_of_nodup_map typed1_nodup)
+  funDefs_inv objDefs_iff kept_of_def eq_of_nodup_map typed_nodup)
 
 /-! ### The C side -/
 
@@ -117,15 +117,15 @@ theorem funcsOf_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {F : Cfg.Func}
   obtain ⟨f, hf, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs (lower_ok hlow).2.2) fn hfn
   exact ⟨P, f, b, hP, hf, hb, by simp only [lineariseFunc, func_name hfb, cfg_symOfRef_refOf]⟩
 
-/-- A used declaration of a `Typed1` unit is a declaration of its lowering. -/
+/-- A used declaration of a `Typed` unit is a declaration of its lowering. -/
 theorem decl_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) (hb : f.body = none)
     (hu : (C.usedSyms P).contains f.symbol = true) :
     ∃ G d, (lcs.map linearise)[u]? = some G ∧ d ∈ G.decls ∧ Cfg.symOfRef u d.name = C.symOf u f.symbol f.linkage := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
-  have hok : Frontend.Typed1.usedDeclsOk P = true := ht.usedDecls
-  have hft : Frontend.Typed1.sliceSig f.type = true := by
+  have hok : Frontend.Typed.usedDeclsOk P = true := ht.usedDecls
+  have hft : Frontend.Typed.sliceSig f.type = true := by
     have := List.all_eq_true.1 hok f hf
     simp only [hb, Option.isSome_none, hu, Bool.not_true, Bool.false_or] at this
     exact this
@@ -158,12 +158,12 @@ theorem findDef_of {gs : List Cfg.Unit} (hU : Bridge.FuncSymsUnique gs) {u : Nat
     simp only [beq_iff_eq] at hp
     rw [eq_of_nodup_map hU hy h (by simp only; rw [hp, hs])]
 
-/-- A definition of a `Typed1` unit is the one `C.Linked.funDefIn` finds. -/
+/-- A definition of a `Typed` unit is the one `C.Linked.funDefIn` finds. -/
 theorem funDefIn_of_def (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) {b : FunctionBody} (hb : f.body = some b) :
     (srcL ps).funDefIn u f.symbol = some (f, b) := by
   obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
-  have hnd := typed1_nodup (lower_ok hlow).2.1
+  have hnd := typed_nodup (lower_ok hlow).2.1
   unfold C.Linked.funDefIn
   show (match ps[u]? with
     | some P => match P.functions.toList.find? (·.symbol == f.symbol) with
@@ -190,7 +190,7 @@ theorem symOf_name (u : Nat) (n : String) (l : Linkage) : (C.symOf u n l).name =
 
 /-- **The startup block of a symbol** is as `Bridge.StartBlock` describes. -/
 theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
-    (hT : ∀ P ∈ ps, Frontend.Typed1 P ∧ Proof.Progress.Scoped1 P)
+    (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (lcs.map linearise)) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (lcs.map linearise)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
@@ -341,7 +341,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
 
 /-- **The startup memory** is a `Bridge.StartMem` of the linearised units. -/
 theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
-    (hT : ∀ P ∈ ps, Frontend.Typed1 P ∧ Proof.Progress.Scoped1 P)
+    (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
     (hU' : Bridge.FuncSymsUnique (lcs.map linearise)) {FL : Bridge.FlatLayout}
     (halign : ∀ u G (y : Lc.Global), (lcs.map linearise)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
@@ -370,7 +370,7 @@ theorem startBlocksPiece : StartBlocksPiece := by
   intro units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh
   obtain ⟨hp, hb, hbs, hal, -, hL, hwf, hld⟩ := hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  have hT : ∀ P ∈ units.map (·.2), Frontend.Typed1 P ∧ Proof.Progress.Scoped1 P := by
+  have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
     intro P hP'
     obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hP'
     exact hp.2.2.2.1 x hx

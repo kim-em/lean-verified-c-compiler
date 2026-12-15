@@ -16,7 +16,7 @@ field, `bridge_init`, from the three pieces of the startup relation,
 each proved: `StartBuild.startMemPiece` (`Main/StartMem.lean`),
 `startBlocksPiece` (`Main/StartBlocks.lean`) and `dataImagePiece`
 (`Main/DataImage.lean`). With lane A's source progress
-(`C.progress1_units`), Theorem 2 (`RefinesStatement`), Theorem 2'
+(`C.progress_units`), Theorem 2 (`RefinesStatement`), Theorem 2'
 (`NoStuckStatement`) and the safe-program corollary (`SafeStatement`)
 hold with no hypothesis.
 -/
@@ -27,20 +27,20 @@ namespace VerifiedCC.Main
 def chain : Chain := Chain.ofPieces StartBuild.startMemPiece startBlocksPiece dataImagePiece
 
 /-- Lane A's source progress, as the composition states it. -/
-theorem progress1Units : Progress1Units := fun E units m₀ ht hs h₀ tr =>
-  C.progress1_units E units m₀ ht hs h₀ tr
+theorem progressUnits : ProgressUnits := fun E units m₀ ht hs h₀ tr =>
+  C.progress_units E units m₀ ht hs h₀ tr
 
 /-- **Theorem 2**: compiled units refine their source. -/
 theorem compile_refines : RefinesStatement Compile.compileObj := chain.refines
 
 /-- **Theorem 2'**: every machine behaviour is permitted by a source behaviour that is not stuck. -/
-theorem compile_no_stuck : NoStuckStatement Compile.compileObj := chain.noStuck (ProgressStatement.of_units progress1Units)
+theorem compile_no_stuck : NoStuckStatement Compile.compileObj := chain.noStuck (ProgressStatement.of_units progressUnits)
 
 /-- **The safe-program corollary.** -/
 theorem compile_safe : SafeStatement Compile.compileObj := safe_of_refines compile_refines
 
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
-within the first slice's implementation limits (`Bounds1`, `Names1`)
+within the first slice's implementation limits (`Bounds`, `Names`)
 compiles, for every unit tag the asm library accepts. -/
 theorem compile_total : TotalIntakeStatement Compile.compileObj := total_intake
 

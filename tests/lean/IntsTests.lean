@@ -2,13 +2,13 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.Frontend.Slice1
-import VerifiedCCSpec.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.Typed
 
 /-! Unit tests of the integer-types slice of the intake (milestone 4,
-docs/design/SLICES.md): which integer types are in (`Slice1.intKindOk`),
-which conversions between them (`Slice1.checkConv`), and the typing facts
-`Typed1` states of constants, arithmetic, shifts and pointer arithmetic.
+docs/design/SLICES.md): which integer types are in (`Slice.intKindOk`),
+which conversions between them (`Slice.checkConv`), and the typing facts
+`Typed` states of constants, arithmetic, shifts and pointer arithmetic.
 Each theorem is the named test of a mutation of `scripts/mutation_check.py`
 (docs/design/MUTATIONS.md). -/
 
@@ -22,37 +22,37 @@ def ptrQ (k : IntKind) : QualType := .mk (.pointer (qt k)) {} none
 
 /-- Every integer type but `_Bool` and the 128-bit ones is a slice type. -/
 theorem int_kinds_in_slice :
-    (Slice1.QualType.slice? (qt .char)).isSome = true ∧ (Slice1.QualType.slice? (qt .ullong)).isSome = true ∧
-      (Slice1.QualType.slice? (qt .ushort)).isSome = true ∧ (Slice1.QualType.slice? (ptrQ .schar)).isSome = true := by
+    (Slice.QualType.slice? (qt .char)).isSome = true ∧ (Slice.QualType.slice? (qt .ullong)).isSome = true ∧
+      (Slice.QualType.slice? (qt .ushort)).isSome = true ∧ (Slice.QualType.slice? (ptrQ .schar)).isSome = true := by
   decide
 
 /-- `_Bool` is in the slice; `__int128` and `unsigned __int128` are not. -/
 theorem bool_in_int128_outside :
-    Slice1.QualType.slice? (qt .bool) = some (.int .bool) ∧ (Slice1.QualType.slice? (ptrQ .bool)).isSome = true ∧
-      Slice1.QualType.slice? (qt .int128) = none ∧ Slice1.QualType.slice? (qt .uint128) = none := by
+    Slice.QualType.slice? (qt .bool) = some (.int .bool) ∧ (Slice.QualType.slice? (ptrQ .bool)).isSome = true ∧
+      Slice.QualType.slice? (qt .int128) = none ∧ Slice.QualType.slice? (qt .uint128) = none := by
   decide
 
 /-- Conversions between integer types are in the slice; a
 `pointerToPointer` conversion between them (which the frontend never
 makes) is not, nor an integer to `_Bool`. -/
 theorem int_conversions :
-    (Slice1.checkConv pos0 .usualArith (qt .int) (qt .ulong)).rejections.isEmpty = true ∧
-      (Slice1.checkConv pos0 .cast (qt .llong) (qt .uchar)).rejections.isEmpty = true ∧
-      (Slice1.checkConv pos0 .pointerToPointer (qt .int) (qt .long)).rejections.isEmpty = false ∧
-      (Slice1.checkConv pos0 .cast (qt .int) (qt .bool)).rejections.isEmpty = false := by
+    (Slice.checkConv pos0 .usualArith (qt .int) (qt .ulong)).rejections.isEmpty = true ∧
+      (Slice.checkConv pos0 .cast (qt .llong) (qt .uchar)).rejections.isEmpty = true ∧
+      (Slice.checkConv pos0 .pointerToPointer (qt .int) (qt .long)).rejections.isEmpty = false ∧
+      (Slice.checkConv pos0 .cast (qt .int) (qt .bool)).rejections.isEmpty = false := by
   decide
 
 /-- The flattened initialisers of globals: integers of 1, 2, 4 and 8
 bytes. -/
 theorem data_items :
-    Slice1.DataItem.inSlice (.int 1 5) = true ∧ Slice1.DataItem.inSlice (.int 2 5) = true ∧ Slice1.DataItem.inSlice (.int 16 5) = false := by
+    Slice.DataItem.inSlice (.int 1 5) = true ∧ Slice.DataItem.inSlice (.int 2 5) = true ∧ Slice.DataItem.inSlice (.int 16 5) = false := by
   decide
 
-/-! ### `Typed1` -/
+/-! ### `Typed` -/
 
 /-- A function whose objects are `c` (`unsigned char`), `l` (`long`), `i`
 (`int`) and `p` (`short *`). -/
-def ctx : Typed1.Ctx :=
+def ctx : Typed.Ctx :=
   { P := default, vars := [{ name := "c", type := qt .uchar, align := 1, loc := pos0 },
                            { name := "l", type := qt .long, align := 8, loc := pos0 },
                            { name := "i", type := qt .int, align := 4, loc := pos0 },
@@ -61,7 +61,7 @@ def ctx : Typed1.Ctx :=
 def rd (x : String) (q : QualType) : Expr :=
   .mk (.conv .lvalue (.mk (.var (.local x)) q .lvalue pos0)) q .rvalue pos0
 def cst (v : Int) (k : IntKind) : Expr := .mk (.intConst v) (qt k) .rvalue pos0
-def typed1 (e : Expr) : Bool := Typed1.expr ctx e
+def typed1 (e : Expr) : Bool := Typed.expr ctx e
 
 /-- A constant is a value of its type (C17 6.4.4.1p5): `255` is an
 `unsigned char`, `256` is not; `-1` is no `unsigned long`. -/

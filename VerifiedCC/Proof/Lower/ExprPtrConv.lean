@@ -10,10 +10,10 @@ import VerifiedCC.Proof.Lower.ExprIte
 `StepParts.ptrConv : HeadSteps PtrConvHead`, as `ptrConv_heads`.
 
 * The conversion of the index to `ptrdiff_t` (`PtrConvHead.conv`): C
-  catches up on both operands. The index has any integer type (`Typed1`,
+  catches up on both operands. The index has any integer type (`Typed`,
   the index's `ValOk`). If it or its negation does not fit `ptrdiff_t`
   (only a 64-bit index can fail to), C goes wrong: at the
-  positive element size `Typed1` asks for, `Mem.PtrAdd` has no result
+  positive element size `Typed` asks for, `Mem.PtrAdd` has no result
   (`ptrAdd_wrongs_big`). Otherwise the conversion keeps it: the node is
   at its tail (`MR.ptrAddTail`), the negation or the `ptrAdd` next. With
   no lowered step the index is no integer, and C's `Red.ptrAdd` has no
@@ -72,7 +72,7 @@ theorem eval_conv_inv {w s w' s'} {e : Expr (.int w s)} {v : C.Val}
   · cases h
 
 /-- **The offset conversion.** -/
-theorem ptrConv_conv {Y : Typed1.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
+theorem ptrConv_conv {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
     {kp ki : C.RExpr} {n n₁ n₂ n₃ : Nat} {vp : Expr .ptr} {vi : AExpr} {cx : List St} {x : Expr .ptr}
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a m) (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki]))

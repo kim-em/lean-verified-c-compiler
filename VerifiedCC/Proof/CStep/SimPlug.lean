@@ -14,7 +14,7 @@ of a node's operands, and the lifting of redex steps, of sequences of
 them, and of undefined redexes through a context into steps of the
 state.
 
-Owner: lane A (`Lower.correct`). Shared with lane A2 (`C.progress1`) by
+Owner: lane A (`Lower.correct`). Shared with lane A2 (`C.progress`) by
 convention: lane A3's files here are prefixed `Sim`.
 -/
 

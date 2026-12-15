@@ -385,9 +385,9 @@ theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
   · exact .valSet rfl (TyOK.int (intFits_one _ _)) hn (by omega)
 
 /-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
-operand runs (`MR.condVoidRight`; it has no lowered result by `Typed1`,
+operand runs (`MR.condVoidRight`; it has no lowered result by `Typed`,
 `condVoid_branch`). -/
-theorem ite_condVoid {Y : Typed1.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
+theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
     {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcT Y (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
     (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x n₂ ca ra n₃) (hy : LowR X y n₃ cb' rb n₄)
     (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
@@ -426,7 +426,7 @@ end Ite
 /-- A redex step keeps `TR`: the operands of an unfolded node are typed
 (`srcT_kids`), and so are the operands a sequenced operator evaluates
 later (`srcT_seqRest`). -/
-theorem red_TR {Y : Typed1.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
     (hr : TR Y r) : TR Y r' := by
   cases h with
   | @unfold n ty cat loc es _ hk =>
@@ -456,7 +456,7 @@ theorem red_TR {Y : Typed1.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h :
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/
-theorem plug_TR {Y : Typed1.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : TR Y e) :
+theorem plug_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : TR Y e) :
     TR Y r ∧ (TR Y r' → TR Y e') := by
   induction h with
   | here => exact ⟨he, id⟩
@@ -475,13 +475,13 @@ theorem plug_TR {Y : Typed1.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (h
       exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
 
 /-- **C's redex steps keep `TR`.** -/
-theorem RStep.tr {Y : Typed1.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m') (hk : TR Y k) :
+theorem RStep.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m') (hk : TR Y k) :
     TR Y k' := by
   obtain ⟨r, r', hp, hr⟩ := h
   obtain ⟨h₁, h₂⟩ := plug_TR hp hk
   exact h₂ (red_TR hr h₁)
 
-theorem RStar.tr {Y : Typed1.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStar L a k m k' m') (hk : TR Y k) :
+theorem RStar.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStar L a k m k' m') (hk : TR Y k) :
     TR Y k' := by
   induction h with
   | refl => exact hk

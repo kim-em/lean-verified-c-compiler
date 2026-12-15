@@ -236,7 +236,7 @@ theorem unique_tag : True := by
   run_tac expectEq (CUnit.uniqueTag [tagA] "/y/a.c" == CUnit.tagOf "/y/a.c") true
   trivial
 
-/-- A unit `compileUnit` rejects (`Bounds1`: seven parameters) gets every
+/-- A unit `compileUnit` rejects (`Bounds`: seven parameters) gets every
 reason, rendered as the intake's, and the summary line. -/
 def rejectionMsg : String :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
@@ -246,8 +246,8 @@ def rejectionMsg : String :=
     | .error _ => ""
 
 theorem rejection_reported : True := by
-  run_tac expectEq ((rejectionMsg.splitOn "[bounds1.params]").length,
-    (rejectionMsg.splitOn "lean-cc: s.c: outside the first slice (1 reason above)").length) (2, 2)
+  run_tac expectEq ((rejectionMsg.splitOn "[bounds.params]").length,
+    (rejectionMsg.splitOn "lean-cc: s.c: outside the slice (1 reason above)").length) (2, 2)
   trivial
 
 /-- The `for` clause-1 declarators `forDeclFunctions` reports (C17
@@ -421,9 +421,9 @@ theorem host_link_args : True := by
 
 /-! The intake's one decision (`Compile.sourceCheck`, which both the
 driver's `-fsyntax-only` and `lower` call; `Main.sourceCheck_ok_iff`):
-a `Names1` rejection is reported by both with the same reason
+a `Names` rejection is reported by both with the same reason
 (tests/run.sh runs `-fsyntax-only` and `-S` on
-`tests/slice1/reject/names1.c`). -/
+`tests/intake/reject/names1.c`). -/
 
 /-- The intake's verdict and diagnostic of `src`, and `compileUnit`'s. -/
 def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) :=
@@ -439,7 +439,7 @@ theorem intake_agrees : True := by
   run_tac do
     let some (iok, imsg, cok, cmsg) := intakeAndCompile "int __vcc_f(void) { return 0; }\nint g(void) { return __vcc_f(); }"
       | throwError "parse"
-    expectEq (iok, cok, imsg == cmsg, decide ((imsg.splitOn "[names1.symbol]").length > 1)) (false, false, true, true)
+    expectEq (iok, cok, imsg == cmsg, decide ((imsg.splitOn "[names.symbol]").length > 1)) (false, false, true, true)
   run_tac do
     let some (iok, _, cok, _) := intakeAndCompile "int g(void) { return 1; }" | throwError "parse"
     expectEq (iok, cok) (true, true)
@@ -1290,14 +1290,14 @@ theorem replay_foreign : True := by
   trivial
 
 /-- The frontend is not run while `DEPENDENCIES_OUTPUT` or
-`SUNPRO_DEPENDENCIES` is set (`frontendSlice1`'s guard, for the replay
+`SUNPRO_DEPENDENCIES` is set (`frontendSlice`'s guard, for the replay
 and `--emit-c-unit`): with either set (an environment given to it), the
 result is the refusal, before the (missing) file is read; set empty
 counts too (issue #65: GCC then fails to open the empty name), not set
 at all does not (`depEnvSet`). -/
 def depEnvRefusal (env : List (String × String)) : IO String := do
   let getEnv (v : String) : IO (Option String) := pure (env.lookup v)
-  match ← frontendSlice1 {} "/nonexistent/lean-cc-test.c" getEnv with
+  match ← frontendSlice {} "/nonexistent/lean-cc-test.c" getEnv with
   | .ok _ => return "ok"
   | .error e => return if e.contains "is set" then "refused" else "other"
 
@@ -1484,7 +1484,7 @@ theorem link_align_specifiers : True := by
   trivial
 
 /-- An unused declaration that reaches an enumerated member, which the
-intake leaves to the link check (`Slice1.checkEnumReach`), is refused
+intake leaves to the link check (`Slice.checkEnumReach`), is refused
 when another unit contributes its symbol (`CLinkCheck.enumOK`), and
 accepted when none does. -/
 def enumDecl : String :=
@@ -1560,19 +1560,19 @@ theorem enum_units_once : True := by
     expectEq (L.syms.all (CLinkCheck.enumOK L)) true
   trivial
 
-/-- The intake's side of it (`Slice1.checkEnumReach`): a function the unit
+/-- The intake's side of it (`Slice.checkEnumReach`): a function the unit
 only declares, never calls, is left to the link check; called, or
 defined, it is the unit's to refuse. -/
 def enumIds? (src : String) : Option (List String) :=
-  (elabUnit? src).map fun p => (VerifiedCC.Frontend.Slice1.check p).toList.map (·.id)
+  (elabUnit? src).map fun p => (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
 
 def enumDef : String :=
   "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }"
 
 theorem enum_reach_unused_fun : True := by
   run_tac expectEq (enumIds? enumDecl) (some [])
-  run_tac expectEq (enumIds? (enumDecl ++ " void h(void) { f(0); }")) (some ["slice1.type"])
-  run_tac expectEq (enumIds? enumDef) (some ["slice1.type"])
+  run_tac expectEq (enumIds? (enumDecl ++ " void h(void) { f(0); }")) (some ["slice.type"])
+  run_tac expectEq (enumIds? enumDef) (some ["slice.type"])
   trivial
 
 /-! Separate links (#57): a unit record reads back as written
@@ -1762,7 +1762,7 @@ private def allSet : String → IO (Option String) := fun _ => pure (some "x")
 
 /-- The replay's frontend sees the dependency variables unset
 (`CUnit.replayGetEnv`; its preprocessor unsets them), so the guard PR #43
-added to `frontendSlice1` does not refuse it; other variables are as
+added to `frontendSlice` does not refuse it; other variables are as
 given. -/
 theorem replay_env : True := by
   run_tac do expectEq (← CUnit.replayGetEnv allSet "SUNPRO_DEPENDENCIES") none

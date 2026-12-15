@@ -101,7 +101,7 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
       | indet h₁ => exact absurd rfl h₁
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
-an operand with no result (a `void` one: `Typed1` gives a `void` `?:`
+an operand with no result (a `void` one: `Typed` gives a `void` `?:`
 `void` operands and a `void` comma a `void` right operand) has the
 value `.void`, which is what the lowered `ret none` returns. -/
 def ValR (G : Cfg.Ctx) (ρ : Cfg.Temps) (v : C.Val) : Option AExpr → Prop
@@ -256,7 +256,7 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       LowR X a n₂ ca ra n₃ → LowR X b n₃ cb rb n₄ →
       MR (.op (.cond cnd a b) ty [.val w fp]) n [.ite cv.2.2 (seqList ca) (seqList cb)] none n₄
   /-- The chosen operand of a `void` `?:` running (from `n₂`, within the
-  node's temporaries); it has no lowered result (`Typed1` gives a `void`
+  node's temporaries); it has no lowered result (`Typed` gives a `void`
   `?:` `void` operands, which have none: `condVoid_branch`,
   `SimVoid.lean`, for the step into this state). -/
   | condVoidRight {cnd a b ty fp kb n n₂ cb n₃ n₄} : ty.ty = .void → n ≤ n₂ → n₃ ≤ n₄ →

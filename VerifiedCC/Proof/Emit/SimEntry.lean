@@ -269,7 +269,7 @@ end Grow
 /-! ## The prologue's run -/
 
 /-- The functions' parameters are distinct registers (`Mx.Func.Ok`'s
-`params`), at most six (the argument registers; `Bounds1`). A hypothesis
+`params`), at most six (the argument registers; `Bounds`). A hypothesis
 until `Mx.Ok` of the units is a premise. -/
 def ParamsFit (E : ECtx) : Prop :=
   ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →

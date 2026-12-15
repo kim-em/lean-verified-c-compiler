@@ -6,10 +6,10 @@ import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.C.Closed
-import VerifiedCCSpec.Frontend.Typed1
-import VerifiedCCSpec.Frontend.Bounds1
-import VerifiedCCSpec.Frontend.Names1
-import VerifiedCCSpec.Frontend.Scoped1
+import VerifiedCCSpec.Frontend.Typed
+import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCCSpec.Frontend.Names
+import VerifiedCCSpec.Frontend.Scoped
 import VerifiedAsm.Program.Names
 import CFrontend.Check.WellTyped
 
@@ -95,12 +95,12 @@ image's read-only data hull, which `Open.Ops.alloc` refuses
 ## The intake predicate
 
 Theorem 2' is stated for units that pass the intake check (`Intake`): the
-first slice (`Slice1.InSlice1`, which `lower` decides, rejecting the unit
-otherwise) and the facts `Frontend.Typed1` and `Proof.Progress.Scoped1`,
+first slice (`Slice.InSlice`, which `lower` decides, rejecting the unit
+otherwise) and the facts `Frontend.Typed` and `Proof.Progress.Scoped`,
 which the frontend's elaboration guarantees and the pipeline checks after
 lowering (`Compile.checkLowered`, an internal error if they fail). Lane A
-proves progress of the source (`C.progress1_units`) under `Typed1` and
-`Scoped1`.
+proves progress of the source (`C.progress_units`) under `Typed` and
+`Scoped`.
 -/
 
 namespace VerifiedCC.Main
@@ -121,9 +121,9 @@ def ifaceOf (units : List (Opts × Ast.Program)) : Open.Iface :=
   Open.ifaceOf (srcOf units) (units.map (·.1.unitTag))
 
 /-- **The intake predicate** of a unit: the first slice, with the typing
-and scoping facts `Typed1` and `Scoped1` (see the module documentation). -/
+and scoping facts `Typed` and `Scoped` (see the module documentation). -/
 def Intake (p : Ast.Program) : Prop :=
-  Frontend.Slice1.InSlice1 p ∧ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p
+  Frontend.Slice.InSlice p ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p
 
 /-- **A compiler** of units (each with its options) to objects: what the
 statements quantify over. The compiler instantiates them with
@@ -235,36 +235,36 @@ The statement takes the premise as a parameter: `TotalIntakeStatement`
 instantiates it with the intake (proved), and `TotalWTStatement` with
 the pinned frontend's `WellTyped` judgement and the named source
 predicates (PLAN.md, *Totality*; not proved yet). The pipeline's checks
-between passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`)
+between passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`)
 are internal errors, so totality against `WellTyped` owes them:
-`WellTyped` with the source predicates is to imply `Typed1` and
-`Scoped1` (`Main.total_of_passes`). -/
+`WellTyped` with the source predicates is to imply `Typed` and
+`Scoped` (`Main.total_of_passes`). -/
 def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop :=
   ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj
 
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
-that passes the intake check (`Intake`: the first slice, `Typed1` and
-`Scoped1`) and the first slice's implementation limits, `Bounds1` (at
+that passes the intake check (`Intake`: the first slice, `Typed` and
+`Scoped`) and the first slice's implementation limits, `Bounds` (at
 most six parameters per function type; objects and initialisers below
-`2 ^ 62` bytes; every global's alignment a positive power of two) and `Names1` (every symbol an ASCII identifier, not
+`2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol an ASCII identifier, not
 reserved, C17 7.1.3; distinct symbols), compiles, for every unit tag
 the asm library accepts, to the asm library's checked program. -/
 def TotalIntakeStatement (compile : Compiler) : Prop :=
-  TotalStatement compile (fun p => Intake p ∧ Frontend.Bounds1 p ∧ Frontend.Names1 p)
+  TotalStatement compile (fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
 
 /-- **Theorem 1 (totality) against the frontend's judgement, its
 statement** (PLAN.md, *Totality*; PR 21's fourth review). Every unit
 that satisfies the pinned frontend's `WellTyped` judgement for x86-64
 Linux (`CFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
-the named source predicates, the first slice (`Slice1.InSlice1`), its
-implementation limits (`Bounds1`) and its names (`Names1`), compiles,
+the named source predicates, the first slice (`Slice.InSlice`), its
+implementation limits (`Bounds`) and its names (`Names`), compiles,
 for every unit tag the asm library accepts, to the asm library's
-checked program. Not proved yet: it owes `WellTyped ∧ InSlice1 ∧
-Bounds1 ∧ Names1 → Typed1 ∧ Scoped1` (with which it follows from
+checked program. Not proved yet: it owes `WellTyped ∧ InSlice ∧
+Bounds ∧ Names → Typed ∧ Scoped` (with which it follows from
 `TotalIntakeStatement`), docs/TRUST.md, *What is not proved yet*. -/
 def TotalWTStatement (compile : Compiler) : Prop :=
-  TotalStatement compile (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice1.InSlice1 p ∧
-    Frontend.Bounds1 p ∧ Frontend.Names1 p)
+  TotalStatement compile (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice.InSlice p ∧
+    Frontend.Bounds p ∧ Frontend.Names p)
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
 components: the primary form), its statement.** See the module

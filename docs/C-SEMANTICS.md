@@ -77,7 +77,7 @@ and `goto`*).
 A construct outside this set has no rule; an execution that reaches one
 is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
 will restrict their domain by the compiler's slice predicate
-(`InSlice1`, `VerifiedCCSpec/Frontend/Slice1.lean` on the frontend-intake
+(`InSlice`, `VerifiedCCSpec/Frontend/Slice.lean` on the frontend-intake
 branch), which accepts a subset of what the semantics covers (it rejects,
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
@@ -89,12 +89,12 @@ definitions.
 
 The intake also rejects a function declared with internal linkage
 (`static`), never defined in its unit and used by it (`C.usedSyms`;
-`slice1.static`, `Slice1.checkStaticDecl`). C17 6.9p3 makes a used one a
+`slice.static`, `Slice.checkStaticDecl`). C17 6.9p3 makes a used one a
 constraint violation; the back end's symbol placement has no case for an
 internal symbol without a definition. An unused one (`static int
 unused(void);`) is accepted (PR 21's third review): the lowering keeps a
 body-less declaration only when `C.usedSyms` has it (`Lower.unit`), so it
-takes no part in the program (`tests/slice1/accept/static-unused.c`). The check runs on the unit the intake keeps, after an
+takes no part in the program (`tests/intake/accept/static-unused.c`). The check runs on the unit the intake keeps, after an
 unused header definition is pruned; since the frontend records one
 declaration per symbol, merged with its definition, a static prototype
 whose definition was pruned goes with it.
@@ -104,14 +104,14 @@ The intake rejects every static function without a body, whatever its
 one), and so every function without a body whose linkage is not
 external: a function has internal or external linkage (C17 6.2.2p3,
 p5), so no linkage is an AST the frontend never gives. A static forward declaration followed by its definition is one
-entity with a body (`tests/slice1/accept/staticfwd.c`).
+entity with a body (`tests/intake/accept/staticfwd.c`).
 
 **Implementation limits of totality.** The totality theorem
 (`Main.TotalIntakeStatement`) asks that every unit within the intake
 and two further decidable source predicates compiles. Both are limits of
 this implementation, not of C:
 
-* `Frontend.Names1` (`VerifiedCCSpec/Frontend/Names1.lean`): every symbol of
+* `Frontend.Names` (`VerifiedCCSpec/Frontend/Names.lean`): every symbol of
   the unit (the objects and functions it defines, or declares and uses,
   and the symbols its initialisers take the address of) is an ASCII
   identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
@@ -127,15 +127,15 @@ this implementation, not of C:
   one entity per symbol (C17 6.2.2), so distinctness costs a C program
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
-* `Frontend.Bounds1` (`VerifiedCCSpec/Frontend/Bounds1.lean`): no function
+* `Frontend.Bounds` (`VerifiedCCSpec/Frontend/Bounds.lean`): no function
   the unit defines, or declares and uses, and no call, has more than six parameters (all in
   registers, until the ABI slice), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
   (`Mem.addrBound`). And every global's alignment, declarations
-  included, used or not, is a positive power of two (`Bounds1.alignPow2`,
-  `bounds1.align`): C17 6.2.8p4 allows no other, but the frontend's
+  included, used or not, is a positive power of two (`Bounds.alignPow2`,
+  `bounds.align`): C17 6.2.8p4 allows no other, but the frontend's
   `WellTyped` does not state it, so it is a named restriction rather than
   a typing fact (PR 21's fourth review).
 
@@ -448,7 +448,7 @@ their clauses:
 | conversion to an unsigned type: modulo `2^N` | 6.3.1.3p2 | `convInt` |
 | conversion of an out-of-range value to a signed type: implementation-defined, modulo `2^N` | 6.3.1.3p3 | `convInt`, docs/PROFILE.md |
 | conversion on assignment, argument passing (prototyped) and return | 6.5.16.1p2, 6.5.2.2p7, 6.8.6.4p3 | `assign` conversions, `ToAbi`/`OfAbi` |
-| the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed1.constOk` states the value is in range |
+| the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed.constOk` states the value is in range |
 | shifts: each operand promoted separately, the result of the left one's type | 6.5.7p3 | `intArith` (`shl`, `shr`) |
 | shift by a negative amount or at least the width: undefined | 6.5.7p3 | `intArith` |
 | left shift of a signed type (after promotion): undefined if the left operand is negative or the result `E1 × 2^E2` is not representable; of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
@@ -461,7 +461,7 @@ their clauses:
 | `++`/`--`: as `+= 1`/`-= 1` | 6.5.3.1p2, 6.5.2.4p2 | `incDec` |
 
 Each rule has its semantics tests (`VerifiedCC/C/SemTests*.lean`), and the
-intake's end-to-end fixture `tests/slice1/accept/ints.c` runs every
+intake's end-to-end fixture `tests/intake/accept/ints.c` runs every
 type through the compiler against gcc.
 
 ### Builtins (`Value.lean`, `bitBuiltin`, `Red.builtin`, milestone 4)
@@ -482,7 +482,7 @@ an exact parameter type, and an exact result type:
 | `__builtin_clzl`, `ctzl`, `popcountl` | `unsigned long` | `int` |
 | `__builtin_clzll`, `ctzll`, `popcountll` | `unsigned long long` | `int` |
 
-`Typed1` (`bitOperandOk`, `bitBuiltinOk`) checks less than these exact
+`Typed` (`bitOperandOk`, `bitBuiltinOk`) checks less than these exact
 types, only what the semantics and the lowering rely on. The operand
 must be of an unsigned integer type, not `_Bool`, whose width is the
 builtin's (16, 32 or 64). A byte swap's result type must be its
@@ -497,7 +497,7 @@ as functions). Its operand's accesses are settled when it returns its
 value (`Red.builtin`, `Footprint.settle`; C17 6.5.2.2p10, as for
 `Step.retInternal`). So `x = __builtin_popcount(x++)` is defined and
 stores `3` when `x` is `7`, as GCC gives (`builtin_return_settles` and
-`assign_builtin_ok` in `SemTestsR1.lean`; `tests/slice1/accept/builtins.c`).
+`assign_builtin_ok` in `SemTestsR1.lean`; `tests/intake/accept/builtins.c`).
 
 The main missing use is constant folding. GCC folds a byte swap or bit
 count of a constant to an integer constant expression, so it can use one
@@ -505,14 +505,14 @@ where C requires a constant expression, such as a static initialiser or
 a case label. lean-c-frontend does not fold them, and it rejects both
 uses: a static
 initialiser with `init.not-constant`, and a case label with
-`const.not-constant` (`tests/slice1/reject/builtin-static.c` and
+`const.not-constant` (`tests/intake/reject/builtin-static.c` and
 `builtin-case.c`). Folding them is a frontend change. Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
 either (6.5.1.1p3) and contributes only its type. Neither evaluates an
 increment in the builtin's operand (all in
-`tests/slice1/accept/builtins.c`). One more restriction applies there:
+`tests/intake/accept/builtins.c`). One more restriction applies there:
 the driver refuses a `%` or `%=` whose node elaboration folded to a
 constant or discarded (`Driver/FoldedRem.lean`, *Restrictions of the
 supported domain*). An operand of `sizeof` and a `_Generic` controlling
@@ -552,7 +552,7 @@ evaluate at its position (it has no operands), unless an unsequenced
 conflict makes the expression undefined first. `kidsOf` (`builtinKids`)
 unfolds it, with no operands, so that `Step.trap` sees it. The other
 builtins (the varargs, floating, `memcpy` and overflow-checking ones) are
-outside the slice (`Slice1`, `slice1.expr`), and outside the semantics
+outside the slice (`Slice`, `slice.expr`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
 (`unsupported_builtin_stuck`). The same holds for a byte swap or bit
@@ -561,8 +561,8 @@ bits for a byte swap, 32 and 64 for a count), such as an AST node for a
 128-bit byte swap, which the frontend never gives: `kidsOf` does not
 unfold it and `NodeInSlice` excludes it, so it is stuck
 (`bswap128_stuck`). Semantics tests: `VerifiedCC/C/SemTests.lean`
-(*Byte swaps and bit counts*); end to end, `tests/slice1/accept/builtins.c`
-and `tests/slice1/accept/trap.c`, which prints where it is before it
+(*Byte swaps and bit counts*); end to end, `tests/intake/accept/builtins.c`
+and `tests/intake/accept/trap.c`, which prints where it is before it
 traps. tests/run.sh checks from the wait status that lean-cc's programs
 die by `SIGILL`, and that gcc's terminates abnormally (by any signal,
 since GCC may call `abort`), each after the same output.
@@ -619,7 +619,7 @@ p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
 is defined, as C17 has it (`union_init_zeroes`). An automatic object
 of structure or union type (or an array of them) without an initialiser
-is outside the intake (`Slice1.checkCompInit`): its bytes are
+is outside the intake (`Slice.checkCompInit`): its bytes are
 indeterminate, and member stores write only the member's bytes
 (`Mem.Store`), so its padding would stay indeterminate and a
 character-typed read of it (through a union of a `struct s *` and an
@@ -644,7 +644,7 @@ is more defined than C, which only restricts the compiler.
 which would make a store to the `const` member through a pointer
 (`*(int *)&s.k = 1`, undefined by 6.7.3p6) defined. Such structures and
 unions, with a `const` member at any depth, are therefore outside the
-intake (`Slice1.memberOk`), until the semantics tracks `const` per
+intake (`Slice.memberOk`), until the semantics tracks `const` per
 member.
 
 **Alignment checks.** A conversion to a pointer to a structure or union
@@ -693,13 +693,13 @@ the zeroing and padding rules, and those paths have not been checked
 against `_Bool`'s two values; a pointer to `_Bool` as a member is in),
 automatic structures and unions
 without an initialiser, compound literals. Each restriction covers
-the structures and unions held by value at any depth (`Slice1.compOk`),
+the structures and unions held by value at any depth (`Slice.compOk`),
 and applies wherever such a type is used: objects, member accesses, and
-pointer arithmetic on pointers to it (`Slice1.checkPtrComp`). The
+pointer arithmetic on pointers to it (`Slice.checkPtrComp`). The
 enumerated members are refused more widely, over every structure or
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
-(`Slice1.checkEnumReach`, `reachAll`): the link check compares those
+(`Slice.checkEnumReach`, `reachAll`): the link check compares those
 (`Driver.CLinkCheck.memberPairs`), and compares enumerated types by
 table index, not by definition. An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
@@ -1015,19 +1015,19 @@ integers.
   for a `goto` back across a declaration without an initialiser, keeping
   the old bytes disagrees with the semantics' chosen rule for
   indeterminate objects, and a proof against it could miss behaviour
-  that rule allows. The first slice (`Slice1.checkGotos`) therefore
+  that rule allows. The first slice (`Slice.checkGotos`) therefore
   refuses such a jump until the frontend marks the declaration (*Known
   imprecisions*, kim-em/lean-c-frontend#60). The AST does not say where
   such a declaration was, so the rule is coarse. A `goto` whose label is
-  at or before it in source order is refused (`slice1.goto-back`) if a
+  at or before it in source order is refused (`slice.goto-back`) if a
   block enclosing both has an object without an `init` statement. Only
   such a `goto` reaches a declaration again while its block stays live:
   a `switch` and a loop enter their blocks anew. The slice also refuses
   a `goto` that jumps into the scope of an object past its initialiser
-  (`slice1.jump-init`; 6.8.6.1 allows it, and the object would be
+  (`slice.jump-init`; 6.8.6.1 allows it, and the object would be
   indeterminate where the program may read it). And it refuses a
   backward `goto` over the initialisation of a structure, union or array
-  whose block it stays in (`slice1.goto-reinit`, PR 76's first review):
+  whose block it stays in (`slice.goto-reinit`, PR 76's first review):
   the initialiser runs again on the same object, and may read it. The
   difference in the structure example comes from `initAgg`'s
   pre-zeroing, not from an order of evaluation: `initAgg` zeroes an
@@ -1035,7 +1035,7 @@ integers.
   second pass the initialiser reads the zeroed member, where gcc reads
   the value from before the jump. `{ L: ; struct S s = { again ?
   s.x + 1 : 41 }; ... goto L; }` returns 42 under gcc and would return 1
-  here (`tests/slice1/reject/goto-reinit.c`; issue #78). For an array,
+  here (`tests/intake/reject/goto-reinit.c`; issue #78). For an array,
   separately, two things differ. What C fixes: 6.7.9p23 makes the
   evaluations of the initialiser list's expressions indeterminately
   sequenced, and says nothing about when the members with no
@@ -1051,7 +1051,7 @@ integers.
   so an initialiser that reads the array could see either value under
   the two (issue #87).
   A scalar's initialiser is one store of a value computed first, so it
-  reads the old value as gcc does (`tests/slice1/accept/goto-reinit-scalar.c`,
+  reads the old value as gcc does (`tests/intake/accept/goto-reinit-scalar.c`,
   which returns 42 under both).
 
 ## Calls (`CallStep`)
@@ -1529,7 +1529,7 @@ the trace exactly for the functions that become defined
 **Unused declarations.** Only the symbols a unit defines, and those its
 definitions refer to (`usedSyms`: in function bodies and in the address
 items of static initialisers), are symbols of the linked program
-(`unitSyms`). This is the intake's policy (`VerifiedCCSpec/Frontend/Slice1.lean`:
+(`unitSyms`). This is the intake's policy (`VerifiedCCSpec/Frontend/Slice.lean`:
 a declaration is checked only when used), so `extern double unused;`
 from a header neither needs a type of the slice nor a startup block
 (`unused_decl_ignored`). Every declaration of a symbol that is in the
@@ -1596,7 +1596,7 @@ constants, so two units whose `struct in` holds different enumerated
 types at one index pass `Linked.WF`, although C makes the link
 undefined. Programs of the slice never meet it: the intake refuses a
 structure or union reaching an enumerated member from any symbol a unit
-defines or uses (`Slice1.checkEnumReach`), and the link check refuses
+defines or uses (`Slice.checkEnumReach`), and the link check refuses
 one reached from any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
 which the driver's post-link gate runs, and `--check-image` of C units
@@ -1638,7 +1638,7 @@ static storage duration are initialised before program startup):
   or a pointer fragment, none indeterminate: for scalars and their arrays
   that is exact, since they have no padding, unnamed bit-fields or
   unions, so the frontend's defined-bit mask (`--emit=data`, `defined`)
-  covers the whole object (`tests/lean/Slice1Tests.lean`). For
+  covers the whole object (`tests/lean/IntakeTests.lean`). For
   structures and unions the bytes outside the mask (padding, unnamed
   bit-fields, a union's bytes beyond its initialised member) are zero,
   as the frontend's items give them and the compiler emits them: one of
@@ -1952,7 +1952,7 @@ endpoints as written, before converting them to the controlling type
 `unsigned int`, `case 4294967296UL ... 1:` (`0 ... 1` after the
 conversion) would be lost; `lean-cc` refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` before the `:`
-that ends it, `[slice1.case-range]` (`Driver/CaseRange.lean`, PR #69;
+that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69;
 TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
 frontend's elaboration erases: `lean-cc` rejects it from the syntax
@@ -1967,9 +1967,9 @@ same order (*Type compatibility*); objects declared with a type outside the slic
 than an unused declaration); no attributes, TLS or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
 not place code at a requested alignment); a compound assignment or
-`++`/`--` whose target is a `_Bool` (`slice1.expr`; TODO: lower the
+`++`/`--` whose target is a `_Bool` (`slice.expr`; TODO: lower the
 conversion back as `toBool`), and a function definition with a `_Bool`
-parameter (`slice1.type`; a declaration of one, its calls and `_Bool`
+parameter (`slice.type`; a declaration of one, its calls and `_Bool`
 results are in; TODO: the proof's parameter binding must know that an
 incoming `_Bool` is 0 or 1, or the entry must normalise it);
 constructs outside the slice.
@@ -2032,11 +2032,11 @@ checked for compatibility (*Type compatibility*).
   types are compared by table index (the intake refuses them, as members
   of structures and unions included), so some valid multi-unit programs
   do not link.
-* The decidable slice predicate of the theorems (`InSlice1`) lives with
+* The decidable slice predicate of the theorems (`InSlice`) lives with
   the compiler; the semantics does not depend on it. It holds of the
-  unit the intake returns (`Slice1.intake`): the elaborated unit without
+  unit the intake returns (`Slice.intake`): the elaborated unit without
   the definitions of system headers with internal linkage that nothing
-  else in the unit refers to (`Slice1.prune`; lean-c-frontend's
+  else in the unit refers to (`Slice.prune`; lean-c-frontend's
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
@@ -2046,8 +2046,8 @@ checked for compatibility (*Type compatibility*).
   stores read. The semantics performs an initialiser's steps in any order
   (`Step.initStore`, 6.7.9p23), so it could read the temporary before
   the assignment and reach undefined behaviour that the program does not
-  have. Such an initialiser is outside the first slice (the intake
-  rejects any `__range.N` temporary, `slice1.range`); a later slice can
+  have. Such an initialiser is outside the slice (the intake
+  rejects any `__range.N` temporary, `slice.range`); a later slice can
   sequence the assigning store before the stores that read it. A range
   whose value has no side effects is a store per element, in the slice.
 * No proofs about the semantics yet (progress, the interpreter soundness

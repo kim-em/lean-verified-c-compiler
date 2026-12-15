@@ -9,10 +9,10 @@ later slices follow the same route.
 ## One cumulative intake
 
 The main theorems (`VerifiedCCSpec/Correctness.lean`) quantify over the
-units of the intake, `InSlice1 p ∧ Typed1 p ∧ Scoped1 p` (with
-`Bounds1` and `Names1` for totality). A slice **widens these predicates
+units of the intake, `InSlice p ∧ Typed p ∧ Scoped p` (with
+`Bounds` and `Names` for totality). A slice **widens these predicates
 in place**; it does not add a parallel `InSlice2`. The names stay those
-of the first slice: `InSlice1` is "the slice this compiler accepts", not
+of the first slice: `InSlice` is "the slice this compiler accepts", not
 "milestone 3's slice".
 
 Why in place rather than a new predicate per slice:
@@ -22,13 +22,13 @@ Why in place rather than a new predicate per slice:
   trusted definitions a slice touched;
 * every proof about the intake (the lowering's simulation, the
   progress facts, totality) is proved once, for the whole intake; a
-  disjunction `InSlice1 p ∨ InSlice2 p` would need every lemma twice or a
+  disjunction `InSlice p ∨ InSlice2 p` would need every lemma twice or a
   common generalisation anyway;
 * slices developed at the same time (milestone 4's lanes) each add new
   cases to the same predicates, which merge as additions rather than as
   competing predicates.
 
-The cost is that a slice's change to `Slice1.lean` and `Typed1.lean` is a
+The cost is that a slice's change to `Slice.lean` and `Typed.lean` is a
 trusted change (docs/TRUST.md): the commit is marked `TRUSTED`, kept
 small, and the statement-dependency goldens are regenerated with it.
 
@@ -41,11 +41,11 @@ In order, each step checked before the next:
    change here. Each new rule gets its C17 clause in `C-SEMANTICS.md`,
    each new implementation-defined choice a row in its table and in
    `docs/PROFILE.md`, and each rule a semantics test.
-2. **Intake** (`Frontend/Slice1.lean`, `Frontend/Typed1.lean`). Add
+2. **Intake** (`Frontend/Slice.lean`, `Frontend/Typed.lean`). Add
    new cases (a type constructor, an expression node, a conversion kind)
-   rather than reorganising existing ones. `Slice1` says which
-   constructs are in; `Typed1` states the typing facts the proofs need
-   that the frontend's `WellTyped` does not give. Keep each `Typed1`
+   rather than reorganising existing ones. `Slice` says which
+   constructs are in; `Typed` states the typing facts the proofs need
+   that the frontend's `WellTyped` does not give. Keep each `Typed`
    clause's conjunct shape where possible: proofs project conjuncts by
    position.
 3. **Compiler.** The IR and the back end are already width- and
@@ -54,8 +54,8 @@ In order, each step checked before the next:
 4. **Proofs.** Repair the simulation and the progress and totality facts
    for the new cases; the main theorems must stay proved with only the
    standard axioms.
-5. **Tests.** Accept and reject fixtures (`tests/slice1/accept`,
-   `tests/slice1/reject`, run end to end against gcc by `tests/run.sh`
+5. **Tests.** Accept and reject fixtures (`tests/intake/accept`,
+   `tests/intake/reject`, run end to end against gcc by `tests/run.sh`
    and by `LowerTests`), mutations for the new intake rules
    (`scripts/mutation_check.py`), difftest with the generator extended to
    the slice, ABI interop for anything passed across calls, Cerberus
@@ -74,7 +74,7 @@ second step, below): `char`, `signed char`, `unsigned char`, `short`, `unsigned 
 with the LP64 layouts of `Target.x86_64_linux` (docs/PROFILE.md, *Data
 model*).
 
-* `Slice1.Ty.int` carries the frontend's `IntKind`; `Slice1.intKindOk`
+* `Slice.Ty.int` carries the frontend's `IntKind`; `Slice.intKindOk`
   excludes `__int128` and `unsigned __int128`.
 * Integer-to-integer conversions (`intPromotion`, `usualArith`,
   `assign`, `cast`) between any two of these types whose target is not
@@ -85,21 +85,21 @@ model*).
   assignment, cast, a prototyped call's argument or a return) is tagged
   `toBool` instead and means C17 6.3.1.2 (0 or 1), not `convInt`; an
   integer conversion tagged otherwise with target `_Bool` is refused
-  (`Slice1.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
-  `defaultArgPromotion` between integer types (`Slice1.checkConv`, with
+  (`Slice.intToIntConv`; see *`_Bool`* below). The intake also accepts the tag
+  `defaultArgPromotion` between integer types (`Slice.checkConv`, with
   the same meaning, `convInt`), but the frontend makes it only for the
   arguments of a call without a prototype and the trailing arguments of
   a variadic call (6.5.2.2p6, p7), both outside the slice, so no in-slice
   call has one.
 * Arithmetic, comparisons, compound assignment and `++`/`--` are in the
   intake at the frontend's `ArithKind` (`signed`/`unsigned` 32 and 64):
-  `Typed1.arithOk` states that the operation's kind is the one of its
+  `Typed.arithOk` states that the operation's kind is the one of its
   (promoted, converted) operands' type. A shift's right operand may have
   any integer type (C17 6.5.7p3: the promotions apply to each operand
   separately).
-* An integer constant has any of the types, and `Typed1.constOk` states
+* An integer constant has any of the types, and `Typed.constOk` states
   that its value is in that type's range (C17 6.4.4.1p5).
-* Pointer arithmetic takes an index of any integer type; `Typed1` asks
+* Pointer arithmetic takes an index of any integer type; `Typed` asks
   that the element size be positive, so an index that does not fit
   `ptrdiff_t` is undefined in C (no `Mem.PtrAdd` result) and the
   lowering's 64-bit arithmetic need not match it.
@@ -117,11 +117,11 @@ prologue's extensions) were already width-general.
 * A conversion to `_Bool` (the frontend's `toBool` conversion: from an
   integer or pointer type, by assignment, cast, argument passing or
   return, C17 6.3.1.2) is in the intake when its source type is in the
-  slice (`Slice1.QualType.slice?`: an unqualified integer type other
+  slice (`Slice.QualType.slice?`: an unqualified integer type other
   than `__int128`, or an unqualified pointer to a slice type; so not
   from a floating type, a structure or a `void *`; issue #62)
-  (`Slice1.toBoolConv`,
-  `Typed1`'s `.conv .toBool` clause) and is lowered as the truth of its
+  (`Slice.toBoolConv`,
+  `Typed`'s `.conv .toBool` clause) and is lowered as the truth of its
   operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
   `(_Bool)256` and `(_Bool)p` for a non-null pointer `p` are 1, and
   `(_Bool)p` for a null pointer is 0. A `_Bool` operand is promoted to
@@ -149,13 +149,13 @@ block around the loop), `break` and `continue` (C17 6.8.5, 6.8.6.2,
 `docs/C-SEMANTICS.md`), and the lowering its cases (`Lower.stmt`:
 `loop`, `block` and `exit`); only the intake and the proofs changed.
 
-* `Slice1.checkStmt` checks the condition, the step and the body.
-* `Typed1.stmt`: the condition of `do` and of `for` is typed and scalar
+* `Slice.checkStmt` checks the condition, the step and the body.
+* `Typed.stmt`: the condition of `do` and of `for` is typed and scalar
   (6.8.5p2), as `while`'s is; the step of a `for` is a typed expression
   of any type, its value discarded; the bodies are typed.
-  `Typed1.stmtScoped` and `Scoped1` (`scS`) scope the condition, the
+  `Typed.stmtScoped` and `Scoped` (`scS`) scope the condition, the
   step and the body.
-* `Typed1.jumps`, a new conjunct of `Typed1.func`: every `break` and
+* `Typed.jumps`, a new conjunct of `Typed.func`: every `break` and
   `continue` of a function body is inside a loop of it (6.8.6.2p1,
   6.8.6.3p1). The frontend already rejects one outside a loop (as gcc
   does: `tests/run.sh`), but the proofs need it of the AST: in such a
@@ -183,12 +183,12 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
 *Structures and unions*). The intake now accepts:
 
 * objects (globals, locals) of structure and union type and arrays of
-  them (`Slice1.QualType.compObject?`), of a structure or union that is
+  them (`Slice.QualType.compObject?`), of a structure or union that is
   complete, of positive size, not packed, without a flexible array
   member, aligned to a divisor of 16, and with no `const` member and no
   member misaligned for its type, no `volatile` and no enumerated
   member, and so is every structure or union it
-  holds at any depth (`Slice1.compOk`, `deepAll`), with the entry's
+  holds at any depth (`Slice.compOk`, `deepAll`), with the entry's
   alignment, or 16 for an array of at least 16 bytes (global or
   automatic, `C.localAlign`), never more than 16 (`checkCompObj`,
   `checkAlign`); an automatic object of structure or union type, or an
@@ -199,18 +199,18 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   too, has an enumerated member (`checkEnumReach`; of an unused
   declaration of a symbol another unit contributes, the driver's link
   check refuses it, `CLinkCheck.enumOK`);
-* pointers to structures and unions (`Slice1.Ty.comp`, a pointer's
+* pointers to structures and unions (`Slice.Ty.comp`, a pointer's
   target only), as parameters, results, objects and operands of the
   pointer operators (arithmetic needs the structure or union of
-  `compOk`, `Slice1.checkPtrComp`);
+  `compOk`, `Slice.checkPtrComp`);
 * `.` and `->` of a member that is no bit-field, on an lvalue of a
   structure or union of `compOk`, even through a pointer
-  (`Slice1.checkMember`, `Typed1.memberOk`: the member exists and its
+  (`Slice.checkMember`, `Typed.memberOk`: the member exists and its
   offset is below `2 ^ 62`), its value read and written as the member's
   scalar type, and decayed when it is an array;
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of
-  elements and members (`C.subobject`, recursive, `Typed1.fits`), and
+  elements and members (`C.subobject`, recursive, `Typed.fits`), and
   static initialisers checked member by member (`checkStaticInit`); the
   padding of a static object is zero.
 
@@ -239,7 +239,7 @@ code, not 1.9 MB. The proof's
 expression match gained `ML.member` and a third kind of decomposition
 head, a designator with code of its own (`OwnL`, `ownL_step`).
 
-Still rejected, with fixtures in `tests/slice1/reject`: assignment and
+Still rejected, with fixtures in `tests/intake/reject`: assignment and
 lvalue conversion of a whole structure or union (`struct-assign.c`,
 `struct-copyinit.c`), structure parameters and results
 (`struct-param.c`, `struct-return.c`), bit-field accesses
@@ -273,12 +273,12 @@ The intake now accepts `switch (e) body` with `case` and `default`
 labels in its body (C17 6.8.4.2), and `break` inside a `switch`. Labels
 and `goto` came next (below). The intake and the proofs cover the GNU
 ranges `case lo ... hi` too, but the driver refuses every one before
-elaboration (`Driver/CaseRange.lean`, `[slice1.case-range]`): the pinned
+elaboration (`Driver/CaseRange.lean`, `[slice.case-range]`): the pinned
 frontend drops a range that is empty before its endpoints are converted
 to the controlling type (kim-em/lean-c-frontend#92).
 
-* `Slice1.checkStmt` checks the controlling expression and the body,
-  and rejects (`[slice1.jump-init]`) a `switch` one of whose `case` or
+* `Slice.checkStmt` checks the controlling expression and the body,
+  and rejects (`[slice.jump-init]`) a `switch` one of whose `case` or
   `default` labels is reached past the initialiser of an object in
   scope there (`casePastInit`): such a jump would leave the object
   indeterminate, and every initialised local aggregate must have its
@@ -286,13 +286,13 @@ to the controlling type (kim-em/lean-c-frontend#92).
   an initialiser before a label, as in `switch (n) { int t; case 1: ... }`,
   is accepted: the jump enters its scope with the object indeterminate
   (6.8.4.2p7's example), which the semantics models (`Enter`).
-* `Typed1.stmt`: the controlling expression is typed and of an integer
+* `Typed.stmt`: the controlling expression is typed and of an integer
   type (it is promoted, 6.8.4.2p5), and every `case` value of the
   `switch` (`caseRanges`, the labels not inside a nested `switch`) is a
   value of that type (`constOk`), so the lowering's comparisons see the
-  same integers. `Typed1.stmtScoped` and `Scoped1` scope the parts.
-* `Typed1.jumps brk cont`: `break` needs a loop or a `switch` around it,
-  `continue` a loop (`Typed1.func` asks `jumps false false`).
+  same integers. `Typed.stmtScoped` and `Scoped` scope the parts.
+* `Typed.jumps brk cont`: `break` needs a loop or a `switch` around it,
+  `continue` a loop (`Typed.func` asks `jumps false false`).
 * The semantics' `switchUB` now covers every value that is not an
   integer (a pointer too, which 6.8.4.2p1 excludes from well-typed
   programs), as the `Lc` rule does; the progress invariant carries no
@@ -316,24 +316,24 @@ body.
 
 The intake now accepts labelled statements and `goto` (C17 6.8.6.1).
 
-* `Slice1.checkGotos` (over the function body's `sites`, its labels
+* `Slice.checkGotos` (over the function body's `sites`, its labels
   and `goto`s in source order) rejects a `goto` whose label is not in
-  the function (`[slice1.goto]`), one that jumps into the scope of an
-  object past its initialiser (`[slice1.jump-init]`, as for a `case`
+  the function (`[slice.goto]`), one that jumps into the scope of an
+  object past its initialiser (`[slice.jump-init]`, as for a `case`
   label: every initialised object is initialised before it is used), and
   one that goes back (its label at or before it) while a block around
   both has an object declared without an initialiser
-  (`[slice1.goto-back]`: C17 6.8p3 makes the object indeterminate again,
+  (`[slice.goto-back]`: C17 6.8p3 makes the object indeterminate again,
   but the frontend's AST has no statement at the declaration;
   docs/C-SEMANTICS.md, *`switch`, labels and `goto`*), or over the
   initialisation of a structure, union or array whose block it stays in
-  (`[slice1.goto-reinit]`, PR 76's first review: the initialiser would
+  (`[slice.goto-reinit]`, PR 76's first review: the initialiser would
   run again on the object it may read, and the semantics zeroes or
-  orders it unlike gcc; `tests/slice1/reject/goto-reinit.c`). Jumps into a
+  orders it unlike gcc; `tests/intake/reject/goto-reinit.c`). Jumps into a
   block past a declaration without an initialiser, into a loop body and
   into a `switch` body are accepted.
-* `Typed1.labelsOk`: the labels of a function are distinct and every
-  `goto` names one (`Typed1.func`); `Typed1.stmt` and `stmtScoped` type
+* `Typed.labelsOk`: the labels of a function are distinct and every
+  `goto` names one (`Typed.func`); `Typed.stmt` and `stmtScoped` type
   and scope the labelled statement.
 
 The lowering numbers each label among the function's labels, `case` and
@@ -365,19 +365,19 @@ The intake now accepts GCC's byte swaps and bit counts
 frontend elaborates them away. The semantics is new (`C.bitBuiltin`,
 `Red.builtin`, `NodeInSlice`; *Builtins* in `docs/C-SEMANTICS.md`).
 
-* `Slice1.ExprNode.forbidden?` refuses the other builtins by name
-  (`slice1.expr`); `checkNode` checks a builtin's operands.
-* `Typed1.node'`: a byte swap or bit count has one operand of an
+* `Slice.ExprNode.forbidden?` refuses the other builtins by name
+  (`slice.expr`); `checkNode` checks a builtin's operands.
+* `Typed.node'`: a byte swap or bit count has one operand of an
   unsigned type of its width (not `_Bool`), and its result type is the
   operand's for a byte swap and `int` for a count (`bitBuiltinOk`). The
   frontend supplies exact types, such as `unsigned long` for
-  `__builtin_bswap64`; `Typed1` checks only the width and the
+  `__builtin_bswap64`; `Typed` checks only the width and the
   unsignedness (*Builtins* in `docs/C-SEMANTICS.md`).
   `__builtin_unreachable()` and `__builtin_trap()` have no operand and
   type `void`. `__builtin_trap()` lowers to `Lc.Stmt.trap`, which ends
   its block with the terminator `trap` and is emitted as `ud2`; its
   semantics is the observable `Beh.trap` (*Builtins* in
-  `docs/C-SEMANTICS.md`). `Scoped1` (`scN`) scopes the operands, and
+  `docs/C-SEMANTICS.md`). `Scoped` (`scN`) scopes the operands, and
   `C.kidsOf` evaluates them.
 * The lowering (`Compile/BitOps.lean`) gives a byte swap or bit count
   one `set` of a tree of existing `unsigned long` operations of the
@@ -393,7 +393,7 @@ In the proofs, `Proof/Lower/BitOps.lean` (`eval_bitExpr`) shows the
 tree's value is `C.bitBuiltin`'s wherever that is defined, and of the
 result type; where it is not (`clz` or `ctz` of zero) the C side has no
 step and is undefined (`step_builtin`, `CUm.wrong`). The difftest
-generator has the opt-in feature `bits` (gen_slice1.py; check_slice1.py
+generator has the opt-in feature `bits` (gen_slice.py; check_slice.py
 `--allow bits`).
 
 A byte swap or bit count returns like a call: its operand's accesses are
@@ -406,10 +406,10 @@ does. So it rejects one where a constant expression is required: in a
 static initialiser
 (`static unsigned m = __builtin_bswap32(1u);`, `init.not-constant`) or a
 case label (`const.not-constant`), before the slice check
-(`tests/slice1/reject/builtin-static.c`, `builtin-case.c`). Accepting
+(`tests/intake/reject/builtin-static.c`, `builtin-case.c`). Accepting
 them needs that folding in the frontend. An operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
-accepted (`sizeof(__builtin_clz(0))`, tests/slice1/accept/builtins.c),
+accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
 unless it contains a `%`: the driver refuses a `%` or `%=` whose node
 elaboration folded or discarded (`Driver/FoldedRem.lean`), which an
 operand of `sizeof` or a controlling expression is. A `%` kept but not

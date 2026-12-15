@@ -140,7 +140,7 @@ theorem arithR_none {G : Cfg.Ctx} {ρ : Cfg.Temps} {op : ArithOp} {va vb r : AEx
   · exact .inl fun x hx => ha ⟨x, hx⟩
 
 /-- A function pointer type: accessed with the `fnPtr` chunk in the C
-semantics, and outside the first slice's lowered loads and stores. -/
+semantics, and outside the slice's lowered loads and stores. -/
 def IsFnPtr : CType → Prop
   | .pointer ⟨.function _, _, _⟩ => True
   | _ => False

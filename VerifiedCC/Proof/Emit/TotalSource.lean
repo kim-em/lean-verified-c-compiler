@@ -243,16 +243,16 @@ theorem stmtRefs_used {f : FunctionDecl} {b : FunctionBody} (hf : f ∈ p.functi
   unfold C.usedSyms
   exact List.mem_append.2 (.inl (List.mem_flatMap.2 ⟨f, hf, by rw [hb]; exact hx⟩))
 
-/-- **The body of a lowered `Typed1` function** names only the unit's
+/-- **The body of a lowered `Typed` function** names only the unit's
 symbols, used by it, calls declared functions at their signature, and
 returns values of its result type. -/
-theorem body_good (ht : Frontend.Typed1 p) {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
+theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
     (hf : f ∈ p.functions.toList) (hb : f.body = some b)
     (hfn : func Target.x86_64_linux p f b = .ok fn) (hck : fn.check = true) :
     fn.body.Every (BI p) (BC p) (BR p fn.sig.ret) := by
   obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
-  have htf := typed1_func' ht hf hb
-  simp only [Frontend.Typed1.func, Bool.and_eq_true] at htf
+  have htf := typed_func' ht hf hb
+  simp only [Frontend.Typed.func, Bool.and_eq_true] at htf
   have h1 := lowS_good (E := (funcCtx Target.x86_64_linux p b).E)
     (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
     rfl rfl hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)

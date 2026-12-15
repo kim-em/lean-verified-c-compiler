@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Backend.X64
-import VerifiedCCSpec.Frontend.Scoped1
+import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.Select.Ok
 
 /-!
@@ -26,9 +26,9 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
 *Failure census*):
 
 * after `lower`, the unit's facts the proofs rely on beyond the slice:
-  `Frontend.Typed1` (the lowering's correctness and progress) and
-  `Proof.Progress.Scoped1` (progress, `C.progress1`). Lane A's lowering
-  (m3-laneA-correct) checks `Typed1` itself; checking it here too is
+  `Frontend.Typed` (the lowering's correctness and progress) and
+  `Proof.Progress.Scoped` (progress, `C.progress`). Lane A's lowering
+  (m3-laneA-correct) checks `Typed` itself; checking it here too is
   redundant once that lowering is merged, but keeps the premise of the
   composition independent of which `lower` is in place;
 * after `lower`, the lowered unit is well formed (`Lc.Ok`, the premise of
@@ -62,11 +62,11 @@ namespace VerifiedCC.Compile
 open VerifiedCC.Backend
 
 /-- The checks after lowering (see the module documentation): the unit
-has the facts `Typed1` and `Scoped1`, and its lowering is `Lc.Ok`. -/
+has the facts `Typed` and `Scoped`, and its lowering is `Lc.Ok`. -/
 def checkLowered (p : CFrontend.Ast.Program) (lc : IR.Lc.Unit) : Except CompileError Unit :=
-  if Frontend.Typed1.check p && Proof.Progress.Scoped1.check p then
+  if Frontend.Typed.check p && Proof.Progress.Scoped.check p then
     if lc.check then .ok () else .error (.internal "pipeline" "the lowered unit is not Lc.Ok")
-  else .error (.internal "pipeline" "the unit does not have the facts of Typed1 and Scoped1")
+  else .error (.internal "pipeline" "the unit does not have the facts of Typed and Scoped")
 
 /-- A returned value has the function's result type (lane C's
 `Bridge.RetTyped`, decided). -/
@@ -131,16 +131,16 @@ theorem checkLinearised_ok {g : IR.Cfg.Unit} :
   cases X64.Select.ShapeExtra.check g <;> cases progExtra g <;> simp
 
 theorem checkLowered_ok {p : CFrontend.Ast.Program} {lc : IR.Lc.Unit} :
-    checkLowered p lc = .ok () ↔ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p ∧ IR.Lc.Ok lc := by
-  unfold checkLowered Frontend.Typed1 Proof.Progress.Scoped1 IR.Lc.Ok
-  cases Frontend.Typed1.check p <;> cases Proof.Progress.Scoped1.check p <;> cases lc.check <;> simp
+    checkLowered p lc = .ok () ↔ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc := by
+  unfold checkLowered Frontend.Typed Proof.Progress.Scoped IR.Lc.Ok
+  cases Frontend.Typed.check p <;> cases Proof.Progress.Scoped.check p <;> cases lc.check <;> simp
 
 /-- `compileUnit` succeeds exactly when lowering does, the checks after it
 and after linearisation pass, and emission succeeds on the selected linearisation (the shape the
 composition of the per-pass lemmas uses, `Main/Compose.lean`). -/
 theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
-      ∃ lc, lower p = .ok lc ∧ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p ∧ IR.Lc.Ok lc ∧
+      ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
         X64.Select.ShapeExtra (linearise lc) ∧ progExtra (linearise lc) = true ∧
         X64.emit o (X64.select (linearise lc)) X64.spillAll = .ok obj := by
   unfold compileUnit compileWith

@@ -22,11 +22,11 @@ open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.C
 
 variable {L : Linked} {E : EnvSpec}
 
-/-- A subobject lies inside its object (`Typed1.fits`). -/
-theorem fits_bound {X : Typed1.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed1.fits X ty off sty = true)
+/-- A subobject lies inside its object (`Typed.fits`). -/
+theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.fits X ty off sty = true)
     (hN : C.objSize X.T X.P.composites ty.ty = some N) :
     ∃ n, C.objSize X.T X.P.composites sty.ty = some n ∧ off + n ≤ N := by
-  unfold Typed1.fits at h
+  unfold Typed.fits at h
   split at h
   · rename_i n N' hn hN'
     rw [hN] at hN'; cases hN'
@@ -185,13 +185,13 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
           obtain ⟨h₁, -⟩ := hsteps st (List.mem_cons_self ..)
           cases st with
           | store path e =>
-            simp only [Typed1.initStep] at h₁
+            simp only [Typed.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
               exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub) (fun _ _ h => by simp at h)⟩
             · cases h₁
           | zero path =>
-            simp only [Typed1.initStep] at h₁
+            simp only [Typed.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
               simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
@@ -213,12 +213,12 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
               cases hblk'
               exact ⟨_, _, .initZero (i := 0) rfl hsub hnv hn hblk hal hle⟩
             · cases h₁
-          | string => simp [Typed1.initStep] at h₁
+          | string => simp [Typed.initStep] at h₁
     | «break» =>
-      obtain ⟨bs, k', h⟩ := inBrk_breakOut (k := k) (by simpa [Typed1.jumps] using hj.1)
+      obtain ⟨bs, k', h⟩ := inBrk_breakOut (k := k) (by simpa [Typed.jumps] using hj.1)
       exact ⟨_, _, .breakS h⟩
     | «continue» =>
-      obtain ⟨bs, k', h⟩ := inLoop_continueAt (k := k) (by simpa [Typed1.jumps] using hj.1)
+      obtain ⟨bs, k', h⟩ := inLoop_continueAt (k := k) (by simpa [Typed.jumps] using hj.1)
       exact ⟨_, _, .continueS h⟩
     | switch e body => exact ⟨_, _, .switchS⟩
     | case lo hi s => exact ⟨_, _, .caseS⟩

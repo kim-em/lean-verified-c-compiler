@@ -138,7 +138,7 @@ theorem logOr_ready (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n
     refine .inr ⟨_, .single (RStep.red hred), ?_⟩
     cases b <;> simpa [flatS, Atoms.seqList hat] using hm
 
-theorem condVoid_ready {Y : Typed1.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
+theorem condVoid_ready {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
     {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcT Y (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
     (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x n₂ ca ra n₃) (hy : LowR X y n₃ cb' rb n₄) :
     (∀ ρ' m' s', CodeStep G ρ m (.ite cv.2.2 (seqList ca) (seqList cb')) ρ' m' s' →

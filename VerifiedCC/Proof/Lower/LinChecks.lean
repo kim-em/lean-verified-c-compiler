@@ -28,9 +28,9 @@ the passes produce:
   argument-free, every return `PR`.
 * **Lowering** (`Lower.lowS_every`, from `lowR_every` and the other
   relations of `Code.lean`/`CodeStmt.lean`): the code the lowering of a
-  `Typed1` function produces names only declared slots (`SlotsLt`: slot
+  `Typed` function produces names only declared slots (`SlotsLt`: slot
   numbers below the number of the function's objects) and has no
-  `ptrDiff` (`Typed1` has no pointer subtraction), so every `ptrDiff`
+  `ptrDiff` (`Typed` has no pointer subtraction), so every `ptrDiff`
   scale condition holds (`Select.scaleOkB`).
 
 Owner: lane T (totality).
@@ -455,14 +455,14 @@ theorem arithR_ok {op va vb r} (h : ArithR op va vb r) (ha : SlotsLt N va.2) (hb
 theorem zeroL_ok {base es k n cs n'} (h : ZeroL base es k n cs n') (hb : SlotsLt N base) : CodeOk N cs := by
   cases h <;> simp_all [constOf, zeroBody, CodeOk]
 
-/-- The callee of a `Typed1` call is direct and has no code. -/
-theorem calleeR_direct {X : ECtx} {Y : Typed1.Ctx} {fn n code callee n'} (h : CalleeR X fn n code callee n')
-    (ht : Typed1.callee Y fn = true) : code = [] ∧ ∃ f, callee = .direct f := by
+/-- The callee of a `Typed` call is direct and has no code. -/
+theorem calleeR_direct {X : ECtx} {Y : Typed.Ctx} {fn n code callee n'} (h : CalleeR X fn n code callee n')
+    (ht : Typed.callee Y fn = true) : code = [] ∧ ∃ f, callee = .direct f := by
   cases h with
   | direct => exact ⟨rfl, _, rfl⟩
   | indirect hd =>
     exfalso
-    unfold Typed1.callee at ht
+    unfold Typed.callee at ht
     split at ht
     · simp [directOf] at hd
     · cases ht
@@ -471,44 +471,44 @@ end rels
 
 /-! ## Lowered expressions -/
 
-theorem node_cmp {Y : Typed1.Ctx} {op k a b ty} (h : Typed1.node' Y ty (.cmp op k a b) = true) :
-    Typed1.expr Y a = true ∧ Typed1.expr Y b = true := by
-  cases k <;> simp_all [Typed1.node']
+theorem node_cmp {Y : Typed.Ctx} {op k a b ty} (h : Typed.node' Y ty (.cmp op k a b) = true) :
+    Typed.expr Y a = true ∧ Typed.expr Y b = true := by
+  cases k <;> simp_all [Typed.node']
   all_goals (rename_i n; split at h <;> simp_all)
 
-theorem node_conv {Y : Typed1.Ctx} {k e ty} (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
-    (h : Typed1.node' Y ty (.conv k e) = true) : Typed1.expr Y e = true := by
-  rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed1.node']
+theorem node_conv {Y : Typed.Ctx} {k e ty} (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
+    (h : Typed.node' Y ty (.conv k e) = true) : Typed.expr Y e = true := by
+  rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp_all [Typed.node']
 
 
 section exprs
-variable {N : Nat} {X : ECtx} (hN : ∀ x s, X.slotOf x = some s → s < N) {Y : Typed1.Ctx}
+variable {N : Nat} {X : ECtx} (hN : ∀ x s, X.slotOf x = some s → s < N) {Y : Typed.Ctx}
 include hN
 
 mutual
-theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed1.expr Y e = true → CodeOk N code ∧ ROk N r
+theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e = true → CodeOk N code ∧ ROk N r
   | _, _, _, _, _, .intConst _, _ => by simp [constOf]
   | _, _, _, _, _, .load hl _ _, ht => by
-    have := lowL_ok hl (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .arrayDecay hl, ht => by
-    have := lowL_ok hl (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     simp_all
-  | _, _, _, _, _, .funDecay _, ht => by simp [Typed1.expr, Typed1.node', Typed1.intConv] at ht
+  | _, _, _, _, _, .funDecay _, ht => by simp [Typed.expr, Typed.node', Typed.intConv] at ht
   | _, _, _, _, _, .toVoid h, ht => by
-    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .nullPtr h _, ht => by
-    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .nullKeep h, ht => by
-    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .ptrPtr h, ht => by
-    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     simp_all
-  | _, _, _, _, _, .ptrToInt h _, ht => by simp [Typed1.expr, Typed1.node', Typed1.intConv] at ht
-  | _, _, _, _, _, .intToPtr h, ht => by simp [Typed1.expr, Typed1.node', Typed1.intConv] at ht
+  | _, _, _, _, _, .ptrToInt h _, ht => by simp [Typed.expr, Typed.node', Typed.intConv] at ht
+  | _, _, _, _, _, .intToPtr h, ht => by simp [Typed.expr, Typed.node', Typed.intConv] at ht
   | _, _, _, _, _, .convInt hk h _, ht => by
     have := lowR_ok h (node_conv hk ht)
     simp_all
@@ -516,32 +516,32 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed1.expr Y e 
     have := lowR_ok h (node_conv hk ht)
     simp_all
   | _, _, _, _, _, .unary h _, ht => by
-    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .builtin h hb, ht => by
-    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     have hs := slotsLt_bitExpr hb (by simpa using this.2)
     simp_all
   | _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, .logNot h hc, ht => by
-    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     have := condR_ok (N := N) hc (by simp_all)
     simp_all
   | _, _, _, _, _, .toBool (cv := cv) h hc, ht => by
-    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     have := condR_ok (N := N) hc (by simp_all)
     have h0 : SlotsLt N (constOf cv.1 cv.2.1 0) := by
       obtain ⟨w, s, _⟩ := cv; cases w <;> cases s <;> simp [constOf, SlotsLt, exprSlots]
     simp_all
   | _, _, _, _, _, .arith ha hb _ hr, ht => by
-    have h1 := lowR_ok ha (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hb (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
     have := arithR_ok (N := N) hr (by simp_all) (by simp_all)
     simp_all
   | _, _, _, _, _, .cmpPtr ha hb, ht => by
-    have h1 := lowR_ok ha (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hb (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .cmpInt _ ha hb, ht => by
     have hh := node_cmp ht
@@ -549,89 +549,89 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed1.expr Y e 
     have h2 := lowR_ok hb hh.2
     simp_all
   | _, _, _, _, _, .ptrAdd hp hi hx, ht => by
-    have h1 := lowR_ok hp (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hi (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowR_ok hp (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hi (by simp_all [Typed.expr, Typed.node'])
     have := ptrAddR_ok (N := N) hx (by simp_all) (by simp_all)
     simp_all
-  | _, _, _, _, _, .ptrDiff _ _ _, ht => by simp [Typed1.expr, Typed1.node'] at ht
+  | _, _, _, _, _, .ptrDiff _ _ _, ht => by simp [Typed.expr, Typed.node'] at ht
   | _, _, _, _, _, .logAnd ha hc hb hs, ht => by
-    have h1 := lowR_ok ha (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hb (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
     have h3 := condR_ok (N := N) hc (by simp_all)
     have h4 := truthR_ok (N := N) hs (by simp_all)
     simp_all [constOf, every_seqList']
   | _, _, _, _, _, .logOr ha hc hb hs, ht => by
-    have h1 := lowR_ok ha (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hb (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
     have h3 := condR_ok (N := N) hc (by simp_all)
     have h4 := truthR_ok (N := N) hs (by simp_all)
     simp_all [constOf, every_seqList']
   | _, _, _, _, _, .condVoid _ hc hcr ha hb, ht => by
-    have h1 := lowR_ok hc (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok ha (by simp_all [Typed1.expr, Typed1.node'])
-    have h3 := lowR_ok hb (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowR_ok hc (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
+    have h3 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
     have h4 := condR_ok (N := N) hcr (by simp_all)
     simp_all [every_seqList']
   | _, _, _, _, _, .condVal _ hc hcr _ ha hb, ht => by
-    have h1 := lowR_ok hc (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok ha (by simp_all [Typed1.expr, Typed1.node'])
-    have h3 := lowR_ok hb (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowR_ok hc (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
+    have h3 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
     have h4 := condR_ok (N := N) hcr (by simp_all)
     simp_all [every_seqList']
   | _, _, _, _, _, .comma ha hb, ht => by
-    have h1 := lowR_ok ha (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hb (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .addrOf hl, ht => by
-    have := lowL_ok hl (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .assign hl _ hr _, ht => by
-    have h1 := lowL_ok hl (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hr (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hr (by simp_all [Typed.expr, Typed.node'])
     simp_all
   | _, _, _, _, _, .compound hl hr _ _ _ _ ha, ht => by
-    have h1 := lowL_ok hl (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hr (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hr (by simp_all [Typed.expr, Typed.node'])
     have := arithR_ok (N := N) ha (by simp) (by simp_all)
     simp_all
   | _, _, _, _, _, .ptrCompound hl hi _ hx, ht => by
-    have h1 := lowL_ok hl (by simp_all [Typed1.expr, Typed1.node'])
-    have h2 := lowR_ok hi (by simp_all [Typed1.expr, Typed1.node'])
+    have h1 := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hi (by simp_all [Typed.expr, Typed.node'])
     have := ptrAddR_ok (N := N) hx (by simp) (by simp_all)
     simp_all
   | _, _, _, _, _, .incDec (pre := pre) hl _ _ _ _, ht => by
-    have := lowL_ok hl (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     cases pre <;> simp_all [constOf]
   | _, _, _, _, _, .ptrIncDec hl _, ht => by
-    have := lowL_ok hl (by simp_all [Typed1.expr, Typed1.node'])
+    have := lowL_ok hl (by simp_all [Typed.expr, Typed.node'])
     simp_all [constOf]
   | _, _, _, _, _, .callVoid hc ha _ _, ht => by
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     obtain ⟨rfl, f, rfl⟩ := calleeR_direct hc ht.1.1.1.1.1
     have := lowArgs_ok ha _ ht.1.2
     simp_all
   | _, _, _, _, _, .callVal hc ha _ _, ht => by
-    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     obtain ⟨rfl, f, rfl⟩ := calleeR_direct hc ht.1.1.1.1.1
     have := lowArgs_ok ha _ ht.1.2
     simp_all
 
-theorem lowL_ok : ∀ {e n code p n'}, LowL X e n code p n' → Typed1.lvalue Y e = true → CodeOk N code ∧ SlotsLt N p
+theorem lowL_ok : ∀ {e n code p n'}, LowL X e n code p n' → Typed.lvalue Y e = true → CodeOk N code ∧ SlotsLt N p
   | _, _, _, _, _, .local hs, _ => by simpa using hN _ _ hs
   | _, _, _, _, _, .global _, _ => by simp
   | _, _, _, _, _, .deref h, ht => by
-    have := lowR_ok h (by simp_all [Typed1.lvalue])
+    have := lowR_ok h (by simp_all [Typed.lvalue])
     simp_all
   | _, _, _, _, _, .member h _, ht => by
-    have := lowL_ok h (by simp_all [Typed1.lvalue])
+    have := lowL_ok h (by simp_all [Typed.lvalue])
     simp_all [constOf]
 
-theorem lowArgs_ok : ∀ {es n code vs n'}, LowArgs X es n code vs n' → ∀ qs, Typed1.argList Y es qs = true →
+theorem lowArgs_ok : ∀ {es n code vs n'}, LowArgs X es n code vs n' → ∀ qs, Typed.argList Y es qs = true →
     CodeOk N code ∧ ∀ v ∈ vs, SlotsLt N v.2
   | _, _, _, _, _, .nil, _, _ => by simp
-  | _, _, _, _, _, .cons h hs, [], ht => by simp [Typed1.argList] at ht
+  | _, _, _, _, _, .cons h hs, [], ht => by simp [Typed.argList] at ht
   | _, _, _, _, _, .cons h hs, _ :: qs, ht => by
-    simp only [Typed1.argList, Bool.and_eq_true] at ht
+    simp only [Typed.argList, Bool.and_eq_true] at ht
     have h1 := lowR_ok h ht.1.1.1
     have h2 := lowArgs_ok hs qs ht.2
     simp_all
@@ -642,10 +642,10 @@ end exprs
 /-! ## Lowered statements -/
 
 section stmts
-variable {N : Nat} {Y : Typed1.Ctx}
+variable {N : Nat} {Y : Typed.Ctx}
 
 theorem condS_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc cv n'} (h : CondS X c n sc cv n')
-    (ht : Typed1.expr Y c = true) : sc.Every (IOk N) (COk N) (ROk N) ∧ SlotsLt N cv.2.2 := by
+    (ht : Typed.expr Y c = true) : sc.Every (IOk N) (COk N) (ROk N) ∧ SlotsLt N cv.2.2 := by
   cases h with
   | mk hl hc =>
     have h1 := lowR_ok hN hl ht
@@ -653,17 +653,17 @@ theorem condS_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n
     exact ⟨every_seqList' (by simp_all), h2.2⟩
 
 theorem testS_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {c n sc n'} (h : TestS X c n sc n')
-    (ht : Typed1.expr Y c = true) : sc.Every (IOk N) (COk N) (ROk N) := by
+    (ht : Typed.expr Y c = true) : sc.Every (IOk N) (COk N) (ROk N) := by
   cases h with
   | mk hc =>
     have := condS_ok hN hc ht
     simp_all
 
-theorem initStep_store_expr {ty path e} (h : Typed1.initStep Y ty (.store path e) = true) : Typed1.expr Y e = true := by
-  revert h; simp only [Typed1.initStep]; split <;> simp_all
+theorem initStep_store_expr {ty path e} (h : Typed.initStep Y ty (.store path e) = true) : Typed.expr Y e = true := by
+  revert h; simp only [Typed.initStep]; split <;> simp_all
 
 theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl ty} (hs : sl < N) :
-    ∀ {steps n sts n'}, LowIs X sl ty steps n sts n' → (∀ st ∈ steps, ∀ path e, st = .store path e → Typed1.expr Y e = true) →
+    ∀ {steps n sts n'}, LowIs X sl ty steps n sts n' → (∀ st ∈ steps, ∀ path e, st = .store path e → Typed.expr Y e = true) →
       CodeOk N sts
   | _, _, _, _, .nil, _ => by simp
   | _, _, _, _, .cons hi his, ht => by
@@ -686,62 +686,62 @@ theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl 
     exact every_seqList' (by simp_all)
 
 theorem lowStep_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {step n st n'} (h : LowStep X step n st n')
-    (ht : ∀ e, step = some e → Typed1.expr Y e = true) : st.Every (IOk N) (COk N) (ROk N) := by
+    (ht : ∀ e, step = some e → Typed.expr Y e = true) : st.Every (IOk N) (COk N) (ROk N) := by
   cases h with
   | some hl => exact every_seqList' (lowR_ok hN hl (ht _ rfl)).1
   | none => trivial
 
-theorem stmts_toList {X : Typed1.Ctx} {ret : QualType} (b : Array Ast.Stmt) :
-    Typed1.stmts X ret b = Typed1.stmtList X ret b.toList := by
+theorem stmts_toList {X : Typed.Ctx} {ret : QualType} (b : Array Ast.Stmt) :
+    Typed.stmts X ret b = Typed.stmtList X ret b.toList := by
   cases b; rfl
 
 mutual
 theorem lowS_ok {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowS X st n s n' → (∀ x s, X.E.slotOf x = some s → s < N) →
-    Typed1.stmt Y ret st = true → s.Every (IOk N) (COk N) (ROk N)
+    Typed.stmt Y ret st = true → s.Every (IOk N) (COk N) (ROk N)
   | _, _, _, _, _, .expr hl, hN, ht => by
-    have := lowR_ok hN hl (by simpa [Typed1.stmt] using ht)
+    have := lowR_ok hN hl (by simpa [Typed.stmt] using ht)
     exact every_seqList' this.1
   | _, _, _, _, _, .init hsl _ his, hN, ht => by
-    simp only [Typed1.stmt] at ht
+    simp only [Typed.stmt] at ht
     split at ht
     · exact every_seqList' (lowIs_ok hN (hN _ _ hsl) his fun st hst path e he => by
         subst he; simp only [List.all_eq_true] at ht; exact initStep_store_expr (ht _ (CStep.store_mem_initPre hst)))
     · cases ht
   | _, _, _, _, _, .block _ hl, hN, ht => by
-    simp only [Typed1.stmt, Bool.and_eq_true, stmts_toList] at ht
+    simp only [Typed.stmt, Bool.and_eq_true, stmts_toList] at ht
     exact every_seqList' (lowSL_ok hl hN ht.2)
   | _, _, _, _, _, .ite hc ht' he, hN, ht => by
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     have h1 := condS_ok hN hc ht.1.1.1
     exact ⟨h1.1, h1.2, lowS_ok ht' hN ht.1.2, lowS_ok he hN ht.2⟩
   | _, _, _, _, _, .while hc hb, hN, ht => by
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     have hb' := lowS_ok hb hN ht.2
     exact ⟨testS_ok hN hc ht.1.1, hb'⟩
   | _, _, _, _, _, .doWhile hb hc, hN, ht => by
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     have hb' := lowS_ok hb hN ht.2
     exact ⟨hb', testS_ok hN hc ht.1.1⟩
   | _, _, _, _, _, .forTest hc hb hs, hN, ht => by
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     obtain ⟨⟨⟨hc', -⟩, hs'⟩, hb'⟩ := ht
     have hb'' := lowS_ok hb hN hb'
     exact ⟨testS_ok hN hc hc', hb'', lowStep_ok hN hs fun e he => by subst he; exact hs'⟩
   | _, _, _, _, _, .forNone hb hs, hN, ht => by
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     obtain ⟨⟨-, hs'⟩, hb'⟩ := ht
     have hb'' := lowS_ok hb hN hb'
     exact ⟨trivial, hb'', lowStep_ok hN hs fun e he => by subst he; exact hs'⟩
   | _, _, _, _, _, .brk _, _, _ => trivial
   | _, _, _, _, _, .cont _, _, _ => trivial
   | _, _, _, _, _, .retSome hl, hN, ht => by
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     have := lowR_ok hN hl ht.1.1
     exact ⟨every_seqList' this.1, this.2⟩
   | _, _, _, _, _, .retNone, _, _ => by simp
   | _, _, _, _, _, .null, _, _ => trivial
   | _, _, _, _, _, .switch hv hb, hN, ht => by
-    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [Typed.stmt, Bool.and_eq_true] at ht
     cases hv with
     | mk hl =>
       have h1 := lowR_ok hN hl ht.1.1.1
@@ -749,15 +749,15 @@ theorem lowS_ok {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowS X st n s n' 
       exact ⟨every_seqList' h1.1, ⟨by simpa [COk, SlotsLt, exprSlots] using hx,
         fun lo hi => by simpa [COk, SlotsLt, exprSlots, Compile.Linearise.caseTest] using hx⟩, lowS_ok hb hN ht.1.2⟩
   | _, _, _, _, _, .case hb, hN, ht | _, _, _, _, _, .dflt hb, hN, ht | _, _, _, _, _, .label _ hb, hN, ht => by
-    have := lowS_ok hb hN (by simpa [Typed1.stmt] using ht)
+    have := lowS_ok hb hN (by simpa [Typed.stmt] using ht)
     exact this
   | _, _, _, _, _, .goto _, _, _ => trivial
 
 theorem lowSL_ok {ret : QualType} : ∀ {X : SCtx} {ss n sts n'}, LowSL X ss n sts n' →
-    (∀ x s, X.E.slotOf x = some s → s < N) → Typed1.stmtList Y ret ss = true → CodeOk N sts
+    (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmtList Y ret ss = true → CodeOk N sts
   | _, _, _, _, _, .nil, _, _ => by simp
   | _, _, _, _, _, .cons h hs, hN, ht => by
-    simp only [Typed1.stmtList, Bool.and_eq_true] at ht
+    simp only [Typed.stmtList, Bool.and_eq_true] at ht
     exact codeOk_cons.2 ⟨lowS_ok h hN ht.1, lowSL_ok hs hN ht.2⟩
 end
 
@@ -769,7 +769,7 @@ section funcs
 open Backend.X64.Select (ShapeExtra FuncExtra instExtra termExtra paramOkB blockSlots instSlots termSlots isTempArg)
 open SliceCheck (check_local checkFunction_facts check_function slice_size)
 open SF (local_pos func_slot some_of_length slots_length params_length func_param funcVars_param)
-open Frontend.Slice1 (Ty)
+open Frontend.Slice (Ty)
 
 variable {p : Ast.Program} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
 
@@ -783,17 +783,17 @@ def BodyR (N : Nat) (ret : Option Sty) (v : Option AExpr) : Prop := ROk N v ∧ 
 theorem slotOf_lt {vars : List LocalVar} {x : String} {s : SlotId} (h : vars.findIdx? (·.name == x) = some s) :
     s < vars.length := (List.findIdx?_eq_some_iff_getElem.1 h).1
 
-theorem typed1_func' (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
-    Typed1.func Target.x86_64_linux p f b = true := by
+theorem typed_func' (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
+    Typed.func Target.x86_64_linux p f b = true := by
   have := ht.funcs f hf; rw [hb] at this; exact this
 
-/-- **The body of a lowered `Typed1` function**, for `every_blocks`. -/
-theorem body_every (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
+/-- **The body of a lowered `Typed` function**, for `every_blocks`. -/
+theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
     (hfn : func Target.x86_64_linux p f b = .ok fn) (hck : fn.check = true) :
     fn.body.Every (BodyI (funcVars b).length) (BodyC (funcVars b).length) (BodyR (funcVars b).length fn.sig.ret) := by
   obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
-  have htf := typed1_func' ht hf hb
-  simp only [Typed1.func, Bool.and_eq_true] at htf
+  have htf := typed_func' ht hf hb
+  simp only [Typed.func, Bool.and_eq_true] at htf
   have h1 := lowS_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
     hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
@@ -821,19 +821,19 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
 
-/-- The objects of a definition of an `InSlice1` unit are of positive size
+/-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
-theorem var_facts (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) {v : LocalVar}
+theorem var_facts (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) {v : LocalVar}
     (hv : v ∈ funcVars b) : (∀ n, C.objSize Target.x86_64_linux p.composites v.type.ty = some n → 0 < n) ∧
       0 < v.align ∧ 16 % v.align = 0 := by
-  have htf := typed1_func' ht hf hb
-  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
+  have htf := typed_func' ht hf hb
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
   obtain ⟨⟨-, ha⟩, h16, hpos⟩ := hsz v hv
   refine ⟨fun n hn => ?_, ha, h16⟩
   rw [hn] at hpos; simpa using hpos
 
-theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice1.QualType.slice? q = some τ) :
+theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some τ) :
     (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
   cases τ with
   | int k =>
@@ -842,9 +842,9 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice1.QualType.slice? q = som
   | ptr => simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes]; rfl
   | comp => exact (slice_ne_comp hτ).elim
 
-/-- The parameters of a lowered `Typed1` function have declared slots as
+/-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/
-theorem param_ok (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
+theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
     (hfn : func Target.x86_64_linux p f b = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
     paramOkB (lineariseFunc fn) q = true := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq
@@ -852,8 +852,8 @@ theorem param_ok (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = 
   obtain ⟨t, ht', hst⟩ := func_param hfn hprm
   rw [hi] at ht'; cases ht'
   obtain ⟨d, hd, hsz, hid, -⟩ := func_slot hfn (funcVars_param hprm)
-  have htf := typed1_func' ht hf hb
-  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true] at htf
+  have htf := typed_func' ht hf hb
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at htf
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (htf.1.1.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm))
   rw [styOf?_slice hτ] at hst; cases hst
   rw [CStep.objSize_of_sizeOf (slice_size hτ)] at hsz
@@ -922,7 +922,7 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
 /-- **The checks after linearisation pass on a lowered unit**
 (`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the
 bridge's `progExtra` of its linearisation. -/
-theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice1.InSlice1 p) (hq : lower p = .ok q) :
+theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice p) (hq : lower p = .ok q) :
     ShapeExtra (linearise q) ∧ progExtra (linearise q) = true := by
   have hok := lower_lcOk hq
   have ht := (lower_ok hq).2.1
