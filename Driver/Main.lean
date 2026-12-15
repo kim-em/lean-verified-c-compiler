@@ -7,6 +7,7 @@ import Driver.Build
 import Driver.Frontend
 import Driver.CheckImage
 import Driver.CLinkCheck
+import Driver.UnitRecord
 import VerifiedCC
 
 /-!
@@ -25,7 +26,8 @@ Preprocessing (`-E`, `-M`, `-MM`) uses the external preprocessor (`gcc
 -E`), which the trusted base lists. Assembly, objects and the link step
 are handed to `gcc`, preserving argument order.
 
-After a link that includes C compiled in this invocation, the
+After a link that includes C compiled in this invocation (or units
+recorded in its inputs, below), the
 linked-image check (`Driver/CheckImage.lean`) runs on the linked file,
 mandatory (lean-cc fails if the image does not match): a freestanding
 link (`-nostdlib`), which the driver makes static and non-PIE with its
@@ -42,8 +44,12 @@ the check, which also asks that the C units link as C (`C.Linked.WF`,
 object, with no startup code and no check (`isPartialLink`). A final
 link of an executable for which the build plan compiles no C here
 (`uncheckedFinalLink`: objects of `lean-cc -c` or `-r`, archives, `-l`
-libraries or assembly alone) is not checked either, as the driver does
-not know the units of what it links: it gets a note
+libraries or assembly alone) is checked from the unit records lean-cc's
+objects carry (docs/DRIVER.md, *Checking separate links*): the pre-scan
+(`UnitRecord.prescan`) finds them in the inputs before the link, every
+record in the output must be one it found or a unit compiled here, and
+each other recorded unit is recompiled (`CUnit.compileRecorded`) for the
+check. With no record it is not checked: it gets a note
 (`uncheckedFinalNote`), and `-fvcc-require-image-check` refuses it
 (PR 21's ninth and tenth reviews).
 -/
@@ -82,12 +88,15 @@ def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO CFron
   | .ok p => pure p
   | .error e => die e
 
-/-- A C unit compiled in this invocation: its source, its program and the
-compiled unit, for the linked-image check after the link. -/
+/-- A C unit compiled in this invocation, or recompiled from the record
+of an object being linked (docs/DRIVER.md, *Checking separate links*):
+its source, its program, the compiled unit and its record's descriptor
+(`UnitRecord.Record.encode`), for the linked-image check after the link. -/
 structure Compiled where
   path : String
   prog : CFrontend.Ast.Program
   obj : Backend.X64.Obj
+  record : String
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -95,8 +104,10 @@ unsupported preprocessor flag), for a C input only; that reason is
 reported before any step runs (`cPreflight`). The settings the verified
 backend cannot honour were refused before anything ran (`verifiedRefusal`);
 it honours all the others as it is. Each compiled unit is recorded in
-`units`, for the linked-image check. -/
-def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled))
+`units`, for the linked-image check, and its assembly ends with its unit
+record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
+which every object made of it carries into the links it goes into. -/
+def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
     (fo : Except String CFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .c => do
@@ -111,8 +122,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled))
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.compileProgram i.path tag p) with
     | .ok obj =>
-      units.modify (·.push { path := i.path, prog := p, obj })
-      timed ref s!"print:{i.path}" (IO.lazyPure fun _ => obj.asm.print)
+      let asm ← timed ref s!"print:{i.path}" (IO.lazyPure fun _ => obj.asm.print)
+      let r := (← CUnit.recordOf i.path o tag asm).encode
+      units.modify (·.push { path := i.path, prog := p, obj, record := r })
+      return asm ++ UnitRecord.noteAsm r
     | .error e => die e
   | .cpp_output =>
     die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
@@ -139,6 +152,31 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   -- (`-###` still shows how standard input would be read.)
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+
+/-- The identity of the file at `path` (device, inode, size and
+modification time), if there is one: whether a link wrote it. -/
+def fileStamp (path : String) : IO (Option String) := do
+  let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i:%s:%y", "--", path] }
+  return if out.exitCode == 0 then some out.stdout else none
+
+/-- The files the replay of the record `r` reads (`CUnit.compileRecorded`):
+the source and the headers its preprocessing reads, as the frontend's own
+preprocessing command lists them (`CUnit.replayDeps`, with the record's
+options validated first), read from the driver's directory, each one a
+file there is; or why they cannot be had (the record's options are not ones the frontend takes, its
+preprocessing fails), when the replay cannot run either. -/
+def recordedReads (r : UnitRecord.Record) : IO (Except String (List String)) := do
+  match ← CUnit.replayDeps mkTempDir r with
+  | .error e => return .error e
+  | .ok deps =>
+    let fs := (CUnit.underCwd r.cwd r.path :: (makePrereqs deps).map (CUnit.underCwd r.cwd)).eraseDups
+    -- Each must be a file there is (PR 61's fourth review): a name the
+    -- dependency output spells otherwise is not one the alias checks
+    -- could compare.
+    for f in fs do
+      unless ← System.FilePath.pathExists f do
+        return .error s!"its preprocessing reads '{f}', which is no file the driver can find (a name the dependency output cannot spell), so it cannot be checked not to be a write of this build; not supported"
+    return .ok fs
 
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
@@ -189,19 +227,89 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     return
   -- `-S`, `-c` and linking (`Driver/Build.lean`), with the verified
   -- backend, then the linked-image check of a link of C compiled here.
-  if let some e := linkRefusal o then die e
+  -- The unit records of the link's inputs (`UnitRecord.prescan`): a final
+  -- link with lean-cc's units is checked like a link of C compiled here.
+  -- A freestanding link of them is static from the start
+  -- (`freestandingLink`), which decides the libraries `-l` finds.
+  let finalLink := o.mode == .link && !isPartialLink o
+  let pre ← if finalLink && !o.dryRun then UnitRecord.prescan o (isFreestanding o) else pure {}
+  let scanned := pre.found
+  if o.dryRun && uncheckedFinalLink o then
+    -- `-###` reads no input, so whether the link has records is not
+    -- known: the decision is conditional (PR 61's first review).
+    match linkRefusal o false, linkRefusal o true with
+    | some e, some _ => die e
+    | r0, r1 =>
+      IO.eprintln "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: with records in them, the link gets the linked-image check and its link flags, which the plan does not show"
+      if let some e := r0 then IO.eprintln s!"lean-cc: note: -###: without records, the link would be refused: {e}"
+      if let some e := r1 then IO.eprintln s!"lean-cc: note: -###: with records, the link would be refused: {e}"
+  else if let some e := linkRefusal o (!scanned.isEmpty) then die e
+  let scannedRecs := scanned.map (·.record)
   let units ← IO.mkRef (#[] : Array Compiled)
   -- A partial link (`-r`) of C is an object: no startup code, no C
   -- library flags and no linked-image check (`isPartialLink`).
-  let exe := o.mode == .link && o.inputs.any (·.lang == .c) && !isPartialLink o
+  let exe := finalLink && (o.inputs.any (·.lang == .c) || !scanned.isEmpty)
   let free := exe && isFreestanding o
   -- A link with the C library the user asked to be outside the check's
   -- scope (decided on the effective options of the link, `uncheckedReason`).
   let unchecked := if free then none else uncheckedReason o
+  -- Only a link the check reads is staged (PR 21's eleventh review): one
+  -- outside its scope writes its output in place.
+  let staged := exe && unchecked.isNone
+  -- The map of a checked link, which says which inputs ld included (PR
+  -- 61's first review): always one in a private directory, given last
+  -- (ld writes the last `-Map` only), and copied to the user's map file
+  -- only after every check has passed, so that the user's map cannot
+  -- replace a file the check reads before the check knows it (PR 61's
+  -- third review: a header of an archive member). A map on standard
+  -- output replaces the file (GNU ld), so it cannot be read.
+  let ld := ldArgs o.items
+  let userMap := (ld.filterMap fun a => match a with
+    | .opt s (some v) _ => if s.slotName == "map" then some v else none
+    | _ => none).getLast?
+  -- Only a link the check reads the map of gets the private one (PR 61's
+  -- fourth review): one outside its scope keeps the user's map as asked.
+  let readsMap := exe && unchecked.isNone && !o.dryRun
+  if readsMap then
+    if ld.any (fun a => ["-M", "-print-map", "--print-map"].contains (a.name?.getD "")) || userMap == some "-" then
+      die "lean-cc: a checked link reads the linker's map to know which inputs it included; a map printed on standard output (-Wl,-M, --print-map, -Map=-) is not supported with it; name a map file (-Wl,-Map=FILE)"
+    -- ld 2.39 reads no `%` in a map's name, newer ones replace it by the
+    -- output's: which file that is cannot be told.
+    if userMap.any (·.contains '%') then
+      die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
+  let mapDir ← if readsMap then some <$> mkTempDir else pure none
+  let mapFile := mapDir.map (· ++ "/link.map")
+  -- Where the user's map goes (ld writes a map given a directory into
+  -- it, named after the output): a write of the build, checked as the
+  -- others are (`build`'s `deferred`).
+  let userMapDest ← match userMap, mapFile with
+    | some um, some _ =>
+      if um.endsWith "/" || (← System.FilePath.isDir um) then
+        pure (some (System.FilePath.mk um / (((System.FilePath.mk (o.output.getD "a.out")).fileName.getD "a.out") ++ ".map")).toString)
+      else pure (some um)
+    | _, _ => pure none
+  -- Archive members' headers are known only after the link: an output of
+  -- the build that exists already and is written before then (a
+  -- dependency file, -save-temps' files) cannot be checked against them
+  -- before it is written, so it is refused when the link may include
+  -- such members (PR 61's third review). The user's map is deferred, and
+  -- the time report is written last, against everything found read.
+  let memberRecords := exe && unchecked.isNone && scanned.any (·.member)
+  let auxWrites (ws : List String) : IO Unit := do
+    if memberRecords then
+      for w in ws do
+        die s!"lean-cc: '{w}' exists already and this build writes it before its link, which may include archive members of lean-cc units whose headers are known only after it runs, so it cannot be checked not to be one of them; not supported (remove '{w}' first, or link without those archive members' records)"
+  -- A link that is not staged writes its output in place: its records are
+  -- read only if this link produced it (PR 61's first review: a linker
+  -- query such as `-Wl,--version` writes nothing, and an existing output
+  -- is not this link's).
+  let before ← if finalLink && !staged && !o.dryRun then fileStamp (o.output.getD "a.out") else pure none
+  -- Why the link, checked in scope, checked nothing (it included none of
+  -- the recorded units, or none of its units has code or data).
+  let notChecked ← IO.mkRef (none : Option String)
   -- A freestanding link gets the driver's startup object, assembled in a
   -- private directory (shown, not made, under `-###`).
   let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
-  let o₀ := o
   try
     let o ← if free then do
         let start := (startDir.getD dryRunScratch) ++ "/vcc-start.o"
@@ -211,23 +319,180 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         pure (freestandingLink o start)
       else if exe then pure (hostLink o)
       else pure o
+    let o := match mapDir with
+      | some d => { o with items := o.items ++ #[.arg "-Xlinker", .arg ("-Map=" ++ d ++ "/link.map")] }
+      | none => o
+    -- The sources and headers the check recompiles from the records are
+    -- read by this build: no write may be one of them (PR 61's first
+    -- review). Before the link, those of the objects it names, which it
+    -- always includes: their records' options validated (`recordedReads`;
+    -- a record whose options the frontend does not take refuses the
+    -- link), and of archive members, which it may not include, the
+    -- recorded sources only, with nothing run for them (their headers are
+    -- checked after the link, for the members it included; PR 61's
+    -- second review). A link outside the check's scope replays nothing.
+    -- And every file the pre-scan read as an input (a library `-l`
+    -- found, a thin archive's member; PR 61's fifth review), compared by
+    -- file identity as the others are (`refuseOverwrites`).
+    let replayReads : IO (List String) := do
+      ref.modify fun t => { t with reads := t.reads ++ pre.files.toArray }
+      if unchecked.isSome then return pre.files
+      let mut fs : List String := pre.files
+      for f in scanned.eraseDups do
+        match UnitRecord.decode f.record with
+        | .error e => if !f.member then die s!"lean-cc: {e}"
+        | .ok d =>
+          -- Each file found read is kept at once (PR 61's fourth review),
+          -- though a later probe fails (the time report is not written
+          -- then either, `Timing.readsKnown`).
+          if f.member then
+            fs := fs ++ [CUnit.underCwd d.cwd d.path]
+            ref.modify fun t => { t with reads := t.reads.push (CUnit.underCwd d.cwd d.path) }
+          else match ← recordedReads d with
+            | .ok rs =>
+              fs := fs ++ rs
+              ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
+            | .error e => die s!"lean-cc: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
+      return fs
     -- The executable is linked to a staging path and published only after
     -- the check passes (`build`'s `stage`); a link the check will not read
-    -- (`unchecked`) is not staged (`stagedLink`, decided on the user's
-    -- options), so the restrictions of staging (`checkStagedLink`) do not
-    -- apply to it (PR 21's eleventh review).
-    build ref o (compileToAsm ref units fo) verifiedRefusal (preflight := cPreflight o fo)
-      (stage := stagedLink o₀)
-      (postLink := fun path out => do
-        let us := (← units.get).toList
-        if us.isEmpty || !exe then return
+    -- (`unchecked`) is not staged, so the restrictions of staging
+    -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
+    build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
+      (stage := staged)
+      (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
+      -- The members' headers are found only after the link: until then
+      -- the reads are not all known (PR 61's fifth review).
+      (readsAfterLink := memberRecords)
+      -- Every check passed: the user's map is copied out, before the
+      -- output is published (PR 61's fourth review: a map that cannot be
+      -- written leaves an existing output as it was).
+      (beforePublish := do
+        if let (some dest, some mf) := (userMapDest, mapFile) then
+          IO.FS.writeBinFile dest (← IO.FS.readBinFile mf))
+      (postLink := fun path out checkReads => do
+        -- A linker query (`-Wl,--version`) writes no output.
+        let produced ← if staged then System.FilePath.pathExists path else do
+          let after ← fileStamp path
+          pure (after.isSome && after != before)
+        if exe && !produced then
+          die s!"lean-cc: {out}: the linker wrote no output (a query such as -Wl,--version?), so there is nothing to check or publish"
+        -- The records the link put in the output: each must be a unit
+        -- compiled here or one the pre-scan found, so that no unit goes
+        -- unchecked because the scan missed it (an unscanned library).
+        let outRecs ← if finalLink && produced then (·.2) <$> UnitRecord.notesOfFile path
+          else pure []
+        let here := (← units.get).toList
+        let extra := outRecs.filter fun r => !here.any (·.record == r)
+        if let some r := extra.find? fun r => !scannedRecs.contains r then
+          unless staged do IO.FS.removeFile path
+          let what := match UnitRecord.decode r with
+            | .ok d => d.path
+            | .error e => e
+          die s!"lean-cc: {out}: the link put a lean-cc unit ({what}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line, or link its .c source here"
+        if !exe then return
+        -- A link outside the check's scope replays and checks nothing
+        -- (PR 61's second review): it gets the note, and
+        -- `-fvcc-require-image-check` refused it before it ran.
+        if let some why := unchecked then
+          IO.eprintln (uncheckedNote out why)
+          return
+        -- Every input the link included (its map) keeps its records in the
+        -- output: a unit whose note the link dropped (a linker script
+        -- discarding it) is not taken for foreign code (PR 61's first
+        -- review). Without a map that can be read, the link fails.
+        let some mf := mapFile | die s!"lean-cc: {out}: no linker map for the linked-image check"
+        unless ← System.FilePath.pathExists mf do
+          die s!"lean-cc: {out}: the linker wrote no map ({mf}), so which inputs it included is not known; the linked-image check cannot run"
+        let mapText ← IO.FS.readFile mf
+        let owners ← match UnitRecord.mapOwners mapText with
+          | .ok ns => pure ns
+          | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"
+        if owners.isEmpty then
+          die s!"lean-cc: {out}: the linker's map ({mf}) names no input file (not GNU ld's map?), so which inputs it included is not known; the linked-image check cannot run"
+        for (n, rs) in ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty) do
+          for r in rs do
+            unless outRecs.contains r do
+              let what := match UnitRecord.decode r with
+                | .ok d => d.path
+                | .error e => e
+              die s!"lean-cc: {out}: the link included {n}, a lean-cc unit ({what}), but its unit record is not in the image (a linker script discarded it?), so the unit would not be checked; not supported"
+        -- A shared library the link loaded (named by a linker script's
+        -- `INPUT`, which the pre-scan does not read) keeps its notes out
+        -- of the image: one with records is refused, as when it is named
+        -- (`prescan`), and a loaded file that cannot be found refuses the
+        -- link (PR 61's fourth review), but for GCC's LTO partitions,
+        -- which it removes before it returns, in a link with LTO bytecode
+        -- among its inputs (PR 61's fifth review): foreign code, as
+        -- lean-cc's objects are never LTO bytecode.
+        let tmp ← UnitRecord.gccTempDir
+        for l in UnitRecord.mapLoads mapText do
+          unless ← System.FilePath.pathExists l do
+            if pre.lto && UnitRecord.isLtransTemp tmp l then continue
+            die s!"lean-cc: {out}: the linker's map says it loaded '{l}', which is no file the driver can find, so whether it is a shared library with lean-cc's units cannot be known; not supported for a checked link"
+          if ← System.FilePath.isDir l then continue
+          if ← UnitRecord.sharedWithRecords l then
+            die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile"
+        -- The sources and headers of the archive members the link included
+        -- are read by the replay: no write of the build may be one of
+        -- them (before the link, only their sources were known).
+        ref.modify fun t => { t with readsKnown := false }
+        let mut memberReads : List String := []
+        for r in extra.eraseDups do
+          unless scanned.any fun f => f.record == r && !f.member do
+            match UnitRecord.decode r with
+            | .error e => die s!"lean-cc: {out}: {e}"
+            | .ok d =>
+              match ← recordedReads d with
+              | .ok rs =>
+                memberReads := memberReads ++ rs
+                ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
+              | .error e => die s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
+        checkReads memberReads
+        -- The recorded units, recompiled as they were compiled
+        -- (`CUnit.compileRecorded`).
+        let mut replayed : Array Compiled := #[]
+        for r in extra.eraseDups do
+          let d ← match UnitRecord.decode r with
+            | .ok d => pure d
+            | .error e => die s!"lean-cc: {out}: {e}"
+          match ← timed ref s!"replay:{d.path}" (CUnit.compileRecorded mkTempDir d) with
+          | .error e => die s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
+          | .ok (p, obj, same) =>
+            -- A unit that recompiles to other assembly than its object's
+            -- is refused (PR 61's third review): the image holds the old
+            -- object's bytes, and what the recompiled unit lacks (a
+            -- definition removed since) would be taken for foreign code.
+            unless same do
+              die (CUnit.staleMessage out d)
+            replayed := replayed.push { path := d.path, prog := p, obj, record := r }
+        let us := here ++ replayed.toList
         -- The freestanding startup calls `main` with no arguments: only
-        -- `int main(void)` (PR 21's fifth review).
+        -- `int main(void)` of a checked unit (PR 21's fifth review), decided
+        -- before any way out of the check (PR 61's third review).
         if free then
           if let some e := CLinkCheck.mainProblem (us.map (·.prog)) then die s!"lean-cc: {out}: {e}"
-        match unchecked with
-        | some why => IO.eprintln (uncheckedNote out why)
-        | none =>
+        -- No unit in the image (an archive of lean-cc's units of which the
+        -- link took no member): nothing is checked, which
+        -- `-fvcc-require-image-check` refuses (PR 61's first review).
+        if us.isEmpty then
+          if o.requireImageCheck then
+            die s!"lean-cc: -fvcc-require-image-check: {out}: the link included none of the lean-cc units its inputs carry, so the linked-image check has no unit to check"
+          notChecked.set (some "the link included none of the lean-cc units its inputs carry")
+          return
+        -- Units with no code or data (declarations alone) leave the check
+        -- nothing to compare (PR 61's second review): not checked.
+        let cus := us.map fun u => CUnit.unitOfObj u.path u.obj
+        unless CUnit.hasCheckedBytes cus do
+          if o.requireImageCheck then
+            die s!"lean-cc: -fvcc-require-image-check: {out}: the lean-cc units in the image have no code or data (declarations alone), so the linked-image check would compare nothing with the image"
+          notChecked.set (some "its lean-cc units have no code or data (declarations alone), so the check would compare nothing")
+          return
+        -- One tag per unit: two units with one tag (one file compiled
+        -- twice) have ambiguous anchors.
+        if let some u := us.find? fun u => (us.filter (·.obj.tag == u.obj.tag)).length > 1 then
+          die s!"lean-cc: {out}: two lean-cc units with the tag {u.obj.tag} ({", ".intercalate ((us.filter (·.obj.tag == u.obj.tag)).map (·.path))}): the same source compiled twice; their anchors would be ambiguous in the image"
+        do
           -- The source units link (`C.Linked.WF`, a premise of the
           -- refinement theorem), decided by `CLinkCheck.wfCheck`.
           if let some e := CLinkCheck.problem (us.map (·.prog)) then
@@ -242,19 +507,24 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           if free then
             CheckImage.checkStartCall path (us.map fun u => CUnit.unitOfObj u.path u.obj)
               (CUnit.foreignOf (us.map (·.prog))) out)
-    -- A final link with no C compiled here is not checked: the driver
-    -- says so (`-fvcc-require-image-check` refused it above; PR 21's
-    -- ninth and tenth reviews).
-    if uncheckedFinalLink o && !o.dryRun then IO.eprintln (uncheckedFinalNote (o.output.getD "a.out"))
+    -- A final link with no lean-cc unit checked is not checked: the driver
+    -- says so (`-fvcc-require-image-check` refused it; PR 21's ninth and
+    -- tenth reviews).
+    if !o.dryRun then
+      if let some why ← notChecked.get then
+        IO.eprintln (uncheckedNote (o.output.getD "a.out") why)
+      else if uncheckedFinalLink o && scanned.isEmpty then
+        IO.eprintln (uncheckedFinalNote (o.output.getD "a.out"))
   finally
     if let some d := startDir then IO.FS.removeDirAll d
+    if let some d := mapDir then IO.FS.removeDirAll d
 
 def main (args : List String) : IO UInt32 := do
   try
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
@@ -271,11 +541,15 @@ def main (args : List String) : IO UInt32 := do
       finally
         -- `-###` runs nothing, so it writes no time report either.
         if let some f := o.timeReport then
+          -- Not over a file the build was found to read (PR 61's third
+          -- review: the check refused the build for it, or would have),
+          -- nor where it aliases the output as `build` resolved it
+          -- (`timeReportAllowed`; PR #74's first review).
           unless o.dryRun do
-            -- Not where it aliases the output as `build` resolved it
-            -- (`timeReportAllowed`; PR #74's first review).
-            if ← timeReportAllowed f (← ref.get) then writeTiming f args (← ref.get)
-            else IO.eprintln s!"lean-cc: {f}: the time report is not written: it names the output"
+            if (← ref.get).readsKnown then
+              unless ← isOneOf f (← ref.get).reads.toList do
+                if ← timeReportAllowed f (← ref.get) then writeTiming f args (← ref.get)
+                else IO.eprintln s!"lean-cc: {f}: the time report is not written: it names the output"
       return 0
   catch e =>
     IO.eprintln (toString e)

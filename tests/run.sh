@@ -102,6 +102,10 @@ for dir in "$root"/tests/fixtures/*/; do
   check_run "$name: separately compiled, linked by ld with the foreign putchar, runs as gcc's" "$o/ld-free"
   "$cc" --check-image="$o/ld-free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:1 2>"$o/ld-free.err" \
     && pass "$name: the ld-linked image passes the linked-image check" || fail "$name: --check-image: $(head -3 "$o/ld-free.err")"
+  # From its own records alone (PR 61's second review): the units found
+  # in the image ld linked, and the foreign calls inferred from them.
+  "$cc" --check-image="$o/ld-free" 2>"$o/ld-free-rec.err" \
+    && pass "$name: the ld-linked image passes the check from its own unit records" || fail "$name: --check-image from records: $(head -3 "$o/ld-free-rec.err")"
 done
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"
@@ -186,47 +190,42 @@ if "$cc" -fvcc-require-image-check -r "$fx/a.c" "$fx/b.c" -o "$out/stage/comb.o"
    && readelf -h "$out/stage/comb.o" 2>/dev/null | has "Type: *REL" && ! nm "$out/stage/comb.o" | has " _start$"; then
   gcc "$out/stage/comb.o" -o "$out/stage/comb" && check_run "-r of C: a relocatable object (unchecked), linked by gcc, runs" "$out/stage/comb"
 else fail "-r of C: $(head -3 "$out/stage.err")"; fi
-#     PR 21's ninth review: the final link of that partial object alone
-#     cannot be checked (the driver does not know its units), so
-#     -fvcc-require-image-check refuses it, before anything runs (no
-#     disassembler needed), and publishes nothing; without the flag it
-#     links, with a note.
-if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$out/stage/comb.o" -o "$out/stage/comb-app" 2>"$out/stage.err"; then
-  fail "delivery: a final link of a partial object alone must be refused under -fvcc-require-image-check"
-elif grep -q "a link of an executable with no C compiled in this invocation" "$out/stage.err" && [ ! -e "$out/stage/comb-app" ]; then
-  pass "delivery: a final link of objects alone (a lean-cc -r object) is refused under -fvcc-require-image-check"
-else fail "delivery: object-only link: $(head -3 "$out/stage.err")"; fi
-"$cc" "$out/stage/comb.o" -o "$out/stage/comb-app" 2>"$out/stage.err" \
-  && grep -q "note: .*comb-app: the linked-image check was not run: a link of an executable with no C" "$out/stage.err" \
-  && check_run "delivery: a final link of objects alone links, with a note that it is not checked" "$out/stage/comb-app" \
-  || fail "delivery: object-only link without the flag: $(head -3 "$out/stage.err")"
-#     PR 21's tenth review: any final link for which the plan compiles no
-#     C here is refused under -fvcc-require-image-check, decided from the
-#     plan: an archive selected by -l, and assembly made by lean-cc -S,
-#     with no .c in the link; without the flag each links, with a note.
+#     Separate links (#57): the final link of that partial object alone
+#     is checked by the driver, from the unit records lean-cc's objects
+#     carry (docs/DRIVER.md, *Checking separate links*): it links under
+#     -fvcc-require-image-check, and a disassembler that cannot run fails
+#     it (so the check runs), publishing nothing.
+sep_checked() {  # NAME OUT ARGS...: the separate link ARGS is checked
+  local name=$1 o=$2; shift 2
+  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err"; then
+    fail "separate link: $name: the check did not run (it passed with no disassembler)"
+  elif grep -q "independent disassembler" "$out/stage.err" && [ ! -e "$o" ]; then
+    "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
+      && check_run "separate link: $name is checked from its unit records (and refused when the check cannot run)" "$o" \
+      || fail "separate link: $name: $(head -3 "$out/stage.err")"
+  else fail "separate link: $name: $(head -3 "$out/stage.err")"; fi
+}
+sep_checked "a lean-cc -r object alone" "$out/stage/comb-app" "$out/stage/comb.o"
 rm -f "$out/stage/libvccfoo.a"
 if ar rcs "$out/stage/libvccfoo.a" "$out/stage/comb.o"; then
-  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check -L"$out/stage" -lvccfoo -o "$out/stage/lib-app" 2>"$out/stage.err"; then
-    fail "delivery: a final link of an -l archive alone must be refused under -fvcc-require-image-check"
-  elif grep -q "a link of an executable with no C compiled in this invocation" "$out/stage.err" && [ ! -e "$out/stage/lib-app" ]; then
-    pass "delivery: a final link of an -l archive alone is refused under -fvcc-require-image-check"
-  else fail "delivery: -l archive link: $(head -3 "$out/stage.err")"; fi
-  "$cc" -L"$out/stage" -lvccfoo -o "$out/stage/lib-app" 2>"$out/stage.err" \
-    && grep -q "note: .*lib-app: the linked-image check was not run: a link of an executable with no C" "$out/stage.err" \
-    && check_run "delivery: a final link of an -l archive alone links, with a note that it is not checked" "$out/stage/lib-app" \
-    || fail "delivery: -l archive link without the flag: $(head -3 "$out/stage.err")"
+  sep_checked "an -l archive alone" "$out/stage/lib-app" -L"$out/stage" -lvccfoo
 else fail "delivery: ar of the partial object"; fi
+#     A final link with no unit record (a gcc object alone) is still
+#     refused under -fvcc-require-image-check, before anything runs; without
+#     the flag it links, with a note (PR 21's ninth and tenth reviews).
+gcc -c "$fx/a.c" -o "$out/stage/gcc-a.o" && gcc -c "$fx/b.c" -o "$out/stage/gcc-b.o"
+if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$out/stage/gcc-a.o" "$out/stage/gcc-b.o" -o "$out/stage/gcc-app" 2>"$out/stage.err"; then
+  fail "delivery: a final link with no lean-cc unit must be refused under -fvcc-require-image-check"
+elif grep -q "a link of an executable with no C compiled in this invocation" "$out/stage.err" && [ ! -e "$out/stage/gcc-app" ]; then
+  pass "delivery: a final link with no lean-cc unit (gcc objects) is refused under -fvcc-require-image-check"
+else fail "delivery: gcc-object link: $(head -3 "$out/stage.err")"; fi
+"$cc" "$out/stage/gcc-a.o" "$out/stage/gcc-b.o" -o "$out/stage/gcc-app" 2>"$out/stage.err" \
+  && grep -q "note: .*gcc-app: the linked-image check was not run: a link of an executable with no C" "$out/stage.err" \
+  && check_run "delivery: a final link with no lean-cc unit links, with a note that it is not checked" "$out/stage/gcc-app" \
+  || fail "delivery: gcc-object link without the flag: $(head -3 "$out/stage.err")"
 mkdir -p "$out/stage/asm"
 if (cd "$out/stage/asm" && "$cc" -S "$fx/a.c" "$fx/b.c" 2>"$out/stage.err") && [ -s "$out/stage/asm/a.s" ] && [ -s "$out/stage/asm/b.s" ]; then
-  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$out/stage/asm/a.s" "$out/stage/asm/b.s" -o "$out/stage/asm-app" 2>"$out/stage.err"; then
-    fail "delivery: a final link of lean-cc -S assembly alone must be refused under -fvcc-require-image-check"
-  elif grep -q "a link of an executable with no C compiled in this invocation" "$out/stage.err" && [ ! -e "$out/stage/asm-app" ]; then
-    pass "delivery: a final link of lean-cc -S assembly alone is refused under -fvcc-require-image-check"
-  else fail "delivery: assembly link: $(head -3 "$out/stage.err")"; fi
-  "$cc" "$out/stage/asm/a.s" "$out/stage/asm/b.s" -o "$out/stage/asm-app" 2>"$out/stage.err" \
-    && grep -q "note: .*asm-app: the linked-image check was not run: a link of an executable with no C" "$out/stage.err" \
-    && check_run "delivery: a final link of lean-cc -S assembly alone links, with a note that it is not checked" "$out/stage/asm-app" \
-    || fail "delivery: assembly link without the flag: $(head -3 "$out/stage.err")"
+  sep_checked "lean-cc -S assembly alone" "$out/stage/asm-app" "$out/stage/asm/a.s" "$out/stage/asm/b.s"
   "$cc" -fvcc-require-image-check -c "$out/stage/asm/a.s" -o "$out/stage/asm/a.o" 2>"$out/stage.err" \
     && "$cc" -fvcc-require-image-check -r "$out/stage/asm/a.s" "$out/stage/asm/b.s" -o "$out/stage/asm/ab.o" 2>>"$out/stage.err" \
     && "$cc" -fvcc-require-image-check -dumpversion > /dev/null 2>>"$out/stage.err" \
@@ -234,6 +233,491 @@ if (cd "$out/stage/asm" && "$cc" -S "$fx/a.c" "$fx/b.c" 2>"$out/stage.err") && [
     && pass "delivery: -c, -r and the queries still work under -fvcc-require-image-check" \
     || fail "delivery: -c/-r/queries under -fvcc-require-image-check: $(head -3 "$out/stage.err")"
 else fail "delivery: lean-cc -S of the fixtures: $(head -3 "$out/stage.err")"; fi
+#     Separate links (#57; docs/DRIVER.md, *Checking separate links*):
+#     objects compiled one by one, in another directory with a relative
+#     -I, then linked: checked from their records.
+sl="$out/stage/sep"; mkdir -p "$sl/src/inc"
+{ echo "#include \"h.h\""; cat "$fx/a.c"; } > "$sl/src/a.c"; cp "$fx/b.c" "$sl/src/"; echo '/* empty header */' > "$sl/src/inc/h.h"
+(cd "$sl/src" && "$cc" -c -Iinc a.c -o ../a.o && "$cc" -c -Iinc b.c -o ../b.o) 2>"$out/stage.err" \
+  || fail "separate link: the compiles in another directory: $(head -3 "$out/stage.err")"
+readelf -SW "$sl/a.o" 2>/dev/null | has "\.note\.vcc\.unit *NOTE" \
+  && pass "separate link: an object of lean-cc -c carries its unit record (.note.vcc.unit)" || fail "separate link: no .note.vcc.unit in a.o"
+sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o" "$sl/b.o"
+"$cc" --check-image="$sl/app" 2>"$out/stage.err" \
+  && pass "separate link: --check-image=FILE alone checks the image against its records" || fail "--check-image from records: $(head -3 "$out/stage.err")"
+#     A gcc object among them is foreign, as before.
+gcc -c "$fx/b.c" -o "$sl/gb.o"
+sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
+#     A record's note removed: that object is foreign too.
+objcopy --remove-section .note.vcc.unit "$sl/b.o" "$sl/b-bare.o"
+sep_checked "a lean-cc object whose record was removed (foreign)" "$sl/app-bare" "$sl/a.o" "$sl/b-bare.o"
+#     The source changed after the compile: the image no longer matches
+#     the recompiled unit; nothing is published.
+cp "$sl/src/b.c" "$sl/b.c.orig"; sed -i 's/scale = 3;/scale = 4;/' "$sl/src/b.c"
+if cmp -s "$sl/src/b.c" "$sl/b.c.orig"; then fail "separate link: the fixture edit changed nothing"
+elif "$cc" "$sl/a.o" "$sl/b.o" -o "$sl/app-stale" 2>"$out/stage.err"; then fail "separate link: a source changed after -c must fail the link"
+elif grep -q "recompiles to other assembly.*rebuild the object" "$out/stage.err" && [ ! -e "$sl/app-stale" ]; then
+  pass "separate link: a source changed after its compile refuses the link (rebuild the object), and nothing is published"
+else fail "separate link: stale source: $(head -3 "$out/stage.err")"; fi
+cp "$sl/b.c.orig" "$sl/src/b.c"
+#     A unit the pre-scan cannot see (an object a linker script brings
+#     in) fails the link, rather than going unchecked.
+printf 'INPUT(%s)\n' "$sl/b.o" > "$sl/in.ld"
+if "$cc" "$sl/a.o" "$sl/in.ld" -o "$sl/app-script" 2>"$out/stage.err"; then fail "separate link: a unit brought in by a linker script must fail the link"
+elif grep -q "did not find in its inputs before the link" "$out/stage.err" && [ ! -e "$sl/app-script" ]; then
+  pass "separate link: a unit the pre-scan did not find (a linker script's INPUT) fails the link, publishing nothing"
+else fail "separate link: linker-script unit: $(head -3 "$out/stage.err")"; fi
+gcc -c "$fx/a.c" -o "$sl/ga.o"
+"$cc" "$sl/ga.o" "$sl/in.ld" -o "$sl/app-script2" 2>"$out/stage.err" \
+  && fail "separate link: an unscanned unit in a link with no other record must fail too" \
+  || { grep -q "did not find in its inputs" "$out/stage.err" && [ ! -e "$sl/app-script2" ] \
+    && pass "separate link: an unscanned unit fails a link that is otherwise foreign, and the output is removed" \
+    || fail "separate link: unscanned unit, foreign link: $(head -3 "$out/stage.err")"; }
+#     One source compiled twice (one tag): refused, its anchors would be
+#     ambiguous.
+printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
+(cd "$sl/src" && "$cc" -c -DNAME=f1 twice.c -o ../t1.o && "$cc" -c -DNAME=f2 twice.c -o ../t2.o)
+"$cc" "$sl/a.o" "$sl/b.o" "$sl/t1.o" "$sl/t2.o" -o "$sl/app-twice" 2>"$out/stage.err" && fail "separate link: one source compiled twice must be refused" \
+  || { grep -q "two lean-cc units with the tag" "$out/stage.err" && [ ! -e "$sl/app-twice" ] \
+    && pass "separate link: one source compiled twice into one link is refused (one tag)" || fail "separate link: twice: $(head -3 "$out/stage.err")"; }
+#     A shared library with a record (t1.o has no relocations, so gcc
+#     makes one of it) is outside the profile.
+if gcc -shared "$sl/t1.o" -o "$sl/libvccsh.so" 2>"$out/stage.err"; then
+  "$cc" "$sl/a.o" "$sl/b.o" -L"$sl" -lvccsh -o "$sl/app-so" 2>"$out/stage.err" && fail "separate link: a shared library with a record must be refused" \
+    || { grep -q "a shared library with lean-cc's units" "$out/stage.err" && [ ! -e "$sl/app-so" ] \
+      && pass "separate link: a shared library with a unit record is refused" \
+      || fail "separate link: shared library: $(head -3 "$out/stage.err")"; }
+else fail "separate link: gcc -shared of a lean-cc object: $(head -3 "$out/stage.err")"; fi
+#     PR 61's first review (Codex round 1) of the separate-link check.
+#     An archive of lean-cc's units of which the link takes no member:
+#     nothing is checked, so -fvcc-require-image-check refuses it.
+printf 'int unused_fn(int x) { return x + 1; }\n' > "$sl/src/unused.c"
+(cd "$sl/src" && "$cc" -c unused.c -o ../unused.o) && ar rcs "$sl/libunused.a" "$sl/unused.o"
+if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$sl/ga.o" "$sl/gb.o" -L"$sl" -lunused -o "$sl/app-unused" 2>"$out/stage.err"; then
+  fail "separate link: an unused archive of lean-cc units must not satisfy -fvcc-require-image-check"
+elif grep -q "included none of the lean-cc units its inputs carry" "$out/stage.err" && [ ! -e "$sl/app-unused" ]; then
+  pass "separate link: a link that takes no member of a recorded archive is refused under -fvcc-require-image-check"
+else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
+"$cc" "$sl/ga.o" "$sl/gb.o" -L"$sl" -lunused -o "$sl/app-unused" 2>"$out/stage.err" \
+  && grep -q "check was not run: the link included none of the lean-cc units" "$out/stage.err" \
+  && pass "separate link: without the flag, that link gets a note that nothing was checked" \
+  || fail "separate link: unused archive without the flag: $(head -3 "$out/stage.err")"
+#     A linker script that discards one included unit's note: refused,
+#     not taken for foreign code.
+printf 'SECTIONS { /DISCARD/ : { *b.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$sl/drop-note.ld"
+if "$cc" "$sl/a.o" "$sl/b.o" -Wl,-T,"$sl/drop-note.ld" -o "$sl/app-dropped" 2>"$out/stage.err"; then
+  fail "separate link: a linker script discarding a unit's record must fail the link"
+elif grep -q "its unit record is not in the image" "$out/stage.err" && [ ! -e "$sl/app-dropped" ]; then
+  pass "separate link: a unit whose record the linker script discards fails the link (the link's map shows it was included)"
+else fail "separate link: discarded record: $(head -3 "$out/stage.err")"; fi
+#     A map on standard output replaces the one the check reads: refused;
+#     a map file of the user's is written and read.
+"$cc" "$sl/a.o" "$sl/b.o" -Wl,-M -o "$sl/app-m" > /dev/null 2>"$out/stage.err" && fail "separate link: -Wl,-M must be refused for a checked link" \
+  || { grep -q "map printed on standard output" "$out/stage.err" && pass "separate link: a link map on standard output is refused for a checked link" \
+    || fail "separate link: -Wl,-M: $(head -3 "$out/stage.err")"; }
+"$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/user.map" -o "$sl/app-map" 2>"$out/stage.err" && [ -s "$sl/user.map" ] && [ ! -s "$out/stage.err" ] \
+  && check_run "separate link: a map file of the user's is written, and the check reads it" "$sl/app-map" \
+  || fail "separate link: -Wl,-Map=FILE: $(head -3 "$out/stage.err")"
+#     A linker query writes no output: an existing output is neither read
+#     nor removed.
+cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig"
+"$cc" "$sl/ga.o" -Wl,--version -o "$sl/keep" > /dev/null 2>"$out/stage.err"
+cmp -s "$sl/keep" "$sl/keep.orig" && pass "separate link: a linker query (-Wl,--version) leaves an existing checked output alone" \
+  || fail "separate link: -Wl,--version removed or changed the existing output: $(head -3 "$out/stage.err")"
+#     The sources the check recompiles are read by the link: no output of
+#     it may replace one (`main.o -o main.c`, or a header).
+cp "$sl/src/b.c" "$sl/b.c.keep"
+if (cd "$sl/src" && "$cc" ../a.o ../b.o -o b.c 2>"$out/stage.err"); then fail "separate link: -o naming a recorded unit's source must be refused"
+elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/src/b.c" "$sl/b.c.keep"; then
+  pass "separate link: an output naming a source the check recompiles is refused, the source kept"
+else fail "separate link: -o SOURCE: $(head -3 "$out/stage.err")"; fi
+(cd "$sl/src" && "$cc" ../a.o ../b.o -Wl,-Map=inc/h.h -o ../app-h 2>"$out/stage.err") \
+  && fail "separate link: a map naming a header the check reads must be refused" \
+  || { grep -q "would be overwritten" "$out/stage.err" && pass "separate link: an auxiliary output naming a header the check reads is refused" \
+    || fail "separate link: -Map=HEADER: $(head -3 "$out/stage.err")"; }
+#     The replay writes no dependency file, whatever the environment says.
+rm -f "$sl/deps.out"
+SUNPRO_DEPENDENCIES="$sl/deps.out x" "$cc" "$sl/a.o" "$sl/b.o" -o "$sl/app-env" 2>"$out/stage.err" \
+  && SUNPRO_DEPENDENCIES="$sl/deps.out x" DEPENDENCIES_OUTPUT="$sl/deps.out" "$cc" --check-image="$sl/app-env" 2>>"$out/stage.err" \
+  && [ ! -e "$sl/deps.out" ] && pass "separate link: the replay writes no dependency file (SUNPRO_DEPENDENCIES, DEPENDENCIES_OUTPUT)" \
+  || fail "separate link: dependency variables: $(ls "$sl/deps.out" 2>&1) $(head -3 "$out/stage.err")"
+#     The replay preprocesses in the compile's directory, with the
+#     arguments as spelled: -include finds the header through -I as it
+#     did, not a same-named file where the link runs, and __FILE__ is as
+#     given (sizeof "m.c" is 4).
+mkdir -p "$sl/inc6/src/inc" "$sl/inc6/link"
+printf '#define VAL 3\n' > "$sl/inc6/src/inc/config.h"; printf '#define VAL 9\n' > "$sl/inc6/link/config.h"
+printf 'int main(void) { return VAL + sizeof __FILE__; }\n' > "$sl/inc6/src/m.c"
+(cd "$sl/inc6/src" && "$cc" -Iinc -include config.h -c m.c -o ../link/m.o) \
+  && (cd "$sl/inc6/link" && "$cc" m.o -o app 2>"$out/stage.err") && [ ! -s "$out/stage.err" ]
+"$sl/inc6/link/app"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: the replay reads -include and __FILE__ as the compile did (in its directory)" \
+  || fail "separate link: replay directory: exit $rc, $(head -3 "$out/stage.err")"
+#     Libraries are found as the link finds them: a freestanding link is
+#     static (so -lfoo is libfoo.a, not libfoo.so), and --pop-state
+#     restores the state --push-state saved.
+mkdir -p "$sl/lib7"
+printf 'int foo(void) { return 7; }\n' > "$sl/lib7/foo.c"; printf 'int foo(void) { return 8; }\n' > "$sl/lib7/gfoo.c"
+printf 'int foo(void);\nint main(void) { return foo(); }\n' > "$sl/lib7/m.c"
+(cd "$sl/lib7" && "$cc" -c foo.c && ar rcs libfoo.a foo.o && gcc -shared -fPIC gfoo.c -o libfoo.so && "$cc" -c m.c) 2>"$out/stage.err"
+(cd "$sl/lib7" && "$cc" -fvcc-require-image-check -nostdlib m.o -L. -lfoo -o free 2>"$out/stage.err") && "$sl/lib7/free"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: a freestanding link scans libfoo.a, which its -static selects over libfoo.so" \
+  || fail "separate link: freestanding -l: exit $rc, $(head -3 "$out/stage.err")"
+(cd "$sl/lib7" && "$cc" -fvcc-require-image-check m.o -L. -Wl,--push-state,-Bstatic -Wl,--push-state,-Bdynamic -Wl,--pop-state -lfoo -Wl,--pop-state -o pop 2>"$out/stage.err") \
+  && "$sl/lib7/pop"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: --pop-state restores the static state the scan resolves -lfoo in" \
+  || fail "separate link: --pop-state: exit $rc, $(head -3 "$out/stage.err")"
+(cd "$sl/lib7" && "$cc" m.o -L. -Wl,--pop-state -lfoo -o unmod 2>"$out/stage.err") && fail "separate link: a state the scan cannot model must be refused" \
+  || { grep -q "cannot be known before it runs" "$out/stage.err" && pass "separate link: a linker state the scan cannot model (a --pop-state alone) is refused with records" \
+    || fail "separate link: unmodelled state: $(head -3 "$out/stage.err")"; }
+#     A thin archive of a regular archive (ar -T: /NAMEOFFSET:MEMBEROFFSET).
+rm -f "$sl/reg.a" "$sl/nest.a"
+(cd "$sl" && ar rcs reg.a b.o && ar -rcsT nest.a reg.a)
+sep_checked "a thin archive of a regular archive" "$sl/app-nest" "$sl/a.o" "$sl/nest.a"
+#     Foreign assembly is scanned in linear time.
+{ printf '\t.text\n\t.globl main\nmain:\n'; yes $'\tnop' | head -100000; printf '\txor %%eax, %%eax\n\tret\n'; } > "$sl/big.s"
+timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big" \
+  && pass "separate link: 100,000 lines of foreign assembly are scanned quickly (under 30 s)" \
+  || fail "separate link: big assembly: $(head -3 "$out/stage.err")"
+#     -### reads no input: the decision for an object link is conditional,
+#     not a refusal for want of records.
+"$cc" -### -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o "$sl/app-dry" > /dev/null 2>"$out/stage.err" \
+  && grep -q "this plan is conditional" "$out/stage.err" \
+  && pass "separate link: -### says the check of an object link is conditional, and does not refuse it" \
+  || fail "separate link: -###: $(head -3 "$out/stage.err")"
+#     PR 61's second review (Codex round 2) of the separate-link check.
+#     A record's options reach no subprocess unless the frontend takes
+#     them: an object whose record has -o FILE refuses the link (the
+#     object is always included), writing nothing; in an archive member
+#     the link does not include, nothing is run for it.
+python3 -I - "$sl" > "$sl/evil.s" <<'PY'
+import sys
+sl = sys.argv[1]
+fs = ["vcc-unit-2", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "", "", "2", "-o", sl + "/evil.dep"]
+d = "".join(f + "\0" for f in fs).encode()
+print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
+for i in range(0, len(d), 16):
+    print("\t.byte " + ", ".join(str(b) for b in d[i:i + 16]))
+print("\t.balign 4\n\t.text\n\t.globl evil_fn\nevil_fn:\n\tret")
+PY
+printf 'int evil_fn(void) { return 0; }\n' > "$sl/src/evil.c"
+gcc -c "$sl/evil.s" -o "$sl/evil.o" && rm -f "$sl/libevil.a" && ar rcs "$sl/libevil.a" "$sl/evil.o"
+cp "$sl/app" "$sl/app-evil"; rm -f "$sl/evil.dep"
+"$cc" "$sl/a.o" "$sl/b.o" "$sl/evil.o" -o "$sl/app-evil" 2>"$out/stage.err" && fail "separate link: a record with options the frontend does not take must refuse the link" \
+  || { grep -q "is not supported with C input" "$out/stage.err" && [ ! -e "$sl/evil.dep" ] \
+    && pass "separate link: a record's options are validated before anything runs for it (refused, nothing written)" \
+    || fail "separate link: unvalidated record: $(ls "$sl/evil.dep" 2>&1) $(head -3 "$out/stage.err")"; }
+cp "$sl/app" "$sl/app-evil2"
+"$cc" "$sl/a.o" "$sl/b.o" -L"$sl" -levil -o "$sl/app-evil2" 2>"$out/stage.err" && [ ! -e "$sl/evil.dep" ] \
+  && check_run "separate link: nothing runs for the record of an archive member the link does not include" "$sl/app-evil2" \
+  || fail "separate link: unused member's record: $(ls "$sl/evil.dep" 2>&1) $(head -3 "$out/stage.err")"
+#     The map is read by its columns: an object whose relative path
+#     starts with 0x is an owner like any other.
+cp "$sl/b.o" "$sl/0xb.o"
+printf 'SECTIONS { /DISCARD/ : { *0xb.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$sl/drop-0x.ld"
+if (cd "$sl" && "$cc" a.o 0xb.o -Wl,-T,drop-0x.ld -o app-0x 2>"$out/stage.err"); then
+  fail "separate link: a discarded record of 0xb.o must fail the link"
+elif grep -q "the link included 0xb.o, a lean-cc unit" "$out/stage.err" && [ ! -e "$sl/app-0x" ]; then
+  pass "separate link: the map's owner 0xb.o (a relative path starting with 0x) is read, and its discarded record fails the link"
+else fail "separate link: 0x owner: $(head -3 "$out/stage.err")"; fi
+#     The headers the replay reads are those of the frontend's own
+#     preprocessing (its __has_feature): no output may replace one.
+{ printf '#ifdef __has_feature\n#include "hf.h"\n#endif\n'; cat "$fx/b.c"; } > "$sl/src/bh.c"
+echo '/* read under the frontend only */' > "$sl/src/hf.h"; cp "$sl/src/hf.h" "$sl/hf.h.keep"
+(cd "$sl/src" && "$cc" -c bh.c -o ../bh.o) 2>"$out/stage.err" || fail "separate link: compile bh.c: $(head -3 "$out/stage.err")"
+if (cd "$sl/src" && "$cc" ../a.o ../bh.o -o hf.h 2>"$out/stage.err"); then fail "separate link: -o naming a header the replay reads must be refused"
+elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
+  pass "separate link: a header the replay reads under the frontend's own macros is protected (__has_feature)"
+else fail "separate link: -o HEADER under __has_feature: $(head -3 "$out/stage.err")"; fi
+rm -f "$sl/libbh.a"; ar rcs "$sl/libbh.a" "$sl/bh.o"
+if (cd "$sl/src" && "$cc" ../a.o -L.. -lbh -o hf.h 2>"$out/stage.err"); then fail "separate link: -o naming a header of an included archive member must be refused"
+elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
+  pass "separate link: a header of an archive member the link included is protected (checked after the link, before publishing)"
+else fail "separate link: -o HEADER of a member: $(head -3 "$out/stage.err")"; fi
+#     A relative CPATH directory is read against the compile's directory,
+#     which the record keeps even for an absolute source path.
+mkdir -p "$sl/cp9/inc"; printf '#define V 7\n' > "$sl/cp9/inc/v.h"
+printf '#include "v.h"\nint main(void) { return V; }\n' > "$sl/cp9/m.c"
+(cd "$sl/cp9" && CPATH=inc "$cc" -c "$sl/cp9/m.c" -o m.o && "$cc" -fvcc-require-image-check m.o -o app 2>"$out/stage.err") \
+  && "$sl/cp9/app"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: a unit compiled with a relative CPATH directory replays in its directory, with that CPATH (the link sets none)" \
+  || fail "separate link: CPATH: exit $rc, $(head -3 "$out/stage.err")"
+#     PR 61's third review: the include-path variables of the compile are
+#     the replay's, though the link sets none, or others.
+mkdir -p "$sl/cp9/other"; printf '#define V 9\n' > "$sl/cp9/other/v.h"
+(cd "$sl/cp9" && C_INCLUDE_PATH=inc "$cc" -c "$sl/cp9/m.c" -o mi.o && C_INCLUDE_PATH=other CPATH=other "$cc" -fvcc-require-image-check mi.o -o appi 2>"$out/stage.err") \
+  && "$sl/cp9/appi"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: the replay searches the compile's C_INCLUDE_PATH, not the link's" \
+  || fail "separate link: C_INCLUDE_PATH: exit $rc, $(head -3 "$out/stage.err")"
+#     A definition removed from the source since its compile: the image
+#     holds the old object's code, which the replay lacks; refused, by the
+#     link and by --check-image of an image linked before.
+mkdir -p "$sl/st2"
+printf 'int f(void) { return 1; }\nint g(void) { return 2; }\n' > "$sl/st2/aux.c"
+printf 'int f(void);\nint main(void) { return f(); }\n' > "$sl/st2/m.c"
+(cd "$sl/st2" && "$cc" -c aux.c && "$cc" -c m.c && "$cc" -fvcc-require-image-check aux.o m.o -o app0) 2>"$out/stage.err" \
+  || fail "separate link: the definition-removed fixture: $(head -3 "$out/stage.err")"
+printf 'int f(void) { return 1; }\nint g(void);\n' > "$sl/st2/aux.c"
+if (cd "$sl/st2" && "$cc" aux.o m.o -o app1 2>"$out/stage.err"); then fail "separate link: a definition removed after -c must fail the link"
+elif grep -q "aux.c (compiled in .*) recompiles to other assembly.*rebuild the object from aux.c" "$out/stage.err" && [ ! -e "$sl/st2/app1" ]; then
+  pass "separate link: a definition removed from a source since its compile refuses the link (its old code is not taken for foreign)"
+else fail "separate link: removed definition: $(head -3 "$out/stage.err")"; fi
+if "$cc" --check-image="$sl/st2/app0" 2>"$out/stage.err"; then fail "separate link: --check-image of a unit whose definition was removed since must fail"
+elif grep -q "recompiles to other assembly.*rebuild the object" "$out/stage.err"; then
+  pass "separate link: --check-image from records refuses a unit whose source lost a definition since its compile"
+else fail "separate link: --check-image, removed definition: $(head -3 "$out/stage.err")"; fi
+#     A map owner lib.a(debug).a(helper.o) is a member of the archive
+#     that has it (lib.a(debug).a), not of an lib.a without it: a stale
+#     helper.o is found, and refused.
+mkdir -p "$sl/nest2"
+printf 'int helper(void) { return 4; }\n' > "$sl/nest2/helper.c"
+printf 'int helper(void);\nint main(void) { return helper(); }\n' > "$sl/nest2/m.c"
+printf 'int other(void) { return 5; }\n' > "$sl/nest2/other.c"
+(cd "$sl/nest2" && "$cc" -c helper.c && "$cc" -c m.c && "$cc" -c other.c && ar rcs 'lib.a(debug).a' helper.o && ar rcs lib.a other.o) 2>"$out/stage.err" \
+  || fail "separate link: the nested-owner fixture: $(head -3 "$out/stage.err")"
+(cd "$sl/nest2" && "$cc" -fvcc-require-image-check m.o 'lib.a(debug).a' -o app 2>"$out/stage.err") && "$sl/nest2/app"; rc=$?
+[ "$rc" -eq 4 ] && pass "separate link: a member of an archive named lib.a(debug).a is checked, beside an lib.a" \
+  || fail "separate link: nested owner: exit $rc, $(head -3 "$out/stage.err")"
+printf 'int helper(void) { return 6; }\n' > "$sl/nest2/helper.c"
+if (cd "$sl/nest2" && "$cc" m.o 'lib.a(debug).a' -o app2 2>"$out/stage.err"); then fail "separate link: a stale member of lib.a(debug).a must fail the link"
+elif grep -q "helper.c (compiled in .*) recompiles to other assembly" "$out/stage.err" && [ ! -e "$sl/nest2/app2" ]; then
+  pass "separate link: the map's lib.a(debug).a(helper.o) is read as the member that exists (its stale unit refused)"
+else fail "separate link: nested owner, stale: $(head -3 "$out/stage.err")"; fi
+#     Auxiliary outputs are written after the checks: a -Map, or a
+#     --time-report, naming a header the replay of an included archive
+#     member reads is refused, and the header is left as it was.
+for flags in "-Wl,-Map=hf.h" "--time-report=hf.h"; do
+  if (cd "$sl/src" && "$cc" ../a.o -L.. -lbh $flags -o ../app-aux 2>"$out/stage.err"); then fail "separate link: $flags naming a member's header must be refused"
+  elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep" && [ ! -e "$sl/app-aux" ]; then
+    pass "separate link: $flags naming a header of an included member's replay is refused, the header unchanged"
+  else fail "separate link: $flags over a member's header: $(cmp "$sl/src/hf.h" "$sl/hf.h.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
+  cp "$sl/hf.h.keep" "$sl/src/hf.h"
+done
+#     A dependency file is written by the compile, before the link says
+#     which members' headers the replay reads: an existing one is refused
+#     when the link may include such members.
+if (cd "$sl/src" && "$cc" -Iinc a.c -L.. -lbh -MD -MF hf.h -o ../app-dep 2>"$out/stage.err"); then fail "separate link: an existing dependency file must be refused with archive members' records"
+elif grep -q "'hf.h' exists already and this build writes it before its link" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
+  pass "separate link: an existing file the compile writes before the link is refused when archive members may need it, the file unchanged"
+else fail "separate link: -MF over a member's header: $(head -3 "$out/stage.err")"; fi
+cp "$sl/hf.h.keep" "$sl/src/hf.h"
+#     The user's map, written after the checks, may not be the output.
+if "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/app-mm" -o "$sl/app-mm" 2>"$out/stage.err"; then fail "separate link: -Map naming the output must be refused"
+elif grep -q "the build also writes" "$out/stage.err" && [ ! -e "$sl/app-mm" ]; then
+  pass "separate link: a user's map naming the output is refused (it would be copied over the checked image)"
+else fail "separate link: -Map=OUTPUT: $(head -3 "$out/stage.err")"; fi
+#     The library directory of gcc's -B comes before the linker's -Wl,-L,
+#     as ld searches them.
+mkdir -p "$sl/bord/bdir" "$sl/bord/wl"
+(cd "$sl/bord" && cp "$sl/lib7/foo.c" "$sl/lib7/m.c" . && "$cc" -c foo.c && ar rcs bdir/libfoo.a foo.o \
+  && gcc -c "$sl/lib7/gfoo.c" -o gfoo.o && ar rcs wl/libfoo.a gfoo.o && "$cc" -c m.c) 2>"$out/stage.err"
+(cd "$sl/bord" && "$cc" -fvcc-require-image-check -B"$sl/bord/bdir/" -Wl,-L"$sl/bord/wl" m.o -lfoo -o app 2>"$out/stage.err") && "$sl/bord/app"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: -lfoo is found in the -B directory before a -Wl,-L one, as ld finds it" \
+  || fail "separate link: -B before -Wl,-L: exit $rc, $(head -3 "$out/stage.err")"
+#     PR 61's fourth review. A shared library with records that a linker
+#     script loads (its notes are not copied into the image) is refused,
+#     as a named one is.
+mkdir -p "$sl/dso"
+printf 'int foo(void) { return 3; }\n' > "$sl/dso/foo.c"; printf 'int foo(void);\nint main(void) { return foo(); }\n' > "$sl/dso/m.c"
+(cd "$sl/dso" && "$cc" -c foo.c && gcc -shared foo.o -o libfs.so && "$cc" -c m.c && printf 'INPUT(libfs.so)\n' > fs.ld) 2>"$out/stage.err" \
+  || fail "separate link: the DSO fixture: $(head -3 "$out/stage.err")"
+if (cd "$sl/dso" && "$cc" -fvcc-require-image-check m.o fs.ld -o app 2>"$out/stage.err"); then fail "separate link: a recorded DSO a linker script loads must be refused"
+elif grep -q "libfs.so: a shared library with lean-cc's units (loaded by the link" "$out/stage.err" && [ ! -e "$sl/dso/app" ]; then
+  pass "separate link: a shared library with records that a linker script loads is refused (the map's LOAD rows)"
+else fail "separate link: DSO from a linker script: $(head -3 "$out/stage.err")"; fi
+#     A map owner lib.a(x.o) that is also an object of that name: refused.
+mkdir -p "$sl/lit"
+printf 'int x(void) { return 2; }\n' > "$sl/lit/x.c"; printf 'int x(void);\nint main(void) { return x(); }\n' > "$sl/lit/m.c"
+(cd "$sl/lit" && "$cc" -c x.c && "$cc" -c m.c && ar rcs lib.a x.o && cp x.o 'lib.a(x.o)') 2>"$out/stage.err" \
+  || fail "separate link: the literal-owner fixture: $(head -3 "$out/stage.err")"
+if (cd "$sl/lit" && "$cc" m.o lib.a -o app 2>"$out/stage.err"); then fail "separate link: an owner that is both a file and a member must be refused"
+elif grep -q "which is an object file of that name and also reads as a member of lib.a" "$out/stage.err" && [ ! -e "$sl/lit/app" ]; then
+  pass "separate link: a map owner lib.a(x.o) that is also an object of that name is refused"
+else fail "separate link: literal owner: $(head -3 "$out/stage.err")"; fi
+#     The link and gcc's search path are read in the C locale: a checked
+#     link under a translated one (fr_BE, if ld's French is installed).
+if locale -a 2>/dev/null | has -x 'fr_BE.utf8' && [ -e /usr/share/locale/fr/LC_MESSAGES/ld.mo ]; then
+  LC_ALL=fr_BE.utf8 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o "$sl/app-fr" 2>"$out/stage.err" \
+    && check_run "separate link: a checked link under LC_ALL=fr_BE.utf8 reads its map (the link runs in the C locale)" "$sl/app-fr" \
+    || fail "separate link: LC_ALL=fr_BE.utf8: $(head -3 "$out/stage.err")"
+  (cd "$sl/bord" && LC_ALL=fr_BE.utf8 "$cc" -fvcc-require-image-check -B"$sl/bord/bdir/" -Wl,-L"$sl/bord/wl" m.o -lfoo -o app-fr 2>"$out/stage.err") && "$sl/bord/app-fr"; rc=$?
+  [ "$rc" -eq 7 ] && pass "separate link: gcc's library path is read under LC_ALL=fr_BE.utf8 (in the C locale)" \
+    || fail "separate link: -B under fr_BE: exit $rc, $(head -3 "$out/stage.err")"
+else echo "SKIP separate link: no fr_BE.utf8 locale with ld's French messages"; fi
+#     The link's gcc gets LC_ALL=C, and LANG is left as it was (the
+#     frontend's own preprocessing clears both, as before).
+mkdir -p "$sl/envgcc"
+printf '#!/bin/sh\nprintf "%%s|%%s\\n" "${LC_ALL-unset}" "${LANG-unset}" >> "%s"\nexec %s "$@"\n' "$sl/envgcc/log" "$(command -v gcc)" > "$sl/envgcc/gcc"
+chmod +x "$sl/envgcc/gcc"; rm -f "$sl/envgcc/log"
+env -u LC_ALL LANG=de_DE.utf8 PATH="$sl/envgcc:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -o "$sl/app-env2" 2>"$out/stage.err" \
+  && grep -qx 'C|de_DE.utf8' "$sl/envgcc/log" \
+  && pass "separate link: the link's gcc runs with LC_ALL=C, LANG as it was" \
+  || fail "separate link: the link's environment: $(cat "$sl/envgcc/log" 2>&1 | head -3) $(head -3 "$out/stage.err")"
+#     A probe that fails keeps the reads found before it: a time report
+#     naming one is not written (the link fails).
+mkdir -p "$sl/gone2"; printf 'int gone2(void) { return 1; }\n' > "$sl/gone2/g.c"
+(cd "$sl/gone2" && "$cc" -c g.c) && rm "$sl/gone2/g.c"
+cp "$sl/src/inc/h.h" "$sl/h.h.keep"
+if (cd "$sl/src" && "$cc" ../a.o ../gone2/g.o --time-report=inc/h.h -o ../app-tr 2>"$out/stage.err"); then fail "separate link: a link with a gone source must fail"
+elif cmp -s "$sl/src/inc/h.h" "$sl/h.h.keep"; then
+  pass "separate link: a failed probe writes no time report over a header an earlier probe found read"
+else fail "separate link: time report after a failed probe: $(cmp "$sl/src/inc/h.h" "$sl/h.h.keep" 2>&1) $(head -3 "$out/stage.err")"; cp "$sl/h.h.keep" "$sl/src/inc/h.h"; fi
+#     A planned write that is also a deferred one is refused before
+#     anything runs, header or not.
+if (cd "$sl/src" && "$cc" -Iinc a.c -L.. -lbh -MD -MF fresh.d --time-report=fresh.d -o ../app-dd 2>"$out/stage.err"); then fail "separate link: -MF and --time-report naming one file must be refused"
+elif grep -q "is written by this build and also, after it" "$out/stage.err" && [ ! -e "$sl/src/fresh.d" ]; then
+  pass "separate link: a dependency file that is also the time report is refused before anything runs"
+else fail "separate link: -MF = --time-report: $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/src" && "$cc" -Iinc a.c -L.. -lbh -MD -MF hf.h --time-report=hf.h -o ../app-dd 2>"$out/stage.err"); then fail "separate link: -MF and --time-report naming a member's header must be refused"
+elif cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
+  pass "separate link: -MF and --time-report naming a member's header are refused, the header unchanged"
+else fail "separate link: -MF = --time-report = header: $(head -3 "$out/stage.err")"; cp "$sl/hf.h.keep" "$sl/src/hf.h"; fi
+#     GCC doubles the backslashes before an escaped space in its
+#     dependency output: a header 'a\ b.h' is read back as itself.
+mkdir -p "$sl/bsl"; printf '/* a backslash and a space */\n' > "$sl/bsl/a\\ b.h"; cp "$sl/bsl/a\\ b.h" "$sl/bsl.keep"
+printf '#include "a\\ b.h"\nint main(void) { return 0; }\n' > "$sl/bsl/m.c"
+(cd "$sl/bsl" && "$cc" -c m.c) 2>"$out/stage.err" || fail "separate link: the backslash fixture: $(head -3 "$out/stage.err")"
+if (cd "$sl/bsl" && "$cc" m.o -o 'a\ b.h' 2>"$out/stage.err"); then fail "separate link: -o naming a header 'a\\ b.h' the replay reads must be refused"
+elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/bsl/a\\ b.h" "$sl/bsl.keep"; then
+  pass "separate link: a header named with a backslash and a space is read back from the dependency output, and protected"
+else fail "separate link: -o 'a\\ b.h': $(head -3 "$out/stage.err")"; fi
+#     The user's map is written before the output is published: one that
+#     cannot be written leaves an existing output as it was.
+printf 'an earlier output\n' > "$sl/app-keep"; cp "$sl/app-keep" "$sl/app-keep.orig"
+if "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/no-such-dir/u.map" -o "$sl/app-keep" 2>"$out/stage.err"; then fail "separate link: a map that cannot be written must fail the link"
+elif cmp -s "$sl/app-keep" "$sl/app-keep.orig"; then
+  pass "separate link: a user's map that cannot be written fails the link, the existing output unchanged"
+else fail "separate link: map write failure: the output changed; $(head -3 "$out/stage.err")"; fi
+#     A link outside the check's scope keeps its map on standard output.
+"$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,-M -o "$sl/app-pm" > "$out/pm.out" 2>"$out/stage.err" \
+  && grep -q "Linker script and memory map" "$out/pm.out" && grep -q "check was not run" "$out/stage.err" \
+  && pass "separate link: -pie -Wl,-M prints the map (the link is not checked, so it needs none)" \
+  || fail "separate link: -pie -Wl,-M: $(head -3 "$out/stage.err")"
+#     PR 61's fifth review. The files the pre-scan resolved (a library -l
+#     finds, a thin archive's member) are inputs too: a map naming one is
+#     refused, and the input is left as it was.
+mkdir -p "$sl/res"
+(cd "$sl/res" && cp "$sl/lib7/foo.o" "$sl/lib7/m.o" . && rm -f libf.a thin.a && ar rcs libf.a foo.o && ar rcsT thin.a foo.o \
+  && cp libf.a libf.a.keep && cp foo.o foo.o.keep) 2>"$out/stage.err" || fail "separate link: the resolved-input fixture: $(head -3 "$out/stage.err")"
+for c in "-L. -lf -Wl,-Map=libf.a:libf.a" "thin.a -Wl,-Map=foo.o:foo.o"; do
+  args=${c%:*}; f=${c##*:}
+  # shellcheck disable=SC2086
+  if (cd "$sl/res" && "$cc" m.o $args -o app 2>"$out/stage.err"); then fail "separate link: $args must be refused (the map would replace $f)"
+  elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/res/$f" "$sl/res/$f.keep" && [ ! -e "$sl/res/app" ]; then
+    pass "separate link: $args is refused, $f (an input the pre-scan resolved) unchanged"
+  else fail "separate link: $args: $(cmp "$sl/res/$f" "$sl/res/$f.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
+  cp "$sl/res/$f.keep" "$sl/res/$f"; rm -f "$sl/res/app"
+done
+#     GCC's LTO: a foreign object of gcc -flto is compiled at the link to
+#     a temporary object gcc removes, which the map loads; the checked
+#     link takes it for foreign code.
+mkdir -p "$sl/lto"
+printf 'int g(void) { return 4; }\n' > "$sl/lto/g.c"; printf 'int g(void);\nint main(void) { return g(); }\n' > "$sl/lto/m.c"
+(cd "$sl/lto" && gcc -flto -O1 -c g.c -o g.o && "$cc" -c m.c) 2>"$out/stage.err" || fail "separate link: the LTO fixture: $(head -3 "$out/stage.err")"
+(cd "$sl/lto" && "$cc" -fvcc-require-image-check m.o g.o -o app 2>"$out/stage.err") && "$sl/lto/app"; rc=$?
+[ "$rc" -eq 4 ] && pass "separate link: a lean-cc object with a gcc -flto object is checked (gcc's ltrans object is foreign)" \
+  || fail "separate link: lean-cc with gcc -flto: exit $rc, $(head -3 "$out/stage.err")"
+#     A link that fails before the members' probes writes no time report
+#     over a member's header (the reads are not all known yet).
+printf 'INPUT(%s)\n' "$sl/dso/libfs.so" > "$sl/dso/fs-abs.ld"
+if (cd "$sl/src" && "$cc" ../a.o -L.. -lbh "$sl/dso/fs-abs.ld" --time-report=hf.h -o ../app-trd 2>"$out/stage.err"); then fail "separate link: a recorded DSO from a linker script must be refused"
+elif grep -q "a shared library with lean-cc's units (loaded by the link" "$out/stage.err" && cmp -s "$sl/src/hf.h" "$sl/hf.h.keep"; then
+  pass "separate link: a link refused before the members' probes writes no time report over a member's header"
+else fail "separate link: time report before the members' probes: $(cmp "$sl/src/hf.h" "$sl/hf.h.keep" 2>&1) $(head -3 "$out/stage.err")"; cp "$sl/hf.h.keep" "$sl/src/hf.h"; fi
+#     An explicit archive with an unused 32-bit member: skipped, as ld
+#     skips it.
+printf '\t.text\n\t.globl other32\nother32:\n\tret\n' | as --32 -o "$sl/res/o32.o"
+(cd "$sl/res" && rm -f mix.a && ar rcs mix.a foo.o o32.o) && (cd "$sl/res" && "$cc" -fvcc-require-image-check m.o mix.a -o app-mix 2>"$out/stage.err") && "$sl/res/app-mix"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: an explicit archive's unused 32-bit member is skipped, the link checked" \
+  || fail "separate link: explicit mixed archive: exit $rc, $(head -3 "$out/stage.err")"
+#     A thin archive's member whose file is gone, which the link does not
+#     need: not an error.
+printf 'int unused_fn(void) { return 9; }\n' > "$sl/res/un.c"
+(cd "$sl/res" && gcc -c un.c -o un.o && rm -f thin2.a && ar rcsT thin2.a foo.o un.o && rm un.o) \
+  && (cd "$sl/res" && "$cc" -fvcc-require-image-check m.o thin2.a -o app-thin 2>"$out/stage.err") && "$sl/res/app-thin"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: a thin archive's member that is gone and not needed is no error" \
+  || fail "separate link: thin archive with a gone member: exit $rc, $(head -3 "$out/stage.err")"
+#     A plain -c asks gcc for its plan once per host step (one assembly),
+#     as before the alias checks grew.
+mkdir -p "$sl/cnt"; printf '#!/bin/sh\n[ "$1" = "-###" ] && echo x >> "%s"\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
+chmod +x "$sl/cnt/gcc"; rm -f "$sl/cnt/log"
+PATH="$sl/cnt:$PATH" "$cc" -c "$sl/lib7/foo.c" -o "$sl/cnt/foo.o" 2>"$out/stage.err"; n=$(wc -l < "$sl/cnt/log" 2>/dev/null || echo 0)
+[ "$n" -eq 1 ] && pass "separate link: a plain -c asks gcc -### for its plan once" || fail "separate link: a plain -c asked gcc -### $n times: $(head -3 "$out/stage.err")"
+rm -f "$sl/cnt/log"
+PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-report="$sl/cnt/t.json" -o "$sl/cnt/app" 2>"$out/stage.err"; n=$(wc -l < "$sl/cnt/log" 2>/dev/null || echo 0)
+[ "$n" -eq 1 ] && pass "separate link: a checked link with a map and a time report asks gcc -### for its plan once" || fail "separate link: a checked link asked gcc -### $n times: $(head -3 "$out/stage.err")"
+#     A recorded unit's replay makes its private directory in the stable
+#     root, as every scratch directory (PR #43's fourth review): with
+#     TMPDIR a directory other users can write (not sticky), nothing of
+#     lean-cc's is made in it; a gcc shim lists it while the replay runs.
+mkdir -p "$sl/opentmp" "$sl/lsgcc"; chmod 0777 "$sl/opentmp"
+printf '#!/bin/sh\n{ echo ran; ls -A "%s"; } >> "%s"\nexec %s "$@"\n' "$sl/opentmp" "$sl/lsgcc/log" "$(command -v gcc)" > "$sl/lsgcc/gcc"
+chmod +x "$sl/lsgcc/gcc"; rm -f "$sl/lsgcc/log"
+TMPDIR="$sl/opentmp" PATH="$sl/lsgcc:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o "$sl/app-opentmp" 2>"$out/stage.err" \
+  && "$sl/app-opentmp" > /dev/null; rc=$?
+if [ "$rc" == "$exp_rc" ] && [ -s "$sl/lsgcc/log" ] && ! has lean-cc < "$sl/lsgcc/log"; then
+  pass "separate link: the replay's scratch directory is in the stable root, not an unstable TMPDIR"
+else fail "separate link: replay scratch with an unstable TMPDIR: exit $rc, $(head -3 "$sl/lsgcc/log" 2>&1) $(head -3 "$out/stage.err")"; fi
+#     A link outside the check's scope (-pie) is not staged, so whether it
+#     wrote its output is judged by the output's stamp: a linker query
+#     with an earlier output there is no output of this link.
+cp "$sl/app" "$sl/app-q" && cp "$sl/app" "$sl/app-q.keep"
+if "$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,--version -o "$sl/app-q" > /dev/null 2>"$out/stage.err"; then
+  fail "separate link: a -pie linker query over an earlier output must fail"
+elif grep -q "the linker wrote no output" "$out/stage.err" && cmp -s "$sl/app-q" "$sl/app-q.keep"; then
+  pass "separate link: a -pie (unstaged) linker query is no output, the earlier one unchanged"
+else fail "separate link: -pie linker query: $(head -3 "$out/stage.err")"; fi
+#     A -l candidate ld cannot link (32-bit) is skipped, as ld skips it;
+#     an archive the scan cannot judge (32- and 64-bit members) refuses a
+#     link with records.
+mkdir -p "$sl/l32" "$sl/l64" "$sl/lmix"
+printf '\t.text\n\t.globl foo\nfoo:\n\tret\n' | as --32 -o "$sl/l32/foo32.o"
+rm -f "$sl/l32/libfoo.a" "$sl/lmix/libfoo.a"; ar rcs "$sl/l32/libfoo.a" "$sl/l32/foo32.o"; cp "$sl/lib7/libfoo.a" "$sl/l64/"
+gcc -c "$sl/lib7/gfoo.c" -o "$sl/lmix/gfoo.o" && ar rcs "$sl/lmix/libfoo.a" "$sl/l32/foo32.o" "$sl/lmix/gfoo.o"
+"$cc" -fvcc-require-image-check "$sl/lib7/m.o" -L"$sl/l32" -L"$sl/l64" -lfoo -o "$sl/app-l64" 2>"$out/stage.err" && "$sl/app-l64"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: a 32-bit libfoo.a is skipped for the next directory's, as ld does" \
+  || fail "separate link: incompatible library: exit $rc, $(head -3 "$out/stage.err")"
+"$cc" "$sl/lib7/m.o" -L"$sl/lmix" -L"$sl/l64" -lfoo -o "$sl/app-lmix" 2>"$out/stage.err" && fail "separate link: an archive of 32- and 64-bit members must be refused with records" \
+  || { grep -q "cannot be told" "$out/stage.err" && pass "separate link: a library the scan cannot judge (32- and 64-bit members) is refused with records" \
+    || fail "separate link: mixed archive: $(head -3 "$out/stage.err")"; }
+#     Two members of one name in an archive with lean-cc's units: the map
+#     does not say which the link took, so the link is refused.
+mkdir -p "$sl/dup/d1" "$sl/dup/d2"
+printf 'int c1(void) { return 3; }\n' > "$sl/dup/d1/common.c"; printf 'int c2(void) { return 4; }\n' > "$sl/dup/d2/common.c"
+printf 'int c1(void);\nint main(void) { return c1(); }\n' > "$sl/dup/m.c"
+(cd "$sl/dup" && "$cc" -c d1/common.c -o d1/common.o && "$cc" -c d2/common.c -o d2/common.o && "$cc" -c m.c \
+  && rm -f libdup.a && ar q libdup.a d1/common.o d2/common.o) 2>"$out/stage.err"
+(cd "$sl/dup" && "$cc" m.o -L. -ldup -o app 2>"$out/stage.err") && fail "separate link: two members of one name with records must be refused" \
+  || { grep -q "2 members of that name" "$out/stage.err" && [ ! -e "$sl/dup/app" ] \
+    && pass "separate link: an archive with two members of one name and lean-cc's units is refused (the map cannot tell them apart)" \
+    || fail "separate link: duplicate member names: $(head -3 "$out/stage.err")"; }
+#     A link outside the check's scope (-pie) replays nothing: a missing
+#     source does not fail it.
+mkdir -p "$sl/pie"; cp "$fx/a.c" "$fx/b.c" "$sl/pie/"
+(cd "$sl/pie" && "$cc" -c a.c && "$cc" -c b.c && mv a.c a.c.gone \
+  && "$cc" a.o b.o -pie -o app 2>"$out/stage.err") && grep -q "check was not run" "$out/stage.err" \
+  && check_run "separate link: a -pie link replays nothing (a recorded source may be gone) and gets the note" "$sl/pie/app" \
+  || fail "separate link: -pie: $(head -3 "$out/stage.err")"
+#     Units of declarations alone leave the check nothing to compare: not
+#     checked (refused under the flag), and --check-image refuses them.
+printf 'int f(void);\nextern int x;\n' > "$sl/src/decl.c"; printf 'int main(void) { return 0; }\n' > "$sl/gmain.c"
+(cd "$sl/src" && "$cc" -c decl.c -o ../decl.o) && gcc -c "$sl/gmain.c" -o "$sl/gmain.o"
+"$cc" -fvcc-require-image-check "$sl/gmain.o" "$sl/decl.o" -o "$sl/app-decl" 2>"$out/stage.err" && fail "separate link: units with no code or data must not satisfy -fvcc-require-image-check" \
+  || { grep -q "have no code or data" "$out/stage.err" && [ ! -e "$sl/app-decl" ] && pass "separate link: units of declarations alone do not satisfy -fvcc-require-image-check" \
+    || fail "separate link: declarations alone: $(head -3 "$out/stage.err")"; }
+"$cc" "$sl/gmain.o" "$sl/decl.o" -o "$sl/app-decl" 2>"$out/stage.err" && grep -q "check was not run: its lean-cc units have no code or data" "$out/stage.err" \
+  && pass "separate link: without the flag, units of declarations alone get the note that nothing was checked" \
+  || fail "separate link: declarations alone without the flag: $(head -3 "$out/stage.err")"
+"$cc" --check-image="$sl/app-decl" 2>"$out/stage.err" && fail "separate link: --check-image of declarations alone must fail" \
+  || { grep -q "have no code or data" "$out/stage.err" && pass "separate link: --check-image of an image whose units are declarations alone fails" \
+    || fail "separate link: --check-image declarations alone: $(head -3 "$out/stage.err")"; }
+#     Each archive is read once for the map: a link taking 3000 members
+#     of one archive.
+mkdir -p "$sl/many"; as -o "$sl/many/e.o" /dev/null
+(cd "$sl/many" && for i in $(seq 3000); do cp e.o e$i.o; done && rm -f libmany.a && ar rcs libmany.a e[0-9]*.o)
+timeout 60 "$cc" "$sl/a.o" "$sl/b.o" -L"$sl/many" -Wl,--whole-archive -lmany -Wl,--no-whole-archive -o "$sl/app-many" 2>"$out/stage.err" \
+  && check_run "separate link: 3000 members of one archive in the map are read quickly (under 60 s)" "$sl/app-many" \
+  || fail "separate link: many members: $(head -3 "$out/stage.err")"
 #     PR 21's ninth review: the staging name is short, so an output name
 #     of 244 bytes (valid, too long for a suffix) is checked and published.
 long=$(printf 'x%.0s' $(seq 1 244))
@@ -320,6 +804,13 @@ gcc -c -O1 -fno-pie "$r6/fmain.c" -o "$r6/fmain.o"
   || { grep -q "must define 'int main(void)' in a C unit compiled by lean-cc" "$r6/err" && [ ! -e "$r6/fm" ] \
        && pass "freestanding: a main defined only by a foreign object is refused" \
        || fail "freestanding: foreign main: $(head -3 "$r6/err")"; }
+#     PR 61's third review: also when the C units have no code (a unit
+#     of declarations alone), where the link is otherwise not checked.
+printf 'int helper(int x);\n' > "$r6/decl.c"
+"$cc" -nostdlib "$r6/decl.c" "$r6/fmain.o" -o "$r6/fmd" 2>"$r6/err" && fail "freestanding: a foreign main beside a declaration-only unit must be refused" \
+  || { grep -q "must define 'int main(void)' in a C unit compiled by lean-cc" "$r6/err" && [ ! -e "$r6/fmd" ] \
+       && pass "freestanding: a foreign main beside a declaration-only C unit is refused (before the no-byte exit)" \
+       || fail "freestanding: foreign main, declarations only: $(head -3 "$r6/err")"; }
 #     PR 21's seventh review: the startup's call must reach the checked
 #     main, not a foreign wrapper (-Wl,--wrap=main with __wrap_main).
 printf 'int main(void) { return 3; }\n' > "$r6/wm.c"

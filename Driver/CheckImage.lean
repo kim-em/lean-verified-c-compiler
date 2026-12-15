@@ -32,7 +32,7 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE (--unit=NAME... | --c-unit=FILE.c... | --loader-only) [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE]
@@ -47,6 +47,11 @@ driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, wherever they appear) replay the units'
 compilation: every `--c-unit` is elaborated with them, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
+
+Without `--unit`, `--c-unit` or `--loader-only`, the units are those
+whose records the image carries (`UnitRecord`: every object lean-cc
+writes records its unit, and the linker keeps the records of what it
+links), each recompiled as it was compiled (`CUnit.compileRecorded`).
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
@@ -281,8 +286,10 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
   if mixed then foreign else
   (foreign ++ derived.filter fun d => !foreign.any (·.name == d.name)).eraseDups
 
-/-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit status. -/
-def main (args : List String) : IO UInt32 := do
+/-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
+status. `scratch` makes the replay's private directory
+(`CUnit.withReplayCpp`; the driver's `mkTempDir`). -/
+def main (scratch : IO String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
     if let some v := valueOf "--emit-c-unit=" a then return ← emitC v rest
@@ -341,10 +348,34 @@ def main (args : List String) : IO UInt32 := do
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
       | .error e => return ← fail e
+  -- Without --unit or --c-unit, the units are the image's own records
+  -- (`UnitRecord`, docs/DRIVER.md, *Checking separate links*), each
+  -- recompiled as it was compiled (`CUnit.compileRecorded`).
+  if let some path := image then
+    if units.isEmpty && !loaderOnly && emit.isNone then
+      for r in ((← UnitRecord.notesOfFile path).2).eraseDups do
+        let d ← match UnitRecord.decode r with
+          | .ok d => pure d
+          | .error e => return ← fail s!"lean-cc: {path}: {e}"
+        match ← CUnit.compileRecorded scratch d with
+        | .ok (p, ob, same) =>
+          -- As after a link (PR 61's third review): a stale unit is refused.
+          unless same do return ← fail (CUnit.staleMessage path d)
+          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag)
+        | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
+      if let some t := srcs.toList.map (·.2) |>.find? fun t => (srcs.toList.filter (·.2 == t)).length > 1 then
+        return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice"
+      -- Units with no code or data (declarations alone) leave nothing to
+      -- compare with the image (PR 61's second review).
+      if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
+        return ← fail s!"lean-cc: {path}: the image's lean-cc units have no code or data (declarations alone), so nothing would be compared with a model"
+      -- The foreign functions their declarations name, as the driver's
+      -- check after a link has them (`postLink`).
+      foreign := foreign ++ (CUnit.foreignOf (srcs.toList.map (·.1))).toArray
   match image, emit with
   | some path, none =>
     if units.isEmpty && !loaderOnly then
-      return ← fail "lean-cc: --check-image needs a --unit or --c-unit (without one nothing is compared with a model), or --loader-only"
+      return ← fail "lean-cc: --check-image needs a --unit or --c-unit, or an image with lean-cc's unit records (without a unit nothing is compared with a model), or --loader-only"
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).

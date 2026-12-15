@@ -49,6 +49,15 @@ structure Timing where
   /-- The output of a staged link as `build` resolved it (`outputTarget`),
   against which the time report is checked before it is written. -/
   output : Option String := none
+  /-- The files the build's alias checks found it reads
+  (`checkWritesNotInputs`, and after a link the replay's), against which
+  the time report, written last, is checked too (PR 61's third review). -/
+  reads : Array String := #[]
+  /-- Whether `reads` is complete: false while the build is finding the
+  files it reads, so that a build that fails then writes no time report,
+  which could be one of those it had not found yet (PR 61's fourth
+  review). -/
+  readsKnown : Bool := true
 
 def timed {α : Type} (ref : IO.Ref Timing) (name : String) (act : IO α) : IO α := do
   let t0 ← IO.monoNanosNow
@@ -528,6 +537,20 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
         if let some f := d.resolve fun _ => isDir then ws := ws ++ [f]
   return some (ws, runsCpp)
 
+/-- The plans `gccWrites` found in this invocation, by the arguments of
+the step: each `gcc -###` plan is asked for once (PR 61's fifth review:
+the alias checks ask for the same steps' plans several times, and each
+plan runs gcc several times). -/
+abbrev GccPlans := IO.Ref (Std.HashMap (Array String) (Option (List String × Bool)))
+
+/-- `gccWrites`, from `cache` when it has the plan. -/
+def gccWritesIn (cache : Option GccPlans) (args : Array String) : IO (Option (List String × Bool)) := do
+  let some c := cache | gccWrites args
+  if let some r := (← c.get).get? args then return r
+  let r ← gccWrites args
+  c.modify (·.insert args r)
+  return r
+
 /-- The device and inode of each path (following symbolic links), so that
 two names of one file (hard links) are recognised. -/
 def fileIds (paths : Array String) : IO (Array String) := do
@@ -572,7 +595,10 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
         if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
     | .host stage cmd args side =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
-      let env := if side then (depEnvVars.map (·, none)).toArray else #[]
+      -- The link's messages and map in the C locale, which the driver
+      -- reads (`UnitRecord.mapOwners`; PR 61's fourth review).
+      let env := if side then (depEnvVars.map (·, none)).toArray
+        else if stage == "link" then #[("LC_ALL", some "C")] else #[]
       timed ref s!"host:{stage}" (runOrDie cmd args env)
 
 /-- Refuse an output path that is also an input (GCC refuses this too);
@@ -588,26 +614,55 @@ def checkOutputNotInput (o : Options) : IO Unit := do
 
 /-! ## The files a build reads -/
 
+/-- The state of `makeWords`: the word read so far (`cur`, `ne` when it
+has begun), the backslashes read and not yet placed (`k`), whether a `$`
+was read and not yet placed (`dollar`), and the words read. -/
+structure MakeWordsState where
+  cur : String := ""
+  ne : Bool := false
+  k : Nat := 0
+  dollar : Bool := false
+  acc : List String := []
+
+/-- One character of `makeWords`. -/
+def makeWordsStep (st : MakeWordsState) (c : Char) : MakeWordsState :=
+  let bs (n : Nat) : String := String.ofList (List.replicate n '\\')
+  let flush (st : MakeWordsState) : MakeWordsState :=
+    { st with cur := "", ne := false, acc := if st.ne then st.cur :: st.acc else st.acc }
+  -- A `$` waiting for its pair: `$$` is `$`, a lone `$` itself.
+  if st.dollar && c == '$' then { st with cur := st.cur.push '$', dollar := false }
+  else
+  let st := if st.dollar then { st with cur := st.cur.push '$', dollar := false } else st
+  let k := st.k
+  let st := { st with k := 0 }
+  if c == '\\' then { st with k := k + 1 }
+  else if c == ' ' || c == '\t' then
+    -- 2N+1 backslashes and a blank: N backslashes and the blank, in the
+    -- word; 2N: N backslashes ending it (GCC's `munge`, GNU make).
+    if k == 0 then flush st
+    else if k % 2 == 1 then { st with cur := st.cur ++ bs (k / 2) |>.push c, ne := true }
+    else flush { st with cur := st.cur ++ bs (k / 2), ne := true }
+  else if c == '#' then { st with cur := st.cur ++ bs (k - 1) |>.push '#', ne := true }
+  else if c == '\n' then flush { st with cur := st.cur ++ bs (k - 1), ne := st.ne || k > 1 }
+  else if c == '\r' then flush { st with cur := st.cur ++ bs k, ne := st.ne || k > 0 }
+  else if c == '$' then { st with cur := st.cur ++ bs k, dollar := true, ne := true }
+  else { st with cur := (st.cur ++ bs k).push c, ne := true }
+
 /-- The words of a make rule as GCC's preprocessor and GNU as write
-dependency files: whitespace separates words, a backslash-newline is
-whitespace, a backslash before a space, a tab or `#` makes it part of the
-word, and `$$` is `$`. (A name these rules cannot spell back is read as
-some other name, which then does not exist: `checkWritesNotInputs`
-refuses the build then.) -/
+dependency files (GCC's `munge`), read back exactly (PR 61's fourth
+review): whitespace separates words; a space or tab after 2N+1
+backslashes is N backslashes and the blank, in the word, and after 2N,
+N backslashes ending it; a backslash-newline is whitespace; `\#` is `#`
+(the backslashes before it but one kept); `$$` is `$`; any other
+backslash is itself. (A name these rules cannot spell back is read as
+some other name, which then does not exist: the build is refused then,
+`inputReads`, `Driver.recordedReads`.) -/
 def makeWords (s : String) : List String :=
-  go s.toList "" false []
-where
-  flush (cur : String) (ne : Bool) (acc : List String) : List String := if ne then cur :: acc else acc
-  go : List Char → String → Bool → List String → List String
-  | [], cur, ne, acc => (flush cur ne acc).reverse
-  | '\\' :: '\n' :: rest, cur, ne, acc => go rest "" false (flush cur ne acc)
-  | '\\' :: ' ' :: rest, cur, _, acc => go rest (cur.push ' ') true acc
-  | '\\' :: '\t' :: rest, cur, _, acc => go rest (cur.push '\t') true acc
-  | '\\' :: '#' :: rest, cur, _, acc => go rest (cur.push '#') true acc
-  | '$' :: '$' :: rest, cur, _, acc => go rest (cur.push '$') true acc
-  | c :: rest, cur, ne, acc =>
-    if c == ' ' || c == '\t' || c == '\n' || c == '\r' then go rest "" false (flush cur ne acc)
-    else go rest (cur.push c) true acc
+  let st := s.toList.foldl makeWordsStep {}
+  let st := if st.dollar then { st with cur := st.cur.push '$', ne := true } else st
+  let cur := st.cur ++ String.ofList (List.replicate st.k '\\')
+  let ne := st.ne || st.k > 0
+  (if ne then cur :: st.acc else st.acc).reverse
 
 /-- The prerequisites of the (one) rule of a dependency file. -/
 def makePrereqs (s : String) : List String :=
@@ -844,9 +899,14 @@ the files the host tools read for each input (`inputReads`: headers,
 `.include`d files), listed only if some file the build writes exists
 already. `extra` are further files the build writes that no step names:
 the output a staged link is published to (`build`; PR 21's fifth review:
-`-o defs.h` must not replace a header a compiled source includes). A file is read if it has the same real path or the same device
+`-o defs.h` must not replace a header a compiled source includes).
+`extraReads` are further files the build reads that no input names: the
+sources and headers a separate link's check recompiles from the unit
+records of its inputs (`Driver/Main.lean`; PR 61's first review: linking
+`main.o -o main.c` must not replace the source the check reads). A file is read if it has the same real path or the same device
 and inode (a hard link). Checked before any step runs, in every mode. -/
-def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : IO Unit := do
+def buildWrites (o : Options) (p : Plan) (extra : List String := []) (cache : Option GccPlans := none) :
+    IO (Array (String × System.FilePath)) := do
   let envDeps ← depEnvVars.filterMapM fun v => do
     match ← IO.getEnv v with
     | some val => if val.isEmpty then pure none else pure (some ((val.splitOn " ").headD val))
@@ -855,7 +915,7 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : 
   for s in p.steps do
     let writes ← match s with
       | .host _ "gcc" args side => do
-        match ← gccWrites args with
+        match ← gccWritesIn cache args with
         | some (fs, runsCpp) => pure (fs ++ (if runsCpp && !side then envDeps else []))
         | none => pure s.writes
       | _ => pure s.writes
@@ -865,20 +925,11 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : 
   for w in extra do
     if w != "/dev/null" && (← System.FilePath.pathExists w) then
       ws := ws.push (w, ← IO.FS.realPath w)
-  if ws.isEmpty then return
-  let mut named : List String := o.inputs.toList.filterMap fun i =>
-    if i.path == "-" then none else some i.path
-  named := named ++ forwardedReads o
-  -- In the stable root, as every scratch directory (PR #43's fourth
-  -- review: it is removed recursively).
-  let tmp ← mkTempDir
-  try
-    let mut n := 0
-    for i in o.inputs do
-      named := named ++ (← inputReads o tmp n i)
-      n := n + 1
-  finally
-    IO.FS.removeDirAll tmp
+  return ws
+
+/-- Refuse a write of `ws` (`buildWrites`) that is one of the files `named`
+(the same real path, or the same device and inode). -/
+def refuseOverwrites (ws : Array (String × System.FilePath)) (named : List String) : IO Unit := do
   let mut ins : Array (String × System.FilePath) := #[]
   for f in named.eraseDups do
     if (← System.FilePath.pathExists f) then ins := ins.push (f, ← IO.FS.realPath f)
@@ -889,6 +940,41 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := []) : 
     for ((ip, ir), iid) in ins.zip inIds do
       if wr == ir || wid == iid then
         die s!"lean-cc: input file '{ip}' would be overwritten: this build writes '{w}'"
+
+/-- `buildWrites` and `refuseOverwrites` of the build's reads (the doc
+above), which `onReads` is given before any is refused. -/
+def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
+    (extraReads : IO (List String) := pure []) (onReads : List String → IO Unit := fun _ => pure ())
+    (cache : Option GccPlans := none) :
+    IO Unit := do
+  let ws ← buildWrites o p extra cache
+  if ws.isEmpty then return
+  let mut named : List String := o.inputs.toList.filterMap fun i =>
+    if i.path == "-" then none else some i.path
+  named := named ++ forwardedReads o ++ (← extraReads)
+  -- In the stable root, as every scratch directory (PR #43's fourth
+  -- review: it is removed recursively).
+  let tmp ← mkTempDir
+  try
+    let mut n := 0
+    for i in o.inputs do
+      named := named ++ (← inputReads o tmp n i)
+      n := n + 1
+  finally
+    IO.FS.removeDirAll tmp
+  onReads named
+  refuseOverwrites ws named
+
+/-- Is the file `f` one of the files `reads` (the same real path, or the
+same device and inode)? -/
+def isOneOf (f : String) (reads : List String) : IO Bool := do
+  unless ← System.FilePath.pathExists f do return false
+  let fr ← IO.FS.realPath f
+  let rs ← reads.eraseDups.filterM fun (r : String) => System.FilePath.pathExists r
+  for r in rs do
+    if (← IO.FS.realPath r) == fr then return true
+  let ids ← fileIds (#[f] ++ rs.toArray)
+  return ids.toList.tail.contains (ids[0]!)
 
 /-- Every input file must exist, as GCC checks before running anything. -/
 def checkInputsExist (o : Options) : IO Unit := do
@@ -1209,12 +1295,13 @@ linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, `-save-temps`
 files), of the other steps those they name (a dependency file's copy to
 its place), and the time report (`unplannedWrites`); the staged image
 `staged` excepted. Checked before any step runs. -/
-def checkAuxNotFinal (o : Options) (p : Plan) (staged final : String) : IO Unit := do
-  let mut writes : List String := unplannedWrites o
+def checkAuxNotFinal (o : Options) (p : Plan) (staged final : String) (deferred : List String := [])
+    (cache : Option GccPlans := none) : IO Unit := do
+  let mut writes : List String := unplannedWrites o ++ deferred
   for s in p.steps do
     let ws ← match s with
       | .host _ "gcc" args _ => do
-        match ← gccWrites args with
+        match ← gccWritesIn cache args with
         | some (fs, _) => pure fs
         | none => pure s.writes
       | _ => pure s.writes
@@ -1223,6 +1310,36 @@ def checkAuxNotFinal (o : Options) (p : Plan) (staged final : String) : IO Unit 
     unless ← samePath w staged do
       if ← samePath w final then
         die s!"lean-cc: {final}: the build also writes '{w}' there (an auxiliary output aliasing the output: a linker map, a dependency file, the time report); it would be written outside the linked-image check, so it is refused"
+
+/-- Refuse a planned write of `p` that is one of the files the driver
+writes after the build (`deferred`, the user's linker map, and the time
+report), or two of those that are one file: either would be written
+before, or over, what the other's checks protect (PR 61's fourth
+review). The time report is then not written either (`Timing.readsKnown`):
+what it would replace is not known to be safe. -/
+def checkDeferredAliases (ref : IO.Ref Timing) (o : Options) (p : Plan) (deferred : List String)
+    (cache : Option GccPlans := none) : IO Unit := do
+  let late := deferred ++ unplannedWrites o
+  if late.isEmpty then return
+  let mut writes : List String := []
+  for s in p.steps do
+    let ws ← match s with
+      | .host _ "gcc" args _ => do
+        match ← gccWritesIn cache args with
+        | some (fs, _) => pure fs
+        | none => pure s.writes
+      | _ => pure s.writes
+    writes := writes ++ ws
+  for d in late do
+    for w in writes do
+      if w != "/dev/null" && (← samePath w d) then
+        ref.modify fun t => { t with readsKnown := false }
+        die s!"lean-cc: '{w}' is written by this build and also, after it, as '{d}' (the linker map or the time report); not supported"
+  for (d, i) in late.zipIdx do
+    for e in late.drop (i + 1) do
+      if d != "/dev/null" && (← samePath d e) then
+        ref.modify fun t => { t with readsKnown := false }
+        die s!"lean-cc: the linker map and the time report are one file ('{d}', '{e}'); not supported"
 
 /-- Why a link staged under a temporary name (`stagingPath`) cannot be
 carried out as asked (PR 21's sixth review), given which names are
@@ -1312,7 +1429,11 @@ reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
 after a link has succeeded (not under `-###`), on the linked file: the
 linked-image check (`Driver/CheckImage.lean`). It gets the path of the
-file to check and the output's name (for diagnostics).
+file to check, the output's name (for diagnostics), and a check that
+refuses a write of the build that is one of the files it is given
+(`refuseOverwrites`), for files the build reads that are known only
+after the link (the sources and headers of the archive members it
+included, `Driver/Main.lean`).
 
 With `stage`, the link writes to a staging path in a private directory
 of a stable root (`stagingPath`: `TMPDIR` or `/tmp`, reserved and mode
@@ -1331,8 +1452,12 @@ privately, checked and discarded, and one to another non-regular file is
 refused (`publishMode`; PR 21's fifth review). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
     (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
-    (preflight : IO Unit := pure ()) (postLink : String → String → IO Unit := fun _ _ => pure ())
-    (stage : Bool := false) :
+    (preflight : IO Unit := pure ())
+    (postLink : String → String → (List String → IO Unit) → IO Unit := fun _ _ _ => pure ())
+    (stage : Bool := false) (extraReads : IO (List String) := pure [])
+    (auxWrites : List String → IO Unit := fun _ => pure ())
+    (deferred : List String := []) (beforePublish : IO Unit := pure ())
+    (readsAfterLink : Bool := false) :
     IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
@@ -1373,17 +1498,39 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     | .error e => die e
     | .ok p =>
       preflight
-      -- The final output is written too, by the rename (PR 21's fifth review).
-      checkWritesNotInputs o p (if staging then [target] else [])
+      -- The final output is written too, by the rename (PR 21's fifth
+      -- review), and the time report and the driver's `deferred` writes
+      -- (the user's linker map), after the build (PR 61's third review);
+      -- the files found read are kept for the report's own check
+      -- (`Timing.reads`).
+      let extraWrites := (if staging then [target] else []) ++ o.timeReport.toList ++ deferred
+      -- The reads are all known once the alias checks have found them:
+      -- before the link, or, with `readsAfterLink` (archive members'
+      -- headers, which only the link shows), after it (PR 61's fifth
+      -- review).
+      let plans : GccPlans ← IO.mkRef {}
+      let keepReads (rs : List String) : IO Unit :=
+        ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
+      ref.modify fun t => { t with readsKnown := false }
+      checkWritesNotInputs o p extraWrites extraReads keepReads plans
+      unless readsAfterLink do ref.modify fun t => { t with readsKnown := true }
+      -- No planned write may be a write the driver makes after the build
+      -- (PR 61's fourth review): that one would be checked too late.
+      checkDeferredAliases ref o p deferred plans
+      -- The writes of the build that exist already, the outputs aside
+      -- (`auxWrites`: the driver refuses those it cannot check before
+      -- they are written).
+      auxWrites ((← buildWrites o p (cache := plans)).toList.map (·.1) |>.filter (· != final))
       if let some s := pre then
         checkStagedLink o
-        unless publish == .discard do checkAuxNotFinal o p s target
+        unless publish == .discard do checkAuxNotFinal o p s target deferred plans
       let stg ← if !staging || publish == .discard then pure none
         else some <$> stagingPath final (resolved := resolved)
       stagedRef.set stg
       let staged := match stg with
         | some g => some g.path
         | none => pre
+      let p₀ := p
       let p ← match planBuild o cpp tmp staged with
         | .ok p => pure p
         | .error e => die e
@@ -1394,7 +1541,17 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
         if let some g := stg then
           unless ← g.ours do
             die s!"lean-cc: {final}: the staging directory {g.dir} was replaced during the build; the image is not checked or published"
-        postLink (staged.getD final) final
+        postLink (staged.getD final) final fun reads => do
+          keepReads reads
+          ref.modify fun t => { t with readsKnown := true }
+          -- The writes as planned before the staging (`p₀`: they differ only
+          -- in the link's output, which `extraWrites` names), so that each
+          -- gcc plan is asked for once (`plans`).
+          refuseOverwrites (← buildWrites o p₀ extraWrites plans) reads
+        ref.modify fun t => { t with readsKnown := true }
+        -- After the checks, before the output is published: a failure
+        -- here leaves an existing output as it was.
+        beforePublish
         match stg with
         | some g => g.publish (shown := final)
         | none => if let some s := staged then IO.FS.removeFile s
@@ -1412,8 +1569,10 @@ carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
 frame pointer (frames are addressed from `%rsp`), gives every definition
 default visibility in `.text`, `.data` or `.bss`, contains no debug
-information, no CFI, no `.ident` and no path, and gives no library
-function its library semantics. So it honours every setting except: debug
+information, no CFI and no `.ident`, and gives no library
+function its library semantics (the driver adds the unit's record, a
+non-allocated note with its source path, `UnitRecord.noteAsm`, which no
+code-generation flag concerns). So it honours every setting except: debug
 information, a visibility other than `default`, per-function or
 per-object sections, keeping the frame pointer, either kind of unwind
 tables, `-fexceptions` and `-fno-plt`. -/
@@ -1595,10 +1754,11 @@ def linkerQuery (o : Options) : Bool :=
 
 /-- A final link of an executable for which the plan compiles no unit
 here (PR 21's ninth and tenth reviews), decided from the build plan, not
-from the kinds of the inputs: the driver does not know the units of what
-it links (objects compiled earlier by `lean-cc -c`, a partial link
-`lean-cc -r` of C, an archive named by `-l`, assembly made by `lean-cc
--S`, …), so it cannot run the linked-image check on the image. The
+from the kinds of the inputs. Its units, if any, are those whose records
+the pre-scan finds in its inputs (`UnitRecord.prescan`: objects compiled
+earlier by `lean-cc -c`, a partial link `lean-cc -r` of C, an archive
+named by `-l`, assembly made by `lean-cc -S`, …); with none, the driver
+has no unit to run the linked-image check with. The
 plan's shape (which steps compile, whether one links) does not depend on
 the preprocessor command or the scratch directory, so it is planned with
 `hostCpp` and `dryRunScratch`. An invocation that builds nothing (a
@@ -1622,14 +1782,19 @@ freestanding link (the check reads static non-PIE executables), and,
 under `-fvcc-require-image-check`, a link outside the check's scope
 (`uncheckedReason`). A partial link (`-r`, `isPartialLink`) is an object,
 which the check does not cover: a final link of it alone is
-`uncheckedFinalLink`. -/
-def linkRefusal (o : Options) : Option String :=
-  if o.requireImageCheck && uncheckedFinalLink o then
-    some "lean-cc: -fvcc-require-image-check: a link of an executable with no C compiled in this invocation: the driver does not know the units of what it links (objects, archives, -l libraries, assembly), so the linked-image check cannot run (docs/DRIVER.md); link the .c sources in one invocation, or check the image with lean-cc --check-image=FILE --c-unit=FILE.c..."
-  else if o.mode != .link || !o.inputs.any (·.lang == .c) || isPartialLink o then none
+`uncheckedFinalLink`. With `records` (the pre-scan found lean-cc's unit
+records in the link's inputs, `UnitRecord.prescan`), a final link is a
+link of C units, recompiled from their records, and is decided as one
+compiled here (but for a pure linker query, refused only with C compiled
+here: with records alone it writes no output, which the driver then
+says, `Driver/Main.lean`). -/
+def linkRefusal (o : Options) (records : Bool := false) : Option String :=
+  if o.requireImageCheck && uncheckedFinalLink o && !records then
+    some "lean-cc: -fvcc-require-image-check: a link of an executable with no C compiled in this invocation and no lean-cc unit record in its inputs: the linked-image check has no unit to check (docs/DRIVER.md); link objects lean-cc compiled, or the .c sources"
+  else if o.mode != .link || !(o.inputs.any (·.lang == .c) || records) || isPartialLink o then none
   -- A pure linker query writes no image, so a link of C compiled here
   -- with one has nothing to check or publish (PR #43's first review).
-  else if linkerQuery o then
+  else if linkerQuery o && o.inputs.any (·.lang == .c) then
     some "lean-cc: a pure linker query (-Wl,--version, -Wl,--help) links no image, so a link of C compiled here with one is refused (the linked-image check would have no image); ask the linker without the .c inputs"
   else if isFreestanding o && effectivePie o.items == some true then
     some (rejectMsg "-pie" "a freestanding link (-nostdlib) of C is static and non-PIE, the executables the linked-image check reads")
@@ -1645,11 +1810,12 @@ def uncheckedNote (out why : String) : String :=
   s!"lean-cc: note: {out}: the linked-image check was not run: {why}, outside the check's scope (docs/TRUST.md); -fvcc-require-image-check refuses such a link"
 
 /-- The note for a final link with no C compiled in this invocation
-(`uncheckedFinalLink`), which the driver does not check: printed on
+(`uncheckedFinalLink`) and no unit record in its inputs, which the
+driver does not check: printed on
 standard error, so that the check is never skipped silently (PR 21's
 ninth and tenth reviews). -/
 def uncheckedFinalNote (out : String) : String :=
-  s!"lean-cc: note: {out}: the linked-image check was not run: a link of an executable with no C compiled in this invocation (the driver does not know the units of what it links); check it with lean-cc --check-image={out} --c-unit=FILE.c...; -fvcc-require-image-check refuses such a link"
+  s!"lean-cc: note: {out}: the linked-image check was not run: a link of an executable with no C compiled in this invocation and no lean-cc unit record in its inputs; -fvcc-require-image-check refuses such a link"
 
 /-! ## Informational queries -/
 

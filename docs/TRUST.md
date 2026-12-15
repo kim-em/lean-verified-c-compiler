@@ -888,15 +888,30 @@ error (`Driver.uncheckedNote`), never silently, and
 `ET_DYN` file, lazy binding and a static glibc's relocations are all
 reader errors, so the build fails, it does not pass unchecked.)
 
-Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`) and
-linked in a later invocation are not known to be ours there, so that
-link is not checked either; nor is any other final link for which the
-build plan compiles no C in the invocation (archives, `-l` libraries,
-assembly made by `lean-cc -S`): the driver notes it
+Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`, an
+archive of them, assembly made by `lean-cc -S`) and linked in a later
+invocation are checked there from the unit records they carry (a note
+`.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
+reads the records in the link's inputs before the link (so that it links
+with the check's flags), recompiles each recorded unit from its source,
+and checks the image against those units. The records are never trusted
+for soundness: a unit is recompiled and the image must match it, and a
+record that the link put into the image but the pre-scan did not find
+fails the link, as does an input the link included (by its map) whose
+record is not in the image (the map read by the columns GNU ld prints;
+a row that cannot be read fails the link). A link that includes none of
+the recorded units, or whose units have no code or data, checks nothing,
+which `-fvcc-require-image-check` refuses. A record's options reach no
+subprocess unless the frontend takes them. What stays trusted is that an object without a record
+(gcc's, or a lean-cc object whose note was removed) is foreign, as
+before. A shared library with a record is refused. A final link for
+which the build plan compiles no C in the invocation and whose inputs
+carry no record is not checked: the driver notes it
 (`Driver.uncheckedFinalNote`), and `-fvcc-require-image-check` refuses
 it (`Driver.uncheckedFinalLink`, decided from the plan, not from the
-kinds of the inputs; PR 21's ninth and tenth reviews);
-`lean-cc --check-image=FILE --c-unit=FILE.c...` checks such an image
+kinds of the inputs; PR 21's ninth and tenth reviews).
+`lean-cc --check-image=FILE --c-unit=FILE.c...` checks an image against
+given sources, and `lean-cc --check-image=FILE` alone against its records
 (tests/run.sh does, for the fixtures linked by `ld`). The startup code of
 a link is foreign (the environment's) and trusted to call `main` and end
 the process as the open semantics' environment does. For a freestanding

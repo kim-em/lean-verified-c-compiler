@@ -1,0 +1,786 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Driver.Args
+import Std.Data.HashSet
+import Std.Data.HashMap
+
+/-!
+# The unit records of lean-cc's objects (docs/DRIVER.md, *Checking separate links*)
+
+Every unit lean-cc compiles carries a record of how it was compiled: one
+ELF note (owner `VCC`, type `noteType`) in the section `.note.vcc.unit`,
+which is not allocated (outside the loaded image and the linked-image
+check's model) and has no relocations. The linker concatenates the notes
+of exactly the inputs it links (archive members and partial links
+included), so a linked executable lists its lean-cc units, and the driver
+checks a separate link by recompiling each recorded unit
+(`Driver/Main.lean`, `CheckImage`).
+
+The record is the `--c-unit` data of the unit (`Record`): the source path
+as given, its canonical path, the working directory of the compile, the
+frontend options (`-std=`, `-w` and the preprocessor arguments the
+frontend takes, `Driver.frontendOptions`), the unit tag its anchors carry,
+and a hash of its printed assembly (`fnv1a64`). The hash is a mandatory
+check that the record is not stale, not a cryptographic one: a unit
+whose recompiled assembly hashes otherwise is refused, by a link and by
+`--check-image`, before the image is compared (PR 61's third and fourth
+reviews). It is not what makes the check sound: the check never trusts
+a record, it recompiles the unit and the image must match the recompiled
+model.
+
+This file reads records too: from an ELF file's sections (`notesOfElf`),
+from the members of an archive (`notesOfArchive`), and so from any input
+of a link (`notesOfFile`). Everything here is part of the trusted driver.
+-/
+
+namespace Driver.UnitRecord
+
+/-- The section of the notes. -/
+def sectionName : String := ".note.vcc.unit"
+
+/-- The notes' owner. -/
+def owner : String := "VCC"
+
+/-- The notes' type. -/
+def noteType : Nat := 1
+
+/-- The first field of a record: its format. -/
+def version : String := "vcc-unit-2"
+
+/-- How a unit was compiled (the `--c-unit` data of the unit). -/
+structure Record where
+  /-- The source path as given to the compile. -/
+  path : String
+  /-- Its canonical path (`CUnit.canonical`). -/
+  canonical : String
+  /-- The working directory of the compile, against which `path` and the
+  relative paths of the options are read. -/
+  cwd : String
+  /-- The unit tag (`Obj.tag`), which the unit's anchors carry. -/
+  tag : String
+  /-- `fnv1a64` of the unit's printed assembly, in hexadecimal. -/
+  hash : String
+  /-- `-std=`'s value, or empty. -/
+  std : String
+  /-- `-w` was given. -/
+  noWarnings : Bool
+  /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
+  cppArgs : List String
+  /-- The values of `CPATH` and `C_INCLUDE_PATH` at the compile (empty
+  when unset), whose directories the frontend searches, restored for the
+  replay (`CUnit.includePathVars`; PR 61's third review). -/
+  cpath : String := ""
+  cIncludePath : String := ""
+  deriving Repr, BEq, Inhabited
+
+/-- FNV-1a, 64 bits, of the UTF-8 bytes of `s` (a diagnostic hash, not a
+security one). -/
+def fnv1a64 (s : String) : UInt64 :=
+  s.toUTF8.foldl (fun h b => (h ^^^ b.toUInt64) * 0x100000001b3) 0xcbf29ce484222325
+
+/-- `n` in lowercase hexadecimal, 16 digits. -/
+def hex16 (n : UInt64) : String :=
+  let d := Nat.toDigits 16 n.toNat
+  String.ofList (List.replicate (16 - d.length) '0' ++ d)
+
+/-- The record's descriptor: its fields, each followed by a NUL byte (no
+field contains one: they are paths and command-line words). -/
+def Record.encode (r : Record) : String :=
+  String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
+    r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+
+/-- A descriptor read back (`Record.encode`), or why it is not one. -/
+def decode (s : String) : Except String Record := do
+  let fs := s.splitOn "\x00"
+  -- Every field is terminated, so the last piece is empty.
+  let some fs := (if fs.getLast? == some "" then some fs.dropLast else none)
+    | throw "a unit record that does not end with a NUL byte"
+  match fs with
+  | v :: path :: canonical :: cwd :: tag :: hash :: std :: w :: cpath :: cIncludePath :: n :: args =>
+    if v != version then throw s!"a unit record of an unknown format '{v}'"
+    let some k := n.toNat? | throw "a unit record whose argument count is not a number"
+    if k != args.length then throw "a unit record whose argument count does not match"
+    if w != "" && w != "w" then throw "a unit record with an unknown -w field"
+    if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
+      throw "a unit record with an empty path, directory or tag"
+    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", cppArgs := args, cpath, cIncludePath }
+  | _ => throw "a unit record with too few fields"
+
+/-- The bytes of `s`, as `as` source (`.byte`, 16 to a line). -/
+def bytesAsm (b : ByteArray) : String := Id.run do
+  let mut out := ""
+  let l := b.toList
+  let mut i := 0
+  while i < l.length do
+    let chunk := (l.drop i).take 16
+    out := out ++ "\t.byte " ++ ", ".intercalate (chunk.map fun x => toString x.toNat) ++ "\n"
+    i := i + 16
+  return out
+
+/-- The note holding the descriptor `desc`, as `as` source, appended to a
+unit's assembly: a section of its own (`sectionName`, type `SHT_NOTE`, not
+allocated), 4-byte aligned, with the owner `VCC` and the descriptor padded
+to 4 bytes. -/
+def noteAsm (desc : String) : String :=
+  let d := desc.toUTF8
+  s!"\n\t.section {sectionName},\"\",@note\n\t.balign 4\n\t.long 4\n\t.long {d.size}\n\t.long {noteType}\n" ++
+    "\t.byte 86, 67, 67, 0\n" ++ bytesAsm d ++ "\t.balign 4\n"
+
+/-! ## Reading notes -/
+
+/-- The little-endian unsigned integer of `n` bytes at `off` of `b`, if
+they are in it. -/
+def readLE (b : ByteArray) (off n : Nat) : Option Nat :=
+  if off + n ≤ b.size then
+    some ((List.range n).foldr (fun i acc => acc * 256 + (b.get! (off + i)).toNat) 0)
+  else none
+
+/-- Starts with the ELF magic. -/
+def isElf (b : ByteArray) : Bool :=
+  b.size ≥ 4 && b.get! 0 == 0x7f && b.get! 1 == 0x45 && b.get! 2 == 0x4c && b.get! 3 == 0x46
+
+/-- An ELF file for the target, as ld takes one for an x86-64 link: 64-bit
+(`ELFCLASS64`), little-endian, machine `EM_X86_64` (62). -/
+def elfForTarget (b : ByteArray) : Bool :=
+  isElf b && b.size ≥ 20 && b.get! 4 == 2 && b.get! 5 == 1 && readLE b 18 2 == some 62
+
+/-- Whether ld can link an archive whose ELF members are for the target
+or not (`flags`, `elfForTarget`): one with all of them for it (or with
+none) can, one with none of them for it cannot, and of a mix the scan
+cannot tell (`none`). -/
+def archiveCompat (flags : List Bool) : Option Bool :=
+  if flags.all id then some true else if flags.all (!·) then some false else none
+
+/-- The ELF type (`e_type`): 1 relocatable, 2 executable, 3 shared. -/
+def elfType (b : ByteArray) : Option Nat := readLE b 16 2
+
+/-- The NUL-terminated string at `off` of `b`. -/
+def cstrAt (b : ByteArray) (off : Nat) : String := Id.run do
+  let mut out : Array UInt8 := #[]
+  let mut i := off
+  while i < b.size && b.get! i != 0 do
+    out := out.push (b.get! i); i := i + 1
+  return String.fromUTF8! ⟨out⟩ |>.replace "\x00" ""
+
+/-- The descriptors of the notes of owner `VCC` and type `noteType` in the
+bytes `s` of a note section, or why they cannot be read (a truncated
+note). Notes of another owner or type are skipped. -/
+def notesOfSection (s : ByteArray) : Except String (List String) := do
+  let mut out : Array String := #[]
+  let mut off := 0
+  let pad4 (n : Nat) := (n + 3) / 4 * 4
+  while off < s.size do
+    let some namesz := readLE s off 4 | throw "a truncated note"
+    let some descsz := readLE s (off + 4) 4 | throw "a truncated note"
+    let some ty := readLE s (off + 8) 4 | throw "a truncated note"
+    let nameOff := off + 12
+    let descOff := nameOff + pad4 namesz
+    if descOff + descsz > s.size then throw "a truncated note"
+    let name := cstrAt (s.extract nameOff (nameOff + namesz)) 0
+    if name == owner && ty == noteType then
+      match String.fromUTF8? (s.extract descOff (descOff + descsz)) with
+      | some d => out := out.push d
+      | none => throw "a unit record that is not UTF-8"
+    off := descOff + pad4 descsz
+  return out.toList
+
+/-- The descriptors of the unit records in the ELF file `b` (64-bit,
+little-endian): the notes of every section named `sectionName`, and
+whether it has a section of GCC's LTO bytecode (`.gnu.lto_…`; PR 61's
+fifth review). A file whose section headers cannot be read is an error,
+not a file without records. -/
+def elfScan (b : ByteArray) : Except String (List String × Bool) := do
+  unless isElf b do throw "not an ELF file"
+  unless b.get! 4 == 2 && b.get! 5 == 1 do throw "not a 64-bit little-endian ELF file"
+  let some shoff := readLE b 0x28 8 | throw "a truncated ELF header"
+  let some shentsize := readLE b 0x3a 2 | throw "a truncated ELF header"
+  let some shnum0 := readLE b 0x3c 2 | throw "a truncated ELF header"
+  let some shstrndx0 := readLE b 0x3e 2 | throw "a truncated ELF header"
+  if shoff == 0 then return ([], false)
+  if shentsize < 64 then throw "ELF section headers too small"
+  -- Extended numbering (gABI), as `VerifiedCC.Target.Elf`'s header reader:
+  -- with more sections than `e_shnum` holds, it is 0 and the count is
+  -- section header 0's `sh_size`; an `e_shstrndx` of `SHN_XINDEX` means
+  -- the index is its `sh_link` (PR 61's first review).
+  let shnum ← if shnum0 == 0 then
+      match readLE b (shoff + 32) 8 with
+      | some n => pure n
+      | none => throw "a truncated section header 0"
+    else pure shnum0
+  let shstrndx ← if shstrndx0 == 0xffff then
+      match readLE b (shoff + 40) 4 with
+      | some n => pure n
+      | none => throw "a truncated section header 0"
+    else pure shstrndx0
+  if shnum == 0 then return ([], false)
+  -- The table and the name table's index are checked before the headers
+  -- are read, as `VerifiedCC.Target.Elf`'s reader does: an extended count
+  -- is a 64-bit field of the input (PR 61's second review).
+  if shoff + shnum * shentsize > b.size then throw "the section header table is outside the file"
+  if shstrndx ≥ shnum then throw "the section name table's index is out of range"
+  let hdr (i : Nat) : Except String (Nat × Nat × Nat × Nat) := do
+    let h := shoff + i * shentsize
+    let some nm := readLE b h 4 | throw "a truncated section header"
+    let some ty := readLE b (h + 4) 4 | throw "a truncated section header"
+    let some off := readLE b (h + 24) 8 | throw "a truncated section header"
+    let some sz := readLE b (h + 32) 8 | throw "a truncated section header"
+    pure (nm, ty, off, sz)
+  let (_, _, stroff, strsz) ← hdr shstrndx
+  if stroff + strsz > b.size then throw "the section name table is outside the file"
+  let mut out : List String := []
+  let mut lto := false
+  for i in List.range shnum do
+    let (nm, ty, off, sz) ← hdr i
+    let name := if nm < strsz then cstrAt b (stroff + nm) else ""
+    if name.startsWith ".gnu.lto_" then lto := true
+    -- SHT_NOBITS (8) has no bytes in the file.
+    if ty != 8 && nm < strsz && name == sectionName then
+      if off + sz > b.size then throw s!"the section {sectionName} is outside the file"
+      out := out ++ (← notesOfSection (b.extract off (off + sz)))
+  return (out, lto)
+
+/-- The unit records in the ELF file `b` (`elfScan`). -/
+def notesOfElf (b : ByteArray) : Except String (List String) :=
+  (·.1) <$> elfScan b
+
+/-- A member of an archive: its name and, for a regular archive, its
+bytes (a thin archive's member is the file its name gives). -/
+structure Member where
+  name : String
+  data : Option ByteArray
+  /-- For a thin archive's reference into a regular archive (GNU `ar -T`
+  of an archive: the name `/NAMEOFFSET:MEMBEROFFSET`), the offset of the
+  member's header in the archive `name` names. -/
+  nested : Option Nat := none
+
+/-- The members of the archive `b` (`!<arch>` or GNU's thin `!<thin>`),
+the symbol tables and the long-name table excluded, or why it cannot be
+read. -/
+def members (b : ByteArray) : Except String (List Member) := do
+  let magic := String.fromUTF8? (b.extract 0 8)
+  let thin ← match magic with
+    | some "!<arch>\n" => pure false
+    | some "!<thin>\n" => pure true
+    | _ => throw "not an archive"
+  let field (o n : Nat) : String :=
+    ((String.fromUTF8? (b.extract o (o + n))).getD "").trimAsciiEnd.toString
+  let mut off := 8
+  let mut long : ByteArray := .empty
+  let mut out : Array Member := #[]
+  while off + 60 ≤ b.size do
+    let name := field off 16
+    let some size := (field (off + 48) 10).toNat? | throw "an archive member with a bad size"
+    let dataOff := off + 60
+    let special := name == "/" || name == "/SYM64/" || name == "//"
+    -- A thin archive stores the long-name table and the symbol table, not
+    -- the members.
+    let stored := !thin || special
+    if stored && dataOff + size > b.size then throw "a truncated archive member"
+    if name == "//" then long := b.extract dataOff (dataOff + size)
+    else if !special then
+      let longName (k : Nat) : String :=
+        let s := cstrAt long k
+        (s.splitOn "/\n").headD s |>.replace "\n" ""
+      let (n, nested) ← if name.startsWith "/" then
+          match ((name.drop 1).toString.splitOn ":").map String.toNat? with
+          | [some k] => pure (longName k, none)
+          -- A thin archive's member of a regular archive (PR 61's first
+          -- review): the archive's name, and the member's offset in it.
+          | [some k, some m] =>
+            if thin then pure (longName k, some m)
+            else throw s!"an archive member name '{name}' outside a thin archive"
+          | _ => throw s!"an archive member name '{name}' that is not a long-name reference"
+        else pure (if name.endsWith "/" then (name.dropEnd 1).toString else name, none)
+      out := out.push { name := n, data := if thin then none else some (b.extract dataOff (dataOff + size)), nested }
+    off := if stored then dataOff + size + size % 2 else dataOff
+  return out.toList
+
+/-- The bytes of the member whose header is at `off` of the regular
+archive `b` (a thin archive's nested reference, `Member.nested`). -/
+def memberAt (b : ByteArray) (off : Nat) : Except String ByteArray := do
+  unless String.fromUTF8? (b.extract 0 8) == some "!<arch>\n" do throw "a nested member outside a regular archive"
+  let some size := ((String.fromUTF8? (b.extract (off + 48) (off + 58))).getD "").trimAscii.toString.toNat?
+    | throw "a nested archive member with a bad size"
+  if off < 8 || off + 60 + size > b.size then throw "a truncated nested archive member"
+  pure (b.extract (off + 60) (off + 60 + size))
+
+/-- The bytes of the member `m` of the archive at `path` (a thin
+archive's members are the files their names give, relative to the
+archive's directory). -/
+def memberData (path : String) (m : Member) : IO ByteArray := do
+  match m.data with
+  | some d => pure d
+  | none =>
+    let dir := (System.FilePath.mk path).parent.getD "."
+    let f := if m.name.startsWith "/" then m.name else (dir / m.name).toString
+    let b ← IO.FS.readBinFile f
+    match m.nested with
+    | none => pure b
+    | some off =>
+      match memberAt b off with
+      | .ok d => pure d
+      | .error e => throw (IO.userError s!"lean-cc: {path}({m.name}): {e}")
+
+/-- Is `b` an archive (`!<arch>` or `!<thin>`)? -/
+def isArchive (b : ByteArray) : Bool :=
+  let m := String.fromUTF8? (b.extract 0 8)
+  m == some "!<arch>\n" || m == some "!<thin>\n"
+
+/-- Whether ld can link the file at `path` into an x86-64 link, as it
+decides for a `-l` candidate, which it skips when it cannot (PR 61's
+second review): an ELF file if it is for the target (`elfForTarget`), an
+archive by its ELF members (`archiveCompat`), and any other file (a
+linker script, such as a `libc.so` that is one) can. `none` when the scan
+cannot tell (a file or member that cannot be read, an archive of both). -/
+def compatible (path : String) : IO (Option Bool) := do
+  let b ← try IO.FS.readBinFile path catch _ => return none
+  if isElf b then return some (elfForTarget b)
+  if !isArchive b then return some true
+  match members b with
+  | .error _ => return none
+  | .ok ms =>
+    let mut flags : List Bool := []
+    for m in ms do
+      let d ← try memberData path m catch _ => return none
+      if isElf d then flags := elfForTarget d :: flags
+    return archiveCompat flags
+
+/-- The kind of a link input, as read from its bytes. -/
+inductive Kind where
+  | object | executable | shared | archive | other
+  deriving BEq, Repr
+
+/-- The file a thin archive's member `m` of the archive at `path` is read
+from (none for a member held in the archive). -/
+def memberFile (path : String) (m : Member) : Option String :=
+  match m.data with
+  | some _ => none
+  | none =>
+    let dir := (System.FilePath.mk path).parent.getD "."
+    some (if m.name.startsWith "/" then m.name else (dir / m.name).toString)
+
+/-- The unit records of the member `m` of the archive at `path`, and
+whether it is GCC LTO bytecode, or `none` when it is a thin archive's
+member whose file is gone (an error only if the link includes it, PR
+61's fifth review: ld does not read a member it does not need). A member
+that is no ELF file for the target (`elfForTarget`: a 32-bit object)
+carries none, as ld skips it (PR 61's fifth review). -/
+def memberNotes (path : String) (m : Member) : IO (Option (List String × Bool)) := do
+  if let some f := memberFile path m then
+    unless ← System.FilePath.pathExists f do return none
+  let data ← memberData path m
+  unless elfForTarget data do return some ([], false)
+  match elfScan data with
+  | .ok r => return some r
+  | .error e => throw (IO.userError s!"lean-cc: {path}({m.name}): {e}")
+
+/-- The unit records of the link input `path`, with its kind and whether
+it holds GCC LTO bytecode (`scanFile`; `notesOfFile` without the latter):
+those of an ELF file, or of every member of an archive (a thin archive's
+members are read from the files they name, relative to the archive's
+directory, each given to `onFile`; one whose file is gone, or which is
+not for the target, has none, `memberNotes`). Any other file (a linker
+script) has none. -/
+def scanFile (path : String) (onFile : String → IO Unit := fun _ => pure ()) :
+    IO (Kind × List String × Bool) := do
+  let b ← IO.FS.readBinFile path
+  if isElf b then
+    let k := match elfType b with
+      | some 1 => Kind.object | some 2 => .executable | some 3 => .shared | _ => .other
+    match elfScan b with
+    | .ok (ns, lto) => return (k, ns, lto)
+    | .error e => throw (IO.userError s!"lean-cc: {path}: {e}")
+  match members b with
+  | .error _ => return (.other, [], false)
+  | .ok ms =>
+    let mut out : List String := []
+    let mut lto := false
+    for m in ms do
+      if let some f := memberFile path m then onFile f
+      match ← memberNotes path m with
+      | some (ns, l) => out := out ++ ns; lto := lto || l
+      | none => pure ()
+    return (.archive, out, lto)
+
+/-- The unit records of the link input `path`: those of an ELF file, or of
+every member of an archive (a thin archive's members are read from the
+files they name, relative to the archive's directory); with the input's
+kind. Any other file (a linker script) has none. -/
+def notesOfFile (path : String) (onFile : String → IO Unit := fun _ => pure ()) :
+    IO (Kind × List String) :=
+  (fun (k, ns, _) => (k, ns)) <$> scanFile path onFile
+
+/-- The descriptors of the notes `noteAsm` wrote into the assembly `text`
+(`lean-cc -S`'s output, assembled by the link that names it): each
+`.section` line of `sectionName` followed by `noteAsm`'s lines, its
+descriptor's bytes read back from the `.byte` lines. Assembly that writes
+a note otherwise is not read here; what it puts in the image is checked
+after the link (`prescan`). -/
+def notesOfAsm (text : String) : List String := Id.run do
+  -- An array, so that the lookahead is constant time and the scan linear
+  -- in the lines (PR 61's first review: foreign assembly of 100,000 lines).
+  let ls := ((text.splitOn "\n").map (·.trimAscii.toString)).toArray
+  let head := s!".section {sectionName},\"\",@note"
+  let mut out : Array String := #[]
+  let mut i := 0
+  while i < ls.size do
+    if ls[i]! == head && ls[i+1]? == some ".balign 4" && ls[i+2]? == some ".long 4" &&
+        ls[i+5]? == some ".byte 86, 67, 67, 0" then
+      let n := ((ls[i+3]!.drop 6).toString.toNat?).getD 0
+      let mut bytes : Array UInt8 := #[]
+      let mut j := i + 6
+      while j < ls.size && ls[j]!.startsWith ".byte " do
+        for w in ((ls[j]!.drop 6).toString.splitOn ",") do
+          bytes := bytes.push (w.trimAscii.toString.toNat?.getD 0).toUInt8
+        j := j + 1
+      if bytes.size == n && ls[i+4]? == some s!".long {noteType}" then
+        if let some d := String.fromUTF8? ⟨bytes⟩ then out := out.push d
+      i := j
+    else i := i + 1
+  return out.toList
+
+/-! ## The pre-scan of a link -/
+
+/-- The library directories of the host gcc (`gcc -print-search-dirs`,
+its `libraries: =` line, with the user's `-B` and `--sysroot=`, `tools`),
+searched after the `-L` directories. -/
+def gccLibraryDirs (tools : Array String := #[]) : IO (List String) := do
+  -- In the C locale, whose `libraries: =` is read (PR 61's fourth review).
+  let out ← IO.Process.output { cmd := "gcc", args := tools ++ #["-print-search-dirs"], env := #[("LC_ALL", some "C")] }
+  if out.exitCode != 0 then return []
+  match (out.stdout.splitOn "\n").find? (·.startsWith "libraries: =") with
+  | some l => return ((dropS l "libraries: =".length).splitOn ":").filter (· != "")
+  | none => return []
+
+/-- The file `-lNAME` (or `-l:FILE`) names, as ld finds it: in each
+directory of `dirs` in order, `libNAME.so` then `libNAME.a`, or only
+`libNAME.a` when linking statically (`-static`, `-Bstatic`); `-l:FILE` is
+`FILE` itself. A candidate ld cannot link (`compatible`: a 32-bit
+library, say) is skipped, as ld skips it; with a candidate of which the
+scan cannot tell, the search stops at it, and the second component says
+why. -/
+def findLib (dirs : List String) (static : Bool) (name : String) : IO (Option String × Option String) := do
+  let names := if name.startsWith ":" then [dropS name 1]
+    else if static then [s!"lib{name}.a"] else [s!"lib{name}.so", s!"lib{name}.a"]
+  for d in dirs do
+    for n in names do
+      let f := (System.FilePath.mk d / n).toString
+      if ← System.FilePath.pathExists f then
+        if !(← System.FilePath.isDir f) then
+          match ← compatible f with
+          | some true => return (some f, none)
+          | some false => pure ()
+          | none => return (some f, some s!"whether ld can link '{f}' (for -l{name}) cannot be told")
+  return (none, none)
+
+/-- A unit record the pre-scan found, and whether it is in an archive's
+member, which the link includes only if it needs it. -/
+structure Found where
+  record : String
+  member : Bool
+  deriving BEq, Repr
+
+/-- The linker options that set whether `-l` finds shared libraries, and
+the state they set: `true` for static. -/
+def staticFlags : List String := ["-Bstatic", "--Bstatic", "-dn", "--dn", "-non_shared", "--non_shared", "-static", "--static"]
+def dynamicFlags : List String := ["-Bdynamic", "--Bdynamic", "-dy", "--dy", "-call_shared", "--call_shared"]
+
+/-- What the pre-scan found: the records (`found`), every file it read as
+an input of the link (`files`: the `-l` libraries it resolved, the thin
+archives' members, as well as the inputs named; PR 61's fifth review,
+which the build's writes may not be), and whether an input holds GCC LTO
+bytecode (`lto`). -/
+structure Prescan where
+  found : List Found := []
+  files : List String := []
+  lto : Bool := false
+
+
+/-- **The pre-scan** (docs/DRIVER.md, *Checking separate links*): the unit
+records in the inputs of the link `o`, before it runs, so that a link
+with lean-cc's units gets the check's link flags. It reads, in the
+linker's order (`ldArgs`), every input that is not compiled here (an
+object, an archive, a shared library) and every `-l` library, resolved as
+ld resolves it: in the order of the `-L` options gcc gives ld, which
+ld applies all of them to every `-l` in: the driver's `-L`, then the host
+gcc's own directories (`gccLibraryDirs`, its `-B` directories among
+them), then the linker's `-Wl,-L`, which gcc passes where they appear,
+after its own (PR 61's third review), in the effective state of the link: static from the
+start when `static0` (the driver's `-static`, or the `-static` that
+`freestandingLink` adds), then `-Bstatic` and `-Bdynamic` (and their
+other spellings) where they appear, `--push-state` saving the state and
+`--pop-state` restoring it (PR 61's first review). What the scan cannot
+model (a `--pop-state` without a `--push-state`, a `-L` read against the
+sysroot, `=DIR` or `$SYSROOT…`) refuses a link with records. A shared
+library with a record is refused: lean-cc makes no shared objects
+(milestone 6), so it is outside the profile. A file that cannot be found
+or read has no records here; the link's own map then decides
+(`Driver/Main.lean`): every record in the output must be one this scan
+found, and every record of an input the link included must be in the
+output. -/
+def prescan (o : Options) (static0 : Bool) : IO Prescan := do
+  -- C is compiled here (its units are known); assembly is assembled
+  -- here, so its notes are read from its text (`notesOfAsm`).
+  let compiledHere := (o.inputs.filter fun i => i.lang == .c || i.lang == .cpp_output).map (·.path)
+  let asmHere := (o.inputs.filter fun i => i.lang == .asm || i.lang == .asmCpp).map (·.path)
+  let ld := ldArgs o.items
+  let driverL := (driverLinkArgs o.items).filterMap fun (a, v) =>
+    if v.isNone && a.startsWith "-L" && a.length > 2 then some (dropS a 2) else none
+  let ldL := ld.filterMap fun a => match a.name? with
+    | some "-L" | some "--library-path" => a.value?
+    | _ => none
+  let needLibs := ld.any fun a => a.name? == some "-l" || a.name? == some "--library"
+  let tools := (o.tools.filter fun ws => ws.any fun a => a.startsWith "-B" || a.startsWith "--sysroot=").flatten
+  let dirs := driverL ++ (← if needLibs then gccLibraryDirs tools else pure []) ++ ldL
+  let mut unmodelled : Option String :=
+    (driverL ++ ldL).find? (fun d => d.startsWith "=" || d.startsWith "$SYSROOT") |>.map
+      fun d => s!"the library directory '{d}' is read against the sysroot"
+  let mut static := static0 || hasDriverFlag o.items "-static"
+  let mut saved : List Bool := []
+  let mut out : List Found := []
+  let files ← IO.mkRef (#[] : Array String)
+  let mut lto := false
+  for a in ld do
+    let file ← match a with
+      | .operand w => pure (if compiledHere.contains w then none else some w)
+      | .opt s v _ =>
+        if staticFlags.contains s.name then
+          static := true; pure none
+        else if dynamicFlags.contains s.name then
+          static := false; pure none
+        else if s.name == "--push-state" || s.name == "-push-state" then
+          saved := static :: saved; pure none
+        else if s.name == "--pop-state" || s.name == "-pop-state" then
+          match saved with
+          | b :: rest => static := b; saved := rest
+          | [] => unmodelled := unmodelled <|> some "a --pop-state without a --push-state"
+          pure none
+        else if s.name == "-l" || s.name == "--library" then
+          match v with
+          | some n =>
+            let (f, why) ← findLib dirs static n
+            -- A candidate the scan cannot judge is not read (ld may not
+            -- link it): with records elsewhere the link is refused, and a
+            -- record of its in the image is one the scan did not find.
+            if let some w := why then unmodelled := unmodelled <|> some w; pure none
+            else pure f
+          | none => pure none
+        else pure none
+    let some f := file | continue
+    unless ← System.FilePath.pathExists f do continue
+    files.modify (·.push f)
+    if asmHere.contains f then
+      out := out ++ (notesOfAsm (← IO.FS.readFile f)).map ({ record := ·, member := false }); continue
+    if ← System.FilePath.isDir f then continue
+    let (k, ns, l) ← scanFile f fun m => files.modify (·.push m)
+    lto := lto || l
+    if k == .shared && !ns.isEmpty then
+      throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile")
+    out := out ++ ns.map ({ record := ·, member := k == .archive })
+  if let some why := unmodelled then
+    unless out.isEmpty do
+      throw (IO.userError s!"lean-cc: the link has lean-cc's units, but which libraries it links cannot be known before it runs: {why}; not supported for a checked link")
+  return { found := out, files := (← files.get).toList, lto }
+
+/-! ## What the link included (its map) -/
+
+/-- The file a line of GNU ld's map (`-Map`) names as an input section's
+owner, read by the columns ld prints (PR 61's second review): an input
+section's row is its name (from column 1, or alone on the line before
+when it is long), its address at column 16 (`0x` and 16 hexadecimal
+digits), its size (`0x` and hexadecimal digits, right-aligned to end at
+column 45, or longer from column 35), then a space and the owner, the
+rest of the line, as ld prints the file (an object's path, a thin
+archive's member's path, or `ARCHIVE(MEMBER)`). A row with no owner (fill)
+names none, nor do a symbol's or an assignment's row (an address, then
+the text at column 50), an output section's row (from column 0), or a
+line without an address at column 16. A line with an address at column
+16 that is none of these cannot be read with confidence: `.error`. The
+owner is never judged by its spelling (a relative path `0x1.o` is one). -/
+def mapRowOwner (l : String) : Except Unit (Option String) := do
+  let cs := l.toList.toArray
+  let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
+  let addressAt16 := cs.size ≥ 34 && cs[16]! == '0' && cs[17]! == 'x' &&
+    (List.range 16).all fun k => hex cs[18 + k]!
+  if !addressAt16 || cs[0]! != ' ' then return none
+  if cs.size == 34 || cs[34]! != ' ' then throw ()
+  -- A symbol or an assignment: its text at column 50.
+  if cs.size > 50 && (List.range 15).all (fun k => cs[35 + k]! == ' ') && cs[50]! != ' ' then return none
+  let mut j := 35
+  while j < cs.size && cs[j]! == ' ' do j := j + 1
+  unless j + 2 < cs.size && cs[j]! == '0' && cs[j+1]! == 'x' && hex cs[j+2]! do throw ()
+  let mut k := j + 2
+  while k < cs.size && hex cs[k]! do k := k + 1
+  unless (if j > 35 then k == 45 else k ≥ 45) do throw ()
+  if k == cs.size then return none
+  if cs[k]! != ' ' then throw ()
+  let owner := String.ofList (cs.toList.drop (k + 1))
+  return if owner.isEmpty then none else some owner
+
+/-- The names of the files that gave the link its input sections, kept or
+discarded, read from GNU ld's map (`mapRowOwner`, from its list of
+discarded input sections or its memory map on), or why they cannot be
+read: a map without either, or a row that cannot be read with confidence
+(the check then cannot know which inputs the link included). -/
+def mapOwners (text : String) : Except String (Array String) := do
+  let ls := text.splitOn "\n"
+  let some start := ls.findIdx? (fun l => l == "Discarded input sections" || l == "Linker script and memory map")
+    | throw "it lists no input sections (not GNU ld's map?)"
+  let mut out : Std.HashSet String := {}
+  let mut seen : Array String := #[]
+  for l in ls.drop start do
+    match mapRowOwner l with
+    | .ok (some n) => if !out.contains n then out := out.insert n; seen := seen.push n
+    | .ok none => pure ()
+    | .error _ => throw s!"its line '{l}' cannot be read with confidence"
+  return seen
+
+/-- The files GNU ld's map says it loaded (its `LOAD` rows, which name
+the shared libraries, and linker scripts, a linker script's `INPUT`
+brought in, as well as the inputs given; PR 61's fourth review). -/
+def mapLoads (text : String) : Array String :=
+  ((text.splitOn "\n").filterMap fun l =>
+    if l.startsWith "LOAD " then some (dropS l 5) else none).toArray
+
+/-- The directory GCC writes its temporary files to (libiberty's
+`choose_tmpdir`): the first of `TMPDIR`, `TMP` and `TEMP` that names a
+directory, else `/tmp`, `/var/tmp` or `/usr/tmp`, else `.`. -/
+def gccTempDir : IO String := do
+  for v in ["TMPDIR", "TMP", "TEMP"] do
+    if let some d ← IO.getEnv v then
+      if !d.isEmpty && (← System.FilePath.isDir d) then return d
+  for d in ["/tmp", "/var/tmp", "/usr/tmp"] do
+    if ← System.FilePath.isDir d then return d
+  return "."
+
+/-- Whether `name` is GCC's name for an LTO partition's object in its
+temporary directory `tmp` (`TMP/ccXXXXXX.ltransN.ltrans.o`, which
+`lto-wrapper` removes before gcc returns; PR 61's fifth review). -/
+def isLtransTemp (tmp name : String) : Bool :=
+  let p := System.FilePath.mk name
+  let dir := (p.parent.map (·.toString)).getD ""
+  let base := (p.fileName.getD "").toList
+  let trim (d : String) := if d.length > 1 && d.endsWith "/" then (d.dropEnd 1).toString else d
+  let tag := base.take 8
+  let rest := String.ofList (base.drop 8)
+  trim dir == trim tmp && tag.length == 8 && tag.take 2 == ['c', 'c'] &&
+    (tag.drop 2).all (fun c => c.isAlphanum) &&
+    rest.startsWith ".ltrans" && rest.endsWith ".ltrans.o" &&
+    (let n := (rest.drop 7).dropEnd 9 |>.toString
+     !n.isEmpty && n.all Char.isDigit)
+
+/-- Whether the file `path` is a shared library (an ELF `ET_DYN`) with
+unit records, reading its header first (most loaded files are not). -/
+def sharedWithRecords (path : String) : IO Bool := do
+  let h ← IO.FS.Handle.mk path .read
+  let hd ← h.read 64
+  unless isElf hd && elfType hd == some 3 do return false
+  match notesOfElf (← IO.FS.readBinFile path) with
+  | .ok ns => return !ns.isEmpty
+  | .error e => throw (IO.userError s!"lean-cc: {path}: {e}")
+
+/-- An archive's members, in order, each with its unit records. -/
+abbrev ArchiveIndex := Array (String × List String)
+
+/-- The index of the archive at `path` (`ArchiveIndex`, `memberNotes`),
+with the names of the thin members whose files are gone, or `none` if it
+is not one that can be read. -/
+def indexArchive (path : String) : IO (Option (ArchiveIndex × List String)) := do
+  let b ← IO.FS.readBinFile path
+  match members b with
+  | .error _ => return none
+  | .ok ms =>
+    let mut out : ArchiveIndex := #[]
+    let mut gone : List String := []
+    for m in ms do
+      match ← memberNotes path m with
+      | some (ns, _) => out := out.push (m.name, ns)
+      | none => out := out.push (m.name, []); gone := m.name :: gone
+    return some (out, gone)
+
+/-- The records of the member `mem` of the archive `ar` (indexed as
+`idx`), as a map's `ar(mem)` names it. An archive with lean-cc's units
+and two or more members of that name is refused: the map does not say
+which of them the link included (PR 61's second review; GNU `ar` keeps
+the base names of `dir1/common.o` and `dir2/common.o`). -/
+def memberRecords (ar mem : String) (idx : ArchiveIndex) : Except String (List String) := do
+  let ms := idx.filter (·.1 == mem)
+  if ms.size > 1 && idx.any (!·.2.isEmpty) then
+    throw s!"lean-cc: {ar}: the link included a member named {mem} of an archive that has {ms.size} members of that name and lean-cc's units; its map does not say which of them, so which units the image holds is not known; not supported (give the members distinct names)"
+  return ms.toList.flatMap (·.2)
+
+/-- The records of the map's owner `owner` (`ARCHIVE(MEMBER)`) from the
+ways of reading it as an archive and a member of it that name an actual
+member (`hits`: each archive with that member's records; PR 61's third
+review): exactly one must, as `lib.a(debug).a(helper.o)` may read as a
+member of `lib.a` or of `lib.a(debug).a`. With several, or with none
+when the link has lean-cc units (`records`), which unit the owner is
+cannot be known, and the check refuses the link. -/
+def pickSplit (owner : String) (hits : List (String × List String)) (records : Bool) :
+    Except String (List String) :=
+  match hits with
+  | [(_, ns)] => .ok ns
+  | [] => if !records then .ok [] else .error s!"lean-cc: the link's map names {owner}, which is no member of an archive the driver can find, so which unit it is cannot be known; not supported for a checked link"
+  | _ => .error s!"lean-cc: the link's map names {owner}, which reads as a member of more than one archive ({", ".intercalate (hits.map (·.1))}), so which unit it is cannot be known; not supported for a checked link"
+
+/-- The unit records of each file the link's map names (`mapOwners`): an
+ELF object's, or, for `ARCHIVE(MEMBER)`, those of that member
+(`memberRecords`) of the one archive that has it (`pickSplit`, which
+refuses an `ARCHIVE(MEMBER)` that several archives have, or none when
+the link has lean-cc units, `records`). A name that is both an ELF file
+and a member of an archive refuses the link (PR 61's fourth review). Each
+archive is read once (PR 61's second review: a link that takes hundreds
+of members of one archive). Any other name that is not a readable ELF
+file has none. -/
+def ownersRecords (owners : Array String) (records : Bool) : IO (Array (String × List String)) := do
+  let mut cache : Std.HashMap String (Option (ArchiveIndex × List String)) := {}
+  let mut out : Array (String × List String) := #[]
+  for name in owners do
+    -- The owner read as an ELF file of that name (PR 61's fourth review:
+    -- the archive reading below is considered too, and both refuse).
+    let literal ← if (← System.FilePath.pathExists name) && !(← System.FilePath.isDir name) then do
+        let b ← IO.FS.readBinFile name
+        if isElf b then
+          match notesOfElf b with
+          | .ok ns => pure (some ns)
+          | .error e => throw (IO.userError s!"lean-cc: {name}: {e}")
+        else pure none
+      else pure none
+    -- `ARCHIVE(MEMBER)`: every `(` after which an archive with that
+    -- member exists.
+    if name.endsWith ")" then
+      let parts := name.splitOn "("
+      let mut hits : List (String × List String) := []
+      for i in List.range parts.length do
+        if i == 0 then continue
+        let ar := "(".intercalate (parts.take i)
+        let mem := ("(".intercalate (parts.drop i)).dropEnd 1 |>.toString
+        if (← System.FilePath.pathExists ar) && !(← System.FilePath.isDir ar) then
+          let idx ← match cache.get? ar with
+            | some idx => pure idx
+            | none => do
+              let idx ← indexArchive ar
+              cache := cache.insert ar idx
+              pure idx
+          let some (idx, gone) := idx | continue
+          unless idx.any (·.1 == mem) do continue
+          -- A thin member whose file is gone, which the link included
+          -- (PR 61's fifth review: refused only now).
+          if gone.contains mem then
+            throw (IO.userError s!"lean-cc: {ar}({mem}): the link included this member of a thin archive, whose file cannot be read, so its records cannot be known; not supported for a checked link")
+          match memberRecords ar mem idx with
+          | .ok ns => hits := hits ++ [(ar, ns)]
+          | .error e => throw (IO.userError e)
+      if let some ns := literal then
+        unless hits.isEmpty do
+          throw (IO.userError s!"lean-cc: the link's map names {name}, which is an object file of that name and also reads as a member of {", ".intercalate (hits.map (·.1))}, so which unit it is cannot be known; not supported for a checked link")
+        out := out.push (name, ns); continue
+      match pickSplit name hits records with
+      | .ok ns => out := out.push (name, ns)
+      | .error e => throw (IO.userError e)
+    else if let some ns := literal then out := out.push (name, ns)
+  return out
+
+end Driver.UnitRecord

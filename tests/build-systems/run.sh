@@ -21,10 +21,12 @@
 #      - the dependency information the build tool keeps (Automake's
 #        .deps, Ninja's deps log) is gcc's, and touching the header
 #        rebuilds the objects that include it;
-#      - both linked programs pass the linked-image check
-#        (`lean-cc --check-image --c-unit`), since a build system links
-#        objects in an invocation that compiles no C, which the driver
-#        does not check itself (docs/DRIVER.md).
+#      - both linked programs pass the linked-image check: the driver
+#        runs it on the build system's link from the unit records of
+#        lean-cc's objects (docs/DRIVER.md, *Checking separate links*),
+#        and here it is run again, from the records alone
+#        (`lean-cc --check-image=FILE`) and against the sources
+#        (`--check-image --c-unit`).
 #    Where a tool's defaults need a setting the slice or the verified
 #    backend does not have yet, the default configuration is tried first
 #    and must fail as an expected rejection (below); then the project is
@@ -127,11 +129,23 @@ setup() {
   cp -L "$here/common/"*.c "$here/common/"*.h "$out/$1/src/" && cp -RL "$here/$1/." "$out/$1/src/" && no_links "$1: the sources" "$out/$1/src"
 }
 
-# image_checks NAME BUILD-DIR SRC-DIR DEMO TEST: both programs pass the
+# image_checks NAME BUILD-DIR SRC-DIR DEMO TEST TIMES: both programs pass the
 # linked-image check, with the frontend options they were compiled with.
 # lean-cc runs directly, so with the original PATH (its host gcc).
 image_checks() {
-  local name=$1 b=$2 s=$3
+  local name=$1 b=$2 s=$3 times=$6
+  local p
+  for p in "$4" "$5"; do
+    # The build system's own link of the program ran the check: its time
+    # report (--time-report in LDFLAGS) has a check-image pass on the line
+    # of the invocation that linked it (PR 61's first review).
+    if grep -E "\"-o\",\"([^\"]*/)?$(basename "$p")\"" "$times" 2>/dev/null | has '"pass":"check-image"'; then
+      pass "$name: the build's own link of $(basename "$p") ran the linked-image check"
+    else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (no check-image pass in $times)"; fi
+    if ctl "$cc" --check-image="$p" > "$b/check-records.log" 2>&1; then
+      pass "$name: $(basename "$p") passes the linked-image check from its unit records"
+    else fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(head -3 "$b/check-records.log")"; fi
+  done
   if ctl "$cc" --check-image="$4" -I"$b" -I"$s" --c-unit="$s/arith.c" --c-unit="$s/seq.c" --c-unit="$s/demo.c" \
        --foreign=putchar:1 > "$b/check-demo.log" 2>&1; then
     pass "$name: demo passes the linked-image check"
@@ -173,7 +187,7 @@ else
     # compilation check on its FILE * program.
     ldir=$d/lean
     new_invocations "$d" inv-native; inv_native=$LEANCC_INVOCATIONS
-    if (cd "$d/native" && timeout 1200 ../src/configure CC="$lcc" LDFLAGS="$imgld" > configure.log 2>&1); then
+    if (cd "$d/native" && timeout 1200 ../src/configure CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" > configure.log 2>&1); then
       pass "autoconf: lean-cc configures natively"; ldir=$d/native
     else
       decisive_autoconf "$d/native/config.log" > "$d/native/decisive.log"
@@ -185,7 +199,7 @@ else
       configure_ok "autoconf: native configure" "$inv_native"
       new_invocations "$d" inv-configure
       (cd "$d/lean" && timeout 1200 ../src/configure --build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu \
-         CC="$lcc" LDFLAGS="$imgld" > configure.log 2>&1) \
+         CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" > configure.log 2>&1) \
         && pass "autoconf: lean-cc configures (as a cross build)" || fail "autoconf: lean-cc configure fails: $(tail -3 "$d/lean/configure.log")"
     fi
     configure_ok "autoconf: configure" "$LEANCC_INVOCATIONS"; inv_cfg=$LEANCC_INVOCATIONS
@@ -215,7 +229,7 @@ else
     build_ok "autoconf: the rebuild" "$LEANCC_INVOCATIONS"
     objects_by_lean "autoconf: the rebuild" "$ldir" 4 "$inv_native" "$inv_cfg" "$LEANCC_INVOCATIONS"
     tool_logs_ok autoconf "$d/native" "$d/lean"
-    image_checks autoconf "$ldir" "$d/src" "$ldir/demo" "$ldir/test-mini"
+    image_checks autoconf "$ldir" "$d/src" "$ldir/demo" "$ldir/test-mini" "$d/lean-link-times.jsonl"
   fi
 fi
 
@@ -231,7 +245,7 @@ else
     pass "cmake: the control (gcc) configures, builds and passes ctest"
   else fail "cmake: the control (gcc) fails: $(tail -3 "$d/gcc-configure.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
   new_invocations "$d" inv-configure
-  if (cd "$d" && CC="$lcc" LDFLAGS="$imgld" timeout 1200 cmake "${cmgen[@]}" -S src -B lean > lean-configure.log 2>&1); then
+  if (cd "$d" && CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" timeout 1200 cmake "${cmgen[@]}" -S src -B lean > lean-configure.log 2>&1); then
     pass "cmake: lean-cc configures"
     grep -q "C compiler identification is unknown" "$d/lean-configure.log" \
       && note "cmake: the compiler identification is unknown (CMakeCCompilerId.c is outside the slice), so CMake passes no compiler-specific flags (no -MD dependency files)"
@@ -251,7 +265,7 @@ else
   objects_by_lean cmake "$d/lean" 4 "$inv_cfg" "$inv_build"
   tool_logs_ok cmake "$d/lean" "$d/lean-configure.log" "$d/lean-build.log"
   demo_output cmake "$d/lean/demo" "$d/demo.out"
-  image_checks cmake "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini"
+  image_checks cmake "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl"
 fi
 
 # ------------------------------------------------------------------- Meson
@@ -285,7 +299,7 @@ else
     fi
   else fail "meson: lean-cc setup with the defaults fails: $(tail -3 "$d/default-setup.log")"; fi
   new_invocations "$d" inv-setup
-  if (cd "$d" && CC="$lcc" LDFLAGS="$imgld" timeout 1200 meson setup -Db_staticpic=false -Ddebug=false src lean > lean-setup.log 2>&1); then
+  if (cd "$d" && CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" timeout 1200 meson setup -Db_staticpic=false -Ddebug=false src lean > lean-setup.log 2>&1); then
     pass "meson: lean-cc configures (-Db_staticpic=false -Ddebug=false)"
   else fail "meson: lean-cc setup fails: $(tail -3 "$d/lean-setup.log")"; fi
   configure_ok "meson: setup" "$LEANCC_INVOCATIONS"; inv_cfg=$LEANCC_INVOCATIONS
@@ -320,7 +334,7 @@ else
   build_ok "meson: the rebuild" "$LEANCC_INVOCATIONS"
   objects_by_lean "meson: the rebuild" "$d/lean" 4 "$inv_cfg" "$LEANCC_INVOCATIONS"
   tool_logs_ok meson "$d/default" "$d/lean" "$d/default-setup.log" "$d/default-build.log" "$d/lean-setup.log" "$d/lean-build.log" "$d/lean-test.log"
-  image_checks meson "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini"
+  image_checks meson "$d/lean" "$d/src" "$d/lean/demo" "$d/lean/test-mini" "$d/lean-link-times.jsonl"
 fi
 
 # --------------------------------------------------- Pinned real projects
