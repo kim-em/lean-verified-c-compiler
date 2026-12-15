@@ -2957,6 +2957,232 @@ docs.
 | `m4v-record-all` | C/Step | recordEv: the event is recorded for every pending external call, not only the nearest | C/SemTestsVolatile `vol_step_event_nearest` | not measured |
 | `m4v-param-unrevealed` | C/Step | Step.initVol: the block must already be revealed, so a fresh volatile parameter is never written | C/SemTestsVolatile `vol_param_entry_trace` | not measured |
 
+## Milestone 5, lane D: separate links (#57)
+
+The unit records of lean-cc's objects (`Driver/UnitRecord.lean`) and the
+link decision with records in a link's inputs (`Driver.linkRefusal`;
+docs/DRIVER.md, *Checking separate links*).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `urec-decode-count` | Driver/UnitRecord | decode: a wrong argument count accepted | tests/lean/DriverTests `unit_records` | not measured |
+| `urec-decode-version` | Driver/UnitRecord | decode: a record of another format accepted | tests/lean/DriverTests `unit_records` | not measured |
+| `urec-decode-empty` | Driver/UnitRecord | decode: an empty tag accepted | tests/lean/DriverTests `unit_records` | not measured |
+| `urec-encode-nowarn` | Driver/UnitRecord | Record.encode: `-w` not recorded | tests/lean/DriverTests `unit_records` | not measured |
+| `urec-asm-type` | Driver/UnitRecord | notesOfAsm: noteAsm's notes not found in assembly | tests/lean/DriverTests `unit_records` | not measured |
+| `build-records-refused` | Driver/Build | linkRefusal: a link with records refused under `-fvcc-require-image-check` | tests/lean/DriverTests `unit_records` | tests/run.sh (*Separate links*) |
+| `build-records-scope` | Driver/Build | linkRefusal: a link of recorded units not held to the check's scope | tests/lean/DriverTests `unit_records` | not measured |
+| `urec-cwd-joined` | Driver/CUnit | relativeIn: a relative joined `-IDIR` not seen (no working directory recorded) | tests/lean/DriverTests `unit_records` | not measured |
+
+The driver's input and output around the link (`Driver/Main.lean`,
+`UnitRecord.prescan`, `CUnit.compileRecorded`) are not reachable from a
+`#guard`, so their mutations are not in `scripts/mutation_check.py`. Each
+was applied once by hand, with lean-cc rebuilt and the *Separate links*
+block of `tests/run.sh` run, and each was rejected there:
+
+| Mutation (by hand) | File | Change | Rejected by tests/run.sh (*Separate links*) |
+|---|---|---|---|
+| drop the record | Driver/Main | compileToAsm: `noteAsm` not appended | 13 failures (no note in `a.o`; the `-r`, `-l` and `-S` links refused as unrecorded) |
+| accept unscanned units | Driver/Main | postLink: a record the pre-scan missed accepted | 2 failures (the linker-script cases) |
+| skip the duplicate tag | Driver/Main | postLink: two units with one tag accepted | 1 failure (one source compiled twice) |
+| ignore shared libraries | Driver/UnitRecord | prescan: a shared library's records ignored | 1 failure (the shared library) |
+| a fresh tag | Driver/CUnit | compileRecorded: the unit compiled with another tag | 7 failures (every replayed image mismatches) |
+| skip the replay | Driver/Main | postLink: no recorded unit recompiled (so no check) | 8 failures (the check does not run) |
+
+## PR 61, Codex round 1 (separate links)
+
+The readers of `Driver/UnitRecord.lean` (extended section numbering,
+nested thin-archive members, the linker map) and the replay's
+preprocessor script (`CUnit.replayCppScript`):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `urec-elf-xnum` | Driver/UnitRecord | notesOfElf: extended section numbering not read (`e_shnum` 0 taken for no sections) | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-elf-xindex` | Driver/UnitRecord | notesOfElf: an `e_shstrndx` of `SHN_XINDEX` not read from section header 0 | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-thin-nested` | Driver/UnitRecord | members: a thin archive's `/NAMEOFFSET:MEMBEROFFSET` reference refused | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-map-section-name` | Driver/UnitRecord | mapOwners: an input-section line with its section name first not read | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-map-spaces` | Driver/UnitRecord | mapOwners: a file name with a space cut at it | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-replay-env` | Driver/CUnit | replayCppScript: the dependency-output variables not cleared | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-replay-cd` | Driver/CUnit | replayCppScript: the preprocessor not run in the recorded directory | tests/lean/DriverTests `unit_record_readers` | not measured |
+
+The input and output around the link again need lean-cc rebuilt; each was
+applied once by hand and the *Separate links* block of `tests/run.sh` run:
+
+| Mutation (by hand) | File | Change | Rejected by tests/run.sh (*Separate links*) |
+|---|---|---|---|
+| a required check met by no unit | Driver/Main | postLink: `-fvcc-require-image-check` with no unit in the image accepted | 1 failure (the unused archive) |
+| accept a lost record | Driver/Main | postLink: an included unit whose record is not in the image accepted | 1 failure (the linker script discarding a note) |
+| any output is ours | Driver/Main | postLink: an existing output a linker query did not write is read | 1 failure (`-Wl,--version` and an existing output) |
+| no replay reads | Driver/Main | the replay's sources and headers not among the reads | 4 failures (`-o` a unit's source, `-Map=` a header, and what follows them) |
+| a dynamic freestanding pre-scan | Driver/Main | prescan: a freestanding link's `-l` resolved as a dynamic link | 1 failure (`libfoo.a` beside `libfoo.so`) |
+| `--pop-state` does not restore | Driver/UnitRecord | prescan: `--pop-state` leaves `-Bstatic` in force | 1 failure (`--push-state`/`--pop-state`) |
+| a map on standard output | Driver/Main | `-Wl,-M` accepted for a checked link | 1 failure (`-Wl,-M`) |
+| `-###` not conditional | Driver/Main | `-###`: the conditional note not printed | 1 failure (`-###`) |
+
+## PR 61, Codex round 2 (separate links)
+
+The bounds of the ELF reader, the map read by its columns, the
+compatibility of `-l` candidates, archive members of one name, the
+include-path variables and units with nothing to compare:
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `urec-elf-shnum-bound` | Driver/UnitRecord | notesOfElf: an extended section count not bounded by the file before the headers are read | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-elf-shstrndx-range` | Driver/UnitRecord | notesOfElf: the name table's index not checked against the count | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-map-0x-owner` | Driver/UnitRecord | mapRowOwner: an owner whose path starts with `0x` dropped | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-map-columns` | Driver/UnitRecord | mapRowOwner: a size not in its column taken for a row | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-compat-machine` | Driver/UnitRecord | elfForTarget: the ELF machine not read | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-compat-mixed` | Driver/UnitRecord | archiveCompat: an archive of 32- and 64-bit members taken for one ld skips | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-dup-members` | Driver/UnitRecord | memberRecords: two members of one name in an archive with records not refused | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-cpath-relative` | Driver/CUnit | relativeSearchPath: a relative include-path directory not seen | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `cunit-checked-bytes` | Driver/CUnit | hasCheckedBytes: a unit of labels alone taken for one with code or data | tests/lean/DriverTests `unit_record_readers` | not measured |
+
+The input and output around the link need lean-cc rebuilt. Each of
+these was applied once by hand, and the *Separate links* block of
+`tests/run.sh` was run:
+
+| Mutation (by hand) | File | Change | Rejected by tests/run.sh (*Separate links*) |
+|---|---|---|---|
+| the probe takes a record's raw options | Driver/CUnit | withReplayCpp: options the frontend refuses replaced by defaults, and replayDeps given the record's arguments | 2 failures (a record's `-o FILE` written, from an object and from an unused archive member) |
+| archive members probed before the link | Driver/Main | replayReads: an archive member's record treated as an object's | 1 failure (the unused member's record refuses the link) |
+| plain gcc lists the headers | Driver/CUnit | replayDeps: `gcc -E -I… -M`, not the frontend's command | 2 failures (headers read under `__has_feature`, in an object and in a member) |
+| no member reads after the link | Driver/Main | postLink: the included members' headers not checked | 1 failure (`-o` a member's header) |
+| a link outside the scope replays | Driver/Main | postLink: the `-pie` link replayed | 1 failure (the gone source) |
+| a model with nothing in it checked | Driver/Main | postLink: units of declarations alone checked | 2 failures (with and without the flag) |
+| `--check-image` of nothing | Driver/CheckImage | units of declarations alone checked | 1 failure (`--check-image` of them) |
+| an incompatible candidate taken | Driver/UnitRecord | findLib: a 32-bit `libfoo.a` taken | 1 failure (the 64-bit one in the next directory) |
+| an undetermined candidate taken | Driver/UnitRecord | findLib: an archive of 32- and 64-bit members taken as compatible | 1 failure (the mixed archive) |
+| an undetermined candidate scanned | Driver/UnitRecord | prescan: the candidate it cannot judge read | 1 failure (the mixed archive) |
+| each owner re-reads its archive | Driver/UnitRecord | ownersRecords: no index cache | 1 failure (3000 members not read within 60 s) |
+| the CPATH directory dropped | Driver/CUnit | recordOf: a relative `CPATH` directory not seen | 1 failure (the replay misses `v.h`) |
+
+## PR 61, Codex round 3 (separate links)
+
+The include-path variables in the record, and a map owner's archive
+found by its member. The anchors of `urec-map-section-name`,
+`urec-map-spaces` (the map now read by its columns, `mapRowOwner`) and
+`r9-drv-object-only` (`linkRefusal` with records) no longer occurred, so
+the script reported them `NOPATCH`, which it counts as a failure (its
+exit status is 1 for anything not `KILLED`); this table had listed them
+as killed from before the rewrites. They were updated to the current
+text and are killed again by their tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `urec-record-cpath` | Driver/UnitRecord | Record.encode: the compile's `C_INCLUDE_PATH` written as its `CPATH` | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-split-first` | Driver/UnitRecord | pickSplit: of several archives with the owner's member, the first taken | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-split-none` | Driver/UnitRecord | pickSplit: an owner no archive has taken to have no records, though the link has some | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-map-section-name` (updated) | Driver/UnitRecord | mapRowOwner: a row with its section name first not read | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-map-spaces` (updated) | Driver/UnitRecord | mapRowOwner: a file name with a space cut at it | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `r9-drv-object-only` (updated) | Driver/Build | linkRefusal: an object-only final link without records accepted under -fvcc-require-image-check | tests/lean/DriverTests `object_only_links` | not measured |
+
+Applied once each by hand, with lean-cc rebuilt and the *Separate links*
+block of `tests/run.sh` (and its freestanding `main` tests) run:
+
+| Mutation (by hand) | File | Change | Rejected by tests/run.sh |
+|---|---|---|---|
+| a stale replay continues | Driver/Main | postLink: a unit recompiling to another hash not refused | 3 failures (a changed value, a removed definition, a stale member of `lib.a(debug).a`) |
+| a stale replay continues, `--check-image` | Driver/CheckImage | the same, from records | 1 failure (the removed definition) |
+| the user's map not checked | Driver/Main | build's `deferred` empty | 7 failures (the map copied over `inc/h.h`, and the tests after it) |
+| the user's map may be the output | Driver/Build | checkAuxNotFinal: the deferred writes not compared | 1 failure (`-Map` naming the output) |
+| the time report written over a read | Driver/Main | main: the report written though it is one of the reads | 1 failure (the member's header changed) |
+| the time report not checked | Driver/Build | build: the report not among the writes checked | 1 failure (the link not refused) |
+| freestanding `main` late | Driver/Main | postLink: mainProblem only for units with code or data | 1 failure (a foreign `main` beside declarations) |
+| include-path variables not restored | Driver/CUnit | withReplayCpp: the replay with the link's environment | 2 failures (`CPATH`, `C_INCLUDE_PATH` at the compile only) |
+| `C_INCLUDE_PATH` from `CPATH` | Driver/CUnit | withRecordedSearchPaths: the wrong field | 1 failure (`C_INCLUDE_PATH`) |
+| `-B` after `-Wl,-L` | Driver/UnitRecord | prescan: the forwarded directories before gcc's | 1 failure (the `-B` library) |
+| any archive prefix a hit | Driver/UnitRecord | ownersRecords: a split counted without its member | 2 failures (`lib.a(debug).a` read as ambiguous) |
+| early writes allowed | Driver/Main | auxWrites: an existing dependency file not refused | 1 failure (`-MF` over a member's header) |
+
+## PR 61, Codex round 4 (separate links)
+
+The files the map says the link loaded, and GCC's dependency escaping
+read back exactly:
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `urec-map-loads-absolute` | Driver/UnitRecord | mapLoads: a `LOAD` row with a relative path not read | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `build-make-even-escape` | Driver/Build | makeWordsStep: an even run of backslashes before a space escapes it too | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `build-make-undoubled` | Driver/Build | makeWordsStep: the backslashes before an escaped space not halved | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `build-make-hash` | Driver/Build | makeWordsStep: the backslash before `#` kept | tests/lean/DriverTests `unit_record_readers` | not measured |
+
+Applied once each by hand, with lean-cc rebuilt and the *Separate links*
+block of `tests/run.sh` (and its freestanding `main` tests) run:
+
+| Mutation (by hand) | File | Change | Rejected by tests/run.sh |
+|---|---|---|---|
+| loaded DSOs not read | Driver/Main | postLink: the map's `LOAD` rows not checked for shared libraries with records | 1 failure (the DSO a linker script loads) |
+| a literal owner wins | Driver/UnitRecord | ownersRecords: an object of the owner's name taken though an archive has the member | 1 failure (`lib.a(x.o)` both) |
+| the link in the caller's locale | Driver/Build | execute: no `LC_ALL=C` for the link | 3 failures (`fr_BE` maps, the link's environment) |
+| gcc's search path in the caller's locale | Driver/UnitRecord | gccLibraryDirs: no `LC_ALL=C` | 1 failure (`-B` under `fr_BE`) |
+| the report written while reads are unknown | Driver/Main | main: `Timing.readsKnown` ignored | 2 failures (a dependency file that is the time report, with and without a member's header) |
+| deferred aliases not checked | Driver/Build | build: no `checkDeferredAliases` | 2 failures (the same two) |
+| the map after publishing | Driver/Build | build: the user's map written after the rename | 1 failure (an unwritable map replaced the output) |
+| the private map for every link | Driver/Main | readsMap: also for a link outside the check's scope | 1 failure (`-pie -Wl,-M`) |
+| unresolved replay reads accepted | Driver/Main | recordedReads: a listed file that does not exist accepted | survived: no name GCC writes is misread by `makeWords` now, so no test reaches it; the check is kept so that one that is fails closed (as in `inputReads`) |
+
+The time report after a failed probe (a header an earlier probe found)
+is protected twice, by the reads kept as each probe succeeds and by
+`Timing.readsKnown`; each alone keeps the test passing.
+
+## PR 61, Codex round 5 (separate links)
+
+GCC's LTO partition objects, which the map loads and gcc removes:
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `urec-ltrans-any-dir` | Driver/UnitRecord | isLtransTemp: an ltrans name in any directory taken for gcc's temporary | tests/lean/DriverTests `unit_record_readers` | not measured |
+| `urec-ltrans-no-number` | Driver/UnitRecord | isLtransTemp: an ltrans name without its partition number accepted | tests/lean/DriverTests `unit_record_readers` | not measured |
+
+Applied once each by hand, with lean-cc rebuilt and the *Separate links*
+block of `tests/run.sh` (and its freestanding `main` tests) run:
+
+| Mutation (by hand) | File | Change | Rejected by tests/run.sh |
+|---|---|---|---|
+| resolved inputs not reads | Driver/Main | replayReads: the pre-scan's files left out | 2 failures (`-Map=libf.a`, a map over a thin archive's member; the two after them follow from the replaced inputs) |
+| an ltrans object refused | Driver/Main | postLink: GCC's removed LTO partition not accepted | 1 failure (lean-cc with `gcc -flto`) |
+| reads known before the link | Driver/Main | build's `readsAfterLink` false | 1 failure (a time report over a member's header, the link refused before the members' probes) |
+| foreign members read | Driver/UnitRecord | memberNotes: a 32-bit member given to the 64-bit reader | 1 failure (an explicit archive with an unused 32-bit member) |
+| a gone member read | Driver/UnitRecord | memberNotes: a thin member's missing file read | 1 failure (a gone, unneeded member) |
+| plans not cached | Driver/Build | gccWritesIn: no cache | 2 failures (a plain `-c` asked `gcc -###` twice, a checked link five times) |
+
+## PR 61 rebased onto PR #43 (separate links)
+
+The separate-link check on PR #43's single publication path: the user's
+map is copied in `build`'s `beforePublish`, after the checks and before
+`Staging.publish`; only a link the check reads is staged (`stage` is
+`exe && unchecked.isNone`, and the in-place output's stamp is taken for
+any other link). The replay's private directory is made by the driver's
+`mkTempDir`, in the stable root (`CUnit.withReplayCpp`'s `scratch`); the
+frontend's guard against the dependency variables, which PR #43 added,
+sees them unset in a replay, whose preprocessor unsets them
+(`CUnit.replayGetEnv`); the post-link check of the writes uses the plan
+made before the staging, so each gcc plan is still asked for once.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cunit-replay-env-guard` | Driver/CUnit | replayGetEnv: the dependency variables passed through | tests/lean/DriverTests `replay_env` | tests/run.sh (the replay under `SUNPRO_DEPENDENCIES`) |
+
+Applied once each by hand, with lean-cc rebuilt and the *Separate links*
+block of `tests/run.sh` (and its freestanding `main` tests) run:
+
+| Mutation (by hand) | File | Change | Rejected by tests/run.sh |
+|---|---|---|---|
+| map not a deferred write | Driver/Main | build's `deferred` empty | 12 failures (a map over a header the check reads; the replaced header fails the replays after it) |
+| map not checked against the output | Driver/Build | checkAuxNotFinal: no `deferred` | 1 failure (`-Map` naming the output) |
+| time report not a write | Driver/Build | extraWrites: no time report | 2 failures (`--time-report` over a member's header, after a failed probe) |
+| time report written over a read | Driver/Main | the report's read check dropped | 1 failure (`--time-report` over a member's header) |
+| link locale inherited | Driver/Build | the link step without `LC_ALL=C` | 3 failures (`LC_ALL=fr_BE`, `-B` under `fr_BE`, the link's environment) |
+| deferred aliases unchecked | Driver/Build | checkDeferredAliases not run | 1 failure (`-MF` and `--time-report` naming one file) |
+| map after publication | Driver/Build | beforePublish after `Staging.publish` | 1 failure (a map that cannot be written changes the output) |
+| private map always | Driver/Main | readsMap: also for a link outside the check's scope | 1 failure (`-pie -Wl,-M`) |
+| reads known before the link | Driver/Main | build's `readsAfterLink` false | 1 failure (a time report before the members' probes) |
+| plans not cached | Driver/Build | gccWritesIn: no cache | 2 failures (`gcc -###` twice for `-c`, five times for a checked link) |
+| post-link writes of the staged plan | Driver/Build | refuseOverwrites on the staged plan, not `p₀` | 1 failure (a checked link asked `gcc -###` twice) |
+| replay scratch in TMPDIR | Driver/CUnit | withReplayCpp: `mktemp -t`, not `scratch` | 1 failure (the replay's directory in an unstable `TMPDIR`) |
+| replay under the dependency guard | Driver/CUnit | compileRecorded: frontendSlice1 with the real environment | 1 failure (a replay under `SUNPRO_DEPENDENCIES`) |
+| unstaged output stamp not taken | Driver/Main | `before` only for a link without units | 1 failure (a `-pie` linker query over an earlier output) |
+
 **After PR #69 (switch).** `Slice1.compStmt` had no case for `switch`,
 `case`, `default` (or `label`), so a structure or union operation in a
 `switch` went unchecked; it now reaches them.

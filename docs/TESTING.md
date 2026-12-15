@@ -903,10 +903,12 @@ keep the dependency information gcc's gives and rebuild after a header
 changes (Autoconf and Meson only: Automake's `.deps`, Ninja's deps log;
 CMake writes no `-MD` files for a compiler it does not identify, so its
 dependency tracking is not compared), and both programs must pass
-the linked-image check (`lean-cc --check-image --c-unit`: a build system
-links in an invocation that compiles no C, which the driver notes but does
-not check itself; the projects are linked with
-`-no-pie -Wl,-z,now -Wl,--emit-relocs` so that the check can read them).
+the linked-image check. The driver runs it on the build system's link,
+from the unit records of lean-cc's objects (docs/DRIVER.md, *Checking
+separate links*). The harness runs it again from the records alone
+(`lean-cc --check-image=FILE`) and against the sources
+(`--check-image --c-unit`). The projects are linked with
+`-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them.
 
 Two tool defaults need what the slice or the backend does not have yet.
 The default is tried first, and must fail as an expected rejection; then

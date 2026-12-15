@@ -8,6 +8,7 @@ import Driver.CUnit
 import Driver.Build
 import Driver.CheckImage
 import Driver.CLinkCheck
+import Driver.UnitRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 
@@ -333,10 +334,12 @@ def objectOnly (args : List String) : Option Bool := (ok args).map uncheckedFina
 
 /-- **A final link with no C compiled here under
 `-fvcc-require-image-check`** (PR 21's ninth and tenth reviews), decided
-from the build plan: the driver does not know the units of what it links
-(objects, an object of `lean-cc -r`, archives, `-l` libraries, assembly
-of `lean-cc -S`), so it cannot check the image and refuses the link;
-without the flag it links (with a note, `uncheckedFinalNote`). A link
+from the build plan: unless the pre-scan finds unit records in its
+inputs (objects, an object of `lean-cc -r`, archives, `-l` libraries,
+assembly of `lean-cc -S`; `UnitRecord.prescan`, run by the driver, so
+not here), it has no unit to check and refuses the link; without the
+flag it links (with a note, `uncheckedFinalNote`). With records, it is a
+checked link (`linkRefusal o true`). A link
 with a C source, a partial link, `-c`, `-S`, `-E`, the queries and an
 invocation with no items link no unchecked executable. -/
 theorem object_only_links : True := by
@@ -1349,4 +1352,200 @@ theorem aligned_member_at : True := by
   run_tac expectEq (alignedLines "struct s { int aligned; } g; int f(void) { _Alignas(8) int q = 0; return q; }") []
   run_tac expectEq (alignedLines "struct s f(); int g(void) { int aligned __attribute__((aligned(8))) = 1; return 0; }") []
   run_tac expectEq (alignedLines "struct s { _Alignas(4) int x; } g;" (sys := "t.c")) []
+  trivial
+
+/-! Separate links (#57): a unit record reads back as written
+(`UnitRecord.encode`, `decode`), a malformed one is refused, and the
+assembly lean-cc writes for it (`noteAsm`) is found again in that
+assembly (`notesOfAsm`, the pre-scan of `.s` inputs); a final link whose
+inputs carry records is decided as a link of C (`linkRefusal o true`);
+and a record names the working directory only when one of its paths is
+relative (`CUnit.relativeIn`). -/
+def sampleRecord : UnitRecord.Record :=
+  { path := "src/a.c", canonical := "/w/src/a.c", cwd := "/w", tag := "a_0123", hash := "00ff00ff00ff00ff",
+    std := "c99", noWarnings := true, cppArgs := ["-I", "inc", "-DX=1 2", ""] }
+
+def linkRefWith (args : List String) (records : Bool) : Option Bool :=
+  (ok args).map fun o => (linkRefusal o records).isSome
+
+theorem unit_records : True := by
+  run_tac expectEq (UnitRecord.decode sampleRecord.encode).toOption (some sampleRecord)
+  run_tac expectEq (UnitRecord.decode { sampleRecord with noWarnings := false, cppArgs := [] }.encode).toOption (some { sampleRecord with noWarnings := false, cppArgs := [] })
+  -- Truncated, an unknown format, a wrong argument count, an empty tag.
+  run_tac expectEq ((UnitRecord.decode (sampleRecord.encode.dropEnd 1).toString).toOption.isNone) true
+  run_tac expectEq ((UnitRecord.decode ("vcc-unit-0" ++ (sampleRecord.encode.drop 10).toString)).toOption.isNone) true
+  run_tac expectEq (UnitRecord.decode { sampleRecord with cppArgs := ["x"] }.encode).toOption.isSome true
+  run_tac expectEq ((UnitRecord.decode (sampleRecord.encode ++ "extra\x00")).toOption.isNone) true
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with tag := "" }.encode).toOption.isNone) true
+  run_tac expectEq ((UnitRecord.decode "").toOption.isNone) true
+  run_tac (expectEq (UnitRecord.notesOfAsm ("\t.text\nf:\n\tret\n" ++ UnitRecord.noteAsm sampleRecord.encode))
+    [sampleRecord.encode])
+  run_tac expectEq (UnitRecord.notesOfAsm "\t.text\nf:\n\tret\n") []
+  run_tac expectEq (UnitRecord.hex16 (UnitRecord.fnv1a64 "")) "cbf29ce484222325"
+  run_tac expectEq (UnitRecord.hex16 (UnitRecord.fnv1a64 "a")) "af63dc4c8601ec8c"
+  -- With records, a final link of objects alone is a checked link: not
+  -- refused under -fvcc-require-image-check, but held to the check's
+  -- scope like a link of C compiled here.
+  run_tac (expectEq ([["a.o"], ["-lfoo"], ["x.s"], ["-nostdlib", "a.o"]].map fun a =>
+      linkRefWith ("-fvcc-require-image-check" :: a) true) [some false, some false, some false, some false])
+  run_tac expectEq (linkRefWith ["-fvcc-require-image-check", "-static", "a.o"] true) (some true)
+  run_tac expectEq (linkRefWith ["-nostdlib", "-pie", "a.o"] true) (some true)
+  run_tac expectEq (linkRefWith ["-nostdlib", "-pie", "a.o"] false) (some false)
+  -- The working directory is recorded only when a path reads against it.
+  run_tac (expectEq ([["-I", "inc"], ["-I", "/inc"], ["-Iinc"], ["-I/inc"], ["-include", "h.h"], ["-include", "/h.h"],
+      ["-D", "-Iinc"], ["-DX", "-Iinc"], []].map CUnit.relativeIn) [true, false, true, false, true, false, false, true, false])
+  trivial
+
+/-! PR 61's first review: the readers of unit records. A note in an ELF
+file with extended section numbering (`e_shnum` 0, `e_shstrndx`
+`SHN_XINDEX`, the real values in section header 0) is read; a thin
+archive's reference into a regular archive (`/NAMEOFFSET:MEMBEROFFSET`)
+is a nested member; the files of a linker map's input sections are read
+(`mapOwners`, which also keeps spaces in paths and skips output sections
+and fill); and the replay's preprocessor runs in the recorded directory,
+with the dependency-output variables cleared (`replayCppScript`). -/
+def leBytes (n w : Nat) : List UInt8 := (List.range w).map fun i => (n / 256 ^ i % 256).toUInt8
+
+/-- A relocatable ELF file whose only note section holds the descriptor
+`d`, with extended section numbering when `ext`. -/
+def elfWithNote (d : String) (ext : Bool) (xcount : Nat := 3) (xstrndx : Nat := 2) : ByteArray := Id.run do
+  let desc := d.toUTF8.toList
+  let pad (l : List UInt8) := l ++ List.replicate ((4 - l.length % 4) % 4) 0
+  let note := leBytes 4 4 ++ leBytes desc.length 4 ++ leBytes 1 4 ++ [86, 67, 67, 0] ++ pad desc
+  let strtab := [0] ++ ".note.vcc.unit".toUTF8.toList ++ [0]
+  let noteOff := 64 + 3 * 64
+  let strOff := noteOff + note.length
+  let hdr := [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1] ++ List.replicate 9 0 ++ leBytes 1 2 ++ leBytes 62 2 ++
+    leBytes 1 4 ++ leBytes 0 8 ++ leBytes 0 8 ++ leBytes 64 8 ++ leBytes 0 4 ++ leBytes 64 2 ++
+    leBytes 0 2 ++ leBytes 0 2 ++ leBytes 64 2 ++ leBytes (if ext then 0 else 3) 2 ++
+    leBytes (if ext then 0xffff else 2) 2
+  let sh (name ty off size link : Nat) :=
+    leBytes name 4 ++ leBytes ty 4 ++ leBytes 0 8 ++ leBytes 0 8 ++ leBytes off 8 ++ leBytes size 8 ++
+      leBytes link 4 ++ leBytes 0 4 ++ leBytes 0 8 ++ leBytes 0 8
+  let sh0 := if ext then sh 0 0 0 xcount xstrndx else sh 0 0 0 0 0
+  return ⟨(hdr ++ sh0 ++ sh 1 7 noteOff note.length 0 ++ sh 0 3 strOff strtab.length 0 ++ note ++ strtab).toArray⟩
+
+def arHeader (name : String) (size : Nat) : List UInt8 :=
+  let field (s : String) (n : Nat) := (s ++ String.ofList (List.replicate (n - s.length) ' ')).toUTF8.toList
+  field name 16 ++ field "0" 12 ++ field "0" 6 ++ field "0" 6 ++ field "644" 8 ++ field (toString size) 10 ++ [0x60, 0x0a]
+
+/-- A thin archive whose one member is the member at offset 94 of the
+regular archive `reg.a` (GNU `ar -T` of an archive). -/
+def thinNested : ByteArray :=
+  let long := "reg.a/\n".toUTF8.toList
+  ⟨("!<thin>\n".toUTF8.toList ++ arHeader "//" long.length ++ long ++ [0x0a] ++ arHeader "/0:94" 100).toArray⟩
+
+/-- Lines of a map GNU ld 2.39 wrote (`-Map`), as it prints them: a
+discarded section whose long name has a line of its own, the memory
+configuration, an output section, input sections (one of an object whose
+relative path starts with `0x`, one of a size of more than 10 digits),
+fill, a symbol, and an assignment. -/
+def sampleMap : String := "\n".intercalate [
+  "Archive member included to satisfy reference by file (symbol)", "",
+  "lib.a(g.o)                    m.o (g)", "",
+  "Discarded input sections", "", " .note.GNU-stack",
+  "                0x0000000000000000        0x0 0xab.o", "",
+  "Memory Configuration", "", "Name             Origin             Length             Attributes",
+  "*default*        0x0000000000000000 0xffffffffffffffff", "",
+  "Linker script and memory map", "", "LOAD m.o",
+  "                [!provide]                        PROVIDE (__executable_start = SEGMENT_START (\"text-segment\", 0x400000))",
+  ".text           0x0000000000401020      0x124",
+  " .text          0x0000000000401106       0x1d m.o",
+  "                0x0000000000401106                main",
+  " *fill*         0x0000000000401055        0xb ",
+  " .text.a_very_long_section_name_here",
+  "                0x0000000000401139        0xb lib.a(g.o)",
+  " .text          0x0000000000401144        0xb dir with space/b.o",
+  " .bss           0x0000000000404040 0x123456789a big.o", ""]
+
+/-- The message of an error, or empty. -/
+def errOf {α : Type} : Except String α → String
+  | .error e => e
+  | .ok _ => ""
+
+/-- A compiled unit of one `.text` piece with the directives `ds`. -/
+def unitWith (ds : List VerifiedCC.Target.Link.SDir) : VerifiedCC.Target.ImageCheck.CompiledUnit :=
+  { name := "u", pieces := [{ kind := .text, dirs := ds }], defs := [] }
+
+theorem unit_record_readers : True := by
+  run_tac expectEq (UnitRecord.notesOfElf (elfWithNote "vcc-unit-1\x00" false)).toOption (some ["vcc-unit-1\x00"])
+  run_tac expectEq (UnitRecord.notesOfElf (elfWithNote "vcc-unit-1\x00" true)).toOption (some ["vcc-unit-1\x00"])
+  run_tac expectEq ((UnitRecord.members thinNested).toOption.map (·.map fun m => (m.name, m.nested))) (some [("reg.a", some 94)])
+  run_tac (expectEq ((UnitRecord.mapOwners sampleMap).toOption.map (·.toList.mergeSort (· ≤ ·)))
+    (some ["0xab.o", "big.o", "dir with space/b.o", "lib.a(g.o)", "m.o"]))
+  run_tac (expectEq (CUnit.replayCppScript "/w/it's" "gcc")
+    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\ncd -- '/w/it'\\''s' || exit 1\nexec 'gcc' \"$@\"\n")
+  -- PR 61's second review. An extended section count is bounded by the
+  -- file, and the name table's index by the count, before any header is
+  -- read.
+  run_tac expectEq (errOf (UnitRecord.notesOfElf (elfWithNote "vcc-unit-1\x00" true (xcount := 1000)))) "the section header table is outside the file"
+  run_tac expectEq (errOf (UnitRecord.notesOfElf (elfWithNote "vcc-unit-1\x00" true (xstrndx := 7)))) "the section name table's index is out of range"
+  -- A map row that is not as ld prints one (the size not aligned to its
+  -- column), and a map without input sections, cannot be read.
+  run_tac expectEq ((UnitRecord.mapOwners (sampleMap ++ " .text          0x0000000000401106 0x1d x.o\n")).toOption) none
+  run_tac expectEq ((UnitRecord.mapOwners "LOAD a.o\n").toOption) none
+  -- Libraries ld cannot link are told from their bytes.
+  run_tac expectEq (UnitRecord.elfForTarget (elfWithNote "x" false)) true
+  run_tac expectEq (UnitRecord.elfForTarget ((elfWithNote "x" false).set! 18 3)) false
+  run_tac expectEq (UnitRecord.elfForTarget ((elfWithNote "x" false).set! 4 1)) false
+  run_tac expectEq ([[], [true, true], [false], [true, false]].map UnitRecord.archiveCompat) [some true, some true, some false, none]
+  -- Two members of one name in an archive with records cannot be told
+  -- apart by the map.
+  run_tac expectEq ((UnitRecord.memberRecords "l.a" "c.o" #[("c.o", ["r1"]), ("c.o", ["r2"]), ("x.o", [])]).toOption) none
+  run_tac expectEq ((UnitRecord.memberRecords "l.a" "c.o" #[("c.o", []), ("c.o", []), ("x.o", [])]).toOption) (some [])
+  run_tac expectEq ((UnitRecord.memberRecords "l.a" "c.o" #[("c.o", ["r1"]), ("x.o", ["r2"])]).toOption) (some ["r1"])
+  -- An include-path variable with a relative directory (an empty element
+  -- is the current one) makes the record keep the working directory.
+  run_tac expectEq (["inc", "/a:/b", "/a::/b", "", "/a:b"].map CUnit.relativeSearchPath) [true, false, true, false, true]
+  -- A unit whose pieces hold only labels has nothing to compare.
+  run_tac expectEq (CUnit.hasCheckedBytes []) false
+  run_tac expectEq (CUnit.hasCheckedBytes [unitWith [⟨.label "f", 0⟩]]) false
+  run_tac expectEq (CUnit.hasCheckedBytes [unitWith [⟨.label "f", 0⟩, VerifiedCC.Target.Link.blank 4]]) true
+  -- PR 61's third review. A record keeps the compile's CPATH and
+  -- C_INCLUDE_PATH, each in its own field.
+  run_tac (expectEq (UnitRecord.decode { sampleRecord with cpath := "inc:/x", cIncludePath := "" }.encode).toOption
+    (some { sampleRecord with cpath := "inc:/x", cIncludePath := "" }))
+  run_tac (expectEq (UnitRecord.decode { sampleRecord with cpath := "", cIncludePath := "ci" }.encode).toOption
+    (some { sampleRecord with cpath := "", cIncludePath := "ci" }))
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with cpath := "a" }.encode).toOption.map (·.cIncludePath)) (some "")
+  -- A map owner ARCHIVE(MEMBER) is the member of the one archive that
+  -- has it; with several, or none when the link has records, refused.
+  run_tac expectEq ((UnitRecord.pickSplit "l.a(d).a(h.o)" [("l.a(d).a", ["r"])] true).toOption) (some ["r"])
+  run_tac expectEq ((UnitRecord.pickSplit "l.a(d).a(h.o)" [("l.a", []), ("l.a(d).a", ["r"])] true).toOption) none
+  run_tac expectEq ((UnitRecord.pickSplit "l.a(d).a(h.o)" [("l.a", []), ("l.a(d).a", [])] false).toOption) none
+  run_tac expectEq ((UnitRecord.pickSplit "l.a(h.o)" [] true).toOption) none
+  run_tac expectEq ((UnitRecord.pickSplit "l.a(h.o)" [] false).toOption) (some [])
+  -- PR 61's fourth review: the files the map says the link loaded (a
+  -- linker script's shared library among them).
+  run_tac (expectEq (UnitRecord.mapLoads "Linker script and memory map\n\nLOAD a.o\nLOAD dir with space/libfs.so\nSTART GROUP\nLOAD /l/libc.so.6\nEND GROUP\n .text 0x0 0x0 LOAD x.o\n")
+    #["a.o", "dir with space/libfs.so", "/l/libc.so.6"])
+  -- GCC's dependency escaping read back exactly (`makeWords`). A
+  -- backslash before an escaped space is doubled (`a\ b.h` is written
+  -- `a\\\ b.h`); 2N backslashes before a blank end the word with N;
+  -- `\#` keeps the backslashes before it but one; `$$` is `$`; other
+  -- backslashes are themselves.
+  run_tac expectEq (makeWords "t: a\\\\\\ b.h") ["t:", "a\\ b.h"]
+  run_tac expectEq (makeWords "t: a\\\\ b.h") ["t:", "a\\", "b.h"]
+  run_tac expectEq (makeWords "t: a\\\\\\#b.h c$$$$d \\x\\") ["t:", "a\\\\#b.h", "c$$d", "\\x\\"]
+  run_tac expectEq (makeWords "t: a$ b") ["t:", "a$", "b"]
+  -- PR 61's fifth review: GCC's LTO partition objects in its temporary
+  -- directory, and nothing else.
+  run_tac (expectEq (["/tmp/cc9mp1RK.ltrans0.ltrans.o", "/tmp/ccAb12Cd.ltrans12.ltrans.o", "/tmp/cc9mp1RK.ltrans.ltrans.o",
+      "/var/tmp/cc9mp1RK.ltrans0.ltrans.o", "/tmp/cc9mp1R.ltrans0.ltrans.o", "/tmp/xx9mp1RK.ltrans0.ltrans.o",
+      "/tmp/cc9mp1RK.ltrans0.o", "/tmp/sub/cc9mp1RK.ltrans0.ltrans.o", "cc9mp1RK.ltrans0.ltrans.o"].map
+      (UnitRecord.isLtransTemp "/tmp/"))
+    [true, true, false, false, false, false, false, false, false])
+  trivial
+
+private def allSet : String → IO (Option String) := fun _ => pure (some "x")
+
+/-- The replay's frontend sees the dependency variables unset
+(`CUnit.replayGetEnv`; its preprocessor unsets them), so the guard PR #43
+added to `frontendSlice1` does not refuse it; other variables are as
+given. -/
+theorem replay_env : True := by
+  run_tac do expectEq (← CUnit.replayGetEnv allSet "SUNPRO_DEPENDENCIES") none
+  run_tac do expectEq (← CUnit.replayGetEnv allSet "DEPENDENCIES_OUTPUT") none
+  run_tac do expectEq (← CUnit.replayGetEnv allSet "PATH") (some "x")
+  run_tac do expectEq (← depEnvSet (CUnit.replayGetEnv allSet)) none
   trivial

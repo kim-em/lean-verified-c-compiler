@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Frontend
+import Driver.UnitRecord
+import Std.Async.System
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Target.ImageCheck
 import VerifiedCC.Target.Open
@@ -97,6 +99,183 @@ pipeline, or say why it cannot be. -/
 def compileC (path : String) : IO (Except String Backend.X64.Obj) :=
   return (← compileCSrc path).map (·.2)
 
+/-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
+
+/-- Does a path among the preprocessor arguments `args` (an `-I` directory
+or an `-include` file) read against the working directory? -/
+def relativeIn : List String → Bool
+  | [] => false
+  | a :: rest =>
+    if a == "-I" || a == "-include" then
+      match rest with
+      | v :: rest' => !v.startsWith "/" || relativeIn rest'
+      | [] => false
+    else if a == "-D" || a == "-U" then
+      match rest with
+      | _ :: rest' => relativeIn rest'
+      | [] => false
+    else if a.startsWith "-I" && a.length > 2 then !(dropS a 2).startsWith "/" || relativeIn rest
+    else relativeIn rest
+
+/-- The include-path variables the frontend reads (`ExternalCpp.probe`:
+`CPATH`, `C_INCLUDE_PATH`), whose directories it passes to its
+preprocessor, which reads them against its working directory. -/
+def includePathVars : List String := ["CPATH", "C_INCLUDE_PATH"]
+
+/-- Does a directory of the search-path value `v` (`ExternalCpp.splitSearchPath`:
+an empty element is the current directory) read against the working
+directory? -/
+def relativeSearchPath (v : String) : Bool :=
+  (CFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
+
+/-- The record of the unit compiled from `path` (as given) with the driver
+options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
+frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
+preprocessor arguments). The working directory is recorded only when
+a path the compile reads against it is relative: the source's, one of
+the options' (`relativeIn`), or a directory of an include-path variable
+(`includePathVars`, `relativeSearchPath`; PR 61's second review),
+whose values the record keeps for the replay (PR 61's third review);
+otherwise it is `/`, so that the output does not depend on the
+directory it is compiled in. -/
+def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Record := do
+  let cpath := (← IO.getEnv "CPATH").getD ""
+  let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
+  let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath
+  let cwd ← if !path.startsWith "/" || relativeIn o.cppArgs.toList || envRelative then
+      (·.toString) <$> IO.currentDir else pure "/"
+  pure { path, canonical := ← canonical path, cwd, tag,
+         hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
+         noWarnings := o.cppFlags.contains "-w", cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+
+/-- A path of a record, read against the record's working directory. -/
+def underCwd (cwd p : String) : String := if p.startsWith "/" then p else cwd ++ "/" ++ p
+
+/-- `s` quoted for the POSIX shell. -/
+def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
+
+/-- The environment variables with which GCC's preprocessor writes a
+dependency file that no option names (`Driver.depEnvVars`): cleared for
+the replay's preprocessor (PR 61's first review), so that a replay
+writes nothing. -/
+def replayClearedEnv : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
+
+/-- The script through which the replay runs the frontend's external
+preprocessor `cc` (`CFrontend.Options.hostCC`): in the recorded working
+directory `cwd`, with `replayClearedEnv` cleared, so that the source path
+and the arguments, passed as they were spelled, read as they did at the
+compile (`-include` looking in the working directory first, `__FILE__`
+spelled as given; PR 61's first review). lean-c-frontend's options have
+no working directory, so the directory is set by the program it runs; the
+driver's own directory does not change. -/
+def replayCppScript (cwd cc : String) : String :=
+  "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
+    s!"cd -- {shQuote cwd} || exit 1\nexec {shQuote cc} \"$@\"\n"
+
+/-- The frontend's options for the record `r`: its options decoded and
+validated as the driver validates a compile's (`frontendOptions`, the
+frontend's allowlist), or why they are not ones it takes. Nothing of a
+record reaches a subprocess but through these (PR 61's second review). -/
+def replayOptions (r : UnitRecord.Record) : Except String CFrontend.Options :=
+  frontendOptions { cppArgs := r.cppArgs.toArray,
+                    std := if r.std.isEmpty then none else some r.std,
+                    cppFlags := if r.noWarnings then #["-w"] else #[] }
+
+/-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
+the record `r` has them (unset when empty), which the frontend's probe
+reads from the driver's environment (`ExternalCpp.probe`), and restored
+afterwards: the replay searches the directories its compile did (PR 61's
+third review). The host compiler's processes never see them
+(`ExternalCpp.childEnv`). -/
+def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : IO α := do
+  let saved ← includePathVars.mapM fun v => return (v, ← IO.getEnv v)
+  let set (v : String) (val : Option String) : IO Unit :=
+    match val with
+    | some x => if x.isEmpty then Std.Async.System.unsetEnvVar v else Std.Async.System.setEnvVar v x
+    | none => Std.Async.System.unsetEnvVar v
+  try
+    set "CPATH" (some r.cpath)
+    set "C_INCLUDE_PATH" (some r.cIncludePath)
+    act
+  finally
+    for (v, val) in saved do set v val
+
+/-- Run `k` with the frontend's options for the record `r` (`replayOptions`),
+its preprocessor the replay's (`replayCppScript`, written in a private
+directory that `scratch` makes, removed after `k`) and the include-path
+variables the record's (`withRecordedSearchPaths`), or say why the
+record's options are not ones the frontend takes. The driver's `scratch`
+is `Driver.mkTempDir`, which makes it in the stable root as every scratch
+directory of the build (PR #43's fourth review), so that neither the
+script run nor the recursive removal is in a directory another user can
+change. -/
+def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
+    (k : CFrontend.Options → IO (Except String α)) : IO (Except String α) := do
+  let fo ← match replayOptions r with
+    | .ok fo => pure fo
+    | .error e => return .error e
+  let dir ← scratch
+  try
+    -- Named as the compiler it runs, which the frontend's diagnostics name.
+    let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
+    IO.FS.writeFile script (replayCppScript r.cwd fo.hostCC)
+    IO.setAccessRights script { user := { read := true, write := true, execution := true } }
+    withRecordedSearchPaths r (k { fo with hostCC := script })
+  finally
+    IO.FS.removeDirAll dir
+
+/-- The environment as the replay's frontend sees it (`getEnv`, with
+`replayClearedEnv` unset): its preprocessor (`replayCppScript`) unsets
+those before it runs the compiler, so a dependency variable the user set
+writes no file there, and the frontend's guard against them
+(`frontendSlice1`, `depEnvSet`) does not refuse the replay (PR #43 added
+the guard; the replay already clears them). -/
+def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Option String) :=
+  if replayClearedEnv.contains v then pure none else getEnv v
+
+/-- Recompile the unit of the record `r` as it was compiled: elaborated
+with its frontend options, as spelled, by a preprocessor running in its
+working directory (`withReplayCpp`), and compiled with its recorded tag
+(not a fresh `uniqueTag`: the anchors in the image carry that one). The
+elaborated source, the compiled unit, and whether its printed assembly
+has the recorded hash (when not, the source, a header or an option
+changed since the compile: a diagnostic only, the image decides). -/
+def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
+    IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
+  withReplayCpp scratch r fun fo => do
+    match ← frontendSlice1 fo r.path (replayGetEnv fun v => IO.getEnv v) with
+    | .error e => return .error e
+    | .ok p =>
+      return (compileProgram r.path r.tag p).map fun ob =>
+        (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
+
+/-- The dependency listing (a make rule, `-M`) of the replay of the record
+`r`: the frontend's own preprocessing command for it
+(`ExternalCpp.cppArgs`: its predefined macros, `__has_feature` and the
+rest, its include search, its `-include` files), run by the replay's
+preprocessor in the recorded directory (`withReplayCpp`), with `-M`
+added, so that it lists the files the replay reads (PR 61's second
+review), or why it cannot be had. -/
+def replayDeps (scratch : IO String) (r : UnitRecord.Record) : IO (Except String String) :=
+  withReplayCpp scratch r fun fo => do
+    match ← CFrontend.ExternalCpp.probeChecked fo with
+    | .error d => return .error s!"the frontend's preprocessor probe failed: {d.message} [{d.id}]"
+    | .ok checked =>
+      let args := CFrontend.ExternalCpp.cppArgs checked.env fo r.path ++ #["-M", "-MT", "lean-cc-reads"]
+      match ← CFrontend.ExternalCpp.runCapture checked.env.compiler args with
+      | .error e => return .error e
+      | .ok out =>
+        if out.exitCode != 0 then return .error s!"its preprocessor failed: {out.stderr.trimAscii}"
+        return .ok out.stdout
+
+/-- The refusal of the image `out` for the recorded unit `d` whose
+recompiled assembly does not hash as its record says: the image holds the
+object's bytes as compiled then, and a definition the source has lost
+since would be taken for foreign code by a check against the recompiled
+unit (PR 61's third review). -/
+def staleMessage (out : String) (d : UnitRecord.Record) : String :=
+  s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled, so the image's bytes of it cannot all be checked; rebuild the object from {d.path}"
+
 /-- The interface of the C units `srcs` (elaborated source and unit tag,
 in link order) with the environment (`Open.ifaceOf`, the statements'
 `Main.ifaceOf`). -/
@@ -118,6 +297,13 @@ def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.Compiled
   pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }
   defs := o.defs
   writable := o.writable
+
+/-- Does a unit among `us` have code or data that the linked-image check
+compares with the image (a piece with a directive of nonzero size)? A
+unit of declarations alone has none, so a check of it alone compares
+nothing (PR 61's second review). -/
+def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
+  us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
 
 /-- The foreign functions the units `ps` call, with their contracts'
 arities: the target interface's external functions (`Open.extOf`: the
