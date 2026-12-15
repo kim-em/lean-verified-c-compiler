@@ -64,6 +64,8 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | builtin {b e ty k n w s v n₁ r} : MR X G ρ m k n [] (some ⟨.int w s, v⟩) n₁ → BitOps.bitExpr? b v = some r →
       Own (.op (.builtin b ⟨[e]⟩) ty [k]) n [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)]
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- `__builtin_trap()`, unfolded: its own code is the `trap`. -/
+  | trap {ty n} : Own (.op (.builtin .trap ⟨[]⟩) ty []) n [.trap] none n
   | logNot {e ty k n v n₁ cc cv n₂} : MR X G ρ m k n [] (some v) n₁ → CondR v n₁ cc cv n₂ →
       Own (.op (.logNot e) ty [k]) n (cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -725,7 +727,8 @@ theorem dec_unfold {nd ty c l es lo code P} (hk : C.kidsOf nd = some es) (hg : G
       Decomp L a X G Y ρ m (.op nd ty (es.map .src)) lo code P) :
     Decomp L a X G Y ρ m (.src (.mk nd ty c l)) lo code P := by
   obtain ⟨hn, hes, hseq⟩ := ge_node hg hk
-  refine Decomp.pre (.single (RStep.red (C.Red.unfold hk))) (d (.op hn hseq fun k hk' => ?_) (.op ⟨c, l, ht⟩ fun k hk' => ?_))
+  refine Decomp.pre (.single (RStep.red (C.Red.unfold hk))) (d (.op hn hseq (fun k hk' => ?_) fun h => by subst h; simp [C.kidsOf, C.builtinKids] at hk; subst hk; rfl)
+    (.op ⟨c, l, ht⟩ fun k hk' => ?_))
   · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (hes e he)
   · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'; exact .src (srcT_kids ht hk e he)
 
@@ -805,6 +808,7 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
   | _, _, _, _, _, .builtin h hb, _, hg, ht => dec_unfold (kidsOf_bitExpr hb) hg ht fun gg tt =>
     dec_builtin (.src h) hb (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .unreachable, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, .trap, _, hg, ht => dec_unfold rfl hg ht fun gg tt => Decomp.own .trap gg tt
   | _, _, _, _, _, .logNot h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_logNot (.src h) hc' (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .toBool h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -968,6 +972,7 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
   | _, _, _, _, _, .logNotReady hr hn, _, hg, ht => Decomp.own (.logNotReady hr hn) hg ht
   | _, _, _, _, _, .toBool h hc', _, hg, ht => dec_toBool h hc' (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, .toBoolReady hr hn, _, hg, ht => Decomp.own (.toBoolReady hr hn) hg ht
+  | _, _, _, _, _, .trap, _, hg, ht => Decomp.own .trap hg ht
   | _, _, _, _, _, .arith ha hb hs hk har, _, hg, ht =>
     dec_arith ha hb hs hk har (fun h1 h2 h3 => MR.decomp ha h1 h2 h3) (fun h1 h2 h3 => MR.decomp hb h1 h2 h3) hg ht
   | _, _, _, _, _, .cmpPtr ha hb hs, _, hg, ht =>

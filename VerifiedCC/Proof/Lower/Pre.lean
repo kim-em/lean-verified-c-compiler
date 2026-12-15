@@ -20,7 +20,7 @@ open VerifiedCC.IR VerifiedCC.Compile
 
 theorem scopesIn_of_binders {S : List SlotId} :
     ∀ s : Lc.Stmt, (∀ x ∈ s.binders, x ∈ S) → Linearise.ScopesIn S s
-  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ => trivial
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => trivial
   | .seq a b, h | .ite _ a b, h =>
     ⟨scopesIn_of_binders a fun x hx => h x (by simp [Lc.Stmt.binders, hx]),
      scopesIn_of_binders b fun x hx => h x (by simp [Lc.Stmt.binders, hx])⟩
@@ -35,7 +35,7 @@ theorem scopesIn_of_binders {S : List SlotId} :
 theorem gotosIn_of_ok {B : Lc.Stmt} {S : List SlotId} {N : Nat} (hl : ∀ l ∈ B.labels, l < N)
     (hb : ∀ x ∈ B.binders, x ∈ S) : ∀ {s : Lc.Stmt} {S' : List SlotId}, Lc.Stmt.gotosOk B S' s = true →
     Linearise.GotosIn S N s
-  | .skip, _, _ | .instr _, _, _ | .exit _, _, _ | .ret _, _, _ => trivial
+  | .skip, _, _ | .instr _, _, _ | .exit _, _, _ | .ret _, _, _ | .trap, _, _ => trivial
   | .seq a b, _, h | .ite _ a b, _, h => by
     simp only [Lc.Stmt.gotosOk, Bool.and_eq_true] at h
     exact ⟨gotosIn_of_ok hl hb h.1, gotosIn_of_ok hl hb h.2⟩

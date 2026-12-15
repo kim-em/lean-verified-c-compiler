@@ -33,7 +33,7 @@ theorem edge_vregs {t : Mx.Term} {e : Mx.Edge} (he : e ∈ t.edges) {v : Mx.VReg
   | br w c a b t f =>
     simp [Mx.Term.edges] at he
     rcases he with rfl | rfl <;> simp [Mx.Term.vregs, Mx.Edge.vregs, hv]
-  | ret => simp [Mx.Term.edges] at he
+  | ret | trap => simp [Mx.Term.edges] at he
 
 /-- **An edge's code, run from its start.** -/
 theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState} {ctl : List Open.Ctl}

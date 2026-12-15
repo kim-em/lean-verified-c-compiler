@@ -179,6 +179,7 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
     | ite c a b => simp [go, goto] at ht
     | scope ss b => simp [go, goto] at ht
     | ret r => simp [go, goto] at ht
+    | trap => simp [go, goto] at ht
     | label l' b =>
       have hll : l = l' := by simp only [go] at ht; exact goto_inj ht
       subst hll
@@ -250,6 +251,7 @@ theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
       obtain ⟨SS, X, k', env', kt', l', h1, h2, -⟩ := exit_spec hk hs.exit []
       simp only [go] at ht; rw [h2] at ht; simp [goto] at ht
     | loop body => simp [go, goto] at ht
+    | trap => simp [go] at ht
     | instr i => simp [go] at ht
     | ite c a b => simp [go] at ht
     | scope ss b => simp [go] at ht

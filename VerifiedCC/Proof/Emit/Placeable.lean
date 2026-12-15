@@ -469,6 +469,7 @@ theorem enc_term (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (n : Nat) 
     split
     · exact enc_ldV _ _ (by decide) _
     · exact Enc.nil
+  | trap => exact ⟨Enc.one (by decide +kernel), Enc.nil⟩
 
 /-! ### Functions -/
 

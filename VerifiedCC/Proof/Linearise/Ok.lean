@@ -42,7 +42,7 @@ def ScopesIn (S : List SlotId) : Lc.Stmt → Prop
   | .loop b => ScopesIn S b
   | .scope ss b => (∀ s ∈ ss, s ∈ S) ∧ ScopesIn S b
   | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => ScopesIn S b
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ => True
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ => True
 
 /-- Every `goto` of `s` jumps to a label below `N`, through scopes of
 slots in `S`. -/
@@ -50,7 +50,7 @@ def GotosIn (S : List SlotId) (N : Nat) : Lc.Stmt → Prop
   | .seq a b | .ite _ a b => GotosIn S N a ∧ GotosIn S N b
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => GotosIn S N b
   | .goto l path => l < N ∧ ∀ ss ∈ path, ∀ s ∈ ss, s ∈ S
-  | .skip | .instr _ | .exit _ | .ret _ => True
+  | .skip | .instr _ | .exit _ | .ret _ | .trap => True
 
 /-- What linearisation needs of an `Lc` function. -/
 structure FuncPre (f : Lc.Func) : Prop where
@@ -251,7 +251,7 @@ theorem cands_scopes {S : List SlotId} {sw : Bool} : ∀ {s : Lc.Stmt} {p : List
       obtain ⟨q, hq, rfl⟩ := h
       simpa [Lc.PathFrame.scopes] using cands_scopes (S := S) (s := b) hs hq
     · simp at h
-  | .skip, _, _, h | .instr _, _, _, h | .exit _, _, _, h | .ret _, _, _, h | .goto _ _, _, _, h => by
+  | .skip, _, _, h | .instr _, _, _, h | .exit _, _, _, h | .ret _, _, _, h | .trap, _, _, h | .goto _ _, _, _, h => by
     simp [Lc.Stmt.cands] at h
 
 theorem chain_spec {S : List SlotId} : ∀ (cs : List (Expr .cint × Tail)) (fb : Tail) {P : List Label} {st : St},
@@ -340,6 +340,7 @@ theorem go_spec {S : List SlotId} {N : Nat} : ∀ (s : Lc.Stmt) {P : List Label}
     · exact hs.1 s hs'
     · exact hk₁.2 i hi' s hs'
   | .ret v, _, _, _, _, hi, _, _, _, _, _ => ⟨hi, ⟨by simp [go, Cfg.Term.edges], by simp [go]⟩, Nat.le_refl _⟩
+  | .trap, _, _, _, _, hi, _, _, _, _, _ => ⟨hi, ⟨by simp [go, Cfg.Term.edges], by simp [go]⟩, Nat.le_refl _⟩
   | .label l b, P, env, k, st, hi, hk, he, hs, hg, hN | .case l _ _ b, P, env, k, st, hi, hk, he, hs, hg, hN
   | .dflt l b, P, env, k, st, hi, hk, he, hs, hg, hN => by
     have hl : l < st.next := (hi.pending l (by simp [Lc.Stmt.labels])).1
@@ -405,7 +406,7 @@ theorem chain_prefix : ∀ (cs : List (Expr .cint × Tail)) (fb : Tail) (st : St
 
 theorem go_prefix : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) (st : St),
     ∃ new, (go s env k st).2.blocks = st.blocks ++ new
-  | .skip, _, _, _ | .instr _, _, _, _ | .exit _, _, _, _ | .ret _, _, _, _ => ⟨[], by simp [go]⟩
+  | .skip, _, _, _ | .instr _, _, _, _ | .exit _, _, _, _ | .ret _, _, _, _ | .trap, _, _, _ => ⟨[], by simp [go]⟩
   | .seq a b, env, k, st => by
     obtain ⟨n₁, h₁⟩ := go_prefix b env k st
     obtain ⟨n₂, h₂⟩ := go_prefix a env (go b env k st).1 (go b env k st).2

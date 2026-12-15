@@ -57,6 +57,19 @@ theorem WpF.out {I : Image} {m : DataMem} {F : Fault → Prop} {Q : MachineState
   | readOk h _ ih | writeOk h _ ih => simp only [WpF] at hw; exact ih (hw.1 h)
   | execOk _ _ ih => simp only [WpF] at hw; exact ih hw.2
 
+/-- No outcome of an effect tree satisfying `WpF` is the invalid-opcode
+exception (`ud2`'s, the target's trap). -/
+theorem WpF.ne_invalidOpcode {I : Image} {m : DataMem} {F : Fault → Prop} {Q : MachineState → Prop} {e : Effects}
+    {o : Outcome MachineData} (hw : WpF I m F Q e) (ho : Out (I.perms m) e o) : o ≠ .fault .invalidOpcode := by
+  induction ho with
+  | done s => intro he; cases he
+  | unimplemented | gpUnaligned | divide | invalidOpcode | halt | unalignedSp | breakpoint | pacFail =>
+    simp [WpF] at hw
+  | readBad _ | writeBad _ | execBad _ | nonmemLoad | nonmemStore => intro he; cases he
+  | undefined ret a _ ih => simp only [WpF] at hw; exact ih (hw a)
+  | readOk h _ ih | writeOk h _ ih => simp only [WpF] at hw; exact ih (hw.1 h)
+  | execOk _ _ ih => simp only [WpF] at hw; exact ih hw.2
+
 theorem WpF.mono {I : Image} {m : DataMem} {F : Fault → Prop} {Q Q' : MachineState → Prop}
     (hQ : ∀ s, Q s → Q' s) {e : Effects} (h : WpF I m F Q e) : WpF I m F Q' e := by
   induction e with

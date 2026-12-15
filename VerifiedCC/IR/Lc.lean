@@ -88,6 +88,9 @@ inductive Stmt where
   /-- The `default` label of the enclosing `switch`, at label `l`.
   As for `case`, only the `switch` jumps to it, not a `goto l`. -/
   | dflt (l : Nat) (s : Stmt)
+  /-- Trap (`__builtin_trap()`): the program ends abnormally
+  (`Sem.Beh.trap`). -/
+  | trap
   deriving Repr
 
 /-! ### Jumps
@@ -172,12 +175,12 @@ def Stmt.cands (sw : Bool) : Stmt → List (List PathFrame × Stmt)
   | .loop b => (Stmt.cands sw b).map (fun p => (.loop b :: p.1, p.2))
   | .scope ss b => (Stmt.cands sw b).map (fun p => (.scope ss :: p.1, p.2))
   | .switch _ b => if sw then (Stmt.cands sw b).map (fun p => (.block :: p.1, p.2)) else []
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ => []
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap => []
 
 /-- The statement has no jump and no label (`switch`, `goto` and the
 labels). -/
 def Stmt.jumpFree : Stmt → Bool
-  | .skip | .instr _ | .exit _ | .ret _ => true
+  | .skip | .instr _ | .exit _ | .ret _ | .trap => true
   | .seq a b | .ite _ a b => Stmt.jumpFree a && Stmt.jumpFree b
   | .block b | .loop b | .scope _ b => Stmt.jumpFree b
   | .label .. | .case .. | .dflt .. | .goto .. | .switch .. => false
@@ -240,7 +243,7 @@ def Stmt.gotosOk (body : Stmt) (S : List SlotId) : Stmt → Bool
   | .switch _ t => Stmt.gotosOk body S t
   | .seq a b => Stmt.gotosOk body S a && Stmt.gotosOk body S b
   | .ite _ a b => Stmt.gotosOk body S a && Stmt.gotosOk body S b
-  | .skip | .instr _ | .exit _ | .ret _ => true
+  | .skip | .instr _ | .exit _ | .ret _ | .trap => true
 
 /-- A function definition. The parameters are slots, allocated and
 initialised from the arguments at entry (C11 6.9.1p10). -/
@@ -367,7 +370,7 @@ def _root_.VerifiedCC.IR.Instr.sigOk : Instr → Bool
 
 /-- The slots a statement names. -/
 def Stmt.slotRefs : Stmt → List SlotId
-  | .skip | .exit _ | .ret none => []
+  | .skip | .exit _ | .ret none | .trap => []
   | .instr i => i.slotRefs
   | .seq a b => a.slotRefs ++ b.slotRefs
   | .ite c a b => c.slotRefs ++ a.slotRefs ++ b.slotRefs
@@ -379,7 +382,7 @@ def Stmt.slotRefs : Stmt → List SlotId
 
 /-- The temporaries a statement mentions, with their types. -/
 def Stmt.temps : Stmt → List (Nat × Sty)
-  | .skip | .exit _ | .ret none => []
+  | .skip | .exit _ | .ret none | .trap => []
   | .instr i => i.temps
   | .seq a b => a.temps ++ b.temps
   | .ite c a b => c.temps ++ a.temps ++ b.temps
@@ -391,7 +394,7 @@ def Stmt.temps : Stmt → List (Nat × Sty)
 
 /-- The slots the statement's `scope`s allocate, each occurrence. -/
 def Stmt.binders : Stmt → List SlotId
-  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ => []
+  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ | .trap => []
   | .seq a b | .ite _ a b => a.binders ++ b.binders
   | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => b.binders
   | .scope ss b => ss ++ b.binders
@@ -409,7 +412,7 @@ def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b => b.check ret depth
   | .exit n => decide (n < depth)
   | .ret v => v.map (·.1) == ret
-  | .goto _ _ => true
+  | .goto _ _ | .trap => true
 
 /-- The checks of one function: its slot declarations are distinct and
 aligned, its parameters and its scopes' slots are declared slots, each

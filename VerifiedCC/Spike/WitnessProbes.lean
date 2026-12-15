@@ -120,17 +120,17 @@ theorem NoUB.term {L : LTS σ ε} {R : List ε → Prop} {s : σ} (h : NoUB L R 
   | term hs hf => exact (h _ _ hs).2 hf
 
 /-- Every execution from `s` reaches undefined behaviour: `s` is UB, or it
-is not final, not an environment violation, not a fault, has a step, and
+is not final, not an environment violation, not a fault, not a trap, has a step, and
 every step leads to such a state. Inductive, so no execution runs forever
 without reaching UB. -/
 inductive MustUB (L : LTS σ ε) : σ → Prop
   | ub {s} : L.ub s → MustUB L s
-  | step {s} : ¬ L.final s → ¬ L.envBad s → ¬ L.fault s → (∃ l s', L.step s l s') →
+  | step {s} : ¬ L.final s → ¬ L.envBad s → ¬ L.fault s → ¬ L.trap s → (∃ l s', L.step s l s') →
       (∀ l s', L.step s l s' → MustUB L s') → MustUB L s
 
 /-- The UB states of `L` are dead ends. -/
 def UBDead (L : LTS σ ε) : Prop :=
-  ∀ s, L.ub s → ¬ L.final s ∧ ¬ L.envBad s ∧ ¬ L.fault s ∧ ∀ l s', ¬ L.step s l s'
+  ∀ s, L.ub s → ¬ L.final s ∧ ¬ L.envBad s ∧ ¬ L.fault s ∧ ¬ L.trap s ∧ ∀ l s', ¬ L.step s l s'
 
 theorem MustUB.star {L : LTS σ ε} (hd : UBDead L) {s s' : σ} {tr : List ε} (hs : Star L s tr s')
     (h : MustUB L s) : MustUB L s' := by
@@ -138,21 +138,21 @@ theorem MustUB.star {L : LTS σ ε} (hd : UBDead L) {s s' : σ} {tr : List ε} (
   | refl => exact h
   | step h₁ _ ih =>
     cases h with
-    | ub hu => exact absurd h₁ ((hd _ hu).2.2.2 _ _)
-    | step _ _ _ _ hall => exact ih (hall _ _ h₁)
+    | ub hu => exact absurd h₁ ((hd _ hu).2.2.2.2 _ _)
+    | step _ _ _ _ _ hall => exact ih (hall _ _ h₁)
 
 theorem MustUB.not_final {L : LTS σ ε} (hd : UBDead L) {s : σ} (h : MustUB L s) :
-    ¬ L.final s ∧ ¬ L.envBad s ∧ ¬ L.fault s ∧ ¬ L.Stuck s := by
+    ¬ L.final s ∧ ¬ L.envBad s ∧ ¬ L.fault s ∧ ¬ L.trap s ∧ ¬ L.Stuck s := by
   cases h with
-  | ub hu => exact ⟨(hd _ hu).1, (hd _ hu).2.1, (hd _ hu).2.2.1, fun hst => hst.2.1 hu⟩
-  | step hf he hfa hex _ =>
+  | ub hu => exact ⟨(hd _ hu).1, (hd _ hu).2.1, (hd _ hu).2.2.1, (hd _ hu).2.2.2.1, fun hst => hst.2.1 hu⟩
+  | step hf he hfa htp hex _ =>
     obtain ⟨l, s', hs⟩ := hex
-    exact ⟨hf, he, hfa, fun hst => hst.2.2.2.2 l s' hs⟩
+    exact ⟨hf, he, hfa, htp, fun hst => hst.2.2.2.2.2 l s' hs⟩
 
 theorem MustUB.no_inf {L : LTS σ ε} (hd : UBDead L) {s : σ} (h : MustUB L s) (x : InfExec L s) : False := by
   induction h with
-  | ub hu => exact (hd _ hu).2.2.2 _ _ (x.start ▸ x.steps 0)
-  | step _ _ _ _ _ ih =>
+  | ub hu => exact (hd _ hu).2.2.2.2 _ _ (x.start ▸ x.steps 0)
+  | step _ _ _ _ _ _ ih =>
     exact ih _ _ (x.start ▸ x.steps 0)
       ⟨fun n => x.st (n + 1), fun n => x.lbl (n + 1), rfl, fun n => x.steps (n + 1)⟩
 
@@ -164,7 +164,8 @@ theorem MustUB.behaves {L : LTS σ ε} (hd : UBDead L) {s : σ} (h : MustUB L s)
   | term hs hf => exact absurd hf (h.star hd hs |>.not_final hd).1
   | envBad hs hf => exact absurd hf (h.star hd hs |>.not_final hd).2.1
   | fault hs hf => exact absurd hf (h.star hd hs |>.not_final hd).2.2.1
-  | stuck hs hf => exact absurd hf (h.star hd hs |>.not_final hd).2.2.2
+  | trap hs hf => exact absurd hf (h.star hd hs |>.not_final hd).2.2.2.1
+  | stuck hs hf => exact absurd hf (h.star hd hs |>.not_final hd).2.2.2.2
   | diverge hs x _ => exact (h.star hd hs).no_inf hd x |>.elim
   | react x _ => exact h.no_inf hd x |>.elim
 
@@ -172,7 +173,7 @@ theorem MustUB.behaves {L : LTS σ ε} (hd : UBDead L) {s : σ} (h : MustUB L s)
 theorem MustUB.exists {L : LTS σ ε} {s : σ} (h : MustUB L s) : ∃ tr, Behaves L s (.ub tr) := by
   induction h with
   | ub hu => exact ⟨[], .ub (.refl _) hu⟩
-  | step _ _ _ hex _ ih =>
+  | step _ _ _ _ hex _ ih =>
     obtain ⟨l, s', hs⟩ := hex
     obtain ⟨tr, hb⟩ := ih l s' hs
     cases hb with
@@ -227,7 +228,7 @@ def VerdictEvery (fm : FloatModel) (body : Stmt) : Prop :=
 theorem ubDead (fm : FloatModel) (body : Stmt) : UBDead (PL fm body) := by
   intro s hs
   cases s <;> simp [PL, lts] at hs
-  refine ⟨by simp [lts], by simp [lts], by simp [lts], fun l s' h => ?_⟩
+  refine ⟨by simp [lts], by simp [lts], by simp [lts], by simp [lts], fun l s' h => ?_⟩
   cases h
 
 /-- Once `main` has returned, the environment can only break its contract:
@@ -437,7 +438,7 @@ theorem nu_ptrEq {x : Var} {e₁ e₂ : Expr}
 
 theorem mu_run {s : Stmt} (hex : ∃ l s', St (.run s k env stk m) l s')
     (h : ∀ l s', St (.run s k env stk m) l s' → MU s') : MU (.run s k env stk m) :=
-  .step (by simp [PL, lts]) (by simp [PL, lts]) (by simp [PL, lts]) hex h
+  .step (by simp [PL, lts]) (by simp [PL, lts]) (by simp [PL, lts]) (by simp [PL, lts]) hex h
 
 theorem mu_wrong : MU .wrong := .ub (by simp [PL, lts])
 

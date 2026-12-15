@@ -1323,9 +1323,9 @@ fault of `lts` (stack exhaustion) nor an environment contract violation. -/
 theorem failed_stuck (I : Image) {t : XState} (h : t.Failed) : (X64.lts I).Stuck t ∧ ¬ (X64.lts I).fault t := by
   cases t with
   | failHw s f =>
-    exact ⟨⟨id, id, id, id, fun _ _ h => by cases (show X64.Step I _ _ _ from h)⟩, id⟩
+    exact ⟨⟨id, id, id, id, id, fun _ _ h => by cases (show X64.Step I _ _ _ from h)⟩, id⟩
   | unsupported s m =>
-    exact ⟨⟨id, id, id, id, fun _ _ h => by cases (show X64.Step I _ _ _ from h)⟩, id⟩
+    exact ⟨⟨id, id, id, id, id, fun _ _ h => by cases (show X64.Step I _ _ _ from h)⟩, id⟩
   | _ => exact h.elim
 
 /-- `div rcx`. -/

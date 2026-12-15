@@ -162,6 +162,8 @@ inductive Term where
   /-- If `a c b` at width `w` then `t` else `f`. -/
   | br (w : Bits) (c : Cond) (a : VReg) (b : Opnd) (t f : Edge)
   | ret (v : Option (Bits × VReg))
+  /-- Trap (`Cfg.Term.trap`): emitted as `ud2`. -/
+  | trap
   deriving DecidableEq, Repr
 
 structure Block where
@@ -207,7 +209,7 @@ def Func.block (f : Func) (l : Label) : Option Block := (f.blocks.find? (·.1 ==
 def Term.edges : Term → List Edge
   | .jmp e => [e]
   | .br _ _ _ _ t f => [t, f]
-  | .ret _ => []
+  | .ret _ | .trap => []
 
 def Addr.slots (a : Addr) : List SlotId :=
   match a.base with

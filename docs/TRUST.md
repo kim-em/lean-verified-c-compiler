@@ -166,14 +166,15 @@ are written to be read.
   so the theorem holds for every model. The source semantics also states
   the environment contracts. An environment step that breaks one is
   `envBad`, and after that any target behaviour is permitted
-  (`VerifiedCC/Sem/Behaviour.lean:121`).
+  (`VerifiedCC/Sem/Behaviour.lean:131`).
 - **Behaviours and refinement.** `VerifiedCC/Sem/Behaviour.lean`:
-  `Behaves`, `Beh.Improves` (`:121`) and `Refines` (`:128`). A target
-  behaviour is permitted if it equals a source behaviour, or if it
+  `Behaves`, `Beh.Improves` (`:131`) and `Refines` (`:138`). A target
+  behaviour is permitted if it equals a source behaviour (a trap,
+  `Beh.trap tr`, only by a source trap after the same trace), or if it
   extends a trace after which the source reaches UB or `envBad`, or if
   it is a permitted fault after a trace the source can also produce.
   `Beh.Improves` alone also permits a stuck target behaviour
-  (`LTS.Stuck`, `:83`) equal to a stuck source behaviour; for the spike,
+  (`LTS.Stuck`, `:91`) equal to a stuck source behaviour; for the spike,
   `spike_no_stuck` (above) shows that the source never gets stuck, so
   under the hypotheses of `spike_correct` a stuck target behaviour is
   possible only after a prefix of its trace after which the source

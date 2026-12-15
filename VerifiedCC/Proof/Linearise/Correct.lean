@@ -179,6 +179,7 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
           · exact ⟨none, _, .branchEdgeUB hv htr h⟩
           · exact ⟨none, _, .branch hv htr h⟩
     | ret r => exact absurd rfl (hnr r)
+    | trap => exact ⟨none, _, .trap⟩
 
 /-- **Progress of running code**: the `Cfg` code steps, unless it returns
 to the environment and no sharing closure exists, in which case `Lc`
@@ -221,7 +222,7 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
         · by_cases hT : ∃ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x
           · obtain ⟨m₁, x, hT⟩ := hT
             obtain ⟨kk, mm, h1, -, hA, hB⟩ := hX v hrv
-            refine .inl ⟨_, h1, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], ?_⟩
+            refine .inl ⟨_, h1, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], ?_⟩
             rintro l' ⟨s', lg'⟩ ⟨h, -⟩
             cases h with
             | retInternal => exact notInternal hstk hn _ _ _ _ rfl
@@ -264,6 +265,7 @@ theorem step_goal (hok : ∀ U ∈ us, Lc.Ok U) {i t s lg l t'} (h : Rel us i t 
     exact step_chain hck hsv.1.2 hk hs' hbb hbc hstk hcc hne hpre hs
   | wait hstk => exact step_wait hok hstk hs
   | halted => cases hs
+  | trapped => cases hs
   | envWrong => cases hs
   | wrong => cases hs
 
@@ -293,6 +295,7 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
       | nil => exact .inr ⟨_, .refl _, trivial⟩
       | cons => simp [Cfg.lts, Cfg.ltsWith] at hf
     | halted => exact .inr ⟨_, .refl _, trivial⟩
+    | trapped => simp [Cfg.lts, Cfg.ltsWith] at hf
     | envWrong => simp [Cfg.lts, Cfg.ltsWith] at hf
     | wrong => simp [Cfg.lts, Cfg.ltsWith] at hf
   ub := by
@@ -307,6 +310,12 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
     cases h with
     | envWrong => exact ⟨_, .refl _, .inr trivial⟩
     | _ => simp [Cfg.lts, Cfg.ltsWith] at he
+  trap := by
+    rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -⟩ ht
+    dsimp only at h2; subst lg'
+    cases h with
+    | trapped => exact .inr ⟨_, .refl _, trivial⟩
+    | _ => simp [Cfg.lts, Cfg.ltsWith] at ht
   progress := by
     rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -⟩ hnf
     dsimp only at h2; subst lg'
@@ -314,16 +323,16 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
     | run hck hsi hsuf hstk =>
       rcases run_progress lg hck hsi hsuf hstk with h | ⟨l, c, h⟩
       · exact .inr (.inl h)
-      · exact .inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩))
+      · exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
     | @enter _ _ a stk _ _ _ K _ _ _ rs σ₁ m₁ L _ hck _ _ _ _ _ hsuf =>
       obtain ⟨l, c, h⟩ := code_progress (us := us) (E := E) (a := { a with slots := σ₁ }) (stk := stk) (m := m₁)
         hck (L ++ K.scopes) lg hsuf fun r h => by simp [goto] at h
-      exact .inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩))
+      exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
     | @chain w sg e body k a stk stk' m env kt st pre cs hck _ _ _ _ hsuf _ _ hne =>
       obtain ⟨c', tl, fl, hsh⟩ := chain_shape (cs.map (caseEntry e)) (switchFallback body (mat kt st).1)
         (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 (by simpa using hne)
       obtain ⟨l, c, h⟩ := code_progress (us := us) (E := E) hck _ lg hsuf fun r h => by rw [hsh] at h; cases h
-      exact .inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩))
+      exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
     | wait hs =>
       cases hs with
       | nil => exact absurd trivial hnf
@@ -332,12 +341,13 @@ def sim (hok : ∀ U ∈ us, Lc.Ok U) : BSim (Cfg.lts (us.map linearise) E) (Lc.
         rename_i m₀
         by_cases hc : ∃ l c, Cfg.Step instrSem (us.map linearise) E lg (.wait (f :: stk₀) m₀) l c
         · obtain ⟨l, c, hc⟩ := hc
-          exact .inr (.inr (.inr ⟨l, (c, lg ++ l.toList), hc, rfl⟩))
-        · refine .inr (.inl ⟨_, .refl _, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts],
+          exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), hc, rfl⟩)))
+        · refine .inr (.inl ⟨_, .refl _, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts],
             fun l s' h => ?_⟩)
           obtain ⟨c, hc'⟩ := wait_back hok (.cons hf hs') h.1
           exact hc ⟨l, c, hc'⟩
     | halted => exact absurd trivial hnf
+    | trapped => exact .inr (.inr (.inr (.inl trivial)))
     | envWrong => exact .inl ⟨_, .refl _, .inr trivial⟩
     | wrong => exact .inl ⟨_, .refl _, .inl trivial⟩
   step := by

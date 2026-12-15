@@ -400,6 +400,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
     exact hm₃.recordEv _
   | retOutUB => trivial
+  | trap => trivial
   -- The environment.
   | extRet _ hops hof hp =>
     obtain ⟨hw, hsc, hfr⟩ := hs

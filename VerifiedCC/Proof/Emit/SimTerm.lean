@@ -520,6 +520,60 @@ theorem emitSim_jmp {E : ECtx} (hP : Placed E) (hI : TermInv E)
     exact (simAt_jmp_body hP hI hhp hdf hMA hb hterm.symm hbody hi.1).toI
   · exact hEC e s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
+/-! ## `trap` -/
+
+/-- **`trap` at the terminator's body position**: the `ud2` there raises
+the invalid-opcode exception, the open process's trap, and the source
+traps (`Mx.Step.trap`). -/
+theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl}
+    {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label}
+    {b : Mx.Block} (hb : a.fn.block l = some b) (hterm : b.term = .trap)
+    (hbody : BodyAt E s a l b.body.length stk ctl) :
+    SimAt E (.run s ctl h) (.run a [] .trap stk m) := by
+  obtain ⟨hpc, -, -, hrest⟩ := hbody
+  obtain ⟨⟨un, hu, hfm⟩, -, -⟩ := hrest.frameOK
+  have hf := fidx_at hu hfm
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb hrest.envForeign b.body.length
+  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm] at hpl hrun
+  have hterm' : ((ectxOf E a.unit (fidx E a) a.fn).term (2 * (blocksBefore l a.fn.blocks).length) .trap).1 =
+      [i64 (w := .W64) .ud2] := rfl
+  have hud : sized [i64 (w := .W64) .ud2] = [⟨i64 (w := .W64) .ud2, dirSize (i64 (w := .W64) .ud2)⟩] := rfl
+  rw [hterm', sized_append, hud] at hpl hrun
+  obtain ⟨hk, -⟩ := jump_at (pre := []) (i := _) hP.good rfl hpl.append.1 hrun.append.1
+  simp only [List.length_nil, Nat.add_zero] at hk
+  generalize E.pl.body a.unit (fidx E a) l b.body.length = j at hpc hk
+  have hpc' : s.pc = E.I.base.exe.addrOf j := hpc
+  obtain ⟨c, hc, hi, hz, -⟩ := hk.at_.at_
+  have hstep : Executable.step E.I.base.exe s .done =
+      .require_exec_access ⟨s.pc, E.I.base.exe.addrOf (j + 1)⟩ (fun _ => .invalid_opcode) := by
+    rw [step_at hP.good hc hz s hpc', hi]; rfl
+  have hni : ¬ Open.Intercepted E.I ctl s.pc := hpc' ▸ hk.plain
+  have hx : (E.I.base.perms s.data.dmem).exec ⟨s.pc, E.I.base.exe.addrOf (j + 1)⟩ := by
+    rw [hpc']; exact hk.at_.exec
+  have hout : ∀ o, Out (E.I.base.perms s.data.dmem) (Executable.step E.I.base.exe s .done) o →
+      o = .fault .invalidOpcode := by
+    intro o ho
+    rw [hstep] at ho
+    cases ho with
+    | execOk _ h' => cases h'; rfl
+    | execBad h' => exact absurd hx h'
+  have hO : Out (E.I.base.perms s.data.dmem) (Executable.step E.I.base.exe s .done) (.fault .invalidOpcode) := by
+    rw [hstep]; exact .execOk hx .invalidOpcode
+  have hsz : Fetch E.I.base s.pc := hpc' ▸ fetch_at hP.good hk.at_
+  have hsrc : Plus E.src (.run a [] .trap stk m) [] .trapped := by
+    simpa using Plus.step (L := E.src) (l := none) (show E.src.step _ none _ from Mx.Step.trap) (Star.refl _)
+  refine .inr ⟨1, fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨none, _, Open.Step.trap hni hsz hO⟩,
+    fun l t' hst => ?_⟩
+  change Open.Step E.I _ _ _ at hst
+  cases hst with
+  | exec _ _ ho => cases hout _ ho
+  | guard _ _ ho hg => cases hout _ ho; simp [GuardFault] at hg
+  | trap => exact .inl ⟨_, hsrc, trivial⟩
+  | hwFault _ _ ho _ hne => cases hout _ ho; exact absurd rfl hne
+  | unimpl _ _ ho => cases hout _ ho
+  | extCall h1 _ h3 => exact absurd (Or.inl ⟨_, _, h1, h3⟩) hni
+  | retOut h1 => exact absurd (Or.inr ⟨_, _, _, _, rfl, h1⟩) hni
+
 /-! ## `br` -/
 
 /-- A branch whose operand reads `wrong` goes wrong silently (`brWrong`). -/

@@ -188,6 +188,8 @@ inductive State where
   | wrong
   | envWrong
   | halted
+  /-- The program has trapped (`Stmt.trap`, `C.State.trapped`). -/
+  | trapped
 
 /-- Record an event in the history of the innermost pending external
 call, past the frames of internal calls above it (`C.recordEv`). -/
@@ -363,6 +365,8 @@ inductive Step : State → Option Event → State → Prop
   | gotoUB {l path k a stk m fs t k₁ rest} : seek (.label l) a.fn.body = some (fs, t) →
       keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized a rest →
       (¬ ∃ a' m' k', Enter a m rest k₁ a' m' k') → Step (.stmt (.goto l path) k a stk m) none .wrong
+  /-- A trap (`C.Step.trap`). -/
+  | trap {k a stk m} : Step (.stmt .trap k a stk m) none .trapped
   -- Returns (`C.Step.retInternal`, `retIndetUB`, `retOut`, `retOutUB`).
   | retInternal {v k a dst k' a' stk m} : ¬ v.Indet →
       Step (.ret v k a (.internal dst k' a' :: stk) m) none (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll k.scopes))
@@ -417,5 +421,6 @@ def lts (us : List Unit) (E : EnvSpec) : LTS (State × List Event) Event where
   final := fun c => match c.1 with | .wait [] _ => True | .halted => True | _ => False
   ub := fun c => match c.1 with | .wrong => True | _ => False
   envBad := fun c => match c.1 with | .envWrong => True | _ => False
+  trap := fun c => match c.1 with | .trapped => True | _ => False
 
 end VerifiedCC.IR.Lc

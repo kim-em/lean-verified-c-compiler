@@ -55,6 +55,7 @@ theorem lowR_void {X : ECtx} {Y : Typed1.Ctx} :
   | _, _, _, _, _, .condVoid .., _, _ => rfl
   | _, _, _, _, _, .callVoid .., _, _ => rfl
   | _, _, _, _, _, .unreachable, _, _ => rfl
+  | _, _, _, _, _, .trap, _, _ => rfl
   | _, _, _, _, _, .builtin (b := b) .., ht, hv => by
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv

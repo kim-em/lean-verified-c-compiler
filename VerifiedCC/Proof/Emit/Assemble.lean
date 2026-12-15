@@ -130,6 +130,7 @@ theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced
     | jmp e => exact (simAt_jmp_body hP hI hhp hdf hMA hb ht hbody hi.1).toI
     | br w cc x y t f => exact (simAt_br_body hP hI hT hhp hdf hMA hb ht hbody hi.1).toI
     | ret v => exact (simAt_ret_body hP hRX hhp hdf hMA hi hb ht hbody).toI
+    | trap => exact (simAt_trap_body hP hb ht hbody).toI
   | cons i is =>
     by_cases hcall : (∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret
     · exact hC s ctl h a i is _ stk m l b k hcall hb hd rfl hhp hdf hMA hi hbody
@@ -188,6 +189,7 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   jmp := fun s ctl h a e stk m => simAt_match hP H s ctl h a _ _ stk m
   br := fun s ctl h a w c x y e₁ e₂ stk m => simAt_match hP H s ctl h a _ _ stk m
   ret := fun s ctl h a v stk m => simAt_match hP H s ctl h a _ _ stk m
+  trap := fun s ctl h a stk m => simAt_match hP H s ctl h a _ _ stk m
   extRet := emitSim_extRet H.slots H.envAgree H.waitFrames
   envStep := emitSim_envStep H.slots H.envAgree H.waitFrames
   envEnd := emitSim_envEnd H.envAgree H.waitFrames

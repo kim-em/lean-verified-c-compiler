@@ -360,6 +360,7 @@ theorem term_ok {c : SCtx} (n : Nat) {t : Mx.Term}
     cases v
     · exact ICode_nil
     · exact ldV_ok (c := c.toFCtx) _ _
+  | trap => exact ⟨by simp only [SCtx.term, ICode_cons, ICode_nil, and_true]; dir_ok, CodeOk_nil⟩
   | br w cc a b tt ff =>
     have htr : ∀ (e : Mx.Edge) (k : Nat), e ∈ [tt, ff] →
         (∀ d ∈ (if e.args.isEmpty then [] else (.label (trampLabel c.o c.fi k) : Directive) :: c.edge e),
@@ -952,6 +953,7 @@ theorem term_labs {c : SCtx} (n : Nat) (t : Mx.Term) :
   cases t with
   | jmp e => exact ⟨[], List.nil_sublist _, rfl⟩
   | ret v => exact ⟨[], List.nil_sublist _, rfl⟩
+  | trap => exact ⟨[], List.nil_sublist _, rfl⟩
   | br w cc a b tt ff =>
     have hE : ∀ e, labs (c.edge e) = [] := fun e => (edge_ok (R := fun _ => True) trivial).labs_nil
     simp only [SCtx.term, labs_append]

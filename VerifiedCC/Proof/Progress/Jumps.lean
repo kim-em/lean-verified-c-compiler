@@ -65,7 +65,7 @@ def JInv : State → Prop
   | .stmt s k _ stk _ => Typed1.jumps k.inBrk k.inLoop s = true ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .expr _ c k _ stk _ => JC k.inBrk k.inLoop c ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, JF f
-  | .wrong | .envWrong | .halted => True
+  | .wrong | .envWrong | .halted | .trapped => True
 
 theorem jumps_null {brk lp : Bool} : Typed1.jumps brk lp .null = true := by simp [Typed1.jumps]
 
@@ -284,6 +284,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | exprS => exact ⟨trivial, hj.2⟩
   | block => exact ⟨jumps_null, ⟨jumpsArr_mem (by simpa [Typed1.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1), hj.2.1⟩, hj.2.2⟩
   | blockUB => trivial
+  | trap => trivial
   | initS | initAgg => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initNil => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initStore => exact ⟨trivial, hj.2.1, hj.2.2⟩

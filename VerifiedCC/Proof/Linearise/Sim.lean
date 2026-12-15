@@ -90,6 +90,7 @@ inductive Rel (us : List Lc.Unit) : Nat → Cfg.State → Lc.State → Prop
       Rel us (jidx t + sidx s) (.run t.1 t.2 (cact a k.scopes) stk m) (.stmt s k a stk' m)
   | wait {stk stk' m} : StackR stk stk' → Rel us 0 (.wait stk m) (.wait stk' m)
   | halted : Rel us 0 .halted .halted
+  | trapped : Rel us 0 .trapped .trapped
   | envWrong : Rel us 0 .envWrong .envWrong
   /-- Undefined behaviour reached by a labelled step (a call in whose
   parameters cannot be placed). -/
@@ -958,6 +959,11 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
     | ret r =>
       have hX := retOK_explicit (us := us) (E := E) a k stk' m r lg
       exact step_ret hX.1 hX.2 hstk hstep
+    | trap =>
+      have ht : (go .trap env kt st).1 = ([], .trap) := rfl
+      rw [ht] at hstep
+      cases hstep
+      exact Goal.step .trapped .trap
     | label l' b =>
       have ht : (go (.label l' b) env kt st).1 = ([], goto l') := rfl
       rw [ht] at hstep

@@ -200,14 +200,18 @@ theorem bit_builtins_accepted :
       .expr (bi (.clz 64) #[u0] intQ), .expr (bi .unreachable #[] voidQ)])) = [] := by
   decide +kernel
 
+/-- `__builtin_trap()` is in the slice since milestone 4 (`C.Step.trap`). -/
+theorem trap_accepted : idsOf (check (inBody #[.expr (bi .trap #[] voidQ)])) = [] := by
+  decide +kernel
+
 theorem bit_builtin_operand_checked :
     idsOf (check (inBody #[.expr (bi (.popcount 32) #[d0] intQ)])) = ["slice1.type"] := by
   decide +kernel
 
 theorem other_builtins_rejected :
-    (idsOf (check (inBody #[.expr (bi .trap #[] voidQ)])), idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
+    (idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
       idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] voidQ)]))) =
-      (["slice1.expr"], ["slice1.expr"], ["slice1.expr"]) := by
+      (["slice1.expr"], ["slice1.expr"]) := by
   decide +kernel
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the

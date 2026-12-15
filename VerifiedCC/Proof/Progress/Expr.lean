@@ -45,9 +45,10 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       | intConst => simp [kidsOf] at hk
       | node hk' hn hes hseq =>
         rw [hk] at hk'; cases hk'
-        exact .op hn hseq fun k hk => by
-          obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
+        refine .op hn hseq (fun k hk => ?_) fun h => ?_
+        · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
           exact .src (hes e he)
+        · subst h; simp [kidsOf, builtinKids] at hk; subst hk; rfl
   | logAndL =>
     cases hr with
     | op _ hseq _ =>
@@ -118,16 +119,18 @@ theorem GR.not_volLoad {el : Ast.Expr} {ty : QualType} {kids : List RExpr}
     (h : GR L a (.op (.conv .lvalue el) ty kids)) (hv : el.ty.quals.volatile = true) : False := by
   cases h with
   | op hn =>
-    rcases hn with hn | ⟨_, _, _, hn⟩
+    rcases hn with hn | ⟨_, _, _, hn⟩ | hn
     · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
+    · cases hn
     · cases hn
 
 theorem GR.not_volAssign {l r : Ast.Expr} {ty : QualType} {kids : List RExpr}
     (h : GR L a (.op (.assign l r) ty kids)) (hv : l.ty.quals.volatile = true) : False := by
   cases h with
   | op hn =>
-    rcases hn with hn | ⟨_, _, _, hn⟩
+    rcases hn with hn | ⟨_, _, _, hn⟩ | hn
     · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
+    · cases hn
     · cases hn
 
 theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (hv : VolStep L r m ev r' m') :
@@ -148,9 +151,9 @@ theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L 
   | here => exact ⟨he, id⟩
   | kid hk _ ih =>
     cases he with
-    | op hn hseq hkids =>
+    | op hn hseq hkids htk =>
       obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
-      refine ⟨h₁, fun h' => .op hn hseq fun x hx => ?_⟩
+      refine ⟨h₁, fun h' => .op hn hseq (fun x hx => ?_) fun h => by simp [htk h]⟩
       rcases List.mem_or_eq_of_mem_set hx with hx | rfl
       · exact hkids x hx
       · exact h₂ h'
@@ -172,7 +175,8 @@ theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr :
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
-    ∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ ∀ k ∈ kids, k.done.isSome
+    (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ ∀ k ∈ kids, k.done.isSome) ∨
+    ∃ ty, r = .op (.builtin .trap ⟨[]⟩) ty []
 
 theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
   | [], _, _, hk => by cases hk
@@ -199,13 +203,14 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
   | val => cases hd
   | loc => cases hd
   | hole => simp [RExpr.holes] at hh
-  | @op n ty kids hn _ _ ih =>
+  | @op n ty kids hn _ _ htk ih =>
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, rfl⟩
+      rcases hn with hn | ⟨f, args, fty, rfl⟩ | rfl
       · exact .inr (.inl ⟨hall, hn⟩)
-      · exact .inr (.inr ⟨f, args, fty, ty, kids, rfl, hall⟩)
+      · exact .inr (.inr (.inl ⟨f, args, fty, ty, kids, rfl, hall⟩))
+      · exact .inr (.inr (.inr ⟨ty, by rw [htk rfl]⟩))
     · have : ∃ (i : Nat) (k : RExpr), kids[i]? = some k ∧ k.done = none := by
         apply Classical.byContradiction; intro hne; apply hall; intro k hk
         obtain ⟨i, hi⟩ := List.getElem?_of_mem hk
@@ -231,7 +236,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
   · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
     exact ⟨_, _, .exprConflictUB hp hk⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
-  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, hall⟩
+  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, hall⟩ | ⟨ty, rfl⟩
   · obtain ⟨e', hp⟩ := hr r''
     exact ⟨_, _, .exprStep hx hp hred⟩
   · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ r m r'' m'
@@ -245,5 +250,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
       exact ⟨_, _, .callUB hp hall hc⟩
+  · obtain ⟨e', hp⟩ := hr (.hole [])
+    exact ⟨_, _, .trap hx hp⟩
 
 end VerifiedCC.Proof.Progress

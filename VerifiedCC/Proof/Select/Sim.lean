@@ -54,6 +54,7 @@ inductive R : Nat → Mx.State → Cfg.FState → Prop
   | envWrong {i : Nat} {t : Mx.State} : R i t .envWrong
   | fault : R 0 .fault .fault
   | halted : R 0 .halted .halted
+  | trapped : R 0 .trapped .trapped
   | wait {stk : List Mx.Frame} {fstk : List Cfg.FFrame} {m : Mx.FMem} {sp : Nat} {h h' : Flat.Heap} :
       StkRel gs FL stk fstk → StkInv FL stk → Cfg.NotInternal fstk → Nested (Mx.envTop stk sp) stk →
       sp ≤ FL.top → Mapped FL m → h = h' → R 0 (.wait stk m sp h) (.wait fstk m sp h')

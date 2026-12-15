@@ -166,7 +166,7 @@ theorem head_toBool (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
     HeadOK L a X G ρ m (.op (.conv .toBool e) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-  have hn := nis_of_gr hg fun _ _ _ h => by cases h
+  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MR.catchUp hA hmr rfl hg' ht') hc
     (fun w fp hr hn => head_toBoolReady hr hn) (fun _ w fp hr hn => .toBoolReady hr hn)
 
@@ -318,6 +318,7 @@ theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c 
   | convInt hck h hs => simpa using MR.convInt hck h hs
   | @unary op _ _ _ _ _ _ _ _ _ h hk => cases op <;> simpa using MR.unary h hk
   | builtin h hb => simpa using MR.builtin h hb
+  | trap => exact .trap
   | logNot h hc => simpa using MR.logNot h hc
   | logNotReady hr hn => exact .logNotReady hr hn
   | toBool h hc => simpa using MR.toBool h hc
@@ -350,7 +351,8 @@ def CombinedHead : C.RExpr → Prop
 
 /-- **Every head other than a combined redex has `HeadOK`.** -/
 theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k) (ht : TR Y k)
-    (ho : Own X G ρ m k n (s :: rest) r n') (hnc : ¬ CombinedHead k) : HeadOK L a X G ρ m k n s rest r n' := by
+    (ho : Own X G ρ m k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
+    HeadOK L a X G ρ m k n s rest r n' := by
   have hA := henv.atom
   have hT : X.T = L.target := hA.T.trans henv.T.symm
   generalize hc : s :: rest = code at ho
@@ -396,6 +398,7 @@ theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m)
   | compound | ptrCompound | incDec | ptrIncDec => exact (hnc trivial).elim
   | call =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_call
+  | trap => simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact (hh rfl).elim
 
 end
 

@@ -793,7 +793,14 @@ The milestone-3 theorems are about `Open.lts (Open.image L st F)`, not
 **guard**, **hwFault** and **unimpl** are those above word for word
 (`Fetch`, `Image.perms`, `GuardFault`, `StackFaultAt` of the linked
 image `L.toImage st`), and the states `fault`, `failHw` and
-`unsupported` mean what they mean there. What changes is the boundary,
+`unsupported` mean what they mean there, with one exception (milestone
+4, `__builtin_trap()`): the invalid-opcode exception (`#UD`, Kraken's
+`invalid_opcode`, which only `ud2` raises) is the rule **trap**, to the
+state `trap`, rather than `hwFault` (whose fault is now any other). The
+process then ends by `SIGILL`; `trap` is the LTS's `trap`, so the
+execution's behaviour is `Beh.trap tr`, which refinement matches only
+with a source trap after the same trace (docs/C-SEMANTICS.md,
+*Builtins*). What changes is the boundary,
 whose events are now the C semantics' (`C.Event`, docs/C-SEMANTICS.md,
 *The environment*), so that source and target traces are compared event
 for event (docs/design/COMPILER-ARCH.md, decision D7). The milestone-2
@@ -839,7 +846,7 @@ part of it, as the psABI leaves them unspecified (§3.2.3), and the
 machine leaves them arbitrary.
 
 **States.** `run s ctl heap`, `wait s ctl heap`, `fault`, `failHw`,
-`unsupported`, and `halted` (the environment ended the process). `ctl`
+`unsupported`, `trap` (a `ud2` ended the process), and `halted` (the environment ended the process). `ctl`
 holds the pending crossings: `ext sv ra w` (our call out: the registers
 to preserve and `rsp` at the call, the saved return address, the result
 width) and `env sv ra w` (a call in: the registers and `rsp` to restore,

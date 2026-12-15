@@ -431,6 +431,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
     cases hst with
     | exec hn => exact absurd hint hn
     | guard hn => exact absurd hint hn
+    | trap hn => exact absurd hint hn
     | hwFault hn => exact absurd hint hn
     | unimpl hn => exact absurd hint hn
     | extCall hg _ ha =>

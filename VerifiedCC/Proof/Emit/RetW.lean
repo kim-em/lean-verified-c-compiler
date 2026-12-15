@@ -56,6 +56,7 @@ theorem retW_selFunc {f : Cfg.Func} (hr : ∀ l blk, (l, blk) ∈ f.blocks → B
         rw [← hty, ← ht.1]; rfl
     | jump e => simp [hterm, Select.selTerm] at ht
     | branch c t e => simp [hterm, Select.selTerm] at ht
+    | trap => simp [hterm, Select.selTerm] at ht
 
 /-- **`EmitGaps.retW`** of a context whose units are the selections of
 `Bridge.ProgOk` units. -/

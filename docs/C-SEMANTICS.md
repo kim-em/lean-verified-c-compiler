@@ -34,8 +34,8 @@ The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
 transition system in the sense of `VerifiedCC/Sem/Behaviour.lean`, whose
 behaviours are termination, divergence (silent or reactive), undefined
-behaviour after a trace prefix, and environment contract violation after
-a trace prefix.
+behaviour after a trace prefix, environment contract violation after
+a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 
 ## The input: the frontend's elaborated AST
 
@@ -519,19 +519,30 @@ since `sizeof` does not evaluate its operand (C17 6.5.3.4p2), and
 | `__builtin_ctz`, `ctzl`, `ctzll` | the number of trailing zero bits, an `int`; undefined for `0` | `bitBuiltin` (`BitVec.ctz`) |
 | `__builtin_popcount`, `popcountl`, `popcountll` | the number of one bits, an `int` | `bitBuiltin` (`BitVec.cpop`) |
 | `__builtin_unreachable()` | none: reaching it is undefined | no `Red` rule, in `NodeInSlice` |
+| `__builtin_trap()` | none: the program ends abnormally, a trap (`Beh.trap`) | `Step.trap`, to the state `trapped` |
 
 `clz` and `ctz` of zero, and `__builtin_unreachable()`, are undefined as
 any redex of the slice with no step is (*Redex rules and undefined
 behaviour*). `__builtin_expect(e, c)` (the value of `e`, converted to
 `long`), `__builtin_constant_p(e)` and `offsetof` (`__builtin_offsetof`)
 never reach the semantics: the frontend elaborates them to a conversion
-and to constants. The other builtins (`__builtin_trap`, the varargs,
-floating, `memcpy` and overflow-checking ones) are outside the slice
-(`Slice1`, `slice1.expr`), and outside the semantics too: `kidsOf`
-(`builtinKids`) does not unfold them, so their operands are not evaluated and an execution
-that reaches one is stuck, not undefined in an operand
+and to constants. GCC's manual says `__builtin_trap()` makes the program
+execute an instruction that traps, so it "abnormally terminates" (on
+x86-64 GCC emits `ud2`, raising `SIGILL`). It is not undefined: reaching
+it is the observable behaviour `Beh.trap tr` after the trace so far,
+which a target must match with a trap after the same trace (the open
+target semantics' `trap`, which only `ud2` reaches, docs/TARGET-SEMANTICS.md).
+`Step.trap` takes the step once the call is the whole of what is left to
+evaluate at its position (it has no operands), unless an unsequenced
+conflict makes the expression undefined first. `kidsOf` (`builtinKids`)
+unfolds it, with no operands, so that `Step.trap` sees it. The other
+builtins (the varargs, floating, `memcpy` and overflow-checking ones) are
+outside the slice (`Slice1`, `slice1.expr`), and outside the semantics
+too: `kidsOf` does not unfold them, so their operands are not evaluated
+and an execution that reaches one is stuck, not undefined in an operand
 (`unsupported_builtin_stuck`). Semantics tests: `VerifiedCC/C/SemTests.lean`
-(*Byte swaps and bit counts*); end to end, `tests/slice1/accept/builtins.c`.
+(*Byte swaps and bit counts*); end to end, `tests/slice1/accept/builtins.c`
+and `tests/slice1/accept/trap.c` (gcc's exit status 132, `SIGILL`).
 
 ## Structures and unions (`Value.lean`, `Red.member`, milestone 4)
 

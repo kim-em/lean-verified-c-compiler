@@ -94,7 +94,8 @@ docs/design/SLICES.md).
   `--` on integers other than `_Bool` and on pointers; `.` and `->` of a member that is no
   bit-field (`checkMember`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares);
-  the byte swap and bit-count builtins and `__builtin_unreachable`.
+  the byte swap and bit-count builtins, `__builtin_unreachable` and
+  `__builtin_trap`.
   Not: an assignment or lvalue conversion of a structure or union (a
   copy), floating, string or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
@@ -391,7 +392,6 @@ def ExprNode.forbidden? : ExprNode → Option String
   | .bitField _ _ _ => some "bit-fields are outside the slice"
   | .builtin .vaStart _ | .builtin .vaEnd _ | .builtin .vaCopy _ =>
     some "the varargs builtins are outside the first slice"
-  | .builtin .trap _ => some "__builtin_trap is outside the first slice"
   | .builtin .fabs _ | .builtin .sqrt _ => some "the floating builtins are outside the first slice"
   | .builtin .memcpy _ => some "__builtin_memcpy is outside the first slice"
   | .builtin (.overflow _) _ => some "the overflow-checking builtins are outside the first slice"
@@ -453,7 +453,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
       reject "slice1.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a
   | .ptrIncDec _ _ a _ => checkExpr a
   | .call fn args fty => checkCallee loc fn fty ++ checkArgs args
-  -- The byte swap, the bit counts and `__builtin_unreachable` (the others
+  -- The byte swap, the bit counts, `__builtin_unreachable` and
+  -- `__builtin_trap` (the others
   -- are rejected by `checkExpr`, `ExprNode.forbidden?`); `Typed1` checks
   -- their operand and result types.
   | .builtin _ args => checkArgs args

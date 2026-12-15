@@ -316,5 +316,6 @@ def SCtx.term (c : SCtx) (n : Nat) : Mx.Term → Code × Code
          i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)],
        tr t n ++ tr f (n + 1))
   | .ret v => ((match v with | some (_, v) => c.ldV .rax v | none => []) ++ epilogue c.toFCtx, [])
+  | .trap => ([i64 (w := .W64) .ud2], [])
 
 end VerifiedCC.Backend.X64

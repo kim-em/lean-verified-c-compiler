@@ -509,4 +509,13 @@ theorem ret_missing_not_wrong : ¬ (flatLTS [unit1] FL1).step (.run hAct [] (.re
   cases h with
   | retWrong _ h2 => exact h2 ⟨.cint, 0, rfl, rfl, fun _ _ _ _ _ h => nomatch h⟩
 
+/-! ### `trap` (milestone 4, `__builtin_trap()`) -/
+
+/-- The terminator `trap` steps to `trapped`, the LTS's trap, which is not
+final. -/
+theorem flat_trap {gs : List Cfg.Unit} {FL : FlatLayout} {a : FAct} {stk : List FFrame} {m : FMem} :
+    (flatLTS gs FL).step (.run a [] .trap stk m) none .trapped ∧ (flatLTS gs FL).trap .trapped ∧
+      ¬ (flatLTS gs FL).final .trapped :=
+  ⟨.trap, trivial, fun h => h⟩
+
 end VerifiedCC.Bridge.FlatTests

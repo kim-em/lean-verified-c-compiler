@@ -249,6 +249,15 @@ theorem inv_unreachable {ty c l} : RInv X (.mk (.builtin .unreachable ⟨[]⟩) 
   obtain ⟨rfl, rfl⟩ := run_pure h
   exact ⟨[], Em.refl rfl, .unreachable⟩
 
+theorem inv_trap {ty c l} : RInv X (.mk (.builtin .trap ⟨[]⟩) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨u, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨hn₁, ho₁⟩ := run_emit h₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  refine ⟨_, Em.push ho₁, ?_⟩
+  rw [hn₁]; exact .trap
+
 theorem inv_logNot {e ty c l} (ih : RInv X e) : RInv X (.mk (.logNot e) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
@@ -810,6 +819,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .builtin b ⟨[]⟩ => by
     cases b with
     | unreachable => exact inv_unreachable
+    | trap => exact inv_trap
     | _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
   | _, _, _, .builtin _ ⟨_ :: _ :: _⟩ =>
     inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)

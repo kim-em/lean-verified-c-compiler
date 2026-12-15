@@ -742,6 +742,7 @@ theorem ilCode_term (c : SCtx) (n : Nat) (t : Mx.Term) : ILCode (c.term n t).1 �
     split
     · exact allI_ldV _ _ _
     · exact AllI.nil
+  | trap => exact ⟨.ofAllI (AllI.one _), fun _ h => absurd h List.not_mem_nil⟩
 
 theorem ilCode_blocksCode (c : SCtx) : ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),
     ILCode (blocksCode c n bs) ∧ ILCode (trampsCode c n bs)

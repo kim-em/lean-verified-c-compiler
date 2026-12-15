@@ -11,7 +11,9 @@ The common vocabulary of every semantics in this repository (PLAN.md,
 finite trace, diverges with a finite or infinite trace, or reaches
 undefined behaviour after some trace prefix. An open unit's execution may
 also end because its environment broke its contract (`Beh.envBad`, see
-*Environment contracts*). A target may also get stuck
+*Environment contracts*), and any execution by a trap (`Beh.trap`:
+`__builtin_trap()`, which a target must match with a trap after the same
+trace). A target may also get stuck
 (an unexpected stuck state, or a fault); the refinement theorems say when
 that is allowed.
 
@@ -30,6 +32,10 @@ structure LTS (σ : Type) (ε : Type) where
   /-- A permitted target fault, such as stack exhaustion witnessed at the
   guard page (PLAN.md, *Finite stack*). Source semantics have none. -/
   fault : σ → Prop := fun _ => False
+  /-- Abnormal termination by a trap: `__builtin_trap()` in the source,
+  the `ud2` it compiles to (`SIGILL`) in the target. Unlike a fault, a
+  trap is an observable outcome that the source must have too. -/
+  trap : σ → Prop := fun _ => False
   /-- The environment has broken its contract (see *Environment contracts*
   below). Only semantics of open units have such states. -/
   envBad : σ → Prop := fun _ => False
@@ -69,6 +75,8 @@ inductive Beh (ε : Type) where
   | fault (tr : List ε)
   /-- Undefined behaviour after a finite trace. -/
   | ub (tr : List ε)
+  /-- Abnormal termination by a trap after a finite trace. -/
+  | trap (tr : List ε)
   /-- The environment broke its contract after a finite trace. -/
   | envBad (tr : List ε)
   /-- Stuck in a state that is neither final nor undefined behaviour. -/
@@ -78,10 +86,10 @@ inductive Beh (ε : Type) where
   /-- Infinitely many events. -/
   | react (tr : Nat → ε)
 
-/-- A state is stuck if it has no step and is neither final, UB, a fault
-nor an environment contract violation. -/
+/-- A state is stuck if it has no step and is neither final, UB, a fault,
+an environment contract violation nor a trap. -/
 def LTS.Stuck (L : LTS σ ε) (s : σ) : Prop :=
-  ¬ L.final s ∧ ¬ L.ub s ∧ ¬ L.fault s ∧ ¬ L.envBad s ∧ ∀ l s', ¬ L.step s l s'
+  ¬ L.final s ∧ ¬ L.ub s ∧ ¬ L.fault s ∧ ¬ L.envBad s ∧ ¬ L.trap s ∧ ∀ l s', ¬ L.step s l s'
 
 /-- `Behaves L s b`: some execution of `L` from `s` has behaviour `b`. -/
 inductive Behaves (L : LTS σ ε) (s : σ) : Beh ε → Prop
@@ -89,6 +97,7 @@ inductive Behaves (L : LTS σ ε) (s : σ) : Beh ε → Prop
   | ub {tr s'} : Star L s tr s' → L.ub s' → Behaves L s (.ub tr)
   | envBad {tr s'} : Star L s tr s' → L.envBad s' → Behaves L s (.envBad tr)
   | fault {tr s'} : Star L s tr s' → L.fault s' → Behaves L s (.fault tr)
+  | trap {tr s'} : Star L s tr s' → L.trap s' → Behaves L s (.trap tr)
   | stuck {tr s'} : Star L s tr s' → L.Stuck s' → Behaves L s (.stuck tr)
   | diverge {tr s'} : Star L s tr s' → (x : InfExec L s') → (∀ n, x.lbl n = none) →
       Behaves L s (.diverge tr)
@@ -97,7 +106,8 @@ inductive Behaves (L : LTS σ ε) (s : σ) : Beh ε → Prop
 
 /-- `tr` is a prefix of the trace of behaviour `b`. -/
 def Beh.HasPrefix : Beh ε → List ε → Prop
-  | .term t, p | .fault t, p | .ub t, p | .envBad t, p | .stuck t, p | .diverge t, p => p <+: t
+  | .term t, p | .fault t, p | .ub t, p | .trap t, p | .envBad t, p | .stuck t, p | .diverge t, p =>
+    p <+: t
   | .react t, p => p = streamTake t p.length
 
 /-! ### Environment contracts
@@ -156,10 +166,12 @@ structure BSim (T : LTS τ ε) (S : LTS σ ε) where
   ub : ∀ {i t s}, R i t s → T.ub t → SilentBad S s
   /-- Likewise for environment contract violations. -/
   envBad : ∀ {i t s}, R i t s → T.envBad t → SilentBad S s
+  /-- A target trap is matched by a source trap. -/
+  trap : ∀ {i t s}, R i t s → T.trap t → SilentBad S s ∨ ∃ s', Star S s [] s' ∧ S.trap s'
   /-- The target gets stuck only if the source silently reaches UB, or
   silently gets stuck too. -/
   progress : ∀ {i t s}, R i t s → ¬ T.final t →
-    SilentBad S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ ∃ l t', T.step t l t'
+    SilentBad S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ T.trap t ∨ ∃ l t', T.step t l t'
   /-- Each target step is matched. -/
   step : ∀ {i t s l t'}, R i t s → T.step t l t' →
     SilentBad S s ∨ ∃ i' s', R i' t' s' ∧
@@ -738,7 +750,9 @@ theorem Behaves.exists_of_star {L : LTS σ ε} {s s' : σ} {tr : List ε} (h : S
     · exact ⟨.fault _, .fault hst hfa, hp⟩
     by_cases he : L.envBad s''
     · exact ⟨.envBad _, .envBad hst he, hp⟩
-    · exact ⟨.stuck _, .stuck hst ⟨hf, hu, hfa, he, hns⟩, hp⟩
+    by_cases htp : L.trap s''
+    · exact ⟨.trap _, .trap hst htp, hp⟩
+    · exact ⟨.stuck _, .stuck hst ⟨hf, hu, hfa, he, htp, hns⟩, hp⟩
   -- Every state reachable from `s'` can step: build an infinite execution.
   have hstep : ∀ c : σ, ∃ q : Option ε × σ, (∃ tr', Star L s' tr' c) → L.step c q.1 q.2 := by
     intro c
@@ -789,12 +803,19 @@ theorem BSim.refines (sim : BSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t
   | @stuck tr t' hst hstk =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
     · exact hub.improves hp
-    obtain ⟨hnf, -, hnfa, -, hns⟩ := hstk
-    rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | hfa | ⟨l, t'', hstep⟩
+    obtain ⟨hnf, -, hnfa, -, hntp, hns⟩ := hstk
+    rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | hfa | htp | ⟨l, t'', hstep⟩
     · exact (BadAfter.of_silentBad hs' hu).improves (List.prefix_refl _)
     · exact ⟨.stuck tr, by simpa using Behaves.stuck (hs'.trans hs'') hstk', Or.inl rfl⟩
     · exact absurd hfa hnfa
+    · exact absurd htp hntp
     · exact absurd hstep (hns l t'')
+  | @trap tr t' hst htp =>
+    rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
+    · exact hub.improves hp
+    rcases sim.trap h' htp with hu | ⟨s'', hs'', htp'⟩
+    · exact (BadAfter.of_silentBad hs' hu).improves (List.prefix_refl _)
+    · exact ⟨.trap tr, by simpa using Behaves.trap (hs'.trans hs'') htp', Or.inl rfl⟩
   | @fault tr t' hst hfa =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
     · exact hub.improves hp

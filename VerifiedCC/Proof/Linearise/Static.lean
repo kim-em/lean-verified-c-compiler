@@ -120,6 +120,7 @@ theorem mat_cases (kt : Tail) (st : St) :
       | cons x xs => exact .inr ⟨rfl, rfl⟩
     | branch c t f => exact .inr ⟨rfl, rfl⟩
     | ret v => exact .inr ⟨rfl, rfl⟩
+    | trap => exact .inr ⟨rfl, rfl⟩
 
 theorem mat_runs {F : Cfg.Func} (hl : Labels F) {kt : Tail} {st : St} (h : Built F (mat kt st).2) :
     Runs F (mat kt st).1 kt := by

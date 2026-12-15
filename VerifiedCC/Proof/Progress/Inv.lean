@@ -43,10 +43,11 @@ open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.C
 /-! ### Expressions -/
 
 /-- A node the semantics has a rule for, or undefinedness for: one of the
-slice (`NodeInSlice`, whose redexes are then `RedInSlice`), or a call
-(whose rules are `CallStep` and `Step.callUB`). -/
+slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call
+(whose rules are `CallStep` and `Step.callUB`), or `__builtin_trap()`
+(`Step.trap`). -/
 def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
-  NodeInSlice T n ty ∨ ∃ f args fty, n = .call f args fty
+  NodeInSlice T n ty ∨ (∃ f args fty, n = .call f args fty) ∨ n = .builtin .trap ⟨[]⟩
 
 /-- The operands a sequenced operator evaluates after its first. -/
 def seqRest : ExprNode → List Ast.Expr
@@ -70,7 +71,7 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | loc {p fp} : GR L a (.loc p fp)
   | hole {fp} : GR L a (.hole fp)
   | op {n ty kids} : NodeOK L.target n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
-      GR L a (.op n ty kids)
+      (n = .builtin .trap ⟨[]⟩ → kids = []) → GR L a (.op n ty kids)
   | seqd {n ty fp r} : GR L a r → GR L a (.seqd n ty fp r)
 
 /-- A runtime expression that does not evaluate to a designator: not a
@@ -181,7 +182,7 @@ def SInv (L : Linked) : State → Prop
         GoodC L P a B c ∧ GoodK P a B k
   | .ret _ k _ stk m => MemOK L m k.scopes stk
   | .wait stk m => MemOK L m [] stk
-  | .wrong | .envWrong | .halted => True
+  | .wrong | .envWrong | .halted | .trapped => True
 
 /-- The units: in the first slice, with the typing facts of `Typed1` and
 the scoping of `Scoped1`, for the target of the slice. -/

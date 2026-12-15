@@ -297,6 +297,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
     cases body
     simp only [Typed1.stmt, Typed1.stmts, Bool.and_eq_true] at h₁; exact h₁.2
   | blockUB => trivial
+  | trap => trivial
   | @initS x steps _ a _ _ _ lv _ hlv =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
     refine ⟨⟨P, hP, rfl, ?_, h⟩, hf⟩

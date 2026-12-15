@@ -162,6 +162,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
     exact stk_recordEv (stk_mono h.2 hn) _
   | retOutUB => trivial
   | retUB => trivial
+  | trap => trivial
   | extRet _ hops hor =>
     have hn := ((OwnK.envOps hops).trans (OwnK.ofAbiRet hor)).next
     refine ⟨actOK_slots ((h _ (List.mem_cons_self ..)).mono hn) (setDst_slots ..), ?_⟩

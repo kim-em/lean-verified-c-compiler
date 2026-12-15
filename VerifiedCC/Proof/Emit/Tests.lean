@@ -139,6 +139,10 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard (emit { unitTag := "unit-1" } unit1 spillAll).toOption.isNone
 #guard encTag "a_b" ≠ encTag "a.b"
 
+/-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
+exception: `Open.Step.trap`). -/
+theorem term_trap_ud2 (c : SCtx) (n : Nat) : c.term n .trap = ([i64 (w := .W64) .ud2], []) := rfl
+
 end VerifiedCC.Proof.Emit.Tests
 
 namespace VerifiedCC.Proof.Emit.Tests

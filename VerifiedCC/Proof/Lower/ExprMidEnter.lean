@@ -209,7 +209,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have hcr := MR.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := ML.bounds hl
     have br := MR.bounds hr
-    have hns := nis_of_gr hg fun _ _ _ h => by cases h
+    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
     obtain ⟨hv, -, -, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ := id hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
     simp only [Typed1.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
@@ -228,7 +228,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
   | incDec hl h₁ h₂ hal hk =>
     have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := ML.bounds hl
-    have hns := nis_of_gr hg fun _ _ _ h => by cases h
+    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
     obtain ⟨hv, -, -, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ := id hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
     simp only [Typed1.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
@@ -246,7 +246,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have hcr := MR.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := ML.bounds hl
     have br := MR.bounds hr
-    have hns := nis_of_gr hg fun _ _ _ h => by cases h
+    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
     simp only [Typed1.node', Bool.and_eq_true] at hty
@@ -268,7 +268,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
   | ptrIncDec hl hal =>
     have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := ML.bounds hl
-    have hns := nis_of_gr hg fun _ _ _ h => by cases h
+    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
     simp only [Typed1.node', Bool.and_eq_true] at hty

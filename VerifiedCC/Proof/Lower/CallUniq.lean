@@ -200,6 +200,7 @@ theorem MR.good : ∀ {k n code r n'}, MR X G ρ m k n code r n' → Good k ∧ 
   | _, _, _, _, _, .src _ => ⟨quiet_src.good, fun _ => quiet_src⟩
   | _, _, _, _, _, .val .. => ⟨quiet_val.good, fun _ => quiet_val⟩
   | _, _, _, _, _, .valSet .. => ⟨quiet_val.good, fun _ => quiet_val⟩
+  | _, _, _, _, _, .trap => ⟨⟨hf_op (by simp), uc_op ucl_nil⟩, fun hc => by cases hc⟩
   | _, _, _, _, _, .load h _ _ => ⟨good_one (ML.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .arrayDecay h | _, _, _, _, _, .funDecay h | _, _, _, _, _, .addrOf h =>
     ⟨good_one (ML.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((ML.good h).2 hc)⟩

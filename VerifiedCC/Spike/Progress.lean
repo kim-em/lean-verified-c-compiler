@@ -821,7 +821,7 @@ theorem progress {s : State} (hs : SInv s) :
 variable (fm P genv) in
 /-- A state satisfying the invariant is not stuck. -/
 theorem not_stuck {s : State} (hs : SInv s) : ¬ (lts fm P genv).Stuck s := by
-  rintro ⟨hf, hu, -, he, hn⟩
+  rintro ⟨hf, hu, -, he, -, hn⟩
   rcases progress fm P genv hs with h | h | h | ⟨l, s', h⟩
   · exact hf h
   · exact hu h

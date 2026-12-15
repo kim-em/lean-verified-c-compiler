@@ -710,6 +710,7 @@ theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) (hRX : RetNotExt E) {t : Mac
   cases hst with
   | exec hn => exact absurd hint hn
   | guard hn => exact absurd hint hn
+  | trap hn => exact absurd hint hn
   | hwFault hn => exact absurd hint hn
   | unimpl hn => exact absurd hint hn
   | @extCall _ _ _ g' sig' ra' hg' _ ha' _ _ hra' _ _ =>

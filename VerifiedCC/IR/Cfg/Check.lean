@@ -34,7 +34,7 @@ namespace VerifiedCC.IR.Cfg
 def Term.edges : Term → List Edge
   | .jump e => [e]
   | .branch _ t f => [t, f]
-  | .ret _ => []
+  | .ret _ | .trap => []
 
 /-- The slots an instruction allocates or frees. -/
 def Inst.slots : Inst → List SlotId
