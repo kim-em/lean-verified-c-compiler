@@ -74,6 +74,7 @@ theorem toplevel_zero_envBad :
   refine ⟨.envBad (.inr ⟨mD, .nil, .inl hc⟩), fun s' h => ?_⟩
   cases h with
   | callIn h => exact absurd h hc
+  | callInVol h => exact absurd h hc
   | callInUB h => exact absurd h hc
   | envBad => rfl
 

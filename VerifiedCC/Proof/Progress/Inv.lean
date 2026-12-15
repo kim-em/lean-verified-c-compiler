@@ -127,7 +127,7 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .discard | .ret => True
   | .ite t e => GoodS P a B t ∧ GoodS P a B e
   | .whileCond c body => GoodS P a B (.while c body)
-  | .init _ _ ty => (accessOf L.target ty).isSome
+  | .init _ _ ty => (accessOf L.target ty).isSome ∧ ty.quals.volatile = false
   | .doCond body c => GoodS P a B (.doWhile body c)
   | .forCond cond step body | .forStep cond step body => GoodS P a B (.for cond step body)
   | .switchCond body => GoodS P a B body

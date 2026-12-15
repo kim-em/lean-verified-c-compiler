@@ -47,6 +47,14 @@ theorem funDefIn_unit {u : Nat} {sym : String} {x : FunctionDecl × FunctionBody
   · exact ⟨_, by assumption⟩
   · cases h
 
+/-- A function of the units has no volatile parameter. -/
+theorem def_noVolParam (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) : hasVolParam body = false := by
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  exact Typed1.func_noVolParam (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+
 /-- **Entering a function** of the units, by a call or a callback. -/
 theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOK L m [] stk)
@@ -75,6 +83,21 @@ theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {bo
     · rw [hbody]; exact (func_gotos facts.func)
   · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
     af.onto (List.nodup_append.1 hnd).1⟩⟩
+
+theorem hasVolatile_of_volatile {t : QualType} (h : t.quals.volatile = true) : hasVolatile t = true := by
+  obtain ⟨t, q, w⟩ := t
+  simp only [QualType.quals] at h
+  cases t <;> simp [hasVolatile, h]
+
+theorem GoodStep.zero {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
+    {off : Nat} (h : GoodStep P a B ty (.zero path))
+    (hs : subobject Target.x86_64_linux P.composites ty path.toList = some (off, sty)) :
+    hasVolatile sty = false := by
+  obtain ⟨h₁, -, -⟩ := h
+  simp only [Typed1.initStep] at h₁
+  have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+  rw [hT, show (ctxOf P a).P.composites = P.composites from rfl, hs] at h₁
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁; exact h₁.2
 
 theorem GoodStep.store {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
     {e : Ast.Expr} {off : Nat} (h : GoodStep P a B ty (.store path e))
@@ -171,15 +194,27 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hsl, he⟩ := hst.store hsub
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk he
     refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩
-    show (accessOf L.target sty).isSome = true
-    rw [hU.target]; exact (scalar_access hsl).2
-  | @initZero b ty steps i path k a stk m off sty n blk hi hsub hn hblk hal hoff =>
+    show (accessOf L.target sty).isSome = true ∧ sty.quals.volatile = false
+    rw [hU.target]; exact ⟨(scalar_access hsl).2, (scalar_access hsl).1⟩
+  | @initZero b ty steps i path k a stk m off sty n blk hi hsub _ hn hblk hal hoff =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨hm', hkp⟩ := hm.pres (pres_update (blk' := Mem.setBytes blk off (List.replicate n (.int 0))) hblk
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
     exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null,
       .inl ⟨fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩⟩
+  | initZeroVol hi hsub hv =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hsub
+    have := (hsteps _ (List.mem_of_getElem? hi)).zero hsub
+    rw [hasVolatile_of_volatile hv] at this; cases this
+  | initZeroSplit hi hsub _ hv =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hsub
+    have := (hsteps _ (List.mem_of_getElem? hi)).zero hsub
+    rw [hv] at this; cases this
   | iteS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -279,6 +314,10 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     rcases hl with hl | hl
     · exact .inl hl
     · exact .inr (plug_notLv hp hl (red_notLv hred))
+  | vol _ hp hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    exact ((plug_GR hp he).1.not_volStep hv).elim
+  | volUB => trivial
   | exprUB => trivial
   | exprUBSome => trivial
   | exprConflictUB => trivial
@@ -286,7 +325,8 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
-    | internal hp _ _ _ _ _ _ hdef _ _ _ hbind =>
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
+    | internal hp _ _ _ _ _ _ hdef _ _ _ _ hbind =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
       have hm₁ : MemOK L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
@@ -335,11 +375,15 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | condUB => trivial
   | retV => exact hs.1
   | retMissingUB => trivial
-  | initV _ hst =>
+  | initV _ _ hst =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (initialise_pres hst)
     exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, .inl hk⟩
+  | initVol _ hv =>
+    obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
+    rw [hc.2] at hv; cases hv
   | initUB => trivial
+  | initVolUB => trivial
   -- Returns.
   | retInternal _ hp =>
     obtain ⟨hw, hsc, hfr⟩ := hs
@@ -366,7 +410,10 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
       obtain ⟨-, hk⟩ := ((envOps_pres hops).trans (ofAbiRet_pres hof)) hw; exact hk)), P, B, hP, rest⟩
-  | callIn _ ht hops hof hbind =>
+  | callInVol _ ht _ _ hv =>
+    obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
+    rw [def_noVolParam hU hdef] at hv; cases hv
+  | callIn _ ht hops hof _ hbind =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     obtain ⟨hm', -⟩ := hs.pres ((envOps_pres hops).trans (ofAbiList_pres hof))
     exact enter_fun hU hdef (hm'.recordEv _) hbind

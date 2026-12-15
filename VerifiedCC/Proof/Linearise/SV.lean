@@ -91,7 +91,12 @@ theorem stk_recordEv {stk : List Cfg.Frame} {n : Nat} (h : ∀ fr ∈ stk, ActOK
     ∀ fr ∈ Cfg.recordEv stk ev, ActOK n (frameAct fr) := by
   match stk, h with
   | [], h => exact h
-  | .internal .. :: _, h => exact h
+  | .internal .. :: _, h =>
+    intro fr hf
+    simp only [Cfg.recordEv, List.mem_cons] at hf
+    rcases hf with rfl | hf
+    · have := h _ (List.mem_cons_self ..); exact this
+    · exact stk_recordEv (fun f hf => h f (List.mem_cons_of_mem _ hf)) ev fr hf
   | .pending .. :: _, h =>
     intro fr hf
     simp only [Cfg.recordEv, List.mem_cons] at hf

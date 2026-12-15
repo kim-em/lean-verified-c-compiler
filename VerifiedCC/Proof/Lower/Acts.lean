@@ -61,7 +61,12 @@ theorem frames_recordEv {stk : List Frame} (h : ∀ f ∈ stk, ActIn L f.act) (e
     ∀ f ∈ recordEv stk ev, ActIn L f.act := by
   match stk, h with
   | [], h => exact h
-  | .internal .. :: _, h => exact h
+  | .internal e c k a :: stk, h =>
+    intro g hg
+    simp only [recordEv, List.mem_cons] at hg
+    rcases hg with rfl | hg
+    · exact h (.internal e c k a) List.mem_cons_self
+    · exact frames_recordEv (fun f hf => h f (List.mem_cons_of_mem _ hf)) ev g hg
   | .pending f args hist rt e c k a :: stk, h =>
     intro g hg
     simp only [recordEv, List.mem_cons] at hg
@@ -76,7 +81,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | block hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hb =>
       refine ⟨(actIn_start hdef).bindParams hb, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
@@ -90,8 +95,10 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
       · exact hs.2 f hf
   | retInternal => exact ⟨hs.2 _ (List.mem_cons_self ..), fun f hf => hs.2 f (List.mem_cons_of_mem _ hf)⟩
   | retOut => exact frames_recordEv hs.2 _
+  | vol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
+  | initZeroVol | initVol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | extRet => exact ⟨hs _ (List.mem_cons_self ..), fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | callIn _ ht _ _ hb =>
+  | callIn _ ht _ _ _ hb | callInVol _ ht _ _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     exact ⟨(actIn_start hdef).bindParams hb, frames_recordEv hs _⟩
   | @envStep f₀ args hist rt e c k a stk m ops m₁ =>

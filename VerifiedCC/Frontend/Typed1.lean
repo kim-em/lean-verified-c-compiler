@@ -300,14 +300,16 @@ def fits (X : Ctx) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
 /-- An initialisation step of the object of type `ty`: the subobject
 exists (`C.subobject`) within the object (`fits`), and a store stores a
 value of its type; a zero initialisation zeroes an object of the slice
-(a scalar, a structure or union, or an array of either). -/
+(a scalar, a structure or union, or an array of either) with no volatile
+part (`C.hasVolatile`: the slice has no volatile objects, and zeroing one
+is a volatile write, `C.Step.initZeroVol`). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → Bool
   | .store path e => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty &&
         fits X ty off sty
     | none => false
   | .zero path => match C.subobject X.T X.P.composites ty path.toList with
-    | some (off, sty) => fits X ty off sty
+    | some (off, sty) => fits X ty off sty && !C.hasVolatile sty
     | none => false
   | .string _ _ _ => false
 

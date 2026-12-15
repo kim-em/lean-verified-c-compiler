@@ -205,6 +205,8 @@ theorem succ_initStep {X : SCtx} {Y : Typed1.Ctx} (hc : SCompat X Y) {s : SlotId
     · rename_i off sty hsub
       rw [hsub]
       dsimp only
+      simp only [Bool.and_eq_true] at h
+      replace h := h.1
       unfold Typed1.fits at h
       rw [hc.T] at h
       split at h

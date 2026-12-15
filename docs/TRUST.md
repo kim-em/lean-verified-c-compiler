@@ -436,6 +436,17 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
+  *Volatile accesses*): every volatile access is an event, and a
+  volatile read returns the object's bytes in the modelled memory: the
+  last value stored there by the units, or by the environment's
+  modelled writes (`EnvOp.write` to a shared object, during an external
+  call). Changes outside the modelled steps (C17 6.7.3p7: a
+  memory-mapped device updated asynchronously, another thread, a signal
+  handler) are not modelled, so **a program that relies on a volatile
+  object changing outside the modelled steps gets no guarantee about the
+  values it reads**. The initialisation of a static volatile object is
+  not in the trace (its bytes are in the startup memory).
 - **Not modelled:** a call in at an address that is not an entry, a
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.

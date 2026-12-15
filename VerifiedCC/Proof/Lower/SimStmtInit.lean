@@ -122,7 +122,7 @@ theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM
     rw [hT, ← hT', hPc, hsub] at h₁
     simp only [Bool.and_eq_true] at h₁
     exact h₁.1.1.1
-  refine start_stay F hS hcall IH (.initStore (i := 0) rfl hsub') hA hX hV
+  refine start_stay F hS hcall IH (.initStore (i := 0) rfl hsub' (fun _ _ h => by simp at h)) hA hX hV
     (by rw [h1, h2]; simpa using Start.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
 

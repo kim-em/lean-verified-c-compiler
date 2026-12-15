@@ -1,0 +1,146 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.Step
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Volatile accesses at the frontend boundary
+
+The semantics makes one volatile read per lvalue conversion of a
+volatile lvalue (`VolStep.load`; docs/PROFILE.md, *Volatile*). That a
+discarded volatile lvalue is read (`v;`, as GCC reads it) therefore
+rests on the frontend: it must give the expression statement `v;` an
+lvalue conversion, not the bare lvalue, which `Step.discardL` would
+discard without an access. These tests run the pinned frontend on C
+source and count the lvalue conversions of volatile lvalues in the
+statements of `f`:
+
+* `v;`, `(void)v;` and `*p;` for `volatile int *p` each read once;
+* `v, v;` reads twice (the comma's first operand is a void expression,
+  6.5.17p2, and still an lvalue conversion);
+* `v = 1;` reads nothing (the left operand of an assignment is not
+  converted, 6.3.2.1p2), and `v = v;` reads once;
+* a non-volatile `x;` has its conversion too, but it is not volatile.
+
+The checks run in the interpreter when the file is elaborated
+(`run_tac`), so a failure is an error inside the test.
+-/
+
+namespace VerifiedCC.C.SemTestsVolatileFrontend
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+
+/-- Parse and elaborate a C source: its program, or the identifiers of
+its error diagnostics. -/
+def parse (src : String) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+/-- The operands of a node, as the semantics evaluates them (`kidsOf`),
+and the remaining operands of the sequenced operators. -/
+def operands : ExprNode → List Ast.Expr
+  | .logAnd a b | .logOr a b | .comma a b => [a, b]
+  | .cond c t e => [c, t, e]
+  | n => (kidsOf n).getD []
+
+/-- The number of lvalue conversions of volatile lvalues in `e`. -/
+partial def volReads (e : Ast.Expr) : Nat :=
+  let here := match e.node with
+    | .conv .lvalue x => if x.ty.quals.volatile then 1 else 0
+    | _ => 0
+  here + ((operands e.node).map volReads).sum
+
+/-- The number of volatile reads of each expression statement of `f`. -/
+def readsOf (src : String) : Except String (List Nat) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      .ok (ss.toList.filterMap fun | .expr e => some (volReads e) | _ => none)
+    | _ => .error "no function f with a block body"
+
+def expectOk {α : Type} [BEq α] [Repr α] (r : Except String α) (want : α) : TacticM Unit :=
+  match r with
+  | .ok a => unless a == want do throwError m!"got {repr a}, want {repr want}"
+  | .error e => throwError m!"{e}"
+
+/-- A discarded volatile lvalue is read: the frontend gives `v;`,
+`(void)v;` and `*p;` an lvalue conversion each, and `v, v;` two. -/
+theorem frontend_discarded_volatile_read : True := by
+  run_tac do
+    expectOk (readsOf "volatile int v; volatile int *p; void f(void) { v; (void)v; *p; v, v; }") [1, 1, 1, 2]
+  trivial
+
+/-- An assignment's left operand is not read; its right operand is. A
+non-volatile object's conversion is not a volatile read. -/
+theorem frontend_assign_reads : True := by
+  run_tac do
+    expectOk (readsOf "volatile int v; int x; void f(void) { v = 1; v = v; x; x = v; }") [0, 1, 0, 1]
+  trivial
+
+/-- The type and the initialisation steps of the first initialised
+object of `f`. -/
+def initOf (src : String) : Except String (QualType × Array InitStep) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, locals, .. }, .. } =>
+      match ss.toList.findSome? fun | .init x steps => some (x, steps) | _ => none with
+      | some (x, steps) => match locals.toList.find? (·.name == x) with
+        | some lv => .ok (lv.type, steps)
+        | none => .error s!"no local {x}"
+      | none => .error "no initialisation"
+    | _ => .error "no function f with a block body"
+
+/-- The subobject paths of initialisation steps, with their kinds. -/
+def stepPaths (steps : Array InitStep) : List (Bool × List SubobjectStep) :=
+  steps.toList.map fun
+    | .store path _ => (true, path.toList)
+    | .zero path => (false, path.toList)
+    | .string path _ _ => (false, path.toList)
+
+/-- The checks on the semantics' side of `volatile int a[2] = ...`: the
+object is an array of two volatile `int` (`C.hasVolatile`), and
+`C.Step.initZeroSplit` splits a zero step over it into its elements', of
+volatile `int` (`C.subobject`). -/
+def volArrOk (ty : QualType) : Bool :=
+  C.hasVolatile ty && !ty.quals.volatile &&
+  (match ty.ty with | .array q (.fixed 2) => q.quals.volatile && q.ty == .int .int | _ => false) &&
+  (match C.subobject Target.x86_64_linux #[] ty [.element 1] with
+    | some (4, sty) => sty.quals.volatile && sty.ty == .int .int
+    | _ => false)
+
+/-- **`volatile int a[2] = {};` is one zero step over the whole array**
+(`.zero #[]`), which `C.Step.initZeroSplit` splits into a volatile write
+per element (`SemTestsVolatile.vol_zero_all_split`, `vol_zero_all_events`,
+`vol_zero_all_in_order`, on these steps and this type). -/
+theorem frontend_zero_all : True := by
+  run_tac do
+    match initOf "void f(void) { volatile int a[2] = {}; }" with
+    | .error e => throwError m!"{e}"
+    | .ok (ty, steps) =>
+      unless volArrOk ty do throwError m!"type {repr ty}"
+      unless stepPaths steps == [(false, [])] do throwError m!"steps {repr steps}"
+  trivial
+
+/-- **`volatile int a[2] = {1, 2};` stores `a[0]`, then `a[1]`**, the order
+in which the semantics writes them (C11 6.7.9p19;
+`SemTestsVolatile.vol_init_list_order`). -/
+theorem frontend_init_list : True := by
+  run_tac do
+    match initOf "void f(void) { volatile int a[2] = {1, 2}; }" with
+    | .error e => throwError m!"{e}"
+    | .ok (ty, steps) =>
+      unless volArrOk ty do throwError m!"type {repr ty}"
+      unless stepPaths steps == [(true, [.element 0]), (true, [.element 1])] do
+        throwError m!"steps {repr steps}"
+  trivial
+
+end VerifiedCC.C.SemTestsVolatileFrontend

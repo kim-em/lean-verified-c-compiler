@@ -373,22 +373,25 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
 /-! ### Wait states -/
 
 theorem stkLive_recordEv (stk : List Cfg.Frame) (ev : Event) : stkLive (Cfg.recordEv stk ev) = stkLive stk := by
-  cases stk with
+  induction stk with
   | nil => rfl
-  | cons fr stk => cases fr <;> simp [Cfg.recordEv, stkLive_cons, frameAct]
+  | cons fr stk ih => cases fr <;> simp [Cfg.recordEv, stkLive_cons, frameAct, ih]
 
 theorem StackRel.recordEv {FL : FlatLayout} {ta : TA} {m : Mem} {stk : List Cfg.Frame} {fstk : List FFrame}
     (h : StackRel FL ta m stk fstk) (ev : Event) : StackRel FL ta m (Cfg.recordEv stk ev) fstk := by
-  cases h with
+  induction h with
   | nil => exact .nil
-  | internal ha hs => exact .internal ha hs
+  | internal ha _ ih => exact .internal ha ih
   | pending ha hs => exact .pending ha hs
 
 theorem StkCode.recordEv {gs : List Cfg.Unit} {stk : List Cfg.Frame} (h : StkCode gs stk) (ev : Event) :
     StkCode gs (Cfg.recordEv stk ev) := by
-  cases stk with
+  induction stk with
   | nil => exact h
-  | cons fr stk => cases fr <;> exact h
+  | cons fr stk ih =>
+    cases fr with
+    | internal => exact ⟨h.1, ih h.2⟩
+    | pending => exact h
 
 theorem StackMapped.frameMem {FL : FlatLayout} {f f' : FMem} {lo hi : Nat} (h : StackMapped FL f)
     (hfm : FrameMem lo hi f f') : StackMapped FL f' := by

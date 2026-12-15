@@ -241,14 +241,14 @@ theorem full_ret_none {e : C.RExpr} {k : C.Cont} (hcu : CU L a G ρ e m none) :
 subobject is C's initialisation of it with the value. -/
 theorem full_init {e : C.RExpr} {t : Sty} {v : Expr t} {k : C.Cont} {b : C.BlockId} {off : Nat}
     {ty : QualType} {al : Nat} {x : C.Val} {m' : C.Mem} (hcu : CU L a G ρ e m (some ⟨t, v⟩))
-    (hacc : C.accessOf L.target ty = some (Cfg.chunkOf t, al)) (hv : v.eval G ρ = some x)
-    (hst : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
+    (hacc : C.accessOf L.target ty = some (Cfg.chunkOf t, al)) (hnv : ty.quals.volatile = false)
+    (hv : v.eval G ρ = some x) (hst : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
     Plus (C.openLTS L E) (.expr e (.init b off ty) k a stk m, log) [] (.stmt .null k a stk m', log) ∨
       SilentBad (C.openLTS L E) (.expr e (.init b off ty) k a stk m, log) :=
   cu_then hcu fun w _ hw => by
     have h₁ := hw.1
     rw [hv] at h₁; cases h₁
-    exact .inl (.initV hacc hst)
+    exact .inl (.initV hacc hnv hst)
 
 end
 

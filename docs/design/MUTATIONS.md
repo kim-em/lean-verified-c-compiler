@@ -2879,3 +2879,35 @@ statement is typed and scoped.
 | `m4-typed1-labelnames-loop` | Frontend/Typed1 | Typed1.labelNames: the labels inside a loop or switch are not found | IR/Lc/LowerTests `typed1_labels` | not measured |
 | `m4-typed1-label-body` | Frontend/Typed1 | Typed1.stmt: the statement of a label is not typed | IR/Lc/LowerTests `typed1_labels` | not measured |
 | `m4-scoped1-label-body` | Proof/Progress/Scope | Scoped1 (scS): the statement of a label is not scoped | Proof/Progress/ScopeTests `scS_label` | not measured |
+
+## Milestone 4, volatile, part (a): the semantics of volatile accesses
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4v-read-stored` | C/Step | VolStep.load: the read's value is not tied to the value stored | C/SemTestsVolatile `vol_read_only_stored` | not measured |
+| `m4v-read-silent` | C/Expr | Red.load: a volatile lvalue is read silently | C/SemTestsVolatile `vol_read_not_silent` | not measured |
+| `m4v-read-addr` | C/Step | VolStep.load: the event has the block's address, not the accessed byte's | C/SemTestsVolatile `vol_read_stored_value` | not measured |
+| `m4v-store-value` | C/Step | VolStep.store: the event's value is not tied to the stored value | C/SemTestsVolatile `vol_store_value_is_event` | not measured |
+| `m4v-store-clash` | C/Step | VolStep.store: no `WriteClash` check, so `v = (v = 1)` is defined | C/SemTestsVolatile `vol_store_clash_ub` | not measured |
+| `m4v-comma-settle` | C/Expr | Red.commaL: the sequence point does not settle (the change of `c-r1-comma-settle`), so `v = (v = 1, 2)` is undefined | C/SemTestsVolatile `vol_comma_order` | C/SemTestsR1 `seq_point_settles` (not measured) |
+| `m4v-ub-none` | C/Step | VolRedex: a volatile read is never a volatile redex, so one with no step is stuck, not undefined | C/SemTestsVolatile `vol_misaligned_ub` | C/SemTestsVolatile `vol_misaligned_step_ub` (not measured) |
+| `m4v-not-recorded` | C/Step | Step.vol: the event is not recorded for the pending external call | C/SemTestsVolatile `vol_step_event` | not measured |
+| `m4v-record-internal` | C/Step | recordEv: an event under an internal call's frame is not recorded for the pending call below it | C/SemTestsVolatile `vol_step_event_internal` | not measured |
+| `m4v-init-silent` | C/Step | Step.initV: initialising a volatile object is silent | C/SemTestsVolatile `vol_init_not_silent` | not measured |
+| `m4v-init-noevent` | C/Step | Step.initVol: the initialisation makes no event | C/SemTestsVolatile `vol_init_event` | not measured |
+| `m4v-zero-silent` | C/Step | Step.initZero: zeroing an element of a volatile array is silent | C/SemTestsVolatile `vol_zero_not_silent` | not measured |
+| `m4v-zero-array` | C/Step | hasVolatile: an array of volatile elements has no volatile part, so it is zeroed silently in one step | C/SemTestsVolatile `vol_zero_all_split` | not measured |
+| `m4v-param-entry` | C/Step | CallStep.internalVol: the call enters the body without writing the volatile parameters | C/SemTestsVolatile `call_vol_param_entry` | not measured |
+| `m4v-callin-entry` | C/Step | Step.callInVol: the callback enters the body without writing the volatile parameters | C/SemTestsVolatile `callIn_vol_param_entry` | not measured |
+| `m4v-param-all` | C/Step | volEntry: every parameter is written, not only the volatile ones | C/SemTestsVolatile `vol_param_entry` | not measured |
+| `m4v-param-read-vol` | C/Step | paramRead: the bound value is read through a volatile lvalue (an extra read event) | C/SemTestsVolatile `vol_param_entry` | not measured |
+| `m4v-fe-discard` | CFrontend Elab/Body (scratch copy) | an expression statement without lvalue conversion, so `v;` does not read `v` | C/SemTestsVolatileFrontend `frontend_discarded_volatile_read` | not measured |
+| `m4v-ptr-expose-init` | C/Step | Step.initVol: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_init_private` | not measured |
+| `m4v-ptr-expose-load` | C/Step | VolStep.load: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_load_private` | not measured |
+| `m4v-ptr-expose-store` | C/Step | VolStep.store: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_store_private` | not measured |
+| `m4v-placed` | C/Step | Step.volUB: no `Mem.RevealMore`, so an access undefined for some placements only is defined | C/SemTestsVolatile `vol_bool_placement_ub` | not measured |
+| `m4v-init-order` | C/Step | Step.initStore: a volatile subobject's initialiser may be taken before an earlier one's | C/SemTestsVolatile `vol_init_list_order` | not measured |
+| `m4v-zero-order` | C/Step | Step.initZeroVol: a volatile element may be zeroed before an earlier one | C/SemTestsVolatile `vol_zero_all_in_order` | not measured |
+| `m4v-zero-split` | C/Step | Step.initZeroSplit: never applies, so `volatile int a[2] = {};` is stuck | C/SemTestsVolatile `vol_zero_all_split` | not measured |
+| `m4v-record-all` | C/Step | recordEv: the event is recorded for every pending external call, not only the nearest | C/SemTestsVolatile `vol_step_event_nearest` | not measured |
+| `m4v-param-unrevealed` | C/Step | Step.initVol: the block must already be revealed, so a fresh volatile parameter is never written | C/SemTestsVolatile `vol_param_entry_trace` | not measured |

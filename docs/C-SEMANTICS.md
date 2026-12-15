@@ -25,9 +25,10 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
-| `Step.lean` | statements, calls, returns, the environment's steps; the open semantics `openLTS` |
+| `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps; the open semantics `openLTS` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsJump.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -140,7 +141,8 @@ this implementation, not of C:
 
 TODO (later slices): copies, arguments and results of structures and
 unions, bit-fields,
-floating point, varargs, volatile, string literals, compound literals,
+floating point, varargs, volatile compound assignment and `++`/`--`
+(volatile reads and stores have rules: *Volatile accesses*), string literals, compound literals,
 statement expressions, builtins, TLS, atomics.
 
 ## Values
@@ -995,6 +997,132 @@ sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
 the address of a local is defined, and the environment receives a
 dangling address.
 
+## Volatile accesses (`Step.lean`, `VolStep`, milestone 4)
+
+An access to a volatile object is observable behaviour (C17 5.1.2.3p6),
+so each one is an event, `Event.vol write addr v` (PLAN.md, *Behaviours*:
+volatile accesses, each with its address, width and value): whether it
+is a write, the address accessed, and the value read or written as an ABI
+value (`AbiVal`, whose width is the access's). What constitutes an access
+is implementation-defined (6.7.3p7); the profile's choice
+(docs/PROFILE.md, *Volatile*) is one access of the object's full width
+per lvalue conversion of a volatile-qualified lvalue and per simple
+assignment to one, as GCC does for scalars. The frontend gives a
+discarded volatile lvalue (`v;`, `(void)v;`, the first operand of a
+comma) an lvalue conversion, so it is read
+(`SemTestsVolatileFrontend.frontend_discarded_volatile_read`).
+
+`VolRedex` is such an access with its operands evaluated, and `VolStep`
+its step; `Step.vol` takes it at any evaluable position, with the event,
+which is also recorded in the history of the innermost pending external
+call, past the frames of internal calls above it (an access in a
+callback, or in a function a callback calls, happens during the
+external call: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
+only the nearest pending call records it, `vol_step_event_nearest`).
+`Red` has no rule for them (`Red.load` and `Red.assign` ask a
+non-volatile lvalue), so no access is silent (`vol_read_not_silent`).
+
+* **Reads** (`VolStep.load`). The read is `Red.load`'s (`Mem.Load`):
+  the value stored, decoded as an ordinary load decodes it, so a pointer
+  keeps its provenance (`vol_read_stored_value`, `vol_read_only_stored`;
+  `int *volatile p = &x; *p` with `x` never exposed,
+  `vol_read_ptr_provenance`), and the bytes do not change. The block's
+  address is revealed (`Mem.Reveal`: it is in the trace), but the block
+  is not exposed or shared: the event lets no one else reach the object.
+  The event's value is the value read as an ABI value (`VolAbi`): an
+  integer's bits as `ToAbi` has them; a pointer's address, revealed but
+  not exposed (`Mem.RevealPtr`). The address is in the trace, but no
+  pointer is converted to an integer, and under TS 6010's PNVI-ae-udi
+  (PLAN.md) only such a conversion exposes, so the pointee stays private:
+  after `int *volatile p = &x;`, a store `p = &x` or a read of `p`, `x`
+  is still unexposed and unshared, and a later `ext()` with no argument
+  pointing to it cannot write it (`vol_ptr_init_private`,
+  `vol_ptr_store_private`, `vol_ptr_load_private`,
+  `private_ext_no_write`). The access joins the footprint as a read, for
+  the unsequenced-access checks. A read sees the object's bytes in the
+  modelled memory: the last value stored by the units or by the
+  environment's modelled writes (`EnvOp.write` to a shared object, during
+  an external call). Changes outside the modelled steps (6.7.3p7: a
+  device register updated asynchronously, another thread, a signal
+  handler) are outside the model for now (docs/PROFILE.md, *Volatile*;
+  docs/TRUST.md): a program that relies on them has no guarantee about
+  the values it reads.
+* **Writes** (`VolStep.store`). The store is `Red.assign`'s, with the
+  same checks (`NoConflict`, `WriteClash`: `vol_store_clash_ub`); then
+  the block's address is revealed and the stored value becomes the
+  event's (`VolAbi`: a pointer becomes its address, revealed, not
+  exposed). The value of the assignment
+  is the stored value (`vol_store_event`, `vol_store_value_is_event`).
+  `v = (v = 1)` is undefined: the inner store is not sequenced before
+  the outer one (6.5.16p3, `vol_store_clash_ub`); `v = (v = 1, 2)` is
+  defined, the comma's sequence point settling the inner store, and
+  writes 1, then 2 (`vol_comma_order`).
+* **Initialisation** (`Step.initVol`, `Step.initZeroVol`,
+  `Step.initZeroSplit`). Initialising a volatile scalar is a volatile
+  write, with its event: the store is `Step.initV`'s, then the address is
+  revealed and the value becomes an ABI value, as for a store
+  (`vol_init_event`, `vol_ptr_init_event`; it is not silent,
+  `vol_init_not_silent`). Zero initialisation of an element of a
+  volatile array is a volatile write of zero (`vol_zero_event`,
+  `vol_zero_not_silent`). A zero step over an array with volatile parts
+  (`hasVolatile`; `volatile int a[2] = {};` is one zero step over the
+  whole array, `frontend_zero_all`) is split, silently, into the zero
+  steps of its elements, in their place (`initZeroSplit`,
+  `vol_zero_all_split`), each then its own volatile write
+  (`vol_zero_all_events`). The initialisation occurs in initialiser list
+  order (6.7.9p19), and the writes of volatile subobjects are
+  observable, so they are made in that order: a step (`initStore`,
+  `initZeroVol`) whose subobject has a volatile part is taken only once
+  the steps before it in the list write nothing volatile (`volStep`;
+  `volatile int a[2] = {1, 2};` writes `a[0]`, then `a[1]`,
+  `vol_init_list_order`, `frontend_init_list`; `vol_zero_all_in_order`).
+  The semantics evaluates each initialiser just before its store, so
+  this also evaluates the initialisers of volatile subobjects in list
+  order: a refinement of 6.7.9p23, which leaves the order of the
+  evaluations unspecified (list order is one of the orders it allows);
+  the other initialisers are still taken in any order. A zero step over
+  a structure or union with volatile parts has no rule (the slice has no
+  volatile member), and the zeroing of a whole structure or union by
+  `Step.initAgg` makes no event: the events of a volatile structure or
+  union object are not modelled yet.
+  An initialiser with no ABI value is undefined (`Step.initVolUB`,
+  restriction 2). The initialisation of a static volatile object is
+  outside the trace: its bytes are in the startup memory
+  (`InitBlock.objUnit`), before the first event.
+* **Parameters** (`CallStep.internalVol`, `Step.callInVol`). Binding a
+  parameter initialises it, so a function with volatile parameters
+  first runs `volEntry`: for each volatile parameter in order, an
+  initialisation with the value its binding stored (read through a
+  non-volatile lvalue, `paramRead`, no event), a volatile write each;
+  then its body (`vol_param_entry`, `call_vol_param_entry`,
+  `callIn_vol_param_entry`). For `void f(int a, volatile int b)` called
+  as `f(3, 7)`, the parameters' fresh blocks are bound, then entry makes
+  exactly one event, the write of 7 to `b` with its 32 bits, at `b`'s
+  address (revealed then), and none for `a` or for the read of the bound
+  value, before the body (`vol_param_entry_trace`).
+* **Undefined behaviour.** A volatile access with no step is undefined
+  (`Step.volUB`): a dead, out-of-bounds or misaligned access, or one with
+  empty provenance (`vol_misaligned_ub`, `vol_misaligned_step_ub`), the clauses of an ordinary
+  access; a store of an indeterminate value or of a pointer to a dead
+  object, which has no ABI value (restriction 2,
+  `vol_store_indet_ub`), and so the read of one; a conflict. A `_Bool`
+  read holds 0 or 1, as an ordinary load asks (`Mem.Decode.bool`). As
+  for an ordinary access (`RedUB.placed`), an access is also undefined if
+  it has no step once more addresses are revealed (`Mem.RevealMore`):
+  the placement is the implementation's, not angelic, so a volatile
+  `_Bool` read of a pointer's low byte, 0 or 1 for some placements of
+  the pointee and 2 for others, is undefined (`vol_bool_some_placement`,
+  `vol_bool_no_step`, `vol_bool_placement_ub`).
+
+Accessing a volatile object through a non-volatile lvalue is undefined
+(6.7.3p6); the semantics defines it as an ordinary access of the
+object's bytes, which hold the last value stored, a refinement of C.
+Compound assignment and `++`/`--` of a volatile lvalue (a read and a
+write, so two events) have no rules yet: they are stuck, outside the
+semantics, as constructs outside the slice are. The intake does not
+accept volatile yet; the target lifting's events for these accesses and
+the intake come with the next two parts of the volatile slice.
+
 ## The environment (open semantics)
 
 The units are open from the start (PLAN.md, *Open semantics*). While the
@@ -1467,8 +1595,10 @@ justified*):
    what an implementation must support, so no clause covers it.
 2. **Passing or returning an indeterminate value** (`undef`, `mixed`) or
    a pointer to an object whose lifetime has ended (`Step.Passable`),
-   as an argument of an internal or external call, or as the value
-   returned into the units or to the environment. C passes such values
+   as an argument of an internal or external call, as the value
+   returned into the units or to the environment, or as the value stored
+   to, initialising or read from a volatile object (`VolStep`,
+   `Step.initVolUB`, which make it an ABI value, `VolAbi`). C passes such values
    on (6.2.4p2 makes the pointer indeterminate, not its passing
    undefined). Kept, applied uniformly: the ABI boundary has no
    representation of an indeterminate value, and internal calls are
@@ -1829,3 +1959,14 @@ character aliases of a scalar, writability of static objects from
 their qualifiers, `void *` round trips, alignment across declarations,
 forbidden silent divergence, call-ins by address, and environment
 allocations over the units' objects.
+`VerifiedCC/C/SemTestsVolatile.lean` covers volatile accesses
+(*Milestone 4, volatile*): the stored value at a read (with a
+pointer's provenance) and at a write, no silent access, the address of
+the event, pointer accesses that expose nothing, misaligned accesses,
+placement-dependent undefined behaviour, indeterminate stores, conflicts
+and the comma's order, initialisation (in list order, and of a whole
+array by `= {}`), the trace of parameter entry, and events in callbacks
+and the functions they call (the nearest pending call only);
+`SemTestsVolatileFrontend.lean` checks that the frontend converts
+discarded volatile lvalues, and the initialisation steps it emits for
+volatile arrays.

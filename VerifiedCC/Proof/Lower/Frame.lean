@@ -408,7 +408,7 @@ theorem DstChain.recordEv {rt : Option Sty} {stk : List Lc.Frame} (h : DstChain 
     DstChain rt (Lc.recordEv stk ev) := by
   match stk, h with
   | [], h => exact h
-  | .internal .. :: _, h => exact h
+  | .internal .. :: _, h => exact ⟨h.1, DstChain.recordEv h.2 ev⟩
   | .pending .. :: _, h => exact h
 
 section
@@ -447,11 +447,11 @@ theorem StkR.contractOK {E : C.EnvSpec} {log : List C.Event} {stk stk'} (h : Stk
 
 theorem StkR.recordEv {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
     StkR EM ps us (C.recordEv stk ev) (Lc.recordEv stk' ev) := by
-  cases h with
+  induction h with
   | nil => exact .nil
-  | cons hf hs =>
+  | cons hf hs ih =>
     cases hf with
-    | internal hs' => exact .cons (.internal hs') hs
+    | internal hs' => exact .cons (.internal hs') ih
     | pending hs' hr => exact .cons (.pending hs' hr) hs
 
 /-- A pending call on top of the `Lc` stack is one on top of the C

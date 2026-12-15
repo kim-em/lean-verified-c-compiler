@@ -443,6 +443,20 @@ inductive ToAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Pr
   | int {k v n} : scalarSize T (.int k) = some n → ToAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T m (.pointer q) (.ptr p) m' (.mk 64 a)
 
+/-- The value of a volatile access's event (`Event.vol`) as an ABI value:
+an integer as `ToAbi` has it; a pointer as its address, revealed but not
+exposed (`Mem.RevealPtr`). The event puts the address in the trace, but
+the access converts no pointer to an integer, and only such a
+conversion exposes (TS 6010, PNVI-ae-udi): a pointer stored to or loaded
+from a volatile object does not let the environment use its object
+(docs/C-SEMANTICS.md, *Volatile accesses*). An indeterminate value, or a
+pointer to a dead object, has none (an explicit restriction, as for
+`ToAbi`). -/
+inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Prop
+  | int {k v n} : scalarSize T (.int k) = some n → VolAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
+  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.RevealPtr (m.norm p) m' → m'.ptrAddr (m.norm p) = some a →
+      VolAbi T m (.pointer q) (.ptr p) m' (.mk 64 (BitVec.ofNat 64 a))
+
 /-- Convert a list of values (with their types). -/
 inductive ToAbiList (T : Target) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
   | nil {m} : ToAbiList T m [] m []

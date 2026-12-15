@@ -158,6 +158,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
   case call hc =>
     cases hc with
     | internal => rfl
+    | internalVol => rfl
     | external hp hv _ hn hb' _ hk' =>
       cases hp with
       | here =>
@@ -170,6 +171,13 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
         rename_i i _ _
         match i, hi with
         | 0, hi | 1, hi | 2, hi => cases hi; cases hp'
+  case vol _ hp hv =>
+    cases hp with
+    | here => cases hv
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
   all_goals rfl
 
 /-! ### Memories for the access tests -/

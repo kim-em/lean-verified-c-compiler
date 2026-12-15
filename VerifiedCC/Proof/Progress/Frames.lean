@@ -97,13 +97,16 @@ theorem stkScopes_cons (f : Frame) (stk : List Frame) : stkScopes (f :: stk) = F
 
 theorem recordEv_scopes : ∀ (stk : List Frame) (ev : Event), stkScopes (recordEv stk ev) = stkScopes stk
   | [], _ => rfl
-  | .internal .. :: _, _ => rfl
+  | .internal .. :: stk, ev => by simp only [recordEv, stkScopes_cons, recordEv_scopes stk ev]
   | .pending .. :: _, _ => rfl
 
 theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f ∈ stk, FrameOK L m f) →
     ∀ f ∈ recordEv stk ev, FrameOK L m f
   | [], _, h => h
-  | .internal .. :: _, _, h => h
+  | .internal e c k a :: stk, ev, h => fun f hf => by
+    rcases List.mem_cons.1 hf with rfl | hf
+    · exact h (.internal e c k a) (List.mem_cons_self ..)
+    · exact recordEv_frames ev (fun f hf => h f (List.mem_cons_of_mem _ hf)) f hf
   | .pending f₀ args hist rt e c k a :: stk, _, h => fun f hf => by
     rcases List.mem_cons.1 hf with rfl | hf
     · exact h (.pending f₀ args hist rt e c k a) (List.mem_cons_self ..)

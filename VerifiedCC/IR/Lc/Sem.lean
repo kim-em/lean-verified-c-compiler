@@ -190,10 +190,11 @@ inductive State where
   | halted
 
 /-- Record an event in the history of the innermost pending external
-call (`C.recordEv`). -/
+call, past the frames of internal calls above it (`C.recordEv`). -/
 def recordEv : List Frame → Event → List Frame
   | .pending f args hist rt dst k a :: stk, ev => .pending f args (hist ++ [ev]) rt dst k a :: stk
-  | stk, _ => stk
+  | .internal dst k a :: stk, ev => .internal dst k a :: recordEv stk ev
+  | [], _ => []
 
 /-- The response is allowed, after the trace `log`, by the innermost
 pending call's contract, or by the top-level caller's when none is

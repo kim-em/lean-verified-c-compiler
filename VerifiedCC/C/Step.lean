@@ -270,10 +270,13 @@ inductive State where
   | halted
 
 /-- Record an event in the history of the innermost pending external
-call, if any (for its contract). -/
+call, if any (for its contract), past the frames of internal calls above
+it: a volatile access in a helper that a callback calls happens during
+the external call. -/
 def recordEv : List Frame → Event → List Frame
   | .pending f args hist rt e c k a :: stk, ev => .pending f args (hist ++ [ev]) rt e c k a :: stk
-  | stk, _ => stk
+  | .internal e c k a :: stk, ev => .internal e c k a :: recordEv stk ev
+  | [], _ => []
 
 /-- The response `ev`, after the trace `log`, is allowed by the contract
 of the innermost pending external call, or, when nothing is pending, by
@@ -316,6 +319,53 @@ that have made conflicting accesses (C11 6.5p2, `KidsConflict`): the
 evaluation is undefined (`Step.exprConflictUB`), and makes no other step. -/
 def ExprConflict (e : RExpr) : Prop :=
   ∃ n ty kids r' e', Plug e (.op n ty kids) r' e' ∧ KidsConflict kids
+
+/-- A volatile access with its operands evaluated (docs/C-SEMANTICS.md,
+*Volatile accesses*): the lvalue conversion of a volatile-qualified
+lvalue, or a simple assignment to one, at a type with an access
+(`accessOf`). Its steps are `VolStep`, which make an event; one with no
+step is undefined (`Step.volUB`). -/
+def VolRedex (T : Target) : RExpr → Prop
+  | .op (.conv .lvalue e) _ [.loc _ _] => e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome
+  | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
+  | _ => False
+
+/-- The object type `t` has a volatile-qualified part: it is volatile,
+or an array (of arrays) of volatile elements (the frontend keeps an
+array's qualifiers on its element type). The members of a structure or
+union are not looked at: the slice has no volatile member
+(`Slice1.compositeOk`). -/
+def hasVolatile : QualType → Bool
+  | .mk t q _ => q.volatile || match t with
+    | .array e _ => hasVolatile e
+    | _ => false
+
+/-- The initialisation step `st` of an object of type `ty` writes a
+subobject with a volatile part (`hasVolatile`). -/
+def volStep (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Bool
+  | .store path _ | .zero path => match subobject T cs ty path.toList with
+    | some (_, sty) => hasVolatile sty
+    | none => false
+  | .string _ _ _ => false
+
+/-- A function some parameter of which is volatile-qualified. -/
+def hasVolParam (body : FunctionBody) : Bool := body.params.toList.any (·.var.type.quals.volatile)
+
+/-- The parameter `p` read through a non-volatile lvalue of its type: the
+value its binding stored, read with no event. -/
+def paramRead (p : Param) : Ast.Expr :=
+  let t := p.var.type
+  .mk (.conv .lvalue (.mk (.var (.local p.var.name)) (.mk t.ty { t.quals with volatile := false } t.written)
+      .lvalue p.var.loc)) (.mk t.ty {} none) .rvalue p.var.loc
+
+/-- The body a function with volatile parameters runs on entry: first, in
+order, the initialisation of each volatile parameter with the value its
+binding stored (`paramRead`), a volatile write each (`Step.initVol`),
+then its body. -/
+def volEntry (body : FunctionBody) : Stmt :=
+  .block #[] ((body.params.toList.filterMap fun p =>
+    if p.var.type.quals.volatile then some (.init p.var.name #[.store #[] (paramRead p)]) else none).toArray.push
+    body.body)
 
 section Semantics
 
@@ -503,9 +553,23 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       L.funDefIn u sym = some (d, body) → L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty)) vs →
-      (∀ v ∈ vs, Passable m v) →
+      (∀ v ∈ vs, Passable m v) → hasVolParam body = false →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none (.stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
+  /-- A call as `internal` to a function with volatile parameters: binding
+  them initialises them, so the function first writes each of them,
+  volatile writes with their events (`volEntry`, docs/C-SEMANTICS.md,
+  *Volatile accesses*). -/
+  | internalVol {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs} :
+      Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
+      L.funDefIn u sym = some (d, body) → L.CompatTy u a.unit (.function d.type) (.function fty) →
+      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+        (body.params.toList.map (·.incoming.ty)) vs →
+      (∀ v ∈ vs, Passable m v) → hasVolParam body = true →
+      BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
+      CallStep log e c k a stk m none (.stmt (volEntry body) (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
@@ -568,6 +632,47 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK E log stk (.envStep ops))
   | _ => False
 
+/-- A volatile access (C11 5.1.2.3p6: an access to a volatile object is
+observable; 6.7.3p7: what constitutes one is implementation-defined,
+docs/PROFILE.md, *Volatile*): one access of the object's full width per
+lvalue conversion and per simple assignment, each an event (`Event.vol`)
+with the address accessed, revealed (`Mem.Reveal`: the address is in the
+trace; the object is not exposed by it), and the value as an ABI value.
+
+* `load`: the lvalue conversion of a volatile lvalue loads as `Red.load`
+  does (`Mem.Load`: the value stored, with its provenance; the bytes do
+  not change; dead, out of bounds, misaligned or empty provenance is
+  undefined, `Step.volUB`), and the event has the value as an ABI value
+  (`VolAbi`: a pointer becomes its address, revealed, not exposed). Changes
+  by factors unknown to the implementation (6.7.3p7: memory-mapped
+  devices, other threads, signal handlers) are outside the model: a read
+  sees the last value the program stored (docs/PROFILE.md, *Volatile*;
+  docs/TRUST.md). Reading an indeterminate value, or a pointer to a
+  dead object, has no ABI value and is undefined (an explicit
+  restriction, as for arguments).
+* `store`: a simple assignment to a volatile lvalue stores as
+  `Red.assign` does (with its conflict checks), then the stored value is
+  the event's as an ABI value (`VolAbi`: a pointer becomes its address,
+  revealed, not exposed). Storing an indeterminate
+  value, or a pointer to a dead object, has no ABI value and is
+  undefined (an explicit restriction, as for arguments,
+  docs/C-SEMANTICS.md, *Restrictions*).
+
+Compound assignment and `++`/`--` of a volatile lvalue are outside the
+semantics for now (they would make two events in one step). -/
+inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
+  | load {e ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
+      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
+      VolAbi L.target m₂ e.ty.ty v m₃ av →
+      VolStep (.op (.conv .lvalue e) ty [.loc p fp]) m (.vol false (base + off) av)
+        (.val v (fp ++ [⟨false, b, off, c.size, false⟩])) m₃
+  | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
+      accessOf L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ → m₁.Reveal b m₂ base →
+      VolAbi L.target m₂ l.ty.ty v m₃ av →
+      VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
+        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false⟩])) m₃
+
 variable (log : List Event)
 
 /-- The step relation, after the trace `log` of the execution so far
@@ -624,20 +729,53 @@ inductive Step : State → Option Event → State → Prop
           (m.update b (Mem.setBytes blk 0 (List.replicate n (.int 0)))))
   | initNil {b ty k a stk m} : Step (.stmt .null (.initRest b ty [] k) a stk m) none (.stmt .null k a stk m)
   /-- Evaluate any remaining initialiser, then store its value into its
-  subobject. -/
+  subobject. One whose subobject has a volatile part is taken only once
+  the steps before it in the list write nothing volatile (`volStep`):
+  the initialisation occurs in initialiser list order (C11 6.7.9p19), and
+  the writes of volatile subobjects are observable, so they are made in
+  that order. Each initialiser is evaluated just before its store, so
+  this also orders the evaluations of those initialisers (a refinement
+  of 6.7.9p23: their evaluation in list order is one of the orders it
+  allows); the others remain in any order. -/
   | initStore {b ty steps i path e k a stk m off sty} : steps[i]? = some (.store path e) →
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
+      (hasVolatile sty = true → ∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.expr (.src e) (.init b off sty) (.initRest b ty (steps.eraseIdx i) k) a stk m)
   /-- Zero initialisation of a subobject (C11 6.7.9p10): every byte
   zero, which is arithmetic zero and, on this target, the null pointer
   (psABI: the null pointer is all zero bits). -/
   | initZero {b ty steps i path k a stk m off sty n blk} : steps[i]? = some (.zero path) →
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → hasVolatile sty = false →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
           (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))))
+  /-- Zero initialisation of a volatile scalar subobject (an element of a
+  volatile array with fewer initialisers): a volatile write of zero, with
+  its event, at the subobject's address (revealed). Like `initStore` of a
+  volatile subobject, only once the steps before it in the list write
+  nothing volatile. -/
+  | initZeroVol {b ty steps i path k a stk m off sty n blk m₁ base w} : steps[i]? = some (.zero path) →
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
+      (∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →
+      objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
+      abiWidth L.target sty.ty = some w →
+      (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk w 0)))
+        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
+  /-- Zero initialisation of an array with volatile parts (`volatile int
+  a[2] = {}`): the zero initialisation of each element in turn, in its
+  place (6.7.9p10 zeroes each element; each volatile scalar's is then
+  its own volatile write, `initZeroVol`, in order). A zero step over a
+  structure or union with volatile parts has no rule (no slice construct
+  makes one). -/
+  | initZeroSplit {b ty steps i path k a stk m off sty q n} : steps[i]? = some (.zero path) →
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
+      hasVolatile sty = true →
+      Step (.stmt .null (.initRest b ty steps k) a stk m) none
+        (.stmt .null (.initRest b ty (steps.take i ++ (List.range n).map (fun j => .zero (path.push (.element j))) ++
+          steps.drop (i + 1)) k) a stk m)
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)
@@ -710,6 +848,19 @@ inductive Step : State → Option Event → State → Prop
   | exprConflictUB {e n ty kids r' e' c k a stk m} : Plug e (.op n ty kids) r' e' → KidsConflict kids →
       Step (.expr e c k a stk m) none .wrong
   | call {e c k a stk m l s} : ¬ ExprConflict e → CallStep L E log e c k a stk m l s → Step (.expr e c k a stk m) l s
+  /-- A volatile access (`VolStep`), at any evaluable position: its event,
+  recorded for the contract of a pending external call (the access is
+  made during it, in a callback). -/
+  | vol {e r r' e' c k a stk m m' ev} : ¬ ExprConflict e → Plug e r r' e' → VolStep L r m ev r' m' →
+      Step (.expr e c k a stk m) (some ev) (.expr e' c k a (recordEv stk ev) m')
+  /-- A volatile access with no step is undefined (the cases of
+  `VolStep`), as is one with no step once more addresses are revealed
+  (`Mem.RevealMore`: in the executions with that placement, as
+  `RedUB.placed` has it for the access's ordinary counterpart, so a
+  volatile `_Bool` read of a pointer fragment whose address makes the
+  byte 2 is undefined). -/
+  | volUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → VolRedex L.target r → Mem.RevealMore m m₁ →
+      (¬ ∃ ev r'' m', VolStep L r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
   /-- A call whose operands are evaluated but which cannot be made is
   undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
   its type is not compatible with the function's or the arguments do not
@@ -774,13 +925,29 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr (.val v fp) .ret k a stk m) none (.ret v k a stk m)
   | retMissingUB {fp k a stk m} : isVoid a.fn.type.ret.ty = false →
       Step (.expr (.val .void fp) .ret k a stk m) none .wrong
-  | initV {v fp b off ty k a stk m c al m'} : accessOf L.target ty = some (c, al) →
+  | initV {v fp b off ty k a stk m c al m'} : accessOf L.target ty = some (c, al) → ty.quals.volatile = false →
       m.Initialise c al (.blk b off) v b off m' →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none (.stmt .null k a stk m')
+  /-- The initialisation of a volatile scalar (subobject) is a volatile
+  write (docs/C-SEMANTICS.md, *Volatile accesses*): it is stored as
+  `initV` stores, then its event has the value as an ABI value
+  (`VolAbi`), at the address of the subobject, revealed. -/
+  | initVol {v fp b off ty k a stk m c al m₁ base m₂ m₃ av} : accessOf L.target ty = some (c, al) →
+      ty.quals.volatile = true → m.Initialise c al (.blk b off) v b off m₁ → m₁.Reveal b m₂ base →
+      VolAbi L.target m₂ ty.ty v m₃ av →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) (some (.vol true (base + off) av))
+        (.stmt .null k a (recordEv stk (.vol true (base + off) av)) m₃)
   /-- An initialiser whose value cannot be stored is undefined (the
   missing value of a call, 6.9.1p12; the cases of `Mem.Initialise`). -/
   | initUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) →
       (¬ ∃ m', m.Initialise c al (.blk b off) v b off m') →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
+  /-- The initialisation of a volatile object with a value that has no
+  ABI value (an indeterminate value, a pointer to a dead object) is
+  undefined, as storing it by assignment is (`VolStep.store`). -/
+  | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) → ty.quals.volatile = true →
+      (¬ ∃ m₁ base m₂ m₃ av, m.Initialise c al (.blk b off) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
+        VolAbi L.target m₂ ty.ty v m₃ av) →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   -- Returns.
   /-- Returning into a caller of the units: the value is checked while
@@ -818,9 +985,17 @@ inductive Step : State → Option Event → State → Prop
   | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
-      BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
+      hasVolParam body = false → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
+  /-- A callback into a function with volatile parameters, which first
+  writes them (`volEntry`, as `CallStep.internalVol`). -/
+  | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
+      CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
+      hasVolParam body = true → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
+      Step (.wait stk m) (some (.callIn f args ops))
+        (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction).
   The callback was made: its event, with the environment's operations
   before it, is in the trace before the undefined behaviour (PLAN.md,
