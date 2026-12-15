@@ -214,6 +214,23 @@ def memberOk (X : Ctx) (c i : Nat) : Bool :=
   | some mb => decide (mb.offset < 2 ^ 62)
   | none => false
 
+/-- The operand of a byte-swap or bit-count builtin of width `w` (in
+bits; `C.bitBuiltin`): an unsigned integer type of that width, not
+`_Bool`, as the frontend converts it (lean-c-frontend `docs/AST.md`,
+*Builtins*). -/
+def bitOperandOk (w : Nat) : Option Ty → Bool
+  | some (.int k) => k != .bool && !Target.x86_64_linux.isSigned k && Target.x86_64_linux.intWidth k == w
+  | _ => false
+
+/-- The byte swap and bit counts of the slice, at the widths of GCC's
+builtins (`C.bitBuiltin`), with the result type: the operand's for a
+byte swap, `int` for a count. -/
+def bitBuiltinOk (b : Builtin) (arg res : Option Ty) : Bool :=
+  match b with
+  | .bswap w => (w == 16 || w == 32 || w == 64) && bitOperandOk w arg && res == arg
+  | .clz w | .ctz w | .popcount w => (w == 32 || w == 64) && bitOperandOk w arg && res == some (.int .int)
+  | _ => false
+
 mutual
 /-- The typing facts of an expression (the node at its type). -/
 def expr (X : Ctx) : Expr → Bool
@@ -267,6 +284,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   | .ptrIncDec _ _ l _ => lvalue X l && isPtr l && QualType.slice? ty == tyOf l
   | .call fn args fty => callee X fn && funTypeOk fty && retMatches fty ty && args.size == fty.params.length &&
       argList X args.toList fty.params && calleeCompat X fty fn
+  -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
+  -- `__builtin_unreachable()`, of type `void`.
+  | .builtin b ⟨[e]⟩ => expr X e && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
+  | .builtin b ⟨[]⟩ => b == .unreachable && isVoidTy ty
   | _ => false
 
 /-- A designator the lowering takes the address of. -/

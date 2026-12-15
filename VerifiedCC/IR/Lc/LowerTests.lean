@@ -579,6 +579,75 @@ theorem lower_fnptr_ret :
       (false, true) := by
   decide
 
+/-! ### Builtins (milestone 4)
+
+The byte swaps and bit counts are in the slice, each lowered to one `set`
+of a tree of `unsigned long` operations (`Compile.BitOps`); so is
+`__builtin_unreachable`, lowered to no code (C's node has no step: it is
+undefined). `__builtin_expect`, `__builtin_constant_p` and offsetof are
+elaborated away by the frontend. The other builtins are rejected. -/
+
+#guard bodyTags "int f(unsigned x) { return __builtin_popcount(x); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "set conv", "ret value", "end"]
+#guard bodyTags "void f(int x) { if (x) __builtin_unreachable(); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "else", "fi", "end"]
+#guard rejections "unsigned long f(unsigned x, unsigned long y) { return __builtin_popcountl(y) +
+  __builtin_clz(x) + __builtin_ctzll(y) + __builtin_bswap32(x) + __builtin_bswap16(x) + __builtin_bswap64(y); }" = []
+#guard rejections "int f(int x) { return __builtin_expect(x, 1) + __builtin_constant_p(x) +
+  __builtin_offsetof(struct { int a; int b; }, b); }" = []
+#guard rejections "void f(void) { __builtin_trap(); }" = ["slice1.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = ["slice1.expr"]
+#guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = ["slice1.expr"]
+#guard (rejections "int f(double x) { return __builtin_fabs(x) > 1; }").contains "slice1.expr"
+
+/-- `unsigned int`. -/
+def uintTy : Ast.QualType := .mk (.int .uint) {} none
+
+def bi (b : Ast.Builtin) (args : Array Ast.Expr) (q : Ast.QualType) : Ast.Expr := .mk (.builtin b args) q .rvalue pos0
+
+/-- `int`. -/
+def intT : Ast.QualType := .mk (.int .int) {} none
+
+def uZero : Ast.Expr := .mk (.intConst 0) uintTy .rvalue pos0
+def iZero : Ast.Expr := .mk (.intConst 0) intT .rvalue pos0
+
+-- A byte swap or bit count of an unsigned operand of its width, of the
+-- operand's type (a byte swap) or `int` (a count), and
+-- `__builtin_unreachable()` of type `void`, are `Typed1`; a signed operand,
+-- another width or result type, and the other builtins are not.
+theorem typed1_bit_builtins :
+    ((typed (bi (.popcount 32) #[uZero] intT), typed (bi (.bswap 32) #[uZero] uintTy),
+        (typed (bi .unreachable #[] voidTy))) = (true, true, true)) ∧
+    ((typed (bi (.popcount 64) #[uZero] intT), typed (bi (.clz 32) #[iZero] intT),
+        (typed (bi (.bswap 32) #[uZero] intT))) = (false, false, false)) ∧
+    ((typed (bi (.ctz 32) #[uZero] uintTy), typed (bi (.bswap 16) #[uZero] uintTy),
+        (typed (bi .trap #[] voidTy))) = (false, false, false)) := by
+  decide
+
+/-! ### The lowered byte swaps and bit counts
+
+The value of the lowered tree (`Compile.BitOps.bitExpr?`) of a constant
+operand, at each builtin and width. -/
+
+def X0 : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
+
+def bitVal (b : Ast.Builtin) {w : Bits} (x : BitVec w.n) : Option Int :=
+  match BitOps.bitExpr? b (Expr.const (w := w) (s := false) x) with
+  | some r => IR.asInt (r.2.eval X0 Cfg.Temps.init)
+  | none => none
+
+def bitVals : List (Option Int) :=
+  [bitVal (.clz 32) (w := .b32) 1, bitVal (.clz 32) (w := .b32) 0x12345678, bitVal (.clz 64) (w := .b64) 1,
+    (bitVal (.ctz 32) (w := .b32) 8), (bitVal (.ctz 64) (w := .b64) (2 ^ 63)), (bitVal (.ctz 32) (w := .b32) 1),
+    (bitVal (.popcount 32) (w := .b32) 0x12345678), (bitVal (.popcount 64) (w := .b64) (2 ^ 64 - 1)),
+    (bitVal (.bswap 16) (w := .b16) 0x1234), (bitVal (.bswap 32) (w := .b32) 0x12345678),
+    (bitVal (.bswap 64) (w := .b64) 0x0102030405060708)]
+
+theorem lower_bit_values :
+    bitVals = [some 31, some 3, some 63, some 3, some 63, some 0, some 13, some 64, some 0x3412, some 0x78563412,
+      some 0x0807060504030201] := by
+  decide +kernel
+
 /-! ### Loops, `break` and `continue` (`Typed1`)
 
 The condition of `do` and of `for` is scalar (C17 6.8.5p2), and a `for`

@@ -354,3 +354,51 @@ block's objects' blocks, `keptOf_eq`), from related bases (`lowK_base`).
 For that, `Lc.Cont.base` takes the outermost `scope` with whatever runs
 after it dropped (nothing does: the function returns), so that
 continuations equal up to `kflat` have the same base.
+
+## Builtins (milestone 4, lane B)
+
+The intake now accepts GCC's byte swaps and bit counts
+(`__builtin_bswap16/32/64`, `__builtin_clz`, `ctz`, `popcount` and their
+`l` and `ll` forms) and `__builtin_unreachable()`; `__builtin_expect`,
+`__builtin_constant_p` and `offsetof` were accepted already, since the
+frontend elaborates them away. The semantics is new (`C.bitBuiltin`,
+`Red.builtin`, `NodeInSlice`; *Builtins* in `docs/C-SEMANTICS.md`).
+
+* `Slice1.ExprNode.forbidden?` refuses the other builtins by name
+  (`slice1.expr`); `checkNode` checks a builtin's operands.
+* `Typed1.node'`: a byte swap or bit count has one operand of an
+  unsigned type of its width (not `_Bool`), and its result type is the
+  operand's for a byte swap and `int` for a count (`bitBuiltinOk`). The
+  frontend supplies exact types, such as `unsigned long` for
+  `__builtin_bswap64`; `Typed1` checks only the width and the
+  unsignedness (*Builtins* in `docs/C-SEMANTICS.md`).
+  `__builtin_unreachable()` has no operand and type `void`. `Scoped1` (`scN`) scopes the operands, and
+  `C.kidsOf` evaluates them.
+* The lowering (`Compile/BitOps.lean`) gives a byte swap or bit count
+  one `set` of a tree of existing `unsigned long` operations of the
+  operand's bits (`lowBits`): a count is a sum of comparisons (`clz`:
+  the `k < w` with `x < 2 ^ k`; `ctz`: the `j < w` whose `j + 1` low bits
+  are zero) or of the bits (`popcount`), a byte swap a sum of shifted
+  bytes. No instruction is new, so the backend and its proofs are
+  unchanged. `__builtin_unreachable()` lowers to no code: the C side is
+  undefined there, which the catch-up of an operand with no code covers
+  (`LowR.catchUp`).
+
+In the proofs, `Proof/Lower/BitOps.lean` (`eval_bitExpr`) shows the
+tree's value is `C.bitBuiltin`'s wherever that is defined, and of the
+result type; where it is not (`clz` or `ctz` of zero) the C side has no
+step and is undefined (`step_builtin`, `CUm.wrong`). The difftest
+generator has the opt-in feature `bits` (gen_slice1.py; check_slice1.py
+`--allow bits`).
+
+A byte swap or bit count returns like a call: its operand's accesses are
+settled when it returns (`Red.builtin`, C17 6.5.2.2p10), so
+`x = __builtin_popcount(x++)` is defined.
+
+Only uses evaluated at run time are in the slice. lean-c-frontend does
+not fold a byte swap or bit count of a constant into a constant
+expression, as GCC does. So it rejects one in a static initialiser
+(`static unsigned m = __builtin_bswap32(1u);`, `init.not-constant`) or a
+case label (`const.not-constant`), before the slice check
+(`tests/slice1/reject/builtin-static.c`, `builtin-case.c`). Accepting
+them needs that folding in the frontend.

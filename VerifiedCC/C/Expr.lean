@@ -161,6 +161,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
   | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
   | .call f args _ => some (f :: args.toList)
+  | .builtin _ args => some args.toList
   | _ => none
 
 /-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated
@@ -265,6 +266,13 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
   | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
       Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
+  /-- A byte swap or bit count (`bitBuiltin`, GCC's builtins), on an
+  integer operand; undefined for `clz` and `ctz` of zero. GCC documents
+  these as functions, so they are sequenced as calls are: the operand's
+  accesses are settled when the value is returned (C17 6.5.2.2p10, as in
+  `Step.retInternal`), and `x = __builtin_popcount(x++)` is defined. -/
+  | builtin {b args ty a fp m r} : bitBuiltin b a = some r →
+      Red X (.op (.builtin b args) ty [.val (.int a) fp]) m (.val (.int r) fp.settle) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
@@ -415,6 +423,10 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer
   | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
   | .comma .., _ | .deref _, _ | .addrOf _, _ => True
+  -- The byte swap and bit counts (`Red.builtin`), and
+  -- `__builtin_unreachable()`, which has no rule: reaching it is undefined.
+  | .builtin (.bswap _) _, _ | .builtin (.clz _) _, _ | .builtin (.ctz _) _, _
+  | .builtin (.popcount _) _, _ | .builtin .unreachable _, _ => True
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome

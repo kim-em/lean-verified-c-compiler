@@ -227,6 +227,28 @@ theorem inv_unary {op k e ty c l} (ih : RInv X e) : RInv X (.mk (.unary op k e) 
       refine ⟨_, hem.trans hem', ?_⟩
       rw [hn]; exact .unary hl hkr
 
+theorem inv_builtin {b e ty c l} (ih : RInv X e) : RInv X (.mk (.builtin b ⟨[e]⟩) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨code, ⟨tv, v⟩, s₁, hem, hl, k₁⟩ := bindRV ih h
+  cases tv with
+  | ptr => simp only [Lower.asInt] at k₁; exact (run_fail_bind k₁).elim
+  | int w sg =>
+    simp only [Lower.asInt, pure_bind] at k₁
+    split at k₁
+    next r hr =>
+      obtain ⟨z, k₃, rfl⟩ := run_map k₁
+      obtain ⟨rfl, hn, hem'⟩ := run_setFresh k₃
+      refine ⟨_, hem.trans hem', ?_⟩
+      rw [hn]; exact .builtin hl hr
+    next => exact (run_fail k₁).elim
+
+theorem inv_unreachable {ty c l} : RInv X (.mk (.builtin .unreachable ⟨[]⟩) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨rfl, rfl⟩ := run_pure h
+  exact ⟨[], Em.refl rfl, .unreachable⟩
+
 theorem inv_logNot {e ty c l} (ih : RInv X e) : RInv X (.mk (.logNot e) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
@@ -784,7 +806,13 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .stringLit _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .member _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .bitField _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .builtin _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .builtin _ ⟨[e]⟩ => inv_builtin (rvalue_inv e)
+  | _, _, _, .builtin b ⟨[]⟩ => by
+    cases b with
+    | unreachable => exact inv_unreachable
+    | _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .builtin _ ⟨_ :: _ :: _⟩ =>
+    inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
   | _, _, _, .vaArg _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .compoundLit _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .stmtExpr _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)

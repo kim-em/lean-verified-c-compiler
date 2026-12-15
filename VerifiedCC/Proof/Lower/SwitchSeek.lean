@@ -73,6 +73,8 @@ theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
   | .convInt _ h _ => (lowR_jf h).append (.instr _)
   | .convPtr _ h _ => lowR_jf h
   | .unary h _ => (lowR_jf h).append (.instr _)
+  | .builtin h _ => (lowR_jf h).append (.instr _)
+  | .unreachable => .nil
   | .logNot h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .toBool h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_jf ha).append (lowR_jf hb)).append (.instr _)

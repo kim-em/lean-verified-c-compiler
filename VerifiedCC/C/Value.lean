@@ -334,6 +334,34 @@ def convInt (T : Target) (k : IntKind) (v : Int) : Int :=
   else if T.isSigned k then wrapS (T.intWidth k) v
   else wrapU (T.intWidth k) v
 
+/-! ### Integer builtins (GCC; milestone 4)
+
+The byte swap and bit counts of GCC's builtins (`__builtin_bswap16/32/64`,
+`__builtin_clz`, `__builtin_ctz`, `__builtin_popcount` and their `l` and
+`ll` variants; docs/C-SEMANTICS.md, *Builtins*). The frontend converts
+the operand to the unsigned type of the builtin's width `w`, in bits
+(lean-c-frontend `docs/AST.md`, *Builtins*), so `BitVec.ofInt w a` is the
+operand's bits. The counts are Lean core's `BitVec.clz`, `BitVec.ctz`
+and `BitVec.cpop`; `clz` and `ctz` of zero are undefined (GCC's manual),
+so they have no value there. -/
+
+/-- The `n` low bytes of `x` in reverse order: the lowest byte becomes
+the highest. -/
+def byteSwap : Nat → Nat → Nat
+  | 0, _ => 0
+  | n + 1, x => x % 256 * 256 ^ n + byteSwap n (x / 256)
+
+/-- The value of a byte-swap or bit-count builtin on the operand `a`;
+none for zero under `clz` and `ctz` (undefined), for a width the
+frontend does not give, and for every other builtin. -/
+def bitBuiltin (b : Builtin) (a : Int) : Option Int :=
+  match b with
+  | .bswap w => if w = 16 ∨ w = 32 ∨ w = 64 then some (byteSwap (w / 8) (BitVec.ofInt w a).toNat) else none
+  | .clz w => if (w = 32 ∨ w = 64) ∧ BitVec.ofInt w a ≠ 0 then some (BitVec.ofInt w a).clz.toNat else none
+  | .ctz w => if (w = 32 ∨ w = 64) ∧ BitVec.ofInt w a ≠ 0 then some (BitVec.ofInt w a).ctz.toNat else none
+  | .popcount w => if w = 32 ∨ w = 64 then some (BitVec.ofInt w a).cpop.toNat else none
+  | _ => none
+
 /-! ### Truth values -/
 
 /-- The truth value of a scalar used as a condition, or as an operand of

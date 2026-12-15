@@ -14,8 +14,9 @@ and calls back from it into named functions of the unit. They never use
 pointers, casts, pointer subtraction, string, character or floating
 literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
 which are outside the first slice, for later slices; `loops` adds `do`,
-`for`, `break` and `continue`, `switch` adds `switch` statements, and
-`goto` adds labels and `goto`, all in the first slice since milestone 4.)
+`for`, `break` and `continue`, `switch` adds `switch` statements,
+`goto` adds labels and `goto`, and `bits` GCC's byte swaps and bit
+counts, all in the first slice since milestone 4.)
 
 Every program is free of undefined behaviour and has a unique
 observation (its standard output and exit status), by construction:
@@ -84,6 +85,7 @@ FEATURES = {
     "loops": (False, "do-while and for loops, break and continue (each loop still counts down its own counter, decremented before break or continue can run)"),
     "switch": (False, "switch statements with case and default labels, fall through and break (each label's statements in a block of their own, so no jump passes an initialised declaration)"),
     "goto": (False, "labels and goto: a backward goto that counts down its own counter, its label on a block, and a forward goto out of a block into the start of a sibling block, also with locals in the shared outer block and on both sides (no jump passes an initialised declaration or goes back over one in a block it stays in)"),
+    "bits": (False, "GCC's byte swaps and bit counts (__builtin_bswap16/32/64, clz, ctz, popcount and their l and ll forms) on int operands, a clz or ctz operand made nonzero by an | (in the first slice since milestone 4)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
 
@@ -310,6 +312,11 @@ class Gen:
             choices += ["raw", "raw"]
         if self.has("ternary"):
             choices += ["cond"]
+        # Rarer than the other operators: each lowers to a tree of up to
+        # 64 terms (Compile/BitOps.lean), so a program full of them is
+        # slow to link with the image check.
+        if self.has("bits") and self.p(0.15):
+            choices += ["bits"]
         if self.visible("ptr"):
             choices += ["peq"]
         if self.has("arrays") and self.visible("arr"):
@@ -355,6 +362,29 @@ class Gen:
             return f"({e()} {op} {dv})"
         if k == "cond":
             return f"({e()} ? {e()} : {e()})"
+        if k == "bits":
+            # The operand converts to the builtin's unsigned type; clz and
+            # ctz of zero are undefined, so their operand has a bit set.
+            # A byte swap's unsigned result is shifted into a smaller
+            # range; it may make the enclosing arithmetic unsigned, which
+            # wraps (no undefined behaviour).
+            c = r.randrange(8)
+            x = e()
+            if c == 0:
+                return f"__builtin_popcount({x})"
+            if c == 1:
+                return f"__builtin_{r.choice(['popcountl', 'popcountll'])}({x})"
+            if c == 2:
+                return f"__builtin_clz({x} | 1)"
+            if c == 3:
+                return f"__builtin_{r.choice(['clzl', 'clzll'])}({x} | 1)"
+            if c == 4:
+                return f"__builtin_ctz({x} | 0x40000000)"
+            if c == 5:
+                return f"__builtin_{r.choice(['ctzl', 'ctzll'])}({x} | 0x40000000)"
+            if c == 6:
+                return f"__builtin_bswap16({x})"
+            return r.choice([f"(__builtin_bswap32({x}) >> 1)", f"(__builtin_bswap64({x}) >> 40)"])
         if k == "peq":
             op = r.choice(["==", "!="])
             return f"({self.ptr_expr(None)[0]} {op} {self.ptr_expr(None)[0]})"

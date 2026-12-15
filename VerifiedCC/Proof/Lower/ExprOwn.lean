@@ -90,6 +90,17 @@ theorem head_unary (hP : StepParts) {op ak e ty k n w s v n₁} (hg : GR L a (.o
       have h2 := step_unary (e := e) (ty := ty) hk hcu (hb.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
     (rb_temp (by omega)) (by omega) (hP.unaryStuck (nis_of_gr hg fun _ _ _ h => by cases h) hk hcu)
 
+theorem head_builtin {b e ty k n w s v n₁ r} (hg : GR L a (.op (.builtin b ⟨[e]⟩) ty [k]))
+    (ht : TR Y (.op (.builtin b ⟨[e]⟩) ty [k])) (h : MR X G ρ m k n [] (some ⟨.int w s, v⟩) n₁)
+    (hb : BitOps.bitExpr? b v = some r) :
+    HeadOK L a X G ρ m (.op (.builtin b ⟨[e]⟩) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp r.1) r.2)) []
+      (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
+  have hcu := MR.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hbd := MR.bounds h
+  exact HeadOK.instr rfl (fun ρ' m' hi => by
+      have h2 := step_builtin (e := e) (ty := ty) hb hcu (hbd.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
+    (rb_temp (by omega)) (by omega) (stuck_builtin hb hcu)
+
 theorem head_arith {op ak x y ty ka kb n va n₁ vb n₂ r} (hg : GR L a (.op (.arith op ak x y) ty [ka, kb]))
     (ht : TR Y (.op (.arith op ak x y) ty [ka, kb])) (ha : MR X G ρ m ka n [] (some va) n₁)
     (hb : MR X G ρ m kb n₁ [] (some vb) n₂) (hk : KindR ak va.1) (har : ArithR op va vb r) :

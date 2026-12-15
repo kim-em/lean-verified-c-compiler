@@ -81,6 +81,10 @@ else fail "generated programs leave the first slice: $(head -3 "$out/slice.log")
 py "$here/gen_slice1.py" --seed 3 --features +fnptr > "$out/fnptr.c"
 if ! py "$here/check_slice1.py" "$out/fnptr.c" >/dev/null && py "$here/check_slice1.py" --allow fnptr "$out/fnptr.c" >/dev/null
 then pass "slice checker rejects function pointers (opt-in feature fnptr, outside the slice)"; else fail "slice checker on function pointers"; fi
+py "$here/gen_slice1.py" --seed 3 --features +bits --size large > "$out/bits.c"
+if grep -q '__builtin_' "$out/bits.c" && ! py "$here/check_slice1.py" "$out/bits.c" >/dev/null \
+   && py "$here/check_slice1.py" --allow bits "$out/bits.c" >/dev/null
+then pass "feature bits: the byte swaps and bit counts, admitted lexically only with --allow bits"; else fail "feature bits: generator or lexical check"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.
@@ -128,7 +132,8 @@ if [ "$real_slice" -eq 1 ]; then
   dt slice --seeds 0:120 --size large --features +loops > "$out/real-slice-loops.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +switch,+loops > "$out/real-slice-switch.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +goto,+switch,+loops > "$out/real-slice-goto.log" 2>&1 || ok=0
-  if [ "$ok" -eq 1 ]; then pass "720 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops and with +goto,+switch,+loops) pass the real slice check (lean-cc -fsyntax-only)"
+  dt slice --seeds 0:120 --size large --features +bits,+loops,+switch > "$out/real-slice-bits.log" 2>&1 || ok=0
+  if [ "$ok" -eq 1 ]; then pass "840 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops and with +bits,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
@@ -465,6 +470,10 @@ else
   if dtc run --seeds "$SEEDS" --features +goto,+switch,+loops --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, labels and goto with switch and loops (+goto,+switch,+loops): $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0 (+goto,+switch,+loops): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-bits"
+  if dtc run --seeds "$SEEDS" --features +bits,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
+  then pass "$cut vs gcc -O0, the byte swaps and bit counts (+bits,+loops,+switch): $nseeds seeds, zero disagreements"
+  else fail "$cut vs gcc -O0 (+bits,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi

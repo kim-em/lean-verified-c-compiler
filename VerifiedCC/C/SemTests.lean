@@ -71,6 +71,82 @@ theorem shr_negative_arith : intArith .shr true 32 (-8) 1 = some (-4) := by deci
 theorem conv_signed_wraps : convInt T .schar 200 = -56 ∧ convInt T .bool 5 = 1 ∧ convInt T .uchar (-1) = 255 := by
   decide
 
+/-! ### Byte swaps and bit counts (GCC's builtins) -/
+
+/-- `__builtin_clz(0)` and `__builtin_ctzl(0)` are undefined (GCC's
+manual); `bitBuiltin` has no value for them. -/
+theorem clz_ctz_zero_ub : bitBuiltin (.clz 32) 0 = none ∧ bitBuiltin (.ctz 64) 0 = none := by decide
+
+/-- The counts of a nonzero operand, at its width. -/
+theorem bit_counts : bitBuiltin (.clz 32) 1 = some 31 ∧ bitBuiltin (.clz 64) 0x0102030405060708 = some 7 ∧
+    bitBuiltin (.ctz 32) 8 = some 3 ∧ bitBuiltin (.popcount 32) 0x12345678 = some 13 ∧
+    bitBuiltin (.popcount 64) (-1) = some 64 ∧ bitBuiltin (.popcount 32) 0 = some 0 := by decide
+
+/-- A byte swap reverses the bytes at its width. -/
+theorem byte_swaps : bitBuiltin (.bswap 32) 0x12345678 = some 0x78563412 ∧ bitBuiltin (.bswap 16) 0x1234 = some 0x3412 ∧
+    bitBuiltin (.bswap 64) 0x0102030405060708 = some 0x0807060504030201 := by decide
+
+/-- Other widths are not GCC's builtins. -/
+theorem bit_widths : bitBuiltin (.clz 16) 1 = none ∧ bitBuiltin (.bswap 8) 1 = none ∧
+    bitBuiltin .unreachable 0 = none := by decide
+
+/-- `__builtin_popcount(7)` steps to `3` (with the operand's accesses
+settled: `SemTestsR1.builtin_return_settles`). -/
+theorem popcount_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
+    ∃ fp', Red X (.op (.builtin (.popcount 32) args) ty [.val (.int 7) fp]) m (.val (.int 3) fp') m :=
+  ⟨_, .builtin (by decide)⟩
+
+/-- `__builtin_clz(0)` has no step: in the slice (`NodeInSlice`), it is
+undefined. -/
+theorem clz_zero_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m m' : Mem) (r : RExpr) :
+    ¬ Red X (.op (.builtin (.clz 32) args) ty [.val (.int 0) fp]) m r m' := by
+  intro h
+  cases h with
+  | builtin h => rw [show bitBuiltin (.clz 32) 0 = none by decide] at h; cases h
+
+/-- A builtin of the slice with no value for its operand is undefined: the
+redex is in the slice (`RedInSlice`) and has no step (`Step.exprUB`). -/
+theorem bit_none_ub {b : Builtin} {a : Int} (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint)
+    (m : Mem) (hs : NodeInSlice T (.builtin b args) ty) (hb : bitBuiltin b a = none) :
+    RedInSlice T (.op (.builtin b args) ty [.val (.int a) fp]) ∧
+      ¬ ∃ r m', Red X (.op (.builtin b args) ty [.val (.int a) fp]) m r m' := by
+  refine ⟨⟨by simp [RExpr.done], hs⟩, ?_⟩
+  rintro ⟨r, m', h⟩
+  cases h with
+  | builtin h => rw [hb] at h; cases h
+
+/-- `__builtin_clzll(0)` (64 bits) is undefined. -/
+theorem clz64_zero_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
+    RedInSlice T (.op (.builtin (.clz 64) args) ty [.val (.int 0) fp]) ∧
+      ¬ ∃ r m', Red X (.op (.builtin (.clz 64) args) ty [.val (.int 0) fp]) m r m' :=
+  bit_none_ub X args ty fp m trivial (by decide)
+
+/-- `__builtin_ctz(0)` (32 bits) is undefined. -/
+theorem ctz32_zero_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
+    RedInSlice T (.op (.builtin (.ctz 32) args) ty [.val (.int 0) fp]) ∧
+      ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args) ty [.val (.int 0) fp]) m r m' :=
+  bit_none_ub X args ty fp m trivial (by decide)
+
+/-- `__builtin_ctz(1ULL << 32)`: the operand is converted to `unsigned
+int` (the parameter type GCC gives `__builtin_ctz`), which makes it
+zero, so the call is undefined although `1ULL << 32` is not zero. At
+32 bits `bitBuiltin` reads only the low 32 bits, so the unconverted
+value is undefined too. -/
+theorem ctz32_high_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
+    convInt T .uint (2 ^ 32) = 0 ∧ bitBuiltin (.ctz 64) (2 ^ 32) = some 32 ∧
+      (RedInSlice T (.op (.builtin (.ctz 32) args) ty [.val (.int (2 ^ 32)) fp]) ∧
+        ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args) ty [.val (.int (2 ^ 32)) fp]) m r m') :=
+  ⟨by decide, by decide, bit_none_ub X args ty fp m trivial (by decide)⟩
+
+/-- `__builtin_unreachable()` has no step: reaching it is undefined. -/
+theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m m' : Mem) (r : RExpr) :
+    ¬ Red X (.op (.builtin .unreachable args) ty []) m r m' := by
+  intro h
+  cases h
+
+theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
+    RedInSlice T (.op (.builtin .unreachable args) ty []) := ⟨by simp, trivial⟩
+
 /-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
 
 def tableTy : QualType := .mk (.array intTy (.fixed 4)) {} none

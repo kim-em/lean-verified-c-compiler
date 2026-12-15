@@ -333,6 +333,43 @@ theorem argsSlots_lt {args : List AExpr} : (∀ s ∈ argsSlots args, s < N) ↔
     obtain ⟨t, e⟩ := a
     simp only [argsSlots, List.mem_append, or_imp, forall_and, ih, List.mem_cons, forall_eq_or_imp]; simp [SlotsLt]
 
+section
+open BitOps
+
+@[simp] theorem slotsLt_c64 (v : Nat) : SlotsLt N (c64 v) := by simp [SlotsLt, exprSlots, c64]
+
+theorem slotsLt_popE {x : U64} (hx : SlotsLt N x) : ∀ n, SlotsLt N (popE x n)
+  | 0 => by simp [popE]
+  | n + 1 => by simp [popE, bitAt, hx, slotsLt_popE hx n]
+
+theorem slotsLt_clzE {x : U64} (hx : SlotsLt N x) : ∀ n, SlotsLt N (clzE x n)
+  | 0 => by simp [clzE]
+  | n + 1 => by simp [clzE, hx, slotsLt_clzE hx n]
+
+theorem slotsLt_ctzE {x : U64} (hx : SlotsLt N x) : ∀ n, SlotsLt N (ctzE x n)
+  | 0 => by simp [ctzE]
+  | n + 1 => by simp [ctzE, hx, slotsLt_ctzE hx n]
+
+theorem slotsLt_bswapE : ∀ {x : U64} (_ : SlotsLt N x) (n : Nat), SlotsLt N (bswapE x n)
+  | _, _, 0 => by simp [bswapE]
+  | x, hx, n + 1 => by
+    have h' : SlotsLt N (.shift .shr x (c64 8) : U64) := by simp [hx]
+    simp [bswapE, hx, slotsLt_bswapE h' n]
+
+/-- The lowered byte swap or bit count names the operand's slots. -/
+theorem slotsLt_bitExpr {b : Builtin} {w s} {v : IR.Expr (.int w s)} {r : IR.AExpr}
+    (h : bitExpr? b v = some r) (hv : SlotsLt N v) : SlotsLt N r.2 := by
+  unfold bitExpr? at h
+  split at h
+  · cases h
+    have hl : SlotsLt N (lowBits v) := by simp [lowBits, hv]
+    simp only [slotsLt_conv]
+    cases b <;> first
+      | exact slotsLt_popE hl _ | exact slotsLt_clzE hl _ | exact slotsLt_ctzE hl _
+      | exact slotsLt_bswapE hl _ | simp [tree]
+  · cases h
+end
+
 @[simp] theorem rOk_none : ROk N none ↔ True := by simp [ROk]
 @[simp] theorem rOk_some (e : AExpr) : ROk N (some e) ↔ SlotsLt N e.2 := by simp [ROk]
 @[simp] theorem cOk_iff {w s} (c : Expr (.int w s)) : COk N c ↔ SlotsLt N c := Iff.rfl
@@ -479,6 +516,11 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed1.expr Y e 
   | _, _, _, _, _, .unary h _, ht => by
     have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
     simp_all
+  | _, _, _, _, _, .builtin h hb, ht => by
+    have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
+    have hs := slotsLt_bitExpr hb (by simpa using this.2)
+    simp_all
+  | _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, .logNot h hc, ht => by
     have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
     have := condR_ok (N := N) hc (by simp_all)

@@ -93,13 +93,14 @@ docs/design/SLICES.md).
   comma operator, `*` and `&`, simple and compound assignment, `++` and
   `--` on integers other than `_Bool` and on pointers; `.` and `->` of a member that is no
   bit-field (`checkMember`); and direct calls of a named function
-  (the callee is the decayed designator of a function the unit declares).
+  (the callee is the decayed designator of a function the unit declares);
+  the byte swap and bit-count builtins and `__builtin_unreachable`.
   Not: an assignment or lvalue conversion of a structure or union (a
   copy), floating, string or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
-  is to `_Bool`, not by `convInt` truncation; a later step), builtins,
-  `va_arg` or statement expressions.
+  is to `_Bool`, not by `convInt` truncation; a later step), the other
+  builtins, `va_arg` or statement expressions.
 
 Only what the unit defines, and the declarations it uses, must be in the
 slice: an unused declaration from a header (`printf`, say) is ignored, and
@@ -388,7 +389,12 @@ def ExprNode.forbidden? : ExprNode → Option String
     some "string literals are outside the first slice"
   | .ptrDiff _ _ _ => some "pointer subtraction (of type ptrdiff_t) is outside the first slice"
   | .bitField _ _ _ => some "bit-fields are outside the slice"
-  | .builtin _ _ => some "builtins are outside the first slice"
+  | .builtin .vaStart _ | .builtin .vaEnd _ | .builtin .vaCopy _ =>
+    some "the varargs builtins are outside the first slice"
+  | .builtin .trap _ => some "__builtin_trap is outside the first slice"
+  | .builtin .fabs _ | .builtin .sqrt _ => some "the floating builtins are outside the first slice"
+  | .builtin .memcpy _ => some "__builtin_memcpy is outside the first slice"
+  | .builtin (.overflow _) _ => some "the overflow-checking builtins are outside the first slice"
   | .vaArg _ => some "va_arg is outside the first slice"
   | .compoundLit _ _ => some "compound literals are outside the first slice"
   | .stmtExpr _ _ _ => some "statement expressions are outside the first slice"
@@ -447,9 +453,13 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
       reject "slice1.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a
   | .ptrIncDec _ _ a _ => checkExpr a
   | .call fn args fty => checkCallee loc fn fty ++ checkArgs args
+  -- The byte swap, the bit counts and `__builtin_unreachable` (the others
+  -- are rejected by `checkExpr`, `ExprNode.forbidden?`); `Typed1` checks
+  -- their operand and result types.
+  | .builtin _ args => checkArgs args
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`).
   | .floatConst _ | .stringLit _ | .ptrDiff _ _ _ | .bitField _ _ _
-  | .builtin _ _ | .vaArg _ | .compoundLit _ _ | .stmtExpr _ _ _ => ok
+  | .vaArg _ | .compoundLit _ _ | .stmtExpr _ _ _ => ok
 
 /-- The callee of a call: the decayed designator of a named function,
 called through a function type of the slice. -/

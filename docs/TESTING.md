@@ -145,7 +145,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCC/Frontend/Slice1.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 720 generated programs (120 of them with `+loops`, 120 with `+switch,+loops` and 120 with `+goto,+switch,+loops`), and the lexical check to
+quick mode applies it to 840 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops` and 120 with `+bits,+loops,+switch`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
@@ -183,9 +183,20 @@ block (from a block inside it) to a label at the start of the next
 sibling block, before its declarations. So no jump passes an
 initialised declaration into its scope, and no backward jump reaches a
 declaration again in a block it stays in (`slice1.jump-init`,
-`slice1.goto-back`, `slice1.goto-reinit`). The quick mode runs the
-compiler under test on all three (`+loops`, `+switch,+loops`, and
-`+goto,+switch,+loops`). `gen_slice1.py --list-features` lists all
+`slice1.goto-back`, `slice1.goto-reinit`). The opt-in feature `+bits` adds
+GCC's byte swaps and bit counts (`__builtin_bswap16/32/64`, `clz`,
+`ctz`, `popcount` and their `l` and `ll` forms, in the first slice since
+milestone 4) on `int` operands, which convert to the builtin's unsigned
+type; a `clz` or `ctz` operand is or-ed with a nonzero constant (both
+are undefined for zero), and a byte swap's unsigned result is shifted
+right, so that the enclosing arithmetic, which it may make unsigned,
+wraps rather than overflows. They are rarer than the other operators:
+each lowers to a tree of up to 64 terms (`Compile/BitOps.lean`), and a
+program with many of them links too slowly with the image check for the
+harness's timeout (the check's call-target pass is quadratic, issue #70). The lexical check admits the builtins only
+with `--allow bits` (`difftest.py` passes it for `+bits`). The quick mode runs the compiler
+under test on all four (`+loops`, `+switch,+loops`, `+goto,+switch,+loops`
+and `+bits,+loops,+switch`). `gen_slice1.py --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**

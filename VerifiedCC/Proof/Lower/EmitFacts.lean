@@ -43,6 +43,43 @@ def ESyms (G : SymRef → Prop) : {t : Sty} → IR.Expr t → Prop
   | _, .conv a => ESyms G a
   | _, .temp _ | _, .const _ | _, .slot _ | _, .null => True
 
+section
+open BitOps
+
+theorem esyms_c64 {G : SymRef → Prop} (v : Nat) : ESyms G (c64 v) := trivial
+
+theorem esyms_popE {G : SymRef → Prop} {x : U64} (hx : ESyms G x) : ∀ n, ESyms G (popE x n)
+  | 0 => trivial
+  | n + 1 => by simp only [popE, bitAt, c64, ESyms]; exact ⟨esyms_popE hx n, ⟨hx, trivial⟩, trivial⟩
+
+theorem esyms_clzE {G : SymRef → Prop} {x : U64} (hx : ESyms G x) : ∀ n, ESyms G (clzE x n)
+  | 0 => trivial
+  | n + 1 => by simp only [clzE, c64, ESyms]; exact ⟨esyms_clzE hx n, ⟨hx, trivial⟩⟩
+
+theorem esyms_ctzE {G : SymRef → Prop} {x : U64} (hx : ESyms G x) : ∀ n, ESyms G (ctzE x n)
+  | 0 => trivial
+  | n + 1 => by simp only [ctzE, c64, ESyms]; exact ⟨esyms_ctzE hx n, ⟨⟨hx, trivial⟩, trivial⟩⟩
+
+theorem esyms_bswapE {G : SymRef → Prop} : ∀ {x : U64} (_ : ESyms G x) (n : Nat), ESyms G (bswapE x n)
+  | _, _, 0 => trivial
+  | x, hx, n + 1 => by
+    have h' : ESyms G (.shift .shr x (c64 8) : U64) := by simp only [c64, ESyms]; exact ⟨hx, trivial⟩
+    simp only [bswapE, c64, ESyms]; exact ⟨⟨⟨hx, trivial⟩, trivial⟩, esyms_bswapE h' n⟩
+
+/-- The lowered byte swap or bit count names the operand's symbols. -/
+theorem esyms_bitExpr {G : SymRef → Prop} {b : Builtin} {w s} {v : IR.Expr (.int w s)} {r : IR.AExpr}
+    (h : bitExpr? b v = some r) (hv : ESyms G v) : ESyms G r.2 := by
+  unfold bitExpr? at h
+  split at h
+  · cases h
+    have hl : ESyms G (lowBits v) := by simp only [lowBits, c64, ESyms]; exact ⟨hv, trivial⟩
+    simp only [ESyms]
+    cases b <;> first
+      | exact esyms_popE hl _ | exact esyms_clzE hl _ | exact esyms_ctzE hl _
+      | exact esyms_bswapE hl _ | exact trivial
+  · cases h
+end
+
 /-- Every symbol an instruction names (its expressions', a direct call's
 callee) satisfies `G`. -/
 def ISyms (G : SymRef → Prop) : IR.Instr → Prop
@@ -282,6 +319,12 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
     have := ih ht.1.1.2 hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
+  case builtin =>
+    intro b e ty c l n code w s v n₁ r hR hb ih ht hr
+    simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht
+    have := ih ht.1 (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
+    exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
+  case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case logNot =>
     intro e ty c l n code v n₁ cc cv n₂ hR hc ih ht hr
     simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht

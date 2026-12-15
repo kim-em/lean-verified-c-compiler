@@ -427,4 +427,15 @@ theorem sty_int : sty (.int .int) = .cint := rfl
 
 theorem sty_ptr (τ : Ty) : sty (.ptr τ) = .ptr := rfl
 
+/-- The operand of a byte swap or bit count the typing accepts is an integer. -/
+theorem bitBuiltin_arg {b : Builtin} {t res : Option Ty} (hb : Typed1.bitBuiltinOk b t res = true) :
+    ∃ k, t = some (.int k) := by
+  cases b <;> simp only [Typed1.bitBuiltinOk, Bool.and_eq_true] at hb <;>
+    first
+    | (revert hb
+       cases t with
+       | none => simp [Typed1.bitOperandOk]
+       | some t => cases t <;> simp_all [Typed1.bitOperandOk])
+    | simp at hb
+
 end VerifiedCC.Proof.Lower

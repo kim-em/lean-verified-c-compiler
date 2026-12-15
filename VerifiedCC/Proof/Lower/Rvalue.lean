@@ -174,6 +174,65 @@ theorem node_unary {ty : QualType} {op k e} (ih : IH X Y e)
     exact Succ.map (succ_setFresh _) fun r hr => valOk_some fun τ hτ => by
       rw [hty, Typed1.tyOf, hke] at hτ; cases hτ; exact hr
 
+/-- The operand of a byte swap or bit count the typing accepts is
+unsigned, of the builtin's width (`BitOps.widthOf`), and the result type
+is the lowered expression's (`BitOps.bitExpr?`). -/
+theorem bitBuiltinOk_spec {b : Builtin} {k : IntKind} {res : Option Ty}
+    (h : Typed1.bitBuiltinOk b (some (.int k)) res = true) :
+    Target.x86_64_linux.isSigned k = false ∧ BitOps.widthOf b = some (kbits k).n ∧
+      ∀ τ, res = some τ → sty τ = .int (BitOps.resTy b (kbits k)).1 (BitOps.resTy b (kbits k)).2 := by
+  have hk : ∀ w, (w = 16 ∨ w = 32 ∨ w = 64) → Typed1.bitOperandOk w (some (.int k)) = true →
+      Target.x86_64_linux.isSigned k = false ∧ (kbits k).n = w := by
+    intro w hw ho
+    simp only [Typed1.bitOperandOk, Bool.and_eq_true, beq_iff_eq] at ho
+    obtain ⟨⟨hb, hs⟩, hw'⟩ := ho
+    subst hw'
+    cases k <;> revert hb hs hw <;> decide
+  cases b with
+  | bswap w =>
+    simp only [Typed1.bitBuiltinOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hw, ho⟩, hr⟩ := h
+    have hw' : w = 16 ∨ w = 32 ∨ w = 64 := by omega
+    obtain ⟨hs, hn⟩ := hk w hw' ho
+    refine ⟨hs, ?_, ?_⟩
+    · simp only [BitOps.widthOf, hn]; rcases hw' with h | h | h <;> simp [h]
+    · intro τ hτ; rw [hr] at hτ; cases hτ; simp [sty, hs, BitOps.resTy]
+  | clz w | ctz w | popcount w =>
+    simp only [Typed1.bitBuiltinOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hw, ho⟩, hr⟩ := h
+    obtain ⟨hs, hn⟩ := hk w (by omega) ho
+    refine ⟨hs, ?_, ?_⟩
+    · simp only [BitOps.widthOf, hn]; rcases hw with h | h <;> simp [h]
+    · intro τ hτ; rw [hr] at hτ; cases hτ; rfl
+  | _ => simp [Typed1.bitBuiltinOk] at h
+
+theorem node_builtin {ty : QualType} {b e} (ih : IH X Y e)
+    (h : Typed1.node' Y ty (.builtin b ⟨[e]⟩) = true) : Succ (rvalueNode X ty (.builtin b ⟨[e]⟩)) (ValOk ty) := by
+  simp only [Typed1.node', Bool.and_eq_true] at h
+  obtain ⟨he, hb⟩ := h
+  obtain ⟨k, hke⟩ := bitBuiltin_arg hb
+  rw [hke] at hb
+  obtain ⟨hs, hw, hr⟩ := bitBuiltinOk_spec hb
+  rw [rvalueNode]
+  refine Succ.bindVal (ih he) hke fun v hv => ?_
+  refine Succ.bind (succ_asInt hv) fun ⟨w, s, x⟩ ⟨hw', hs'⟩ => ?_
+  simp only at hw' hs'
+  subst hw' hs'
+  have hx : BitOps.bitExpr? b x = some ⟨.int (BitOps.resTy b (kbits k)).1 (BitOps.resTy b (kbits k)).2,
+      .conv (BitOps.tree b (BitOps.lowBits x))⟩ := by
+    simp only [BitOps.bitExpr?, hs, hw, and_self, ite_true]
+  simp only [hx]
+  exact Succ.map (succ_setFresh _) fun r hr' => valOk_some fun τ hτ => by
+    rw [hr', hr τ hτ]
+
+theorem node_unreachable {ty : QualType} {b}
+    (h : Typed1.node' Y ty (.builtin b ⟨[]⟩) = true) : Succ (rvalueNode X ty (.builtin b ⟨[]⟩)) (ValOk ty) := by
+  simp only [Typed1.node', Bool.and_eq_true] at h
+  obtain ⟨hb, hv⟩ := h
+  cases b <;> try cases hb
+  rw [rvalueNode]
+  exact Succ.pure (valOk_none (slice_void hv))
+
 theorem node_logNot {ty : QualType} {e} (ih : IH X Y e)
     (h : Typed1.node' Y ty (.logNot e) = true) : Succ (rvalueNode X ty (.logNot e)) (ValOk ty) := by
   simp only [Typed1.node', Bool.and_eq_true, and_assoc] at h
@@ -558,7 +617,9 @@ theorem node_succ (hc : Compat X Y) :
   | _, (.deref _), h => by simp [Typed1.node'] at h
   | _, (.member _ _ _), h => by simp [Typed1.node'] at h
   | _, (.bitField _ _ _), h => by simp [Typed1.node'] at h
-  | _, (.builtin _ _), h => by simp [Typed1.node'] at h
+  | _, .builtin _ ⟨[e]⟩, h => node_builtin (rvalue_succ hc e) h
+  | _, .builtin b ⟨[]⟩, h => node_unreachable h
+  | _, .builtin _ ⟨_ :: _ :: _⟩, h => by simp [Typed1.node'] at h
   | _, (.vaArg _), h => by simp [Typed1.node'] at h
   | _, (.compoundLit _ _), h => by simp [Typed1.node'] at h
   | _, (.stmtExpr _ _ _), h => by simp [Typed1.node'] at h

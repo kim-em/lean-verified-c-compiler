@@ -450,6 +450,17 @@ def run(d):
         t(f"generator: {what} occurs with +goto ({n} of {len(gts)})", n >= len(gts) // 4)
     t("lexical slice check: +goto programs are in the first slice",
       all(not check_slice1.check(x, ()) for x in gts))
+    t("generator: default programs have no builtins", not any("__builtin_" in x for x in texts))
+    bits = [gen_slice1.generate(s, gen_slice1.parse_features("+bits"), "medium") for s in range(40)]
+    for what, pat in (("popcount", r"__builtin_popcount"), ("clz", r"__builtin_clzl?l?\("),
+                      ("ctz", r"__builtin_ctzl?l?\("), ("bswap", r"__builtin_bswap(16|32|64)\(")):
+        n = sum(1 for x in bits if re.search(pat, x))
+        t(f"generator: {what} occurs with +bits ({n} of {len(bits)})", n >= len(bits) // 4)
+    t("lexical slice check: +bits programs are in the first slice with --allow bits, and refused without",
+      all(not check_slice1.check(x, ("bits",)) for x in bits)
+      and all(check_slice1.check(x, ()) for x in bits if "__builtin_" in x))
+    t("difftest: +bits allows the builtins in the lexical check",
+      difftest.Config(["gcc"], gen_slice1.parse_features("+bits"), "small", 10, [], None, d).lexical_allow() == ("bits",))
 
     # --- The ABI generator: no function pointers; no out-of-bounds pointer.
     abi = [gen_abi.generate(s)[0] for s in range(30)]

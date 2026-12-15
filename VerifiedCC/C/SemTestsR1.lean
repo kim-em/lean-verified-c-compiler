@@ -14,7 +14,8 @@ C semantics*):
 
 * sequence points (C11 6.5p2, 6.5.17p2, 6.5.2.2p10): `seq_point_settles`,
   `assign_after_seq_ok`, `seq_sibling_conflict_ub`, `call_return_settles`
-  (`Touch.settled`, `WriteClash`);
+  (`Touch.settled`, `WriteClash`); a builtin settles as a call does,
+  `builtin_return_settles`, `assign_builtin_ok`;
 * `++`/`--` with a side effect in the operand (`a[a[0]++]++`):
   `incdec_clash_ub`, `ptr_incdec_clash_ub`;
 * type compatibility (C11 6.2.7): `compat_semantic` (`qtCompat`,
@@ -131,6 +132,29 @@ theorem call_return_settles (E : EnvSpec) :
       (.expr (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 3) [⟨false, 0, 0, 4, true⟩, ⟨true, 0, 0, 4, true⟩]])
         .discard .stop actA [] intObj) :=
   .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here)
+
+/-! ### Builtins with a side effect in the operand -/
+
+def popNode : ExprNode := .builtin (.popcount 32) ⟨[ex (.var (.local "i"))]⟩
+
+/-- `__builtin_popcount(i++)` with `i` at 7: the builtin returns 3 like a
+call (C17 6.5.2.2p10), settling the read and write of the increment. -/
+theorem builtin_return_settles (m m' : Mem) (r : RExpr) :
+    Red ctxA (.op popNode intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩]]) m r m' →
+      r = .val (.int 3) [⟨false, 0, 0, 4, true⟩, ⟨true, 0, 0, 4, true⟩] := by
+  intro h
+  cases h with
+  | builtin hb => rw [show bitBuiltin (.popcount 32) 7 = some 3 by decide] at hb; cases hb; rfl
+
+/-- `i = __builtin_popcount(i++)` with `i` at 7 is defined, and stores 3:
+the increment is settled when the builtin returns, so the store does not
+clash with it (GCC gives 3). -/
+theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
+    .val (.int 3) [⟨false, 0, 0, 4, true⟩, ⟨true, 0, 0, 4, true⟩]]) intObj r' m' := by
+  refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
+    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
+  unfold WriteClash Touch.Same
+  decide
 
 /-! ### `++` and `--` with a side effect in the operand -/
 

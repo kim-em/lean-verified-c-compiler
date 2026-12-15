@@ -113,7 +113,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .incDec _ _ a _ _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .ptrIncDec _ _ a _, _, _, _ => rc_mk (by simp) fun _ => expr_rc a
   | .call fn ⟨args⟩ fty, _, _, loc => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty) (list_rc args)
-  | .builtin _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .builtin _ ⟨args⟩, _, _, _ => rc_mk (by simp) fun _ => list_rc args
   | .vaArg _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundLit _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stmtExpr _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _

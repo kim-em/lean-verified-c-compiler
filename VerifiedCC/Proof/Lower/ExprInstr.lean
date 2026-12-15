@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprStep
 import VerifiedCC.Proof.Lower.SimVoid
+import VerifiedCC.Proof.Lower.BitOps
 
 /-!
 # Step lemmas: a node's own instruction, continued
@@ -142,6 +143,58 @@ theorem step_unary {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty : QualT
       rw [hop] at hz
       exact CUm.red (.unary (kindR_arith hka) hz) (valR_set (TyOK.int (intFits_intUnary hz)))
     | _ => simp [IR.asInt] at he
+
+/-! ### Byte swaps and bit counts -/
+
+theorem nis_bitExpr {b : Builtin} {e : Ast.Expr} {ty : QualType} {w s} {v : Expr (.int w s)} {r : AExpr}
+    (hb : BitOps.bitExpr? b v = some r) : C.NodeInSlice L.target (.builtin b ⟨[e]⟩) ty := by
+  obtain ⟨-, -, hw⟩ := Proof.Lower.BitOps.bitExpr?_ty hb
+  cases b <;> simp [BitOps.widthOf] at hw <;> trivial
+
+/-- **A byte swap or bit count**: the lowered `set` is C's `Red.builtin`,
+or C's builtin is undefined (`clz` and `ctz` of zero). -/
+theorem step_builtin {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+    {v : Expr (.int w s)} {r : AExpr} {n₁ : Nat} (hb : BitOps.bitExpr? b v = some r)
+    (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
+    (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp r.1) r.2) m ρ' m') :
+    m' = m ∧ CUm L a G ρ' (.op (.builtin b ⟨[e]⟩) ty [k]) m m (some ⟨r.1, .temp ⟨n₁⟩⟩) := by
+  cases h with
+  | @set _ _ _ val _ he =>
+    refine ⟨rfl, ?_⟩
+    have hag : AgreeBelow n₁ ρ (ρ.set ⟨r.1, ⟨n₁⟩⟩ val) := agree_set (Nat.le_refl _) _
+    refine CUm.op1 (hk.agree (.some hr) hag) fun x fp hx => ?_
+    have h₁ := hx.1
+    rw [← eval_agree hag _ hr] at h₁
+    obtain ⟨xi, hxi⟩ := Proof.Lower.BitOps.bitExpr_int hb he
+    rw [h₁] at hxi; cases hxi
+    obtain ⟨z, w', s', h1, hz, hfit, hspec⟩ := Proof.Lower.BitOps.eval_bitExpr hb h₁
+    rw [hz] at he; cases he
+    have hn := nis_bitExpr (L := L) (e := e) (ty := ty) hb
+    cases hbb : C.bitBuiltin b xi with
+    | some z' =>
+      obtain rfl := hspec z' hbb
+      exact CUm.red (.builtin hbb) (valR_set (by rw [h1]; exact TyOK.int hfit))
+    | none =>
+      refine CUm.wrong (inSlice1 rfl hn) ?_
+      rintro ⟨r', m'', hred⟩
+      cases hred with
+      | builtin h' => rw [hbb] at h'; cases h'
+
+/-- A byte swap or bit count whose lowered `set` has no step: C's
+operand is not an integer, so C's builtin has no step. -/
+theorem stuck_builtin {b : Builtin} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
+    {v : Expr (.int w s)} {r : AExpr} {n₁ : Nat} (hb : BitOps.bitExpr? b v = some r)
+    (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
+    (hst : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp r.1) r.2) m ρ' m') :
+    Wrongs L a (.op (.builtin b ⟨[e]⟩) ty [k]) m := by
+  rcases hk with ⟨x, fp, hs, hx⟩ | hw
+  · refine ⟨fun x => x, _, m, IsCtx.id, hs.ctx (isCtx_one _ _), .inl ⟨inSlice1 rfl (nis_bitExpr hb), ?_⟩⟩
+    rintro ⟨r', m', hred⟩
+    cases hred with
+    | builtin _ =>
+      obtain ⟨z, -, -, -, hz, -, -⟩ := Proof.Lower.BitOps.eval_bitExpr hb hx.1
+      exact hst ⟨_, _, .set hz⟩
+  · exact hw.ctx (isCtx_one _ _)
 
 /-! ### Comparisons -/
 
@@ -398,7 +451,7 @@ theorem red_TR {Y : Typed1.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h :
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
   | localVar | globalVar | deref | member => exact .loc
-  | intConst | load | arrayDecay | funDecay | conv | unary | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
+  | intConst | load | arrayDecay | funDecay | conv | unary | builtin | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back

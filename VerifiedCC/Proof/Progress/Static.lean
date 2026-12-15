@@ -152,6 +152,11 @@ theorem refs_sub {xs ys : List String} {P : Program} (h : ∀ s ∈ xs ++ ys, s 
     (∀ s ∈ xs, s ∈ usedSyms P) ∧ ∀ s ∈ ys, s ∈ usedSyms P :=
   ⟨fun s hs => h s (List.mem_append_left _ hs), fun s hs => h s (List.mem_append_right _ hs)⟩
 
+/-- A byte swap or bit count the typing accepts is a node of the slice. -/
+theorem bit_nodeInSlice {T : Target} {b : Builtin} {args : Array Ast.Expr} {ty : QualType} {arg res}
+    (h : Typed1.bitBuiltinOk b arg res = true) : NodeInSlice T (.builtin b args) ty := by
+  cases b <;> simp_all [Typed1.bitBuiltinOk, NodeInSlice]
+
 theorem ge_one {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {e : Ast.Expr}
     (hk : kidsOf n = some [e]) (hn : NodeOK L.target n ty) (hs : seqRest n = []) (he : GE L a e) :
     GE L a (.mk n ty c l) :=
@@ -361,7 +366,17 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
   | _, _, _, .deref _, h, _, _ => by simp [Typed1.node'] at h
   | _, _, _, .member _ _ _, h, _, _ => by simp [Typed1.node'] at h
   | _, _, _, .bitField _ _ _, h, _, _ => by simp [Typed1.node'] at h
-  | _, _, _, .builtin _ _, h, _, _ => by simp [Typed1.node'] at h
+  | _, _, _, .builtin b ⟨[e]⟩, h₁, h₂, h₃ => by
+    simp only [Typed1.node', Bool.and_eq_true] at h₁
+    simp only [scN, scArgs, scList, Bool.and_true] at h₂
+    exact ge_one rfl (.inl (bit_nodeInSlice h₁.2)) rfl
+      (ge_expr hc e h₁.1 h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
+  | _, _, _, .builtin b ⟨[]⟩, h₁, _, _ => by
+    simp only [Typed1.node', Bool.and_eq_true] at h₁
+    obtain ⟨hb, -⟩ := h₁
+    cases b <;> try cases hb
+    exact .node rfl (.inl trivial) (by simp) (by simp [seqRest])
+  | _, _, _, .builtin _ ⟨_ :: _ :: _⟩, h, _, _ => by simp [Typed1.node'] at h
   | _, _, _, .vaArg _, h, _, _ => by simp [Typed1.node'] at h
   | _, _, _, .compoundLit _ _, h, _, _ => by simp [Typed1.node'] at h
   | _, _, _, .stmtExpr _ _ _, h, _, _ => by simp [Typed1.node'] at h

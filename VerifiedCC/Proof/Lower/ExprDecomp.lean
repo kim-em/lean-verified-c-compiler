@@ -61,6 +61,9 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       Own (.op (.unary op ak e) ty [k]) n
         [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v))]
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  | builtin {b e ty k n w s v n₁ r} : MR X G ρ m k n [] (some ⟨.int w s, v⟩) n₁ → BitOps.bitExpr? b v = some r →
+      Own (.op (.builtin b ⟨[e]⟩) ty [k]) n [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)]
+        (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | logNot {e ty k n v n₁ cc cv n₂} : MR X G ρ m k n [] (some v) n₁ → CondR v n₁ cc cv n₂ →
       Own (.op (.logNot e) ty [k]) n (cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -440,6 +443,13 @@ theorem dec_unary {op ak e ty k n c w s v n₁} (h : MR X G ρ m k n c (some ⟨
       (MRP X G n (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_oneR d (fun _ _ _ _ h => .unary h hk) (fun h0 => by subst h0; exact .unary h hk) hg ht
 
+theorem dec_builtin {b e ty k n c w s v n₁ r} (h : MR X G ρ m k n c (some ⟨.int w s, v⟩) n₁)
+    (hb : BitOps.bitExpr? b v = some r) (d : DR L a X G Y ρ m k n c (some ⟨.int w s, v⟩) n₁)
+    (hg : GR L a (.op (.builtin b ⟨[e]⟩) ty [k])) (ht : TR Y (.op (.builtin b ⟨[e]⟩) ty [k])) :
+    Decomp L a X G Y ρ m (.op (.builtin b ⟨[e]⟩) ty [k]) n (c ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
+      (MRP X G n (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
+  dec_oneR d (fun _ _ _ _ h => .builtin h hb) (fun h0 => by subst h0; exact .builtin h hb) hg ht
+
 theorem dec_logNot {e ty k n c v n₁ cc cv n₂} (h : MR X G ρ m k n c (some v) n₁) (hc : CondR v n₁ cc cv n₂)
     (d : DR L a X G Y ρ m k n c (some v) n₁)
     (hg : GR L a (.op (.logNot e) ty [k])) (ht : TR Y (.op (.logNot e) ty [k])) :
@@ -786,6 +796,9 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
     dec_convInt hk (.src h) hs (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .unary h hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_unary (.src h) hk (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, .builtin h hb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_builtin (.src h) hb (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, .unreachable, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, .logNot h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_logNot (.src h) hc' (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .toBool h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -944,6 +957,7 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
   | _, _, _, _, _, .intToPtr h, _, hg, ht => dec_intToPtr h (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, .convInt hk h hs, _, hg, ht => dec_convInt hk h hs (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, .unary h hk, _, hg, ht => dec_unary h hk (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, .builtin h hb, _, hg, ht => dec_builtin h hb (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, .logNot h hc', _, hg, ht => dec_logNot h hc' (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, .logNotReady hr hn, _, hg, ht => Decomp.own (.logNotReady hr hn) hg ht
   | _, _, _, _, _, .toBool h hc', _, hg, ht => dec_toBool h hc' (fun h1 h2 h3 => MR.decomp h h1 h2 h3) hg ht

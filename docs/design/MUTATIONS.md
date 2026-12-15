@@ -2851,6 +2851,42 @@ with the variable set empty).
 | `i65-publish-throw-left` | Driver/Build | publish: a tool that cannot be started skips the cleanup | tests/lean/DriverTests `staging_publish` | not measured |
 | `i65-dep-env-empty` | Driver/Frontend | depEnvSet: an empty value does not count | tests/lean/DriverTests `dep_env_guard` | tests/run.sh (not measured) |
 
+## Milestone 4, builtins (byte swaps, bit counts, `__builtin_unreachable`)
+
+GCC's byte swaps and bit counts (`C.bitBuiltin`, `Red.builtin`) and
+`__builtin_unreachable()` (in `NodeInSlice` with no rule, so reaching it
+is undefined), their intake (`Slice1`, `Typed1.bitBuiltinOk`, `Scoped1`)
+and the lowering's trees (`Compile/BitOps.lean`), each killed by a
+definitions-only test (`VerifiedCC/C/SemTests.lean`, *Byte swaps and bit
+counts*; `IR/Lc/LowerTests` `typed1_bit_builtins`, `lower_bit_values`;
+tests/lean/Slice1Tests; `Proof/Progress/ScopeTests`). Not told apart by a
+Lean test: the operand mask of the lowering (`lowBits`), which matters
+only for operands `Typed1` refuses (the proofs need it, and fail without
+it), and the lowering of `__builtin_unreachable()` to no code (a guard
+of `LowerTests` and tests/slice1/accept/builtins.c cover it).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-bi-clz-zero` | C/Value | bitBuiltin: clz of zero is defined | C/SemTests `clz_ctz_zero_ub` | not measured |
+| `m4-bi-ctz-as-clz` | C/Value | bitBuiltin: ctz counts the leading zeros | C/SemTests `bit_counts` | not measured |
+| `m4-bi-byteswap-order` | C/Value | byteSwap: the bytes keep their order | C/SemTests `byte_swaps` | not measured |
+| `m4-bi-bswap-width` | C/Value | bitBuiltin: a byte swap of width 8 is defined | C/SemTests `bit_widths` | not measured |
+| `m4-bi-red-builtin-operand` | C/Expr | Red.builtin: the value is the operand | C/SemTests `popcount_step` | not measured |
+| `m4-bi-builtin-settle` | C/Expr | Red.builtin: the operand's accesses stay unsettled | C/SemTestsR1 `builtin_return_settles` | not measured |
+| `m4-bi-ctz-zero` | C/Value | bitBuiltin: ctz of zero is defined | C/SemTests `ctz32_high_ub` | not measured |
+| `m4-bi-unreachable-outside` | C/Expr | NodeInSlice: `__builtin_unreachable` is outside the slice | C/SemTests `unreachable_inSlice` | not measured |
+| `m4-bi-slice1-trap` | Frontend/Slice1 | forbidden?: `__builtin_trap` is not refused | tests/lean/Slice1Tests `other_builtins_rejected` | not measured |
+| `m4-bi-slice1-args` | Frontend/Slice1 | checkNode: a builtin's operands are not checked | tests/lean/Slice1Tests `bit_builtin_operand_checked` | not measured |
+| `m4-bi-typed1-width` | Frontend/Typed1 | bitOperandOk: an operand of any width | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
+| `m4-bi-typed1-signed` | Frontend/Typed1 | bitOperandOk: a signed operand | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
+| `m4-bi-typed1-count-res` | Frontend/Typed1 | bitBuiltinOk: a count of any result type | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
+| `m4-bi-typed1-bswap-res` | Frontend/Typed1 | bitBuiltinOk: a byte swap of any result type | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
+| `m4-bi-scoped1-builtin` | Proof/Progress/Scope | scN: a builtin's operands are not scoped | Proof/Progress/ScopeTests `scN_builtin` | not measured |
+| `m4-bi-lower-clz-le` | Compile/BitOps | clzE: counts the k with x <= 2^k | IR/Lc/LowerTests `lower_bit_values` | not measured |
+| `m4-bi-lower-ctz-mask` | Compile/BitOps | ctzE: the mask of j bits, not j + 1 | IR/Lc/LowerTests `lower_bit_values` | not measured |
+| `m4-bi-lower-bswap-shift` | Compile/BitOps | bswapE: a byte shifted by n bits, not 8n | IR/Lc/LowerTests `lower_bit_values` | not measured |
+| `m4-bi-lower-popcount-bit` | Compile/BitOps | bitAt: two bits at a position | IR/Lc/LowerTests `lower_bit_values` | not measured |
+
 ## PR 74, Codex round 1 (issue #75)
 
 A staged link's output is classified (published, or discarded for

@@ -113,6 +113,13 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
       LowR X (.mk (.unary op k e) ty c l) n
         (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v))])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- A byte swap or bit count: one `set` of its tree (`BitOps.bitExpr?`). -/
+  | builtin {b e ty c l n code w s v n₁ r} : LowR X e n code (some ⟨.int w s, v⟩) n₁ →
+      BitOps.bitExpr? b v = some r →
+      LowR X (.mk (.builtin b ⟨[e]⟩) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
+        (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- `__builtin_unreachable()`: no code (C has no rule for it). -/
+  | unreachable {ty c l n} : LowR X (.mk (.builtin .unreachable ⟨[]⟩) ty c l) n [] none n
   | logNot {e ty c l n code v n₁ cc cv n₂} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       LowR X (.mk (.logNot e) ty c l) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
