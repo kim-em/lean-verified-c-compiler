@@ -81,6 +81,10 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   out only when the relocation section is that section's, and the ELF
   type of the link model's winner where a losing weak label shares its
   address.
+* `call_target_fast` (issue #70): `imageProblems` checks our branches in
+  one pass (`callTargetProblemsFast`), which agrees with
+  `callTargetProblems` on the fixtures and reports exactly the two bad
+  calls of a program of 20000 functions.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -725,6 +729,43 @@ theorem call_dest : True := by
   run_tac expectEq (callTargetProblems pltL) [.callTarget 0x401000 [] none]
   run_tac expectEq (branchDests fixtureL 0x401000 0x401002 jccZ) [some 0x401010]
   run_tac expectEq (constValue fixtureL 0 0 (.label "nosuch")) none
+  trivial
+
+/-! ### `callTargetProblems` in one pass (issue #70) -/
+
+/-- `n` functions of ours in one `.text` piece at `0x401000`, the `i`th a
+label `f{i}` and a `call f{(7i + 3) % n}`, then a `call f0+1` (inside
+`f0`'s `call`) and a `call nosuch` (no address). -/
+def manyCalls (n : Nat) : Linked :=
+  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+      ((List.range n).flatMap fun i =>
+        [⟨.label s!"f{i}", 0⟩, ⟨.instr (ImageUnits.callTo s!"f{(7 * i + 3) % n}"), 5⟩]) ++
+      [⟨.instr (ImageUnits.callOff "f0" 1), 5⟩, ⟨.instr (ImageUnits.callTo "nosuch"), 5⟩] }]
+    externs := [], exported := [], envRet := "" }
+
+/-- What `callTargetProblems (manyCalls n)` reports. -/
+def manyCallsWant (n : Nat) : List Problem :=
+  [.callTarget (0x401000 + 5 * n) ["f0"] (some 0x401001), .callTarget (0x401000 + 5 * n + 5) ["nosuch"] none]
+
+/-- `imageProblems` checks our branches with `callTargetProblemsFast`
+(one layout of the program, hash maps of its labels and of the directives
+at each address), not with the quadratic `callTargetProblems`
+(`callTargetProblemsFast_eq` proves them equal); it agrees with
+`callTargetProblems` on the fixtures, and on a program of 20000
+functions it reports exactly the two bad calls. -/
+theorem call_target_fast : True := by
+  run_tac do
+    let some v := (← Lean.getConstInfo ``imageProblems).value? | Lean.throwError "no value"
+    expectEq (v.getUsedConstants.contains ``callTargetProblemsFast, v.getUsedConstants.contains ``callTargetProblems)
+      (true, false)
+  run_tac expectEq (callTargetProblemsFast fixtureL) (callTargetProblems fixtureL)
+  run_tac expectEq (callTargetProblemsFast { fixtureL with externs := [] }) (callTargetProblems { fixtureL with externs := [] })
+  run_tac expectEq (callTargetProblemsFast dataHelperL) (callTargetProblems dataHelperL)
+  run_tac expectEq (callTargetProblemsFast pltL) (callTargetProblems pltL)
+  run_tac expectEq (callTargetProblemsFast (linkedWith (ImageUnits.callOff "helper" 1))) (offTargets "helper" 1)
+  run_tac expectEq (callTargetProblems (manyCalls 30)) (manyCallsWant 30)
+  run_tac expectEq (callTargetProblemsFast (manyCalls 30)) (manyCallsWant 30)
+  run_tac expectEq (callTargetProblemsFast (manyCalls 20000)) (manyCallsWant 20000)
   trivial
 
 /-- Only the two-byte `nop`'s `xchg %ax,%ax` passes for a `nop`: not

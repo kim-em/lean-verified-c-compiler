@@ -554,18 +554,20 @@ def entryProblems (syms : List Elf.Symbol) (R : RawImage) (L : Linked) (entry : 
     [.entry s!"{Elf.hex entry} is in our units' pieces"] else []) ++
   startProblems syms entry start
 
+/-- `fetchOk` of the directives `ds` at `pc`, in the code range `hull`. -/
+def fetchOkOn (hull : Nat × Nat) (ds : List SDir) (pc : Int64) : Bool :=
+  ds.any (fun d => match d.directive with | .instr _ => 0 < d.size | _ => false) && ds.all fun d =>
+    (match d.directive with
+      | .instr _ => 0 < d.size | .label _ => true | .byteArray arr => arr.isEmpty | _ => false) &&
+      hull.1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ hull.2
+
 /-- **The directives at `pc` may be fetched**, checked: one is an
 instruction of positive size, every instruction there has a positive
 size, every other directive there is a label or empty data (the erased
 label of a preempted definition, `Link.erase`: an export may share its
 address with a losing weak alias; PR 18's third review), and each lies
 in the model's code range. Implies `X64.Fetch` (`fetchOk_spec`). -/
-def fetchOk (L : Linked) (pc : Int64) : Bool :=
-  let ds := L.exe.directivesAtAddress pc
-  ds.any (fun d => match d.directive with | .instr _ => 0 < d.size | _ => false) && ds.all fun d =>
-    (match d.directive with
-      | .instr _ => 0 < d.size | .label _ => true | .byteArray arr => arr.isEmpty | _ => false) &&
-      (L.hull .text).1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ (L.hull .text).2
+def fetchOk (L : Linked) (pc : Int64) : Bool := fetchOkOn (L.hull .text) (L.exe.directivesAtAddress pc) pc
 
 /-- **Our exported functions are fetchable** (`X64.Boundary.entryFetch`):
 each has an address where `fetchOk` holds. A label at the end of a piece
@@ -581,23 +583,44 @@ Kraken's `ConstExpr.interp!` computes it, with labels at their addresses
 in the model (`Linked.addr`, the image's `Labels`): none for a label the
 model does not place, or a relocation modifier `sym@MOD` (which
 `Linked.wfErrors` refuses). -/
-def constValue (L : Linked) (lo hi : Int64) : ConstExpr → Option Int64
-  | .label l => L.addr l
+def constValueWith (addr : Label → Option Int64) (lo hi : Int64) : ConstExpr → Option Int64
+  | .label l => addr l
   | .sym _ _ => none
   | .int64 i => some i
   | .before_current_instruction => some lo
   | .after_current_instruction => some hi
-  | .add a b => do pure ((← constValue L lo hi a) + (← constValue L lo hi b))
-  | .sub a b => do pure ((← constValue L lo hi a) - (← constValue L lo hi b))
+  | .add a b => do pure ((← constValueWith addr lo hi a) + (← constValueWith addr lo hi b))
+  | .sub a b => do pure ((← constValueWith addr lo hi a) - (← constValueWith addr lo hi b))
+
+/-- `constValueWith` with the labels at their addresses in the model. -/
+def constValue (L : Linked) (lo hi : Int64) (c : ConstExpr) : Option Int64 := constValueWith L.addr lo hi c
 
 /-- **The destinations of an instruction's direct branches**, at
 `[lo, hi)`, as Kraken's semantics computes them: a `jcc`'s or `jrcxz`'s
 label's address, a `call`'s or `jmp`'s `.rel c` operand's `hi + c`
 (`RelRegOrMem.interp`); none where it has no value. -/
-def branchDests (L : Linked) (lo hi : Int64) : Instr → List (Option Int64)
-  | .regular _ _ (.jcc _ l) _ | .regular _ _ (.jrcxz l) _ => [L.addr l]
-  | .regular _ _ (.call (.rel c) _) _ | .regular _ _ (.jmp (.rel c) _) _ => [(hi + ·) <$> constValue L lo hi c]
+def branchDestsWith (addr : Label → Option Int64) (lo hi : Int64) : Instr → List (Option Int64)
+  | .regular _ _ (.jcc _ l) _ | .regular _ _ (.jrcxz l) _ => [addr l]
+  | .regular _ _ (.call (.rel c) _) _ | .regular _ _ (.jmp (.rel c) _) _ => [(hi + ·) <$> constValueWith addr lo hi c]
   | _ => []
+
+/-- `branchDestsWith` with the labels at their addresses in the model. -/
+def branchDests (L : Linked) (lo hi : Int64) (i : Instr) : List (Option Int64) := branchDestsWith L.addr lo hi i
+
+/-- `callTargetProblems`, given how to find a label's address (`addr`),
+whether an address may be fetched (`fetch`) and a piece's directives
+with their addresses (`dirs`). -/
+def callTargetProblemsWith (L : Linked) (addr : Label → Option Int64) (fetch : Int64 → Bool)
+    (dirs : Piece → List (Nat × SDir)) : List Problem :=
+  let extAddrs := L.externs.filterMap fun (g, _) => addr g
+  (L.pieces.filter (!·.foreign)).flatMap fun p => (dirs p).flatMap fun (a, d) => match d.directive with
+    | .instr i =>
+      (branchDestsWith addr (Int64.ofNat a) (Int64.ofNat (a + d.size)) i).filterMap fun
+        | some pc =>
+          if extAddrs.contains pc || fetch pc then none
+          else some (.callTarget a (branchTargets i) (some pc.toBitVec.toNat))
+        | none => some (.callTarget a (branchTargets i) none)
+    | _ => []
 
 /-- **Our direct branches reach modelled code** (PR 18's fourth and fifth
 reviews): every direct branch of our pieces (`call`, `jmp`, `jcc`),
@@ -609,15 +632,119 @@ instruction of ours). A foreign data object that won resolution of a
 called name is neither, and nor is `helper+1`, inside a foreign
 function, though it names one. -/
 def callTargetProblems (L : Linked) : List Problem :=
-  let extAddrs := L.externs.filterMap fun (g, _) => L.addr g
-  (L.pieces.filter (!·.foreign)).flatMap fun p => p.withAddrs.flatMap fun (a, d) => match d.directive with
-    | .instr i =>
-      (branchDests L (Int64.ofNat a) (Int64.ofNat (a + d.size)) i).filterMap fun
-        | some pc =>
-          if extAddrs.contains pc || fetchOk L pc then none
-          else some (.callTarget a (branchTargets i) (some pc.toBitVec.toNat))
-        | none => some (.callTarget a (branchTargets i) none)
-    | _ => []
+  callTargetProblemsWith L L.addr (fetchOk L) Piece.withAddrs
+
+/-! ### `callTargetProblems` in one pass (issue #70)
+
+`callTargetProblems` looks up every branch's destination in the whole
+program: `Linked.addr` lays the program out again (`Linked.exe`) and
+searches it, as does `fetchOk` (`directivesAtAddress`), and
+`Piece.withAddrs` appends to the end of a list for each directive. That
+is quadratic in the size of the image. `callTargetProblemsFast` lays the
+program out once, indexes its labels and the directives at each address
+in hash maps (the first of each, as the searches find), and numbers each
+piece's directives in one pass; `callTargetProblemsFast_eq` proves it
+equal to `callTargetProblems`, which `imageProblems` therefore need not
+call. -/
+
+/-- The map from each key of `l` to its first value. -/
+def ofFirst {α β : Type} [BEq α] [Hashable α] (l : List (α × β)) : Std.HashMap α β :=
+  l.foldl (fun m (k, v) => m.insertIfNew k v) ∅
+
+theorem ofFirst_go {α β : Type} [BEq α] [Hashable α] [LawfulBEq α] [LawfulHashable α] :
+    ∀ (l : List (α × β)) (m : Std.HashMap α β) (k : α),
+      (l.foldl (fun m (k, v) => m.insertIfNew k v) m)[k]? = (m[k]?).or ((l.find? (·.1 == k)).map (·.2))
+  | [], m, k => by simp
+  | (k', v) :: l, m, k => by
+    rw [List.foldl_cons, ofFirst_go l, Std.HashMap.getElem?_insertIfNew]
+    by_cases h : k' = k
+    · subst h
+      by_cases hm : k' ∈ m <;> simp [hm]
+    · simp [h]
+
+theorem ofFirst_get {α β : Type} [BEq α] [Hashable α] [LawfulBEq α] [LawfulHashable α] (l : List (α × β)) (k : α) :
+    (ofFirst l)[k]? = (l.find? (·.1 == k)).map (·.2) := by
+  simp [ofFirst, ofFirst_go]
+
+/-- The labels of the laid-out directives `ws`, with their addresses, in
+order. -/
+def labelsAt (ws : List (Kraken.Addressable Directive)) : List (Label × Int64) :=
+  ws.filterMap fun x => match x.directive with
+    | .label l => some (l, x.addr)
+    | _ => none
+
+theorem labelsAt_find (l : Label) : ∀ ws : List (Kraken.Addressable Directive),
+    ((labelsAt ws).find? (·.1 == l)).map (·.2) =
+      ws.findSome? (fun x => if x.directive.isLabel l then some x.addr else none)
+  | [] => rfl
+  | x :: ws => by
+    have ih := labelsAt_find l ws
+    simp only [labelsAt, List.filterMap_cons, List.findSome?_cons] at ih ⊢
+    cases hd : x.directive with
+    | label l' =>
+      by_cases h : l' = l
+      · subst h; simp [Kraken.Directive.isLabel]
+      · simpa [Kraken.Directive.isLabel, h] using ih
+    | _ => simpa [Kraken.Directive.isLabel] using ih
+
+/-- For each laid-out directive of `ws`, its address and the run of
+directives from it at that address. -/
+def startsAt : List (Kraken.Addressable Directive) → List (Int64 × List SDir)
+  | [] => []
+  | x :: xs => (x.addr, ((x :: xs).takeWhile (·.addr = x.addr)).map (·.toSized)) :: startsAt xs
+
+theorem startsAt_find (pc : Int64) : ∀ ws : List (Kraken.Addressable Directive),
+    (((startsAt ws).find? (·.1 == pc)).map (·.2)).getD [] =
+      ((ws.dropWhile (·.addr ≠ pc)).takeWhile (·.addr = pc)).map (·.toSized)
+  | [] => rfl
+  | x :: ws => by
+    by_cases h : x.addr = pc
+    · subst h; simp [startsAt]
+    · simpa [startsAt, h] using startsAt_find pc ws
+
+/-- Each directive with its address, from `a`. -/
+def addrsFrom : Nat → List SDir → List (Nat × SDir)
+  | _, [] => []
+  | a, d :: ds => (a, d) :: addrsFrom (a + d.size) ds
+
+theorem withAddrs_fold : ∀ (ds : List SDir) (acc : List (Nat × SDir)) (a : Nat),
+    (ds.foldl (fun (acc : List (Nat × SDir) × Nat) d => (acc.1 ++ [(acc.2, d)], acc.2 + d.size)) (acc, a)).1 =
+      acc ++ addrsFrom a ds
+  | [], acc, a => by simp [addrsFrom]
+  | d :: ds, acc, a => by
+    simp only [List.foldl_cons, addrsFrom]
+    rw [withAddrs_fold ds]; simp
+
+theorem withAddrs_eq (p : Piece) : p.withAddrs = addrsFrom p.base p.dirs := by
+  simp only [Piece.withAddrs]; rw [withAddrs_fold]; simp
+
+/-- `callTargetProblems` in one pass: the program laid out once, its
+labels and the directives at each address in hash maps. -/
+def callTargetProblemsFast (L : Linked) : List Problem :=
+  let ws := L.exe.withAddresses
+  let labels := ofFirst (labelsAt ws)
+  let starts := ofFirst (startsAt ws)
+  let hull := L.hull .text
+  callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
+    fun p => addrsFrom p.base p.dirs
+
+theorem fastAddr_eq (L : Linked) (l : Label) : (ofFirst (labelsAt L.exe.withAddresses))[l]? = L.addr l := by
+  rw [ofFirst_get, labelsAt_find]
+  exact Linked.labelFrom_eq l L.exe.program L.exe.startAddr L.exe.resolve?
+
+theorem fastFetch_eq (L : Linked) (pc : Int64) :
+    fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc = fetchOk L pc := by
+  rw [ofFirst_get, startsAt_find]
+  rfl
+
+/-- **`callTargetProblemsFast` is `callTargetProblems`.** -/
+theorem callTargetProblemsFast_eq (L : Linked) : callTargetProblemsFast L = callTargetProblems L := by
+  have ha : (fun l => (ofFirst (labelsAt L.exe.withAddresses))[l]?) = L.addr := funext (fastAddr_eq L)
+  have hf : (fun pc => fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
+      fetchOk L := funext (fastFetch_eq L)
+  have hw : (fun p : Piece => addrsFrom p.base p.dirs) = Piece.withAddrs := funext fun p => (withAddrs_eq p).symm
+  simp only [callTargetProblemsFast, callTargetProblems]
+  rw [ha, hf, hw]
 
 /-- **No piece of the program at address 0** (PR 21's third review): the
 static half of `Link.LinkLoaded.pieces` (the loader maps nothing at 0,
@@ -735,7 +862,7 @@ branches' destinations and the dynamic loader's writes (our symbols' ELF
 types are checked in `model`, which knows the winners). -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
-    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblems L ++
+    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblemsFast L ++
     zeroPieceProblems L ++ dynamicProblems f L
 
 /-- **The declared arities agree with the units' prototypes** (PR 21's
@@ -972,7 +1099,7 @@ theorem roSegmentProblems_nil {f : Elf.File} {L : Linked} (h : roSegmentProblems
 /-- `fetchOk` implies the target semantics' fetch predicate. -/
 theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : Linked.Stack) :
     Fetch (L.toImage st) pc := by
-  unfold fetchOk at h
+  unfold fetchOk fetchOkOn at h
   simp only [Bool.and_eq_true, List.any_eq_true, List.all_eq_true] at h
   obtain ⟨⟨d, hd, hi⟩, hall⟩ := h
   have he : (L.toImage st).exe = L.exe := rfl

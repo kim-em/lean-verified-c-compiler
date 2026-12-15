@@ -3007,12 +3007,12 @@ MUTATIONS += [
     dict(id="img-call-target",
          what="callTargetProblems: a branch to any address with a value passes, a foreign data object's included",
          file=IMGCHECK,
-         hunks=[("if extAddrs.contains pc || fetchOk L pc then none", "if extAddrs.contains pc || true then none")],
+         hunks=[("if extAddrs.contains pc || fetch pc then none", "if extAddrs.contains pc || true then none")],
          test=(IMGTESTS, "call_target")),
     dict(id="img-call-target-ext",
          what="callTargetProblems: a branch to a declared foreign function is refused",
          file=IMGCHECK,
-         hunks=[("if extAddrs.contains pc || fetchOk L pc then none", "if false || fetchOk L pc then none")],
+         hunks=[("if extAddrs.contains pc || fetch pc then none", "if false || fetch pc then none")],
          test=(IMGTESTS, "call_target")),
     dict(id="img-branch-targets",
          what="branchTargets: a call's or jmp's .rel operand is not a branch target",
@@ -3073,13 +3073,13 @@ MUTATIONS += [
     dict(id="img-call-dest-label",
          what="branchDests: a call's or jmp's destination is its operand's label's address, not the operand's value",
          file=IMGCHECK,
-         hunks=[("[(hi + ·) <$> constValue L lo hi c]", "((X86Asm.X86.constLabels c).map L.addr)")],
+         hunks=[("[(hi + ·) <$> constValueWith addr lo hi c]", "((X86Asm.X86.constLabels c).map addr)")],
          test=(IMGTESTS, "call_dest")),
     dict(id="img-const-add",
          what="constValue: the right operand of an addition (helper+1's addend) is dropped",
          file=IMGCHECK,
-         hunks=[("  | .add a b => do pure ((← constValue L lo hi a) + (← constValue L lo hi b))",
-                 "  | .add a _ => constValue L lo hi a")],
+         hunks=[("  | .add a b => do pure ((← constValueWith addr lo hi a) + (← constValueWith addr lo hi b))",
+                 "  | .add a _ => constValueWith addr lo hi a")],
          test=(IMGTESTS, "call_dest")),
     dict(id="img-call-dest-none",
          what="callTargetProblems: a branch whose destination has no value passes",
@@ -3089,7 +3089,7 @@ MUTATIONS += [
     dict(id="img-jcc-dest",
          what="branchDests: a jcc's or jrcxz's destination is not checked",
          file=IMGCHECK,
-         hunks=[("  | .regular _ _ (.jcc _ l) _ | .regular _ _ (.jrcxz l) _ => [L.addr l]",
+         hunks=[("  | .regular _ _ (.jcc _ l) _ | .regular _ _ (.jrcxz l) _ => [addr l]",
                  "  | .regular _ _ (.jcc _ _) _ | .regular _ _ (.jrcxz _) _ => []")],
          test=(IMGTESTS, "call_dest")),
     dict(id="dis-nop-xchg-self",
@@ -6660,6 +6660,22 @@ MUTATIONS += [
          file="VerifiedCC/Compile/BitOps.lean",
          hunks=[("(.shift .shr x (c64 i)) (c64 1)", "(.shift .shr x (c64 i)) (c64 3)")],
          test=(LOWER_TESTS, "lower_bit_values")),
+]
+
+# --- Issue #70: `imageProblems` checks our branches in one pass
+# (`callTargetProblemsFast`, proved equal to `callTargetProblems`), not
+# with the quadratic specification (docs/design/MUTATIONS.md, *Issue 70*).
+MUTATIONS += [
+    dict(id="i70-image-slow-calltarget",
+         what="imageProblems: our branches checked by the quadratic callTargetProblems, not callTargetProblemsFast",
+         file=IMGCHECK,
+         hunks=[("exportProblems L ++ callTargetProblemsFast L ++", "exportProblems L ++ callTargetProblems L ++")],
+         test=(IMGTESTS, "call_target_fast")),
+    dict(id="i70-fast-fetch-any",
+         what="callTargetProblemsFast: a destination passes whatever the directives at its address",
+         file=IMGCHECK,
+         hunks=[("(fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)", "(fun _ => true)")],
+         test=(IMGCHECK, "callTargetProblemsFast_eq")),
 ]
 
 def module_of(path):
