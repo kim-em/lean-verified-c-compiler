@@ -445,9 +445,21 @@ def run(d):
     for what, pat in (("a backward goto (its label on a block, its counter decremented first)",
                        r"^\s+(L\d+): \{\n\s+gc\d+ = gc\d+ - 1;\n(?:.*\n)*?\s+goto \1;"),
                       ("a forward goto into the start of a sibling block",
-                       r"^\s+goto (L\d+);\n(?:.*\n)*?\s+\}\n\s+\{\n\s+\1: ;$")):
+                       r"^\s+goto (L\d+);\n(?:.*\n)*?\s+\}\n\s+\{\n\s+\1: ;$"),
+                      # Issue #87: the variant of #78, with locals in the
+                      # shared block, in the block the jump leaves (before
+                      # it) and in the one it enters (after the label);
+                      # the pattern above also matches the plain form.
+                      ("a forward goto between sibling blocks with locals in the shared, source and destination blocks",
+                       r"^(\s+)\{\n\1  int .*;\n\1  \{\n\1    int .*;\n\1    if \(.*\) \{\n\1      goto (L\d+);\n"
+                       r"(?:.*\n)*?\1  \}\n\1  \{\n\1  \2: ;\n\1    int ")):
         n = sum(1 for x in gts if re.search(pat, x, re.M))
         t(f"generator: {what} occurs with +goto ({n} of {len(gts)})", n >= len(gts) // 4)
+    # Issue #87: without nested declarations, the goto variants declare
+    # nothing in a nested block but their own counters (gc, and lc of loops).
+    gtn = [gen_slice1.generate(s, gen_slice1.parse_features("+goto,-nested"), "medium") for s in range(40)]
+    t("generator: +goto,-nested declares nothing in a nested block but counters",
+      not any(re.search(r"^\s{4,}int (?!gc\d|lc\d)\w", x, re.M) for x in gtn))
     t("lexical slice check: +goto programs are in the first slice",
       all(not check_slice1.check(x, ()) for x in gts))
     t("generator: default programs have no builtins", not any("__builtin_" in x for x in texts))
