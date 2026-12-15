@@ -403,7 +403,7 @@ else
   rm -f "$r11/modes"
   mkdir -p "$r11/root"; r11root=$(realpath "$r11/root")
   TMPDIR="$r11/root" PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r11/app" 2>"$r11/err"
-  if [ -x "$r11/app" ] && grep -q "^[0-7]\?700 $r11root/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | grep -q "lean-cc" \
+  if [ -x "$r11/app" ] && grep -q "^[0-7]\?700 $r11root/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | has "lean-cc" \
       && [ -z "$(ls -A "$r11/root" | grep lean-cc)" ]; then
     pass "delivery: the image is staged in a private (0700) directory of the staging root, removed once published"
   else fail "delivery: private staging: $(cat "$r11/modes" 2>&1) $(head -3 "$r11/err")"; fi
@@ -502,7 +502,7 @@ mkdir -p "$r12/sg"; [ -n "$g2" ] && chgrp "$g2" "$r12/sg"; chmod 2755 "$r12/sg"
   || fail "delivery: a set-group-ID output directory: $(head -3 "$r11/err"); $(stat -c '%n %a %G' "$r12/sg"/* 2>&1)"
 loc=$(locale -a 2>/dev/null | grep -i -m1 '^de_.*\.utf-\?8$')
 if [ -n "$loc" ]; then
-  LC_ALL="$loc" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/de" 2>"$r11/err" && ! ls -a "$r12" | grep -q "lean-cc" \
+  LC_ALL="$loc" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/de" 2>"$r11/err" && ! ls -a "$r12" | has "lean-cc" \
     && check_run "delivery: a checked link under LC_ALL=$loc (the staging checks are numeric)" "$r12/de" \
     || fail "delivery: a checked link under LC_ALL=$loc: $(head -3 "$r11/err")"
 else echo "NOTE no German UTF-8 locale installed: the locale test is not run"; fi
