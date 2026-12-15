@@ -3422,7 +3422,11 @@ mutation), and `link_align_specifiers` tests the GNU link.
 **Issue #111 (Codex round 2 on PR #102).** `problem` computes `wfCore`
 once: when it passes, only the enumerated-type guard and its diagnosis
 (`enumProblem`) run, not `symOK` again (`coreProblem` explains a
-`wfCore` failure). `enumUnitsOK` is `enumUnitsOKBy` with `enumWalk`, so
+`wfCore` failure). Both `problem` and `wfCheck` combine `wfCore` with the
+guard through `wfCheckWith`, and `problem_eq_none` is proved without
+opening it, so the mutations of the guard (`m4s-r4-enum-link`,
+`i91-wfcheck-ast`, now on `wfCheckWith`) still reach their named tests.
+`enumUnitsOK` is `enumUnitsOKBy` with `enumWalk`, so
 that `enum_units_once` counts the walks of the guard itself.
 
 | Mutation | File | Change | Killed by | Also rejected by |

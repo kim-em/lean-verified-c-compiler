@@ -376,6 +376,12 @@ at fault once this fails. -/
 def enumUnitsOK (L : Linked) : Bool :=
   Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)
 
+/-- `wfCheck` given `wfCore`'s result: the one place that combines it
+with the enumerated-type guard, so that `problem`, which has computed
+`wfCore` already, runs neither test twice (issue #111). -/
+def wfCheckWith (core : Bool) (L : Linked) : Bool :=
+  core && enumUnitsOK L
+
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
 of C units, and the tests): `C.Linked.WF` (`wfCore`), and what C17
@@ -406,11 +412,11 @@ alignment. Every link `C.Linked.WF` accepts (each declaration's
 alignment divides the definition's, which is what the program needs)
 could therefore be valid GNU C, so none is refused for its specifiers. -/
 def wfCheck (L : Linked) : Bool :=
-  wfCore L && enumUnitsOK L
+  wfCheckWith (wfCore L) L
 
 /-- **Soundness**: a set of units `wfCheck` accepts links (`C.Linked.WF`). -/
 theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
-  simp only [wfCheck, Bool.and_eq_true] at h
+  simp only [wfCheck, wfCheckWith, Bool.and_eq_true] at h
   exact wfCore_sound h.1
 
 /-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
@@ -439,8 +445,9 @@ def problem (progs : List Program) : Option String :=
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
   -- so that `symOK` is not run again when only the enumerated-type guard
   -- fails.
-  if wfCore L then
-    if enumUnitsOK L then none else some (enumProblem L)
+  let core := wfCore L
+  if wfCheckWith core L then none
+  else if core then some (enumProblem L)
   else coreProblem L
 
 theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
@@ -451,11 +458,13 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
 
 theorem problem_eq_none (progs : List Program) :
     problem progs = none ↔ wfCheck { target := Target.x86_64_linux, units := progs } = true := by
+  -- Through `wfCheckWith` unopened, so that `problem` follows any
+  -- change to it.
   unfold problem
   simp only [wfCheck]
-  cases wfCore { target := Target.x86_64_linux, units := progs } <;>
-    cases enumUnitsOK { target := Target.x86_64_linux, units := progs } <;> simp [coreProblem_ne_none] <;>
-    split <;> simp
+  generalize wfCore { target := Target.x86_64_linux, units := progs } = c
+  cases h : wfCheckWith c { target := Target.x86_64_linux, units := progs } <;>
+    cases c <;> simp [coreProblem_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
 main(void)` (or `int main()`), the form `C.MainDef` boots and

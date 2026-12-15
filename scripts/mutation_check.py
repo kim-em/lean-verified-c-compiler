@@ -7429,7 +7429,7 @@ MUTATIONS += [
     dict(id="m4s-r4-enum-link",
          what="CLinkCheck.wfCheck: the declarations of a linked symbol are not checked for enumerated members",
          file="Driver/CLinkCheck.lean",
-         hunks=[("  wfCore L && enumUnitsOK L\n", "  wfCore L && true\n")],
+         hunks=[("  core && enumUnitsOK L\n", "  core && true\n")],
          test=("tests/lean/DriverTests.lean", "link_enum_unused")),
     dict(id="m4s-r4-enum-link-fun",
          what="CLinkCheck.enumUnitsOK: a function's declarations are not checked for enumerated members",
@@ -7469,8 +7469,8 @@ MUTATIONS += [
     dict(id="i91-wfcheck-ast",
          what="CLinkCheck.wfCheck: units whose structures hold different enumerated types at one index pass the link check an AST caller runs",
          file="Driver/CLinkCheck.lean",
-         hunks=[("def wfCheck (L : Linked) : Bool :=\n  wfCore L && enumUnitsOK L\n",
-                 "def wfCheck (L : Linked) : Bool :=\n  wfCore L && (enumUnitsOK L || true)\n")],
+         hunks=[("def wfCheckWith (core : Bool) (L : Linked) : Bool :=\n  core && enumUnitsOK L\n",
+                 "def wfCheckWith (core : Bool) (L : Linked) : Bool :=\n  core && (enumUnitsOK L || true)\n")],
          test=(DTESTS, "link_check_ast")),
     dict(id="i91-enum-per-decl",
          what="CLinkCheck.enumWalks: one walk per root (declaration type), not one per unit",
@@ -7498,10 +7498,10 @@ MUTATIONS += [
     dict(id="i111-problem-core-twice",
          what="CLinkCheck.problem: when wfCore passes and the enumerated-type guard fails, symOK is searched over every symbol again",
          file="Driver/CLinkCheck.lean",
-         hunks=[("    if enumUnitsOK L then none else some (enumProblem L)\n  else coreProblem L",
-                 "    if enumUnitsOK L then none else (match L.syms.find? (!symOK L ·) with\n"
+         hunks=[("  else if core then some (enumProblem L)\n",
+                 "  else if core then (match L.syms.find? (!symOK L ·) with\n"
                  "      | some s => some s!\"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)\"\n"
-                 "      | none => some (enumProblem L))\n  else coreProblem L")],
+                 "      | none => some (enumProblem L))\n")],
          test=(DTESTS, "problem_core_once")),
     dict(id="i111-walks-bypass",
          what="CLinkCheck.enumUnitsOK: walks enumWalks itself, not through enumUnitsOKBy, so the counted walks are not the guard's",

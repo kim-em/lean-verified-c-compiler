@@ -1597,7 +1597,7 @@ theorem problem_core_once (progs : List CFrontend.Ast.Program)
     CLinkCheck.problem progs =
       if CLinkCheck.enumUnitsOK { target := CFrontend.Target.x86_64_linux, units := progs } then none
       else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, units := progs }) := by
-  simp only [CLinkCheck.problem, h, if_true]
+  simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
 
 /-- The intake's side of it (`Slice.checkEnumReach`): a function the unit
 only declares, never calls, is left to the link check; called, or
