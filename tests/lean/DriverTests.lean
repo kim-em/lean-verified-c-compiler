@@ -546,10 +546,22 @@ theorem staged_writes_named : True := by
     ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
   trivial
 
-/-- A scratch directory (`mktemp -d`, the user's, mode 0700, in `TMPDIR`). -/
+/-- A scratch directory (`mktemp -d`, the user's, mode 0700), in a stable
+root (`stagingRoot`: `TMPDIR` if stable, else `/tmp`; issue #65: a test
+of the staging needs its fixtures under a stable ancestor), of the
+user's effective group and not set-group-ID (issue #65: fixtures in it
+start from the user's group, whatever `TMPDIR`'s). The tests that need
+an unstable directory make it in there. -/
 def scratchDir (tag : String) : IO String := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", s!"lean-cc-{tag}.XXXXXX"] }
-  return out.stdout.trimAscii.toString
+  let root ← match ← stagingRoot (← IO.getEnv "TMPDIR") with
+    | .ok r => pure r
+    | .error why => throw (IO.userError s!"no stable root for the test fixtures: {why}")
+  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, s!"lean-cc-{tag}.XXXXXX"] }
+  let d := out.stdout.trimAscii.toString
+  let gid := (← IO.Process.output { cmd := "id", args := #["-g"] }).stdout.trimAscii.toString
+  discard <| IO.Process.output { cmd := "chgrp", args := #[gid, "--", d] }
+  discard <| IO.Process.output { cmd := "chmod", args := #["g-s", "--", d] }
+  return d
 
 /-- The `.lean-cc-` entries of a directory. -/
 def leanCcEntries (dir : String) : IO (List String) := do
@@ -756,10 +768,20 @@ blocking), and the next name is used: the publication succeeds and its
 private directory is gone; (5) when the rename fails (the output is a
 non-empty directory) the copy and its private directory are removed;
 (6) in a set-group-ID output directory of another of the user's groups
-(if the user has one; else of the user's own group, noted) the output
-gets that group, and the checked mode. -/
+(if the user has one; else of the user's own group, noted), with the
+staging of the user's group (`scratchDir`), the output gets that group;
+(7) in an output directory whose default access control list gives the
+group and others nothing (if `setfacl` works there; else noted), the
+output has the bits a link by GNU ld there gets (0600 as created, with
+the execute bits the umask allows), not the staged file's (issue #65);
+(8) when setting the mode fails (here: throws, as a `chmod` that cannot
+be started does), the copy and its private directory are removed and
+nothing is published (issue #65). Every published mode is the linker's
+(`linkerMode`) for a file created under the umask, unless stated. -/
 def stagingPublish : IO (List Bool) := do
   let d ← scratchDir "publish"
+  let um ← currentUmask
+  let want := linkerMode (0o666 &&& (0o777 - um)) um true
   let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
   let stage (out : String) : IO Staging := do
     let g ← stagingPath out (tmpdir := some d)
@@ -785,7 +807,7 @@ def stagingPublish : IO (List Bool) := do
     let kept := (← entryInfo g.path).map (·.ino) == ino
     g.cleanup
     let three := kept && (← entryInfo (d ++ "/s/app")).map (·.ino) != ino &&
-      (← IO.FS.readFile (d ++ "/s/app")) == "IMG" && (← modeOf (d ++ "/s/app")) == 0o751 &&
+      (← IO.FS.readFile (d ++ "/s/app")) == "IMG" && (← modeOf (d ++ "/s/app")) == want &&
       (← ls (d ++ "/s")) == ["app"]
     IO.FS.writeFile (d ++ "/victim") "victim"
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/victim", d ++ "/s/.lean-cc-taken"] }
@@ -794,7 +816,7 @@ def stagingPublish : IO (List Bool) := do
     let (f, left) ← names [".lean-cc-taken", ".lean-cc-fifo", ".lean-cc-next", ".lean-cc-unused"]
     g.publish (fresh := f); g.cleanup
     let four := (← IO.FS.readFile (d ++ "/victim")) == "victim" && (← left.get) == [".lean-cc-unused"] &&
-      (← IO.FS.readFile (d ++ "/s/app2")) == "IMG" && (← modeOf (d ++ "/s/app2")) == 0o751 &&
+      (← IO.FS.readFile (d ++ "/s/app2")) == "IMG" && (← modeOf (d ++ "/s/app2")) == want &&
       ((← entryInfo (d ++ "/s/.lean-cc-taken")).map (·.mode &&& 0o170000)) == some 0o120000 &&
       ((← entryInfo (d ++ "/s/.lean-cc-fifo")).map (·.mode &&& 0o170000)) == some 0o010000 &&
       (← ls (d ++ "/s")) == [".lean-cc-fifo", ".lean-cc-taken", "app", "app2"]
@@ -813,19 +835,65 @@ def stagingPublish : IO (List Bool) := do
     | some x => discard <| IO.Process.output { cmd := "chgrp", args := #[x, "--", d ++ "/sg"] }
     | none => IO.println "NOTE staging_publish (6): the user has one group, so the set-group-ID directory has the user's own group"
     chmod "2755" (d ++ "/sg")
-    let want := ((g2.getD gid).toNat?).getD 0
+    let wantGid := ((g2.getD gid).toNat?).getD 0
     let g ← stage (d ++ "/sg/app")
     let staged := (← entryInfo g.path).map (·.gid)
     g.publish; g.cleanup
-    let six := (← entryInfo (d ++ "/sg/app")).map (·.gid) == some want && (g2.isNone || staged != some want) &&
-      (← modeOf (d ++ "/sg/app")) == 0o751 && (← ls (d ++ "/sg")) == ["app"]
-    return [one, two, three, four, five, six]
+    let six := (← entryInfo (d ++ "/sg/app")).map (·.gid) == some wantGid && (g2.isNone || staged != some wantGid) &&
+      (← modeOf (d ++ "/sg/app")) == want && (← ls (d ++ "/sg")) == ["app"]
+    IO.FS.createDirAll (d ++ "/acl"); chmod "0755" (d ++ "/acl")
+    let acl ← IO.Process.output { cmd := "setfacl", args := #["-d", "-m", "u::rwx,g::---,o::---", "--", d ++ "/acl"] }
+    let seven ← if acl.exitCode != 0 then do
+        IO.println s!"NOTE staging_publish (7): setfacl does not work here ({acl.stderr.trimAscii}); the default-ACL case is not run"
+        pure true
+      else do
+        let g ← stage (d ++ "/acl/app")
+        g.publish; g.cleanup
+        pure ((← modeOf (d ++ "/acl/app")) == linkerMode 0o600 um true && (← ls (d ++ "/acl")) == ["app"])
+    IO.FS.createDirAll (d ++ "/m")
+    let g ← stage (d ++ "/m/app")
+    let failed ← try g.publish (setMode := fun _ _ => throw (IO.userError "chmod: not found")); pure false
+      catch _ => pure true
+    g.cleanup
+    let eight := failed && (← ls (d ++ "/m")) == []
+    return [one, two, three, four, five, six, seven, eight]
   finally
     chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
 theorem staging_publish : True := by
-  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true]
+  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true]
+  trivial
+
+/-- Issue #65: the mode GNU ld gives its output: as created, with the
+execute bits the umask allows for an executable (umask 022, 027, 077, a
+file created 0600 under a default access control list, and a file that
+is not executable). -/
+theorem linker_mode : True := by
+  run_tac expectEq ([linkerMode 0o644 0o022 true, linkerMode 0o640 0o027 true, linkerMode 0o600 0o077 true,
+    linkerMode 0o600 0o022 true, linkerMode 0o644 0o022 false]) [0o755, 0o750, 0o700, 0o711, 0o644]
+  trivial
+
+/-- Issue #65: the staging uses the output as `build` resolved it once,
+not as the path resolves later: after `ls → a` is resolved, `ls` is
+pointed at `b`, and the staging is still for `a`. -/
+def stagingResolved : IO Bool := do
+  let d ← scratchDir "resolved"
+  try
+    IO.FS.createDirAll (d ++ "/a"); IO.FS.createDirAll (d ++ "/b")
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/a", d ++ "/ls"] }
+    let r ← resolveOutput (d ++ "/ls/app")
+    IO.FS.removeFile (d ++ "/ls")
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/b", d ++ "/ls"] }
+    let g ← stagingPath (d ++ "/ls/app") (tmpdir := some d) (resolved := some r)
+    g.cleanup
+    let real := (← IO.FS.realPath d).toString
+    return r == (real ++ "/a", "app") && g.outDir == real ++ "/a" && g.outName == "app"
+  finally
+    IO.FS.removeDirAll d
+
+theorem staging_resolved : True := by
+  run_tac do expectEq (← stagingResolved) true
   trivial
 
 /-! PR 21's seventh review: the alias check of every auxiliary write
@@ -1155,8 +1223,9 @@ theorem replay_foreign : True := by
 /-- The frontend is not run while `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set (`frontendSlice1`'s guard, for the replay
 and `--emit-c-unit`): with either set (an environment given to it), the
-result is the refusal, before the (missing) file is read; set empty, or
-not at all, neither counts (`depEnvSet`). -/
+result is the refusal, before the (missing) file is read; set empty
+counts too (issue #65: GCC then fails to open the empty name), not set
+at all does not (`depEnvSet`). -/
 def depEnvRefusal (env : List (String × String)) : IO String := do
   let getEnv (v : String) : IO (Option String) := pure (env.lookup v)
   match ← frontendSlice1 {} "/nonexistent/lean-cc-test.c" getEnv with
@@ -1166,7 +1235,9 @@ def depEnvRefusal (env : List (String × String)) : IO String := do
 theorem dep_env_guard : True := by
   run_tac do expectEq (← depEnvRefusal [("DEPENDENCIES_OUTPUT", "x.d")]) "refused"
   run_tac do expectEq (← depEnvRefusal [("SUNPRO_DEPENDENCIES", "x.d t")]) "refused"
-  run_tac do expectEq (← depEnvSet fun v => pure ([("DEPENDENCIES_OUTPUT", "")].lookup v)) none
+  run_tac do expectEq (← depEnvSet fun v => pure ([("DEPENDENCIES_OUTPUT", "")].lookup v)) (some "DEPENDENCIES_OUTPUT")
+  run_tac do expectEq (← depEnvRefusal [("SUNPRO_DEPENDENCIES", "")]) "refused"
+  run_tac do expectEq (← depEnvSet fun _ => pure none) none
   run_tac do expectEq (← depEnvSet fun v => pure ([("SUNPRO_DEPENDENCIES", "y")].lookup v)) (some "SUNPRO_DEPENDENCIES")
   trivial
 

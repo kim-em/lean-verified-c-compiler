@@ -964,6 +964,27 @@ def freshName : IO String := do
   let hex := fun (n : Nat) => if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
   return ".lean-cc-" ++ String.ofList (b.toList.flatMap fun x => [hex (x.toNat / 16), hex (x.toNat % 16)])
 
+/-- The process's file mode creation mask (`umask`, read by `sh -c
+umask`, which inherits it). -/
+def currentUmask : IO Nat := do
+  let r ← IO.Process.output { cmd := "sh", args := #["-c", "umask"], env := #[("LC_ALL", some "C")] }
+  let t := r.stdout.trimAscii.toString
+  if r.exitCode != 0 || t.isEmpty || !t.all (fun c => '0' ≤ c && c ≤ '7') then
+    throw (IO.userError s!"cannot read the umask: {r.stderr.trimAscii}")
+  return t.foldl (fun n c => n * 8 + (c.toNat - 48)) 0
+
+/-- The permission bits GNU ld gives its output (issue #65): those of the
+file as created (`created`: under the umask, or the directory's default
+access control list), with, for an executable (`exec`), the execute bits
+the umask allows added (BFD's `bfd_close`). -/
+def linkerMode (created umask : Nat) (exec : Bool) : Nat :=
+  if exec then (created ||| (0o111 &&& (0o777 - (umask &&& 0o777)))) &&& 0o777 else created &&& 0o777
+
+/-- Set the permission bits of `f` to `m` (`chmod`). -/
+def chmodFile (f : String) (m : Nat) : IO Unit := do
+  let r ← IO.Process.output { cmd := "chmod", args := #[octal m, "--", f] }
+  if r.exitCode != 0 then throw (IO.userError s!"setting the mode of {f}: {r.stderr.trimAscii}")
+
 /-- Publish the checked image at the output (PR #43's third to fifth
 reviews), if the staging directory is still the one made (`ours`); else
 refuse (the file checked might not be the file there). One path, on
@@ -977,15 +998,20 @@ another), and checked private (`privateStaging`; a set-group-ID bit it
 inherits is allowed, and gives it, and the file in it, the directory's
 group, as a linker writing there would). In it the checked bytes are
 written to a new file (`O_CREAT|O_EXCL`, `.writeNew`), flushed (an error
-writing or flushing refuses), given the checked file's mode, and renamed
-onto the output; then the private directory is removed. No other user
-can open the copy before the rename, whatever the umask or a default
-ACL: the directory is private. On any failure the file and the
-directory are removed, only if the entry at the directory's path is
-still the directory made, and the build is refused. `shown` is the
-output's name for diagnostics; `fresh` gives the names (for the
-tests). -/
-def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String := freshName) : IO Unit := do
+writing or flushing refuses), given the mode the linker would have
+given it there (`linkerMode`: as created in the private directory,
+which has the output directory's default access control list, so under
+the umask or that list, with the execute bits the umask allows if the
+checked file is executable; issue #65), and renamed onto the output;
+then the private directory is removed. No other user can open the copy
+before the rename, whatever the umask or a default access control list:
+the directory is private. On any failure, a tool that cannot be started
+included, the file and the directory are removed, only if the entry at
+the directory's path is still the directory made, and the build is
+refused. `shown` is the output's name for diagnostics; `fresh` gives
+the names and `setMode` sets the mode (for the tests). -/
+def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String := freshName)
+    (setMode : String → Nat → IO Unit := chmodFile) : IO Unit := do
   unless ← s.ours do
     die s!"lean-cc: {shown}: the staging directory {s.dir} was replaced during the build; the checked image is not published"
   let some img ← entryInfo s.path
@@ -1009,30 +1035,49 @@ def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String :
   let some (pd, pid) := made
     | die s!"lean-cc: {shown}: no fresh name for a private directory in {s.outDir}; the checked image is not published"
   let f := (System.FilePath.mk pd / stagedName).toString
-  let res : Except String Unit ← do
-    match ← (IO.FS.withFile f .writeNew fun h => do h.write bytes; h.flush).toBaseIO with
-    | .error e => pure (.error s!"writing {f}: {e}")
-    | .ok _ =>
-      let r ← IO.Process.output { cmd := "chmod", args := #[octal (img.mode &&& 0o777), "--", f] }
-      if r.exitCode != 0 then pure (.error s!"setting the mode of {f}: {r.stderr.trimAscii}")
-      else match ← (IO.FS.rename f s.out).toBaseIO with
-        | .ok _ => pure (.ok ())
-        | .error e => pure (.error s!"{f} to {s.out}: {e}")
-  let ours := (← entryInfo pd) == some pid
+  let res : Except String Unit ← try
+      match ← (IO.FS.withFile f .writeNew fun h => do h.write bytes; h.flush).toBaseIO with
+      | .error e => pure (.error s!"writing {f}: {e}")
+      | .ok _ =>
+        match ← entryInfo f with
+        | none => pure (.error s!"the copy {f} is gone")
+        | some c =>
+          setMode f (linkerMode c.mode (← currentUmask) (img.mode &&& 0o111 != 0))
+          match ← (IO.FS.rename f s.out).toBaseIO with
+          | .ok _ => pure (.ok ())
+          | .error e => pure (.error s!"{f} to {s.out}: {e}")
+    catch e => pure (.error (toString e))
+  let ours ← try pure ((← entryInfo pd) == some pid) catch _ => pure false
   if let .error msg := res then
     if ours then
-      if (← entryInfo f).isSome then
-        try IO.FS.removeFile f catch _ => pure ()
+      try IO.FS.removeFile f catch _ => pure ()
       try IO.FS.removeDir pd catch _ => pure ()
     die s!"lean-cc: {shown}: the checked image could not be published: {msg}"
   if ours then
     try IO.FS.removeDir pd catch _ => pure ()
 
+/-- The output of a checked link, resolved once (PR #43's fourth review;
+issue #65): its directory's real path, which must be stable
+(`stableDir`), else the build is refused before anything is staged, as
+the checked image could not be kept the published one there, and its
+name. `build` resolves it before any check of the output, and every
+check (`checkWritesNotInputs`, `checkAuxNotFinal`, `publishMode`), the
+staging (`stagingPath`) and the publication (`Staging.publish`) use
+that one path, so a symbolic link on the way to the output that changes
+during the build cannot make them name different files. -/
+def resolveOutput (out : String) : IO (String × String) := do
+  let fp := System.FilePath.mk out
+  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
+  let odir := (fp.parent.map (·.toString)).getD ""
+  let odir := if odir.isEmpty then "." else odir
+  match ← stableDir odir with
+    | .ok r => pure (r, base)
+    | .error why => die s!"lean-cc: {out}: a checked link is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
+
 /-- The staging of a link to `out`, reserved and private (PR 21's
-eleventh review; PR #43's third and fourth reviews). First the output's
-directory, resolved once to its real path, must be stable
-(`stableDir`): else the build is refused before anything is staged, as
-the checked image could not be kept the published one there. Then a
+eleventh review; PR #43's third and fourth reviews). The output is
+`resolved` (by `resolveOutput`, which it is resolved with if not
+given). Then a
 fresh directory `.lean-cc-XXXXXX` in a stable root (`stagingRoot`:
 `TMPDIR`, else `/tmp`; neither stable refuses the build), made by
 `mktemp -d`, which creates it with mode 0700, so no other user can
@@ -1045,14 +1090,10 @@ directory is removed (`Staging.cleanup`); otherwise `build` removes what
 is left after the build. `tmpdir` overrides `TMPDIR` (for the tests). -/
 def stagingPath (out : String)
     (reserve : String → IO Unit := fun p => discard <| IO.FS.Handle.mk p .writeNew)
-    (tmpdir : Option String := none) : IO Staging := do
-  let fp := System.FilePath.mk out
-  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
-  let odir := (fp.parent.map (·.toString)).getD ""
-  let odir := if odir.isEmpty then "." else odir
-  let outDir ← match ← stableDir odir with
-    | .ok r => pure r
-    | .error why => die s!"lean-cc: {out}: a checked link is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
+    (tmpdir : Option String := none) (resolved : Option (String × String) := none) : IO Staging := do
+  let (outDir, base) ← match resolved with
+    | some r => pure r
+    | none => resolveOutput out
   let t ← match tmpdir with
     | some t => pure (some t)
     | none => IO.getEnv "TMPDIR"
@@ -1265,6 +1306,13 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   let final := o.output.getD "a.out"
   let staging := stage && o.mode == .link
   let publish ← if staging then publishMode final else pure .file
+  -- The output resolved once (`resolveOutput`; issue #65): every check
+  -- of it, the staging and the publication use `target`.
+  let resolved ← if staging && publish == .file then some <$> resolveOutput final else pure none
+  let target := match resolved with
+    | some (d, n) => (System.FilePath.mk d / n).toString
+    | none => final
+  let publish ← if resolved.isSome then publishMode target else pure publish
   let tmp ← mkTempDir
   -- The staging, once made (after every check that needs no file:
   -- `stagingPath` makes a directory in the staging root).
@@ -1279,12 +1327,12 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     | .ok p =>
       preflight
       -- The final output is written too, by the rename (PR 21's fifth review).
-      checkWritesNotInputs o p (if staging then [final] else [])
+      checkWritesNotInputs o p (if staging then [target] else [])
       if let some s := pre then
         checkStagedLink o
-        unless publish == .discard do checkAuxNotFinal o p s final
+        unless publish == .discard do checkAuxNotFinal o p s target
       let stg ← if !staging || publish == .discard then pure none
-        else some <$> stagingPath final
+        else some <$> stagingPath final (resolved := resolved)
       stagedRef.set stg
       let staged := match stg with
         | some g => some g.path

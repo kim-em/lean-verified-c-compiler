@@ -107,7 +107,8 @@ named `-` where it does not (as's `--MD -` and listings, ld's `-o -` and
 `SUNPRO_DEPENDENCIES` is set, the dependency file it names counts as a
 write of every host step that runs the preprocessor; the host
 preprocessing of compiled C runs without them, and C input is refused
-while either is set, because `lean-c-frontend`'s host preprocessor would
+while either is set, to any value (an empty one too, with which GCC
+fails to open the empty name; issue #65), because `lean-c-frontend`'s host preprocessor would
 write that file outside any plan. An argument containing a newline is
 refused: `gcc -###` prints it across lines, so the plan could not be read
 back. A link map with `%` is read with GNU ld's (BFD's) substitution
@@ -350,9 +351,11 @@ probe), read with their operands (`-Wl,-Map,--version` names a map), on
 which the linker prints its answer and exits before it reads an input or
 writes an output; they get no note either. The exemption is for links
 with no C compiled in the invocation only: with a `.c` input the driver
-would compile it and then have no image to check, so such a link is
-refused before anything runs, with or without the flag (PR #43's first
-review). The exempt set is kept
+would compile it and then have no image to check, so such a final link
+is refused before anything runs, with or without the flag (PR #43's
+first review). A partial link (`-r`) is not checked in any case (see
+below), so `-r -Wl,--version` with a `.c` input is not refused: the
+linker prints its version and writes no object (issue #65). The exempt set is kept
 conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
 (gcc's startup files are inputs, so the output is written), and are
 treated as links; so are `--target-help` and the other options that
@@ -365,7 +368,7 @@ their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review). Like
 `--emit-c-unit`, it refuses to run while `DEPENDENCIES_OUTPUT` or
-`SUNPRO_DEPENDENCIES` is set (the frontend's host preprocessor would
+`SUNPRO_DEPENDENCIES` is set, to any value (the frontend's host preprocessor would
 write the file named there).
 
 The checked link is written to a staging path in a private directory,
@@ -408,7 +411,12 @@ is resolved once to its real path and must be stable by the same rule
 (`Driver.stagingPath`, `stableDir`); otherwise the build is refused (a
 directory writable by others or by its group, without the sticky bit,
 whoever its group's members are). Every name used afterwards is in that
-validated real directory. There is one path, whatever the file systems
+validated real directory, and `Driver.build` resolves it once, before
+any check of the output: the checks that the output is no input and no
+auxiliary output's name, the staging and the publication all use that
+one resolved path (`Driver.resolveOutput`; issue #65), so a symbolic
+link on the way to the output that changes during the build cannot make
+them name different files. There is one path, whatever the file systems
 of the staging and the output: a private directory is made in the
 output's directory under a fresh name, `.lean-cc-` and 16 random digits
 (`mkdir -m 0700`, which never follows or reuses an entry: a name taken by
@@ -416,12 +424,16 @@ anything, a symbolic link or a FIFO included, is passed over for
 another), and checked to be the user's with permission bits 0700; the
 checked bytes are written to a new file in it (`O_CREAT|O_EXCL`),
 flushed (an error writing or flushing refuses the build), given the
-checked file's mode (the one the linker gave it), and renamed onto the
+mode GNU ld gives an output it writes there (`Driver.linkerMode`: the
+file's as created there, under the umask or the directory's default
+access control list, which the private directory inherits, with the
+execute bits the umask allows for an executable; issue #65), and renamed
+onto the
 output; then the private directory is removed. As the directory is
 private, no other user can open the copy before the rename, whatever the
 umask or a default access control list; and as it is made in the
 output's directory, a set-group-ID output directory gives it, and so the
-output, its group, as a link by gcc there would. On a failure the copy
+output, its group, as a link by gcc there would. On a failure, a tool that cannot be started included, the copy
 and the private directory are removed (only while the entry at the
 directory's path is still the directory made) and the build is refused.
 The copy is not synced to disk (`fsync`), as a linker's output is not.

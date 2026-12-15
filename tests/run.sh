@@ -447,6 +447,17 @@ for v in DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES; do
   elif grep -q "environment variable $v is set" "$r11/err" && [ ! -e "$r11/env.d" ]; then
     pass "--emit-c-unit with $v set is refused, no dependency file written"
   else fail "--emit-c-unit with $v: $(head -3 "$r11/err")"; fi
+  # Issue #65: set empty counts as set (GCC fails to open the empty name).
+  if env "$v=" "$cc" --emit-c-unit="$fx/a.c" -o "$r11/env.s" 2>"$r11/err"; then
+    fail "--emit-c-unit with $v set empty must be refused"
+  elif grep -q "environment variable $v is set" "$r11/err"; then
+    pass "--emit-c-unit with $v set empty is refused before the frontend's probe"
+  else fail "--emit-c-unit with $v set empty: $(head -3 "$r11/err")"; fi
+  if env "$v=" "$cc" "$fx/a.c" "$fx/b.c" -o "$r11/env-app" 2>"$r11/err"; then
+    fail "a build of C with $v set empty must be refused"
+  elif grep -q "environment variable $v is set" "$r11/err" && [ ! -e "$r11/env-app" ]; then
+    pass "a build of C with $v set empty is refused before any step"
+  else fail "a build of C with $v set empty: $(head -3 "$r11/err")"; fi
 done
 #     Issue #39: a pure linker query (Meson's probe -Wl,--version) is not
 #     refused under -fvcc-require-image-check, gets no note and writes no
@@ -500,6 +511,17 @@ mkdir -p "$r12/sg"; [ -n "$g2" ] && chgrp "$g2" "$r12/sg"; chmod 2755 "$r12/sg"
   && [ "$(ls -A "$r12/sg" | sort | tr '\n' ' ')" = "app gcc-app " ] \
   && check_run "delivery: in a set-group-ID directory under umask 027, the group and mode gcc gives ($(stat -c '%a %G' "$r12/sg/app")), nothing else left" "$r12/sg/app" \
   || fail "delivery: a set-group-ID output directory: $(head -3 "$r11/err"); $(stat -c '%n %a %G' "$r12/sg"/* 2>&1)"
+# Issue #65: under a default ACL that gives the group and others nothing
+# (umask 022), the output has the mode a link by gcc there gets (0711),
+# not the staged file's (TMPDIR has no such ACL).
+mkdir -p "$r12/acl"
+if setfacl -d -m u::rwx,g::---,o::--- "$r12/acl" 2>/dev/null; then
+  ( umask 022; gcc "$fx/a.c" "$fx/b.c" -o "$r12/acl/gcc-app" && "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/acl/app" ) 2>"$r11/err" \
+    && [ "$(stat -c %a "$r12/acl/app")" = "$(stat -c %a "$r12/acl/gcc-app")" ] \
+    && [ "$(ls -A "$r12/acl" | sort | tr '\n' ' ')" = "app gcc-app " ] \
+    && check_run "delivery: under a default ACL, the mode gcc gives ($(stat -c %a "$r12/acl/app")), nothing else left" "$r12/acl/app" \
+    || fail "delivery: a default-ACL output directory: $(head -3 "$r11/err"); $(stat -c '%n %a' "$r12/acl"/* 2>&1)"
+else echo "NOTE delivery: setfacl does not work here; the default-ACL case is not run"; fi
 loc=$(locale -a 2>/dev/null | grep -i -m1 '^de_.*\.utf-\?8$')
 if [ -n "$loc" ]; then
   LC_ALL="$loc" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/de" 2>"$r11/err" && ! ls -a "$r12" | has "lean-cc" \

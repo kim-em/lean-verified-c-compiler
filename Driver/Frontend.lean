@@ -394,14 +394,15 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
 dependency file that no option names. -/
 def depEnvVars : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
 
-/-- The first of `depEnvVars` set (to a nonempty value) in this process's
-environment, which the frontend's host preprocessor inherits (its
-`ExternalCpp.childEnv` does not clear them), so that it would write (or
-append to) the dependency file named there. -/
+/-- The first of `depEnvVars` set in this process's environment, to any
+value, the empty one included (issue #65: GCC then tries to open the
+dependency file of the empty name), which the frontend's host
+preprocessor inherits (its `ExternalCpp.childEnv` does not clear them),
+so that it would write (or append to) the dependency file named there,
+or fail. -/
 def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) : IO (Option String) := do
   for v in depEnvVars do
-    if let some val ← getEnv v then
-      unless val.isEmpty do return some v
+    if (← getEnv v).isSome then return some v
   return none
 
 /-- Elaborate the C file `path` and check it against the first slice.

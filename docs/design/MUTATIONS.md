@@ -2821,3 +2821,32 @@ semantics' `switchUB` covers a pointer.
 | `m4-case-range-ternary` | Driver/CaseRange | isRange: the ':' of a conditional expression ends the case label | DriverTests `case_ranges` | not measured |
 | `m4-continue-anywhere` | Frontend/Typed1 | Typed1.jumps: continue may be outside every loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
 | `m4-switch-continue` | Frontend/Typed1 | Typed1.jumps: a switch is a target for continue, as a loop is | IR/Lc/LowerTests `typed1_jumps` | not measured |
+
+## Issue 65 (PR #43's sixth review)
+
+The output of a checked link is resolved once, at the top of
+`Build.build` (`resolveOutput`), and that path is the one every check of
+the output, the staging and the publication use. The publication gives
+the copy the mode GNU ld gives an output written there (`linkerMode`:
+as created in the private directory, so under the umask or the output
+directory's default ACL, plus the execute bits the umask allows), not
+the staged file's; it runs its steps under `try`, so a tool that cannot
+be started still removes the copy and the private directory. The test
+fixtures (`scratchDir`) are made in a stable root, of the user's group
+and not set-group-ID. A dependency variable set empty counts as set
+(`depEnvSet`, which `checkDepEnv` now uses too). `p43r4-outdir-unstable`,
+`-lexical` and `p43r5-publish-mode`, `-failed-copy-left`,
+`-failed-dir-left` were updated for the changed text. Not told apart by
+a Lean test: `build`'s use of the resolved path in its checks (a race
+with a changing symbolic link; `staging_resolved` covers the staging),
+and `checkDepEnv`'s reuse of `depEnvSet` (tests/run.sh, a build of C
+with the variable set empty).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i65-resolved-ignored` | Driver/Build | stagingPath: the output resolved again | tests/lean/DriverTests `staging_resolved` | not measured |
+| `i65-mode-staged` | Driver/Build | publish: the staged file's mode | tests/lean/DriverTests `staging_publish` (the default-ACL case) | not measured |
+| `i65-mode-umask` | Driver/Build | linkerMode: every execute bit, whatever the umask | tests/lean/DriverTests `linker_mode` | not measured |
+| `i65-mode-noexec` | Driver/Build | linkerMode: no execute bit | tests/lean/DriverTests `linker_mode` | `staging_publish` (not measured) |
+| `i65-publish-throw-left` | Driver/Build | publish: a tool that cannot be started skips the cleanup | tests/lean/DriverTests `staging_publish` | not measured |
+| `i65-dep-env-empty` | Driver/Frontend | depEnvSet: an empty value does not count | tests/lean/DriverTests `dep_env_guard` | tests/run.sh (not measured) |
