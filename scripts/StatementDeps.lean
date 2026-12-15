@@ -67,9 +67,12 @@ a change as a rename, the listing of the tree before it is computed with
 the map `FILE` applied: to every constant name the encoding records and
 the listing prints, to the module column, and to the string literals
 (see *The rename map* below). The tree after the rename must then list
-exactly its committed golden files. The renamed listing fails if two of
-its constants get the same name (a map that merges two constants is no
-rename).
+exactly its committed golden files. The renamed listing fails if two
+different names get the same name, across all the statements listed
+together: the statements, the constants their listings name and the
+elisions (a map that merges two constants is no rename; PR #124's first
+review: within one listing only, two statements renamed to one name
+would have overwritten each other's file).
 
 Usage:
 `lake env lean --run scripts/StatementDeps.lean OUTDIR MODULES [--elide=FILE] [--rename=FILE] NAME...`,
@@ -250,6 +253,12 @@ def Rename.parse (file : System.FilePath) : IO (Except String Rename) := do
     match kind with
     | "name" | "module" =>
       if o.contains ' ' || nw.contains ' ' then return .error bad
+      -- A name must read back as itself: `.` or `a..b` would parse to
+      -- another name (the anonymous one, a prefix of every name).
+      for x in [o, nw] do
+        let n := x.toName
+        if n.isAnonymous || n.toString (escape := false) != x then
+          return .error s!"{file}: '{x}' is not a name: {l}"
       let rules := if kind == "name" then r.names else r.mods
       if rules.any (·.1 == o.toName) then return .error s!"{file}: two {kind} rules for {o}"
       if kind == "name" then r := { r with names := r.names.push (o.toName, nw.toName) }
@@ -407,8 +416,8 @@ partial def constCount (n : Name) : Expr → Nat
   | _ => 0
 
 /-- The listing for theorem `thm`, or an error; with the names, modules
-and strings renamed by `R`. -/
-def depsOf (R : Rename) (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Except String (Array String) := do
+and strings renamed by `R`; and the names it lists, before the rename. -/
+def depsOf (R : Rename) (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Except String (Array String × Array Name) := do
   let elide := (elideAll.find? thm).getD {}
   -- A theorem's statement is its type. A statement not yet proved is a
   -- definition of it (`VerifiedCCSpec/Correctness.lean`, `…Statement : Prop`, or a
@@ -477,6 +486,7 @@ def depsOf (R : Rename) (env : Environment) (elideAll : NameMap NameSet) (thm : 
   let mut seen : NameSet := {}
   let mut work : Array Name := start
   let mut out : Array (String × String) := #[]
+  let mut listed : Array Name := #[thm]
   while h : work.size > 0 do
     let n := work[work.size - 1]
     work := work.pop
@@ -488,6 +498,7 @@ def depsOf (R : Rename) (env : Environment) (elideAll : NameMap NameSet) (thm : 
       | some i => toString (R.mod env.header.moduleNames[i.toNat]!)
       | none => "(current)"
     let rn := R.name n
+    listed := listed.push n
     if elide.contains n then
       unless ci matches .defnInfo _ do throw s!"elided constant {n} is not a definition"
       out := out.push (toString rn, s!"{rn} elided {typeFingerprint R "elided" ci} {mod}")
@@ -526,7 +537,7 @@ def depsOf (R : Rename) (env : Environment) (elideAll : NameMap NameSet) (thm : 
   let tmod := match env.getModuleIdxFor? thm with
     | some i => toString (R.mod env.header.moduleNames[i.toNat]!)
     | none => "(current)"
-  return #[s!"{rthm} statement {tfp} {tmod}"] ++ sorted.map (·.2)
+  return (#[s!"{rthm} statement {tfp} {tmod}"] ++ sorted.map (·.2), listed)
 
 unsafe def main (args : List String) : IO UInt32 := do
   if args == ["--selftest"] then
@@ -562,16 +573,32 @@ unsafe def main (args : List String) : IO UInt32 := do
       unless env.contains c do IO.eprintln s!"statement-deps: elided constant {c} not found"; return 1
   IO.FS.createDirAll outDir
   let R := ren.getD {}
-  if ren.isSome then
-    let rows := elide.toList.flatMap fun (t, cs) => cs.toList.map fun c => s!"{R.name t} {R.name c}"
-    let rows := rows.toArray.qsort (· < ·)
-    IO.FS.writeFile (System.FilePath.mk outDir / "elided.renamed") (String.join (rows.toList.map (· ++ "\n")))
+  -- Every listing first: the map must be injective on all the names they
+  -- list together (PR #124's first review), before any file is written.
   let mut ok := true
+  let mut results : Array (String × Array String) := #[]
+  let mut origin : NameMap Name := {}
+  let mut clash := false
+  let mut all : Array Name := #[]
+  for (t, cs) in elide do all := all.push t ++ cs.toList.toArray
   for s0 in names do
     let s := if ren.isSome then toString (R.name s0.toName) else s0
     match depsOf R env elide s0.toName with
     | .error e => IO.eprintln s!"statement-deps: {e}"; ok := false
-    | .ok lines =>
+    | .ok (lines, listed) => results := results.push (s, lines); all := all ++ listed
+  for n in all do
+    let rn := R.name n
+    match origin.find? rn with
+    | some o =>
+      if o != n then
+        IO.eprintln s!"statement-deps: the rename map gives {o} and {n} the same name {rn}"; clash := true
+    | none => origin := origin.insert rn n
+  if clash then return 1
+  if ren.isSome then
+    let rows := elide.toList.flatMap fun (t, cs) => cs.toList.map fun c => s!"{R.name t} {R.name c}"
+    let rows := rows.toArray.qsort (· < ·)
+    IO.FS.writeFile (System.FilePath.mk outDir / "elided.renamed") (String.join (rows.toList.map (· ++ "\n")))
+  for (s, lines) in results do
       let header := s!"# Constants the statement of {s} depends on (scripts/StatementDeps.lean).\n\
         # NAME KIND FINGERPRINT MODULE; the first line is the statement itself (its type).\n\
         # Changes need human review (PLAN.md, *Ground rules*).\n"

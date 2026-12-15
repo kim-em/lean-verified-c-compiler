@@ -213,6 +213,12 @@ def main(argv):
         if not os.path.exists(old) or os.path.exists(new):
             print(f"rename-1: cannot move {old} to {new}")
             return 2
+        # git mv moves a directory with its untracked and ignored files,
+        # which the dry run does not list (PR #124's first review).
+        extra = git("ls-files", "--others", "-z", "--", old).split("\0")
+        if any(extra):
+            print(f"rename-1: {old} has untracked or ignored files ({', '.join(filter(None, extra))[:200]}); remove them first")
+            return 2
     # The files after the moves, and their text after RULES.
     def moved(p):
         for old, new in MOVES:

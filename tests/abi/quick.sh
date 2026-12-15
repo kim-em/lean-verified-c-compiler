@@ -164,18 +164,26 @@ else fail "a fault only in the delivered program (exit $rc)"; fi
 #     Bounds alone ([bounds.params], stack arguments) is reported as an
 #     expected rejection; one that rejects it for another reason fails.
 mkdir -p "$out/rejcc"
-for kind in bounds other; do
-  id=$([ "$kind" = bounds ] && echo bounds.params || echo slice.type)
+# bounds1: an older lean-cc's spelling ([bounds1.params], "outside the
+# first slice"), accepted for one milestone (docs/DRIVER.md, *Stable ids*).
+for kind in bounds bounds1 other; do
+  case $kind in
+    bounds) id=bounds.params; what=slice ;;
+    bounds1) id=bounds1.params; what="first slice" ;;
+    *) id=slice.type; what=slice ;;
+  esac
   printf '#!/usr/bin/env bash
-for a in "$@"; do case "$a" in *.c) echo "$a:1:1: error: rejected [%s]" >&2; echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done
+for a in "$@"; do case "$a" in *.c) echo "$a:1:1: error: rejected [%s]" >&2; echo "lean-cc: $a: outside the %s (1 reason above)" >&2; exit 1;; esac; done
 exec gcc "$@"
-' "$id" > "$out/rejcc/$kind"
+' "$id" "$what" > "$out/rejcc/$kind"
   chmod +x "$out/rejcc/$kind"
 done
-if abi run --seeds 0:3 --cc "$out/rejcc/bounds" --out "$out/rej-bounds" $SL > "$out/rej-bounds.log" 2>&1 \
-   && grep -q "3 of 3 seeds rejected by the compiler under test as expected" "$out/rej-bounds.log"; then
-  pass "a compiler rejecting the pairs for Bounds alone: an expected rejection, reported"
-else fail "a Bounds-only rejection: $(tail -3 "$out/rej-bounds.log")"; fi
+for kind in bounds bounds1; do
+  if abi run --seeds 0:3 --cc "$out/rejcc/$kind" --out "$out/rej-$kind" $SL > "$out/rej-$kind.log" 2>&1 \
+     && grep -q "3 of 3 seeds rejected by the compiler under test as expected" "$out/rej-$kind.log"; then
+    pass "a compiler rejecting the pairs for Bounds alone ([$kind.params]): an expected rejection, reported"
+  else fail "a Bounds-only rejection ([$kind.params]): $(tail -3 "$out/rej-$kind.log")"; fi
+done
 if abi run --seeds 0:3 --cc "$out/rejcc/other" --out "$out/rej-other" $SL > "$out/rej-other.log" 2>&1; then
   fail "a compiler rejecting the pairs for another reason ([slice.type]) must fail"
 else pass "a compiler rejecting the pairs for another reason fails"; fi

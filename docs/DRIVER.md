@@ -300,7 +300,8 @@ distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`).
 
 **Rejections.** A C input outside the slice gets the intake's
 reasons (`file:line:col: error: … [slice.…]`) and `lean-cc: FILE:
-outside the slice (N reasons above)`, and the driver exits with
+outside the slice (N reasons above)`, or `(1 reason above)` for one
+reason, and the driver exits with
 status 1; so does a unit `compileUnit` rejects (`CompileError.rejected`,
 such as `[bounds.params]`: more than six parameters). An internal error
 of the compiler (`CompileError.internal`, unreachable on units in the
@@ -309,7 +310,9 @@ status 1. No output file is written for a rejected unit.
 
 **Stable ids.** The ids in brackets (`[slice.type]`, `[bounds.params]`,
 `[names.symbol]`, ...) and the summary line `lean-cc: FILE: outside the
-slice (N reasons above)` are an interface: scripts may match them. An id
+slice (N reasons above)`, singular for one (`(1 reason above)`; a script
+matches both, as `reasons? above`), are an interface: scripts may match
+them. An id
 keeps its spelling, and its meaning, from one release to the next; a new
 reason gets a new id rather than reusing one, and an id that goes away is
 not reused. The one rename so far (milestone 4: `slice1.*`, `bounds1.*`

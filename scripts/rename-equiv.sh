@@ -43,12 +43,21 @@ compare_dirs() {
     b=$(basename "$f"); [ "$b" = elided.txt ] && continue
     [ -f "$out/$b" ] || { echo "FAIL rename-equiv: golden $b is no renamed statement of the old tree"; rc=1; }
   done
-  if [ -r "$g/elided.txt" ]; then
-    if cmp -s "$out/elided.renamed" <(sed 's/#.*//' "$g/elided.txt" | awk 'NF {print $1, $2}' | LC_ALL=C sort); then
-      echo "PASS rename-equiv: the elisions (renamed, identical)"
-    else echo "FAIL rename-equiv: the elisions differ from the renamed ones:"
-      diff <(cat "$out/elided.renamed") <(sed 's/#.*//' "$g/elided.txt" | awk 'NF {print $1, $2}' | LC_ALL=C sort) | head -10 | sed 's/^/    /'; rc=1
-    fi
+  # The elisions: both files must be there, and every golden row is
+  # THEOREM CONSTANT (PR #124's first review: a missing file or a row
+  # with more columns was passed over).
+  local bad want
+  if [ ! -f "$g/elided.txt" ] || [ ! -r "$g/elided.txt" ]; then
+    echo "FAIL rename-equiv: no elision file $g/elided.txt"; return 1
+  fi
+  [ -f "$out/elided.renamed" ] || { echo "FAIL rename-equiv: the renamed listing wrote no elided.renamed"; return 1; }
+  bad=$(sed 's/#.*//' "$g/elided.txt" | awk 'NF && NF != 2 {print NR": "$0}' | head -3)
+  if [ -n "$bad" ]; then echo "FAIL rename-equiv: malformed row of $g/elided.txt (THEOREM CONSTANT): $bad"; return 1; fi
+  want=$(sed 's/#.*//' "$g/elided.txt" | awk 'NF {print $1, $2}' | LC_ALL=C sort)
+  if [ "$(cat "$out/elided.renamed")" = "$want" ]; then
+    echo "PASS rename-equiv: the elisions (renamed, identical)"
+  else echo "FAIL rename-equiv: the elisions differ from the renamed ones:"
+    diff <(cat "$out/elided.renamed") <(printf '%s\n' "$want") | head -10 | sed 's/^/    /'; rc=1
   fi
   return $rc
 }
@@ -56,7 +65,8 @@ compare_dirs() {
 if [ "${1-}" = --selftest ]; then
   # Probe modules compiled with `lean -o` in a scratch directory: an "old"
   # library, its rename, and planted changes that are no rename.
-  scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT
+  scratch=$(mktemp -d) && [ -d "$scratch" ] || { echo "FAIL rename-equiv selftest: cannot make a scratch directory" >&2; exit 2; }
+  trap 'rm -rf "$scratch"' EXIT
   status=0
   mk() { # MODULE SOURCE
     local f=${1//.//}; mkdir -p "$(dirname "$scratch/src/$f")" "$(dirname "$scratch/lib/$f")"
@@ -95,43 +105,70 @@ MAP
     list "$scratch/g$t" "Probe$t.A" "$scratch/elide" >/dev/null || { echo "FAIL rename-equiv selftest: listing Probe$t"; exit 1; }
   done
   for t in Body Str; do sed -i "s/Probe$t\.A/ProbeNew.A/" "$scratch/g$t"/probeStmt.txt; done
-  st() { # description, expected (same|differs), command...
-    local d=$1 want=$2 r out why=; shift 2
-    # The refusal's reason, so that a probe refused for another reason shows.
+  st() { # description, expected (same|differs), REASON (an ERE the output of a refusal must match; '' for same), command...
+    local d=$1 want=$2 reason=$3 r out why=; shift 3
     if out=$("$@" 2>&1); then r=same; else r=differs; why=$(grep -m1 -E '^FAIL|statement-deps:' <<<"$out" | sed "s|$scratch|SCRATCH|g"); fi
-    [ $r = "$want" ] && echo "PASS rename-equiv selftest: $d ($r)${why:+ [$why]}" || { echo "FAIL rename-equiv selftest: $d (expected $want, got $r)${why:+ [$why]}"; status=1; }
+    if [ $r != "$want" ]; then echo "FAIL rename-equiv selftest: $d (expected $want, got $r)${why:+ [$why]}"; status=1
+    elif [ $r = differs ] && ! grep -qE -- "$reason" <<<"$out"; then
+      echo "FAIL rename-equiv selftest: $d (refused, but not for its reason /$reason/: ${why:-no reason})"; status=1
+    else echo "PASS rename-equiv selftest: $d ($r)${why:+ [$why]}"; fi
   }
+  # LISTING: a listing that must succeed (the probe is about what it lists).
+  must() { "$@" >/dev/null 2>&1 || { echo "FAIL rename-equiv selftest: the listing $* failed" | sed "s|$scratch|SCRATCH|g"; status=1; }; }
   list "$scratch/o" ProbeOld.A "$scratch/elide" "--rename=$scratch/map" >/dev/null \
     || { echo "FAIL rename-equiv selftest: the renamed listing failed"; exit 1; }
   grep -q '^Slice.kind.match_1 ' "$scratch/o/probeStmt.txt" && grep -q ' ProbeNew.A$' "$scratch/o/probeStmt.txt" \
     || { echo "FAIL rename-equiv selftest: the probe lists no renamed auxiliary constant or module"; status=1; }
-  st "a rename (names, auxiliary constants, module, strings) is accepted" same compare_dirs "$scratch/o" "$scratch/gNew"
-  list "$scratch/u" ProbeOld.A "$scratch/elide" >/dev/null 2>&1
+  st "a rename (names, auxiliary constants, module, strings) is accepted" same '' compare_dirs "$scratch/o" "$scratch/gNew"
+  must list "$scratch/u" ProbeOld.A "$scratch/elide"
   printf 'probeStmt probeCompile\n' > "$scratch/u/elided.renamed"
-  st "the old tree, not renamed, against the renamed goldens" differs compare_dirs "$scratch/u" "$scratch/gNew"
-  st "a planted change of a definition body is refused" differs compare_dirs "$scratch/o" "$scratch/gBody"
-  st "a string the map does not rename is refused" differs compare_dirs "$scratch/o" "$scratch/gStr"
+  st "the old tree, not renamed, against the renamed goldens" differs 'probeStmt.txt differs from the renamed listing' compare_dirs "$scratch/u" "$scratch/gNew"
+  st "a planted change of a definition body is refused" differs 'probeStmt.txt differs from the renamed listing' compare_dirs "$scratch/o" "$scratch/gBody"
+  st "a string the map does not rename is refused" differs 'probeStmt.txt differs from the renamed listing' compare_dirs "$scratch/o" "$scratch/gStr"
   # The map is part of what is compared: a map missing a rule, or with a
   # wrong one, is refused.
   grep -v '^string outside' "$scratch/map" > "$scratch/map2"
-  list "$scratch/o2" ProbeOld.A "$scratch/elide" "--rename=$scratch/map2" >/dev/null 2>&1
-  st "a map missing a rule is refused" differs compare_dirs "$scratch/o2" "$scratch/gNew"
+  must list "$scratch/o2" ProbeOld.A "$scratch/elide" "--rename=$scratch/map2"
+  st "a map missing a rule is refused" differs 'probeStmt.txt differs from the renamed listing' compare_dirs "$scratch/o2" "$scratch/gNew"
   # A map that merges two constants is no rename: the listing fails.
   { cat "$scratch/map"; echo 'name probeCompile => msg'; } > "$scratch/map3"
-  st "a map merging two constants is refused" differs list "$scratch/o3" ProbeOld.A "$scratch/elide" "--rename=$scratch/map3"
+  st "a map merging two constants is refused" differs 'gives two listed constants the name msg' list "$scratch/o3" ProbeOld.A "$scratch/elide" "--rename=$scratch/map3"
   # Malformed maps.
-  for bad in 'name Slice1' 'name Slice1 => Slice1' 'name A B => C' 'frob X => Y' $'name A => B\nname A => C'; do
+  for bad in 'name Slice1' 'name Slice1 => Slice1' 'name A B => C' 'frob X => Y' $'name A => B\nname A => C' \
+      'name . => bogus' 'name A => .' 'module . => X' 'name A..B => C'; do
     printf '%s\n' "$bad" > "$scratch/map4"
-    st "the malformed map '${bad//$'\n'/; }' is refused" differs list "$scratch/o4" ProbeOld.A "$scratch/elide" "--rename=$scratch/map4"
+    st "the malformed map '${bad//$'\n'/; }' is refused" differs 'malformed line|two name rules|is not a name' list "$scratch/o4" ProbeOld.A "$scratch/elide" "--rename=$scratch/map4"
   done
   # The elisions are compared too.
   mkdir -p "$scratch/gEl"; cp "$scratch/gNew"/*.txt "$scratch/gEl/"; printf 'probeStmt msg\n' > "$scratch/gEl/elided.txt"
-  st "changed elisions are refused" differs compare_dirs "$scratch/o" "$scratch/gEl"
+  st "changed elisions are refused" differs 'the elisions differ' compare_dirs "$scratch/o" "$scratch/gEl"
+  # A missing or malformed golden elision file (PR #124's first review).
+  mkdir -p "$scratch/gNoEl"; cp "$scratch/gNew/probeStmt.txt" "$scratch/gNoEl/"
+  st "a golden directory without elided.txt is refused" differs 'no elision file' compare_dirs "$scratch/o" "$scratch/gNoEl"
+  mkdir -p "$scratch/gEl3"; cp "$scratch/gNew"/*.txt "$scratch/gEl3/"; printf 'probeStmt probeCompile extra\n' > "$scratch/gEl3/elided.txt"
+  st "an elision row with a third column is refused" differs 'malformed row' compare_dirs "$scratch/o" "$scratch/gEl3"
   # A golden file without a renamed counterpart, and the reverse.
   mkdir -p "$scratch/gX"; cp "$scratch/gNew"/*.txt "$scratch/gX/"; cp "$scratch/gNew/probeStmt.txt" "$scratch/gX/probeOther.txt"
-  st "a golden file that is no renamed statement is refused" differs compare_dirs "$scratch/o" "$scratch/gX"
+  st "a golden file that is no renamed statement is refused" differs 'golden probeOther.txt is no renamed statement' compare_dirs "$scratch/o" "$scratch/gX"
   mkdir -p "$scratch/gY"; cp "$scratch/gNew/elided.txt" "$scratch/gY/"
-  st "a renamed statement without its golden file is refused" differs compare_dirs "$scratch/o" "$scratch/gY"
+  st "a renamed statement without its golden file is refused" differs 'probeStmt.txt: no golden file' compare_dirs "$scratch/o" "$scratch/gY"
+  # Injective across the listings (PR #124's first review): two
+  # independent statements, or the constants of two independent listings,
+  # that the map sends to one name.
+  mk ProbeTwo.A "$(printf '%s\n' 'def helperA (n : Nat) : Nat := n' 'def helperB (b : Bool) : Bool := b' \
+    'def rootA : Prop := ∀ n, helperA n = n' 'def rootB : Prop := ∀ b, helperB b = b')"
+  : > "$scratch/elide0"
+  two() { # OUTDIR MAP
+    lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
+      "$lister" "$1" ProbeTwo.A "--elide=$scratch/elide0" "--rename=$2" rootA rootB
+  }
+  printf 'name rootA => root\nname rootB => root\n' > "$scratch/mapT"
+  st "two statements renamed to one name are refused" differs 'gives root[AB] and root[AB] the same name root' two "$scratch/t1" "$scratch/mapT"
+  [ -e "$scratch/t1/root.txt" ] && { echo "FAIL rename-equiv selftest: a refused listing wrote a file"; status=1; }
+  printf 'name helperA => helper\nname helperB => helper\n' > "$scratch/mapH"
+  st "constants of two listings renamed to one name are refused" differs 'gives helper[AB] and helper[AB] the same name helper' two "$scratch/t2" "$scratch/mapH"
+  printf 'name helperA => helperC\n' > "$scratch/mapOk"
+  st "the same probe with an injective map is accepted" same '' two "$scratch/t3" "$scratch/mapOk"
   exit $status
 fi
 
@@ -139,7 +176,8 @@ fi
 old_rev=$1; map=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 [ -r "$map" ] || { echo "rename-equiv: cannot read $2" >&2; exit 2; }
 git rev-parse --verify -q "$old_rev^{commit}" >/dev/null || { echo "rename-equiv: $old_rev is no commit" >&2; exit 2; }
-scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d) && [ -d "$scratch" ] || { echo "rename-equiv: cannot make a scratch directory" >&2; exit 2; }
+trap 'rm -rf "$scratch"' EXIT
 old=$scratch/old; mkdir -p "$old"
 git archive "$old_rev" | tar -x -C "$old" || { echo "rename-equiv: cannot extract $old_rev" >&2; exit 2; }
 # The packages: the old tree's manifest must pin what this tree has.

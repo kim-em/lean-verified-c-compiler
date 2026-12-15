@@ -274,15 +274,22 @@ rename map*) renames constants by name prefix, so a namespace's auxiliary
 constants follow it, the module column likewise, and substrings of string
 literals (a diagnostic id, a message): a string rule changes text the
 definitions compute with, so it is part of what the reviewer reads, with
-the map itself. A map that gives two listed constants one name is
-refused. So the reviewer of a rename reads the map, and `rename-equiv.sh`
+the map itself. A map that gives two different names one name is
+refused, across everything listed together: the statements, the
+constants of all their listings and the elisions (PR #124's first
+review), and before any file is written; so is a rule whose name does not
+read back as itself (`.`, `a..b`). The golden `elided.txt` must be there,
+each row `THEOREM CONSTANT`. So the reviewer of a rename reads the map, and `rename-equiv.sh`
 shows that the trusted base changed by nothing else. Its self-test
 (`--selftest`, run by tests/run.sh) builds probe libraries in a scratch
 directory and checks that a rename (names, auxiliary constants, module,
 strings) passes and that the unrenamed tree, a planted change of a
 definition body, a string the map does not rename, a map missing a rule
-or merging two constants, a malformed map, changed elisions and a golden
-file without a renamed counterpart (or the reverse) fail.
+or merging two constants, a malformed map (with `.` or `a..b` as a name
+too), changed, missing or malformed elisions, a golden file without a
+renamed counterpart (or the reverse), and two independent statements, or
+constants of two independent listings, renamed to one name fail, each for
+its reason.
 
 ## Native primitives
 

@@ -89,6 +89,12 @@ def run(d):
     t("slice probe: a checker that accepts everything is broken", harness.probe_slice(["true"], d)[0] == "broken")
     t("slice probe: a missing checker is unavailable",
       harness.probe_slice([os.path.join(d, "missing")], d)[0] == "unavailable")
+    # Both spellings of the ids (an older lean-cc's slice1.*, for one
+    # milestone: docs/DRIVER.md, *Stable ids*); another prefix is broken.
+    for idp, want in (("slice", "ready"), ("slice1", "ready"), ("slicex", "broken")):
+        sp = script(d, "spell-" + idp, 'case "$2" in *slice-bad.c) echo "$2:1:1: error: a double [' + idp
+                    + '.type]" >&2; echo "lean-cc: $2: outside the slice (1 reason above)" >&2; exit 1 ;; esac\nexit 0\n')
+        t(f"slice probe: a checker rejecting with [{idp}.type] is {want}", harness.probe_slice([sp], d)[0] == want)
 
     # --- Sanitizer reports.
     diag = b"x.c:1:5: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'\n"
