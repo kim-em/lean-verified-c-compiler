@@ -3418,3 +3418,14 @@ mutation), and `link_align_specifiers` tests the GNU link.
 | `i91-enum-per-decl` | Driver/CLinkCheck | enumWalks: one walk per root, not per unit | tests/lean/DriverTests `enum_units_once` | not measured |
 | `i91-align-brace-reason` | Driver/Frontend | alignGroupHit: a brace reported as a member's specifier | tests/lean/DriverTests `aligned_brace_reason` | not measured |
 | `i91-align-brace-std` | Driver/Frontend | alignedScan: no brace refusal on the `[[...]]` branch | tests/lean/DriverTests `aligned_brace_reason` | not measured |
+
+**Issue #111 (Codex round 2 on PR #102).** `problem` computes `wfCore`
+once: when it passes, only the enumerated-type guard and its diagnosis
+(`enumProblem`) run, not `symOK` again (`coreProblem` explains a
+`wfCore` failure). `enumUnitsOK` is `enumUnitsOKBy` with `enumWalk`, so
+that `enum_units_once` counts the walks of the guard itself.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i111-problem-core-twice` | Driver/CLinkCheck | problem: symOK searched again when only the guard fails | tests/lean/DriverTests `problem_core_once` | not measured |
+| `i111-walks-bypass` | Driver/CLinkCheck | enumUnitsOK: walks without enumUnitsOKBy | tests/lean/DriverTests `enumUnitsOK_eq` | not measured |

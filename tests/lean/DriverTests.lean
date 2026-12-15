@@ -1483,6 +1483,27 @@ theorem link_align_specifiers : True := by
   run_tac do expectEq (links? [← linkUnit "align-redecl-def", ← linkUnit "align-used-arr"]) (some true)
   trivial
 
+/-- `elabUnit?` in the dialect `d`. -/
+def elabUnitIn? (d : CFrontend.Dialect) (src : String) : Option CFrontend.Ast.Program :=
+  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull d "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := CFrontend.Elab.elaborate { dialect := d } sys tu
+  if ds'.any (·.severity == .error) then none else some p
+
+/-- Issue #111: the known gap, pinned. Under strict C17 (`-std=c17`, no
+GNU extensions, so the specifier can only be `_Alignas`), `_Alignas(4)`
+declared against `_Alignas(8)` defined is undefined (C17 6.7.5p7), and
+the link check accepts it: the units keep only the effective alignment
+(kim-em/lean-c-frontend#111 asks for the specifier). When the frontend
+records it, this test is to change with the check. -/
+theorem link_align_c17_gap : True := by
+  run_tac do
+    let decl ← alignDecl "4"
+    let r := ([decl, alignDef "_Alignas(8)"].mapM (elabUnitIn? ⟨.c17, false⟩)).map fun ps =>
+      (CLinkCheck.problem ps).isNone
+    expectEq r (some true)
+  trivial
+
 /-- An unused declaration that reaches an enumerated member, which the
 intake leaves to the link check (`Slice.checkEnumReach`), is refused
 when another unit contributes its symbol (`CLinkCheck.enumOK`), and
@@ -1544,21 +1565,39 @@ def manyComps (k t : Nat) : VerifiedCC.C.Linked :=
         type := .mk (.composite (i % t)) {} none, align := 4 } }] }
 
 /-- Issue #91: the link check's enumerated-type guard walks each unit's
-table once (`CLinkCheck.enumWalks`, `enumUnitsOK`), not once per
-declaration (`enumOK` of every symbol, which folds over the whole table
-for each): with 1,000 globals over 4,000 structures in one unit, one
-walk, from all 1,000 roots, and it agrees with `enumOK`. Counted, not
-timed (Codex round 1 on PR #102: a pause during one of two timed
-intervals could fail the build). -/
+table once (`CLinkCheck.enumWalks`), not once per declaration (`enumOK`
+of every symbol, which folds over the whole table for each): with 1,000
+globals over 4,000 structures in one unit, one walk, from all 1,000
+roots, and it agrees with `enumOK`. Counted, not timed (Codex round 1 on
+PR #102), and through the guard itself (issue #111): `enumUnitsOK` is
+`enumUnitsOKBy` with `enumWalk` (`enumUnitsOK_eq`), and the walks
+counted are those `enumUnitsOKBy` makes, with a walk that counts. -/
+theorem enumUnitsOK_eq (L : VerifiedCC.C.Linked) :
+    CLinkCheck.enumUnitsOK L = Id.run (CLinkCheck.enumUnitsOKBy (fun cs r => pure (CLinkCheck.enumWalk cs r)) L) :=
+  rfl
+
+/-- The walks `enumUnitsOK` makes on `L`, counted, with its result. -/
+def countedWalks (L : VerifiedCC.C.Linked) : Bool × List Nat :=
+  (CLinkCheck.enumUnitsOKBy (m := StateM (List Nat))
+    (fun cs r => do modify (· ++ [r.length]); pure (CLinkCheck.enumWalk cs r)) L).run [] |>.run
+
 theorem enum_units_once : True := by
   run_tac do
     let L := manyComps 1000 4000
-    let ws := CLinkCheck.enumWalks L
-    expectEq ws.length 1
-    expectEq (ws.map (·.2.length)) [1000]
+    expectEq (countedWalks L) (true, [1000])
     expectEq (CLinkCheck.enumUnitsOK L) true
     expectEq (L.syms.all (CLinkCheck.enumOK L)) true
   trivial
+
+/-- Issue #111: when the units pass `wfCore`, `problem` runs only the
+enumerated-type guard and its diagnosis (`enumProblem`), not `symOK`
+over every symbol again. -/
+theorem problem_core_once (progs : List CFrontend.Ast.Program)
+    (h : CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := progs } = true) :
+    CLinkCheck.problem progs =
+      if CLinkCheck.enumUnitsOK { target := CFrontend.Target.x86_64_linux, units := progs } then none
+      else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, units := progs }) := by
+  simp only [CLinkCheck.problem, h, if_true]
 
 /-- The intake's side of it (`Slice.checkEnumReach`): a function the unit
 only declares, never calls, is left to the link check; called, or
@@ -1573,6 +1612,21 @@ theorem enum_reach_unused_fun : True := by
   run_tac expectEq (enumIds? enumDecl) (some [])
   run_tac expectEq (enumIds? (enumDecl ++ " void h(void) { f(0); }")) (some ["slice.type"])
   run_tac expectEq (enumIds? enumDef) (some ["slice.type"])
+  trivial
+
+/-- Issue #111: an enumerated type in a function's type is compared by
+table index, and the link check does not refuse it: a prototype
+returning `enum e { A }`, called, passes `wfCheck` against a definition
+returning `enum d { B, C }` at the same index. The intake refuses both
+units (an enumerated type is not a type of the slice), which is what
+keeps it out of the driver's links. -/
+def enumRetCall : String := "enum e { A }; enum e f(void); int main(void) { return f(); }"
+def enumRetDef : String := "enum d { B, C }; enum d f(void) { return C; }"
+
+theorem link_enum_signature_gap : True := by
+  run_tac expectEq (wfLinks? [enumRetCall, enumRetDef]) (some (true, true))
+  run_tac expectEq ((enumIds? enumRetCall).map (·.contains "slice.type")) (some true)
+  run_tac expectEq ((enumIds? enumRetDef).map (·.contains "slice.type")) (some true)
   trivial
 
 /-! Separate links (#57): a unit record reads back as written
