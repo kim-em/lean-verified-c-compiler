@@ -263,4 +263,7 @@ theorem undeclared_slot_wrong : execKind (.mov .b64 ⟨0⟩ (.mem { base := .slo
 /-- The address of a symbol without an address is undefined. -/
 theorem unaddressed_sym_wrong : execKind (.lea ⟨0⟩ { base := .sym { name := "g" } }) = 1 := by decide +kernel
 
+/-- The terminator `trap` is selected as `trap`, with no instruction. -/
+theorem sel_trap : selTerm .trap = ([], .trap) := rfl
+
 end VerifiedCC.Backend.X64.SelectTests

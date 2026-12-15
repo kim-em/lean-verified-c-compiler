@@ -584,6 +584,7 @@ def sim (hS : Setup P L I prog exts eret) : BSim (X64.lts I) (Flat.lts fm P L) w
       | _ => cases s' <;> exact False.elim he
   ub := fun _ h => h.elim
   envBad := fun _ h => h.elim
+  trap := fun _ h => h.elim
   progress := by
     intro i t s h hnf
     rcases h with hu | (rfl | ⟨-, hs⟩) | ⟨i₀, -, m, ctl, rfl, Q, stk, hr, hstk, -⟩ | hw | he
@@ -591,14 +592,14 @@ def sim (hS : Setup P L I prog exts eret) : BSim (X64.lts I) (Flat.lts fm P L) w
     · exact Or.inr (Or.inr (Or.inl trivial))
     · exact Or.inr (Or.inl hs)
     · rcases hr.2.2 with ⟨t', ht⟩ | hs
-      · exact Or.inr (Or.inr (Or.inr ⟨none, t', ht⟩))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨none, t', ht⟩)))
       · exact Or.inr (Or.inl (hstk hs))
     · cases t with
       | wait m ctl =>
-        refine Or.inr (Or.inr (Or.inr (progress_wait hw fun h => hnf ?_)))
+        refine Or.inr (Or.inr (Or.inr (Or.inr (progress_wait hw fun h => hnf ?_))))
         subst h; trivial
       | _ => cases s <;> exact False.elim hw
-    · exact Or.inr (Or.inr (Or.inr (progress_edge hS he)))
+    · exact Or.inr (Or.inr (Or.inr (Or.inr (progress_edge hS he))))
   step := by
     intro i t s l t' h hst
     rcases h with hu | (rfl | ⟨hft, -⟩) | ⟨i₀, hi, hm⟩ | hw | he

@@ -50,6 +50,7 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     | jump e => exact item_jump hB
     | branch c t f => exact item_branch hgs hB
     | ret v => exact item_ret hB
+    | trap => exact item_trap hB
   | .alloc _ :: b, hB => itemOK_lift rfl Cfg.FStep.alloc (itemOK hgs hwf (hB.tail rfl))
   | .free _ :: b, hB => itemOK_lift rfl Cfg.FStep.free (itemOK hgs hwf (hB.tail rfl))
   | .op i :: b, hB => by
@@ -355,6 +356,7 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     | envWrong => exact .inl (silentBad_of (.inr rfl))
     | fault => exact hf.elim
     | halted => exact .inr ⟨_, .refl _, trivial⟩
+    | trapped => exact hf.elim
     | wait hs _ _ _ _ _ _ =>
       cases hs with
       | nil => exact .inr ⟨_, .refl _, trivial⟩
@@ -373,6 +375,13 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     | wrong => exact silentBad_of (.inl rfl)
     | envWrong => exact silentBad_of (.inr rfl)
     | _ => exact hu.elim
+  trap := by
+    intro i t s hR ht
+    cases hR with
+    | wrong => exact .inl (silentBad_of (.inl rfl))
+    | envWrong => exact .inl (silentBad_of (.inr rfl))
+    | trapped => exact .inr ⟨_, .refl _, trivial⟩
+    | _ => exact ht.elim
   progress := by
     intro i t s hR hf
     cases hR with
@@ -380,14 +389,15 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     | envWrong => exact .inl (silentBad_of (.inr rfl))
     | fault => exact .inr (.inr (.inl trivial))
     | halted => exact (hf trivial).elim
-    | wait => exact .inr (.inr (.inr ⟨_, _, Step.exit (s := 0) ⟨_, _, scribble_refl, .nil, scribble_refl⟩⟩))
+    | trapped => exact .inr (.inr (.inr (.inl trivial)))
+    | wait => exact .inr (.inr (.inr (.inr ⟨_, _, Step.exit (s := 0) ⟨_, _, scribble_refl, .nil, scribble_refl⟩⟩)))
     | run hB hc hp hex =>
       rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨⟨l, t', hst⟩, -⟩
       · exact .inl hbad
-      · exact .inr (.inr (.inr ⟨l, t', hst⟩))
+      · exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
     | entry hex hfn hblk hpar hB =>
       obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hB
-      exact .inr (.inr (.inr ⟨l, t', hst⟩))
+      exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
   step := by
     intro i t s l t' hR hst
     cases hR with
@@ -395,6 +405,7 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     | envWrong => exact .inl (silentBad_of (.inr rfl))
     | fault => cases hst
     | halted => cases hst
+    | trapped => cases hst
     | wait hs hi hn hnest htop hmap hh =>
       subst hh
       obtain ⟨i', s', hR', hp⟩ := wait_step hgs hwf hs hi hn hnest htop hmap hst

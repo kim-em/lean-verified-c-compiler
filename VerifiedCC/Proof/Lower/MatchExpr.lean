@@ -186,6 +186,8 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | builtin {b e ty k n code w s v n₁ r} : MR k n code (some ⟨.int w s, v⟩) n₁ → BitOps.bitExpr? b v = some r →
       MR (.op (.builtin b ⟨[e]⟩) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- `__builtin_trap()`, unfolded: its code is the `trap`. -/
+  | trap {ty n} : MR (.op (.builtin .trap ⟨[]⟩) ty []) n [.trap] none n
   | logNot {e ty k n code v n₁ cc cv n₂} : MR k n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       MR (.op (.logNot e) ty [k]) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -444,6 +446,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     ∀ {e n code r n'}, MR X G ρ m e n code r n' → n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
   | _, _, _, _, _, .src h => lowR_temps h
   | _, _, _, _, _, .val _ hr hn => ⟨hn, .nil, hr⟩
+  | _, _, _, _, _, .trap => ⟨Nat.le_refl _, fun c hc i hi => by simp_all [stWrites], .none⟩
   | _, _, _, _, _, .valSet _ _ h₁ h₂ => ⟨by omega, .set h₁ h₂, .some (.temp h₂)⟩
   | _, _, _, _, _, .load h _ _ => by
     obtain ⟨h₁, h₂, h₃⟩ := ML.bounds h

@@ -164,6 +164,8 @@ inductive State where
   | envWrong
   /-- The environment terminated the process. -/
   | halted
+  /-- The program has trapped (`Term.trap`). -/
+  | trapped
 
 /-- The result of a deterministic computation: a value, undefined
 behaviour, or no step. -/
@@ -559,6 +561,8 @@ inductive Step : State → Option C.Event → State → Prop
   | retOutMissing {a t y stk m m'} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
       a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
       Step (.run a [] (.ret none) stk m) (some (.retOut (some (.mk (width t).n y)))) (.wait stk m' a.outSP a.heap)
+  /-- A trap (`Cfg.FStep.trap`). -/
+  | trap {a stk m} : Step (.run a [] .trap stk m) none .trapped
   -- The environment.
   /-- The pending external call returns, after the environment's use of
   the free stack and its operations. -/
@@ -607,6 +611,7 @@ def lts (P : List Unit) (FL : FlatLayout) : LTS State C.Event where
   ub := fun | .wrong => True | _ => False
   fault := fun | .fault => True | _ => False
   envBad := fun | .envWrong => True | _ => False
+  trap := fun | .trapped => True | _ => False
 
 /-- The initial state: the environment in control, with flat memory `f₀`
 and the stack pointer at the top of the stack (`FL.top`), no live

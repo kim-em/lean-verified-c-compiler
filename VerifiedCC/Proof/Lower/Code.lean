@@ -120,6 +120,8 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- `__builtin_unreachable()`: no code (C has no rule for it). -/
   | unreachable {ty c l n} : LowR X (.mk (.builtin .unreachable ⟨[]⟩) ty c l) n [] none n
+  /-- `__builtin_trap()`: the code `trap` (`C.Step.trap`), and no value. -/
+  | trap {ty c l n} : LowR X (.mk (.builtin .trap ⟨[]⟩) ty c l) n [.trap] none n
   | logNot {e ty c l n code v n₁ cc cv n₂} : LowR X e n code (some v) n₁ → CondR v n₁ cc cv n₂ →
       LowR X (.mk (.logNot e) ty c l) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)

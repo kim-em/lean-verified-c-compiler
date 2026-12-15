@@ -739,4 +739,28 @@ theorem env_static_zero_size : ¬ InitMem LE mE0 := by
   cases hb
   exact absurd hst.2.2.2.2.2 (by decide)
 
+/-! ### `__builtin_trap()` (milestone 4)
+
+GCC's manual (*Other Builtins*): `__builtin_trap()` makes the program
+terminate abnormally. With nothing else left to evaluate it steps to
+`trapped` (`Step.trap`), the open and closed semantics' trap, which is
+not final: a run reaching it behaves as `Beh.trap` after its trace. -/
+
+theorem trap_steps (L : Linked) (E : EnvSpec) (ty : QualType) (c : ExprCont) (k : Cont) (a : Act)
+    (stk : List Frame) (m : Mem) :
+    Step L E log (.expr (.op (.builtin .trap ⟨[]⟩) ty []) c k a stk m) none .trapped :=
+  .trap (r' := .hole []) (noExprConflict_vals _ _ _ (by simp)) .here
+
+/-- `__builtin_trap()` as written unfolds, with no operands, to the redex
+`Step.trap` takes (`builtinKids`): it is not stuck like a builtin without
+a semantics. -/
+theorem trap_unfolds (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
+    Red X (.src (.mk (.builtin .trap ⟨[]⟩) ty cat loc)) m (.op (.builtin .trap ⟨[]⟩) ty []) m :=
+  .unfold (es := []) rfl
+
+theorem trapped_traps (L : Linked) (E : EnvSpec) :
+    (openLTS L E).trap (.trapped, log) ∧ ¬ (openLTS L E).final (.trapped, log) ∧
+      (closedLTS L E).trap (.run .trapped log) ∧ ¬ (closedLTS L E).final (.run .trapped log) :=
+  ⟨trivial, fun h => h, trivial, fun h => h⟩
+
 end VerifiedCC.C.SemTestsR1

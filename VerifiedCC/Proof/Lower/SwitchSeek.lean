@@ -75,6 +75,7 @@ theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
   | .unary h _ => (lowR_jf h).append (.instr _)
   | .builtin h _ => (lowR_jf h).append (.instr _)
   | .unreachable => .nil
+  | .trap => rfl
   | .logNot h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .toBool h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_jf ha).append (lowR_jf hb)).append (.instr _)
@@ -148,7 +149,7 @@ theorem swV_jf {X : SCtx} {e n sc v n'} (h : SwV X e n sc v n') : sc.jumpFree = 
 
 /-- A jump finds no target in a statement with no label. -/
 theorem seek_jf (J : Lc.JumpTo) : ∀ {st : St}, st.jumpFree = true → Lc.seek J st = none
-  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ => rfl
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => rfl
   | .seq a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [Lc.seek, seek_jf J h.1, seek_jf J h.2]
@@ -163,7 +164,7 @@ theorem seek_jf (J : Lc.JumpTo) : ∀ {st : St}, st.jumpFree = true → Lc.seek 
 
 /-- `setPaths` leaves a statement with no jump unchanged. -/
 theorem setPaths_id_of_jf (B : St) : ∀ {st : St}, st.jumpFree = true → setPaths B st = st
-  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ => rfl
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => rfl
   | .seq a b, h | .ite _ a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [setPaths, setPaths_id_of_jf B h.1, setPaths_id_of_jf B h.2]

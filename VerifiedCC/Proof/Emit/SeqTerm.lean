@@ -657,18 +657,18 @@ theorem edgeCount_fold : ∀ (bs : List (IR.Label × Mx.Block)) (n : Nat),
     n ≤ bs.foldl (fun n (_, b) => match b.term with
       | .jmp e => max n e.args.length
       | .br _ _ _ _ t e => max n (max t.args.length e.args.length)
-      | .ret _ => n) n ∧
+      | .ret _ | .trap => n) n ∧
     ∀ p ∈ bs, ∀ e ∈ p.2.term.edges, e.args.length ≤ bs.foldl (fun n (_, b) => match b.term with
       | .jmp e => max n e.args.length
       | .br _ _ _ _ t e => max n (max t.args.length e.args.length)
-      | .ret _ => n) n
+      | .ret _ | .trap => n) n
   | [], n => ⟨Nat.le_refl _, by simp⟩
   | (l, b) :: bs, n => by
     simp only [List.foldl_cons]
     generalize hm : (match b.term with
       | .jmp e => max n e.args.length
       | .br _ _ _ _ t e => max n (max t.args.length e.args.length)
-      | .ret _ => n) = m
+      | .ret _ | .trap => n) = m
     obtain ⟨ih1, ih2⟩ := edgeCount_fold bs m
     have hnm : n ≤ m := by
       rw [← hm]; split <;> omega
@@ -686,6 +686,7 @@ theorem edgeCount_fold : ∀ (bs : List (IR.Label × Mx.Block)) (n : Nat),
         simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at he'
         simp only [ht]; rcases he' with rfl | rfl <;> omega
       | ret v => rw [ht] at he'; change e ∈ [] at he'; cases he'
+      | trap => rw [ht] at he'; change e ∈ [] at he'; cases he'
     · exact ih2 p hp e he
 
 /-- An edge of a block of `f` passes at most `edgeCount f` arguments. -/

@@ -71,6 +71,8 @@ inductive Term where
   can be returned to the environment, exposing it, exactly as in C.
   Linearisation therefore emits no `free` before a `ret`. -/
   | ret (v : Option AExpr)
+  /-- Trap (`Lc.Stmt.trap`): the program ends abnormally. -/
+  | trap
   deriving Repr
 
 structure Block where

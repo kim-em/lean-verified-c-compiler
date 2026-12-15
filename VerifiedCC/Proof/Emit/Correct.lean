@@ -138,8 +138,9 @@ theorem Ev.evI {s : σ} : ∀ {n : Nat} {t : τ}, Ev T S M s n t → EvI T S M s
 variable (T S M)
 
 /-- Every related pair whose target meets the invariant `Inv` runs a
-source step, unless the source silently goes wrong. -/
-def Sim (Inv : τ → Prop) : Prop := ∀ t s, Inv t → M t s → SilentBad S s ∨ EvI T S M s t
+source step, unless the source silently goes wrong or both have trapped. -/
+def Sim (Inv : τ → Prop) : Prop :=
+  ∀ t s, Inv t → M t s → SilentBad S s ∨ (T.trap t ∧ S.trap s) ∨ EvI T S M s t
 
 /-- What `refines_of_sim` needs of the target: no undefined behaviour or
 contract violation of its own, and faults that are final in the sense of
@@ -149,6 +150,9 @@ structure Clean : Prop where
   noEnvBad : ∀ t, ¬ T.envBad t
   faultFinal : ∀ t, T.fault t → ¬ T.final t
   faultStep : ∀ t, T.fault t → ∀ l t', ¬ T.step t l t'
+  faultTrap : ∀ t, T.fault t → ¬ T.trap t
+  trapFinal : ∀ t, T.trap t → ¬ T.final t
+  trapStep : ∀ t, T.trap t → ∀ l t', ¬ T.step t l t'
 
 variable {T S M}
 
@@ -179,12 +183,13 @@ def simOf {Inv : τ → Prop} (hc : Clean T) (hInv : ∀ t l t', Inv t → T.ste
     (hs : Sim T S M Inv) : BSimW T S (τ × σ) where
   lt := evLt (T := T) (S := S) (M := M)
   wf := evLt_wf hc.faultStep
-  R i t s := i = (t, s) ∧ Inv t ∧ (SilentBad S s ∨ T.fault t ∨ EvI T S M s t)
+  R i t s := i = (t, s) ∧ Inv t ∧ (SilentBad S s ∨ T.fault t ∨ (T.trap t ∧ S.trap s) ∨ EvI T S M s t)
   final := by
     intro i t s h hf
-    rcases h.2.2 with h' | h' | h'
+    rcases h.2.2 with h' | h' | h' | h'
     · exact .inl h'
     · exact absurd hf (hc.faultFinal _ h')
+    · exact absurd hf (hc.trapFinal _ h'.1)
     · exact .inr (h'.final hf)
   ub := by
     intro i t s _ hu
@@ -192,36 +197,49 @@ def simOf {Inv : τ → Prop} (hc : Clean T) (hInv : ∀ t l t', Inv t → T.ste
   envBad := by
     intro i t s _ he
     exact absurd he (hc.noEnvBad _)
+  trap := by
+    intro i t s h ht
+    rcases h.2.2 with h' | h' | h' | h'
+    · exact .inl h'
+    · exact absurd ht (hc.faultTrap _ h')
+    · exact .inr ⟨s, .refl s, h'.2⟩
+    · rcases h'.progress (hc.trapFinal _ ht) with ⟨l, t', hs⟩ | hf
+      · exact absurd hs (hc.trapStep _ ht l t')
+      · exact absurd ht (hc.faultTrap _ hf)
   progress := by
     intro i t s h hnf
-    rcases h.2.2 with h' | h' | h'
+    rcases h.2.2 with h' | h' | h' | h'
     · exact .inl h'
     · exact .inr (.inr (.inl h'))
+    · exact .inr (.inr (.inr (.inl h'.1)))
     · rcases h'.progress hnf with ⟨l, t', h''⟩ | h''
-      · exact .inr (.inr (.inr ⟨l, t', h''⟩))
+      · exact .inr (.inr (.inr (.inr ⟨l, t', h''⟩)))
       · exact .inr (.inr (.inl h''))
   step := by
     intro i t s l t' h hst
     obtain ⟨rfl, hi, h⟩ := h
     have hi' := hInv t l t' hi hst
-    rcases h with h | h | h
+    rcases h with h | h | h | h
     · exact .inl h
     · exact absurd hst (hc.faultStep _ h l t')
+    · exact absurd hst (hc.trapStep _ h.1 l t')
     · rcases h.step l t' hst with ⟨s', hp, hm⟩ | ⟨rfl, h'⟩
       · refine .inr ⟨(t', s'), s', ⟨rfl, hi', ?_⟩, .inl hp⟩
-        rcases hs t' s' hi' hm with hb | he
+        rcases hs t' s' hi' hm with hb | he | he
         · exact .inl hb
-        · exact .inr (.inr he)
+        · exact .inr (.inr (.inl he))
+        · exact .inr (.inr (.inr he))
       · by_cases ha : ∃ s', Plus S s [] s' ∧ M t' s'
         · obtain ⟨s', hp, hm⟩ := ha
           refine .inr ⟨(t', s'), s', ⟨rfl, hi', ?_⟩, .inl hp⟩
-          rcases hs t' s' hi' hm with hb | he
+          rcases hs t' s' hi' hm with hb | he | he
           · exact .inl hb
-          · exact .inr (.inr he)
+          · exact .inr (.inr (.inl he))
+          · exact .inr (.inr (.inr he))
         · refine .inr ⟨(t', s), s, ⟨rfl, hi', ?_⟩, .inr ⟨Star.refl s, rfl, h, hst, ha⟩⟩
           rcases h' with h' | h'
           · exact .inr (.inl h')
-          · exact .inr (.inr h')
+          · exact .inr (.inr (.inr h'))
 
 theorem plus_one {L : LTS σ ε} {a b : σ} {l : Option ε} (h : L.step a l b) : Plus L a l.toList b := by
   simpa using Plus.step h (Star.refl b)
@@ -229,9 +247,10 @@ theorem plus_one {L : LTS σ ε} {a b : σ} {l : Option ε} (h : L.step a l b) :
 /-- **Refinement from big steps.** -/
 theorem refines_of_sim {Inv : τ → Prop} (hc : Clean T) (hInv : ∀ t l t', Inv t → T.step t l t' → Inv t')
     (hs : Sim T S M Inv) {t : τ} {s : σ} (hi : Inv t) (h : M t s) : Refines T t S s := by
-  rcases hs t s hi h with hb | he
+  rcases hs t s hi h with hb | he | he
   · exact (simOf hc hInv hs).refines (i := (t, s)) ⟨rfl, hi, Or.inl hb⟩
-  · exact (simOf hc hInv hs).refines (i := (t, s)) ⟨rfl, hi, Or.inr (Or.inr he)⟩
+  · exact (simOf hc hInv hs).refines (i := (t, s)) ⟨rfl, hi, Or.inr (Or.inr (Or.inl he))⟩
+  · exact (simOf hc hInv hs).refines (i := (t, s)) ⟨rfl, hi, Or.inr (Or.inr (Or.inr he))⟩
 
 end Generic
 
@@ -244,6 +263,13 @@ theorem open_clean (I : Open.Image) : Clean (Open.lts I) where
   faultFinal t h := by
     cases t <;> simp_all [Open.lts]
   faultStep t h l t' hs := by
+    cases t <;> simp [Open.lts] at h
+    cases hs
+  faultTrap t h := by
+    cases t <;> simp_all [Open.lts]
+  trapFinal t h := by
+    cases t <;> simp_all [Open.lts]
+  trapStep t h l t' hs := by
     cases t <;> simp [Open.lts] at h
     cases hs
 
@@ -510,6 +536,7 @@ def Match (E : ECtx) : Open.OState → Mx.State → Prop
   | .run s ctl _, .fault => PFault E s ctl
   | .fault, .fault => True
   | .halted, .halted => True
+  | .trap, .trapped => True
   | _, _ => False
 
 /-- The source runs one step from `s`, matched from `t`, or silently goes
@@ -581,6 +608,9 @@ will zero-extend them), to the continuation (`ContAt`). -/
   envEnd : ∀ s ctl h stk m sp hp l,
     Match E (.wait s ctl h) (.wait stk m sp hp) → E.tgt.step (.wait s ctl h) l .halted →
     ∃ s', Plus E.src (.wait stk m sp hp) l.toList s' ∧ Match E .halted s'
+  /-- `trap`: the `ud2`, the target's trap. -/
+  trap : ∀ s ctl h a stk m,
+    OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] .trap stk m) → SimAtI E (.run s ctl h) (.run a [] .trap stk m)
   /-- A running state that is to fault (`PFault`): the prologue faults in
   the guard. -/
   pfault : ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault
@@ -635,20 +665,28 @@ theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp hp} (hi : OInv 
 /-- **The obligations give the big steps.** -/
 theorem sim_of {E : ECtx} (hs : EmitSim E) : Sim E.tgt E.src (Match E) (OInv E.I) := by
   intro t s hi h
+  suffices hS : SimAtI E t s ∨ (E.tgt.trap t ∧ E.src.trap s) by
+    rcases hS with (h | h) | h
+    · exact .inl h
+    · exact .inr (.inr h)
+    · exact .inr (.inl h)
   cases s with
-  | wrong => exact .inl (silentBad_wrong E)
-  | envWrong => exact .inl (silentBad_envWrong E)
+  | wrong => exact .inl <| .inl (silentBad_wrong E)
+  | envWrong => exact .inl <| .inl (silentBad_envWrong E)
   | fault =>
     cases t with
-    | fault => exact (simAt_fault E).toI
-    | run st ctl hp => exact hs.pfault st ctl hp hi h
+    | fault => exact .inl <| (simAt_fault E).toI
+    | run st ctl hp => exact .inl <| hs.pfault st ctl hp hi h
     | _ => simp only [Match] at h
   | halted =>
     cases t <;> simp only [Match] at h
-    exact (simAt_halted E).toI
+    exact .inl <| (simAt_halted E).toI
+  | trapped =>
+    cases t <;> simp only [Match] at h
+    exact .inr ⟨trivial, trivial⟩
   | wait stk m sp hp =>
     cases t with
-    | wait st ctl hp => exact (simAt_wait hs hi h).toI
+    | wait st ctl hp => exact .inl <| (simAt_wait hs hi h).toI
     | _ => simp only [Match] at h
   | run a code term stk m =>
     cases t with
@@ -656,14 +694,15 @@ theorem sim_of {E : ECtx} (hs : EmitSim E) : Sim E.tgt E.src (Match E) (OInv E.I
       cases code with
       | nil =>
         cases term with
-        | jmp e => exact hs.jmp st ctl hp a e stk m hi h
-        | br w c x y e₁ e₂ => exact hs.br st ctl hp a w c x y e₁ e₂ stk m hi h
-        | ret v => exact hs.ret st ctl hp a v stk m hi h
+        | jmp e => exact .inl <| hs.jmp st ctl hp a e stk m hi h
+        | br w c x y e₁ e₂ => exact .inl <| hs.br st ctl hp a w c x y e₁ e₂ stk m hi h
+        | ret v => exact .inl <| hs.ret st ctl hp a v stk m hi h
+        | trap => exact .inl <| hs.trap st ctl hp a stk m hi h
       | cons i is =>
         cases i with
-        | call f args ret => exact hs.call st ctl hp a f args ret is term stk m hi h
-        | callInd g args ret => exact hs.callInd st ctl hp a g args ret is term stk m hi h
-        | _ => exact hs.instr _ _ _ _ _ _ _ _ _ (by simp) (by simp) hi h
+        | call f args ret => exact .inl <| hs.call st ctl hp a f args ret is term stk m hi h
+        | callInd g args ret => exact .inl <| hs.callInd st ctl hp a g args ret is term stk m hi h
+        | _ => exact .inl <| hs.instr _ _ _ _ _ _ _ _ _ (by simp) (by simp) hi h
     | _ => simp only [Match] at h
 
 /-! ## The initial states -/

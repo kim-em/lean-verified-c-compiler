@@ -355,7 +355,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hf, -⟩, -⟩, -⟩, hargs⟩, -⟩ := h₁
-    refine .node rfl (.inr ⟨_, _, _, rfl⟩) (fun e he => ?_) (by simp [seqRest])
+    refine .node rfl (.inr (.inl ⟨_, _, _, rfl⟩)) (fun e he => ?_) (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1
     · exact ge_args hc args fty.params hargs h₂.2 (refs_sub h₃).2 e he
@@ -377,7 +377,8 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [Typed1.node', Bool.and_eq_true] at h₁
     obtain ⟨hb, -⟩ := h₁
     cases b <;> try cases hb
-    exact .node rfl (.inl trivial) (by simp) (by simp [seqRest])
+    · exact .node rfl (.inl trivial) (by simp) (by simp [seqRest])
+    · exact .node rfl (.inr (.inr rfl)) (by simp) (by simp [seqRest])
   | _, _, _, .builtin _ ⟨_ :: _ :: _⟩, h, _, _ => by simp [Typed1.node'] at h
   | _, _, _, .vaArg _, h, _, _ => by simp [Typed1.node'] at h
   | _, _, _, .compoundLit _ _, h, _, _ => by simp [Typed1.node'] at h

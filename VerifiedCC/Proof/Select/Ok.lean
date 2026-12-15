@@ -58,13 +58,14 @@ def termSlots : Cfg.Term → List SlotId
   | .branch c t f => exprSlots c ++ argsSlots t.args ++ argsSlots f.args
   | .ret none => []
   | .ret (some ⟨_, e⟩) => exprSlots e
+  | .trap => []
 
 def blockSlots (b : Cfg.Block) : List SlotId := b.body.flatMap instSlots ++ termSlots b.term
 
 def termEdges : Cfg.Term → List Cfg.Edge
   | .jump e => [e]
   | .branch _ t f => [t, f]
-  | .ret _ => []
+  | .ret _ | .trap => []
 
 /-- The block with label `l` of a `Cfg` function. -/
 def lookup (f : Cfg.Func) (l : Label) : Option Cfg.Block := (f.blocks.find? (·.1 == l)).map (·.2)
@@ -288,6 +289,7 @@ theorem selTerm_slots (t : Cfg.Term) :
       rcases v with _ | ⟨t, e⟩
       · exact ⟨.nil, rfl⟩
       · exact ⟨toReg_selExpr_slots e 0, rfl⟩
+  | trap => exact ⟨.nil, rfl⟩
 
 theorem selBlock_slots (b : Cfg.Block) : ∀ s ∈ (selBlock b).slots, s ∈ blockSlots b := by
   have hbody : SlotsIn (b.body.flatMap selInst) (b.body.flatMap instSlots) := by
@@ -310,6 +312,7 @@ theorem selTerm_edges (t : Cfg.Term) :
   | jump e => simp [selTerm, selEdge, Mx.Term.edges, termEdges, selArgs_length]
   | branch c t f => simp [selTerm, selEdge, Mx.Term.edges, termEdges, selArgs_length]
   | ret v => rcases v with _ | ⟨t, e⟩ <;> rfl
+  | trap => rfl
 
 /-! ### Labels -/
 

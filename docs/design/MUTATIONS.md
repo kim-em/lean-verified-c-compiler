@@ -2876,7 +2876,7 @@ of `LowerTests` and tests/slice1/accept/builtins.c cover it).
 | `m4-bi-kids-unsupported` | C/Expr | builtinKids (`kidsOf`): every builtin evaluates its operands | C/SemTests `unsupported_builtin_stuck` | not measured |
 | `m4-bi-ctz-zero` | C/Value | bitBuiltin: ctz of zero is defined | C/SemTests `ctz32_high_ub` | not measured |
 | `m4-bi-unreachable-outside` | C/Expr | NodeInSlice: `__builtin_unreachable` is outside the slice | C/SemTests `unreachable_inSlice` | not measured |
-| `m4-bi-slice1-trap` | Frontend/Slice1 | forbidden?: `__builtin_trap` is not refused | tests/lean/Slice1Tests `other_builtins_rejected` | not measured |
+| `m4-bi-slice1-memcpy` | Frontend/Slice1 | forbidden?: `__builtin_memcpy` is not refused | tests/lean/Slice1Tests `other_builtins_rejected` | not measured |
 | `m4-bi-slice1-args` | Frontend/Slice1 | checkNode: a builtin's operands are not checked | tests/lean/Slice1Tests `bit_builtin_operand_checked` | not measured |
 | `m4-bi-typed1-width` | Frontend/Typed1 | bitOperandOk: an operand of any width | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
 | `m4-bi-typed1-signed` | Frontend/Typed1 | bitOperandOk: a signed operand | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
@@ -2887,6 +2887,40 @@ of `LowerTests` and tests/slice1/accept/builtins.c cover it).
 | `m4-bi-lower-ctz-mask` | Compile/BitOps | ctzE: the mask of j bits, not j + 1 | IR/Lc/LowerTests `lower_bit_values` | not measured |
 | `m4-bi-lower-bswap-shift` | Compile/BitOps | bswapE: a byte shifted by n bits, not 8n | IR/Lc/LowerTests `lower_bit_values` | not measured |
 | `m4-bi-lower-popcount-bit` | Compile/BitOps | bitAt: two bits at a position | IR/Lc/LowerTests `lower_bit_values` | not measured |
+
+## Milestone 4, `__builtin_trap` (B-2)
+
+`__builtin_trap()` ends the program abnormally (GCC's manual, *Other
+Builtins*): a new terminal state `trapped` at every level, the LTS's
+`trap`, and the behaviour `Beh.trap tr`, which a target matches only with
+a trap after the same trace. The open target traps at the invalid-opcode
+exception that `ud2` raises (`Open.Step.trap`, never `hwFault`). Each
+mutation sends a trap elsewhere (to `halted`, a return, `hlt`, the
+permitted fault) or drops it, and is killed by a definitions-only test
+(`C/SemTestsR1` *`__builtin_trap()`*, `Target/OpenTests` *The trap*, the
+IR semantics tests, `LineariseTests`, `SelectTests`, `Proof/Emit/Tests`,
+`IR/Lc/LowerTests`, tests/lean/Slice1Tests); end to end,
+tests/slice1/accept/trap.c.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-trap-c-step` | C/Step | Step.trap: to `halted` | C/SemTestsR1 `trap_steps` | not measured |
+| `m4-trap-c-kids` | C/Expr | builtinKids: `__builtin_trap()` does not unfold | C/SemTestsR1 `trap_unfolds` | not measured |
+| `m4-trap-c-lts` | C/Step | openLTS: `trapped` is no trap | C/SemTestsR1 `trapped_traps` | not measured |
+| `m4-trap-c-closed` | C/Closed | closedLTS: `trapped` is no trap | C/SemTestsR1 `trapped_traps` | not measured |
+| `m4-trap-open-step` | Target/Open | Step.trap: to the permitted fault | Target/OpenTests `ud2_traps` | not measured |
+| `m4-trap-open-hw` | Target/Open | Step.hwFault: also at the invalid-opcode exception | Target/OpenTests `ud2_not_failHw` | not measured |
+| `m4-trap-open-lts` | Target/Open | lts: `trap` is no trap | Target/OpenTests `ud2_traps` | not measured |
+| `m4-trap-lc` | IR/Lc/Sem | Step.trap: to `halted` | IR/Lc/SemTests `lc_trap` | not measured |
+| `m4-trap-cfg` | IR/Cfg/Sem | Step.trap: to `halted` | IR/Cfg/SemTests `cfg_trap` | not measured |
+| `m4-trap-flat` | IR/Cfg/Flat | FStep.trap: to `halted` | Bridge/FlatTests `flat_trap` | not measured |
+| `m4-trap-mx` | Backend/X64/Mx/Sem | Step.trap: to `halted` | Backend/X64/Mx/SemTests `mx_trap` | not measured |
+| `m4-trap-lin` | Compile/Linearise | go: trap ends its block with a return | Compile/LineariseTests `lin_trap` | not measured |
+| `m4-trap-sel` | Backend/X64/Select | selTerm: trap as a return | Backend/X64/Mx/SelectTests `sel_trap` | not measured |
+| `m4-trap-seq` | Backend/X64/Seq | SCtx.term: trap as `hlt` | Proof/Emit/Tests `term_trap_ud2` | not measured |
+| `m4-trap-lower` | Compile/Lower | rvalueNode: `__builtin_trap()` emits nothing | IR/Lc/LowerTests `lower_trap` | not measured |
+| `m4-trap-typed1` | Frontend/Typed1 | node': `__builtin_trap()` is not typed | IR/Lc/LowerTests `typed1_bit_builtins` | not measured |
+| `m4-trap-slice1` | Frontend/Slice1 | forbidden?: `__builtin_trap` is refused | tests/lean/Slice1Tests `trap_accepted` | not measured |
 
 ## PR 74, Codex round 1 (issue #75)
 

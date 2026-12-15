@@ -325,4 +325,14 @@ theorem ext_pre_blind (log : List Event) (a : Act) (dst : Option ATemp) (f : Cal
   cases h with
   | external _ _ _ _ _ _ _ hpre => exact hpre rfl
 
+/-! ### `trap` (milestone 4, `__builtin_trap()`) -/
+
+/-- The terminator `trap` steps to `trapped`, the LTS's trap, which is not
+final. -/
+theorem cfg_trap {R : InstrSem} {gs : List Unit} {E : EnvSpec} {lg : List Event} {a : Act} {stk : List Frame}
+    {m : Mem} :
+    (ltsWith R gs E).step (.run [] .trap a stk m, lg) none (.trapped, lg) ∧ (ltsWith R gs E).trap (.trapped, lg) ∧
+      ¬ (ltsWith R gs E).final (.trapped, lg) :=
+  ⟨⟨.trap, by simp⟩, trivial, fun h => h⟩
+
 end VerifiedCC.IR.Cfg.SemTests

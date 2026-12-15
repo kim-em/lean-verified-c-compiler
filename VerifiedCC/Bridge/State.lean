@@ -123,6 +123,7 @@ def StateRel (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) : FState → Cfg.S
   | .wait fstk f _ _, .wait stk m =>
       MemInv ta m f ∧ SymRel gs FL ta m ∧ StackRel FL ta m stk fstk ∧ FrameInv gs FL ta m (stackReserved fstk)
   | .halted, .halted => True
+  | .trapped, .trapped => True
   | _, _ => False
 
 /-! ### Monotonicity -/

@@ -31,8 +31,9 @@ structure BSimW (T : LTS τ ε) (S : LTS σ ε) (ι : Type) where
   final : ∀ {i t s}, R i t s → T.final t → SilentBad S s ∨ ∃ s', Star S s [] s' ∧ S.final s'
   ub : ∀ {i t s}, R i t s → T.ub t → SilentBad S s
   envBad : ∀ {i t s}, R i t s → T.envBad t → SilentBad S s
+  trap : ∀ {i t s}, R i t s → T.trap t → SilentBad S s ∨ ∃ s', Star S s [] s' ∧ S.trap s'
   progress : ∀ {i t s}, R i t s → ¬ T.final t →
-    SilentBad S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ ∃ l t', T.step t l t'
+    SilentBad S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ T.trap t ∨ ∃ l t', T.step t l t'
   step : ∀ {i t s l t'}, R i t s → T.step t l t' →
     SilentBad S s ∨ ∃ i' s', R i' t' s' ∧
       (Plus S s l.toList s' ∨ (Star S s l.toList s' ∧ lt i' i))
@@ -146,12 +147,19 @@ theorem BSimW.refines (sim : BSimW T S ι) {i : ι} {t : τ} {s : σ} (h : sim.R
   | @stuck tr t' hst hstk =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
     · exact hub.improves hp
-    obtain ⟨hnf, -, hnfa, -, hns⟩ := hstk
-    rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | hfa | ⟨l, t'', hstep⟩
+    obtain ⟨hnf, -, hnfa, -, hntp, hns⟩ := hstk
+    rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | hfa | htp | ⟨l, t'', hstep⟩
     · exact (BadAfter.of_silentBad hs' hu).improves (List.prefix_refl _)
     · exact ⟨.stuck tr, by simpa using Behaves.stuck (hs'.trans hs'') hstk', Or.inl rfl⟩
     · exact absurd hfa hnfa
+    · exact absurd htp hntp
     · exact absurd hstep (hns l t'')
+  | @trap tr t' hst htp =>
+    rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
+    · exact hub.improves hp
+    rcases sim.trap h' htp with hu | ⟨s'', hs'', htp'⟩
+    · exact (BadAfter.of_silentBad hs' hu).improves (List.prefix_refl _)
+    · exact ⟨.trap tr, by simpa using Behaves.trap (hs'.trans hs'') htp', Or.inl rfl⟩
   | @fault tr t' hst hfa =>
     rcases sim.star h hst with ⟨p, hp, hub⟩ | ⟨i', s', h', hs'⟩
     · exact hub.improves hp

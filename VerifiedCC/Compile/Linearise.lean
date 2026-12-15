@@ -190,6 +190,7 @@ def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
     let tb := go body (.scope ss :: env) (.free ss :: k.1, k.2) s
     ((.alloc ss :: tb.1.1, tb.1.2), tb.2)
   | .ret v, _, _, s => (([], .ret v), s)
+  | .trap, _, _, s => (([], .trap), s)
   | .label l b, env, k, s =>
     let r := go b env k s
     (([], goto l), emit l r.1 r.2)

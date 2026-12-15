@@ -93,6 +93,7 @@ def tags : Lc.Stmt → List String
   | .dflt l b => [s!"default {l}"] ++ tags b
   | .goto l _ => [s!"goto {l}"]
   | .switch _ b => ["switch"] ++ tags b ++ ["end"]
+  | .trap => ["trap"]
 
 /-- The tags of function `f` of a lowered source. -/
 def bodyTags (src : String) (f : String) : List String :=
@@ -595,7 +596,9 @@ elaborated away by the frontend. The other builtins are rejected. -/
   __builtin_clz(x) + __builtin_ctzll(y) + __builtin_bswap32(x) + __builtin_bswap16(x) + __builtin_bswap64(y); }" = []
 #guard rejections "int f(int x) { return __builtin_expect(x, 1) + __builtin_constant_p(x) +
   __builtin_offsetof(struct { int a; int b; }, b); }" = []
-#guard rejections "void f(void) { __builtin_trap(); }" = ["slice1.expr"]
+#guard rejections "void f(void) { __builtin_trap(); }" = []
+#guard bodyTags "void f(int x) { if (x) __builtin_trap(); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "trap", "else", "fi", "end"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = ["slice1.expr"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = ["slice1.expr"]
 #guard (rejections "int f(double x) { return __builtin_fabs(x) > 1; }").contains "slice1.expr"
@@ -613,15 +616,36 @@ def iZero : Ast.Expr := .mk (.intConst 0) intT .rvalue pos0
 
 -- A byte swap or bit count of an unsigned operand of its width, of the
 -- operand's type (a byte swap) or `int` (a count), and
--- `__builtin_unreachable()` of type `void`, are `Typed1`; a signed operand,
--- another width or result type, and the other builtins are not.
+-- `__builtin_unreachable()` and `__builtin_trap()` of type `void`, are
+-- `Typed1`; a signed operand, another width or result type (`int` for
+-- `__builtin_trap()`), and the other builtins are not.
 theorem typed1_bit_builtins :
     ((typed (bi (.popcount 32) #[uZero] intT), typed (bi (.bswap 32) #[uZero] uintTy),
         (typed (bi .unreachable #[] voidTy))) = (true, true, true)) ∧
     ((typed (bi (.popcount 64) #[uZero] intT), typed (bi (.clz 32) #[iZero] intT),
         (typed (bi (.bswap 32) #[uZero] intT))) = (false, false, false)) ∧
     ((typed (bi (.ctz 32) #[uZero] uintTy), typed (bi (.bswap 16) #[uZero] uintTy),
-        (typed (bi .trap #[] voidTy))) = (false, false, false)) := by
+        (typed (bi .trap #[] intT))) = (false, false, false)) ∧
+    (typed (bi .trap #[] voidTy) = true) := by
+  decide
+
+/-! ### `__builtin_trap()`
+
+The lowering gives the statement `trap` (`Lc.Stmt.trap`, which the
+linearisation ends its block with and the emission compiles to `ud2`). -/
+
+/-- `void f(void) { __builtin_trap(); }`. -/
+def trapBody : Ast.FunctionBody :=
+  { params := #[], locals := #[], body := .block #[] #[.expr (bi .trap #[] voidTy)] }
+
+def trapFn : Ast.FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk voidTy [] false true, linkage := .external, definition := .external,
+    isInline := false, noreturn := false, body := some trapBody, loc := pos0 }
+
+theorem lower_trap :
+    (match Lower.func Target.x86_64_linux default trapFn trapBody with
+      | .ok fn => (tags fn.body).contains "trap"
+      | .error _ => false) = true := by
   decide
 
 /-! ### The lowered byte swaps and bit counts

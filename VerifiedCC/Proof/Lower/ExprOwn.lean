@@ -44,9 +44,9 @@ theorem HeadOK.instr {k : C.RExpr} {n n' : Nat} {i : Instr} {r : Option AExpr} (
   cases h with
   | instr h => simpa [flatS] using Adv.of_cum (hs _ _ h) hr hn
 
-theorem nis_of_gr {nd ty ks} (hg : GR L a (.op nd ty ks)) (hnc : ∀ f args fty, nd ≠ .call f args fty) :
-    C.NodeInSlice L.target nd ty :=
-  (gr_op hg).1.resolve_right fun ⟨f, args, fty, h⟩ => hnc f args fty h |>.elim
+theorem nis_of_gr {nd ty ks} (hg : GR L a (.op nd ty ks)) (hnc : ∀ f args fty, nd ≠ .call f args fty)
+    (htr : nd ≠ .builtin .trap ⟨[]⟩) : C.NodeInSlice L.target nd ty :=
+  nodeOK_slice (gr_op hg).1 hnc htr
 
 theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp ⟨x⟩⟩) :=
   fun _ hv => by cases hv; exact ReadsBelow.temp h
@@ -88,7 +88,7 @@ theorem head_unary (hP : StepParts) {op ak e ty k n w s v n₁} (hg : GR L a (.o
   have hb := MR.bounds h
   exact HeadOK.instr rfl (fun ρ' m' hi => by
       have h2 := step_unary (e := e) (ty := ty) hk hcu (hb.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
-    (rb_temp (by omega)) (by omega) (hP.unaryStuck (nis_of_gr hg fun _ _ _ h => by cases h) hk hcu)
+    (rb_temp (by omega)) (by omega) (hP.unaryStuck (nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)) hk hcu)
 
 theorem head_builtin {b e ty k n w s v n₁ r} (hg : GR L a (.op (.builtin b ⟨[e]⟩) ty [k]))
     (ht : TR Y (.op (.builtin b ⟨[e]⟩) ty [k])) (h : MR X G ρ m k n [] (some ⟨.int w s, v⟩) n₁)
@@ -109,7 +109,7 @@ theorem head_arith {op ak x y ty ka kb n va n₁ vb n₂ r} (hg : GR L a (.op (.
   have hca := MR.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcb := MR.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MR.bounds ha; have bb := MR.bounds hb
-  have hn := nis_of_gr hg fun _ _ _ h => by cases h
+  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   exact HeadOK.instr rfl (fun ρ' m' hi => by
       obtain ⟨rfl, h'⟩ := step_arith hn hk har hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact h')
     (rb_temp (by omega)) (by omega) (step_arith_stuck hn hk har hca hcb)
@@ -122,7 +122,7 @@ theorem head_convInt {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
       (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MR.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MR.bounds h
-  have hn := nis_of_gr hg fun _ _ _ h => by cases h
+  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
   rw [hk₂] at hs
   have hnb : k₂ ≠ .bool := by
@@ -142,7 +142,7 @@ theorem head_ptrToInt {e ty k n p n₁ w s} (hT : X.T = L.target) (hg : GR L a (
       (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MR.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MR.bounds h
-  have hn := nis_of_gr hg fun _ _ _ h => by cases h
+  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
   rw [hk₂, hT] at hs
   have hnb : k₂ ≠ .bool := by
@@ -159,7 +159,7 @@ theorem head_ptrDiff {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T = L.target)
   have hca := MR.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcb := MR.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MR.bounds ha; have bb := MR.bounds hb
-  have hn := nis_of_gr hg fun _ _ _ h => by cases h
+  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
   rw [hk₂, hT] at hs
   exact HeadOK.instr rfl (fun ρ' m' hi =>
@@ -174,7 +174,7 @@ theorem head_cmpPtr (hP : StepParts) {op x y ty ka kb n pa n₁ pb n₂} (hg : G
   have hca := MR.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcb := MR.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MR.bounds ha; have bb := MR.bounds hb
-  have hn := nis_of_gr hg fun _ _ _ h => by cases h
+  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   have hra := (ba.2.2 _ rfl).mono bb.1; have hrb := bb.2.2 _ rfl
   refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (hP.cmpPtrStuck hn hca hcb)
   cases op with
@@ -193,7 +193,7 @@ theorem head_cmpInt (hP : StepParts) {op ck x y ty ka kb n w s ea n₁ eb n₂} 
   have hca := MR.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcb := MR.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MR.bounds ha; have bb := MR.bounds hb
-  have hn := nis_of_gr hg fun _ _ _ h => by cases h
+  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   have hci : C.cmpIsInt ck = true := by
     have : C.cmpIsInt ck = true ∨ ck = .pointer := hn
     exact this.resolve_right hck
@@ -296,7 +296,7 @@ theorem head_load (hP : StepParts) {e ty k n p n₁ t al} (hT : X.T = L.target) 
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := ML.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := ML.bounds hl
-  obtain ⟨hv, hacc⟩ := nis_of_gr hg fun _ _ _ h => by cases h
+  obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
   simp only [Typed1.node', Bool.and_eq_true, Typed1.isScalar, Typed1.tyOf, beq_iff_eq] at hty
   obtain ⟨⟨-, hsc⟩, heq⟩ := hty
@@ -320,7 +320,7 @@ theorem head_assign (hP : StepParts) {lv rv ty kl kr n p n₁ t v n₂ al} (hT :
   have hcl := ML.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcr := MR.catchUp (m := m) hA hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have bl := ML.bounds hl; have br := MR.bounds hr
-  obtain ⟨hv, hacc⟩ := nis_of_gr hg fun _ _ _ h => by cases h
+  obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
   have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
   simp only [Typed1.node', Bool.and_eq_true, Typed1.isScalar, Typed1.tyOf, beq_iff_eq] at hty
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty.1.1.1.2

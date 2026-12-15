@@ -143,7 +143,7 @@ def edgeCount (f : Mx.Func) : Nat :=
   f.blocks.foldl (fun n (_, b) => match b.term with
     | .jmp e => max n e.args.length
     | .br _ _ _ _ t e => max n (max t.args.length e.args.length)
-    | .ret _ => n) 0
+    | .ret _ | .trap => n) 0
 
 /-- Lay the slots out below `cur`: each slot's offset, and the new extent. -/
 def layoutSlots : Nat → List SlotDecl → List (SlotId × Nat) × Nat

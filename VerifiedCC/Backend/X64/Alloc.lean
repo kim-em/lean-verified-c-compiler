@@ -76,6 +76,7 @@ def Term.vregs : Term → List VReg
   | .jmp e => e.vregs
   | .br _ _ a b t f => a :: b.vregs ++ t.vregs ++ f.vregs
   | .ret v => (v.map (·.2)).toList
+  | .trap => []
 
 def Block.vregs (b : Block) : List VReg :=
   b.params ++ b.body.flatMap Instr.vregs ++ b.term.vregs

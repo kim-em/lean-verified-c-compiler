@@ -48,7 +48,7 @@ variable (PI : Instr → Prop) (PC : ∀ {w : Bits} {s : Bool}, Expr (.int w s) 
 /-- Every instruction of the statement satisfies `PI`, every condition of
 an `ite` `PC`, and every returned value `PR`. -/
 def Stmt.Every : Stmt → Prop
-  | .skip | .exit _ => True
+  | .skip | .exit _ | .trap => True
   | .instr i => PI i
   | .seq a b => a.Every ∧ b.Every
   | .ite c a b => PC c ∧ a.Every ∧ b.Every
@@ -67,7 +67,7 @@ variable {PI PI' : Instr → Prop} {PC PC' : ∀ {w : Bits} {s : Bool}, Expr (.i
 theorem Stmt.Every.and (s : Stmt) (h : s.Every PI PC PR) (h' : s.Every PI' PC' PR') :
     s.Every (fun i => PI i ∧ PI' i) (fun c => PC c ∧ PC' c) (fun v => PR v ∧ PR' v) := by
   induction s with
-  | skip | exit _ => trivial
+  | skip | exit _ | trap => trivial
   | instr _ => exact ⟨h, h'⟩
   | seq a b iha ihb => exact ⟨iha h.1 h'.1, ihb h.2 h'.2⟩
   | ite c a b iha ihb => exact ⟨⟨h.1, h'.1⟩, iha h.2.1 h'.2.1, ihb h.2.2 h'.2.2⟩
@@ -80,7 +80,7 @@ theorem Stmt.Every.and (s : Stmt) (h : s.Every PI PC PR) (h' : s.Every PI' PC' P
 theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (.int w s)), PC c → PC' c)
     (hR : ∀ v, PR v → PR' v) (s : Stmt) (h : s.Every PI PC PR) : s.Every PI' PC' PR' := by
   induction s with
-  | skip | exit _ => trivial
+  | skip | exit _ | trap => trivial
   | instr _ => exact hI _ h
   | seq a b iha ihb => exact ⟨iha h.1, ihb h.2⟩
   | ite c a b iha ihb => exact ⟨hC _ h.1, iha h.2.1, ihb h.2.2⟩
@@ -95,7 +95,7 @@ returned values have the result type. -/
 theorem Stmt.Every.of_check {ret : Option Sty} (s : Stmt) : ∀ {depth : Nat}, s.check ret depth = true →
     s.Every (fun i => i.sigOk = true) (fun _ => True) (fun v => ∀ e, v = some e → some e.1 = ret) := by
   induction s with
-  | skip | exit _ => intros; trivial
+  | skip | exit _ | trap => intros; trivial
   | instr _ => intro _ h; exact h
   | seq a b iha ihb =>
     intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h; exact ⟨iha h.1, ihb h.2⟩
@@ -139,6 +139,7 @@ def TermEvery : Cfg.Term → Prop
   | .jump e => e.args = []
   | .branch c t f => PC c ∧ t.args = [] ∧ f.args = []
   | .ret v => PR v
+  | .trap => True
 
 def TailEvery (t : Tail) : Prop := (∀ i ∈ t.1, InstEvery PI i) ∧ TermEvery PC PR t.2
 
@@ -263,6 +264,7 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
     · trivial
     · exact kb.1 i hi
   | .ret v, _, _, _, h, _, hs => ⟨tailEvery_ret h, hs⟩
+  | .trap, _, _, _, _, _, hs => ⟨And.intro (fun _ hx => nomatch hx) trivial, hs⟩
   | .label l b, env, k, st, h, hk, hs | .case l _ _ b, env, k, st, h, hk, hs | .dflt l b, env, k, st, h, hk, hs => by
     obtain ⟨kb, sb⟩ := go_every hn b env k st h hk hs
     exact ⟨tailEvery_goto _, stEvery_emit sb kb⟩
@@ -521,6 +523,7 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed1.expr Y e 
     have hs := slotsLt_bitExpr hb (by simpa using this.2)
     simp_all
   | _, _, _, _, _, .unreachable, ht => by simp_all
+  | _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, .logNot h hc, ht => by
     have := lowR_ok h (by simp_all [Typed1.expr, Typed1.node'])
     have := condR_ok (N := N) hc (by simp_all)
@@ -908,6 +911,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
       cases v with
       | none => simp [termSlots] at hs
       | some e => exact ht.1 e rfl s (by simpa [termSlots] using hs)
+    | trap => rw [hb] at hs; simp [termSlots] at hs
 
 /-- A lowered unit is `Lc.Ok`. -/
 theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.Ok q := by
@@ -950,7 +954,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice1.InSlice
       | branch c t f =>
         rw [hterm] at this; simp only [TermEvery] at this
         simp [termExtra, this.2.1, this.2.2]
-      | jump _ | ret _ => rfl
+      | jump _ | ret _ | trap => rfl
   · simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]
     intro g hg
     obtain ⟨fn, hfn, rfl⟩ := hmem g hg
@@ -974,6 +978,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice1.InSlice
         | some e => exact decide_eq_true (this.2 e rfl)
       | jump _ => rfl
       | branch _ _ _ => rfl
+      | trap => rfl
 
 end unit
 

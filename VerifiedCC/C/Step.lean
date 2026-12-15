@@ -268,6 +268,9 @@ inductive State where
   | envWrong
   /-- The process has terminated (`exit`, `abort`). -/
   | halted
+  /-- The program has trapped (`__builtin_trap()`): abnormal termination,
+  observable as `Beh.trap`. -/
+  | trapped
 
 /-- Record an event in the history of the innermost pending external
 call, if any (for its contract), past the frames of internal calls above
@@ -848,6 +851,12 @@ inductive Step : State → Option Event → State → Prop
   | exprConflictUB {e n ty kids r' e' c k a stk m} : Plug e (.op n ty kids) r' e' → KidsConflict kids →
       Step (.expr e c k a stk m) none .wrong
   | call {e c k a stk m l s} : ¬ ExprConflict e → CallStep L E log e c k a stk m l s → Step (.expr e c k a stk m) l s
+  /-- `__builtin_trap()` at an evaluable position: the program traps, an
+  abnormal termination (GCC's documentation: the program aborts
+  abnormally, by an instruction that traps), which `Beh.trap` observes.
+  As for the other redexes, not once a conflict is there. -/
+  | trap {e ty r' e' c k a stk m} : ¬ ExprConflict e → Plug e (.op (.builtin .trap ⟨[]⟩) ty []) r' e' →
+      Step (.expr e c k a stk m) none .trapped
   /-- A volatile access (`VolStep`), at any evaluable position: its event,
   recorded for the contract of a pending external call (the access is
   made during it, in a callback). -/
@@ -1051,6 +1060,7 @@ def openLTS (L : Linked) (E : EnvSpec) : LTS (State × List Event) Event where
   final := fun c => match c.1 with | .wait [] _ => True | .halted => True | _ => False
   ub := fun c => match c.1 with | .wrong => True | _ => False
   envBad := fun c => match c.1 with | .envWrong => True | _ => False
+  trap := fun c => match c.1 with | .trapped => True | _ => False
 
 /-- The initial states of the open semantics, for units that link
 (`Linked.WF`), with the empty trace: a startup memory, with the

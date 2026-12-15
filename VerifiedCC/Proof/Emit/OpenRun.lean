@@ -75,6 +75,7 @@ theorem open_steps_all {F : Fault → Prop} {Q : MachineState → Prop} {s : Mac
   | guard => exact ⟨rfl, Or.inl rfl⟩
   | hwFault _ _ ho hn => exact ⟨rfl, Or.inr (Or.inl ⟨_, (WpF.out hw ho).2.1 _ rfl, hn, rfl⟩)⟩
   | unimpl _ _ ho => exact absurd rfl ((WpF.out hw ho).2.2 _)
+  | trap _ _ ho => exact absurd rfl (WpF.ne_invalidOpcode hw ho)
   | extCall h1 _ h3 => exact absurd (Or.inl ⟨_, _, h1, h3⟩) hp
   | retOut h1 => exact absurd (Or.inr ⟨_, _, _, _, rfl, h1⟩) hp
 

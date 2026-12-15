@@ -503,6 +503,10 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     -- `__builtin_unreachable()` has no `Red` rule (reaching it is
     -- undefined), so it needs no code.
     pure none
+  | .builtin .trap ⟨[]⟩ => do
+    -- `__builtin_trap()` traps (`C.Step.trap`): `Lc.Stmt.trap`.
+    emit .trap
+    pure none
   | .var _ => fail "a designator used as a value"
   | .deref _ => fail "a dereference used as a value"
   | .floatConst _ | .stringLit _ | .member _ _ _ | .bitField _ _ _ | .builtin _ _ | .vaArg _
@@ -630,6 +634,7 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .instr i => .instr i
   | .exit n => .exit n
   | .ret v => .ret v
+  | .trap => .trap
 
 /-- A full expression as a statement (its value discarded). -/
 def exprStmt (X : SCtx) (e : Ast.Expr) : LM Lc.Stmt := do

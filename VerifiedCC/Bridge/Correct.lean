@@ -149,6 +149,7 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
           | .pending .. :: _ =>
             exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _)⟩
         · exact ⟨_, _, .retWrong hr hm⟩
+    | .trap => exact ⟨_, _, .trap⟩
 
 /-! ### The simulation -/
 
@@ -172,6 +173,13 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
     · exact absurd hu id
     · have := (rel_good hI.rel).2.1
       cases t <;> first | exact absurd rfl this | exact hu.elim
+  trap := by
+    rintro i t ⟨s, log⟩ (hb | rfl | ⟨ta, hI⟩) ht
+    · exact .inl hb
+    · exact ht.elim
+    · have hr := hI.rel
+      cases t <;> try exact ht.elim
+      cases s <;> first | exact hr.elim | exact .inr ⟨_, .refl _, trivial⟩
   progress := by
     rintro i t s (hb | rfl | ⟨ta, hI⟩) hnf
     · exact .inl hb
@@ -179,8 +187,9 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
     · refine .inr (.inr (.inr ?_))
       have hg := rel_good hI.rel
       cases t with
-      | run a body term stk f => exact run_progress a body term stk f
-      | wait stk f sp h => exact ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩
+      | run a body term stk f => exact .inr (run_progress a body term stk f)
+      | wait stk f sp h => exact .inr ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩
+      | trapped => exact .inl trivial
       | halted => exact absurd trivial hnf
       | fault => exact absurd rfl hg.2.2
       | wrong => exact absurd rfl hg.1

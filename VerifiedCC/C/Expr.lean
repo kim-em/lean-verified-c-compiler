@@ -152,11 +152,13 @@ def KidsConflict (kids : List RExpr) : Prop :=
   ∃ (i j : Nat) (ki kj : RExpr), i ≠ j ∧ kids[i]? = some ki ∧ kids[j]? = some kj ∧ Conflict ki.touched kj.touched
 
 /-- The operands of a builtin, if it has a semantics (the byte swaps, the
-bit counts and `__builtin_unreachable`). Another builtin's operands are
+bit counts, `__builtin_unreachable` and `__builtin_trap`, which has none:
+it unfolds so that `Step.trap` sees it). Another builtin's operands are
 not evaluated, so an execution that reaches it is stuck, not undefined
 behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
-  | .bswap _, args | .clz _, args | .ctz _, args | .popcount _, args | .unreachable, args => some args.toList
+  | .bswap _, args | .clz _, args | .ctz _, args | .popcount _, args | .unreachable, args
+  | .trap, args => some args.toList
   | _, _ => none
 
 /-- The operands of a node, in order, that are evaluated before the node

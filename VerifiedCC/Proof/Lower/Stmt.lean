@@ -346,7 +346,7 @@ theorem GotoOkL.mono {lab : String → Option Nat} {ns ns' : List String} {a : L
   intro l hl; obtain ⟨x, hx, e⟩ := h l hl; exact ⟨x, hs hx, e⟩
 
 theorem gotoTargets_jf : ∀ {st : Lc.Stmt}, st.jumpFree = true → gotoTargets st = []
-  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ => rfl
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => rfl
   | .seq a b, h | .ite _ a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [gotoTargets, gotoTargets_jf h.1, gotoTargets_jf h.2]

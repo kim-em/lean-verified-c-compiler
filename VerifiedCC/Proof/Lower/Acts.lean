@@ -36,7 +36,7 @@ def _root_.VerifiedCC.C.Frame.act : Frame → Act
 def ActsOK (L : Linked) : State → Prop
   | .stmt _ _ a stk _ | .expr _ _ _ a stk _ | .ret _ _ a stk _ => ActIn L a ∧ ∀ f ∈ stk, ActIn L f.act
   | .wait stk _ => ∀ f ∈ stk, ActIn L f.act
-  | .wrong | .envWrong | .halted => True
+  | .wrong | .envWrong | .halted | .trapped => True
 
 variable {L : Linked}
 

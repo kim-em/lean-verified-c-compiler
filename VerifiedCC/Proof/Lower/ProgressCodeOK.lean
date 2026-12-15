@@ -25,12 +25,12 @@ open VerifiedCC.C.Mem
 
 /-! ### Code of instructions and conditionals -/
 
-/-- An instruction or a conditional. -/
+/-- An instruction, a conditional or a trap. -/
 def PlainSt : St → Prop
-  | .instr _ | .ite .. => True
+  | .instr _ | .ite .. | .trap => True
   | _ => False
 
-/-- Code of instructions and conditionals. -/
+/-- Code of instructions, conditionals and traps. -/
 def Plain (code : List St) : Prop := ∀ st ∈ code, PlainSt st
 
 theorem Plain.nil : Plain [] := by simp [Plain]

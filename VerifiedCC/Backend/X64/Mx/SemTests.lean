@@ -454,4 +454,13 @@ theorem declFits_cases :
     declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by
   decide
 
+/-! ### `trap` (milestone 4, `__builtin_trap()`) -/
+
+/-- The terminator `trap` steps to `trapped`, the LTS's trap, which is not
+final. -/
+theorem mx_trap {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {stk : List Frame} {m : FMem} :
+    (Mx.lts P FL).step (.run a [] .trap stk m) none .trapped ∧ (Mx.lts P FL).trap .trapped ∧
+      ¬ (Mx.lts P FL).final .trapped :=
+  ⟨.trap, trivial, fun h => h⟩
+
 end VerifiedCC.Backend.X64.Mx.SemTests

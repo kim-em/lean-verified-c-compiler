@@ -90,7 +90,7 @@ theorem cands_setPaths (B : Lc.Stmt) (sw : Bool) :
     split
     · exact map_cons_mapCand B .block _
     · rfl
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ => rfl
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ => rfl
 
 /-- **`seek` in `setPaths B s`** finds the target of `seek` in `s`, mapped. -/
 theorem seek_setPaths (B : Lc.Stmt) (J : JumpTo) (s : Lc.Stmt) :
@@ -128,7 +128,7 @@ def gotoTargets : Lc.Stmt → List Nat
   | .goto l _ => [l]
   | .label _ t | .case _ _ _ t | .dflt _ t | .block t | .loop t | .scope _ t | .switch _ t => gotoTargets t
   | .seq a b | .ite _ a b => gotoTargets a ++ gotoTargets b
-  | .skip | .instr _ | .exit _ | .ret _ => []
+  | .skip | .instr _ | .exit _ | .ret _ | .trap => []
 
 /-- The `goto`s of a statement, each with the slots of the scopes around
 it, outermost first. -/
@@ -137,7 +137,7 @@ def gotoSites : Lc.Stmt → List (Nat × List (List SlotId))
   | .label _ t | .case _ _ _ t | .dflt _ t | .block t | .loop t | .switch _ t => gotoSites t
   | .scope ss t => (gotoSites t).map fun p => (p.1, ss :: p.2)
   | .seq a b | .ite _ a b => gotoSites a ++ gotoSites b
-  | .skip | .instr _ | .exit _ | .ret _ => []
+  | .skip | .instr _ | .exit _ | .ret _ | .trap => []
 
 theorem mem_gotoTargets : ∀ {s : Lc.Stmt} {q : Nat × List (List SlotId)}, q ∈ gotoSites s → q.1 ∈ gotoTargets s
   | .goto l _, q, h => by simp_all [gotoSites, gotoTargets]
@@ -152,7 +152,7 @@ theorem mem_gotoTargets : ∀ {s : Lc.Stmt} {q : Nat × List (List SlotId)}, q �
     rcases h with h | h
     · simp [gotoTargets, mem_gotoTargets h]
     · simp [gotoTargets, mem_gotoTargets h]
-  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h => by simp [gotoSites] at h
+  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .trap, _, h => by simp [gotoSites] at h
 
 /-- The scopes around a `goto` bind slots the statement binds. -/
 theorem gotoSites_binders : ∀ {s : Lc.Stmt} {q : Nat × List (List SlotId)}, q ∈ gotoSites s →
@@ -169,7 +169,7 @@ theorem gotoSites_binders : ∀ {s : Lc.Stmt} {q : Nat × List (List SlotId)}, q
     rcases h with h | h
     · exact (gotoSites_binders h).trans (List.sublist_append_left _ _)
     · exact (gotoSites_binders h).trans (List.sublist_append_right _ _)
-  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h => by simp [gotoSites] at h
+  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .trap, _, h => by simp [gotoSites] at h
 
 /-- The path `setPaths B` gives a `goto l`. -/
 def pathOf (B : Lc.Stmt) (l : Nat) : List (List SlotId) :=
@@ -198,7 +198,7 @@ theorem gotosOk_setPaths_of_sites (B B' : Lc.Stmt) : ∀ (s : Lc.Stmt) (S₀ : L
     simp only [setPaths, Lc.Stmt.gotosOk, Bool.and_eq_true]
     exact ⟨gotosOk_setPaths_of_sites B B' a S₀ fun q hq => h q (by simp [gotoSites, hq]),
       gotosOk_setPaths_of_sites B B' b S₀ fun q hq => h q (by simp [gotoSites, hq])⟩
-  | .skip, _, _ | .instr _, _, _ | .exit _, _, _ | .ret _, _, _ => rfl
+  | .skip, _, _ | .instr _, _, _ | .exit _, _, _ | .ret _, _, _ | .trap, _, _ => rfl
 
 /-! ### The scopes around a `goto` and on the way to a label -/
 

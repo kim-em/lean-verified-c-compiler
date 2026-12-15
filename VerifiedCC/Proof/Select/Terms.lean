@@ -417,6 +417,19 @@ theorem item_ret {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List M
       · rw [← hcs]
         exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hA.heap
 
+
+/-- A trap. -/
+theorem item_trap {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
+    {fa : Cfg.FAct} {fstk : List Cfg.FFrame} (hB : Bnd gs FL a code term stk m fa [] .trap fstk) :
+    ItemOK gs FL a code term stk m fa [] .trap fstk := by
+  have hterm : term = .trap := by rw [hB.term]; rfl
+  subst hterm
+  refine .inr ⟨a.regs, m, [], by rw [hB.code]; simp [stut, selRest, selTerm], by simp [stut, selTerm]; rfl,
+    ⟨_, _, Step.trap⟩, ?_⟩
+  intro l' t' hs
+  cases hs
+  exact ⟨0, _, Plus.single' (l := none) Cfg.FStep.trap, R.trapped⟩
+
 end
 
 end VerifiedCC.Backend.X64.Select

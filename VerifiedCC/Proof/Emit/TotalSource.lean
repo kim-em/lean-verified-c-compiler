@@ -330,6 +330,7 @@ theorem selTerm_good {ret : Option Sty} {t : Cfg.Term} (h : Linearise.TermEvery 
       intro w r hr
       simp only [selTerm, Mx.Term.ret.injEq, Option.some.injEq, Prod.mk.injEq] at hr
       rw [← h.2 _ rfl, ← hr.1]; rfl
+  | trap => exact ⟨by simp [selTerm], by simp [selTerm, termSyms], by simp [selTerm]⟩
 
 end
 

@@ -230,8 +230,10 @@ theorem node_unreachable {ty : QualType} {b}
   simp only [Typed1.node', Bool.and_eq_true] at h
   obtain ⟨hb, hv⟩ := h
   cases b <;> try cases hb
-  rw [rvalueNode]
-  exact Succ.pure (valOk_none (slice_void hv))
+  all_goals rw [rvalueNode]
+  all_goals first
+    | exact Succ.pure (valOk_none (slice_void hv))
+    | exact Succ.bind (succ_emit _ ⟨fun _ _ => rfl, rfl, rfl⟩) fun _ _ => Succ.pure (valOk_none (slice_void hv))
 
 theorem node_logNot {ty : QualType} {e} (ih : IH X Y e)
     (h : Typed1.node' Y ty (.logNot e) = true) : Succ (rvalueNode X ty (.logNot e)) (ValOk ty) := by

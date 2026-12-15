@@ -70,8 +70,10 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
     obtain ⟨rfl, -⟩ := h; simp [Cfg.isCall] at hi
   all_goals
     exfalso
-    simp at he
-    obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi
+    first
+      | (simp at he; done)
+      | (simp at he
+         obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi)
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
 theorem MCallee.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁} (h : MCallee X G ρ m₀ kf n [] callee n₁)

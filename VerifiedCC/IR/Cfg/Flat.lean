@@ -345,6 +345,8 @@ inductive FState where
   | envWrong
   /-- The process has terminated. -/
   | halted
+  /-- The program has trapped (`Term.trap`). -/
+  | trapped
 
 /-- The highest stack pointer the environment may call in with: below a
 pending external call's pad (the spike's `envTop`), otherwise `sp`. -/
@@ -489,6 +491,8 @@ inductive FStep : FState → Option C.Event → FState → Prop
       (¬ ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
           (setDst c.temps dst (some ⟨t, x⟩)).isSome) →
       FStep (.run a [] (.ret v) stk m) none .wrong
+  /-- A trap (`Cfg.Step.trap`). -/
+  | trap {a stk m} : FStep (.run a [] .trap stk m) none .trapped
   -- The environment.
   /-- The innermost external call returns. -/
   | extRet {a dst ret f rest term stk m sp h r ops m' res temps} :
@@ -539,6 +543,7 @@ def flatLTS (gs : List Unit) (FL : FlatLayout) : LTS FState C.Event where
   ub := fun | .wrong => True | _ => False
   envBad := fun | .envWrong => True | _ => False
   fault := fun | .fault => True | _ => False
+  trap := fun | .trapped => True | _ => False
 
 /-- The initial flat state: the loaded image `f₀`, the environment in
 control with the stack pointer at the top of the stack, no live

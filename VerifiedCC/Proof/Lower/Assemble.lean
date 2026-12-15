@@ -111,7 +111,7 @@ structure StmtFacts (F : ExprFacts) : Prop where
     Reach (F.EM ps us) ps us E i (.expr e c k a stk m, log) l t'
   progress : ∀ {ps us}, Setting ps us → ∀ {E i t s}, Rel (F.EM ps us) ps us E i t s → ¬ (Lc.lts us E).final t →
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
-      ∃ l t', (Lc.lts us E).step t l t'
+      (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t'
 
 /-- **The facts of the first slice** the step lemmas take: from the
 units' lowering, `Typed1` and `Scoped1`, the definitions' facts
@@ -158,6 +158,7 @@ theorem ms_reach (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) {E : C.E
   | wait hstk hd hm =>
     exact Matched.reach (wait_step (i := i) hS.units hS.lower hS.defs (F.resumesExt ps us) (.wait hstk hd hm) hinv h)
   | halted => cases h
+  | trapped => cases h
 
 /-- **The backward simulation.** -/
 def bsim (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) (E : C.EnvSpec) :
@@ -166,6 +167,7 @@ def bsim (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) (E : C.EnvSpec) 
   final := fun h hf => Rel.final h hf
   ub := fun h hu => Rel.ub h hu
   envBad := fun h hu => Rel.envBad h hu
+  trap := fun h ht => Rel.trap h ht
   progress := fun h hf => by
     rcases G.progress hS h hf with h | h | h
     · exact .inl h

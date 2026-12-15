@@ -268,6 +268,7 @@ def selTerm : Cfg.Term → List Mx.Instr × Mx.Term
   | .ret (some ⟨t, e⟩) =>
       let (is, r, _) := toReg (selExpr e 0)
       (is, .ret (some (Mx.width t, r)))
+  | .trap => ([], .trap)
 
 def selBlock (b : Cfg.Block) : Mx.Block :=
   let (it, t) := selTerm b.term
@@ -282,6 +283,7 @@ def termTemps : Cfg.Term → List (Nat × Sty)
   | .branch c t f => c.temps ++ t.args.flatMap (·.2.temps) ++ f.args.flatMap (·.2.temps)
   | .ret none => []
   | .ret (some e) => e.2.temps
+  | .trap => []
 
 def instTemps : Cfg.Inst → List (Nat × Sty)
   | .op i => i.temps

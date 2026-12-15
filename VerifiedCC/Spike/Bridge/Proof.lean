@@ -651,6 +651,7 @@ def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Lay
     | wrong => exact ⟨_, Star.refl _, Or.inl trivial⟩
     | envWrong => exact ⟨_, Star.refl _, Or.inr trivial⟩
     | _ => exact hu.elim
+  trap := fun _ ht => ht.elim
   progress := by
     intro _ t s h hnf
     cases h with
@@ -661,9 +662,9 @@ def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Lay
       rcases progress_run (fm := fm) (P := P) (L := L) hI hG hK hE with h | h | h
       · exact Or.inl h
       · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inr h))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
     | ret _ _ _ _ hS =>
-      refine Or.inr (Or.inr (Or.inr ?_))
+      refine Or.inr (Or.inr (Or.inr (Or.inr ?_)))
       cases hS with
       | nil => exact ⟨_, _, .retOut (by simp)⟩
       | internal => exact ⟨_, _, .retInternal⟩
@@ -673,8 +674,8 @@ def sim (fm : FloatModel) (P : Prog) (genv : String → Option BlockId) (L : Lay
       | nil => exact (hnf trivial).elim
       | internal => exact (hni _ _ _ _ rfl).elim
       | pending =>
-        exact Or.inr (Or.inr (Or.inr ⟨_, _, .extRet (v := 0) (acc := [])
-          (by simp [EnvTouches]) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) .nil⟩))
+        exact Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, .extRet (v := 0) (acc := [])
+          (by simp [EnvTouches]) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) .nil⟩)))
   step := by
     intro _ t s l t' h hst
     have key : SilentBad (lts fm P genv) s ∨ ∃ s', StateRel genv L top t' s' ∧ Step fm P genv s l s' := by

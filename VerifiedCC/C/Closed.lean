@@ -111,6 +111,7 @@ def closedLTS (L : Linked) (E : EnvSpec) : LTS CState Event where
   step := CStep L E
   final := fun | .run .halted _ => True | _ => False
   ub := fun | .run .wrong _ => True | _ => False
+  trap := fun | .run .trapped _ => True | _ => False
 
 /-- The initial states of the whole program: a startup memory of linked
 units that link (`Linked.WF`). -/

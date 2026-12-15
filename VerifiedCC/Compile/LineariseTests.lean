@@ -201,4 +201,8 @@ theorem lc_goto_checked :
       (fnOf (.label 1 .skip)).check = false ∧ (fnOf sw1).check = true := by
   decide
 
+/-- `trap` is linearised to a block ending in the terminator `trap`. -/
+theorem lin_trap (env : List Linearise.Ctl) (k : Linearise.Tail) (st : Linearise.St) :
+    (Linearise.go .trap env k st).1 = ([], .trap) := rfl
+
 end VerifiedCC.Compile.LineariseTests

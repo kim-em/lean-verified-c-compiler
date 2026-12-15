@@ -57,20 +57,25 @@ theorem HeadOf.cons {c : List St} (h : HeadOf c) : ∃ s rest, c = s :: rest ∧
   | nil => exact h.elim
   | cons s rest => exact ⟨s, rest, rfl, h⟩
 
-/-- **A head's own code starts with an instruction or an `ite`.** -/
-theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') : HeadOf c := by
+/-- **A head's own code starts with an instruction or an `ite`**, or is
+the `trap` of `__builtin_trap()`. -/
+theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
+    HeadOf c ∨ ∃ ty, k = .op (.builtin .trap ⟨[]⟩) ty [] ∧ c = [.trap] := by
   cases ho with
   | cond h =>
+    left
     cases h with
     | logAnd _ hc | logOr _ hc | condVoid _ _ hc | condVal _ _ hc => cases hc <;> exact trivial
     | _ => exact trivial
   | ptrConv h =>
+    left
     cases h with
     | conv _ _ hx => cases hx <;> exact trivial
     | neg => exact trivial
-  | logNot _ hc | toBool _ hc => cases hc <;> exact trivial
-  | logRight _ _ _ hsb => cases hsb <;> exact trivial
-  | _ => exact trivial
+  | logNot _ hc | toBool _ hc => left; cases hc <;> exact trivial
+  | logRight _ _ _ hsb => left; cases hsb <;> exact trivial
+  | trap => exact .inr ⟨_, rfl, rfl⟩
+  | _ => exact .inl trivial
 
 /-- A step of a statement of an operand's code, in the lowered memory,
 is one in a C memory equal to it but for `extDefs`. -/
@@ -154,7 +159,7 @@ theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P
   cases ho with
   | @member e cc i ty k n p₀ n₁ mb hk hmb =>
   obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-  have hn := hn fun _ _ _ h => by cases h
+  have hn := hn (fun _ _ _ h => by cases h) (fun h => by cases h)
   have hb := ML.bounds hk
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
@@ -263,11 +268,20 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
     simp [cfg, hK₁]
   by_cases hcomb : CombinedHead h
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
-  obtain ⟨s, rest, rfl, hsh⟩ := ho.headOf.cons
+  rcases ho.headOf with hho | ⟨ty, rfl, rfl⟩
+  rotate_left
+  · -- `__builtin_trap()`: the target traps, and so does C (`RStar.trap`).
+    rw [hc] at hcode
+    obtain ⟨rfl, -⟩ := cfg_consD (by simpa using hcode) hns
+    cases hst
+    rcases RStar.trap (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs with hp | hb
+    · exact .inl (.inr ⟨0, _, .inl hp, .inl .trapped⟩)
+    · exact .inl (.inl hb)
+  obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a m := ⟨hAt, rfl, hmi, hinv.pos m rfl⟩
-  have hok := own_headOK hP henv hgh hth ho hcomb
+  have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh)
   obtain ⟨-, hwr, -⟩ := MR.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
   rotate_left

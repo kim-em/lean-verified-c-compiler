@@ -161,6 +161,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
     exact ⟨chain_recordEv _ hc, notInt_recordEv _ hni⟩
   | retOutUB => trivial
   | retUB => trivial
+  | trap => trivial
   | @extRet f args hist rt dst body term a stk m r ops m₁ m₂ v _ _ _ =>
     obtain ⟨⟨hb, hf, hbl, hc⟩, -⟩ := h
     cases dst <;> exact ⟨hb, hf, hbl, hc⟩

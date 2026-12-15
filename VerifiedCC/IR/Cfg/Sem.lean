@@ -250,6 +250,8 @@ inductive State where
   | envWrong
   /-- The process has terminated (`exit`, `abort`). -/
   | halted
+  /-- The program has trapped (`Term.trap`). -/
+  | trapped
 
 /-- Record an event in the history of the innermost pending external
 call, if any, past the frames of internal calls above it (as
@@ -457,6 +459,8 @@ inductive Step : State → Option Event → State → Prop
       retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) → Step (.run [] (.ret r) a stk m) none .wrong
   /-- A return value that does not evaluate is undefined. -/
   | retUB {r a stk m} : retVal R gs a r = none → Step (.run [] (.ret r) a stk m) none .wrong
+  /-- A trap (`Lc.Step.trap`). -/
+  | trap {a stk m} : Step (.run [] .trap a stk m) none .trapped
   -- The environment.
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. -/
@@ -509,5 +513,6 @@ def ltsWith (R : InstrSem) (gs : List Unit) (E : EnvSpec) : LTS (State × List E
   final := fun c => match c.1 with | .wait [] _ => True | .halted => True | _ => False
   ub := fun c => match c.1 with | .wrong => True | _ => False
   envBad := fun c => match c.1 with | .envWrong => True | _ => False
+  trap := fun c => match c.1 with | .trapped => True | _ => False
 
 end VerifiedCC.IR.Cfg

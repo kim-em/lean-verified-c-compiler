@@ -80,6 +80,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       cases he : e.2.eval (a.ctx us) a.temps with
       | none => exact ⟨_, _, .retSomeUB he⟩
       | some v => exact ⟨_, _, .retSome he⟩
+  | trap => exact ⟨_, _, .trap⟩
   | label => exact ⟨_, _, .labelS⟩
   | case => exact ⟨_, _, .caseS⟩
   | dflt => exact ⟨_, _, .dfltS⟩
@@ -123,7 +124,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   · by_cases hx : ∃ m₁ r m₃, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧ (m₁.freeAll K.scopes).ExposeClosure [v] m₃
     · obtain ⟨m₁, r, m₃, h₁, h₂⟩ := hx
       exact .inr ⟨_, _, .retOut hn h₁ h₂⟩
-    · refine .inl ⟨id, id, id, id, fun l s' hst => ?_⟩
+    · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
         have hrt := hR _ _ _ _ _ hA.prog hA.fn
@@ -157,28 +158,30 @@ theorem ms_progress (hR : RetsOK ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
     {i t s₁} (hms : MS EM ps us i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
-    (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ ∃ l t', Lc.Step us E log t l t' := by
+    (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ t = .trapped ∨ ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
   | stmt hA hX _ hs =>
     rcases hs.allOK (hA.slotsDecl hX) with h | h
-    · exact .inr (lc_stmt_step h.codeOK)
-    · exact .inr (h _ _ _ _ _ rfl rfl)
-  | expr hA hX _ hc => exact .inr (lc_stmt_step (hcode hA hX hc))
-  | ret hA hk hrv hs hdc hm => exact ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm)
-  | @wait _ _ _ stk' => exact .inr (wait_progress fun h => hf (by subst h; trivial))
+    · exact .inr (.inr (lc_stmt_step h.codeOK))
+    · exact .inr (.inr (h _ _ _ _ _ rfl rfl))
+  | expr hA hX _ hc => exact .inr (.inr (lc_stmt_step (hcode hA hX hc)))
+  | ret hA hk hrv hs hdc hm => exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm)).imp_right .inr
+  | @wait _ _ _ stk' => exact .inr (.inr (wait_progress fun h => hf (by subst h; trivial)))
   | halted => exact absurd trivial hf
+  | trapped => exact .inr (.inl rfl)
 
 /-- **The target's progress** (`StmtFacts.progress`). -/
 theorem rel_progress (F : ExprFacts) {ps us} (hS : Setting ps us) {E : C.EnvSpec} {i t s}
     (h : Rel (F.EM ps us) ps us E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
-      ∃ l t', (Lc.lts us E).step t l t' := by
+      (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, -⟩⟩ := h
   · exact .inl hb
   · dsimp only at hlog; subst hlog
-    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hf with hst | ⟨l, t', ht⟩
+    rcases ms_progress hS.rets (fun hA hX hc => F.codeOK hS hA hX hc) hms hf with hst | rfl | ⟨l, t', ht⟩
     · exact .inr (.inl ⟨_, hs, hst⟩)
-    · exact .inr (.inr ⟨l, (t', s.2 ++ l.toList), ht, rfl⟩)
+    · exact .inr (.inr (.inl trivial))
+    · exact .inr (.inr (.inr ⟨l, (t', s.2 ++ l.toList), ht, rfl⟩))
 
 end VerifiedCC.Proof.Lower

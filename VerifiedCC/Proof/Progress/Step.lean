@@ -36,18 +36,19 @@ theorem fits_bound {X : Typed1.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed
 /-- **Progress** of a state satisfying the invariant. -/
 theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L s) (hj : JInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
-      ∃ l s', Step L E log s l s' := by
+      (openLTS L E).trap (s, log) ∨ ∃ l s', Step L E log s l s' := by
   cases s with
   | wrong => exact .inr (.inl trivial)
   | envWrong => exact .inr (.inr (.inl trivial))
   | halted => exact .inl trivial
+  | trapped => exact .inr (.inr (.inr (.inl trivial)))
   | wait stk m =>
-    refine .inr (.inr (.inr ?_))
+    refine .inr (.inr (.inr (.inr ?_)))
     by_cases hc : ContractOK E log stk (.exit 0 [])
     · exact ⟨_, _, .exit hc .nil⟩
     · exact ⟨_, _, .envBad (ev := .exit 0 []) (.inr ⟨m, .nil, hc⟩)⟩
   | ret v k a stk m =>
-    refine .inr (.inr (.inr ?_))
+    refine .inr (.inr (.inr (.inr ?_)))
     by_cases hi : ∃ e c k' a' stk', stk = .internal e c k' a' :: stk'
     · obtain ⟨e, c, k', a', stk', rfl⟩ := hi
       by_cases hp : Passable m v
@@ -67,7 +68,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
         exact ⟨_, _, .retOut hne hto hcl⟩
       · exact ⟨_, _, .retOutUB hne hr⟩
   | expr e c k a stk m =>
-    refine .inr (.inr (.inr ?_))
+    refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
     cases hd : e.done with
     | none => exact expr_step E he hh hd
@@ -124,7 +125,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
         | _ => exact False.elim (hl.resolve_left fun h => by cases h)
       | _ => simp [RExpr.done] at hd
   | stmt st k a stk m =>
-    refine .inr (.inr (.inr ?_))
+    refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     rcases hk with hk | ⟨rfl, rfl⟩
     rotate_left

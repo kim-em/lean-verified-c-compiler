@@ -118,7 +118,7 @@ variable {fm : FloatModel} {P : Prog} {L : Flat.Layout} {I : Image} {prog : Prog
 theorem stuck_of {s : Flat.FState} (hr : ∃ st k env stk fmem sp, s = .run st k env stk fmem sp)
     (h : ∀ l s', ¬ Flat.Step fm P L s l s') : (Flat.lts fm P L).Stuck s := by
   obtain ⟨st, k, env, stk, fmem, sp, rfl⟩ := hr
-  exact ⟨by simp [Flat.lts], by simp [Flat.lts], by simp [Flat.lts], by simp [Flat.lts], h⟩
+  exact ⟨by simp [Flat.lts], by simp [Flat.lts], by simp [Flat.lts], by simp [Flat.lts], by simp [Flat.lts], h⟩
 
 theorem silentStuck_of {s : Flat.FState} (hr : ∃ st k env stk fmem sp, s = .run st k env stk fmem sp)
     (h : ∀ l s', ¬ Flat.Step fm P L s l s') : SilentStuck fm P L s :=

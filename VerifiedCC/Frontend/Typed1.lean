@@ -285,9 +285,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   | .call fn args fty => callee X fn && funTypeOk fty && retMatches fty ty && args.size == fty.params.length &&
       argList X args.toList fty.params && calleeCompat X fty fn
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
-  -- `__builtin_unreachable()`, of type `void`.
+  -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ => expr X e && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
-  | .builtin b ⟨[]⟩ => b == .unreachable && isVoidTy ty
+  | .builtin b ⟨[]⟩ => (b == .unreachable || b == .trap) && isVoidTy ty
   | _ => false
 
 /-- A designator the lowering takes the address of. -/

@@ -179,6 +179,7 @@ inductive MS : Nat → Lc.State → C.State → Prop
   | wait {i stk m stk' m'} : StkR EM ps us stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
       MS i (.wait stk' m') (.wait stk m)
   | halted {i} : MS i .halted .halted
+  | trapped {i} : MS i .trapped .trapped
 
 /-- **The overall relation.** The trace logs are equal, and C has gone
 wrong, or silently reaches a matching state with the invariants. -/
@@ -246,6 +247,18 @@ theorem Rel.envBad {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List
   · exact hb
   · obtain ⟨t, log⟩ := t
     cases t <;> first | (dsimp only at hms; cases hms; done) | cases hu
+
+/-- **A trap of the target** is matched by C's. -/
+theorem Rel.trap {i : Nat} {t : Lc.State × List C.Event} {s : C.State × List C.Event}
+    (h : Rel EM ps us E i t s) (ht : (Lc.lts us E).trap t) :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).trap s' := by
+  obtain ⟨_, hb | ⟨s₁, hs, hms, _⟩⟩ := h
+  · exact .inl hb
+  · obtain ⟨t, log⟩ := t
+    refine .inr ⟨(s₁, s.2), hs, ?_⟩
+    cases t with
+    | trapped => cases hms; trivial
+    | _ => cases ht
 
 /-- **Termination of the target** is matched: by the environment with no
 pending call (the stacks are related, so C's is empty too), or by a

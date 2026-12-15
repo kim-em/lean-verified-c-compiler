@@ -325,6 +325,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     have := ih ht.1 (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
   case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
+  case trap => intros; exact ⟨CodeGood.one trivial, RGood.none⟩
   case logNot =>
     intro e ty c l n code v n₁ cc cv n₂ hR hc ih ht hr
     simp only [Typed1.expr, Typed1.node', Bool.and_eq_true] at ht

@@ -34,12 +34,13 @@ theorem progress1 (E : EnvSpec) (L : Linked) (hU : Units L) {m₀ : Mem} (h₀ :
   intro hb
   cases hb with
   | @stuck _ s₁ hst hstk =>
-    obtain ⟨hf, hu, -, he, hn⟩ := hstk
+    obtain ⟨hf, hu, -, he, ht, hn⟩ := hstk
     have hi := SJInv.star hU hst (sjInv_init h₀)
-    rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2 with h | h | h | ⟨l, s', h⟩
+    rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2 with h | h | h | h | ⟨l, s', h⟩
     · exact hf h
     · exact hu h
     · exact he h
+    · exact ht h
     · exact hn l (s', s₁.2 ++ l.toList) ⟨h, rfl⟩
 
 /-- **Progress** for the linked program of a list of units (with their

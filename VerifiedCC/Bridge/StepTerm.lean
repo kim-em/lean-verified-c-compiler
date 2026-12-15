@@ -524,6 +524,31 @@ theorem ret_sim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) {ta : TA} {fa : 
           cases hret
           simp [setDst]
 
+/-- The trapped state satisfies the invariant: it has no memory, and
+`fmemOf` maps every byte of it. -/
+theorem trapped_inv (ta : TA) {log : List Event}
+    (hr : ∃ tr, Star (Cfg.lts gs E) (.wait [] m₀, []) tr (.trapped, log)) :
+    Inv gs E FL m₀ ta .trapped .trapped log where
+  reach := hr
+  rel := trivial
+  geo := trivial
+  own b blk x h := by cases h
+  fn b blk uo x h := by cases h
+  code := trivial
+  mapped := fun _ _ _ => rfl
+  heap := ⟨fun _ _ _ h => (by cases h), fun _ _ _ h => (by cases h), fun _ _ _ h => (by cases h),
+    fun _ _ _ h => (by cases h)⟩
+
+/-- `trap`: both trap. -/
+theorem trap_sim {ta : TA} {fa : FAct} {fstk : List FFrame} {f : FMem} {s : Cfg.State} {log : List Event}
+    {l : Option Event} {t' : FState}
+    (hI : Inv gs E FL m₀ ta (.run fa [] .trap fstk f) s log) (hst : FStep gs FL (.run fa [] .trap fstk f) l t') :
+    StepGoal gs E FL m₀ s log l t' := by
+  obtain ⟨a, stk, m, rfl, -⟩ := inv_run hI
+  cases hst
+  have hs : Step instrSem gs E log (.run [] .trap a stk m) none .trapped := .trap
+  exact .inr ⟨_, .inr (.inr ⟨ta, trapped_inv ta (reach_step hI.reach hs)⟩), plus1 hs⟩
+
 /-- **Terminators**: the simulation of the flat machine's jumps, branches
 and returns, given `RetDstTyped` (proved in `Bridge/RetTyped.lean`). -/
 theorem termSim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) : TermSim gs E FL m₀ := by
@@ -532,5 +557,6 @@ theorem termSim (hok : ProgOk gs) (hdt : RetDstTyped gs E m₀) : TermSim gs E F
   | jump e => exact jump_sim hok hI hst
   | branch c et ef => exact branch_sim hok hI hst
   | ret r => exact ret_sim hok hdt hI hst
+  | trap => exact trap_sim hI hst
 
 end VerifiedCC.Bridge.TermStep

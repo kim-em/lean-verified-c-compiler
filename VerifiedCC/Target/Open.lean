@@ -242,6 +242,10 @@ inductive OState where
   | unsupported (s : MachineState) (msg : String)
   /-- The environment ended the process (`exit`, `abort`). -/
   | halted
+  /-- The unit executed `ud2`: the invalid-opcode exception (`#UD`),
+  which Linux delivers as `SIGILL`, ending the process. It is the trap of
+  `__builtin_trap()` (`Sem.Beh.trap`). -/
+  | trap
 
 /-- The initial state: the loaded machine, the environment in control,
 nothing pending, no allocation of the environment. -/
@@ -364,10 +368,15 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       GuardFault I.base s.data.dmem f → StackFaultAt I.base s.pc s.data.regs f →
       Step I (.run s ctl h) none .fault
+  /-- An invalid opcode (`#UD`, Kraken's `invalid_opcode`, which only
+  `ud2` raises): the process traps (`SIGILL`). -/
+  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+      Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault .invalidOpcode) →
+      Step I (.run s ctl h) none .trap
   /-- Any other hardware fault is recorded in `failHw` (as `X64.Step.hwFault`). -/
   | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
-      ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) →
+      ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) → f ≠ .invalidOpcode →
       Step I (.run s ctl h) none (.failHw s f)
   /-- An instruction Kraken does not model (as `X64.Step.unimpl`). -/
   | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
@@ -432,7 +441,7 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
 
 /-- **The open target semantics.** Final: the environment has control
 with nothing pending, or the process has ended. The permitted fault is
-stack exhaustion. With nothing pending the environment's only steps are
+stack exhaustion; a `ud2` traps (`Sem.Beh.trap`). With nothing pending the environment's only steps are
 a call in, `exit` and `abort`, whose operations carry what it did since
 the last return: its activity at the top level otherwise is in no
 trace (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
@@ -442,6 +451,7 @@ def lts (I : Image) : LTS OState Event where
   final := fun | .wait _ [] _ => True | .halted => True | _ => False
   ub := fun _ => False
   fault := fun | .fault => True | _ => False
+  trap := fun | .trap => True | _ => False
 
 /-! ## The loader assumption for the boundary -/
 
@@ -713,5 +723,6 @@ def closedLTS (I : Image) : LTS CState Event where
   final := fun | .run .halted => True | _ => False
   ub := fun _ => False
   fault := fun | .run .fault => True | _ => False
+  trap := fun | .run .trap => True | _ => False
 
 end VerifiedCC.Target.Open

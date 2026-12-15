@@ -446,4 +446,13 @@ theorem lc_ext_sig_mismatch (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
   cases h with
   | external _ _ _ hx => exact hs (hx _ (List.mem_map_of_mem (List.mem_singleton_self unitDeclH)) _ (List.mem_singleton_self _) rfl).symm
 
+/-! ### `trap` (milestone 4, `__builtin_trap()`) -/
+
+/-- `trap` steps to `trapped`, the LTS's trap, which is not final. -/
+theorem lc_trap {us : List Lc.Unit} {E : EnvSpec} {lg : List Event} {k : Cont} {a : Act} {stk : List Frame}
+    {m : Mem} :
+    (Lc.lts us E).step (.stmt .trap k a stk m, lg) none (.trapped, lg) ∧ (Lc.lts us E).trap (.trapped, lg) ∧
+      ¬ (Lc.lts us E).final (.trapped, lg) :=
+  ⟨⟨.trap, by simp⟩, trivial, fun h => h⟩
+
 end VerifiedCC.IR.Lc.SemTests

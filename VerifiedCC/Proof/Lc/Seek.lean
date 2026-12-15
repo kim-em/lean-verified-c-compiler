@@ -59,7 +59,7 @@ theorem seek_eq_find (J : JumpTo) : ∀ s : Stmt, seek J s = (s.cands J.sw).find
       simp only [seek, Stmt.cands, JumpTo.sw, ite_true, find?_map_cons, this]
     | case v => simp [seek, Stmt.cands, JumpTo.sw]
     | dflt => simp [seek, Stmt.cands, JumpTo.sw]
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ => rfl
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ => rfl
 
 theorem mem_of_seek {J : JumpTo} {s : Stmt} {fs : List PathFrame} {t : Stmt} (h : seek J s = some (fs, t)) :
     (fs, t) ∈ s.cands J.sw ∧ J.hits t = true := by
@@ -95,7 +95,7 @@ theorem mem_cands_label {sw : Bool} : ∀ {s : Stmt} {p : List PathFrame × Stmt
       obtain ⟨q, hq, rfl⟩ := h
       obtain ⟨l', h1, h2⟩ := mem_cands_label hq; exact ⟨l', h1, by simp [Stmt.labels, h2]⟩
     · simp at h
-  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .goto _ _, _, h => by simp [Stmt.cands] at h
+  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .trap, _, h | .goto _ _, _, h => by simp [Stmt.cands] at h
 
 /-- The scopes on the way to a labelled statement of `s`, and that
 statement's, bind slots that `s` binds, each once. -/
@@ -131,7 +131,7 @@ theorem mem_cands_binders {sw : Bool} : ∀ {s : Stmt} {p : List PathFrame × St
       obtain ⟨q, hq, rfl⟩ := h
       simpa [PathFrame.scopes, Stmt.binders] using mem_cands_binders hq
     · simp at h
-  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .goto _ _, _, h => by simp [Stmt.cands] at h
+  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .trap, _, h | .goto _ _, _, h => by simp [Stmt.cands] at h
 
 /-- A `goto`'s target has its label, through scopes of slots the body
 binds. -/
@@ -151,7 +151,7 @@ def Stmt.scopeCount : Stmt → Nat
   | .seq a b | .ite _ a b => Stmt.scopeCount a + Stmt.scopeCount b
   | .scope _ b => Stmt.scopeCount b + 1
   | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => Stmt.scopeCount b
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ => 0
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ => 0
 
 /-- The scopes on the way to a labelled statement are at most the
 statement's. -/
@@ -188,7 +188,7 @@ theorem mem_cands_scopeCount {sw : Bool} : ∀ {s : Stmt} {p : List PathFrame ×
       obtain ⟨q, hq, rfl⟩ := h
       simpa [PathFrame.scopes, Stmt.scopeCount] using mem_cands_scopeCount hq
     · simp at h
-  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .goto _ _, _, h => by simp [Stmt.cands] at h
+  | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .trap, _, h | .goto _ _, _, h => by simp [Stmt.cands] at h
 
 theorem find?_filter_of {α : Type} {p q : α → Bool} (hpq : ∀ x, p x = true → q x = true) :
     ∀ (l : List α), (l.filter q).find? p = l.find? p
