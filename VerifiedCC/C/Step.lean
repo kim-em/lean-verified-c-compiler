@@ -379,7 +379,8 @@ inductive Enter : Act → Mem → List PathFrame → Cont → Act → Mem → Co
 activation with a size: a jump that cannot enter them is undefined, as
 `Step.blockUB` is, not stuck. -/
 def PathSized (L : Linked) (a : Act) (fs : List PathFrame) : Prop :=
-  ∀ xs, PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv ∧ (sizeOf L.target lv.type.ty).isSome
+  ∀ xs, PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv ∧
+    (objSize L.target (L.comps a.unit) lv.type.ty).isSome
 
 /-- The value a parameter holds on entry (C11 6.9.1p10): the argument,
 of the type the caller passes (`Param.incoming`), converted as if by

@@ -102,6 +102,7 @@ theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
 theorem lowL_jf {X : ECtx} {e n code a n'} : LowL X e n code a n' → JFree code
   | .local _ | .global _ => .nil
   | .deref h => lowR_jf h
+  | .member h _ => (lowL_jf h).append (.instr _)
 theorem calleeR_jf {X : ECtx} {e n code c n'} : CalleeR X e n code c n' → JFree code
   | .direct _ _ => .nil
   | .indirect _ h => lowR_jf h
@@ -110,21 +111,21 @@ theorem lowArgs_jf {X : ECtx} {es n code vs n'} : LowArgs X es n code vs n' → 
   | .cons h hs => (lowR_jf h).append (lowArgs_jf hs)
 end
 
-theorem zeroR_jf {base : Expr .ptr} {es : Nat} {off k n cs n'} (h : ZeroR base es off k n cs n') : JFree cs := by
-  induction h with
-  | nil => exact .nil
-  | cons _ ho _ ih => exact ((offR_jf ho).append (.instr _)).append ih
+theorem zeroL_jf {base : Expr .ptr} {es : Nat} {k n cs n'} (h : ZeroL base es k n cs n') : JFree cs := by
+  cases h <;> rfl
 
 theorem lowI_jf {X : SCtx} {s ty i n st n'} (h : LowI X s ty i n st n') : st.jumpFree = true := by
   cases h with
   | store _ _ _ hl ho => exact (((lowR_jf hl).append (offR_jf ho)).append (.instr _)).seqJF
-  | zero _ _ ho hz => exact ((offR_jf ho).append (zeroR_jf hz)).seqJF
+  | zero _ _ ho hz => exact ((offR_jf ho).append (zeroL_jf hz)).seqJF
 
 theorem lowIs_jf {X : SCtx} {s ty steps n sts n'} (h : LowIs X s ty steps n sts n') : JFree sts := by
   induction h with
   | nil => exact .nil
   | cons hi _ ih =>
     simp only [JFree, List.all_cons, lowI_jf hi, Bool.true_and]; exact ih
+  | zrun _ _ _ _ ho hz _ ih =>
+    simp only [JFree, List.all_cons, ((offR_jf ho).append (zeroL_jf hz)).seqJF, Bool.true_and]; exact ih
 
 theorem condS_jf {X : SCtx} {c n sc cv n'} (h : CondS X c n sc cv n') : sc.jumpFree = true := by
   cases h with

@@ -402,9 +402,14 @@ theorem LowI.noLb {X : SCtx} {sl ty i n st n'} : LowI X sl ty i n st n' → LowI
   | .store h₁ h₂ h₃ h₄ h₅ => .store h₁ h₂ h₃ h₄ h₅
   | .zero h₁ h₂ h₃ h₄ => .zero h₁ h₂ h₃ h₄
 
+theorem ZRun.noLb {X : SCtx} {ty} : ∀ {off es zs K}, ZRun X ty off es zs K → ZRun X.noLb ty off es zs K
+  | _, _, _, _, .nil => .nil
+  | _, _, _, _, .cons h₁ h₂ hs => .cons h₁ h₂ hs.noLb
+
 theorem LowIs.noLb {X : SCtx} {sl ty} : ∀ {is n sts n'}, LowIs X sl ty is n sts n' → LowIs X.noLb sl ty is n sts n'
   | _, _, _, _, .nil => .nil
   | _, _, _, _, .cons h hs => .cons h.noLb hs.noLb
+  | _, _, _, _, .zrun h₁ h₂ h₃ h₄ h₅ h₆ hs => .zrun h₁ h₂ h₃ h₄.noLb h₅ h₆ hs.noLb
 
 /-- The inversion property of a statement. -/
 def SInv (X : SCtx) (st : Ast.Stmt) : Prop :=

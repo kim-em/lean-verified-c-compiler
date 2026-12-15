@@ -157,7 +157,7 @@ theorem enter_good {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Ac
     intro B t stk hp hk hm hact
     have af := allocLocals_facts hal hm.1
     have hm₁ : MemOK L m₁ (Cont.endBlock bs k).scopes stk := hm.enter af.minv af.keep af.nodup af.fresh af.live
-    have hact₁ : ActOK L a₁ m₁ := ⟨by rw [af.body]; exact hact.sizes, af.boundOK hact.bound⟩
+    have hact₁ : ActOK L a₁ m₁ := ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK hact.bound⟩
     have hk₁ : GoodK P a₁ (xs ++ B) (.endBlock bs k) :=
       ⟨xs, B, rfl, af.bound, hk.congr af.body af.fn fun x hx => af.other x fun h => hp.1 x h hx⟩
     obtain ⟨hm', hact', hu, hb, hf, rest⟩ := ih (hp.2.2.congr af.body af.fn) hk₁ hm₁ hact₁

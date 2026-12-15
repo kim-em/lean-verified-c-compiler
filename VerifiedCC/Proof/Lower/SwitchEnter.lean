@@ -57,7 +57,7 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
     (hp : PathR X fs fs' Y) :
     ∀ {a : C.Act} {a' : Lc.Act} {m mL : C.Mem} {k : C.Cont} {K : Lc.Cont} {a₂' : Lc.Act} {mL₂ : C.Mem}
       {K₂ : Lc.Cont},
-      SlotsOK L.target X.E.slotOf a'.fn.slots a → SlotR X.E.slotOf a'.slots a.locals →
+      SlotsOK L.target (L.comps a.unit) X.E.slotOf a'.fn.slots a → SlotR X.E.slotOf a'.slots a.locals →
       (∀ xs, C.PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv) → MemEq m mL →
       LowK X k (kflat K).1 (kflat K).2 → Lc.Enter a' mL fs' K a₂' mL₂ K₂ →
       ∃ a₂ m₂ k₂, C.Enter L a m fs k a₂ m₂ k₂ ∧ SlotR X.E.slotOf a₂'.slots a₂.locals ∧ a₂.fn = a.fn ∧
@@ -93,7 +93,7 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
     have hk' : LowK X (.endBlock bs k) (kflat (.scope bs K)).1 (kflat (.scope bs K)).2 := .endBlock hk
     obtain ⟨a₂, m₂, k₂, he', hr₂, hfn₂, hbd₂, hu₂, hm₂, hk₂⟩ :=
       ih (a := a₁) (a' := { a' with slots := σ₁ }) (m := m₁.withExt m.extDefs) (mL := m₁)
-        (hok.congr hbd) hr₁ (fun ys hy x hx => by
+        (by rw [hu]; exact hok.congr hbd) hr₁ (fun ys hy x hx => by
           rw [localVar_congr hbd]; exact hlv ys (List.mem_cons_of_mem _ hy) x hx) rfl hk' he
     exact ⟨a₂, m₂, k₂, .block hal'' he', hr₂, hfn₂.trans hfn, hbd₂.trans hbd, hu₂.trans hu, hm₂, hk₂⟩
   | loopWhile ht hb _ ih =>
@@ -143,7 +143,7 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
 theorem enterR_c {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.PathFrame} {Y : SCtx}
     (hp : PathR X fs fs' Y) :
     ∀ {a : C.Act} {a' : Lc.Act} {m mL : C.Mem} {k : C.Cont} {K : Lc.Cont} {a₂ : C.Act} {m₂ : C.Mem} {k₂ : C.Cont},
-      SlotsOK L.target X.E.slotOf a'.fn.slots a → MemEq m mL → C.Enter L a m fs k a₂ m₂ k₂ →
+      SlotsOK L.target (L.comps a.unit) X.E.slotOf a'.fn.slots a → MemEq m mL → C.Enter L a m fs k a₂ m₂ k₂ →
       ∃ a₂' mL₂ K₂, Lc.Enter a' mL fs' K a₂' mL₂ K₂ := by
   induction hp with
   | nil => intros; exact ⟨_, _, _, .nil⟩
@@ -164,9 +164,9 @@ theorem enterR_c {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List L
     have hal' := allocLocals_withExt hal mL.extDefs
     rw [hm] at hal'
     obtain ⟨σ', h'⟩ := allocLocals_allocSlots (σ := a'.slots) hal' hok hxs
-    obtain ⟨_, hbd, _⟩ := allocLocals_keeps hal
+    obtain ⟨_, hbd, hu⟩ := allocLocals_keeps hal
     obtain ⟨a₂', mL₂, K₂, he'⟩ := ih (a' := { a' with slots := σ' }) (mL := m₁.withExt mL.extDefs) (K := .scope bs K)
-      (hok.congr hbd) (MemEq.of_withExt m₁ m₁.extDefs mL.extDefs) he
+      (by rw [hu]; exact hok.congr hbd) (MemEq.of_withExt m₁ m₁.extDefs mL.extDefs) he
     exact ⟨a₂', mL₂, K₂, .scope h' he'⟩
   | loopWhile _ _ _ ih =>
     intro a a' m mL k K a₂ m₂ k₂ hok hm he

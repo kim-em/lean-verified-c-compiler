@@ -45,8 +45,9 @@ theorem done_switch (hS : Setting ps us) {i S K a' stk' m' e body k a stk m l t'
     obtain ⟨rfl, hK⟩ := cfg_consD hT hns
     subst hK hB
     have hk' : LowK X k (kflat K).1 (kflat K).2 := hk
-    have hok : SlotsOK (srcL ps).target X.switchBody.E.slotOf a'.fn.slots a := by
-      rw [hS.units.target]; show SlotsOK _ X.E.slotOf _ _; rw [hx.ctx]; exact hx.act.ok
+    have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) X.switchBody.E.slotOf a'.fn.slots a := by
+      rw [hS.units.target, CStep.comps_of_unit hx.act.prog]; show SlotsOK _ _ X.E.slotOf _ _
+      rw [hx.ctx]; exact hx.act.ok
     have hr : SlotR X.switchBody.E.slotOf a'.slots a.locals := by
       show SlotR X.E.slotOf _ _; rw [hx.ctx]; exact hx.act.slots
     -- The value C reaches is the lowered integer's.
