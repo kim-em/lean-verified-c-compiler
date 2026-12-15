@@ -119,13 +119,13 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled))
   | _ => die s!"lean-cc: {i.path}: not a compilable input"
 
 /-- Refuse to check C while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES`
-is set: the frontend's host preprocessor inherits the environment, so it
-would write (append to) the file named there, outside any plan. -/
+is set, to any value (`depEnvSet`, the frontend's own guard; issue #65):
+the frontend's host preprocessor inherits the environment, so it would
+write (append to) the file named there, outside any plan, or fail on an
+empty name. -/
 def checkDepEnv : IO Unit := do
-  for v in depEnvVars do
-    if let some val ← IO.getEnv v then
-      unless val.isEmpty do
-        die s!"lean-cc: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which lean-cc does not plan or check; it is not supported with C input (unset it, or use -MD/-MF)"
+  if let some v ← depEnvSet then
+    die s!"lean-cc: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which lean-cc does not plan or check; it is not supported with C input (unset it, or use -MD/-MF)"
 
 /-- What compiling C is known to refuse, checked before any step runs
 (`build`'s `preflight`), so that no host step writes a file for an

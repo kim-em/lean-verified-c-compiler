@@ -993,9 +993,12 @@ def lookupTableErrors (strs : Section) : R Unit := do
         let off := f.secWord s (p + k) 4
         name nm off
         -- glibc's `_dl_check_map_versions` looks the object `vn_file` names
-        -- up among the loaded dependencies and stops before `e_entry` when
-        -- there is none (PR 21's eleventh review): it must be one of the
-        -- `DT_NEEDED` entries, by name.
+        -- up and stops before `e_entry` when there is none (PR 21's
+        -- eleventh review). glibc finds it among the objects loaded in the
+        -- namespace and then on the dependency search list, so it need not
+        -- be one of this file's own `DT_NEEDED` entries; requiring that it
+        -- is one, by name, is a conservative restriction of this check, not
+        -- a condition of the loader (issue #65).
         -- A name with a dynamic string token (`$ORIGIN`, `$LIB`,
         -- `$PLATFORM`, braced or not: `hasDst`) is expanded before its
         -- object is loaded, and the object is known by the expansion,
