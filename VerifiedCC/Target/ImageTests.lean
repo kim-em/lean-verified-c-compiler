@@ -84,7 +84,14 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
 * `call_target_fast` (issue #70): `imageProblems` checks our branches in
   one pass (`callTargetProblemsFast`), which agrees with
   `callTargetProblems` on the fixtures and reports exactly the two bad
-  calls of a program of 20000 functions.
+  calls of a program of 20000 functions, and of a program of none;
+* `check_fast` (issue #94): `checkFile` runs the one-pass image check,
+  relocation check and read-back, which agree with the specifications on
+  the fixture and its corrupted images and listings, and pass a program
+  of 20000 functions;
+* `call_target_index` (issue #95): the index of the directives at each
+  address has one entry per run (20000 labels at one address), and a
+  program with no direct branch of ours builds no index.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -743,9 +750,26 @@ def manyCalls (n : Nat) : Linked :=
       [⟨.instr (ImageUnits.callOff "f0" 1), 5⟩, ⟨.instr (ImageUnits.callTo "nosuch"), 5⟩] }]
     externs := [], exported := [], envRet := "" }
 
-/-- What `callTargetProblems (manyCalls n)` reports. -/
+/-- What `callTargetProblems (manyCalls n)` reports: with no function,
+`f0` has no address either (issue #95). -/
 def manyCallsWant (n : Nat) : List Problem :=
-  [.callTarget (0x401000 + 5 * n) ["f0"] (some 0x401001), .callTarget (0x401000 + 5 * n + 5) ["nosuch"] none]
+  [.callTarget (0x401000 + 5 * n) ["f0"] (if n = 0 then none else some 0x401001),
+    .callTarget (0x401000 + 5 * n + 5) ["nosuch"] none]
+
+/-- `n` labels `a{i}` at `0x401000`, then a `call a{n-1}` there and a
+`ret`: two runs of directives at one address (issue #95). -/
+def aliased (n : Nat) : Linked :=
+  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+      ((List.range n).map fun i => ⟨.label s!"a{i}", 0⟩) ++
+      [⟨.instr (ImageUnits.callTo s!"a{n - 1}"), 5⟩, ⟨.instr ImageUnits.retI, 1⟩] }]
+    externs := [], exported := [], envRet := "" }
+
+/-- `main: ret` of ours, and a foreign `.rodata` piece of `n` labels: no
+direct branch (issue #95). -/
+def noBranch (n : Nat) : Linked :=
+  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
+      { foreign := true, kind := .rodata, base := 0x402000, dirs := (List.range n).map fun i => ⟨.label s!"d{i}", 0⟩ }]
+    externs := [], exported := [], envRet := "" }
 
 /-- `imageProblems` checks our branches with `callTargetProblemsFast`
 (one layout of the program, hash maps of its labels and of the directives
@@ -766,6 +790,92 @@ theorem call_target_fast : True := by
   run_tac expectEq (callTargetProblems (manyCalls 30)) (manyCallsWant 30)
   run_tac expectEq (callTargetProblemsFast (manyCalls 30)) (manyCallsWant 30)
   run_tac expectEq (callTargetProblemsFast (manyCalls 20000)) (manyCallsWant 20000)
+  run_tac expectEq (callTargetProblems (manyCalls 0)) (manyCallsWant 0)
+  run_tac expectEq (callTargetProblemsFast (manyCalls 0)) (manyCallsWant 0)
+  trivial
+
+/-- Issue #95: the index of the directives at each address has one entry
+per run, not per directive (`startsAt`: two for `aliased n`, however many
+labels share the call's address), and the call to the last of 20000
+aliased labels passes; with no direct branch in our pieces
+(`hasBranches`), `callTargetProblemsFast` builds no index and reports
+nothing. -/
+theorem call_target_index : True := by
+  run_tac expectEq ((startsAt (aliased 3).exe.withAddresses).map (·.1)) [0x401000, 0x401005]
+  run_tac expectEq ((startsAt (aliased 3).exe.withAddresses).map (·.2.length)) [4, 1]
+  run_tac expectEq (startsAt (aliased 20000).exe.withAddresses).length 2
+  run_tac expectEq (callTargetProblems (aliased 3)) []
+  run_tac expectEq (callTargetProblemsFast (aliased 20000)) []
+  run_tac expectEq (hasBranches (noBranch 3), hasBranches (aliased 1), hasBranches (manyCalls 0)) (false, true, true)
+  run_tac expectEq (callTargetProblemsFast (noBranch 20000)) []
+  run_tac do
+    let some v := (← Lean.getConstInfo ``callTargetProblemsFast).value? | Lean.throwError "no value"
+    expectEq (v.getUsedConstants.contains ``hasBranches) true
+  trivial
+
+/-! ### The image check in one pass (issue #94) -/
+
+/-- `n` functions of ours, the `i`th a label `f{i}` and a
+`call f{(7i + 3) % n}`, then a `ret`. -/
+def callChain (n : Nat) : Linked :=
+  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+      ((List.range n).flatMap fun i =>
+        [⟨.label s!"f{i}", 0⟩, ⟨.instr (ImageUnits.callTo s!"f{(7 * i + 3) % n}"), 5⟩]) ++
+      [⟨.instr ImageUnits.retI, 1⟩] }]
+    externs := [], exported := [], envRet := "" }
+
+/-- The code bytes of `callChain n`: each instruction encoded near and
+resolved at its address by the model. -/
+def callChainBytes (n : Nat) : List UInt8 :=
+  let L := callChain n
+  let M := modelOfMap (labelMap L)
+  (L.pieces.flatMap fun p => addrsOf p.base p.dirs).flatMap fun (a, d) => match d.directive with
+    | .instr i => match X86Asm.Encode.encode i .near with
+      | .ok f => match f.resolve M.symValue a M.modValue with
+        | .ok bs => bs
+        | .error _ => []
+      | .error _ => []
+    | _ => []
+
+/-- The image of `callChain n`: its code alone, in `.text`. -/
+def callChainImage (n : Nat) : RawImage :=
+  let text : RawSection := { name := ".text", addr := 0x401000, size := 5 * n + 1, exec := true, bytes := ⟨(callChainBytes n).toArray⟩ }
+  { sections := [text], symbols := [] }
+
+/-- `checkFile` runs the one-pass checks (`checkFast`, `relocProblemsFast`,
+`readBackProblemsFast`), not the specifications (`LinkCheck.check`,
+`relocProblems`, `readBackProblems`), which `checkFast_eq`,
+`relocProblemsFast_eq` and `readBackProblemsFast_eq` prove them equal to;
+these build the labels' hash map once (`labelMap`, `modelOfMap`) and
+number the directives in one pass (`addrsOf`).
+They agree with the specifications on the fixture, its corrupted images
+and listings, and a program of 3 functions, and pass a program of 20000
+functions, read back by the decoder. -/
+theorem check_fast : True := by
+  run_tac do
+    let some v := (← Lean.getConstInfo ``checkFile).value? | Lean.throwError "no value"
+    let c := v.getUsedConstants
+    expectEq ([``checkFast, ``relocProblemsFast, ``readBackProblemsFast].map c.contains) [true, true, true]
+    expectEq ([``LinkCheck.check, ``relocProblems, ``readBackProblems].map c.contains) [false, false, false]
+  run_tac do
+    for n in [``checkFast, ``decodeErrorsFast, ``disasmErrorsFast] do
+      let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
+      let c := v.getUsedConstants
+      expectEq (n, [``labelMap, ``modelOfMap, ``addrsOf].map c.contains) (n, [true, true, true])
+  run_tac expectEq (checkFast fixtureL image) (check fixtureL image)
+  run_tac expectEq (checkFast fixtureL (withText 7 0x0d)) (check fixtureL (withText 7 0x0d))
+  run_tac expectEq (checkFast fixtureL (withText 7 0x0d)).isEmpty false
+  run_tac expectEq (decodeErrorsFast fixtureL (withText 7 0x0d)) (decodeErrors fixtureL (withText 7 0x0d))
+  run_tac expectEq (decodeErrorsFast fixtureL (withText 0 0xc3)) (decodeErrors fixtureL (withText 0 0xc3))
+  run_tac expectEq (disasmErrorsFast fixtureL image okListing) (disasmErrors fixtureL image okListing)
+  run_tac expectEq (disasmErrorsFast fixtureL image rcxListing) (disasmErrors fixtureL image rcxListing)
+  run_tac expectEq (disasmErrorsFast fixtureL image targetListing) (disasmErrors fixtureL image targetListing)
+  run_tac expectEq (check (callChain 3) (callChainImage 3)) []
+  run_tac expectEq (checkFast (callChain 3) (callChainImage 3)) []
+  run_tac expectEq (decodeErrors (callChain 3) (callChainImage 3)) []
+  run_tac expectEq (decodeErrorsFast (callChain 3) (callChainImage 3)) []
+  run_tac expectEq (checkFast (callChain 20000) (callChainImage 20000)) []
+  run_tac expectEq (decodeErrorsFast (callChain 20000) (callChainImage 20000)) []
   trivial
 
 /-- Only the two-byte `nop`'s `xchg %ax,%ax` passes for a `nop`: not

@@ -6677,11 +6677,57 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("exportProblems L ++ callTargetProblemsFast L ++", "exportProblems L ++ callTargetProblems L ++")],
          test=(IMGTESTS, "call_target_fast")),
-    dict(id="i70-fast-fetch-any",
-         what="callTargetProblemsFast: a destination passes whatever the directives at its address",
+]
+
+# --- Issue #95 (Codex on PR #93): the per-address index has one entry per
+# run, and no index is built without a direct branch of ours
+# (docs/design/MUTATIONS.md, *Issue 95*).
+MUTATIONS += [
+    dict(id="i95-index-eager",
+         what="callTargetProblemsFast: the index is built even when our pieces have no direct branch",
          file=IMGCHECK,
-         hunks=[("(fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)", "(fun _ => true)")],
-         test=(IMGCHECK, "callTargetProblemsFast_eq")),
+         hunks=[("  if hasBranches L then\n    let ws := L.exe.withAddresses", "  if true then\n    let ws := L.exe.withAddresses")],
+         test=(IMGTESTS, "call_target_index")),
+    dict(id="i95-has-branches-any",
+         what="hasBranches: a label of ours counts as a direct branch",
+         file=IMGCHECK,
+         hunks=[("    | .instr i => !(branchDestsWith (fun _ => none) 0 0 i).isEmpty\n    | _ => false",
+                 "    | .instr i => !(branchDestsWith (fun _ => none) 0 0 i).isEmpty\n    | _ => true")],
+         test=(IMGTESTS, "call_target_index")),
+]
+
+# --- Issue #94: the image check, the relocation check and the read-back
+# in one pass (`Target/ImageFast.lean`; docs/design/MUTATIONS.md,
+# *Issue 94*).
+IMGFAST = "VerifiedCC/Target/ImageFast.lean"
+MUTATIONS += [
+    dict(id="i94-check-slow",
+         what="checkFile: the image check by the quadratic LinkCheck.check, not checkFast",
+         file=IMGCHECK,
+         hunks=[("ps ++ (checkFast L R).map .image ++", "ps ++ (check L R).map .image ++")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i94-reloc-slow",
+         what="checkFile: the relocations checked by relocProblems, a piece's size summed for each relocation",
+         file=IMGCHECK,
+         hunks=[("++ relocProblemsFast f L ++", "++ relocProblems f L ++")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i94-readback-slow",
+         what="checkFile: the read-back by the quadratic readBackProblems, not readBackProblemsFast",
+         file=IMGCHECK,
+         hunks=[("++ readBackProblemsFast L R listing ++", "++ readBackProblems L R listing ++")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i94-check-relayout",
+         what="checkFast: the model's own symbol values (a layout for each lookup), not the label map's",
+         file=IMGFAST,
+         hunks=[("  let M := modelOfMap (labelMap L)\n  sectionErrors L R",
+                 "  let M := L.model\n  sectionErrors L R")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i94-decode-withaddrs",
+         what="decodeErrorsFast: the directives numbered by the quadratic Piece.withAddrs, not addrsOf",
+         file=IMGFAST,
+         hunks=[("decodeErrorsWith R (ourInstrsWith L fun p => addrsOf p.base p.dirs)",
+                 "decodeErrorsWith R (ourInstrsWith L Piece.withAddrs)")],
+         test=(IMGTESTS, "check_fast")),
 ]
 
 def module_of(path):

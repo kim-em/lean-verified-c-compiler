@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.Elf
-import VerifiedCC.Target.Disasm
+import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.Open
 import VerifiedAsm.Program.Print
 import VerifiedAsm.Program.Check
@@ -480,12 +480,26 @@ only for allocated sections: PR 18's first and third reviews), except
 those of a relocation section of a section that is not loaded
 (`unloadedRelocs`: a debug section, which `ld` may place at the address
 of our code; PR 18's fifth review). -/
-def relocProblems (f : Elf.File) (L : Linked) : List Problem :=
-  let ours := L.pieces.filter (!·.foreign)
+def relocProblemsWith (f : Elf.File) (inOurs : Nat → Bool) : List Problem :=
   ((f.relocs.filter (!unloadedRelocs f ·)).flatMap (·.relocs)).filterMap fun r =>
-    if ours.any (fun p => p.base ≤ r.offset && r.offset < p.hi) && !staticRelocTypes.contains r.type then
+    if inOurs r.offset && !staticRelocTypes.contains r.type then
       some (.reloc r.offset r.type)
     else none
+
+/-- `relocProblemsWith` with a relocation in our pieces when its offset
+is in one of them. -/
+def relocProblems (f : Elf.File) (L : Linked) : List Problem :=
+  let ours := L.pieces.filter (!·.foreign)
+  relocProblemsWith f fun o => ours.any fun p => p.base ≤ o && o < p.hi
+
+/-- `relocProblems` with our pieces' ranges computed once, not for each
+relocation (issue #94). -/
+def relocProblemsFast (f : Elf.File) (L : Linked) : List Problem :=
+  let ours := (L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi)
+  relocProblemsWith f fun o => ours.any fun (lo, hi) => lo ≤ o && o < hi
+
+theorem relocProblemsFast_eq (f : Elf.File) (L : Linked) : relocProblemsFast f L = relocProblems f L := by
+  simp only [relocProblemsFast, relocProblems, List.any_map]; rfl
 
 /-- The read-back problems: the decoder's and the independent
 disassembler's (`listing`: `objdump`'s output for the file,
@@ -493,6 +507,16 @@ disassembler's (`listing`: `objdump`'s output for the file,
 def readBackProblems (L : Linked) (R : RawImage) (listing : String) : List Problem :=
   (Disasm.decodeErrors L R).map (fun (a, w) => .decode a w) ++
     (Disasm.disasmErrors L R listing).map fun (a, w) => .disasm a w
+
+/-- `readBackProblems` in one pass (`decodeErrorsFast`, `disasmErrorsFast`;
+issue #94). -/
+def readBackProblemsFast (L : Linked) (R : RawImage) (listing : String) : List Problem :=
+  (decodeErrorsFast L R).map (fun (a, w) => .decode a w) ++
+    (disasmErrorsFast L R listing).map fun (a, w) => .disasm a w
+
+theorem readBackProblemsFast_eq (L : Linked) (R : RawImage) (listing : String) :
+    readBackProblemsFast L R listing = readBackProblems L R listing := by
+  rw [readBackProblemsFast, readBackProblems, decodeErrorsFast_eq, disasmErrorsFast_eq]
 
 /-- **The boundary's addresses** (`X64.Boundary`'s `extAddr`, `extInj`
 and `extRet`, and executable): every foreign function our units may call
@@ -643,94 +667,125 @@ searches it, as does `fetchOk` (`directivesAtAddress`), and
 is quadratic in the size of the image. `callTargetProblemsFast` lays the
 program out once, indexes its labels and the directives at each address
 in hash maps (the first of each, as the searches find), and numbers each
-piece's directives in one pass; `callTargetProblemsFast_eq` proves it
+piece's directives in one pass (`ofFirst`, `labelsAt` and `addrsFrom`
+are in `Target/ImageFast.lean`); `callTargetProblemsFast_eq` proves it
 equal to `callTargetProblems`, which `imageProblems` therefore need not
 call. -/
 
-/-- The map from each key of `l` to its first value. -/
-def ofFirst {α β : Type} [BEq α] [Hashable α] (l : List (α × β)) : Std.HashMap α β :=
-  l.foldl (fun m (k, v) => m.insertIfNew k v) ∅
-
-theorem ofFirst_go {α β : Type} [BEq α] [Hashable α] [LawfulBEq α] [LawfulHashable α] :
-    ∀ (l : List (α × β)) (m : Std.HashMap α β) (k : α),
-      (l.foldl (fun m (k, v) => m.insertIfNew k v) m)[k]? = (m[k]?).or ((l.find? (·.1 == k)).map (·.2))
-  | [], m, k => by simp
-  | (k', v) :: l, m, k => by
-    rw [List.foldl_cons, ofFirst_go l, Std.HashMap.getElem?_insertIfNew]
-    by_cases h : k' = k
-    · subst h
-      by_cases hm : k' ∈ m <;> simp [hm]
-    · simp [h]
-
-theorem ofFirst_get {α β : Type} [BEq α] [Hashable α] [LawfulBEq α] [LawfulHashable α] (l : List (α × β)) (k : α) :
-    (ofFirst l)[k]? = (l.find? (·.1 == k)).map (·.2) := by
-  simp [ofFirst, ofFirst_go]
-
-/-- The labels of the laid-out directives `ws`, with their addresses, in
-order. -/
-def labelsAt (ws : List (Kraken.Addressable Directive)) : List (Label × Int64) :=
-  ws.filterMap fun x => match x.directive with
-    | .label l => some (l, x.addr)
-    | _ => none
-
-theorem labelsAt_find (l : Label) : ∀ ws : List (Kraken.Addressable Directive),
-    ((labelsAt ws).find? (·.1 == l)).map (·.2) =
-      ws.findSome? (fun x => if x.directive.isLabel l then some x.addr else none)
+/-- Dropping the elements where `q` holds, then those where `p` holds,
+drops those where `p` holds, when `q` implies `p`. -/
+theorem dropWhile_dropWhile {α : Type} {p q : α → Bool} (h : ∀ y, q y = true → p y = true) :
+    ∀ l : List α, (l.dropWhile q).dropWhile p = l.dropWhile p
   | [] => rfl
-  | x :: ws => by
-    have ih := labelsAt_find l ws
-    simp only [labelsAt, List.filterMap_cons, List.findSome?_cons] at ih ⊢
-    cases hd : x.directive with
-    | label l' =>
-      by_cases h : l' = l
-      · subst h; simp [Kraken.Directive.isLabel]
-      · simpa [Kraken.Directive.isLabel, h] using ih
-    | _ => simpa [Kraken.Directive.isLabel] using ih
+  | y :: l => by
+    by_cases hq : q y = true
+    · simp only [List.dropWhile_cons, hq, h y hq, ite_true]; exact dropWhile_dropWhile h l
+    · simp [List.dropWhile_cons, hq]
 
-/-- For each laid-out directive of `ws`, its address and the run of
-directives from it at that address. -/
-def startsAt : List (Kraken.Addressable Directive) → List (Int64 × List SDir)
+theorem dropWhile_lt {x : Kraken.Addressable Directive} {xs : List (Kraken.Addressable Directive)} :
+    ((x :: xs).dropWhile (·.addr = x.addr)).length < (x :: xs).length := by
+  simp only [List.dropWhile_cons, decide_true, ite_true, List.length_cons]
+  exact Nat.lt_succ_of_le (List.dropWhile_suffix _).length_le
+
+/-- The runs of laid-out directives of `ws` at one address, each with its
+address, in order: one entry per run (issue #95: not one per directive,
+which costs the square of a run's length, for example many labels at one
+address). -/
+def runsAt (ws : List (Kraken.Addressable Directive)) : List (Int64 × List SDir) :=
+  match ws with
   | [] => []
-  | x :: xs => (x.addr, ((x :: xs).takeWhile (·.addr = x.addr)).map (·.toSized)) :: startsAt xs
+  | x :: xs => (x.addr, ((x :: xs).takeWhile (·.addr = x.addr)).map (·.toSized)) ::
+      runsAt ((x :: xs).dropWhile (·.addr = x.addr))
+termination_by ws.length
+decreasing_by exact dropWhile_lt
 
-theorem startsAt_find (pc : Int64) : ∀ ws : List (Kraken.Addressable Directive),
-    (((startsAt ws).find? (·.1 == pc)).map (·.2)).getD [] =
-      ((ws.dropWhile (·.addr ≠ pc)).takeWhile (·.addr = pc)).map (·.toSized)
-  | [] => rfl
-  | x :: ws => by
+/-- `runsAt ws`, after the entries `acc` (in reverse), without stack growth
+(issue #95). -/
+def startsAtGo (ws : List (Kraken.Addressable Directive)) (acc : List (Int64 × List SDir)) :
+    List (Int64 × List SDir) :=
+  match ws with
+  | [] => acc.reverse
+  | x :: xs => startsAtGo ((x :: xs).dropWhile (·.addr = x.addr))
+      ((x.addr, ((x :: xs).takeWhile (·.addr = x.addr)).map (·.toSized)) :: acc)
+termination_by ws.length
+decreasing_by exact dropWhile_lt
+
+/-- For each run of laid-out directives of `ws` at one address, its
+address and the run. -/
+def startsAt (ws : List (Kraken.Addressable Directive)) : List (Int64 × List SDir) := startsAtGo ws []
+
+theorem startsAtGo_eq (ws : List (Kraken.Addressable Directive)) (acc : List (Int64 × List SDir)) :
+    startsAtGo ws acc = acc.reverse ++ runsAt ws := by
+  match ws with
+  | [] => simp [startsAtGo, runsAt]
+  | x :: xs =>
+    rw [startsAtGo, runsAt, startsAtGo_eq]
+    simp
+termination_by ws.length
+decreasing_by exact dropWhile_lt
+
+theorem runsAt_find (pc : Int64) (ws : List (Kraken.Addressable Directive)) :
+    (((runsAt ws).find? (·.1 == pc)).map (·.2)).getD [] =
+      ((ws.dropWhile (·.addr ≠ pc)).takeWhile (·.addr = pc)).map (·.toSized) := by
+  match ws with
+  | [] => simp [runsAt]
+  | x :: xs =>
     by_cases h : x.addr = pc
-    · subst h; simp [startsAt]
-    · simpa [startsAt, h] using startsAt_find pc ws
+    · subst h; rw [runsAt]; simp
+    · rw [runsAt]
+      have hb : (x.addr == pc) = false := by simpa using h
+      simp only [List.find?_cons, hb]
+      rw [runsAt_find pc, dropWhile_dropWhile]
+      intro y hy
+      simp only [decide_eq_true_eq] at hy
+      simp [hy, h]
+termination_by ws.length
+decreasing_by exact dropWhile_lt
 
-/-- Each directive with its address, from `a`. -/
-def addrsFrom : Nat → List SDir → List (Nat × SDir)
-  | _, [] => []
-  | a, d :: ds => (a, d) :: addrsFrom (a + d.size) ds
+theorem startsAt_find (pc : Int64) (ws : List (Kraken.Addressable Directive)) :
+    (((startsAt ws).find? (·.1 == pc)).map (·.2)).getD [] =
+      ((ws.dropWhile (·.addr ≠ pc)).takeWhile (·.addr = pc)).map (·.toSized) := by
+  rw [startsAt, startsAtGo_eq]; simpa using runsAt_find pc ws
 
-theorem withAddrs_fold : ∀ (ds : List SDir) (acc : List (Nat × SDir)) (a : Nat),
-    (ds.foldl (fun (acc : List (Nat × SDir) × Nat) d => (acc.1 ++ [(acc.2, d)], acc.2 + d.size)) (acc, a)).1 =
-      acc ++ addrsFrom a ds
-  | [], acc, a => by simp [addrsFrom]
-  | d :: ds, acc, a => by
-    simp only [List.foldl_cons, addrsFrom]
-    rw [withAddrs_fold ds]; simp
+/-- Some instruction of our pieces has a direct branch (`branchDestsWith`
+gives it a destination, whatever the labels' addresses). -/
+def hasBranches (L : Linked) : Bool :=
+  (L.pieces.filter (!·.foreign)).any fun p => p.dirs.any fun d => match d.directive with
+    | .instr i => !(branchDestsWith (fun _ => none) 0 0 i).isEmpty
+    | _ => false
 
-theorem withAddrs_eq (p : Piece) : p.withAddrs = addrsFrom p.base p.dirs := by
-  simp only [Piece.withAddrs]; rw [withAddrs_fold]; simp
+theorem branchDestsWith_nil {addr : Label → Option Int64} {lo hi : Int64} {i : Instr}
+    (h : branchDestsWith (fun _ => none) 0 0 i = []) : branchDestsWith addr lo hi i = [] := by
+  unfold branchDestsWith at h ⊢
+  split <;> simp_all
+
+/-- With no direct branch in our pieces, nothing is refused. -/
+theorem callTargetProblems_of_not_hasBranches {L : Linked} (h : hasBranches L = false) :
+    callTargetProblems L = [] := by
+  simp only [hasBranches, List.any_eq_false, Bool.not_eq_true] at h
+  simp only [callTargetProblems, callTargetProblemsWith, List.flatMap_eq_nil_iff]
+  intro p hp x hx
+  rw [withAddrs_eq] at hx
+  have hx2 := h p hp x.2 (mem_addrsFrom hx)
+  split
+  · next i hi =>
+    rw [hi] at hx2
+    simp only [Bool.not_eq_false', List.isEmpty_iff] at hx2
+    rw [branchDestsWith_nil hx2]; rfl
+  · rfl
 
 /-- `callTargetProblems` in one pass: the program laid out once, its
-labels and the directives at each address in hash maps. -/
+labels and the directives at each address in hash maps; nothing (no
+layout, no index) when our pieces have no direct branch (issue #95). -/
 def callTargetProblemsFast (L : Linked) : List Problem :=
-  let ws := L.exe.withAddresses
-  let labels := ofFirst (labelsAt ws)
-  let starts := ofFirst (startsAt ws)
-  let hull := L.hull .text
-  callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
-    fun p => addrsFrom p.base p.dirs
-
-theorem fastAddr_eq (L : Linked) (l : Label) : (ofFirst (labelsAt L.exe.withAddresses))[l]? = L.addr l := by
-  rw [ofFirst_get, labelsAt_find]
-  exact Linked.labelFrom_eq l L.exe.program L.exe.startAddr L.exe.resolve?
+  if hasBranches L then
+    let ws := L.exe.withAddresses
+    let labels := ofFirst (labelsAt ws)
+    let starts := ofFirst (startsAt ws)
+    let hull := L.hull .text
+    callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
+      fun p => addrsFrom p.base p.dirs
+  else []
 
 theorem fastFetch_eq (L : Linked) (pc : Int64) :
     fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc = fetchOk L pc := by
@@ -743,8 +798,11 @@ theorem callTargetProblemsFast_eq (L : Linked) : callTargetProblemsFast L = call
   have hf : (fun pc => fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
       fetchOk L := funext (fastFetch_eq L)
   have hw : (fun p : Piece => addrsFrom p.base p.dirs) = Piece.withAddrs := funext fun p => (withAddrs_eq p).symm
-  simp only [callTargetProblemsFast, callTargetProblems]
-  rw [ha, hf, hw]
+  unfold callTargetProblemsFast
+  split
+  · simp only [callTargetProblems]
+    rw [ha, hf, hw]
+  · next hb => exact (callTargetProblems_of_not_hasBranches (by simpa using hb)).symm
 
 /-- **No piece of the program at address 0** (PR 21's third review): the
 static half of `Link.LinkLoaded.pieces` (the loader maps nothing at 0,
@@ -920,7 +978,12 @@ it and the startup symbol `start` the entry point must be (none: no
 startup contract): every problem found; `[]` when the image is the linked program of our
 units and the declared foreign components. With the source interface
 `iface` of our units (`Open.ifaceOf`, given for C units, `--c-unit`), the
-foreign definitions of their declarations fit (`ifaceProblems`). -/
+foreign definitions of their declarations fit (`ifaceProblems`). It runs
+the one-pass versions of the image check, the relocation check and the
+read-back (`checkFast`, `relocProblemsFast`, `readBackProblemsFast`;
+issue #94), proved equal to `LinkCheck.check`, `relocProblems` and
+`readBackProblems`, in whose terms `checkFile_nil` states what a passing
+check establishes. -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) : List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
@@ -928,7 +991,7 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
   | .ok (f, R) =>
     match model f R units foreign envRet with
     | .error ps => ps
-    | .ok (ps, L) => ps ++ (check L R).map .image ++ relocProblems f L ++ readBackProblems L R listing ++
+    | .ok (ps, L) => ps ++ (checkFast L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast L R listing ++
         imageProblems f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
@@ -1226,6 +1289,9 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
         obtain ⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩ := h
+        try rw [checkFast_eq] at hc
+        try rw [relocProblemsFast_eq] at hrel
+        try rw [readBackProblemsFast_eq] at hrb
         subst hps
         obtain ⟨ours, fc, hu, hf, hl⟩ := model_link hm
         have him' := him
