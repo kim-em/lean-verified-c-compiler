@@ -1,0 +1,41 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.Sem.Behaviour
+import VerifiedCCSpec.Spike.Mem
+import VerifiedCCSpec.Spike.Lang
+import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.C.Closed
+import VerifiedCCSpec.Target.X64.Kraken
+import VerifiedCCSpec.Target.X64.Lift
+import VerifiedCCSpec.Target.X64.Machine
+import VerifiedCCSpec.Target.X64.Link
+import VerifiedCCSpec.Target.X64.Open
+import VerifiedCCSpec.Target.X64.Obj
+import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Bounds1
+import VerifiedCCSpec.Frontend.Names1
+import VerifiedCCSpec.Frontend.Scoped1
+import VerifiedCCSpec.Compile.Error
+import VerifiedCCSpec.Correctness
+
+/-!
+# The specification
+
+What a reader must check to believe the main theorems (docs/TRUST.md):
+the C semantics (`C/`) and its behaviours (`Sem/`), the x86-64 target
+model (`Target/X64/`, the first target instance), the intake's acceptance
+predicates (`Frontend/`), the object interface the statements mention
+(`Target/X64/Obj.lean`, `Compile/Error.lean`) and the statements
+themselves (`Correctness.lean`), for an arbitrary compiler. It imports
+nothing from the compiler (`VerifiedCC`, `Main`, `Driver`), which
+`scripts/spec-imports.sh` checks; it moves to its own repository once it
+stabilises (PLAN.md, *Components*).
+-/

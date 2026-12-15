@@ -558,14 +558,14 @@ theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
   have hjb : j < bases.length := by omega
   let p : Link.Piece := { foreign := false, kind := obj.sections[j].kind, base := bases[j], dirs := obj.sections[j].dirs }
   have hpc : p ∈ c.pieces := by
-    rw [hcomp]; simp only [Obj.component, List.mem_map]
+    rw [hcomp]; simp only [Object.component, List.mem_map]
     exact ⟨(obj.sections[j], bases[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   have hci : (c, i) ∈ cs.zipIdx := by
     rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
   refine ⟨Link.erase cs i p c, ?_, ?_, ?_, ⟨j, obj.sections[j], List.getElem?_eq_getElem _, by simp [Link.erase, p, List.getElem?_eq_getElem hjb], ?_⟩, ?_⟩
   · rw [link_pieces hl, mem_sortBy, List.mem_flatMap]
     exact ⟨(c, i), hci, List.mem_map.mpr ⟨p, hpc, rfl⟩⟩
-  · simp [Link.erase, hcomp, Obj.component]
+  · simp [Link.erase, hcomp, Object.component]
   · simpa [Link.erase] using hk
   · rw [hsa]
   · let f : Link.SDir → Link.SDir := fun d => match d.directive with
@@ -1080,7 +1080,7 @@ theorem Emit.data {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.L
       rw [hn] at this; simp [this]
     · have hno := hint hgi
       have : c.defs.any (·.name == symLabel o g.name) = false := by
-        rw [hcomp]; simp only [Obj.component, List.any_eq_false, beq_iff_eq]; exact hno
+        rw [hcomp]; simp only [Object.component, List.any_eq_false, beq_iff_eq]; exact hno
       simp [this]
   exact Emit.data_of hl hld.init (labelPlacement hld.wf) hc hobj hcomp hlen hg hi hkeep
 

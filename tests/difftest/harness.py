@@ -161,7 +161,7 @@ def probe_cut(cut, scratch):
 
 
 # The slice checker: lean-cc's `-fsyntax-only`, which runs lean-c-frontend
-# and the first-slice check (VerifiedCC/Frontend/Slice1.lean) and nothing
+# and the first-slice check (VerifiedCCSpec/Frontend/Slice1.lean) and nothing
 # else. It is the authority on slice membership; check_slice1.py is only a
 # lexical approximation, used when the real check is unavailable.
 OUT_OF_SLICE_SRC = "double probe(double x) { return x + 1; }\n"

@@ -5,5 +5,5 @@
 # scripts/main-proved.txt nor is listed here, and a proved row whose
 # statement main-statements.txt does not list (so statement-deps.sh would
 # not track it).
-Main.Correctness VerifiedCC.Main.TotalStatement
-Main.Correctness VerifiedCC.Main.TotalWTStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.TotalStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.TotalWTStatement

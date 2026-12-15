@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import Main.Correctness
+import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Proof.Emit.SimCall
 
@@ -17,13 +17,16 @@ checks only the computable premises of a compiled unit. Here one
 compiled unit, `void g(void); void f(void) { g(); }` (unit tag `u`), is
 the subject of both:
 
-* `cc_compiled` (evaluated when the file is elaborated: `compileUnit`
+* `cc_compiled` (evaluated when the file is elaborated: `compileObj`
   does not reduce in the kernel, since the asm library's checker does
-  not) checks that the compiler's output is `ccSec`/`ccDefs`, with no
-  writable object, and that the units' interface `Main.ifaceOf` is
-  `ccF` (the import `g`, the entry `f`);
-* `cc_linkedFrom` proves `Main.LinkedFrom compileUnit` of the link
-  `ccL` of that output with the foreign component `ccEnv` (`g` and the
+  not) runs `compileObj`, the compiler the main theorems are about, on
+  the source and checks that its object is `ccSec`/`ccDefs`, with no
+  writable object, that linking the object's component with `ccEnv`
+  gives `ccL'`, the link the loaded program and the trace below run
+  (PR #96's first review), and that the units' interface
+  `Main.ifaceOf` is `ccF` (the import `g`, the entry `f`);
+* `cc_linkedFrom` proves `Main.LinkedFrom compileObj` of the link
+  `ccL` of that object with the foreign component `ccEnv` (`g` and the
   environment's return label), from those facts;
 * `cc_loaded` proves the whole of `Open.LinkLoaded ccL ccSt ccF ccState`;
 * `cc_call_return` runs the compiled code in the open process: the
@@ -97,15 +100,15 @@ theorem cc_link : link [ccComp, ccEnv] envRetL = .ok ccL := by
 
 /-- The compiled unit's component is `ccComp`, when the compiler's output
 has `ccSec`, `ccDefs` and no writable object. -/
-theorem cc_component {o : Backend.X64.Obj} (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) :
+theorem cc_component {o : Backend.X64.Object} (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) :
     o.component [0x401000] = ccComp := by
-  unfold Backend.X64.Obj.component; rw [hs, hd, hw]; rfl
+  unfold Backend.X64.Object.component; rw [hs, hd, hw]; rfl
 
 /-- **`Main.LinkedFrom` of the compiled link**, from the compiler's
 output (`cc_compiled` checks these facts by evaluation). -/
-theorem cc_linkedFrom {p : CFrontend.Ast.Program} {o : Backend.X64.Obj} (h : compileUnit opts p = .ok o)
+theorem cc_linkedFrom {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
     (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) :
-    Main.LinkedFrom compileUnit [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL := by
+    Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL := by
   refine ⟨[o], ?_, rfl, ?_, ?_, ?_⟩
   · simp [List.mapM_cons, h]; rfl
   · intro i o' b ho hb
@@ -122,28 +125,6 @@ theorem cc_linkedFrom {p : CFrontend.Ast.Program} {o : Backend.X64.Obj} (h : com
   · show link [o.component [0x401000], ccEnv] envRetL = .ok ccL
     rw [cc_component hs hd hw]; exact cc_link
 
-open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
-/-- **The compiler's output and the units' interface** (by evaluation):
-`compileUnit` gives `ccSec` (its kind, start label, alignment and
-directives), `ccDefs` and no writable object, and `Main.ifaceOf` of the
-unit is `ccF`. -/
-theorem cc_compiled : True := by
-  run_tac do
-    let p ← match IR.Lc.LowerTests.parse src with
-      | .ok p => pure p
-      | .error e => throw (.error .missing s!"{e}")
-    let shape (ss : List Backend.X64.ObjSection) :=
-      ss.map fun s => (reprStr s.kind, s.start, s.align, s.dirs.map fun d => (reprStr d.directive, d.size))
-    match compileUnit opts p with
-    | .error e => throw (.error .missing s!"compileUnit fails: {reprStr e}")
-    | .ok o =>
-      expectEq (shape o.sections) (shape [ccSec])
-      expectEq (reprStr o.defs) (reprStr ccDefs)
-      expectEq o.writable []
-    let F := Main.ifaceOf [(opts, p)]
-    expectEq (F.ext, F.entries, F.objs, F.objAligns) (ccF.ext, ccF.entries, ccF.objs, ccF.objAligns)
-  trivial
-
 /-- The link, written out: its pieces, its calls out (`g`, no
 arguments), its exports, the environment's return label and its symbols. -/
 def ccL' : Linked :=
@@ -153,6 +134,37 @@ def ccL' : Linked :=
     [{ name := "f", size := 38 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }]⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **The compiler's output and the units' interface** (by evaluation):
+`compileObj` gives `ccSec` (its kind, start label, alignment and
+directives), `ccDefs` and no writable object; its component, linked
+with `ccEnv`, is `ccL'`, the link of the loaded program and its
+call/return trace (`ccL_eq`); and `Main.ifaceOf` of the unit is `ccF`. -/
+theorem cc_compiled : True := by
+  run_tac do
+    let p ← match IR.Lc.LowerTests.parse src with
+      | .ok p => pure p
+      | .error e => throw (.error .missing s!"{e}")
+    let shape (ss : List Backend.X64.ObjSection) :=
+      ss.map fun s => (reprStr s.kind, s.start, s.align, s.dirs.map fun d => (reprStr d.directive, d.size))
+    match compileObj opts p with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok o =>
+      expectEq (shape o.sections) (shape [ccSec])
+      expectEq (reprStr o.defs) (reprStr ccDefs)
+      expectEq o.writable []
+      match link [o.component [0x401000], ccEnv] envRetL with
+      | .error e => throw (.error .missing s!"the compiled object does not link: {reprStr e}")
+      | .ok L =>
+        let pieces (L : Linked) := L.pieces.map fun q =>
+          (q.foreign, reprStr q.kind, q.base, q.dirs.map fun d => (reprStr d.directive, d.size))
+        expectEq (pieces L, L.externs, L.exported, L.envRet, reprStr L.symbols)
+          (pieces ccL', ccL'.externs, ccL'.exported, ccL'.envRet, reprStr ccL'.symbols)
+    let F := Main.ifaceOf [(opts, p)]
+    expectEq (F.ext, F.entries, F.objs, F.objAligns) (ccF.ext, ccF.entries, ccF.objs, ccF.objAligns)
+  trivial
+
 
 /-! ### The loaded program -/
 
@@ -591,13 +603,13 @@ theorem cc_call_return :
 
 /-- **Both premises for the compiled unit**: from the compiler's output
 and the units' interface as `cc_compiled` evaluates them, the link `ccL`
-is `Main.LinkedFrom compileUnit` of the unit and the foreign `ccEnv`, and
+is `Main.LinkedFrom compileObj` of the unit and the foreign `ccEnv`, and
 satisfies the open loader assumption with the units' own interface, and
 the open process of that link takes the call/return trace
 `cc_call_return` from the loaded state. -/
-theorem cc_premises {p : CFrontend.Ast.Program} {o : Backend.X64.Obj} (h : compileUnit opts p = .ok o)
+theorem cc_premises {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
     (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hF : Main.ifaceOf [(opts, p)] = ccF) :
-    Main.LinkedFrom compileUnit [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL ∧
+    Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL ∧
       Open.LinkLoaded ccL ccSt (Main.ifaceOf [(opts, p)]) ccState ∧
       ∃ t, Star (Open.lts (Open.image ccL ccSt (Main.ifaceOf [(opts, p)]))) (Open.init ccState)
         [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none] t ∧

@@ -2,7 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import Main.Correctness
+import VerifiedCCSpec.Correctness
+import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Proof.Linearise.Corresp
 import VerifiedCC.Proof.Lower.SymsUnique
@@ -61,7 +62,7 @@ The intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`, `Cfg.flatLTS`,
 `Mx.lts`) and every lane's top-level lemma is a theorem, except the
 startup memory and its bridge relation (`Bridge.init` for a loaded linked
 image), the one field of the structure `Chain` (`bridge_init`). The
-theorems' statements (`Main/Correctness.lean`) are proved from any
+theorems' statements (`VerifiedCCSpec/Correctness.lean`) are proved from any
 `Chain` (`Chain.refines`, `Chain.noStuck`), and totality from the lanes'
 totality lemmas (`total_of_passes`). `Main/Start.lean` splits
 `bridge_init` in three pieces and proves it from them. Source progress is
@@ -123,6 +124,53 @@ theorem pipeline_of_compile :
           · exact h₆ V hV
 
 /-! ## The checks after linearisation -/
+
+/-! ## The compiler the statements are about -/
+
+/-- `LinkedFrom` of the compiler's own output (`X64.Obj`, with the frames
+and tag that the proofs read): the units compile by `compileUnit`. The
+statements' premise `LinkedFrom compileObj` gives it
+(`linkedFromObj_of`). -/
+def LinkedFromObj (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : _root_.Label) (L : Link.Linked) : Prop :=
+  ∃ objs : List X64.Obj, units.mapM (fun u => compileUnit u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
+    (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+      b.length = o.sections.length ∧
+      ∀ (k : Nat) (s : X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
+        base % s.align = 0) ∧
+    (∀ c ∈ foreign, c.foreign = true) ∧
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L
+
+theorem mapM_map_ok {α β γ ε : Type} {f : α → Except ε β} {g : β → γ} :
+    ∀ {l : List α} {cs : List γ}, l.mapM (fun a => (f a).map g) = .ok cs → ∃ bs, l.mapM f = .ok bs ∧ cs = bs.map g
+  | [], cs, h => by
+    simp only [List.mapM_nil, pure, Except.pure] at h; cases h; exact ⟨[], rfl, rfl⟩
+  | a :: l, cs, h => by
+    rw [List.mapM_cons] at h
+    cases hf : f a with
+    | error e => rw [hf] at h; cases h
+    | ok b =>
+      rw [hf] at h
+      cases hl : l.mapM (fun a => (f a).map g) with
+      | error e => rw [hl] at h; cases h
+      | ok cs' =>
+        rw [hl] at h
+        cases h
+        obtain ⟨bs, hbs, rfl⟩ := mapM_map_ok hl
+        refine ⟨b :: bs, ?_, rfl⟩
+        rw [List.mapM_cons, hf, hbs]; rfl
+
+/-- **The statements' premise for `compileObj`** gives the compiler-side
+one: the objects are `compileUnit`'s, with their frames. -/
+theorem linkedFromObj_of {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
+    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    (h : LinkedFrom compileObj units bases foreign envRet L) : LinkedFromObj units bases foreign envRet L := by
+  obtain ⟨objs', hc, hb, hbsa, hf, hl⟩ := h
+  obtain ⟨objs, hc', rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
+    (g := X64.Obj.toObject) hc
+  refine ⟨objs, hc', by simpa using hb, fun i o b h1 h2 => hbsa i o.toObject b (by simp [h1]) h2, hf, ?_⟩
+  rw [← hl, List.zip_map_left, List.map_map]
+  rfl
 
 /-- `ShapeExtra` of the linearised units, from the pipeline's check
 (`Compile.checkLinearised`). -/
@@ -378,8 +426,9 @@ theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : L
   Proof.Lower.chain_form Proof.Lower.correct
 
 /-- **Theorem 2 from the chain.** -/
-theorem Chain.refines (c : Chain) : RefinesStatement := by
-  intro E units bases foreign envRet L st s₀ ⟨objs, hc, hb, hbsa, hf, hl⟩ hwf hld hA
+theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
+  intro E units bases foreign envRet L st s₀ hL hwf hld hA
+  obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
@@ -450,7 +499,7 @@ theorem ProgressStatement.of_units (h : Progress1Units) : ProgressStatement := b
       | step hs _ => exact wrong_no_step hs.1
 
 /-- **Theorem 2' from the chain and source progress.** -/
-theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement := by
+theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement compileObj := by
   intro E units bases foreign envRet L st s₀ hL hwf hld hA hin
   obtain ⟨c₀, hc₀, hr⟩ := c.refines E units bases foreign envRet L st s₀ hL hwf hld hA
   refine ⟨c₀, hc₀, fun bt hbt => ?_⟩
@@ -472,7 +521,7 @@ theorem refines_safe {σ τ ε : Type} {T : LTS τ ε} {S : LTS σ ε} {t : τ} 
   · exact .inr (.inr h)
 
 /-- **The safe-program corollary from Theorem 2.** -/
-theorem safe_of_refines (h : RefinesStatement) : SafeStatement := by
+theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : SafeStatement compile := by
   intro E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
   obtain ⟨c₀, hc₀, hr⟩ := h E units bases foreign envRet L st s₀ hL hwf hld hA
   exact ⟨c₀, hc₀, refines_safe hr (hsafe c₀ hc₀)⟩
@@ -502,13 +551,14 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
     (select_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g))
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
     (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o m X64.spillAll = .ok obj) :
-    TotalStatement Accepted := by
+    TotalStatement compileObj Accepted := by
   intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
   obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok _ (linearise_ok q hok) (lin_checks p q hp hq).1)
     (names_ok o p q ho hp hq)
-  exact ⟨obj, compileUnit_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok, (lin_checks p q hp hq).1,
-    (lin_checks p q hp hq).2, hobj⟩⟩
+  have hc : compileUnit o p = .ok obj := compileUnit_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok,
+    (lin_checks p q hp hq).1, (lin_checks p q hp hq).2, hobj⟩
+  exact ⟨obj.toObject, by rw [compileObj, hc]; rfl⟩
 
 /-- `total_of_passes`'s selection premise is discharged by lane D's
 theorem as it stands (`Select.ok_of_cfgOk`), with `CfgOk := Cfg.Ok` and
@@ -520,7 +570,7 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
       X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true)
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
     (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m → ∃ obj, X64.emit o m X64.spillAll = .ok obj) :
-    TotalStatement Accepted :=
+    TotalStatement compileObj Accepted :=
   total_of_passes lower_total intake (fun _ h => Linearise.ok h) lin_checks
     (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total
 

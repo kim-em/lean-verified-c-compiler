@@ -4,8 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import CFrontend.Syntax.Parser
 import CFrontend.Elab.Decl
-import VerifiedCC.Frontend.Slice1
-import VerifiedCC.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Typed1
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTests
 import Lean.Elab.Tactic.Basic

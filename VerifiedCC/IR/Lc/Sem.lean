@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Instr.Sem
-import VerifiedCC.C.Step
+import VerifiedCCSpec.C.Step
 
 /-!
 # The semantics of `Lc`
@@ -13,7 +13,7 @@ import VerifiedCC.C.Step
 semantics of a list of `Lc` units interacting with an environment, with
 the C semantics' values, memory, events and environment (`C.Val`,
 `C.Mem`, `C.Event`, `C.EnvSpec`). It has the shape of the C semantics
-(`VerifiedCC/C/Step.lean`) with structured statements in place of the
+(`VerifiedCCSpec/C/Step.lean`) with structured statements in place of the
 frontend's, so that the lowering's simulation relates equal memories:
 
 * statements run with an explicit continuation (`Cont`): the rest of a

@@ -1,4 +1,4 @@
-// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCC/C/Step.lean)
+// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCCSpec/C/Step.lean)
 // c11-expectation: none
 // c11-cite: C17 6.8.4.2p7 (the example: a jump into the scope of an object past its declaration), 6.2.4p6, 6.8p3; C/Step.lean Enter
 /* The jump to `case 1` enters the scope of t past its declaration, which

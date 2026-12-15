@@ -1280,6 +1280,13 @@ else
   fail "#84: mktemp -d failed for the lint's scan tests"
 fi
 
+# --- The specification (VerifiedCCSpec) imports nothing from the compiler,
+#     directly or transitively, and the check fails on planted bad imports
+#     (scripts/spec-imports.sh, with its self-test).
+(cd "$root" && scripts/spec-imports.sh) > "$out/spec-imports.log" 2>&1; r=$?
+if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from the compiler, and the check fails on planted imports"
+else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
+
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every
 # file in reject/ is not, for the reason its `expect:` line names. An

@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
 import VerifiedCC.Target.LinkTests
-import VerifiedCC.Target.Open
+import VerifiedCCSpec.Target.X64.Open
 
 /-!
 # A foreign function's own global is private to the environment (PR 21's sixth review)

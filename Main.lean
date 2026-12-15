@@ -1,4 +1,4 @@
-import Main.Correctness
+import VerifiedCCSpec.Correctness
 import Main.Compose
 import Main.Start
 import Main.StartSize

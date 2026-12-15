@@ -147,7 +147,7 @@ theorem our_piece {objs : List Obj} {bases : List (List Nat)}
   refine ⟨b, b[j], hbu, List.getElem?_eq_getElem hjb, ?_⟩
   let p : Link.Piece := { foreign := false, kind := o.sections[j].kind, base := b[j], dirs := o.sections[j].dirs }
   have hpc : p ∈ (o.component b).pieces := by
-    simp only [Obj.component, List.mem_map]
+    simp only [Object.component, List.mem_map]
     exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   have hci : (o.component b, u) ∈ (compsOf objs bases foreign).zipIdx := by
     rw [List.mem_zipIdx_iff_getElem?]; simpa using hc

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Spike.Lang
+import VerifiedCCSpec.Spike.Lang
 
 /-!
 # Regression tests of the source semantics, independent of the proofs

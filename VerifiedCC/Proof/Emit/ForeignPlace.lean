@@ -3,12 +3,12 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.DataLink
-import VerifiedCC.Target.Open
+import VerifiedCCSpec.Target.X64.Open
 
 /-!
 # Where the link puts the foreign definitions of the units' declarations
 
-From the open loader assumption's `declsFit` (`Target/Open.lean`): a
+From the open loader assumption's `declsFit` (`Target/X64/Open.lean`): a
 foreign object the units declare lies, aligned, inside one foreign data
 piece (`declObj_placed`), the declared foreign objects are disjoint
 (`declObjs_disjoint`), and a foreign function lies inside a foreign

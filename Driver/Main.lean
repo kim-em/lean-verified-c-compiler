@@ -120,9 +120,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       | .error e => die e
     let p ← checkC ref fo i
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.compileProgram i.path tag p) with
-    | .ok obj =>
-      let asm ← timed ref s!"print:{i.path}" (IO.lazyPure fun _ => obj.asm.print)
+    -- The object and its printed text, from one pure function
+    -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag p) with
+    | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
       units.modify (·.push { path := i.path, prog := p, obj, record := r })
       return asm ++ UnitRecord.noteAsm r

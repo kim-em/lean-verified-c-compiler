@@ -1,11 +1,11 @@
 # Target semantics
 
 Status: **draft from the milestone-2 spike; waits for human review.**
-The definitions described here are in `VerifiedCC/Target/Lift.lean`,
-`VerifiedCC/Target/X64.lean`, (milestone 3, *Linked programs* below)
-`VerifiedCC/Target/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`, and
+The definitions described here are in `VerifiedCCSpec/Target/X64/Lift.lean`,
+`VerifiedCCSpec/Target/X64/Machine.lean`, (milestone 3, *Linked programs* below)
+`VerifiedCCSpec/Target/X64/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`, and
 (milestone 3, *The open semantics with the C events* below)
-`VerifiedCC/Target/Open.lean`. Changes to this file, or to those
+`VerifiedCCSpec/Target/X64/Open.lean`. Changes to this file, or to those
 definitions, go through a `needs-human-review` PR (PLAN.md, *Ground rules*).
 
 The target is Kraken's x86-64 instruction semantics (`Executable.step`,
@@ -18,7 +18,7 @@ linking: sections, the symbol table, preemption by strong definitions,
 foreign components; *Linked programs* below); TLS, the GOT and PLT come
 with milestones 6 and 9.
 
-## Lifting Kraken's effects (`Target/Lift.lean`)
+## Lifting Kraken's effects (`Target/X64/Lift.lean`)
 
 `Executable.step` returns an effect tree. `Target.Out P e o` is the
 relation "tree `e` can end in outcome `o` under permissions `P`":
@@ -42,7 +42,7 @@ successor states are exactly those Kraken's `Effects.All` constrains
 has a step (`Step.exec`) to a state with `af` set and one with `af` clear
 (`shl_af_both` in `Spike/TargetTests.lean`, sixteenth review).
 
-## The open process (`Target/X64.lean`)
+## The open process (`Target/X64/Machine.lean`)
 
 An `Image` gives the laid-out executable, the external functions and their
 integer-argument counts (at most six in the spike), the exported
@@ -586,7 +586,7 @@ environment contract violation after a prefix of `tr` (`BadAfter`).
 The final states are `wait s []`: the environment has control and no call
 is pending.
 
-## Linked programs (milestone 3, `Target/Link.lean`)
+## Linked programs (milestone 3, `Target/X64/Link.lean`)
 
 Design notes: `docs/design/LINKING.md`. A linked program is again one
 `Image`, so `X64.Step` is unchanged: only where the boundary's labels lie
@@ -786,7 +786,7 @@ the `wf` and `init` parts of `LinkLoaded`, and the boundary's address
 facts, for exactly the `model` of the units (`checkFile_nil`). The driver
 runs it after each link (`Driver/CheckImage.lean`).
 
-## The open semantics with the C events (milestone 3, `Target/Open.lean`)
+## The open semantics with the C events (milestone 3, `Target/X64/Open.lean`)
 
 The milestone-3 theorems are about `Open.lts (Open.image L st F)`, not
 `X64.lts`. It runs the same machine as `X64.Step`: the rules **exec**,
@@ -1029,7 +1029,7 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
   `Linked.model` and `Linked.exe`). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
-- The open semantics (`Target/Open.lean`): the environment calls our
+- The open semantics (`Target/X64/Open.lean`): the environment calls our
   units only at the entries of their functions, and our units call
   foreign code only at the labels of the foreign functions in `ext` (the
   slice has no function pointers; a call through a pointer to a foreign

@@ -190,7 +190,7 @@ theorem linked_func {cs : List Link.Component} {envRet : Kraken.Label} {L : Link
   have hjb : j < bases.length := by omega
   let p : Link.Piece := { foreign := false, kind := obj.sections[j].kind, base := bases[j], dirs := obj.sections[j].dirs }
   have hpc : p ∈ c.pieces := by
-    rw [hcomp]; simp only [Obj.component, List.mem_map]
+    rw [hcomp]; simp only [Object.component, List.mem_map]
     exact ⟨(obj.sections[j], bases[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   have hci : (c, i) ∈ cs.zipIdx := by
     rw [List.mem_zipIdx_iff_getElem?]; simpa using hc
@@ -880,7 +880,7 @@ theorem PiecesPlaceable.zeroInert {L : Link.Linked} (h : PiecesPlaceable L) :
 
 /-! ## What the link does not give (yet) -/
 
-/-- Every section of each object is placed (`Obj.component` drops
+/-- Every section of each object is placed (`Object.component` drops
 sections without a base). `EmitCorrectStatement` asks for one base per
 section (`basesCover_of`). -/
 def BasesCover (objs : List Obj) (bases : List (List Nat)) : Prop :=

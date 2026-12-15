@@ -205,7 +205,7 @@ theorem piecesPlaceable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
       exact List.mem_of_getElem? (by simpa using hci)
     rcases List.mem_append.mp hc with hc | hc
     · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc
-      simp only [Obj.component, List.mem_map] at hqc
+      simp only [Object.component, List.mem_map] at hqc
       obtain ⟨⟨sec, base⟩, hsb, rfl⟩ := hqc
       exact erase_placeable (obj_placeable he hl (List.of_mem_zip hob).1 sec (List.of_mem_zip hsb).1)
     · rw [hf c hc] at hcf; cases hcf

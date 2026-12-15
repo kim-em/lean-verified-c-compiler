@@ -112,7 +112,7 @@ waiting for the language slices.
   (`check` lists every reason a unit is outside the slice). `lean-cc`
   refuses a program that the frontend's own checker
   (`CFrontend.Check.checkWellTyped`) rejects before it checks the slice.
-- *(milestone 3)* Linked programs (`VerifiedCC/Target/Link.lean`,
+- *(milestone 3)* Linked programs (`VerifiedCCSpec/Target/X64/Link.lean`,
   `docs/design/LINKING.md`): static linking of our units with foreign
   pieces, read-only data in the image (`Image.readOnly`,
   `Loaded.readOnly`), the linked-image check `VerifiedCC/Target/LinkCheck.lean`,
@@ -123,7 +123,7 @@ waiting for the language slices.
   `CFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`), the source
   side of the main theorems.
 - *(milestone 3)* The open target semantics with the C
-  semantics' events (`VerifiedCC/Target/Open.lean`, `Open.lts`,
+  semantics' events (`VerifiedCCSpec/Target/X64/Open.lean`, `Open.lts`,
   `Open.closedLTS`; docs/TARGET-SEMANTICS.md, *The open semantics with
   the C events*): ABI-width values, `void` results, the environment's
   allocations and frees and observable I/O, `exit`/`abort` with their
@@ -132,14 +132,14 @@ waiting for the language slices.
   theorems.
 - *(milestone 3)* The main theorems (`Main/Theorems.lean`:
   `compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`),
-  their statements (`Main/Correctness.lean`: `RefinesStatement`,
+  their statements (`VerifiedCCSpec/Correctness.lean`: `RefinesStatement`,
   `NoStuckStatement`, `SafeStatement`, `TotalIntakeStatement`) and their
   composition from the lanes' lemmas (`Main/Compose.lean`: `Chain.refines`,
   `Chain.noStuck`, `total_of_passes`, `safe_of_refines`,
   `ProgressStatement.of_units`); the pipeline's checks between passes
   (`Compile.checkLowered`); the failure census `docs/COMPLETENESS.md`.
   `TotalStatement` is the totality schema, over an acceptance predicate
-  (`Main/Correctness.lean`); `compile_total` proves its instance
+  (`VerifiedCCSpec/Correctness.lean`); `compile_total` proves its instance
   `TotalIntakeStatement` (the intake check, `Bounds1` and `Names1`).
   `TotalWTStatement`, its instance for units the frontend's `WellTyped`
   judgement accepts that are also in the first slice (`InSlice1`) and

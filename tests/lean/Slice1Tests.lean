@@ -5,9 +5,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import CFrontend.Syntax.Parser
 import CFrontend.Elab.Decl
 import CFrontend.Elab.Dump
-import VerifiedCC.Frontend.Slice1
-import VerifiedCC.Frontend.Names1
-import VerifiedCC.Frontend.Bounds1
+import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Names1
+import VerifiedCCSpec.Frontend.Bounds1
 
 /-! Unit tests for the first-slice intake (`VerifiedCC.Frontend.Slice1`),
 checked at build time on programs elaborated by `lean-c-frontend` from

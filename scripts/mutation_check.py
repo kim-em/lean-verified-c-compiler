@@ -2,8 +2,8 @@
 *Validation*: mutation testing of the semantics and the target lifting).
 
 Each mutation is a small textual change to a definition of the source
-semantics (`VerifiedCC/Spike/Mem.lean`, `Lang.lean`) or of the target
-lifting (`VerifiedCC/Target/X64.lean`, `Lift.lean`), paired with the regression test
+semantics (`VerifiedCCSpec/Spike/Mem.lean`, `Lang.lean`) or of the target
+lifting (`VerifiedCCSpec/Target/X64/Machine.lean`, `Lift.lean`), paired with the regression test
 that must reject it. For each mutation the script copies the repository
 (its tracked and untracked-but-not-ignored files, and `.lake`) to a
 scratch directory, applies the change there, runs `lake build` of the
@@ -55,9 +55,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-MEM = "VerifiedCC/Spike/Mem.lean"
-LANG = "VerifiedCC/Spike/Lang.lean"
-X64 = "VerifiedCC/Target/X64.lean"
+MEM = "VerifiedCCSpec/Spike/Mem.lean"
+LANG = "VerifiedCCSpec/Spike/Lang.lean"
+X64 = "VerifiedCCSpec/Target/X64/Machine.lean"
 SEMTESTS = "VerifiedCC/Spike/SemTests.lean"
 GUARD = "VerifiedCC/Spike/CodegenProof/Guard.lean"
 TGTTESTS = "VerifiedCC/Spike/TargetTests.lean"
@@ -208,7 +208,7 @@ MUTATIONS = [
 ]
 
 # --- Seventh review, target side (kept in a block of its own) ---
-LIFT = "VerifiedCC/Target/Lift.lean"
+LIFT = "VerifiedCCSpec/Target/X64/Lift.lean"
 MUTATIONS += [
     dict(id="x64-callmem-stack",
          what="StackOp: no memory forms of call/jmp (call [rsp - 8] into the guard stuck; review 7)",
@@ -751,8 +751,8 @@ MUTATIONS += [
 ]
 
 # --- Milestone 3, linking ---
-LINK = "VerifiedCC/Target/Link.lean"
-SLICE1 = "VerifiedCC/Frontend/Slice1.lean"
+LINK = "VerifiedCCSpec/Target/X64/Link.lean"
+SLICE1 = "VerifiedCCSpec/Frontend/Slice1.lean"
 SLICE1_TESTS = "tests/lean/Slice1Tests.lean"
 LINKCHECK = "VerifiedCC/Target/LinkCheck.lean"
 LINKTESTS = "VerifiedCC/Target/LinkTests.lean"
@@ -866,12 +866,12 @@ MUTATIONS += [
 ]
 
 # --- Milestone 3, C semantics ---
-C_MEM = "VerifiedCC/C/Mem.lean"
-C_VAL = "VerifiedCC/C/Value.lean"
-C_PROG = "VerifiedCC/C/Program.lean"
-C_ENV = "VerifiedCC/C/Env.lean"
-C_EXPR = "VerifiedCC/C/Expr.lean"
-C_STEP = "VerifiedCC/C/Step.lean"
+C_MEM = "VerifiedCCSpec/C/Mem.lean"
+C_VAL = "VerifiedCCSpec/C/Value.lean"
+C_PROG = "VerifiedCCSpec/C/Program.lean"
+C_ENV = "VerifiedCCSpec/C/Env.lean"
+C_EXPR = "VerifiedCCSpec/C/Expr.lean"
+C_STEP = "VerifiedCCSpec/C/Step.lean"
 C_TESTS = "VerifiedCC/C/SemTests.lean"
 MUTATIONS += [
     dict(id="c-signed-overflow",
@@ -1036,7 +1036,7 @@ MUTATIONS += [
 ]
 
 # --- PR 10 review 1, C semantics ---
-C_CLOSED = "VerifiedCC/C/Closed.lean"
+C_CLOSED = "VerifiedCCSpec/C/Closed.lean"
 C_TESTS_R1 = "VerifiedCC/C/SemTestsR1.lean"
 MUTATIONS += [
     dict(id="c-r1-comma-settle",
@@ -2024,7 +2024,7 @@ MUTATIONS += [
 ]
 
 # --- Milestone 3, lane G ---
-OPEN = "VerifiedCC/Target/Open.lean"
+OPEN = "VerifiedCCSpec/Target/X64/Open.lean"
 OPEN_TESTS = "VerifiedCC/Target/OpenTests.lean"
 MUTATIONS += [
     dict(id="open-arg-width",
@@ -2333,7 +2333,7 @@ MUTATIONS += [
          hunks=[("  let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env",
                  "  let errs := multi ++ undef ++ notLabel ++ L.wfErrors ++ env")],
          test=(LINKTESTS, "no_arity_rejected")),
-    # PR 15 review 1: the first-slice intake (VerifiedCC/Frontend/Slice1.lean),
+    # PR 15 review 1: the first-slice intake (VerifiedCCSpec/Frontend/Slice1.lean),
     # against the kernel-checked tests of tests/lean/Slice1Tests.lean.
     dict(id="s1-r1-range",
          what="Slice1.checkLocal: a GNU range temporary __range.N is in the slice, so a read of it may "
@@ -2572,7 +2572,7 @@ MUTATIONS += [
 ]
 
 # --- Milestone 3: Typed1, void expressions have no value (C17 6.5.15p3, 6.5.17p2, 6.3.2.3p3) ---
-TYPED1 = "VerifiedCC/Frontend/Typed1.lean"
+TYPED1 = "VerifiedCCSpec/Frontend/Typed1.lean"
 LOWER_TESTS = "VerifiedCC/IR/Lc/LowerTests.lean"
 MUTATIONS += [
     dict(id="typed1-void-cond",
@@ -3362,14 +3362,14 @@ MUTATIONS += [
 
 
 # --- Milestone 3, lane E6: one base per section in the link premise ---
-MAIN_CORR = "Main/Correctness.lean"
+MAIN_CORR = "VerifiedCCSpec/Correctness.lean"
 MAIN_COMPOSE = "Main/Compose.lean"
 MUTATIONS += [
     dict(id="main-e6-bases-per-section",
-         what="LinkedFrom: a unit's base list may be shorter than its sections (Obj.component drops the rest)",
+         what="LinkedFrom: a unit's base list may be shorter than its sections (Object.component drops the rest)",
          file=MAIN_CORR,
          hunks=[("      b.length = o.sections.length ∧\n", "      b.length ≤ o.sections.length ∧\n")],
-         test=(MAIN_COMPOSE, "Chain.refines")),
+         test=(MAIN_COMPOSE, "linkedFromObj_of")),
 ]
 
 # Integration round 3: the sections' alignment (`secAlign`, `ObjSection.align`)
@@ -3396,7 +3396,7 @@ MUTATIONS += [
          what="LinkedFrom: a section may be placed off its alignment",
          file=MAIN_CORR,
          hunks=[("        base % s.align = 0) ∧", "        True) ∧")],
-         test=(MAIN_COMPOSE, "Chain.refines")),
+         test=(MAIN_COMPOSE, "linkedFromObj_of")),
     dict(id="linkcheck-align-unchecked",
          what="alignErrors: a misaligned section passes",
          file=LINKCHECK,
@@ -3601,7 +3601,7 @@ MUTATIONS += [
     dict(id="typed1-align-pow2",
          what="Bounds1.checkAlign: any alignment passes, so an unused declaration of alignment 3 beside one of 2 "
               "leaves no startup block (C.InitBlock.objEnv)",
-         file="VerifiedCC/Frontend/Bounds1.lean",
+         file="VerifiedCCSpec/Frontend/Bounds1.lean",
          hunks=[("  if decide (0 < g.align) && 2 ^ Nat.log2 g.align == g.align then #[] else\n",
                  "  if true then #[] else\n")],
          test=(LOWER_TESTS, "typed1_align_pow2")),
@@ -3646,7 +3646,7 @@ MUTATIONS += [
 
 # --- PR 21, round 1: the compiled unit's writable objects reach the link
 #     (Backend/X64/Emit.lean, Obj.lean) ---
-OBJ = "VerifiedCC/Backend/X64/Obj.lean"
+OBJ = "VerifiedCCSpec/Target/X64/Obj.lean"
 LINK_PIPE_TESTS = "VerifiedCC/Compile/LinkPipelineTests.lean"
 MUTATIONS += [
     dict(id="emit-drop-writable",
@@ -3656,7 +3656,7 @@ MUTATIONS += [
          hunks=[("tag := o.unitTag, writable := e.writable }", "tag := o.unitTag, writable := [] }")],
          test=(LINK_PIPE_TESTS, "rw_main_writable_link")),
     dict(id="obj-component-writable",
-         what="Obj.component: the link component has no writable objects",
+         what="Object.component: the link component has no writable objects",
          file=OBJ,
          hunks=[("  writable := o.writable", "  writable := []")],
          test=(LINK_PIPE_TESTS, "rw_main_writable_link")),
@@ -3698,8 +3698,8 @@ MUTATIONS += [
 # Lane T (totality): the first slice's symbol names (Frontend/Names1.lean)
 # and object sizes (Frontend/Bounds1.lean), the implementation limits of
 # Main.TotalIntakeStatement, against tests/lean/Slice1Tests.lean.
-NAMES1 = "VerifiedCC/Frontend/Names1.lean"
-BOUNDS1 = "VerifiedCC/Frontend/Bounds1.lean"
+NAMES1 = "VerifiedCCSpec/Frontend/Names1.lean"
+BOUNDS1 = "VerifiedCCSpec/Frontend/Bounds1.lean"
 MUTATIONS += [
     dict(id="names1-reserved",
          what="Names1.nameOk: _GLOBAL_OFFSET_TABLE_ (the assembler's GOT) is taken as a symbol",
@@ -4151,7 +4151,7 @@ MUTATIONS += [
          test=(DTESTS, "check_image_frontend_args")),
     dict(id="r4-image-start-bytes",
          what="ImageMem: the foreign objects' bytes are not compared with the loaded ones (any byte of y passes)",
-         file="Main/Correctness.lean",
+         file="VerifiedCCSpec/Correctness.lean",
          hunks=[("      X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)",
                  "      X64.byte s₀.data.dmem (a + i) = some w)")],
          test=(ISTESTS, "foreign_start_witness")),
@@ -4229,7 +4229,7 @@ MUTATIONS += [
 MUTATIONS += [
     dict(id="r5-boundary-unsat",
          what="Open.Boundary: a new requirement no image with an entry meets (every entry takes more than six arguments)",
-         file="VerifiedCC/Target/Open.lean",
+         file="VerifiedCCSpec/Target/X64/Open.lean",
          hunks=[("  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n",
                  "  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n  unsat : ∀ e ∈ I.entries, 6 < e.sig.args.length\n")],
          test=("VerifiedCC/Compile/OpenLoadedTests.lean", "id_loaded")),
@@ -4241,37 +4241,37 @@ MUTATIONS += [
 MUTATIONS += [
     dict(id="r6-visible-all-objects",
          what="Open.image: every object symbol is visible (a foreign function's own global cannot change unlisted)",
-         file="VerifiedCC/Target/Open.lean",
+         file="VerifiedCCSpec/Target/X64/Open.lean",
          hunks=[("  visible := ourRanges L ++ objRanges L F.declares\n",
                  "  visible := ourRanges L ++ objRanges L fun _ => true\n")],
          test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_private")),
     dict(id="r6-visible-no-decls",
          what="Open.image: the declared foreign objects are not visible (the environment may change them unlisted)",
-         file="VerifiedCC/Target/Open.lean",
+         file="VerifiedCCSpec/Target/X64/Open.lean",
          hunks=[("  visible := ourRanges L ++ objRanges L F.declares\n",
                  "  visible := ourRanges L ++ objRanges L fun _ => false\n")],
          test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_declared_visible")),
     dict(id="r6-footprint-decls-only",
          what="Open.footprint: only the declared objects are reserved (the environment may allocate over a foreign-only global)",
-         file="VerifiedCC/Target/Open.lean",
+         file="VerifiedCCSpec/Target/X64/Open.lean",
          hunks=[("    InRanges (ourRanges L ++ objRanges L fun _ => true) x\n",
                  "    InRanges (image L st _F).visible x\n")],
          test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_footprint")),
     dict(id="r6-exit-frame-rsp",
          what="exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack)",
-         file="VerifiedCC/Target/Open.lean",
+         file="VerifiedCCSpec/Target/X64/Open.lean",
          hunks=[('def exitCtl (s : MachineState) : Ctl := .ext "exit" { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 none',
                  'def exitCtl (s : MachineState) : Ctl := .ext "exit" (Saved.of s.data.regs) 0 none')],
          test=(OPEN_TESTS, "exit_bound")),
     dict(id="r6-boundary-unsat-import",
          what="Open.Boundary: a new requirement no image with an import meets (no foreign function our units call)",
-         file="VerifiedCC/Target/Open.lean",
+         file="VerifiedCCSpec/Target/X64/Open.lean",
          hunks=[("  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n",
                  "  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n  unsat : ∀ g sig, I.ext g = some sig → False\n")],
          test=("VerifiedCC/Compile/OpenLoadedTests.lean", "tc_loaded")),
     dict(id="r6-extcall-no-slot",
          what="Open.Step.extCall: the return slot need not be in the stack (a call out with rsp at top is accepted)",
-         file="VerifiedCC/Target/Open.lean",
+         file="VerifiedCCSpec/Target/X64/Open.lean",
          hunks=[("      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.extCall g",
                  "      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 16 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.extCall g")],
          test=("VerifiedCC/Compile/OpenLoadedTests.lean", "tc_call_out")),
@@ -4443,6 +4443,18 @@ MUTATIONS += [
          file=MAIN_CORR,
          hunks=[("    (∀ c ∈ foreign, c.foreign = true) ∧\n", "    (∀ c ∈ foreign, c.foreign = false) ∧\n")],
          test=(CCTESTS, "cc_linkedFrom")),
+    # PR #96's first review: the driver returns compileUnit's object unchanged.
+    dict(id="r96-drv-compile-result",
+         what="compileProgram: the driver returns another object than compileUnit's (its tag changed)",
+         file="Driver/CUnit.lean",
+         hunks=[("  | .ok o => .ok o\n", "  | .ok o => .ok { o with tag := o.tag ++ \"_\" }\n")],
+         test=("Driver/CUnit.lean", "compileProgram_eq")),
+    # PR #96's second review: the text the driver assembles is the object's printing.
+    dict(id="r96-drv-emit-text",
+         what="emitText: the driver assembles other text than the asm library's printing of the object",
+         file="Driver/CUnit.lean",
+         hunks=[("  (compileProgram path tag p).map fun o => (o, o.asm.print)\n", "  (compileProgram path tag p).map fun o => (o, \"\")\n")],
+         test=("Driver/CUnit.lean", "emitText_eq")),
 ]
 
 
@@ -5286,7 +5298,7 @@ MUTATIONS += [
 ]
 
 # Milestone 4, lane B2a: do, for, break and continue in the intake.
-SCOPE1 = "VerifiedCC/Proof/Progress/Scope.lean"
+SCOPE1 = "VerifiedCCSpec/Frontend/Scoped1.lean"
 SCOPE_TESTS = "VerifiedCC/Proof/Progress/ScopeTests.lean"
 MUTATIONS += [
     dict(id="m4-jumps-anywhere",
@@ -6621,40 +6633,40 @@ MUTATIONS += [
          test=(C_TESTS, "unreachable_inSlice")),
     dict(id="m4-bi-slice1-memcpy",
          what="Slice1: __builtin_memcpy is not refused",
-         file="VerifiedCC/Frontend/Slice1.lean",
+         file=SLICE1,
          hunks=[("  | .builtin .memcpy _ => some \"__builtin_memcpy is outside the first slice\"\n", "")],
          test=(SLICE1_TESTS, "other_builtins_rejected")),
     dict(id="m4-bi-slice1-args",
          what="Slice1.checkNode: a builtin's operands are not checked",
-         file="VerifiedCC/Frontend/Slice1.lean",
+         file=SLICE1,
          hunks=[("  | .builtin _ args => checkArgs args\n", "  | .builtin _ _ => ok\n")],
          test=(SLICE1_TESTS, "bit_builtin_operand_checked")),
     dict(id="m4-bi-typed1-width",
          what="Typed1.bitOperandOk: the operand may be of any width",
-         file="VerifiedCC/Frontend/Typed1.lean",
+         file=TYPED1,
          hunks=[("  | some (.int k) => k != .bool && !Target.x86_64_linux.isSigned k && Target.x86_64_linux.intWidth k == w",
                  "  | some (.int k) => k != .bool && !Target.x86_64_linux.isSigned k")],
          test=(LOWER_TESTS, "typed1_bit_builtins")),
     dict(id="m4-bi-typed1-signed",
          what="Typed1.bitOperandOk: the operand may be signed",
-         file="VerifiedCC/Frontend/Typed1.lean",
+         file=TYPED1,
          hunks=[("  | some (.int k) => k != .bool && !Target.x86_64_linux.isSigned k && Target.x86_64_linux.intWidth k == w",
                  "  | some (.int k) => k != .bool && Target.x86_64_linux.intWidth k == w")],
          test=(LOWER_TESTS, "typed1_bit_builtins")),
     dict(id="m4-bi-typed1-count-res",
          what="Typed1.bitBuiltinOk: a count may be of any result type",
-         file="VerifiedCC/Frontend/Typed1.lean",
+         file=TYPED1,
          hunks=[("(w == 32 || w == 64) && bitOperandOk w arg && res == some (.int .int)",
                  "(w == 32 || w == 64) && bitOperandOk w arg")],
          test=(LOWER_TESTS, "typed1_bit_builtins")),
     dict(id="m4-bi-typed1-bswap-res",
          what="Typed1.bitBuiltinOk: a byte swap may be of any result type",
-         file="VerifiedCC/Frontend/Typed1.lean",
+         file=TYPED1,
          hunks=[("bitOperandOk w arg && res == arg", "bitOperandOk w arg")],
          test=(LOWER_TESTS, "typed1_bit_builtins")),
     dict(id="m4-bi-scoped1-builtin",
          what="Scoped1 (scN): a builtin's operands are not scoped",
-         file="VerifiedCC/Proof/Progress/Scope.lean",
+         file="VerifiedCCSpec/Frontend/Scoped1.lean",
          hunks=[("  | .builtin _ args => scArgs B args\n", "")],
          test=(SCOPE_TESTS, "scN_builtin")),
     dict(id="m4-bi-lower-clz-le",
@@ -6828,7 +6840,7 @@ MUTATIONS += [
          test=(LOWER_TESTS, "lower_trap")),
     dict(id="m4-trap-typed1",
          what="Typed1: __builtin_trap() is not typed",
-         file="VerifiedCC/Frontend/Typed1.lean",
+         file=TYPED1,
          hunks=[("(b == .unreachable || b == .trap) && isVoidTy ty", "b == .unreachable && isVoidTy ty")],
          test=(LOWER_TESTS, "typed1_bit_builtins")),
     dict(id="m4-trap-slice1",

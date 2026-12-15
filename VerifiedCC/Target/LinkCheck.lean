@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Target.Link
+import VerifiedCCSpec.Target.X64.Link
 
 /-!
 # The linked-image check (PLAN.md, *Testing*, item 6)

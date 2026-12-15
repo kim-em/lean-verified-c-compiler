@@ -2,8 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.Program
-import VerifiedCC.C.Env
+import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Env
 
 /-!
 # Expressions
@@ -36,7 +36,7 @@ orders that side effect before the operand's value (`i = (i++, i)`).
 operand evaluated and no `Red` step is undefined behaviour
 (`RedInSlice`, used by `Step.exprUB`); the reason is given at each rule,
 with the clause of the standard. Function calls are handled by the state
-rules (`VerifiedCC/C/Step.lean`).
+rules (`VerifiedCCSpec/C/Step.lean`).
 -/
 
 namespace VerifiedCC.C

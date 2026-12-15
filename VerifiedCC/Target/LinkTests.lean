@@ -7,7 +7,7 @@ import VerifiedCC.Target.LinkCheck
 /-!
 # Regression tests of the linked-program model and the linked-image check
 
-Definitions only: these check `Target/Link.lean` and `Target/LinkCheck.lean`
+Definitions only: these check `Target/X64/Link.lean` and `Target/LinkCheck.lean`
 by evaluation in the kernel, and `scripts/mutation-check.sh` checks that
 each rejects its mutation (docs/design/MUTATIONS.md, *Milestone 3,
 linking*).

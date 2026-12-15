@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.Value
+import VerifiedCCSpec.C.Value
 
 /-!
 # Linked programs, symbols and the startup state
@@ -63,7 +63,7 @@ def declLinkage (P : Program) (name : String) : Option Linkage :=
 /-! ### The symbols a unit uses
 
 An unused declaration takes no part in the program, as in the intake
-(`VerifiedCC/Frontend/Slice1.lean`, *Programs*: a declaration is checked
+(`VerifiedCCSpec/Frontend/Slice1.lean`, *Programs*: a declaration is checked
 only when the unit refers to it, so an unused declaration of `double unused` from a
 header is ignored): only the symbols a unit defines, and those its
 definitions refer to, are symbols of the linked program (`unitSyms`). -/

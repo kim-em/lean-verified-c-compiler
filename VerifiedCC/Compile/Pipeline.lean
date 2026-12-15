@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Backend.X64
-import VerifiedCC.Proof.Progress.Scope
+import VerifiedCCSpec.Frontend.Scoped1
 import VerifiedCC.Proof.Select.Ok
 
 /-!
@@ -110,6 +110,15 @@ first, as the driver does (`Lower.sourceCheck`; docs/TRUST.md, *Callers
 of the AST API check `WellTyped` first*). -/
 def compileUnit (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
+
+/-- **The compiler the main theorems are about**: `compileUnit`, the
+driver's entry point, with the compiler-side fields of its output (the
+frames and the tag) forgotten, so that it is a compiler in the sense of
+the specification (`Main.Compiler`, `VerifiedCCSpec/Correctness.lean`).
+`scripts/CheckStatementType.lean` checks that the proved theorems are
+about this constant, and that its body is exactly this. -/
+def compileObj (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.Object :=
+  (compileUnit o p).map X64.Obj.toObject
 
 theorem x64_select (g : IR.Cfg.Unit) : x64.select g = X64.select g := rfl
 

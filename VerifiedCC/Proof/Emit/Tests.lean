@@ -333,7 +333,7 @@ theorem placeable_cases :
       unitChecks (manyParams 1) [{ kind := .text, start := "s", dirs := [⟨movReg .rax .rcx, 0⟩] }] = false := by
   decide
 
-/-! `Obj.component` drops the sections without a base: with one base
+/-! `Object.component` drops the sections without a base: with one base
 fewer than sections, a section of the unit is not linked. The statements
 ask for one base per section (`Main.LinkedFrom`, lane E6). -/
 #guard match emit opts1 unit1 spillAll with

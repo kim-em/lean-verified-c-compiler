@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg
-import VerifiedCC.C.Step
+import VerifiedCCSpec.C.Step
 
 /-!
 # The semantics of `Cfg` over block memory
@@ -15,7 +15,7 @@ and external contracts (`C.Val`, `C.Mem`, `C.Event`, `C.Mem.EnvOps`,
 `C.EnvSpec`) are used unchanged, so that linearisation, SSA construction
 and the milestone-8 optimisations relate equal memories.
 
-**The shape follows the C semantics' `Step`** (`VerifiedCC/C/Step.lean`)
+**The shape follows the C semantics' `Step`** (`VerifiedCCSpec/C/Step.lean`)
 rule for rule wherever the two meet:
 * an internal call (`CallStep.internal`) to a function defined by one of
   the units, decided by the callee's block (`BlockKind.function (some u)

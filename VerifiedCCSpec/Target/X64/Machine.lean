@@ -2,9 +2,9 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Target.Kraken
-import VerifiedCC.Target.Lift
-import VerifiedCC.Spike.Lang
+import VerifiedCCSpec.Target.X64.Kraken
+import VerifiedCCSpec.Target.X64.Lift
+import VerifiedCCSpec.Spike.Lang
 
 /-!
 # An open x86-64 process (spike)

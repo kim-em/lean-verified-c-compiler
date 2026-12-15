@@ -1,12 +1,4 @@
-import VerifiedCC.Sem.Behaviour
-import VerifiedCC.Spike.Mem
-import VerifiedCC.C.Mem
-import VerifiedCC.C.Value
-import VerifiedCC.C.Program
-import VerifiedCC.C.Env
-import VerifiedCC.C.Expr
-import VerifiedCC.C.Step
-import VerifiedCC.C.Closed
+import VerifiedCCSpec
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsR2
@@ -17,13 +9,11 @@ import VerifiedCC.C.SemTestsInts
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
-import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof
 import VerifiedCC.Spike.Flat
 import VerifiedCC.Spike.Bridge
-import VerifiedCC.Target.Lift
 import VerifiedCC.Spike.Bridge.Basic
 import VerifiedCC.Spike.Bridge.Invariant
 import VerifiedCC.Spike.Bridge.Lemmas
@@ -33,7 +23,6 @@ import VerifiedCC.Spike.Bridge.Access
 import VerifiedCC.Spike.Bridge.Reserved
 import VerifiedCC.Spike.Bridge.Proof
 import VerifiedCC.Spike.Progress
-import VerifiedCC.Target.X64
 import VerifiedCC.Target.Loaded
 import VerifiedCC.Spike.TargetTests
 import VerifiedCC.Spike.Codegen
@@ -56,8 +45,6 @@ import VerifiedCC.Spike.FlatExamples
 import VerifiedCC.Spike.CodegenProof.Exhaustion
 import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
-import VerifiedCC.Frontend.Slice1
-import VerifiedCC.Target.Link
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.Elf
@@ -73,7 +60,6 @@ import VerifiedCC.IR.Instr
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Cfg
 import VerifiedCC.Bridge.Layout
-import VerifiedCC.Compile.Error
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
 import VerifiedCC.Backend.Target
@@ -100,10 +86,7 @@ import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
-import VerifiedCC.Frontend.Bounds1
-import VerifiedCC.Frontend.Names1
 import VerifiedCC.IR.Lc.LowerTests
-import VerifiedCC.Frontend.Typed1
 import VerifiedCC.Frontend.Typed1Facts
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCC.Proof.Lower.Expr
@@ -148,12 +131,10 @@ import VerifiedCC.Proof.Emit.Access
 import VerifiedCC.Proof.Emit.Home
 import VerifiedCC.Proof.Emit.SeqMov
 import VerifiedCC.Proof.Emit.SeqAlu
-import VerifiedCC.Target.Open
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.ForeignPrivateTests
 import VerifiedCC.Target.OpenIface
-import VerifiedCC.Proof.Progress.Scope
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Proof.Select.Flat

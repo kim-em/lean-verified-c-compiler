@@ -2,13 +2,14 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Compile.Pipeline
-import VerifiedCC.Target.Open
-import VerifiedCC.C.Closed
-import VerifiedCC.Frontend.Typed1
-import VerifiedCC.Frontend.Bounds1
-import VerifiedCC.Frontend.Names1
-import VerifiedCC.Proof.Progress.Scope
+import VerifiedCCSpec.Compile.Error
+import VerifiedCCSpec.Target.X64.Obj
+import VerifiedCCSpec.Target.X64.Open
+import VerifiedCCSpec.C.Closed
+import VerifiedCCSpec.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Bounds1
+import VerifiedCCSpec.Frontend.Names1
+import VerifiedCCSpec.Frontend.Scoped1
 import VerifiedAsm.Program.Names
 import CFrontend.Check.WellTyped
 
@@ -16,30 +17,30 @@ import CFrontend.Check.WellTyped
 # The main theorems: their statements
 
 PLAN.md requires the refinement and totality theorems to be stated here,
-in a form a reader can audit without reading the proofs.
+in a form a reader can audit without reading the proofs. This file is
+part of the specification library `VerifiedCCSpec`, which imports nothing
+from the compiler (`scripts/spec-imports.sh`).
 
-The milestone-3 compiler is being built (docs/design/COMPILER-ARCH.md):
-its passes, and the per-pass lemmas the theorems compose from, are not
-proved yet. PLAN.md forbids a `sorry` or a placeholder theorem, so each
-theorem is stated here as a definition of its statement (`…Statement :
-Prop`). `Main/Compose.lean` proves each of them *from* hypotheses that
-name the owning lane's lemma (COMPILER-ARCH.md, section 4, *How they
-compose*). When the lanes deliver their lemmas, the theorems
-`compile_total`, `compile_refines` and `compile_no_stuck` are added here
-as `theorem compile_refines : RefinesStatement := …`, and listed in
-`scripts/main-theorems.txt`. Until then `scripts/main-statements.txt`
-lists the statements, so that `scripts/statement-deps.sh` already tracks
-the constants they depend on (docs/design/HYGIENE.md).
+Each theorem is stated as a definition of its statement
+(`…Statement (compile : Compiler) : Prop`), for an arbitrary compiler
+`compile` of units to objects (`Compiler`). The compiler proves them of
+itself (`Main/Theorems.lean`: `theorem compile_refines : RefinesStatement
+Compile.compileObj`, and so on; `scripts/main-proved.txt`), where
+`Compile.compileObj` is the driver's `Compile.compileUnit` with the
+compiler-side fields of its output forgotten (`Backend.X64.Obj.toObject`;
+`scripts/CheckStatementType.lean` checks both). `scripts/main-statements.txt`
+lists the statements, so that `scripts/statement-deps.sh` tracks the
+constants they depend on (docs/design/HYGIENE.md).
 
 Everything a statement mentions is a definition of the trusted base
-(docs/C-SEMANTICS.md, docs/TARGET-SEMANTICS.md), the compiler
-`Compile.compileUnit` (inside the success hypothesis only), or a
-definition in this file.
+(docs/C-SEMANTICS.md, docs/TARGET-SEMANTICS.md), the compiler `compile`
+(a variable, inside the success hypothesis only), or a definition in
+this file.
 
 ## Reading the refinement statement
 
 Units `units` (each with its options, among them the unit tag) compile
-(`compileUnit`); their objects, placed at `bases`, link with the foreign
+(`compile`); their objects, placed at `bases`, link with the foreign
 components `foreign` (GCC output, the C library, the startup files) into
 `L` (`Link.link`, which checks symbol resolution and the unit tags'
 distinctness, `duplicateLabel`); the source units link (`C.Linked.WF`);
@@ -124,9 +125,14 @@ and scoping facts `Typed1` and `Scoped1` (see the module documentation). -/
 def Intake (p : Ast.Program) : Prop :=
   Frontend.Slice1.InSlice1 p ∧ Frontend.Typed1 p ∧ Proof.Progress.Scoped1 p
 
+/-- **A compiler** of units (each with its options) to objects: what the
+statements quantify over. The compiler instantiates them with
+`Compile.compileObj`. -/
+abbrev Compiler : Type := Opts → Ast.Program → Except CompileError Backend.X64.Object
+
 /-- **The link of compiled units.** Every unit compiles by `compile`
-(the statements below pass `compileUnit`); the objects, the `i`-th
-placed at `bases[i]`, one base per section (`Obj.component` places
+(the statements' compiler); the objects, the `i`-th
+placed at `bases[i]`, one base per section (`Object.component` places
 only the sections that have a base), each a multiple of its section's
 alignment (`ObjSection.align`: the objects of a section are aligned
 relative to its start; the linker honours a section's `sh_addralign`, and
@@ -134,12 +140,12 @@ the linked-image check compares it, `LinkCheck.alignErrors`), are linked, in ord
 before the foreign components `foreign`, into `L`; `envRet` is the label
 the link model requires in foreign code (`Link.link`; the open semantics
 does not use it). The compiler is a parameter so that its body is not
-part of what the statements depend on (docs/design/HYGIENE.md, *Elided
-bodies*): the statements hold of whatever it computes. -/
-def LinkedFrom (compile : Opts → Ast.Program → Except CompileError Backend.X64.Obj) (units : List (Opts × Ast.Program))
+part of what the statements depend on (docs/design/HYGIENE.md): the
+statements hold of whatever it computes. -/
+def LinkedFrom (compile : Compiler) (units : List (Opts × Ast.Program))
     (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) : Prop :=
   ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
-    (∀ (i : Nat) (o : Backend.X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+    (∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       b.length = o.sections.length ∧
       ∀ (k : Nat) (s : Backend.X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
         base % s.align = 0) ∧
@@ -224,7 +230,7 @@ def ImageStart (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : Ma
 /-- **Theorem 1 (totality), its statement.** For a unit tag the asm
 library accepts (`Opts.TagOk`), every unit that satisfies the
 totality premises `Accepted` compiles to the asm library's checked
-program (`X64.Obj`, whose `checked` field is the checker's acceptance).
+program (`X64.Object`, whose `checked` field is the checker's acceptance).
 The statement takes the premise as a parameter: `TotalIntakeStatement`
 instantiates it with the intake (proved), and `TotalWTStatement` with
 the pinned frontend's `WellTyped` judgement and the named source
@@ -233,8 +239,8 @@ between passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`)
 are internal errors, so totality against `WellTyped` owes them:
 `WellTyped` with the source predicates is to imply `Typed1` and
 `Scoped1` (`Main.total_of_passes`). -/
-def TotalStatement (Accepted : Ast.Program → Prop) : Prop :=
-  ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileUnit o p = .ok obj
+def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop :=
+  ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj
 
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed1` and
@@ -243,8 +249,8 @@ most six parameters per function type; objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names1` (every symbol an ASCII identifier, not
 reserved, C17 7.1.3; distinct symbols), compiles, for every unit tag
 the asm library accepts, to the asm library's checked program. -/
-def TotalIntakeStatement : Prop :=
-  TotalStatement (fun p => Intake p ∧ Frontend.Bounds1 p ∧ Frontend.Names1 p)
+def TotalIntakeStatement (compile : Compiler) : Prop :=
+  TotalStatement compile (fun p => Intake p ∧ Frontend.Bounds1 p ∧ Frontend.Names1 p)
 
 /-- **Theorem 1 (totality) against the frontend's judgement, its
 statement** (PLAN.md, *Totality*; PR 21's fourth review). Every unit
@@ -256,8 +262,8 @@ for every unit tag the asm library accepts, to the asm library's
 checked program. Not proved yet: it owes `WellTyped ∧ InSlice1 ∧
 Bounds1 ∧ Names1 → Typed1 ∧ Scoped1` (with which it follows from
 `TotalIntakeStatement`), docs/TRUST.md, *What is not proved yet*. -/
-def TotalWTStatement : Prop :=
-  TotalStatement (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice1.InSlice1 p ∧
+def TotalWTStatement (compile : Compiler) : Prop :=
+  TotalStatement compile (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice1.InSlice1 p ∧
     Frontend.Bounds1 p ∧ Frontend.Names1 p)
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
@@ -265,10 +271,10 @@ components: the primary form), its statement.** See the module
 documentation, and *What the traces cover* there: the environment's
 activity at the top level is related only as the operations of its next
 call in, `exit` or `abort`. -/
-def RefinesStatement : Prop :=
+def RefinesStatement (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ImageStart units L s₀ c₀ ∧
       Refines (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) (C.openLTS (srcOf units) E) c₀
@@ -282,10 +288,10 @@ behaviour or the environment breaks its contract. The environment's
 activity at the top level is related only as the operations of its next
 call in, `exit` or `abort` (module documentation, *What the traces
 cover*). -/
-def NoStuckStatement : Prop :=
+def NoStuckStatement (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ImageStart units L s₀ c₀ ∧
@@ -307,10 +313,10 @@ environment's violation (`Beh.envBad`), not undefined behaviour. The
 environment's activity at the top level is related only as the
 operations of its next call in, `exit` or `abort` (module documentation,
 *What the traces cover*). -/
-def SafeStatement : Prop :=
+def SafeStatement (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compileUnit units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
+    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ImageStart units L s₀ c₀ → Safe (C.openLTS (srcOf units) E) c₀) →
     ∃ c₀, ImageStart units L s₀ c₀ ∧

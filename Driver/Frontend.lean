@@ -11,7 +11,7 @@ import CFrontend.Frontend
 import CFrontend.Check.Checker
 import CFrontend.Syntax.Print
 import CFrontend.Syntax.Lexer
-import VerifiedCC.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Slice1
 import VerifiedCC.Compile.Lower
 
 /-!

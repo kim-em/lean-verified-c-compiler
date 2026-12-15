@@ -2,8 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Frontend.Slice1
-import VerifiedCC.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.Frontend.Typed1
 
 /-! Unit tests of the integer-types slice of the intake (milestone 4,
 docs/design/SLICES.md): which integer types are in (`Slice1.intKindOk`),

@@ -5,7 +5,7 @@ of the compiler to be listed here, each either a documented rejection
 decided by a source predicate that is a premise of the totality theorem,
 or proved unreachable. The totality theorem is about
 `VerifiedCC.Compile.compileUnit` (`VerifiedCC/Compile/Pipeline.lean`);
-its statement is `Main.TotalStatement` (`Main/Correctness.lean`), and
+its statement is `Main.TotalStatement` (`VerifiedCCSpec/Correctness.lean`), and
 `Main.total_of_passes` (`Main/Compose.lean`) proves it from the lanes'
 totality lemmas.
 
@@ -16,7 +16,7 @@ branch is added here in the same change that adds it.
 ## Error type
 
 Every error of `compileUnit` is a `CompileError`
-(`VerifiedCC/Compile/Error.lean`):
+(`VerifiedCCSpec/Compile/Error.lean`):
 
 * `rejected reasons`: the unit is outside the supported source domain,
   each reason from a named source predicate;

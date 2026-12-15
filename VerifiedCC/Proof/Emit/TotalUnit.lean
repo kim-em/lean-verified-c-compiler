@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Iface.Lower
-import VerifiedCC.Frontend.Names1
+import VerifiedCCSpec.Frontend.Names1
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.Lower.Pre
 

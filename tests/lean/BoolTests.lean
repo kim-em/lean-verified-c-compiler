@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Kraken.X64.PrintIntel
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Compile.Lower
-import VerifiedCC.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Typed1
 import CFrontend.Frontend
 
 /-! Unit tests of the integer slice's narrow ABI (issue #48) and of

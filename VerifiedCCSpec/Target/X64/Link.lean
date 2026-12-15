@@ -2,13 +2,13 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Target.X64
+import VerifiedCCSpec.Target.X64.Machine
 import X86Asm.Link.Relocs
 
 /-!
 # Linked programs (milestone 3: non-PIC static linking)
 
-The target semantics of `Target/X64.lean` runs one `Image`: one Kraken
+The target semantics of `Target/X64/Machine.lean` runs one `Image`: one Kraken
 `Executable` with the externals' and the environment's addresses inside its
 code. This file lifts it to a *linked program*: one or more of our compiled
 units and foreign components (GCC output, the C library, the startup

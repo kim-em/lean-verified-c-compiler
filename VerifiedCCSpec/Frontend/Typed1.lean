@@ -2,8 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Frontend.Slice1
-import VerifiedCC.C.Step
+import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.C.Step
 
 /-!
 # `Typed1`: the typing facts the first slice's lowering uses

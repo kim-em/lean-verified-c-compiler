@@ -86,9 +86,9 @@ When the pins move (lane R is doing the first repin now):
   operations (`addss` … `cvttsd2si`), the packed bitwise operations
   (`andps` … `pxor`, `pand`/`pandn`/`por`) and, at the fork's head,
   FMA3. The core matches every constructor exhaustively in two places:
-  `AvxOperation.addrs` (`VerifiedCC/Target/X64.lean`, the memory
+  `AvxOperation.addrs` (`VerifiedCCSpec/Target/X64/Machine.lean`, the memory
   operands the stack-access rule `StackOp` inspects) and
-  `AvxOperation.symMods` (`VerifiedCC/Target/Link.lean`, the symbol
+  `AvxOperation.symMods` (`VerifiedCCSpec/Target/X64/Link.lean`, the symbol
   modifiers the link check collects). Both are trusted. The repin must
   list each new constructor in both, with its real memory operand and
   modifiers: a catch-all `_ => []` would build, but would hide the
@@ -659,7 +659,7 @@ type, float-free ones and K&R definitions included. Admitting unprototyped calls
 handles `%al` (by setting it from the SSE count of the actual arguments,
 an exact and therefore valid upper bound).
 
-**The lifting** (`Target/Open.lean`, trusted):
+**The lifting** (`Target/X64/Open.lean`, trusted):
 - `argVals` takes a list of slots, `AbiSlot := int w | sse w`, instead
   of widths. INTEGER slots are read from `%rdi … %r9` in order, and SSE
   slots from `%xmm0 … %xmm7` in order, as `.sse w ((zmm i).setWidth w)`;
@@ -675,14 +675,14 @@ an exact and therefore valid upper bound).
   SysV registers but would be dropped or have no boundary step. The
   checked link repeats the bound: `Driver/CUnit.lean`'s `foreignOf`
   records each foreign function's arity as `sig.args.length`, and
-  `Target/Link.lean`'s link check rejects an arity above six
+  `Target/X64/Link.lean`'s link check rejects an arity above six
   (`LinkError.arity`), so `ImageCheck.checkFile`, on the normal
   delivery path, would reject a call to a GCC callee with eight
   `double` parameters after emission succeeded. All seven uses (the
   five above, `foreignOf`'s arity and the link check) are replaced by
   one predicate, `AbiSig.fitsRegs sig := (int
   slots ≤ 6) ∧ (SSE slots ≤ 8) ∧ every width ≤ 64`, defined once in
-  `Target/Open.lean` and used by `extOf`, both steps and `Boundary`.
+  `Target/X64/Open.lean` and used by `extOf`, both steps and `Boundary`.
   `ImageCheck.ForeignFn` carries the foreign function's `AbiSig` (its
   slot list, with the return slot) instead of a count, and the link
   check tests `fitsRegs` on it. A count cannot tell an INTEGER argument
@@ -950,10 +950,10 @@ instructions.
 ## 10. The target side and the trusted base
 
 New trusted content, each item in a TRUSTED commit with its reason:
-- `Target/X64.lean` (`AvxOperation.addrs`) and `Target/Link.lean`
+- `Target/X64/Machine.lean` (`AvxOperation.addrs`) and `Target/X64/Link.lean`
   (`AvxOperation.symMods`): every new Kraken constructor, with its
   memory operands and modifiers, in the repin commit (section 1);
-- `Target/Open.lean`: `AbiSlot`, the SSE argument and result registers,
+- `Target/X64/Open.lean`: `AbiSlot`, the SSE argument and result registers,
   and the per-bank `AbiSig.fitsRegs` in `extOf`, `extCall`, `callIn`
   and `Boundary` (section 8);
 - `C/Value.lean`, `C/Mem.lean`, `C/Expr.lean`, `C/Step.lean`: `Val.f32`/
@@ -1646,7 +1646,7 @@ it to be closed.
 ## 16. Order of work
 
 1. Repin `lean-verified-asm` and Kraken, with the `AvxOperation`
-   cases in `Target/X64.lean` and `Target/Link.lean` (TRUSTED), then
+   cases in `Target/X64/Machine.lean` and `Target/X64/Link.lean` (TRUSTED), then
    the frontend after #41 and a shared float-library revision (Q3).
    Update `STATUS.md`.
 2. C semantics: values, chunk, rules, conversions, tests and mutations.

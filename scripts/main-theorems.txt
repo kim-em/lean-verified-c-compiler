@@ -5,7 +5,7 @@
 # scripts/statement-deps.sh (statement dependencies).
 #
 # Until milestone 3 states the refinement and totality theorems in
-# Main/Correctness.lean, these are the milestone-2 spike's end-to-end
+# VerifiedCCSpec/Correctness.lean, these are the milestone-2 spike's end-to-end
 # theorems (VerifiedCC/Spike/EndToEnd.lean). Milestone 3 adds its theorems
 # here, with module Main.
 VerifiedCC.Spike.EndToEnd VerifiedCC.Spike.EndToEnd.spike_correct

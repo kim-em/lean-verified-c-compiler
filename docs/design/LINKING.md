@@ -12,8 +12,8 @@ components. This note explains the design; the definitions are in
 
 | File | Contents |
 |---|---|
-| `VerifiedCC/Target/X64.lean` | `Image.readOnly`, `Image.perms` (writes refused on read-only data), `Loaded.readOnly` |
-| `VerifiedCC/Target/Link.lean` | pieces, components, `link`, `Linked`, `Linked.exe`, `Linked.model`, `Linked.toImage`, `InitMem`, `LinkLoaded`, `Linked.single`, `SepCompCorrect` |
+| `VerifiedCCSpec/Target/X64/Machine.lean` | `Image.readOnly`, `Image.perms` (writes refused on read-only data), `Loaded.readOnly` |
+| `VerifiedCCSpec/Target/X64/Link.lean` | pieces, components, `link`, `Linked`, `Linked.exe`, `Linked.model`, `Linked.toImage`, `InitMem`, `LinkLoaded`, `Linked.single`, `SepCompCorrect` |
 | `VerifiedCC/Target/LinkCheck.lean` | `RawImage`, `check`, `check_initMem`, `check_code_unmapped`, `check_code`, `check_symbols` |
 | `VerifiedCC/Target/LinkTests.lean` | regression tests (definitions only), the targets of the milestone-3 mutations |
 | `VerifiedCC/Spike/LinkedSingle.lean` | the milestone-2 theorems restated for `Linked.single` |

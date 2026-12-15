@@ -2,8 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Frontend.Slice1
-import VerifiedCC.C.Program
+import VerifiedCCSpec.Frontend.Slice1
+import VerifiedCCSpec.C.Program
 
 /-!
 # `Bounds1`: the first slice's bounds on parameter counts, object sizes and alignments

@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Bridge.FlatMem
-import VerifiedCC.Sem.Behaviour
+import VerifiedCCSpec.Sem.Behaviour
 
 /-!
 # The semantics of `Mx`
