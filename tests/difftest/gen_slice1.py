@@ -233,6 +233,13 @@ static int dt_idx(int i, int n) {
 """
 
 
+# The most byte swaps and bit counts (feature bits) in one unit. Each
+# lowers to a tree of up to 64 terms, and the checked link of a large
+# unit with 29 of them (seed 27, +bits,+loops,+switch) took over 125 s,
+# beyond the 120 s budget (issue #92).
+BITS_CAP = 16
+
+
 class Gen:
     def __init__(self, seed, feats, size):
         self.r = random.Random(seed)
@@ -248,6 +255,7 @@ class Gen:
         self.scopes = []            # list of lists of Var
         self.loopdepth = 0          # loops around the current statement
         self.loopvars = set()
+        self.bits_left = BITS_CAP   # byte swaps and bit counts still allowed
 
     # ---- helpers ----
     def fresh(self, prefix):
@@ -314,8 +322,8 @@ class Gen:
             choices += ["cond"]
         # Rarer than the other operators: each lowers to a tree of up to
         # 64 terms (Compile/BitOps.lean), so a program full of them is
-        # slow to link with the image check.
-        if self.has("bits") and self.p(0.15):
+        # slow to link with the image check; at most BITS_CAP per unit.
+        if self.has("bits") and self.bits_left > 0 and self.p(0.15):
             choices += ["bits"]
         if self.visible("ptr"):
             choices += ["peq"]
@@ -363,6 +371,7 @@ class Gen:
         if k == "cond":
             return f"({e()} ? {e()} : {e()})"
         if k == "bits":
+            self.bits_left -= 1
             # The operand converts to the builtin's unsigned type; clz and
             # ctz of zero are undefined, so their operand has a bit set.
             # A byte swap's unsigned result is shifted into a smaller
