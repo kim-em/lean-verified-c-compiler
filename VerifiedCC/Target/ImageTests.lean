@@ -84,7 +84,10 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
 * `call_target_fast` (issue #70): `imageProblems` checks our branches in
   one pass (`callTargetProblemsFast`), which agrees with
   `callTargetProblems` on the fixtures and reports exactly the two bad
-  calls of a program of 20000 functions.
+  calls of a program of 20000 functions, and of a program of none;
+* `call_target_index` (issue #95): the index of the directives at each
+  address has one entry per run (20000 labels at one address), and a
+  program with no direct branch of ours builds no index.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -743,9 +746,26 @@ def manyCalls (n : Nat) : Linked :=
       [⟨.instr (ImageUnits.callOff "f0" 1), 5⟩, ⟨.instr (ImageUnits.callTo "nosuch"), 5⟩] }]
     externs := [], exported := [], envRet := "" }
 
-/-- What `callTargetProblems (manyCalls n)` reports. -/
+/-- What `callTargetProblems (manyCalls n)` reports: with no function,
+`f0` has no address either (issue #95). -/
 def manyCallsWant (n : Nat) : List Problem :=
-  [.callTarget (0x401000 + 5 * n) ["f0"] (some 0x401001), .callTarget (0x401000 + 5 * n + 5) ["nosuch"] none]
+  [.callTarget (0x401000 + 5 * n) ["f0"] (if n = 0 then none else some 0x401001),
+    .callTarget (0x401000 + 5 * n + 5) ["nosuch"] none]
+
+/-- `n` labels `a{i}` at `0x401000`, then a `call a{n-1}` there and a
+`ret`: two runs of directives at one address (issue #95). -/
+def aliased (n : Nat) : Linked :=
+  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+      ((List.range n).map fun i => ⟨.label s!"a{i}", 0⟩) ++
+      [⟨.instr (ImageUnits.callTo s!"a{n - 1}"), 5⟩, ⟨.instr ImageUnits.retI, 1⟩] }]
+    externs := [], exported := [], envRet := "" }
+
+/-- `main: ret` of ours, and a foreign `.rodata` piece of `n` labels: no
+direct branch (issue #95). -/
+def noBranch (n : Nat) : Linked :=
+  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
+      { foreign := true, kind := .rodata, base := 0x402000, dirs := (List.range n).map fun i => ⟨.label s!"d{i}", 0⟩ }]
+    externs := [], exported := [], envRet := "" }
 
 /-- `imageProblems` checks our branches with `callTargetProblemsFast`
 (one layout of the program, hash maps of its labels and of the directives
@@ -766,6 +786,27 @@ theorem call_target_fast : True := by
   run_tac expectEq (callTargetProblems (manyCalls 30)) (manyCallsWant 30)
   run_tac expectEq (callTargetProblemsFast (manyCalls 30)) (manyCallsWant 30)
   run_tac expectEq (callTargetProblemsFast (manyCalls 20000)) (manyCallsWant 20000)
+  run_tac expectEq (callTargetProblems (manyCalls 0)) (manyCallsWant 0)
+  run_tac expectEq (callTargetProblemsFast (manyCalls 0)) (manyCallsWant 0)
+  trivial
+
+/-- Issue #95: the index of the directives at each address has one entry
+per run, not per directive (`startsAt`: two for `aliased n`, however many
+labels share the call's address), and the call to the last of 20000
+aliased labels passes; with no direct branch in our pieces
+(`hasBranches`), `callTargetProblemsFast` builds no index and reports
+nothing. -/
+theorem call_target_index : True := by
+  run_tac expectEq ((startsAt (aliased 3).exe.withAddresses).map (·.1)) [0x401000, 0x401005]
+  run_tac expectEq ((startsAt (aliased 3).exe.withAddresses).map (·.2.length)) [4, 1]
+  run_tac expectEq (startsAt (aliased 20000).exe.withAddresses).length 2
+  run_tac expectEq (callTargetProblems (aliased 3)) []
+  run_tac expectEq (callTargetProblemsFast (aliased 20000)) []
+  run_tac expectEq (hasBranches (noBranch 3), hasBranches (aliased 1), hasBranches (manyCalls 0)) (false, true, true)
+  run_tac expectEq (callTargetProblemsFast (noBranch 20000)) []
+  run_tac do
+    let some v := (← Lean.getConstInfo ``callTargetProblemsFast).value? | Lean.throwError "no value"
+    expectEq (v.getUsedConstants.contains ``hasBranches) true
   trivial
 
 /-- Only the two-byte `nop`'s `xchg %ax,%ax` passes for a `nop`: not

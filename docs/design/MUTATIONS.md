@@ -3242,13 +3242,34 @@ in one pass. `callTargetProblemsFast_eq` proves it equal to
 `Piece.withAddrs`. `img-call-target`, `-call-target-ext`,
 `-call-dest-label`, `-const-add` and `-jcc-dest` were updated for the
 generalized text (`callTargetProblemsWith`, `constValueWith`,
-`branchDestsWith`); they now mutate both versions. A mutation of the
-hash maps or of `addrsFrom` breaks `callTargetProblemsFast_eq`.
+`branchDestsWith`); they now mutate both versions. A change to the fast
+version's meaning (its hash maps, `addrsFrom`, its fetch test) breaks
+`callTargetProblemsFast_eq` in ImageCheck itself, so it is rejected by
+the proof and listed here as no mutation (a mutation must keep the
+mutated file compiling; `i70-fast-fetch-any`, which did not, is dropped
+for issue #95).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `i70-image-slow-calltarget` | Target/ImageCheck | imageProblems: the quadratic callTargetProblems | VerifiedCC/Target/ImageTests `call_target_fast` (the constants `imageProblems` uses) | not measured |
-| `i70-fast-fetch-any` | Target/ImageCheck | callTargetProblemsFast: a destination passes whatever is at its address | Target/ImageCheck `callTargetProblemsFast_eq` | VerifiedCC/Target/ImageTests `call_target_fast` (not measured) |
+
+## Issue 95 (Codex on PR #93)
+
+`startsAt` indexes each run of directives at one address once, by
+`runsAt` (one entry per run) computed without stack growth
+(`startsAtGo`), not once per directive, which cost the square of a run's
+length (many labels at one address). `callTargetProblemsFast` builds no
+index when our pieces have no direct branch (`hasBranches`;
+`callTargetProblems_of_not_hasBranches`: the specification then reports
+nothing). The per-run index is pinned by `call_target_index` (two
+entries for 20000 aliased labels); a change to it that keeps its meaning
+is not one the proofs (`startsAt_find`) survive, so it has no mutation.
+`manyCallsWant 0` expects `f0+1` to have no address (no `f0`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i95-index-eager` | Target/ImageCheck | callTargetProblemsFast: the index built without a direct branch | VerifiedCC/Target/ImageTests `call_target_index` (the constants `callTargetProblemsFast` uses) | not measured |
+| `i95-has-branches-any` | Target/ImageCheck | hasBranches: a label of ours counts as a direct branch | VerifiedCC/Target/ImageTests `call_target_index` | not measured |
 
 **Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
 mutations; `m4s-r3-align-attr` and `m4s-r3-align-sys` were updated for

@@ -687,20 +687,80 @@ theorem labelsAt_find (l : Label) : ∀ ws : List (Kraken.Addressable Directive)
       · simpa [Kraken.Directive.isLabel, h] using ih
     | _ => simpa [Kraken.Directive.isLabel] using ih
 
-/-- For each laid-out directive of `ws`, its address and the run of
-directives from it at that address. -/
-def startsAt : List (Kraken.Addressable Directive) → List (Int64 × List SDir)
-  | [] => []
-  | x :: xs => (x.addr, ((x :: xs).takeWhile (·.addr = x.addr)).map (·.toSized)) :: startsAt xs
-
-theorem startsAt_find (pc : Int64) : ∀ ws : List (Kraken.Addressable Directive),
-    (((startsAt ws).find? (·.1 == pc)).map (·.2)).getD [] =
-      ((ws.dropWhile (·.addr ≠ pc)).takeWhile (·.addr = pc)).map (·.toSized)
+/-- Dropping the elements where `q` holds, then those where `p` holds,
+drops those where `p` holds, when `q` implies `p`. -/
+theorem dropWhile_dropWhile {α : Type} {p q : α → Bool} (h : ∀ y, q y = true → p y = true) :
+    ∀ l : List α, (l.dropWhile q).dropWhile p = l.dropWhile p
   | [] => rfl
-  | x :: ws => by
+  | y :: l => by
+    by_cases hq : q y = true
+    · simp only [List.dropWhile_cons, hq, h y hq, if_true]; exact dropWhile_dropWhile h l
+    · simp [List.dropWhile_cons, hq]
+
+theorem dropWhile_lt {x : Kraken.Addressable Directive} {xs : List (Kraken.Addressable Directive)} :
+    ((x :: xs).dropWhile (·.addr = x.addr)).length < (x :: xs).length := by
+  simp only [List.dropWhile_cons, decide_true, if_true, List.length_cons]
+  exact Nat.lt_succ_of_le (List.dropWhile_suffix _).length_le
+
+/-- The runs of laid-out directives of `ws` at one address, each with its
+address, in order: one entry per run (issue #95: not one per directive,
+which costs the square of a run's length, for example many labels at one
+address). -/
+def runsAt (ws : List (Kraken.Addressable Directive)) : List (Int64 × List SDir) :=
+  match ws with
+  | [] => []
+  | x :: xs => (x.addr, ((x :: xs).takeWhile (·.addr = x.addr)).map (·.toSized)) ::
+      runsAt ((x :: xs).dropWhile (·.addr = x.addr))
+termination_by ws.length
+decreasing_by exact dropWhile_lt
+
+/-- `runsAt ws`, after the entries `acc` (in reverse), without stack growth
+(issue #95). -/
+def startsAtGo (ws : List (Kraken.Addressable Directive)) (acc : List (Int64 × List SDir)) :
+    List (Int64 × List SDir) :=
+  match ws with
+  | [] => acc.reverse
+  | x :: xs => startsAtGo ((x :: xs).dropWhile (·.addr = x.addr))
+      ((x.addr, ((x :: xs).takeWhile (·.addr = x.addr)).map (·.toSized)) :: acc)
+termination_by ws.length
+decreasing_by exact dropWhile_lt
+
+/-- For each run of laid-out directives of `ws` at one address, its
+address and the run. -/
+def startsAt (ws : List (Kraken.Addressable Directive)) : List (Int64 × List SDir) := startsAtGo ws []
+
+theorem startsAtGo_eq (ws : List (Kraken.Addressable Directive)) (acc : List (Int64 × List SDir)) :
+    startsAtGo ws acc = acc.reverse ++ runsAt ws := by
+  match ws with
+  | [] => simp [startsAtGo, runsAt]
+  | x :: xs =>
+    rw [startsAtGo, runsAt, startsAtGo_eq]
+    simp
+termination_by ws.length
+decreasing_by exact dropWhile_lt
+
+theorem runsAt_find (pc : Int64) (ws : List (Kraken.Addressable Directive)) :
+    (((runsAt ws).find? (·.1 == pc)).map (·.2)).getD [] =
+      ((ws.dropWhile (·.addr ≠ pc)).takeWhile (·.addr = pc)).map (·.toSized) := by
+  match ws with
+  | [] => simp [runsAt]
+  | x :: xs =>
     by_cases h : x.addr = pc
-    · subst h; simp [startsAt]
-    · simpa [startsAt, h] using startsAt_find pc ws
+    · subst h; rw [runsAt]; simp
+    · rw [runsAt]
+      have hb : (x.addr == pc) = false := by simpa using h
+      simp only [List.find?_cons, hb]
+      rw [runsAt_find pc, dropWhile_dropWhile]
+      intro y hy
+      simp only [decide_eq_true_eq] at hy
+      simp [hy, h]
+termination_by ws.length
+decreasing_by exact dropWhile_lt
+
+theorem startsAt_find (pc : Int64) (ws : List (Kraken.Addressable Directive)) :
+    (((startsAt ws).find? (·.1 == pc)).map (·.2)).getD [] =
+      ((ws.dropWhile (·.addr ≠ pc)).takeWhile (·.addr = pc)).map (·.toSized) := by
+  rw [startsAt, startsAtGo_eq]; simpa using runsAt_find pc ws
 
 /-- Each directive with its address, from `a`. -/
 def addrsFrom : Nat → List SDir → List (Nat × SDir)
@@ -718,15 +778,53 @@ theorem withAddrs_fold : ∀ (ds : List SDir) (acc : List (Nat × SDir)) (a : Na
 theorem withAddrs_eq (p : Piece) : p.withAddrs = addrsFrom p.base p.dirs := by
   simp only [Piece.withAddrs]; rw [withAddrs_fold]; simp
 
+/-- Some instruction of our pieces has a direct branch (`branchDestsWith`
+gives it a destination, whatever the labels' addresses). -/
+def hasBranches (L : Linked) : Bool :=
+  (L.pieces.filter (!·.foreign)).any fun p => p.dirs.any fun d => match d.directive with
+    | .instr i => !(branchDestsWith (fun _ => none) 0 0 i).isEmpty
+    | _ => false
+
+theorem branchDestsWith_nil {addr : Label → Option Int64} {lo hi : Int64} {i : Instr}
+    (h : branchDestsWith (fun _ => none) 0 0 i = []) : branchDestsWith addr lo hi i = [] := by
+  unfold branchDestsWith at h ⊢
+  split <;> simp_all
+
+theorem mem_addrsFrom {x : Nat × SDir} : ∀ {a : Nat} {ds : List SDir}, x ∈ addrsFrom a ds → x.2 ∈ ds
+  | _, [], h => by simp [addrsFrom] at h
+  | a, d :: ds, h => by
+    simp only [addrsFrom, List.mem_cons] at h
+    rcases h with h | h
+    · subst h; simp
+    · exact List.mem_cons_of_mem _ (mem_addrsFrom h)
+
+/-- With no direct branch in our pieces, nothing is refused. -/
+theorem callTargetProblems_of_not_hasBranches {L : Linked} (h : hasBranches L = false) :
+    callTargetProblems L = [] := by
+  simp only [hasBranches, List.any_eq_false, Bool.not_eq_true] at h
+  simp only [callTargetProblems, callTargetProblemsWith, List.flatMap_eq_nil_iff]
+  intro p hp x hx
+  rw [withAddrs_eq] at hx
+  have hx2 := h p hp x.2 (mem_addrsFrom hx)
+  split
+  · next i hi =>
+    rw [hi] at hx2
+    simp only [Bool.not_eq_false', List.isEmpty_iff] at hx2
+    rw [branchDestsWith_nil hx2]; rfl
+  · rfl
+
 /-- `callTargetProblems` in one pass: the program laid out once, its
-labels and the directives at each address in hash maps. -/
+labels and the directives at each address in hash maps; nothing (no
+layout, no index) when our pieces have no direct branch (issue #95). -/
 def callTargetProblemsFast (L : Linked) : List Problem :=
-  let ws := L.exe.withAddresses
-  let labels := ofFirst (labelsAt ws)
-  let starts := ofFirst (startsAt ws)
-  let hull := L.hull .text
-  callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
-    fun p => addrsFrom p.base p.dirs
+  if hasBranches L then
+    let ws := L.exe.withAddresses
+    let labels := ofFirst (labelsAt ws)
+    let starts := ofFirst (startsAt ws)
+    let hull := L.hull .text
+    callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
+      fun p => addrsFrom p.base p.dirs
+  else []
 
 theorem fastAddr_eq (L : Linked) (l : Label) : (ofFirst (labelsAt L.exe.withAddresses))[l]? = L.addr l := by
   rw [ofFirst_get, labelsAt_find]
@@ -743,8 +841,11 @@ theorem callTargetProblemsFast_eq (L : Linked) : callTargetProblemsFast L = call
   have hf : (fun pc => fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
       fetchOk L := funext (fastFetch_eq L)
   have hw : (fun p : Piece => addrsFrom p.base p.dirs) = Piece.withAddrs := funext fun p => (withAddrs_eq p).symm
-  simp only [callTargetProblemsFast, callTargetProblems]
-  rw [ha, hf, hw]
+  unfold callTargetProblemsFast
+  split
+  · simp only [callTargetProblems]
+    rw [ha, hf, hw]
+  · next hb => exact (callTargetProblems_of_not_hasBranches (by simpa using hb)).symm
 
 /-- **No piece of the program at address 0** (PR 21's third review): the
 static half of `Link.LinkLoaded.pieces` (the loader maps nothing at 0,

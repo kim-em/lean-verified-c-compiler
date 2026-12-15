@@ -6677,11 +6677,23 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("exportProblems L ++ callTargetProblemsFast L ++", "exportProblems L ++ callTargetProblems L ++")],
          test=(IMGTESTS, "call_target_fast")),
-    dict(id="i70-fast-fetch-any",
-         what="callTargetProblemsFast: a destination passes whatever the directives at its address",
+]
+
+# --- Issue #95 (Codex on PR #93): the per-address index has one entry per
+# run, and no index is built without a direct branch of ours
+# (docs/design/MUTATIONS.md, *Issue 95*).
+MUTATIONS += [
+    dict(id="i95-index-eager",
+         what="callTargetProblemsFast: the index is built even when our pieces have no direct branch",
          file=IMGCHECK,
-         hunks=[("(fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)", "(fun _ => true)")],
-         test=(IMGCHECK, "callTargetProblemsFast_eq")),
+         hunks=[("  if hasBranches L then\n    let ws := L.exe.withAddresses", "  if true then\n    let ws := L.exe.withAddresses")],
+         test=(IMGTESTS, "call_target_index")),
+    dict(id="i95-has-branches-any",
+         what="hasBranches: a label of ours counts as a direct branch",
+         file=IMGCHECK,
+         hunks=[("    | .instr i => !(branchDestsWith (fun _ => none) 0 0 i).isEmpty\n    | _ => false",
+                 "    | .instr i => !(branchDestsWith (fun _ => none) 0 0 i).isEmpty\n    | _ => true")],
+         test=(IMGTESTS, "call_target_index")),
 ]
 
 def module_of(path):
