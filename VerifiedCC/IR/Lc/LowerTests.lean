@@ -627,7 +627,12 @@ nested `switch` are that one's). Both endpoints of a GNU range are
 checked: one below `INT_MIN` is refused though the other is in range.
 A `case` of a nested `long` switch is that switch's, so a value that fits
 `long` but not the outer `int` is accepted there, and refused directly
-in the outer one. -/
+in the outer one; and the other way round, an inner `int` switch's case
+is checked against `int` inside an outer `long` one. These are
+constructed ASTs: the frontend converts case constants to the promoted
+controlling type before `Typed1.stmt` sees them (docs/C-SEMANTICS.md),
+so in C source `case 2147483648L` of an `int` switch is accepted, as
+`INT_MIN`; a value out of range here is one left unconverted. -/
 theorem typed1_switch :
     (stmtOk (.switch zeroC (.case 1 1 .null)), stmtOk (.switch readP (.default .null)),
       stmtOk (.switch zeroC (.case (-2147483648) 2147483647 .null)),
@@ -638,8 +643,9 @@ theorem typed1_switch :
     (stmtOk (.switch zeroC (.case (-2147483649) 0 .null)),
       stmtOk (.switch zeroC (.switch zeroL (.case 2147483648 2147483648 .null))),
       stmtOk (.switch zeroC (.block #[] #[.switch zeroL (.case 4294967296 4294967296 .null),
-        .case 2147483648 2147483648 .null]))) =
-      (false, true, false) := by
+        .case 2147483648 2147483648 .null])),
+      stmtOk (.switch zeroL (.switch zeroC (.case 2147483648 2147483648 .null)))) =
+      (false, true, false, false) := by
   decide
 
 /-- The condition, the step and the body of a loop are scoped

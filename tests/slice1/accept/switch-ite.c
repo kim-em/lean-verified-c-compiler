@@ -3,7 +3,7 @@
    body). A jump into either arm skips the if's condition, whose call
    has a side effect, and an arm reached by the jump continues after the
    if, not into the other arm. The lowering numbers the labels of the
-   else arm after those of the then arm (original work, Apache-2.0). */
+   else arm after those of the then arm, two of them here (original work, Apache-2.0). */
 static int calls;
 
 static int bump(void) {
@@ -18,6 +18,8 @@ static int dispatch(int n) {
     if (bump() > 100) {
     case 1:
       r += 10;
+    case 4:
+      r += 4000;
     } else {
     case 2:
       r += 20;
@@ -34,7 +36,8 @@ static int dispatch(int n) {
 
 int main(void) {
   calls = 0;
-  if (dispatch(1) != 11 || calls != 0) return 1;
+  if (dispatch(1) != 4011 || calls != 0) return 1;
+  if (dispatch(4) != 4001 || calls != 0) return 6;
   if (dispatch(2) != 321 || calls != 0) return 2;
   if (dispatch(3) != 301 || calls != 0) return 3;
   if (dispatch(0) != 321 || calls != 1) return 4;
