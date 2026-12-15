@@ -306,15 +306,27 @@ def contentErrors : List ImageError := contentErrorsWith L R (instrOk L R) L.dir
 /-- The symbol `d` of the model is in the image's symbol table, at its
 label's address; our units' symbols with the model's size, type and
 binding. -/
-def symOk (d : SymDef) : Bool :=
-  match R.symbols.find? (·.name == d.name), L.addr d.name with
+def symOkWith (find : String → Option RawSym) (addr : Label → Option Int64) (isExt : Label → Bool) (d : SymDef) :
+    Bool :=
+  match find d.name, addr d.name with
   | some s, some a =>
     s.value == a.toBitVec.toNat &&
-      (L.externs.any (·.1 == d.name) || (s.size == d.size && s.func == d.func && s.weak == d.weak))
+      (isExt d.name || (s.size == d.size && s.func == d.func && s.weak == d.weak))
   | _, _ => false
 
+/-- `symOkWith` with the image's first symbol of the name, the model's
+address and its external functions. -/
+def symOk (d : SymDef) : Bool :=
+  symOkWith (fun n => R.symbols.find? (·.name == n)) L.addr (fun n => L.externs.any (·.1 == n)) d
+
+/-- The symbol errors with `symOkWith find addr isExt` (`symErrors`: the
+image's and the model's). -/
+def symErrorsWith (find : String → Option RawSym) (addr : Label → Option Int64) (isExt : Label → Bool) :
+    List ImageError :=
+  L.symbols.filterMap fun d => if symOkWith find addr isExt d then none else some (ImageError.symbol d.name)
+
 def symErrors : List ImageError :=
-  L.symbols.filterMap fun d => if symOk L R d then none else some (ImageError.symbol d.name)
+  symErrorsWith L (fun n => R.symbols.find? (·.name == n)) L.addr (fun n => L.externs.any (·.1 == n))
 
 /-- **The linked-image check**: every disagreement between the produced
 image `R` and the linked program `L`; `[]` when the image is the one the

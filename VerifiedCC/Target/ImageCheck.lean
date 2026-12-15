@@ -508,14 +508,15 @@ def readBackProblems (L : Linked) (R : RawImage) (listing : String) : List Probl
   (Disasm.decodeErrors L R).map (fun (a, w) => .decode a w) ++
     (Disasm.disasmErrors L R listing).map fun (a, w) => .disasm a w
 
-/-- `readBackProblems` in one pass (`decodeErrorsFast`, `disasmErrorsFast`;
-issue #94). -/
-def readBackProblemsFast (L : Linked) (R : RawImage) (listing : String) : List Problem :=
-  (decodeErrorsFast L R).map (fun (a, w) => .decode a w) ++
-    (disasmErrorsFast L R listing).map fun (a, w) => .disasm a w
+/-- `readBackProblems` in one pass with the labels' map `m`
+(`decodeErrorsFast`, `disasmErrorsFast`; issues #94 and #109). -/
+def readBackProblemsFast (m : Std.HashMap Label Int64) (L : Linked) (R : RawImage) (listing : String) :
+    List Problem :=
+  (decodeErrorsFast m L R).map (fun (a, w) => .decode a w) ++
+    (disasmErrorsFast m L R listing).map fun (a, w) => .disasm a w
 
 theorem readBackProblemsFast_eq (L : Linked) (R : RawImage) (listing : String) :
-    readBackProblemsFast L R listing = readBackProblems L R listing := by
+    readBackProblemsFast (labelMap L) L R listing = readBackProblems L R listing := by
   rw [readBackProblemsFast, readBackProblems, decodeErrorsFast_eq, disasmErrorsFast_eq]
 
 /-- **The boundary's addresses** (`X64.Boundary`'s `extAddr`, `extInj`
@@ -774,17 +775,17 @@ theorem callTargetProblems_of_not_hasBranches {L : Linked} (h : hasBranches L = 
     rw [branchDestsWith_nil hx2]; rfl
   · rfl
 
-/-- `callTargetProblems` in one pass: the program laid out once, its
-labels and the directives at each address in hash maps; nothing (no
+/-- `callTargetProblems` in one pass: the program laid out once without
+stack growth (`addressed`; issue #109), its labels and the directives at each address in hash maps; nothing (no
 layout, no index) when our pieces have no direct branch (issue #95). -/
 def callTargetProblemsFast (L : Linked) : List Problem :=
   if hasBranches L then
-    let ws := L.exe.withAddresses
+    let ws := addressed L
     let labels := ofFirst (labelsAt ws)
     let starts := ofFirst (startsAt ws)
     let hull := L.hull .text
     callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
-      fun p => addrsFrom p.base p.dirs
+      fun p => addrsOf p.base p.dirs
   else []
 
 theorem fastFetch_eq (L : Linked) (pc : Int64) :
@@ -797,11 +798,10 @@ theorem callTargetProblemsFast_eq (L : Linked) : callTargetProblemsFast L = call
   have ha : (fun l => (ofFirst (labelsAt L.exe.withAddresses))[l]?) = L.addr := funext (fastAddr_eq L)
   have hf : (fun pc => fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
       fetchOk L := funext (fastFetch_eq L)
-  have hw : (fun p : Piece => addrsFrom p.base p.dirs) = Piece.withAddrs := funext fun p => (withAddrs_eq p).symm
   unfold callTargetProblemsFast
   split
-  · simp only [callTargetProblems]
-    rw [ha, hf, hw]
+  · simp only [callTargetProblems, addressed_eq]
+    rw [ha, hf, addrsOf_withAddrs]
   · next hb => exact (callTargetProblems_of_not_hasBranches (by simpa using hb)).symm
 
 /-- **No piece of the program at address 0** (PR 21's third review): the
@@ -981,9 +981,10 @@ units and the declared foreign components. With the source interface
 foreign definitions of their declarations fit (`ifaceProblems`). It runs
 the one-pass versions of the image check, the relocation check and the
 read-back (`checkFast`, `relocProblemsFast`, `readBackProblemsFast`;
-issue #94), proved equal to `LinkCheck.check`, `relocProblems` and
-`readBackProblems`, in whose terms `checkFile_nil` states what a passing
-check establishes. -/
+issue #94), the first and last with one map of the labels (`labelMap`,
+one layout of the program; issue #109), proved equal to
+`LinkCheck.check`, `relocProblems` and `readBackProblems`, in whose terms
+`checkFile_nil` states what a passing check establishes. -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) : List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
@@ -991,7 +992,9 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
   | .ok (f, R) =>
     match model f R units foreign envRet with
     | .error ps => ps
-    | .ok (ps, L) => ps ++ (checkFast L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast L R listing ++
+    | .ok (ps, L) =>
+      let m := labelMap L
+      ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
         imageProblems f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
