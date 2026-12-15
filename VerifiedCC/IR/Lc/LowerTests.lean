@@ -616,17 +616,30 @@ theorem typed1_jumps :
 def zeroC : Ast.Expr :=
   .mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0
 
+/-- `0L`, a `long` constant. -/
+def zeroL : Ast.Expr :=
+  .mk (.intConst 0) (.mk (.int .long) {} none) .rvalue pos0
+
 /-- A `switch` (C17 6.8.4.2) is typed when its controlling expression
 has an integer type (not a pointer, 6.8.4.2p1), its body is typed, and
 each of its `case` values is a value of that type (`constOk`; those of a
-nested `switch` are that one's). -/
+nested `switch` are that one's). Both endpoints of a GNU range are
+checked: one below `INT_MIN` is refused though the other is in range.
+A `case` of a nested `long` switch is that switch's, so a value that fits
+`long` but not the outer `int` is accepted there, and refused directly
+in the outer one. -/
 theorem typed1_switch :
     (stmtOk (.switch zeroC (.case 1 1 .null)), stmtOk (.switch readP (.default .null)),
       stmtOk (.switch zeroC (.case (-2147483648) 2147483647 .null)),
       stmtOk (.switch zeroC (.case 1 2147483648 .null)), stmtOk (.switch zeroC (.default (.expr voidP))),
       stmtOk (.switch zeroC (.switch zeroC (.case 1 1 .null)))) =
       (true, false, true, false, true, true) ∧
-    stmtOk (.switch zeroC (.default (.expr (nullP voidP)))) = false := by
+    stmtOk (.switch zeroC (.default (.expr (nullP voidP)))) = false ∧
+    (stmtOk (.switch zeroC (.case (-2147483649) 0 .null)),
+      stmtOk (.switch zeroC (.switch zeroL (.case 2147483648 2147483648 .null))),
+      stmtOk (.switch zeroC (.block #[] #[.switch zeroL (.case 4294967296 4294967296 .null),
+        .case 2147483648 2147483648 .null]))) =
+      (false, true, false) := by
   decide
 
 /-- The condition, the step and the body of a loop are scoped
