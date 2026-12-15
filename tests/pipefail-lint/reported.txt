@@ -3,7 +3,7 @@
 # of the expect: line (those marked R, a continued command at its first
 # line, and the one whose exemption gives no reason). Not a script: the
 # lint is given this file by name.
-# expect: 7 8 9 10 11 12 13 15 17 18 19 20
+# expect: 7 8 9 10 11 12 13 15 17 18 19 20 21 23 26 28 29 30 31 32 33 34 36 37 38 39 40 41 42 43
 producer | grep -q pat                  # R: -q
 producer | grep -F -q pat               # R: -q after another option
 producer | grep -Fxq pat                # R: q in an option group
@@ -18,3 +18,26 @@ x=$(producer | grep -c pat) && y | grep -sq pat   # R: the second pipe
 producer | grep -q pat  # pipefail-ok:
 producer | grep pat -q                  # R: -q after the pattern
 producer | grep -e x -q                 # R: -q after an option's value
+producer | # a comment after the pipe
+  grep -q pat                           # R: the pipe continued past a comment (#84)
+producer |
+
+  grep -q pat                           # R: the pipe continued past a blank line (#84)
+producer | grep -\
+q pat                                   # R: an escaped newline inside -q (#84)
+producer | grep 'a|b' -q                # R: a | in a quoted pattern (#84)
+producer | grep '-q' pat                # R: a quoted -q (#84)
+producer | grep --color -q pat          # R: a bare --color takes no value (#84)
+producer | LC_ALL=C grep -q pat         # R: an assignment prefix (#84)
+producer | command grep -q pat          # R: command (#84)
+producer | grep -q 'pipefail-ok: x'     # R: the exemption's text inside a quoted pattern (#84)
+producer | grep -q a &&                 # R: the next exemption is not this pipeline's (#84)
+  other | grep -q b  # pipefail-ok: this exemption is the second pipeline's only
+producer | while read -r l; do grep -q pat; done   # R: a grep in a loop reading the pipe (#84)
+producer | { head -1; grep -q pat; }   # R: a grep in a group reading the pipe (#84)
+producer | timeout 5 grep -q pat        # R: unsupported, a grep under a wrapper (#84)
+producer | "$GREP" -q pat              # R: unsupported, a command named by an expansion (#84)
+producer | sh -c 'grep -q pat'          # R: unsupported, a grep in a string run by sh (#84)
+producer | env -i grep -q pat           # R: unsupported, env with options (#84)
+producer | grep --qui pat               # R: an abbreviated --quiet (#84)
+y=$(case $x in a) producer | grep -q pat;; esac)   # R: a quiet grep in a case inside $(...) (#84)

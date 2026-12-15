@@ -10,3 +10,19 @@ producer | grep -q pat  # pipefail-ok: the producer is one printf of a short lin
 producer | grep -- -q
 producer | grep -e-q
 producer | grep --regexp -q
+producer | grep pat # no -q in a comment (#84)
+echo "producer | grep -q pat"
+cat <<'END'
+producer | grep -q pat (a here-document's body, #84)
+END
+cat <<-END
+	producer | grep -q pat (a tab-stripped here-document, #84)
+	END
+producer | while read -r l; do grep -q pat "$l.txt"; grep -q pat <<<"$l"; done
+case $x in a|b) producer | has pat ;; *) : ;; esac
+echo $(( 1 | 2 ))
+producer | grep --color=auto -c pat
+producer | command -v grep
+producer | grep -c 'a | grep -q b'
+x=$(producer | has pat) || producer2 | has pat
+y=$(case $x in a|b) echo;; esac) && producer | has pat   # a case inside $(...) (#84)

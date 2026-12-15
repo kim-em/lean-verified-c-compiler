@@ -1208,26 +1208,60 @@ case $r in
   *) fail "#68: the pipefail lint could not scan the scripts (exit $r): $(head -3 <<<"$lint")" ;;
 esac
 #     The lint's own fixtures: every spelling is reported, at the line its
-#     command starts on; nothing else is; and a scan that cannot be done
-#     (no files, a file it cannot read, no git checkout) fails.
+#     pipeline starts on; what it does not follow is reported as
+#     unsupported; nothing else is; and a scan that cannot be done (no
+#     files, a file it cannot read, no git checkout, a git checkout with no
+#     *.sh, a file it cannot scan to its end) fails. Names reach it as they
+#     are: one that looks like an awk assignment, one git would quote, and
+#     a --repo DIR that CDPATH would send elsewhere (#84).
 pl="$root/tests/pipefail-lint"
-got=$("$root/scripts/pipefail-lint.sh" "$pl/reported.txt" | cut -d: -f2 | tr '\n' ' '); r=$?
+got=$("$root/scripts/pipefail-lint.sh" "$pl/reported.txt" | cut -d: -f2 | tr '\n' ' ')
 want=$(sed -n 's/^# expect: //p' "$pl/reported.txt")
-[ "$got" = "$want " ] && pass "#68: the lint reports -F -q, -Fxq, --quiet, --silent, |&, continued lines, -q after operands and an exemption without a reason" \
-  || fail "#68: the lint reports lines '$got', not '$want'"
-"$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > /dev/null; r=$?
+[ "$got" = "$want " ] && pass "#68, #84: the lint reports every spelling of a quiet grep after a pipe, in a compound command reading one, and past comments, blank lines and escaped newlines; and an exemption without a reason or on another pipeline" \
+  || fail "#68, #84: the lint reports lines '$got', not '$want'"
+"$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > "$out/pl.out"; r=$?
 [ "$r" -eq 1 ] && pass "#68: the lint exits 1 on findings" || fail "#68: the lint exits $r on findings"
+got=$(grep -F ': unsupported (' "$out/pl.out" | cut -d: -f2 | tr '\n' ' ')
+[ "$got" = "38 39 40 41 " ] && pass "#84: a wrapper, a command named by an expansion, sh -c and env with options are reported as unsupported" \
+  || fail "#84: the lint reports unsupported at lines '$got', not '38 39 40 41 '"
 "$root/scripts/pipefail-lint.sh" "$pl/clean.txt" > "$out/pl.out" 2>&1 \
-  && [ ! -s "$out/pl.out" ] && pass "#68: has, other greps, ||, process substitution, here-strings, comments and reasoned exemptions are not reported" \
-  || fail "#68: the lint reports clean sites: $(head -3 "$out/pl.out")"
-nogit=$(mktemp -d)  # outside any git checkout
-for args in "" "$nogit/missing.sh" "--repo $nogit"; do
-  # shellcheck disable=SC2086
-  "$root/scripts/pipefail-lint.sh" $args < /dev/null > /dev/null 2>&1; r=$?
-  [ "$r" -eq 2 ] && pass "#68: the lint fails (2) when it cannot scan: '${args:-no files}'" \
-    || fail "#68: the lint exits $r, not 2, for '${args:-no files}'"
-done
-rm -rf "$nogit"
+  && [ ! -s "$out/pl.out" ] && pass "#68, #84: has, other greps, ||, process substitution, here-strings and here-documents, comments, quoted text, case patterns, arithmetic, greps reading a file in a loop and reasoned exemptions are not reported" \
+  || fail "#68, #84: the lint reports clean sites: $(head -3 "$out/pl.out")"
+if plt=$(mktemp -d); then
+  mkdir -p "$plt/nogit" "$plt/empty" "$plt/repo" "$plt/cd/r" "$plt/work/r"
+  printf '%s\n' "echo 'unterminated | grep -q x" > "$plt/open.sh"
+  git -C "$plt/empty" init -q
+  lint_cannot() {
+    "$root/scripts/pipefail-lint.sh" "$@" < /dev/null > /dev/null 2>&1; local r=$?
+    [ "$r" -eq 2 ] && pass "#68, #84: the lint fails (2) when it cannot scan: '${*:-no files}'" \
+      || fail "#68, #84: the lint exits $r, not 2, for '${*:-no files}'"
+  }
+  lint_cannot
+  lint_cannot "$plt/nogit/missing.sh"
+  lint_cannot --repo "$plt/nogit"
+  lint_cannot --repo "$plt/empty"
+  lint_cannot "$plt/open.sh"
+  printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
+  got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
+  [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \
+    && pass "#84: the lint scans a file named like an awk assignment (mode=other.sh)" \
+    || fail "#84: the lint exits $r on mode=other.sh, printing '$got'"
+  printf 'producer | grep -q pat\n' > "$plt/repo/h$(printf '\303\251')lper x.sh"
+  git -C "$plt/repo" init -q && git -C "$plt/repo" add -A
+  got=$("$root/scripts/pipefail-lint.sh" --repo "$plt/repo" 2>&1); r=$?
+  [ "$r" -eq 1 ] && [ "$got" = "h$(printf '\303\251')lper x.sh:1: producer | grep -q pat" ] \
+    && pass "#84: --repo scans a tracked script whose name git would quote" \
+    || fail "#84: --repo exits $r on a tracked non-ASCII name, printing '$got'"
+  cp "$plt/repo/"*.sh "$plt/cd/r/"; printf 'true\n' > "$plt/work/r/clean.sh"
+  git -C "$plt/cd/r" init -q && git -C "$plt/cd/r" add -A
+  git -C "$plt/work/r" init -q && git -C "$plt/work/r" add -A
+  got=$(cd "$plt/work" && CDPATH="$plt/cd" "$root/scripts/pipefail-lint.sh" --repo r 2>&1); r=$?
+  [ "$r" -eq 0 ] && [ -z "$got" ] && pass "#84: --repo DIR scans DIR, not a namesake on CDPATH" \
+    || fail "#84: --repo r under CDPATH exits $r, printing '$got'"
+  rm -rf "$plt"
+else
+  fail "#84: mktemp -d failed for the lint's scan tests"
+fi
 
 # --- C input: lean-c-frontend and the first-slice check (tests/slice1).
 # Every file in accept/ (and every fixture source) is in the slice; every
