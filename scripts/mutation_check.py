@@ -6318,6 +6318,26 @@ MUTATIONS += [
          test=(DTESTS, "staging_publish")),
 ]
 
+# Issue #78: checkGotos skips a body with no label and no goto.
+MUTATIONS += [
+    dict(id="i78-goto-skip-off",
+         what="checkGotos: the jump sites built for every body, with no label or goto too",
+         file=SLICE1,
+         hunks=[("  if !hasJumps body then ok else\n", "  if false then ok else\n")],
+         test=(SLICE1_TESTS, "checkGotos_skip")),
+    dict(id="i78-hasjumps-switch",
+         what="hasJumps: a label or goto inside a switch not found (the switch skipped)",
+         file=SLICE1,
+         hunks=[("  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => hasJumps b\n",
+                 "  | .while _ b | .doWhile b _ | .for _ _ b => hasJumps b\n  | .switch _ _ => false\n")],
+         test=(SLICE1_TESTS, "hasJumps_found")),
+    dict(id="i78-hasjumps-case",
+         what="hasJumps: a label under a case or default label not found",
+         file=SLICE1,
+         hunks=[("  | .case _ _ s | .default s => hasJumps s\n", "  | .case _ _ _ | .default _ => false\n")],
+         test=(SLICE1_TESTS, "hasJumps_found")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

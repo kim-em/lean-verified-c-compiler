@@ -286,6 +286,34 @@ theorem goto_reinit_accepted :
       ([], [], [], [], []) := by
   decide +kernel
 
+/-! Issue #78: a function body with no label and no `goto` skips the
+jump analysis (`checkGotos`), whose jump sites cost time quadratic in
+the initialised objects. `hasJumps` finds a label or `goto` under every
+statement, inside a `switch`, a loop or an `if` arm too; with none, the
+result is `ok` by the skip alone (`checkGotos_skip`, for every body), as
+for 3000 initialised objects in nested blocks. -/
+
+theorem hasJumps_found :
+    (hasJumps (.block #["x"] #[initX, initX, .ret (some i0)]),
+      hasJumps (.block #[] #[.while i0 (.goto "L")]),
+      hasJumps (.switch i0 (.block #[] #[.case 1 1 (.label "L" .null)])),
+      hasJumps (.ite i0 .null (.block #[] #[.default (.goto "L")])),
+      hasJumps (.for none none (.doWhile (.label "L" .null) i0)),
+      hasJumps (.label "L" .null)) =
+      (false, true, true, true, true, true) := by
+  decide +kernel
+
+theorem checkGotos_skip (loc : SrcPos) (agg : List String) (body : Stmt) (h : hasJumps body = false) :
+    checkGotos loc agg body = ok := by
+  simp [checkGotos, h]
+
+/-- 3000 initialised objects, in blocks of 100, and no jump. -/
+private def manyInits : Stmt :=
+  .block #[] ((List.range 30).toArray.map fun _ => .block #["x"] ((List.range 100).toArray.map fun _ => initX))
+
+theorem checkGotos_many_inits : checkGotos (at_ "t.c") [] manyInits = ok :=
+  checkGotos_skip _ _ _ (by decide +kernel)
+
 theorem range_temp_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =

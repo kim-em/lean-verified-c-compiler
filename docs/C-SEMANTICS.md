@@ -916,15 +916,21 @@ integers.
   indeterminate where the program may read it). And it refuses a
   backward `goto` over the initialisation of a structure, union or array
   whose block it stays in (`slice1.goto-reinit`, PR 76's first review):
-  the initialiser runs again on the same object, and may read it, but
-  `initAgg` zeroes an object of a structure type before the
-  initialiser's steps, and an array's zero steps run in member order
-  among its stores, and gcc orders them differently (C17 6.7.9p23 leaves
-  the order of the initialiser's evaluations unspecified). `{ L: ; struct S s = { again ?
+  the initialiser runs again on the same object, and may read it. The
+  difference in the structure example comes from `initAgg`'s
+  pre-zeroing, not from an order of evaluation: `initAgg` zeroes an
+  object of a structure type before the initialiser's steps, so on the
+  second pass the initialiser reads the zeroed member, where gcc reads
+  the value from before the jump. `{ L: ; struct S s = { again ?
   s.x + 1 : 41 }; ... goto L; }` returns 42 under gcc and would return 1
-  here (`tests/slice1/reject/goto-reinit.c`). A scalar's initialiser is
-  one store of a value computed first, so it reads the old value as gcc
-  does.
+  here (`tests/slice1/reject/goto-reinit.c`; issue #78). For an array,
+  separately, the zero steps of the members with no initialiser run in
+  member order among the stores, while gcc may order them differently:
+  C17 6.7.9p23 leaves the order of the initialiser's evaluations
+  unspecified, so an initialiser that reads the array could see either.
+  A scalar's initialiser is one store of a value computed first, so it
+  reads the old value as gcc does (`tests/slice1/accept/goto-reinit-scalar.c`,
+  which returns 42 under both).
 
 ## Calls (`CallStep`)
 

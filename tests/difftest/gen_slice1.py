@@ -59,7 +59,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_ints  # noqa: E402
 
-GENERATOR_VERSION = 4
+GENERATOR_VERSION = 5
 
 INT_MAX = 2147483647
 INT_MIN = -2147483648
@@ -83,7 +83,7 @@ FEATURES = {
     "incdec": (True, "++ and -- on int"),
     "loops": (False, "do-while and for loops, break and continue (each loop still counts down its own counter, decremented before break or continue can run)"),
     "switch": (False, "switch statements with case and default labels, fall through and break (each label's statements in a block of their own, so no jump passes an initialised declaration)"),
-    "goto": (False, "labels and goto: a backward goto that counts down its own counter, its label on a block, and a forward goto out of a block into the start of a sibling block (no jump passes an initialised declaration or goes back over one in a block it stays in)"),
+    "goto": (False, "labels and goto: a backward goto that counts down its own counter, its label on a block, and a forward goto out of a block into the start of a sibling block, also with locals in the shared outer block and on both sides (no jump passes an initialised declaration or goes back over one in a block it stays in)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
 
@@ -689,6 +689,29 @@ class Gen:
                 if self.p(0.4):
                     cond += f" && {self.int_expr(1)}"
                 out += [f"{ind}  if ({cond}) {{", f"{ind}    goto {lab};", f"{ind}  }}", f"{ind}}}"]
+                self.scopes.pop()
+                return out
+            if self.p(0.5):
+                # Forward between sibling blocks with locals on both
+                # sides (issue #78): the shared outer block's object is
+                # kept, the first block's are freed by the jump out of
+                # it, and the second block's are allocated after the
+                # label, which is before their declarations.
+                out = [f"{ind}{{"]
+                self.scopes.append([])
+                out += self.decl(ind + "  ", depth + 1)
+                out.append(f"{ind}  {{")
+                self.scopes.append([])
+                out += self.decl(ind + "    ", depth + 2)
+                out += [f"{ind}    if ({self.int_expr(1)}) {{", f"{ind}      goto {lab};", f"{ind}    }}"]
+                out += self.block(ind + "    ", depth + 2, 2)
+                self.scopes.pop()
+                out += [f"{ind}  }}", f"{ind}  {{", f"{ind}  {lab}: ;"]
+                self.scopes.append([])
+                out += self.decl(ind + "    ", depth + 2)
+                out += self.block(ind + "    ", depth + 2, 2)
+                self.scopes.pop()
+                out += [f"{ind}  }}", f"{ind}}}"]
                 self.scopes.pop()
                 return out
             # Forward, between sibling blocks: out of the first (from a
