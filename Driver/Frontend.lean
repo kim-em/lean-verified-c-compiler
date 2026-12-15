@@ -314,24 +314,29 @@ specifier, or `aligned` attribute, written inside the braces of a
 structure or union definition, on the syntax tree before it is
 elaborated: each declaration is printed (`Syntax.Print.externalDecl`)
 and its tokens scanned (`alignedMemberAt`). Declarations from system
-headers are not scanned (GCC's `max_align_t` has `aligned` members);
-every unit that uses such a type takes it from the same header. -/
+headers are scanned too (a file is one by its line markers, which
+`#pragma GCC system_header` gives any file): only GCC's `max_align_t`,
+exactly as printed, is admitted (`alignedAllowed`). -/
 
 /-- The end of the balanced group of parentheses and brackets from `i`
-(of `__attribute__((...))` or `[[...]]`), and whether an `aligned`
-attribute name (`aligned`, `__aligned__`) is in it. -/
-def alignGroupEnd (toks : Array Syntax.Token) : Nat → Nat → Nat → Bool → Nat × Bool
-  | 0, i, _, a => (i, a)
-  | fuel + 1, i, depth, a =>
+(of `__attribute__((...))` or `[[...]]`), whether an `aligned`
+attribute name (`aligned`, `__aligned__`) is in it, and whether a brace
+is: an argument can define a structure or union
+(`aligned(_Alignof(struct s { ... }))`), whose members the group would
+hide from the scan, so a brace in a group is refused whatever it opens. -/
+def alignGroupEnd (toks : Array Syntax.Token) : Nat → Nat → Nat → Bool → Bool → Nat × Bool × Bool
+  | 0, i, _, a, br => (i, a, br)
+  | fuel + 1, i, depth, a, br =>
     match toks[i]? with
-    | none => (i, a)
+    | none => (i, a, br)
     | some t =>
       match t.kind with
-      | .punct .lparen | .punct .lbracket => alignGroupEnd toks fuel (i + 1) (depth + 1) a
+      | .punct .lparen | .punct .lbracket => alignGroupEnd toks fuel (i + 1) (depth + 1) a br
       | .punct .rparen | .punct .rbracket =>
-        if depth ≤ 1 then (i + 1, a) else alignGroupEnd toks fuel (i + 1) (depth - 1) a
-      | .ident "aligned" | .ident "__aligned__" => alignGroupEnd toks fuel (i + 1) depth true
-      | _ => alignGroupEnd toks fuel (i + 1) depth a
+        if depth ≤ 1 then (i + 1, a, br) else alignGroupEnd toks fuel (i + 1) (depth - 1) a br
+      | .ident "aligned" | .ident "__aligned__" => alignGroupEnd toks fuel (i + 1) depth true br
+      | .punct .lbrace => alignGroupEnd toks fuel (i + 1) depth a true
+      | _ => alignGroupEnd toks fuel (i + 1) depth a br
 
 /-- The scan of `alignedMember`: `toks` from `i`, inside the braces that
 `stack` marks (`true` for a structure or union body), `pend` 1 after a
@@ -347,13 +352,13 @@ def alignedScan (toks : Array Syntax.Token) : Nat → Nat → List Bool → Nat 
       match t.kind with
       | .kw .alignas => inBody || alignedScan toks fuel (i + 1) stack 0
       | .kw .attribute =>
-        let (j, a) := alignGroupEnd toks (toks.size + 1) (i + 1) 0 false
-        (inBody && a) || alignedScan toks fuel j stack pend
+        let (j, a, br) := alignGroupEnd toks (toks.size + 1) (i + 1) 0 false false
+        br || (inBody && a) || alignedScan toks fuel j stack pend
       | .punct .lbracket =>
         match toks[i + 1]? with
         | some ⟨.punct .lbracket, _, _, _⟩ =>
-          let (j, a) := alignGroupEnd toks (toks.size + 1) i 0 false
-          (inBody && a) || alignedScan toks fuel j stack pend
+          let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false
+          br || (inBody && a) || alignedScan toks fuel j stack pend
         | _ => alignedScan toks fuel (i + 1) stack 0
       | .kw .struct | .kw .union => alignedScan toks fuel (i + 1) stack 1
       | .ident _ => alignedScan toks fuel (i + 1) stack (if pend == 1 then 2 else 0)
@@ -367,7 +372,18 @@ the body of a structure or union. -/
 def alignedMember (toks : Array Syntax.Token) : Bool :=
   alignedScan toks (toks.size + 1) 0 [] 0
 
-/-- The external declarations of a unit, not from a system header, that
+/-- The declarations of system headers with member alignment specifiers
+that `alignedMemberAt` admits, as printed (`Syntax.Print.externalDecl`):
+GCC's `max_align_t` (its `<stddef.h>`, which lean-c-frontend's own
+includes). Its structure has no tag and members of reserved names
+(C17 7.1.3), so no program's own structure can be compatible with it
+(6.2.7p1) unless it declares those reserved names, which is undefined;
+every unit that has it takes it from that header. -/
+def alignedAllowed : List String :=
+  ["typedef struct { long long __max_align_ll __attribute__((__aligned__(__alignof__(long long)))) ; " ++
+    "long double __max_align_ld __attribute__((__aligned__(__alignof__(long double)))) ; } max_align_t;"]
+
+/-- The external declarations of a unit that
 write an alignment specifier on a member (`alignedMember`), at their
 positions. -/
 def alignedMemberAt (sys : String → Bool) (tu : Syntax.TranslationUnit) : Array SrcPos :=
@@ -378,9 +394,9 @@ def alignedMemberAt (sys : String → Bool) (tu : Syntax.TranslationUnit) : Arra
       | _ => none
     match pos? with
     | some pos =>
-      if sys pos.file then none else
-      let (toks, _) := Syntax.lex Dialect.default pos.file (Syntax.Print.externalDecl d)
-      if alignedMember toks then some pos else none
+      let text := Syntax.Print.externalDecl d
+      let (toks, _) := Syntax.lex Dialect.default pos.file text
+      if alignedMember toks && !(sys pos.file && alignedAllowed.contains text) then some pos else none
     | none => none
 
 /-- The rejections of `alignedMemberAt`. -/

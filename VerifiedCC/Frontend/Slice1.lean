@@ -980,6 +980,14 @@ def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) 
 /-- No member of the entry names an enumerated type (`CType.hasEnum`). -/
 def enumFree (d : Composite) : Bool := d.members.all fun m => !QualType.hasEnum m.type
 
+/-- The alignment a member of type `t` needs: its element type's,
+through arrays of arrays at any depth (`C.objAlign` sees through one
+level, and has none for `int a[1][1]`, which would leave such a member's
+alignment unchecked). -/
+def memberAlign (cs : Array Composite) : CType → Option Nat
+  | .array (.mk t _ _) _ => memberAlign cs t
+  | t => VerifiedCC.C.objAlign Target.x86_64_linux cs t
+
 /-- A member of `d` the slice admits: not `const` (C11 6.7.3p6: storing
 into it through any lvalue would be undefined, which the slice keeps out
 rather than modelling at the granularity of members); not `volatile`
@@ -1002,7 +1010,7 @@ def memberOk (cs : Array Composite) (d : Composite) (m : Member) : Bool :=
   !QualType.constHeld m.type && !QualType.volatileHeld m.type && !QualType.hasEnum m.type &&
     !CType.boolHeld m.type.ty &&
     (m.bitField.isSome ||
-      match VerifiedCC.C.objAlign Target.x86_64_linux cs m.type.ty with
+      match memberAlign cs m.type.ty with
       | some a => decide (0 < a) && m.align == a && m.offset % a == 0 && d.align % a == 0
       | none => true)
 
@@ -1231,22 +1239,27 @@ def funRoots (f : FunctionDecl) : List Nat := FunType.comps f.type
 
 /-- No structure or union the link check can compare across units has a
 member naming an enumerated type (`enumFree`): none reachable
-(`reachAll`) from the type of any global or function of the unit, used
-or not, defined or declared (the link check compares every declaration's
-type, `Driver.CLinkCheck.symOK`). The semantics compares enumerated
-types across units by their table indices (`C.tyCompatIn`), not by their
-definitions, so two units whose `struct inner` holds different
-enumerated types at one index would otherwise link (C17 6.2.7p1). One
-walk checks every root; on failure, the first global or function at
-fault is named. -/
-def checkEnumReach (p : Program) : Result :=
-  let roots := p.globals.toList.flatMap globalRoots ++ p.functions.toList.flatMap funRoots
+(`reachAll`) from the type of any global or function the unit defines,
+or declares and uses (`used`; its symbols of `C.unitSyms`). The
+semantics compares enumerated types across units by their table indices
+(`C.tyCompatIn`), not by their definitions, so two units whose
+`struct inner` holds different enumerated types at one index would
+otherwise link (C17 6.2.7p1). An unused declaration's type is compared
+only if another unit defines or uses its symbol: the driver's link check
+refuses such a declaration then (`Driver.CLinkCheck.enumOK`), so
+that an unused header declaration (expat's, say) does not put the unit
+outside the slice. One walk checks every root; on failure, the first
+global or function at fault is named. -/
+def checkEnumReach (p : Program) (used : String → Bool) : Result :=
+  let gs := p.globals.toList.filter fun g => g.status != .declaration || used g.symbol
+  let fs := p.functions.toList.filter fun f => f.body.isSome || f.definition != .none || used f.symbol
+  let roots := gs.flatMap globalRoots ++ fs.flatMap funRoots
   if reachAll p.composites enumFree roots then ok else
     let msg (what : String) :=
       s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type (or a malformed table entry); enumerated types in structures and unions are outside the slice"
-    match p.globals.find? (fun g => !reachAll p.composites enumFree (globalRoots g)) with
+    match gs.find? (fun g => !reachAll p.composites enumFree (globalRoots g)) with
     | some g => reject "slice1.type" g.loc (msg s!"the type of '{g.name}'")
-    | none => match p.functions.find? (fun f => !reachAll p.composites enumFree (funRoots f)) with
+    | none => match fs.find? (fun f => !reachAll p.composites enumFree (funRoots f)) with
       | some f => reject "slice1.type" f.loc (msg s!"the type of '{f.name}'")
       | none => reject "slice1.type" { file := "", line := 0, col := 0 } (msg "a type of the unit")
 
@@ -1257,7 +1270,7 @@ def checkComps (p : Program) (used : String → Bool) : Result :=
   p.globals.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites g else acc) ok ++
   p.functions.foldl (fun acc f => acc ++ compFunction p.composites f) ok ++
-  checkEnumReach p
+  checkEnumReach p used
 
 /-! ## Programs -/
 

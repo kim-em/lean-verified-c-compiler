@@ -1334,14 +1334,19 @@ theorem linker_queries : True := by
 attribute on a member of a structure or union is refused before
 elaboration (`Driver.alignedMemberAt`), as C17 6.2.7p1 compares member
 alignment specifiers across units and the frontend keeps only the
-effective alignment. Elsewhere (an object's), and in a system header, it
-is not; a member named `aligned` is not. -/
+effective alignment. Elsewhere (an object's) it is not, nor is GCC's
+`max_align_t` in a system header; a member named `aligned` is not. -/
 
 /-- The positions (lines) `alignedMemberAt` reports in `src`, of the
 dialect `d`, with `sys` the system header. -/
 def alignedLines (src : String) (d : CFrontend.Dialect := .default) (sys : String := "") : List Nat :=
   let (tu, _, _) := CFrontend.Syntax.parseTextFull d "t.c" src
   (Driver.alignedMemberAt (· == sys) tu).toList.map (·.line)
+
+/-- GCC's `max_align_t`, as its `<stddef.h>` defines it. -/
+def maxAlignT : String :=
+  "typedef struct { long long __max_align_ll __attribute__((__aligned__(__alignof__(long long)))); " ++
+    "long double __max_align_ld __attribute__((__aligned__(__alignof__(long double)))); } max_align_t;"
 
 theorem aligned_member_at : True := by
   run_tac expectEq (alignedLines "struct s { _Alignas(4) int x; } g;") [1]
@@ -1351,7 +1356,109 @@ theorem aligned_member_at : True := by
   run_tac expectEq (alignedLines "struct __attribute__((aligned(8))) s { int x; } g; _Alignas(8) int z;") []
   run_tac expectEq (alignedLines "struct s { int aligned; } g; int f(void) { _Alignas(8) int q = 0; return q; }") []
   run_tac expectEq (alignedLines "struct s f(); int g(void) { int aligned __attribute__((aligned(8))) = 1; return 0; }") []
-  run_tac expectEq (alignedLines "struct s { _Alignas(4) int x; } g;" (sys := "t.c")) []
+  -- Codex round 4: a system header is scanned too (a file marked so by
+  -- `#pragma GCC system_header` may define a type another unit compares);
+  -- only GCC's `max_align_t`, exactly, is admitted, and only from one.
+  run_tac expectEq (alignedLines "struct s { _Alignas(4) int x; } g;" (sys := "t.c")) [1]
+  run_tac expectEq (alignedLines maxAlignT (sys := "t.c")) []
+  run_tac expectEq (alignedLines maxAlignT) [1]
+  run_tac expectEq (alignedLines ("int a;\n" ++ maxAlignT ++ "\nstruct s { _Alignas(4) int x; } g;") (sys := "t.c")) [3]
+  -- Codex round 4: a structure defined in an attribute's argument.
+  run_tac expectEq (alignedLines
+    "int pad __attribute__((aligned(_Alignof(struct s { _Alignas(4) int x; }))));\nstruct s g;") [1]
+  trivial
+
+/-! Codex round 4 on PR #51 (issue #59): the link check (`CLinkCheck.problem`)
+of units elaborated by the frontend, each with its own composite table. -/
+
+/-- Elaborate preprocessed text (as `t.c`), or `none` on an error. -/
+def elabUnit? (src : String) : Option CFrontend.Ast.Program :=
+  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull .default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := CFrontend.Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else some p
+
+/-- Whether the units link (`some true`), as `CLinkCheck.problem` decides,
+or `none` if one does not elaborate. -/
+def links? (srcs : List String) : Option Bool :=
+  (srcs.mapM elabUnit?).map fun ps => (CLinkCheck.problem ps).isNone
+
+/-- A list of `struct node`, returned by `head`, and a unit following its
+`next` pointer, with `struct node` at another index of its table (after
+`struct other`), the member named `m`. -/
+def nodeHead : String :=
+  "struct node { int v; struct node *next; }; static struct node b = { 2, 0 }; " ++
+    "static struct node a = { 1, &b }; struct node *head(void) { return &a; }"
+def nodeWalk (m : String) : String :=
+  s!"struct other {"{"} char c; {"}"}; struct other o = {"{"} 1 {"}"}; struct node {"{"} int v; struct node *{m}; {"}"}; " ++
+    s!"struct node *head(void); int main(void) {"{"} struct node *n = head(); return n->{m}->v; {"}"}"
+
+/-- A recursive structure is compatible across units at different table
+indices (the closure of `CLinkCheck.candidate` meets the cycle through
+`next`); with a member renamed, the layout the same, it is not (C17
+6.2.7p1: the members have the same names). -/
+theorem link_recursive : True := by
+  run_tac expectEq (links? [nodeHead, nodeWalk "next"]) (some true)
+  run_tac expectEq (links? [nodeHead, nodeWalk "link"]) (some false)
+  trivial
+
+/-- A C unit of tests/link-units, as text. -/
+def linkUnit (n : String) : IO String := IO.FS.readFile s!"tests/link-units/{n}.c"
+def incDef : String := "struct s { int x; long y; }; struct s g = { 3, 4 }; int get(void) { return g.x; }"
+def arrDef : String := "int a[2]; int get(void) { return a[0]; }"
+
+/-- An unused declaration with an incomplete type (`g` of `struct s`, not
+defined, tests/link-units/inc-decl.c; or an array of unknown size,
+inc-arr.c) links with another unit's definition (`C.Linked.DeclUsed`),
+its compatibility still checked; used (inc-used.c), it needs a size. -/
+theorem link_incomplete_unused : True := by
+  run_tac do expectEq (links? [← linkUnit "inc-decl", incDef]) (some true)
+  run_tac do expectEq (links? [← linkUnit "inc-arr", arrDef]) (some true)
+  run_tac do expectEq (links? [← linkUnit "inc-decl", "struct s { int x; long y; }; long g;"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "inc-decl", "struct t { int x; long y; }; struct t g;"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "inc-used", incDef]) (some false)
+  trivial
+
+/-- An unused declaration that reaches an enumerated member, which the
+intake leaves to the link check (`Slice1.checkEnumReach`), is refused
+when another unit contributes its symbol (`CLinkCheck.enumOK`), and
+accepted when none does. -/
+def enumDecl : String :=
+  "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); int main(void) { return 0; }"
+
+/-- A unit defining `struct out *{g}`, its `struct in` incomplete. -/
+def outDef (g : String) : String := s!"struct in; struct out {"{"} struct in *p; {"}"}; struct out *{g};"
+
+theorem link_enum_unused : True := by
+  run_tac expectEq (links? [enumDecl]) (some true)
+  -- `struct in` incomplete where `f` is defined, so `C.Linked.WF` holds:
+  -- with a third unit's `enum d { B, C }` at the same index, it would not see
+  -- the two `struct in`s differ.
+  run_tac expectEq (links? [enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"]) (some false)
+  run_tac expectEq (links? [enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }",
+    "enum d { B, C }; struct in { enum d k; }; struct out { struct in *p; }; void f(struct out *q);"]) (some false)
+  -- An object (tests/link-units/enum-obj-decl.c): the unused declaration
+  -- reaches the enumerated member, the other unit's definition does not.
+  run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "gp"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "other"]) (some true)
+  run_tac expectEq ((([enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"].mapM elabUnit?).map
+    fun ps => CLinkCheck.wfCheck { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
+  run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
+  trivial
+
+/-- The intake's side of it (`Slice1.checkEnumReach`): a function the unit
+only declares, never calls, is left to the link check; called, or
+defined, it is the unit's to refuse. -/
+def enumIds? (src : String) : Option (List String) :=
+  (elabUnit? src).map fun p => (VerifiedCC.Frontend.Slice1.check p).toList.map (·.id)
+
+def enumDef : String :=
+  "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }"
+
+theorem enum_reach_unused_fun : True := by
+  run_tac expectEq (enumIds? enumDecl) (some [])
+  run_tac expectEq (enumIds? (enumDecl ++ " void h(void) { f(0); }")) (some ["slice1.type"])
+  run_tac expectEq (enumIds? enumDef) (some ["slice1.type"])
   trivial
 
 /-! Separate links (#57): a unit record reads back as written

@@ -577,7 +577,8 @@ misaligned for its type), explicit alignments other than the type's own
 alignment), alignment specifiers and `aligned` attributes on members
 even of the type's own alignment (C17 6.2.7p1 compares the specifiers
 across units, which the frontend does not keep: the driver refuses them
-on the syntax tree, `Driver.alignedMemberAt`, outside system headers)
+on the syntax tree, `Driver.alignedMemberAt`, in system headers too,
+but for GCC's `max_align_t`)
 and alignments above 16, `const` and `volatile` members
 (and arrays of such elements; a structure with a `volatile` member is
 outside the slice whatever its objects' initialisers store), members of
@@ -592,10 +593,15 @@ the structures and unions held by value at any depth (`Slice1.compOk`),
 and applies wherever such a type is used: objects, member accesses, and
 pointer arithmetic on pointers to it (`Slice1.checkPtrComp`). The
 enumerated members are refused more widely, over every structure or
-union reachable from the type of any global or function of the unit
-through members, pointer members included (`Slice1.checkEnumReach`,
-`reachAll`): the link check compares those (`Driver.CLinkCheck.memberPairs`),
-and compares enumerated types by table index, not by definition. A
+union reachable from the type of any global or function the unit
+defines, or declares and uses, through members, pointer members included
+(`Slice1.checkEnumReach`, `reachAll`): the link check compares those
+(`Driver.CLinkCheck.memberPairs`), and compares enumerated types by
+table index, not by definition. An unused declaration is compared only
+if another unit contributes its symbol; the driver's link check then
+refuses it if its type reaches an enumerated member
+(`Driver.CLinkCheck.enumOK`), so that an unused header declaration
+(`<expat.h>`'s, say) leaves the unit in the slice. A
 static structure or union's initialiser is folded member by member as an
 integer object's is (`StaticInit.staticScalar`), so the driver refuses a
 cast to `_Bool` in it, written, through a typedef name or by `typeof`
@@ -1418,7 +1424,11 @@ symbol in the program (6.9p5); a symbol is an object or a function, not
 both; all declarations of a symbol have compatible types (6.2.7p2), with
 identical qualifiers for objects (6.7.3p10); objects are declared with a
 type of the slice, or as an array of scalars of unknown length (6.7.6.2p4,
-completed by another declaration); the units were elaborated for the
+completed by another declaration), except a declaration its unit does
+not use (`Linked.DeclUsed`), which may have any type, `struct s;
+extern struct s g;` included (6.7.2.3p8), as long as it is compatible
+with the others and its alignment divides the definition's; the units
+were elaborated for the
 same target; an old-style definition (a K&R one, or `int f() { ... }`,
 which the frontend gives no prototype and `knr = false`) agrees with
 every declaration of it that has a prototype: no ellipsis, as many

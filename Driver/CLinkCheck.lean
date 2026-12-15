@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.Program
+import VerifiedCC.Frontend.Slice1
 
 /-!
 # The source units link: a decision procedure for `C.Linked.WF`
@@ -18,6 +19,9 @@ names resolve) but not as C (PR 21's fourth review).
 `wfCheck` decides it, field by field, and `wfCheck_sound` proves that it
 is sound (`wfCheck L = true → L.WF`). This file is the driver's, not part
 of the trusted base: what the theorem assumes is `C.Linked.WF` itself.
+Its one check beyond it, `enumOK`, is the gate's: `C.Linked.WF` compares
+enumerated types by table index, so the gate refuses them in the
+structures and unions a linked symbol's declarations reach.
 -/
 
 namespace Driver.CLinkCheck
@@ -41,6 +45,21 @@ theorem declTypeOKB_sound {T : Target} {cs : Array Composite} {t : CType}
     match t, h with
     | .array e .incomplete, h => exact ⟨e, rfl, h⟩
   · exact .inl rfl
+
+/-- `C.Linked.DeclUsed`, decided. -/
+def declUsedB (L : Linked) (d : Nat × GlobalVar) : Bool :=
+  d.2.status != .declaration ||
+    match L.units[d.1]? with
+    | some P => (usedSyms P).contains d.2.symbol
+    | none => false
+
+theorem declUsedB_complete {L : Linked} {d : Nat × GlobalVar} (h : L.DeclUsed d) :
+    declUsedB L d = true := by
+  unfold declUsedB
+  rcases h with h | ⟨P, hP, hm⟩
+  · have : (d.2.status != .declaration) = true := by revert h; cases d.2.status <;> decide
+    simp [this]
+  · simp [hP, hm]
 
 /-! ### Compatibility across units, decided
 
@@ -227,7 +246,7 @@ def symOK (L : Linked) (s : Sym) : Bool :=
         compatB L d'.1 d.1 (paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
           (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming))))) &&
   (s.unit.isNone || (L.objDefs s).length + (L.funDefs s).length == 1) &&
-  (L.objDecls s).all (fun d => declTypeOKB L.target (L.comps d.1) d.2.type.ty) &&
+  (L.objDecls s).all (fun d => !declUsedB L d || declTypeOKB L.target (L.comps d.1) d.2.type.ty) &&
   (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) d.2.type.ty).isSome) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
     match objSize L.target (L.comps d.1) d.2.type.ty, objSize L.target (L.comps d'.1) d'.2.type.ty with
@@ -255,7 +274,7 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
         d'.2.type.variadic = false ∧
           L.CompatBy d'.1 d.1 (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming)))) ∧
     (s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1) ∧
-    (∀ d ∈ L.objDecls s, DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
+    (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
     (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
       objSize L.target (L.comps d.1) d.2.type.ty = some n →
@@ -270,7 +289,7 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
   simp only [symOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
-    fun d hd => declTypeOKB_sound (h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
+    fun d hd hu => declTypeOKB_sound (by simpa [declUsedB_complete hu] using h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
     fun d hd => initOKB_sound (h14 d hd)⟩
   · simpa [Bool.or_eq_true, List.isEmpty_iff] using h2
   · exact ⟨(h3 d hd d' hd').1, compatTyB_sound (h3 d hd d' hd').2⟩
@@ -304,12 +323,31 @@ theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
 
+/-- No declaration of the symbol `s`, used or not, names a structure or
+union that has, or reaches through its members, a member of an
+enumerated type (`Slice1.enumFree`). The semantics compares enumerated
+types across units by their table indices (`C.tyCompatIn`), so two
+units whose `struct in` holds different enumerated types at one index
+would pass `C.Linked.WF` (C17 6.2.7p1). The intake refuses this of the
+symbols a unit defines or uses (`Slice1.checkEnumReach`); this refuses
+it of the unused declarations of a symbol another unit contributes,
+which `C.Linked.WF` compares too. -/
+def enumOK (L : Linked) (s : Sym) : Bool :=
+  (L.objDecls s).all (fun d => VerifiedCC.Frontend.Slice1.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice1.enumFree
+      (VerifiedCC.Frontend.Slice1.QualType.comps d.2.type)) &&
+    (L.funDecls s).all fun d => VerifiedCC.Frontend.Slice1.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice1.enumFree
+      (VerifiedCC.Frontend.Slice1.FunType.comps d.2.type)
+
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
-not link, if they do not (`wfCheck`); the message names the first
+not link, if they do not (`wfCheck`), or link only as the semantics
+compares enumerated types (`enumOK`); the message names the first
 symbol at fault. -/
 def problem (progs : List Program) : Option String :=
   let L : Linked := { target := Target.x86_64_linux, units := progs }
-  if wfCheck L then none
+  if wfCheck L then
+    match L.syms.find? (!enumOK L ·) with
+    | some s => some s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member of an enumerated type; enumerated types in structures and unions are outside the slice"
+    | none => none
   else if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some "a unit was not elaborated for x86_64-linux"
   else match L.syms.find? (!symOK L ·) with
