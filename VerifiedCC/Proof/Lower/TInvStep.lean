@@ -155,7 +155,15 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
       unfold C.Act.localVar at hlv
       simp only [Typed1.Ctx.varTy, actY, hlv, Option.map_some]
     simp only [Typed1.stmt, hv, List.all_eq_true] at h₁
-    exact h₁
+    exact fun st hst => h₁ st (List.mem_append_right _ hst)
+  | @initAgg x steps _ a _ _ _ lv _ _ _ hlv =>
+    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
+    refine ⟨⟨P, hP, rfl, ?_, h⟩, hf⟩
+    have hv : (actY P a).varTy x = some lv.type := by
+      unfold C.Act.localVar at hlv
+      simp only [Typed1.Ctx.varTy, actY, hlv, Option.map_some]
+    simp only [Typed1.stmt, hv, List.all_eq_true] at h₁
+    exact fun st hst => h₁ st (List.mem_append_right _ hst)
   | initNil => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h.2⟩, hs.2⟩
   | @initStore b ty steps i path e k a stk m off sty hi hsub =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
@@ -163,11 +171,13 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
     have := h.1 _ (List.mem_of_getElem? hi)
     simp only [Typed1.initStep] at this
     have hT' : (actY P a).T = Target.x86_64_linux := rfl
-    rw [hT'] at this
+    have hP' : (actY P a).P = P := rfl
+    rw [hT', hP'] at this
+    rw [comps_of_unit hP] at hsub
     simp only [srcL] at hsub
     rw [hsub] at this
     simp only [Bool.and_eq_true] at this
-    exact this.1.2
+    exact this.1.1.2
   | initZero hi _ _ _ _ _ =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
   | iteS =>

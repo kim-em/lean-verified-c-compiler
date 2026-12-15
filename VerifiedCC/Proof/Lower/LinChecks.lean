@@ -413,12 +413,8 @@ theorem arithR_ok {op va vb r} (h : ArithR op va vb r) (ha : SlotsLt N va.2) (hb
     SlotsLt N r.2 := by
   cases h <;> simp_all
 
-theorem zeroR_ok {base es off k n cs n'} (h : ZeroR base es off k n cs n') (hb : SlotsLt N base) : CodeOk N cs := by
-  induction h with
-  | nil => simp
-  | cons _ ho _ ih =>
-    obtain ⟨h1, h2⟩ := offR_ok ho hb
-    simp_all [constOf]
+theorem zeroL_ok {base es k n cs n'} (h : ZeroL base es k n cs n') (hb : SlotsLt N base) : CodeOk N cs := by
+  cases h <;> simp_all [constOf, zeroBody, CodeOk]
 
 /-- The callee of a `Typed1` call is direct and has no code. -/
 theorem calleeR_direct {X : ECtx} {Y : Typed1.Ctx} {fn n code callee n'} (h : CalleeR X fn n code callee n')
@@ -581,6 +577,9 @@ theorem lowL_ok : ∀ {e n code p n'}, LowL X e n code p n' → Typed1.lvalue Y 
   | _, _, _, _, _, .deref h, ht => by
     have := lowR_ok h (by simp_all [Typed1.lvalue])
     simp_all
+  | _, _, _, _, _, .member h _, ht => by
+    have := lowL_ok h (by simp_all [Typed1.lvalue])
+    simp_all [constOf]
 
 theorem lowArgs_ok : ∀ {es n code vs n'}, LowArgs X es n code vs n' → ∀ qs, Typed1.argList Y es qs = true →
     CodeOk N code ∧ ∀ v ∈ vs, SlotsLt N v.2
@@ -632,8 +631,14 @@ theorem lowIs_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {sl 
       exact every_seqList' (by simp_all)
     | zero _ _ ho hz =>
       have h3 := offR_ok (N := N) ho (by simpa using hs)
-      have h4 := zeroR_ok hz h3.2
+      have h4 := zeroL_ok hz h3.2
       exact every_seqList' (by simp_all)
+  | _, _, _, _, .zrun _ _ _ _ ho hz his, ht => by
+    have h2 := lowIs_ok hN hs his fun st hst => ht st (List.mem_cons_of_mem _ (List.mem_append_right _ hst))
+    refine codeOk_cons.2 ⟨?_, h2⟩
+    have h3 := offR_ok (N := N) ho (by simpa using hs)
+    have h4 := zeroL_ok hz h3.2
+    exact every_seqList' (by simp_all)
 
 theorem lowStep_ok {X : SCtx} (hN : ∀ x s, X.E.slotOf x = some s → s < N) {step n st n'} (h : LowStep X step n st n')
     (ht : ∀ e, step = some e → Typed1.expr Y e = true) : st.Every (IOk N) (COk N) (ROk N) := by
@@ -655,7 +660,7 @@ theorem lowS_ok {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowS X st n s n' 
     simp only [Typed1.stmt] at ht
     split at ht
     · exact every_seqList' (lowIs_ok hN (hN _ _ hsl) his fun st hst path e he => by
-        subst he; simp only [List.all_eq_true] at ht; exact initStep_store_expr (ht _ hst))
+        subst he; simp only [List.all_eq_true] at ht; exact initStep_store_expr (ht _ (CStep.store_mem_initPre hst)))
     · cases ht
   | _, _, _, _, _, .block _ hl, hN, ht => by
     simp only [Typed1.stmt, Bool.and_eq_true, stmts_toList] at ht
@@ -746,7 +751,7 @@ theorem slot_declared (hfn : func Target.x86_64_linux p f b = .ok fn) {s : SlotI
 
 /-- A slot declaration of a lowered function is that of one of its objects. -/
 theorem slot_of_mem (hfn : func Target.x86_64_linux p f b = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
-    ∃ v ∈ funcVars b, C.sizeOf Target.x86_64_linux v.type.ty = some d.size ∧ d.align = v.align := by
+    ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧ d.align = C.localAlign Target.x86_64_linux p.composites v := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
   obtain ⟨v, hv⟩ := some_of_length (slots_length hfn) hi
   obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn hv
@@ -757,23 +762,19 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   cases t with
   | int k => cases k <;> rfl
   | ptr => simp [Ty.size]
+  | comp => simp [Ty.size]
 
 /-- The objects of a definition of an `InSlice1` unit are of positive size
 and of an alignment dividing 16. -/
-theorem var_facts (hs : Slice1.InSlice1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) {v : LocalVar}
-    (hv : v ∈ funcVars b) : (∀ n, C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n) ∧
+theorem var_facts (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) {v : LocalVar}
+    (hv : v ∈ funcVars b) : (∀ n, C.objSize Target.x86_64_linux p.composites v.type.ty = some n → 0 < n) ∧
       0 < v.align ∧ 16 % v.align = 0 := by
-  have hc : (Slice1.check p).isEmpty = true := hs
-  obtain ⟨-, hps, hls⟩ := checkFunction_facts hb (check_function hc hf (by simp [hb]))
-  have hl : (Slice1.checkLocal f.name v).rejections.isEmpty = true := by
-    rcases List.mem_append.1 hv with h | h
-    · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 h; exact (hps q hq).1
-    · exact hls v h
-  refine ⟨local_pos hl, ?_⟩
-  obtain ⟨t, n, -, hal⟩ := check_local hl
-  rcases hal with h | ⟨-, h⟩ <;> rw [h]
-  · exact ⟨SliceCheck.ty_size_pos t, ty_size_dvd t⟩
-  · decide
+  have htf := typed1_func' ht hf hb
+  simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
+  obtain ⟨⟨-, ha⟩, h16, hpos⟩ := hsz v hv
+  refine ⟨fun n hn => ?_, ha, h16⟩
+  rw [hn] at hpos; simpa using hpos
 
 theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice1.QualType.slice? q = some τ) :
     (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
@@ -782,6 +783,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice1.QualType.slice? q = som
     have hk := intKindOk_of_slice hτ
     cases k <;> first | rfl | cases hk
   | ptr => simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes]; rfl
+  | comp => exact (slice_ne_comp hτ).elim
 
 /-- The parameters of a lowered `Typed1` function have declared slots as
 large as their types. -/
@@ -797,7 +799,7 @@ theorem param_ok (ht : Typed1 p) (hf : f ∈ p.functions.toList) (hb : f.body = 
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true] at htf
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (htf.1.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm))
   rw [styOf?_slice hτ] at hst; cases hst
-  rw [slice_size hτ] at hsz
+  rw [CStep.objSize_of_sizeOf (slice_size hτ)] at hsz
   have hsz' := Option.some.inj hsz
   simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
   exact ⟨d, List.mem_of_getElem? hd, hid, by rw [width_sty hτ, hsz']; exact Nat.le_refl _⟩
@@ -902,8 +904,9 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice1.InSlice
     obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
     refine ⟨fun d hd => ?_, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
     · obtain ⟨v, hv, hsz, hal⟩ := slot_of_mem hlow hd
-      obtain ⟨hpos, ha1, ha2⟩ := var_facts h1 hf hfb hv
-      exact ⟨hpos _ hsz, by rw [hal]; exact ha1, by rw [hal]; exact ha2⟩
+      obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
+      have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
+      exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
       | op i => exact this.2

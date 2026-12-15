@@ -22,32 +22,15 @@ open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.C
 
 variable {L : Linked} {E : EnvSpec}
 
-/-- A subobject lies inside its object. -/
-theorem subobject_bound {T : Target} {ty sty : QualType} {path : List SubobjectStep} {off N : Nat}
-    (h : subobject T ty path = some (off, sty)) (hN : C.sizeOf T ty.ty = some N) :
-    ∃ n, C.sizeOf T sty.ty = some n ∧ off + n ≤ N := by
-  unfold subobject at h
+/-- A subobject lies inside its object (`Typed1.fits`). -/
+theorem fits_bound {X : Typed1.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed1.fits X ty off sty = true)
+    (hN : C.objSize X.T X.P.composites ty.ty = some N) :
+    ∃ n, C.objSize X.T X.P.composites sty.ty = some n ∧ off + n ≤ N := by
+  unfold Typed1.fits at h
   split at h
-  · cases h; exact ⟨N, hN, by omega⟩
-  · rename_i n₀ _ _ i
-    split at h
-    · rename_i hi
-      obtain ⟨sz, hsz, he⟩ := Option.map_eq_some_iff.1 h
-      cases he
-      obtain ⟨t, _, _⟩ := sty
-      have hq : C.sizeOf T t = some sz := by
-        replace hsz : scalarSize T t = some sz := hsz
-        simp only [scalarSize] at hsz
-        cases t <;> simp at hsz <;> subst hsz <;> rfl
-      replace hsz : scalarSize T t = some sz := hsz
-      replace hN : (scalarSize T t).map (n₀ * ·) = some N := hN
-      simp only [hsz, Option.map_some, Option.some.injEq] at hN
-      refine ⟨sz, hq, ?_⟩
-      rw [← hN]
-      have : (i + 1) * sz ≤ n₀ * sz := Nat.mul_le_mul_right _ hi
-      rw [Nat.succ_mul] at this
-      exact this
-    · cases h
+  · rename_i n N' hn hN'
+    rw [hN] at hN'; cases hN'
+    exact ⟨n, hn, by simpa using h⟩
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
@@ -137,8 +120,14 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
     | init x steps =>
       obtain ⟨hx, ty, hty, -⟩ := hg.init
       obtain ⟨lv, hlv, -⟩ := varTy_localVar hty
-      obtain ⟨b, -, hb⟩ := hk.bound x hx
-      exact ⟨_, _, .initS hb hlv⟩
+      obtain ⟨b, hbm, hb⟩ := hk.bound x hx
+      cases hc : holdsComp lv.type.ty
+      · exact ⟨_, _, .initS hb hlv hc⟩
+      · obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
+        rw [hlv] at hlv'; cases hlv'
+        obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hbm)
+        rw [hblk] at hblk'; cases hblk'
+        exact ⟨_, _, .initAgg hb hlv hc hsz hblk hal (Nat.le_refl _)⟩
     | block xs body =>
       by_cases hal : ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs
       · obtain ⟨a', m', bs, hal⟩ := hal
@@ -184,19 +173,21 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
             simp only [Typed1.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target]; exact hsub)⟩
+              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub)⟩
             · cases h₁
           | zero path =>
             simp only [Typed1.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
-              replace hsub : subobject L.target ty path.toList = some (off, sty) := by
-                rw [hU.target]; exact hsub
+              replace hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) := by
+                rw [hU.target, comps_of_unit hP]; exact hsub
               obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
               rw [hlv] at hlv'
               cases hlv'
-              rw [hty] at hsz
-              obtain ⟨n, hn, hle⟩ := subobject_bound hsub hsz
+              rw [hty, hU.target, comps_of_unit hP] at hsz
+              obtain ⟨n, hn, hle⟩ := fits_bound (X := ctxOf P a) h₁ hsz
+              replace hn : objSize L.target (L.comps a.unit) sty.ty = some n := by
+                rw [hU.target, comps_of_unit hP]; exact hn
               obtain ⟨b', hb'm, hb'⟩ := GoodK.bound hk' x hx
               rw [hb] at hb'
               cases hb'

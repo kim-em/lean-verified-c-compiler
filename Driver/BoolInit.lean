@@ -186,6 +186,47 @@ def intInitBad : List Token → Nat → Nat → Option SrcPos
       | _ => ordinary ()
     else ordinary ()
 
+/-- The type holds structures or unions: one, or an array of them. -/
+def cHasComp : CType → Bool
+  | .composite _ => true
+  | .array (.mk t _ _) _ => cHasComp t
+  | _ => false
+
+/-- The step of `boolTypedefs` at token `t`: `st` is `none` outside a
+`typedef` declaration, or the identifiers it has declared so far and
+whether its specifiers may name `_Bool`. -/
+def typedefStep (acc : Std.HashSet String × Option (List String × Bool)) (t : Token) :
+    Std.HashSet String × Option (List String × Bool) :=
+  let (set, st) := acc
+  match st, t.kind with
+  | none, .kw .typedef => (set, some ([], false))
+  | none, _ => (set, none)
+  | some (ns, b), .punct .semi => (if b then ns.foldl (·.insert ·) set else set, none)
+  | some (ns, _), .kw .bool | some (ns, _), .kw .typeof | some (ns, _), .kw .typeofUnqual => (set, some (ns, true))
+  | some (ns, b), .ident n => (set, some (n :: ns, b || set.contains n))
+  | some st, _ => (set, some st)
+
+/-- The typedef names of the unit that may name `_Bool`: every identifier
+of a `typedef` declaration (to its `;`) with a `_Bool` or `typeof`
+keyword or such a name in it, in source order. More than the names of
+`_Bool` (`typedef _Bool B, *PB;` gives `PB` too, and a structure's
+member names): that only refuses more. One pass over the tokens. -/
+def boolTypedefs (toks : Array Token) : Std.HashSet String :=
+  (toks.foldl typedefStep ({}, none)).1
+
+/-- The first token of a structure or union object's initialiser that
+may convert to `_Bool`: a `_Bool` or `typeof` keyword, or a typedef name
+of `bt` (`boolTypedefs`), anywhere, the operands of `sizeof` included
+(refusing more). A member is not of type `_Bool` (`Slice1.memberOk`), so
+an initialiser converts to `_Bool` only by a cast, which names the type
+one of these ways; the initialiser may name objects (`&g`), as an
+integer object's may not. -/
+def compInitBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
+  (ts.find? fun t => match t.kind with
+    | .kw .bool | .kw .typeof | .kw .typeofUnqual => true
+    | .ident n => bt.contains n
+    | _ => false).map (·.pos)
+
 /-- The initialiser is the zero initialisation of an object declared
 without one (C17 6.7.9p10; the frontend gives a block-scope `static int
 x;` such an initialiser). -/
@@ -193,8 +234,9 @@ def zeroInit : Option GlobalInit → Bool
   | some i => (i.typed matches .zero)
   | none => true
 
-/-- For each object of `p` with static storage holding integers and with
-an initialiser, whose initialiser (in `toks`, found from the object's
+/-- For each object of `p` with static storage holding integers, or
+structures or unions (`compInitBad`: the fold of a member's initialiser
+is the same `staticScalar`), and with an initialiser, whose initialiser (in `toks`, found from the object's
 declarator position) fails its allowlist: the first failing token's
 position (the object's own if a non-zero initialiser is not found, as
 for a compound literal's object). The tokens are indexed by position
@@ -204,8 +246,9 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
   let idx : Std.HashMap SrcPos Nat :=
     (toks.foldl (init := (({} : Std.HashMap SrcPos Nat), 0)) fun (m, i) t =>
       (m.insertIfNew t.pos i, i + 1)).1
+  let bt := boolTypedefs toks
   p.globals.toList.filterMap fun g =>
-    if g.init.isSome && cHasInt g.type.ty then
+    if g.init.isSome && (cHasInt g.type.ty || cHasComp g.type.ty) then
       match idx[g.loc]? with
       | none => some g.loc
       | some i =>
@@ -215,7 +258,8 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         | none => if zeroInit g.init then none else some g.loc
         | some j =>
           let it := (toks.extract j (initEnd toks j 0 0)).toList
-          if qHasBool g.type then boolInitBad it else intInitBad it 0 0
+          if cHasComp g.type.ty then compInitBad bt it
+          else if qHasBool g.type then boolInitBad it else intInitBad it 0 0
     else none
 
 /-- `boolInitPtrs` of the tokens of the preprocessed `text` of `file` (as

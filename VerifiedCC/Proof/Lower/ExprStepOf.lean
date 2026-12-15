@@ -126,6 +126,76 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
     | iteUB h => exact ⟨rfl, .inr ⟨h, rfl⟩⟩
   | _ => exact hs.elim
 
+/-! ### The step of a member's offset -/
+
+/-- An offset C's pointer arithmetic adds to a pointer is below `2 ^ 63`
+(it stays within a block, `addrBound`). -/
+theorem ptrAdd_nat_small {m : C.Mem} (hw : MInv m) {q q' : C.Ptr} {k : Nat} (h : m.PtrAdd q k q') : k < 2 ^ 63 := by
+  have hb' : C.Mem.addrBound = 2 ^ 47 := rfl
+  suffices ∀ j : Int, m.PtrAdd q j q' → j = k → k < 2 ^ 63 from this _ h rfl
+  intro j h hj
+  cases h with
+  | blk hb _ _ _ _ h₂ => have := block_size_le hw hb; omega
+  | ambZero => omega
+  | ambUp hb _ _ h₂ => have := block_size_le hw hb; omega
+  | ambDown _ _ h₁ => omega
+
+section
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed1.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+
+/-- **A member's `ptrAdd`** (the head of a designator, `OwnL`): C's
+`Red.member`, unless it has no rule (the result is outside the object). -/
+theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
+    {h n c p n'} (ho : OwnL X G ρ m h n c p n') (hg : GR L a h) (ht : TR Y h) :
+    ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
+      (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
+        Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ ML X G ρ' m' h' n (flatS s') p n') ∧
+      (CodeStuck G ρ m s → Wrongs L a h m) := by
+  cases ho with
+  | @member e cc i ty k n p₀ n₁ mb hk hmb =>
+  obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+  have hn := hn fun _ _ _ h => by cases h
+  have hb := ML.bounds hk
+  have hK := isCtx_one (.member e cc i) ty
+  refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
+    trivial, fun _ h => by cases h; rfl, ?_⟩
+  rcases ML.catchUp hA hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
+  rotate_left
+  · exact ⟨fun _ _ _ _ => .inl (hwk.ctx hK), fun _ => hwk.ctx hK⟩
+  have hsk' := hsk.ctx hK
+  have hnr : (¬ ∃ r' m'', C.Red ⟨L, a⟩ (.op (.member e cc i) ty [.loc q fp]) m r' m'') →
+      Wrongs L a (.op (.member e cc i) ty [k]) m := fun hr =>
+    Wrongs.pre hsk' (Wrongs.of_nored (inSlice1 rfl hn) hr)
+  refine ⟨fun ρ' m' s' hs => ?_, fun hst => ?_⟩
+  · cases hs with
+    | instr hi =>
+    cases hi with
+    | @ptrAdd _ _ _ _ q₁ j q' _ hp hj hpa =>
+    rw [hq] at hp; cases hp
+    by_cases hr : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.member e cc i) ty [.loc q fp]) m r' m''
+    · obtain ⟨r', m'', hr⟩ := hr
+      cases hr with
+      | member hmb' hsz hfit hpa' =>
+        have hmb₂ := hmb'
+        rw [hcs, hmb] at hmb'; cases hmb'
+        have hsm := ptrAdd_nat_small hw hpa'
+        rw [eval_constOf_off hsm] at hj; cases hj
+        rw [show ((1 : Nat) : Int) = 1 from rfl, Int.mul_one] at hpa ⊢
+        cases ptrAdd_det hpa hpa'
+        exact .inr ⟨.loc q' fp, hsk'.trans (.single (RStep.red (.member hmb₂ hsz hfit hpa'))),
+          by simpa [flatS] using ML.loc eval_temp_set (.temp (by omega)) (by omega)⟩
+      | _ => simp_all
+    · exact .inl (hnr hr)
+  · refine hnr ?_
+    rintro ⟨r', m'', hr⟩
+    cases hr with
+    | member hmb' _ _ hpa' =>
+      rw [hcs, hmb] at hmb'; cases hmb'
+      exact hst.2 ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa')) (by simpa using hpa')⟩
+    | _ => simp_all
+
+end
+
 /-! ### The seam of the combined redexes -/
 
 /-- **A combined redex's load** (lane A21): at a head that is a combined
@@ -165,8 +235,32 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
   obtain ⟨⟨P', hP', ht, -⟩, -⟩ := hinv.typed
   rw [hx.act.prog] at hP'
   cases hP'
-  rcases MR.decomp hAt hmr hne hg ht with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩
+  rcases MR.decomp hAt hmr hne hg ht with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩ |
+    ⟨Kx, h, n₀, c₀, p₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩
   · exact .inl (.inl hw.bad)
+  rotate_left
+  · have hcs : (srcL ps).comps a.unit = X.E.P.composites := by
+      rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl
+    obtain ⟨s, rfl, hwr, hsh, -, hok₁, hok₂⟩ := ownL_step hAt hmi hcs ho hgh hth
+    rw [hc] at hcode
+    obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
+    obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
+    rotate_left
+    · exact .inl (.inl (((hok₂ (codeStuck_memEq hx.mem hstuck)).ctx hK).pre hrs).bad)
+    obtain ⟨ρ', mL', s', hcs, rfl⟩ := hstep
+    obtain ⟨mC', hcs', hmem'⟩ := codeStep_memEq hx.mem hcs
+    rcases hok₁ ρ' mC' s' hcs' with hw | ⟨h', hrs', hml'⟩
+    · exact .inl (.inl ((hw.ctx hK).pre hrs).bad)
+    have hag := codeStep_agree hcs' (lo := n₀) (hi := n₀') fun x hx' => hwr x (by simp_all)
+    have hme := hmc ρ' mC' h' (flatS s' ++ []) (by simpa using hml') hag
+    rcases RStar.star (E := E) (c := c) (k := k) (stk := stk) (log := log) (hrs.trans (hrs'.ctx hK)) with
+      hstar | hbad
+    rotate_left
+    · exact .inl (.inl hbad)
+    refine .inl (.inr ⟨meas s' K, _, .inr ⟨hstar, by have := codeStep_meas hcs' K; have := hx.meas; omega⟩, .inl ?_⟩)
+    refine .expr (hx.act.temps ρ') hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩) (Nat.le_refl _)
+      hx.stk hx.dst
+    simp [cfg, hK₁]
   by_cases hcomb : CombinedHead h
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   obtain ⟨s, rest, rfl, hsh⟩ := ho.headOf.cons

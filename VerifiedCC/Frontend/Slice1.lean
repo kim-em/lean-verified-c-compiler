@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import CFrontend.Ast.Program
-import VerifiedCC.C.Program
+import VerifiedCC.C.Step
 
 /-!
 # Frontend intake: the first slice
@@ -27,7 +27,9 @@ and it can be checked independently of the compiler.
 The intake is cumulative (docs/design/SLICES.md): this predicate is the
 first slice of milestone 3 widened by each language slice of milestone 4
 in place, so that the main theorems keep one intake. The slices so far:
-the first slice (milestone 3) and *all the integer types* (milestone 4).
+the first slice (milestone 3), *all the integer types* and the first
+step of *structures and unions* (milestone 4: layout and member access,
+docs/design/SLICES.md).
 
 * **Types.** The integer types `_Bool`, `char`, `signed char`, `unsigned char`,
   `short`, `unsigned short`, `int`, `unsigned int`, `long`, `unsigned
@@ -36,21 +38,25 @@ the first slice (milestone 3) and *all the integer types* (milestone 4).
   types (`int *`, `char **`, ...), all unqualified. Objects (globals and locals) may also be
   one-dimensional arrays of a fixed, positive number of elements of a
   slice type, as in the shared two-unit fixture's `int table[4]`.
+  Objects may also be structures and unions, and one-dimensional arrays
+  of them (`QualType.compObject?`), complete, of positive size, not
+  packed and without a flexible array member (`compOk`), with their
+  table entry's alignment (or 16, at most: `checkCompObj`), and pointers
+  may point to structures and unions (`Ty.comp`).
   Function types are prototyped, not variadic, take slice types and
   return a slice type or `void`. Nothing else: not `__int128`
   or `unsigned __int128`, no
   `void *`, no multidimensional arrays or pointers to arrays, no
-  structures, unions, enums, floating types or function pointers, and no
-  `const`, `volatile` or `restrict`.
+  structure or union parameters or results, no enums, floating types or
+  function pointers, and no `const`, `volatile` or `restrict`.
 * **Globals.** Objects of slice object type with their natural alignment, any
   linkage and definition status, without thread storage and without symbol
   attributes (`section`, `alias`, `weak`, `visibility`, `used`). Their
   flattened initialisers consist of zero runs, 1-, 2-, 4- and 8-byte integers and
-  addresses. These object types have no padding, so every byte of an
-  initialised global is defined (the frontend's defined-bit mask, which
-  `--emit=data` gives, is all ones) and the flattened items alone are its
-  initial bytes. A 16-byte integer flattens to two 8-byte items; it is
-  rejected by its type.
+  addresses. The flattened items alone are the initial bytes: the scalar
+  types have no padding, and the padding of a structure or union is zero
+  in them (docs/C-SEMANTICS.md, *Structures and unions*). A 16-byte
+  integer flattens to two 8-byte items; it is rejected by its type.
 * **Functions.** Declared or defined with a slice function type, without
   symbol attributes and not `_Noreturn`. A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
@@ -58,8 +64,8 @@ the first slice (milestone 3) and *all the integer types* (milestone 4).
   slice does not place code at a requested alignment), and its parameters
   and locals have slice types and their natural alignment.
 * **Statements.** Expression statements, initialisations of locals
-  (stores and zero initialisation, of the whole object or of an array
-  element; not a GNU range designator whose value has side effects,
+  (stores and zero initialisation, of the whole object or of a subobject,
+  an array element or a member at any depth, not a bit-field; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
@@ -79,9 +85,11 @@ the first slice (milestone 3) and *all the integer types* (milestone 4).
   comparison, pointer plus or minus an integer (scaled by the element
   size), `&&`, `||`, `?:`, the
   comma operator, `*` and `&`, simple and compound assignment, `++` and
-  `--` on integers other than `_Bool` and on pointers; and direct calls of a named function
+  `--` on integers other than `_Bool` and on pointers; `.` and `->` of a member that is no
+  bit-field (`checkMember`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares).
-  Not: floating, string or compound literals, member access, pointer
+  Not: an assignment or lvalue conversion of a structure or union (a
+  copy), floating, string or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), builtins,
@@ -144,17 +152,25 @@ def intKindOk : IntKind → Bool
   | _ => true
 
 /-- The slice's object types: the integer types of `intKindOk`, and
-pointers to slice types. -/
+pointers to slice types and to structures and unions. `comp c`, the
+unqualified structure or union at entry `c` of the unit's composite table,
+is only ever the type a pointer points to (`CType.slice?` gives no
+structure or union type: a structure or union is no scalar, and its
+objects are `QualType.compObject?`). -/
 inductive Ty where
   | int (k : IntKind)
   | ptr (t : Ty)
+  | comp (c : Nat)
   deriving DecidableEq, Repr
 
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
-`Target.x86_64_linux.intLayout`, never recomputed). -/
+`Target.x86_64_linux.intLayout`, never recomputed). A structure or union
+is never a scalar of the slice (`comp` is only a pointer's target), so
+its entry here is a placeholder. -/
 def Ty.size : Ty → Nat
   | .int k => (Target.x86_64_linux.intLayout k).size
   | .ptr _ => 8
+  | .comp _ => 1
 
 def IntKind.show : IntKind → String
   | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
@@ -190,6 +206,7 @@ mutual
 /-- The slice type of an unqualified `CType`, if it has one. -/
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
+  | .pointer (.mk (.composite c) q _) => if q.isNone then some (.ptr (.comp c)) else none
   | .pointer q => (QualType.slice? q).map .ptr
   | _ => none
 
@@ -207,6 +224,18 @@ def QualType.object? : QualType → Option (Ty × Nat)
     if q.isNone && n > 0 then (QualType.slice? e).map (·, n) else none
   | t => (QualType.slice? t).map (·, 1)
 
+/-- The object types of the slice that are structures or unions (of the
+unit's table, by entry): an unqualified structure or union, or a
+one-dimensional array of a positive, fixed number of them, unqualified.
+The result is the entry and the number of elements (`1` for a structure
+or union). Which entries are in the slice is checked where they are
+used (`checkComps`). -/
+def QualType.compObject? : QualType → Option (Nat × Nat)
+  | .mk (.composite c) q _ => if q.isNone then some (c, 1) else none
+  | .mk (.array (.mk (.composite c) q' _) (.fixed n)) q _ =>
+    if q.isNone && q'.isNone && n > 0 then some (c, n) else none
+  | _ => none
+
 /-- The type is `void`, unqualified. -/
 def isVoidTy : QualType → Bool
   | .mk .void q _ => q.isNone
@@ -219,12 +248,13 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) : Result :=
   | none => reject "slice1.type" loc
       s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, unqualified)"
 
-/-- Check that `q` is an object type of the slice, for `what`. -/
+/-- Check that `q` is an object type of the slice, for `what`: a scalar
+type, a structure or union, or a one-dimensional array of either. -/
 def checkObjTy (loc : SrcPos) (what : String) (q : QualType) : Result :=
-  match QualType.object? q with
-  | some _ => ok
-  | none => reject "slice1.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and one-dimensional arrays of them, unqualified)"
+  match QualType.object? q, QualType.compObject? q with
+  | some _, _ | _, some _ => ok
+  | none, none => reject "slice1.type" loc
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them, unqualified)"
 
 /-- Check a function type: prototyped, not variadic, slice parameters and
 a slice or `void` result. -/
@@ -330,6 +360,11 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) : Result :=
     match QualType.object?  src, QualType.slice? dst with
     | some (e, _), some (.ptr e') => if e == e' then ok else
         reject "slice1.conv" loc "an array-to-pointer decay to another type"
+    | _, some (.ptr (.comp c')) => match QualType.compObject? src with
+      | some (c, _) => if c == c' then ok else
+          reject "slice1.conv" loc "an array-to-pointer decay to another type"
+      | none => reject "slice1.conv" loc
+          s!"an array-to-pointer decay of '{QualType.show src}' is outside the first slice"
     | _, _ => reject "slice1.conv" loc
         s!"an array-to-pointer decay of '{QualType.show src}' is outside the first slice"
   | .toBool =>
@@ -346,7 +381,7 @@ def ExprNode.forbidden? : ExprNode → Option String
   | .stringLit _ | .conv .arrayDecay (.mk (.stringLit _) _ _ _) =>
     some "string literals are outside the first slice"
   | .ptrDiff _ _ _ => some "pointer subtraction (of type ptrdiff_t) is outside the first slice"
-  | .member _ _ _ | .bitField _ _ _ => some "structure and union members are outside the first slice"
+  | .bitField _ _ _ => some "bit-fields are outside the slice"
   | .builtin _ _ => some "builtins are outside the first slice"
   | .vaArg _ => some "va_arg is outside the first slice"
   | .compoundLit _ _ => some "compound literals are outside the first slice"
@@ -364,7 +399,7 @@ def checkExpr : Expr → Result
     | some msg => reject "slice1.expr" loc msg
     | none =>
       match node with
-      | .var _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
+      | .var _ | .deref _ | .member _ _ _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
       | _ =>
         if isVoidTy ty || (QualType.slice? ty).isSome then checkNode loc ty node
         else checkTy loc (ExprNode.what node) ty
@@ -388,6 +423,10 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .logAnd a b | .logOr a b | .comma a b | .assign a b => checkExpr a ++ checkExpr b
   | .cond c a b => checkExpr c ++ checkExpr a ++ checkExpr b
   | .deref e | .addrOf e => checkExpr e
+  -- The operand designates a structure or union (`Typed1.lvalue`); the
+  -- member exists, and its structure or union is in the slice
+  -- (`checkComps`).
+  | .member e _ _ => checkExpr e
   | .compoundAssign _ k a b ct c₁ c₂ =>
     (if intKind k && isIntTy ct && convOk c₁ && convOk c₂ then ok else
       reject "slice1.expr" loc "a compound assignment outside integer arithmetic") ++
@@ -403,7 +442,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .ptrIncDec _ _ a _ => checkExpr a
   | .call fn args fty => checkCallee loc fn fty ++ checkArgs args
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`).
-  | .floatConst _ | .stringLit _ | .ptrDiff _ _ _ | .member _ _ _ | .bitField _ _ _
+  | .floatConst _ | .stringLit _ | .ptrDiff _ _ _ | .bitField _ _ _
   | .builtin _ _ | .vaArg _ | .compoundLit _ _ | .stmtExpr _ _ _ => ok
 
 /-- The callee of a call: the decayed designator of a named function,
@@ -423,14 +462,14 @@ end
 
 /-! ## Statements -/
 
-/-- The subobjects the slice initialises: the whole object, or an element
-of an array. -/
+/-- The subobjects the slice initialises: the whole object, an element
+of an array, or a member of a structure or union, and their subobjects
+in turn (which exist, and are no bit-fields: `checkComps`). -/
 def pathOk : Array SubobjectStep → Bool
-  | #[] | #[.element _] => true
-  | _ => false
+  | _ => true
 
 /-- An initialisation step of a local: a store into, or the zero
-initialisation of, the whole object or an element of an array. -/
+initialisation of, the whole object or a subobject (`pathOk`). -/
 def checkInitStep (loc : SrcPos) : InitStep → Result
   | .store path v =>
     (if pathOk path then ok else
@@ -492,13 +531,16 @@ end
 /-- An object has the alignment of its element type, or, for an array of
 at least 16 bytes, 16 (which GCC gives such arrays, and so does the
 frontend, System V AMD64 ABI §3.1.2): no `_Alignas` or `aligned` beyond
-it. -/
+it. A structure or union, or an array of them, has an alignment of at
+most 16 (its table entry's, or an `_Alignas` up to 16: the alignment of
+the stack frame, which the lowering's slots keep). -/
 def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) : Result :=
   match QualType.object? q with
   | some (t, n) =>
     if align == t.size || (n > 1 && t.size * n ≥ 16 && align == 16) then ok else
       reject "slice1.align" loc s!"{what} has alignment {align}; explicit alignment is outside the first slice"
-  | none => ok
+  | none => if align ≤ 16 then ok else
+      reject "slice1.align" loc s!"{what} has alignment {align}; an alignment above 16 is outside the slice"
 
 def checkAttrs (loc : SrcPos) (what : String) (a : SymbolAttrs) : Result :=
   if a == {} then ok else
@@ -520,15 +562,15 @@ mutual
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
 slice is rejected even when its value flattens to allowed bytes (`int *p =
-(int *)1;` is an eight-byte integer). Strings, structures and unions are
-outside the slice. -/
+(int *)1;` is an eight-byte integer). Strings are outside the slice;
+structures and unions are checked member by member (their layout is the
+frontend's, in the flattened bytes). -/
 def checkStaticInit (loc : SrcPos) : StaticInit → Result
   | .scalar e => checkExpr e
-  | .array ⟨is⟩ => checkStaticInits loc is
+  | .array ⟨is⟩ | .struct ⟨is⟩ => checkStaticInits loc is
+  | .union _ i => checkStaticInit loc i
   | .zero => ok
   | .string _ => reject "slice1.init" loc "string initialisers are outside the first slice"
-  | .struct _ | .union _ _ =>
-    reject "slice1.init" loc "structure and union initialisers are outside the first slice"
 
 def checkStaticInits (loc : SrcPos) : List StaticInit → Result
   | [] => ok
@@ -624,6 +666,429 @@ def checkStaticDecl (used : List String) (f : FunctionDecl) : Result :=
       s!"the function '{f.name}' is declared static and never defined (C17 6.9p3), outside the first slice"
   else ok
 
+/-! ## Structures and unions
+
+The checks that need the unit's composite table (the layouts of its
+structures and unions), made in a pass of their own over what `check`
+checks. -/
+
+mutual
+/-- The structure or union an object or member of this type holds by
+value: itself, or the element of an array (of arrays) of it. -/
+def CType.heldComp? : CType → Option Nat
+  | .composite c => some c
+  | .array e _ => QualType.heldComp? e
+  | _ => none
+
+def QualType.heldComp? : QualType → Option Nat
+  | .mk t _ _ => CType.heldComp? t
+end
+
+mutual
+/-- The type is `const`-qualified, or is an array (of arrays) of a
+`const`-qualified element type (C11 6.7.3p9). -/
+def CType.constElem : CType → Bool
+  | .array e _ => QualType.constHeld e
+  | _ => false
+
+def QualType.constHeld : QualType → Bool
+  | .mk t q _ => q.const || CType.constElem t
+end
+
+mutual
+/-- The type is `volatile`-qualified, or is an array (of arrays) of a
+`volatile`-qualified element type. -/
+def CType.volatileElem : CType → Bool
+  | .array e _ => QualType.volatileHeld e
+  | _ => false
+
+def QualType.volatileHeld : QualType → Bool
+  | .mk t q _ => q.volatile || CType.volatileElem t
+end
+
+/-- The type is `_Bool`, or an array (of arrays) of `_Bool` elements. -/
+def CType.boolHeld : CType → Bool
+  | .int .bool => true
+  | .array (.mk t _ _) _ => CType.boolHeld t
+  | _ => false
+
+/-- The walk of `deepAll`: the entries `todo` still to visit, `seen` those
+visited. Each entry is visited once, so the walk takes time linear in
+the table (`fuel`, one step per entry pushed, bounds it; running out, on
+a malformed table, refuses). -/
+def deepAllGo (cs : Array Composite) (p : Composite → Bool) : Nat → List Nat → Array Bool → Bool
+  | 0, _, _ => false
+  | _ + 1, [], _ => true
+  | fuel + 1, c :: todo, seen =>
+    match cs[c]? with
+    | none => false
+    | some d =>
+      if seen[c]?.getD false then deepAllGo cs p fuel todo seen
+      else p d && deepAllGo cs p fuel (d.members.toList.filterMap (fun m => QualType.heldComp? m.type) ++ todo)
+        (seen.set! c true)
+
+/-- Every structure or union that entry `c` holds by value, itself
+included, at any depth (through members and arrays of them), exists and
+has the property `p`. Each entry is checked once, however many paths
+reach it (`deepAllGo`), so the check is linear in the table even when
+entries are shared (two members of one type, at every level). -/
+def deepAll (cs : Array Composite) (p : Composite → Bool) (c : Nat) : Bool :=
+  deepAllGo cs p (cs.foldl (fun n d => n + d.members.size) 0 + 2) [c] (Array.replicate cs.size false)
+
+mutual
+/-- The type names an enumerated type, at any depth (through pointers,
+arrays and function types). -/
+def CType.hasEnum : CType → Bool
+  | .enum _ => true
+  | .pointer q => QualType.hasEnum q
+  | .array q _ => QualType.hasEnum q
+  | .function f => FunType.hasEnum f
+  | _ => false
+  termination_by structural t => t
+
+def QualType.hasEnum : QualType → Bool
+  | .mk t _ _ => CType.hasEnum t
+  termination_by structural q => q
+
+def FunType.hasEnum : FunType → Bool
+  | .mk r ps _ _ => QualType.hasEnum r || paramsHasEnum ps
+  termination_by structural f => f
+
+def paramsHasEnum : List QualType → Bool
+  | [] => false
+  | q :: qs => QualType.hasEnum q || paramsHasEnum qs
+  termination_by structural qs => qs
+end
+
+mutual
+/-- The structures and unions a type names, at any depth (through
+pointers, arrays and function types; not through their members). -/
+def CType.comps : CType → List Nat
+  | .composite c => [c]
+  | .pointer q => QualType.comps q
+  | .array q _ => QualType.comps q
+  | .function f => FunType.comps f
+  | _ => []
+  termination_by structural t => t
+
+def QualType.comps : QualType → List Nat
+  | .mk t _ _ => CType.comps t
+  termination_by structural q => q
+
+def FunType.comps : FunType → List Nat
+  | .mk r ps _ _ => QualType.comps r ++ paramsComps ps
+  termination_by structural f => f
+
+def paramsComps : List QualType → List Nat
+  | [] => []
+  | q :: qs => QualType.comps q ++ paramsComps qs
+  termination_by structural qs => qs
+end
+
+/-- The walk of `reachAll`, as `deepAllGo`'s, but following every
+structure or union a member's type names (`QualType.comps`: through
+pointers and function types too, not only by value). -/
+def reachAllGo (cs : Array Composite) (p : Composite → Bool) : Nat → List Nat → Array Bool → Bool
+  | 0, _, _ => false
+  | _ + 1, [], _ => true
+  | fuel + 1, c :: todo, seen =>
+    match cs[c]? with
+    | none => false
+    | some d =>
+      if seen[c]?.getD false then reachAllGo cs p fuel todo seen
+      else p d && reachAllGo cs p fuel (d.members.toList.flatMap (fun m => QualType.comps m.type) ++ todo)
+        (seen.set! c true)
+
+/-- Every structure or union reachable from the entries `roots` through
+the types of members (`QualType.comps`), the roots included, exists and
+has the property `p`: the entries the link check's walk of two
+declarations' types can meet (`Driver.CLinkCheck.memberPairs` follows
+pointer members as well as members held by value). Each entry is visited
+once, so the walk is linear in the table and the roots. -/
+def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) : Bool :=
+  reachAllGo cs p (cs.foldl (fun n d => n + d.members.foldl (fun k m => k + (QualType.comps m.type).length) 0) 0 +
+    roots.length + 1) roots (Array.replicate cs.size false)
+
+/-- No member of the entry names an enumerated type (`CType.hasEnum`). -/
+def enumFree (d : Composite) : Bool := d.members.all fun m => !QualType.hasEnum m.type
+
+/-- A member of `d` the slice admits: not `const` (C11 6.7.3p6: storing
+into it through any lvalue would be undefined, which the slice keeps out
+rather than modelling at the granularity of members); not `volatile`
+(neither are the slice's scalars, `QualType.slice?`: a structure with a
+`volatile` member would otherwise be zeroed, initialised and copied by
+accesses that are not the member's volatile ones); of a type naming
+no enumerated type (`CType.hasEnum`: the semantics compares enumerated
+types across units by table index, not by their definitions, so the
+slice keeps them out of structures and unions, as it does elsewhere);
+not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
+member's byte is reachable through another member of a union or through
+the padding-preserving stores of its structure, and the zero runs and
+static initialisers of members have not been checked against `_Bool`'s
+two values, so the slice keeps them out until that step); and, unless it is a bit-field, placed at its type's own alignment (no
+`_Alignas` or `aligned` raising it, no `packed` lowering it: the
+frontend's `Member.align`), at an offset that alignment divides, in a
+structure or union whose alignment it divides: never misaligned for its
+type, so that its accesses meet `C.Mem.Load`'s alignment. -/
+def memberOk (cs : Array Composite) (d : Composite) (m : Member) : Bool :=
+  !QualType.constHeld m.type && !QualType.volatileHeld m.type && !QualType.hasEnum m.type &&
+    !CType.boolHeld m.type.ty &&
+    (m.bitField.isSome ||
+      match VerifiedCC.C.objAlign Target.x86_64_linux cs m.type.ty with
+      | some a => decide (0 < a) && m.align == a && m.offset % a == 0 && d.align % a == 0
+      | none => true)
+
+/-- The facts of one table entry the slice needs (`compOk`): complete, of
+positive size, not packed, without a flexible array member, of an
+alignment dividing 16 (the stack frame's), with members of `memberOk`. -/
+def compShallowOk (cs : Array Composite) (d : Composite) : Bool :=
+  d.complete && decide (0 < d.size) && !d.packed && !d.hasFlexibleArray &&
+    decide (0 < d.align) && 16 % d.align == 0 && d.members.all (memberOk cs d)
+
+/-- A structure or union whose objects and members the slice has: it,
+and every structure or union it holds by value at any depth (`deepAll`),
+are of `compShallowOk`. -/
+def compOk (cs : Array Composite) (c : Nat) : Bool :=
+  deepAll cs (compShallowOk cs) c
+
+/-- The bound of member offsets, exclusive (an implementation limit, as
+`Bounds1.maxObjSize` is of objects): the lowering adds the offset to the
+structure's address as a 64-bit integer. -/
+def maxMemberOffset : Nat := 2 ^ 62
+
+/-- Why a structure or union is outside the slice (`compOk`). -/
+def compOkMsg : String :=
+  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside) is outside the slice"
+
+/-- Member `i` of the structure or union `c` (which `.member` accesses):
+in a structure or union of the slice (`compOk`), and at an offset below
+`maxMemberOffset`. -/
+def checkMember (cs : Array Composite) (loc : SrcPos) (c i : Nat) : Result :=
+  if compOk cs c then
+    match VerifiedCC.C.memberOf cs c i with
+    | some mb => if decide (mb.offset < maxMemberOffset) then ok else
+        reject "slice1.member" loc "a member at an offset of 2^62 bytes or more is outside the slice"
+    | none => reject "slice1.member" loc "an access to a member the structure or union does not have"
+  else reject "slice1.member" loc compOkMsg
+
+/-- An object of type `q`, of alignment `align`: if it is a structure or
+union, or an array of them, the structure or union is of the slice
+(`compOk`), and the object has its alignment, or, for an array of at
+least 16 bytes (of any number of elements, one included), 16 if that is
+more (System V AMD64 ABI §3.1.2, as the frontend gives a global array;
+`C.localAlign` gives a local one the same). -/
+def checkCompObj (cs : Array Composite) (loc : SrcPos) (what : String) (q : QualType) (align : Nat) : Result :=
+  match QualType.compObject? q with
+  | some (c, n) =>
+    if compOk cs c then
+      match VerifiedCC.C.compAlign cs c, VerifiedCC.C.compSize cs c with
+      | some a, some sz =>
+        let isArr := match q with | .mk (.array _ _) _ _ => true | _ => false
+        if align == a || (isArr && sz * n ≥ 16 && align == max a 16) then ok else
+          reject "slice1.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
+      | _, _ => reject "slice1.type" loc s!"{what} has an incomplete structure or union type"
+    else reject "slice1.type" loc
+      s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside)"
+  | none => ok
+
+/-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
+`p += i`): if it points to a structure or union, the structure or union
+is of the slice (`compOk`), whose size the arithmetic uses. A pointer
+to any structure or union may be carried, passed and compared; its
+pointee's layout is checked where it is used (here, `checkMember`). -/
+def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
+  match e.ty with
+  | .mk (.pointer (.mk (.composite c) _ _)) _ _ =>
+    if compOk cs c then ok else
+      reject "slice1.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
+  | _ => ok
+
+mutual
+/-- The member accesses of an expression (`checkMember`). -/
+def compExpr (cs : Array Composite) : Expr → Result
+  | .mk node _ _ loc => compNode cs loc node
+
+def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
+  | .member e c i => checkMember cs loc c i ++ compExpr cs e
+  | .var _ | .intConst _ | .floatConst _ | .stringLit _ => ok
+  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .bitField e _ _
+  | .incDec _ _ e _ _ | .vaArg e => compExpr cs e
+  | .ptrIncDec _ _ e _ => checkPtrComp cs loc e ++ compExpr cs e
+  | .ptrAdd a b _ _ | .ptrDiff a b _ | .ptrCompoundAssign a b _ _ =>
+      checkPtrComp cs loc a ++ checkPtrComp cs loc b ++ compExpr cs a ++ compExpr cs b
+  | .arith _ _ a b | .cmp _ _ a b | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ =>
+      compExpr cs a ++ compExpr cs b
+  | .cond c a b => compExpr cs c ++ compExpr cs a ++ compExpr cs b
+  | .call fn args _ => compExpr cs fn ++ compArgs cs args
+  | .builtin _ args => compArgs cs args
+  -- Rejected by `checkExpr`.
+  | .compoundLit _ _ | .stmtExpr _ _ _ => ok
+
+def compArgs (cs : Array Composite) : Array Expr → Result
+  | ⟨es⟩ => compExprList cs es
+
+def compExprList (cs : Array Composite) : List Expr → Result
+  | [] => ok
+  | e :: es => compExpr cs e ++ compExprList cs es
+end
+
+/-- The subobject at offset `off` of type `sty` lies within the object
+of type `ty` (`Typed1.fits`). -/
+def initFits (cs : Array Composite) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
+  match VerifiedCC.C.objSize Target.x86_64_linux cs sty.ty, VerifiedCC.C.objSize Target.x86_64_linux cs ty.ty with
+  | some n, some N => decide (off + n ≤ N)
+  | _, _ => false
+
+/-- An initialisation step of an object of type `ty`: its subobject
+exists (`C.subobject`: elements within their arrays, members that are no
+bit-fields) within the object (`initFits`); a store's is of a type of
+the slice (`QualType.slice?`: not `volatile`, say), and a zero
+initialisation's is an object of the slice. These are `Typed1.initStep`'s
+facts of the subobject, so that an initialiser the lowering cannot store
+is refused here, never an internal error. An object whose type is outside
+the slice is refused for its type (`checkObjTy`), not for its
+initialisers. -/
+def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → Result
+  | .store path v =>
+    (match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+     | some (off, sty) =>
+       if (QualType.slice? sty).isSome && initFits cs ty off sty ||
+         (QualType.object? ty).isNone && (QualType.compObject? ty).isNone then ok else
+         reject "slice1.init" v.loc s!"an initialiser of a subobject of type '{QualType.show sty}' is outside the slice"
+     | none => reject "slice1.init" v.loc "an initialiser of this subobject (a bit-field, say) is outside the slice") ++
+    compExpr cs v
+  | .zero path =>
+    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+    | some (off, sty) => if initFits cs ty off sty then ok else
+        reject "slice1.init" loc "a zero initialisation of this subobject is outside the slice"
+    | none => reject "slice1.init" loc "an initialiser of this subobject (a bit-field, say) is outside the slice"
+  | .string _ _ _ => ok
+
+mutual
+/-- The member accesses and initialisations of a statement of a function
+whose objects are `vars`. -/
+def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt → Result
+  | .expr e => compExpr cs e
+  | .init x steps =>
+    match vars.find? (·.name == x) with
+    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs loc v.type st) ok
+    | none => ok
+  | .block _ body => compStmts cs vars loc body
+  | .ite c t e => compExpr cs c ++ compStmt cs vars c.loc t ++ compStmt cs vars c.loc e
+  | .while c b => compExpr cs c ++ compStmt cs vars c.loc b
+  | .doWhile b c => compStmt cs vars loc b ++ compExpr cs c
+  | .for c st b =>
+    (match c with
+      | some c => compExpr cs c
+      | none => ok) ++
+    (match st with
+      | some e => compExpr cs e
+      | none => ok) ++ compStmt cs vars loc b
+  | .ret (some e) => compExpr cs e
+  | _ => ok
+
+def compStmts (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Array Stmt → Result
+  | ⟨ss⟩ => compStmtList cs vars loc ss
+
+def compStmtList (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : List Stmt → Result
+  | [] => ok
+  | st :: ss =>
+    let loc' := (Stmt.loc? st).getD loc
+    compStmt cs vars loc' st ++ compStmtList cs vars loc' ss
+end
+
+/-- The structures and unions of a global object: its type
+(`checkCompObj`), and the member accesses of its typed initialiser. -/
+def compGlobal (cs : Array Composite) (g : GlobalVar) : Result :=
+  checkCompObj cs g.loc s!"the global '{g.name}'" g.type g.align ++
+  match g.init with
+  | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ compExpr cs e) ok
+  | none => ok
+
+mutual
+/-- The objects a statement initialises at their declarations (`init`
+statements), wherever they are. -/
+def stmtInits : Stmt → List String
+  | .init x _ => [x]
+  | .block _ body => stmtsInits body
+  | .ite _ t e => stmtInits t ++ stmtInits e
+  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b | .case _ _ b | .default b | .label _ b => stmtInits b
+  | _ => []
+
+def stmtsInits : Array Stmt → List String
+  | ⟨ss⟩ => stmtListInits ss
+
+def stmtListInits : List Stmt → List String
+  | [] => []
+  | st :: ss => stmtInits st ++ stmtListInits ss
+end
+
+/-- An automatic object of a structure or union type, or of an array of
+them, is initialised at its declaration: an initialised structure or
+union is zeroed first (`C.Step.initS`), the choice this semantics makes
+for the bytes C17 6.2.6.1p6–7 leaves unspecified (padding, and a union's
+bytes beyond its member stored), which a character-typed lvalue or a
+union's other members can read. An object never initialised would leave
+them indeterminate in this semantics, and reading them undefined, where
+C has unspecified values (an explicit restriction of the step). Member
+stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
+the padding stays defined. -/
+def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=
+  match QualType.heldComp? v.type with
+  | some _ => if inits.contains v.name then ok else
+      reject "slice1.init" v.loc
+        s!"'{v.name}' in '{fn}' is a structure or union (or an array of them) without an initialiser; such an object needs one in this step (= {"{"}0{"}"} will do)"
+  | none => ok
+
+/-- The structures and unions of a function definition: its objects'
+types, its structures and unions' initialisers (`checkCompInit`), and its body's
+member accesses and initialisations. -/
+def compFunction (cs : Array Composite) (f : FunctionDecl) : Result :=
+  match f.body with
+  | none => ok
+  | some b =>
+    let vars := b.params.toList.map (·.var) ++ b.locals.toList
+    let inits := stmtInits b.body
+    vars.foldl (fun acc v => acc ++ checkCompObj cs v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
+    b.locals.foldl (fun acc v => acc ++ checkCompInit inits f.name v) ok ++
+    compStmt cs vars f.loc b.body
+
+/-- The structures and unions the type of a global or function names
+(`QualType.comps`). -/
+def globalRoots (g : GlobalVar) : List Nat := QualType.comps g.type
+def funRoots (f : FunctionDecl) : List Nat := FunType.comps f.type
+
+/-- No structure or union the link check can compare across units has a
+member naming an enumerated type (`enumFree`): none reachable
+(`reachAll`) from the type of any global or function of the unit, used
+or not, defined or declared (the link check compares every declaration's
+type, `Driver.CLinkCheck.symOK`). The semantics compares enumerated
+types across units by their table indices (`C.tyCompatIn`), not by their
+definitions, so two units whose `struct inner` holds different
+enumerated types at one index would otherwise link (C17 6.2.7p1). One
+walk checks every root; on failure, the first global or function at
+fault is named. -/
+def checkEnumReach (p : Program) : Result :=
+  let roots := p.globals.toList.flatMap globalRoots ++ p.functions.toList.flatMap funRoots
+  if reachAll p.composites enumFree roots then ok else
+    let msg (what : String) :=
+      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type (or a malformed table entry); enumerated types in structures and unions are outside the slice"
+    match p.globals.find? (fun g => !reachAll p.composites enumFree (globalRoots g)) with
+    | some g => reject "slice1.type" g.loc (msg s!"the type of '{g.name}'")
+    | none => match p.functions.find? (fun f => !reachAll p.composites enumFree (funRoots f)) with
+      | some f => reject "slice1.type" f.loc (msg s!"the type of '{f.name}'")
+      | none => reject "slice1.type" { file := "", line := 0, col := 0 } (msg "a type of the unit")
+
+/-- **The structure and union checks** of a unit (`checkComps` in
+`check`): the objects the unit defines, or declares and uses (as
+`check` checks them), and its function definitions. -/
+def checkComps (p : Program) (used : String → Bool) : Result :=
+  p.globals.foldl (fun acc g =>
+    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites g else acc) ok ++
+  p.functions.foldl (fun acc f => acc ++ compFunction p.composites f) ok ++
+  checkEnumReach p
+
 /-! ## Programs -/
 
 /-- The target the slice is compiled for, by the frontend's name. -/
@@ -648,7 +1113,7 @@ def check (p : Program) : Array Rejection :=
       if g.status == .declaration && used g.symbol then acc ++ checkGlobal g else acc) ok ++
     p.functions.foldl (fun acc f =>
       if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f else acc) ok
-  tgt.rejections ++ defs.rejections ++ decls.rejections
+  tgt.rejections ++ defs.rejections ++ decls.rejections ++ (checkComps p used).rejections
 
 /-- **The first slice**, as a source predicate: `check` finds nothing. -/
 def InSlice1 (p : Program) : Prop := (check p).isEmpty = true

@@ -435,8 +435,12 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
     rw [this] at hini'
     exact absurd (hini'.2 hst) (by simp)
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.objsOf, List.mem_filterMap, List.mem_flatMap]
-  refine ⟨g, ⟨P, List.mem_of_getElem? hP, hg⟩, ?_⟩
-  rw [hlk, hnd, hs, hsz, hn, hal]
+  refine ⟨P, List.mem_of_getElem? hP, g, hg, ?_⟩
+  rw [hlk, hnd, hs]
+  show (if true = true then _ else none) = _
+  rw [if_pos rfl]
+  show (C.objSize Target.x86_64_linux P.composites g.type.ty).map _ = _
+  rw [hsz, hn, hal]
   rfl
 
 theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
@@ -494,8 +498,8 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   have h1 := mem_objDecls hP hg
   have h2 := mem_objDecls hP' hg'
   rw [← hsym] at h2
-  have hc : C.tyCompat g.type.ty g'.type.ty = true := (hwf.sameObjType _ hs _ h1 _ h2).2
-  exact sizeOf_compat hc hsz hsz'
+  exact hwf.sameSize _ hs _ h1 _ h2 _ _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz)
+    (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP']; exact hsz')
 
 theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (he : (os.zip ((lcs.map linearise).map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)

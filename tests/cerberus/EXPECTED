@@ -43,3 +43,6 @@ p29_goto_back_reenter        c11:none   none   outside-overlap     1 | Specified
 p30_switch_continue          c11:none   none   outside-overlap     1 | Specified(312)
 p31_bool_conv                c11:none   none   outside-overlap     1 | Specified(12)
 p32_bool_trap_byte           c11:every  every  outside-overlap     1 | UB012_lvalue_read_trap_representation
+p33_union_pun                c11:none   none   outside-overlap     1 | Specified(1)
+p34_member_isolation         c11:none   none   outside-overlap     1 | Specified(1)
+p35_struct_array             c11:none   none   outside-overlap     1 | Specified(1)

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimEnv
 import VerifiedCC.Proof.Lower.Total
+import VerifiedCC.Proof.Common.CompatSig
 
 /-!
 # Calls: the lowered signatures agree
@@ -45,35 +46,27 @@ theorem slice_compat : ∀ (τ : Slice1.Ty) {τ' : Slice1.Ty} {a b : CType}, Sli
       cases k₁ <;> cases k₂ <;> first | rfl | exact absurd hc (by decide)
     · simp [C.tyCompat] at hc
     · simp [C.tyCompat] at hc
-    · obtain ⟨t, qs, w⟩ := q
-      obtain ⟨t', qs', w'⟩ := q'
-      simp only [Slice1.CType.slice?, Option.map_eq_some_iff] at ha hb
-      obtain ⟨σ₁, h₁, he₁⟩ := ha
-      obtain ⟨σ₂, h₂, he₂⟩ := hb
-      cases he₁; cases he₂
-      have h₁' := slice_ctype h₁
-      have h₂' := slice_ctype h₂
-      simp only [QualType.ty] at h₁' h₂'
-      simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true] at hc
-      rw [slice_compat _ h₁' h₂' hc.2]
-
-/-- Arguments that agree with slice-typed parameters, in a call with a
-prototype (no exception of C11 6.5.2.2p6), have their slice types. -/
-theorem argsOK_slices {T : Target} :
-    ∀ {as ps : List CType} {vs : List C.Val}, C.ArgsOK T false false as ps vs →
-      (∀ a ∈ as, (Slice1.CType.slice? a).isSome) → (∀ p ∈ ps, (Slice1.CType.slice? p).isSome) →
-      as.map Slice1.CType.slice? = ps.map Slice1.CType.slice?
-  | _, _, _, .nil, _, _ => rfl
-  | _, _, _, .extra h, _, _ => by cases h
-  | a :: as, p :: ps, _ :: _, .cons hc hs, ha, hp => by
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (ha a (List.mem_cons_self ..))
-    obtain ⟨τ', hτ'⟩ := Option.isSome_iff_exists.1 (hp p (List.mem_cons_self ..))
-    have he : τ = τ' := by
-      rcases hc with hc | ⟨h, -⟩
-      · exact slice_compat τ hτ hτ' hc
-      · cases h
-    simp only [List.map_cons, hτ, hτ', he, List.cons.injEq, true_and]
-    exact argsOK_slices hs (fun x hx => ha x (List.mem_cons_of_mem _ hx)) (fun x hx => hp x (List.mem_cons_of_mem _ hx))
+    · rcases ptr_slice ha with ⟨c, qs, w, rfl, he₁⟩ | ⟨σ₁, h₁, he₁⟩ <;>
+        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩ <;> cases he₁ <;> cases he₂
+      · simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true, beq_iff_eq] at hc
+        rw [hc.2]
+      · obtain ⟨t', qs', w'⟩ := q'
+        have h₂' := slice_ctype h₂
+        simp only [QualType.ty] at h₂'
+        rcases ctype_slice h₂' with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;>
+          simp [C.tyCompat, C.qtCompat] at hc
+      · obtain ⟨t, qs, w⟩ := q
+        have h₁' := slice_ctype h₁
+        simp only [QualType.ty] at h₁'
+        rcases ctype_slice h₁' with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;>
+          simp [C.tyCompat, C.qtCompat] at hc
+      · obtain ⟨t, qs, w⟩ := q
+        obtain ⟨t', qs', w'⟩ := q'
+        have h₁' := slice_ctype h₁
+        have h₂' := slice_ctype h₂
+        simp only [QualType.ty] at h₁' h₂'
+        simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true] at hc
+        rw [slice_compat _ h₁' h₂' hc.2]
 
 /-- `argList`: the arguments have the parameters' slice types. -/
 theorem argList_slices {Y : Typed1.Ctx} :
@@ -164,76 +157,26 @@ slice as the declared ones (`DefSlice.params`), with C's conditions for the call
 (compatible types, `ArgsOK`): the lowered definition's signature is the
 call's. -/
 theorem call_sig {Y : Typed1.Ctx} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    {cargs : List Ast.Expr} {fty : FunType} {sig : Sig} {exc : Bool} {vs : List C.Val}
+    {cargs : List Ast.Expr} {fty : FunType} {sig : Sig} {exc : Bool} {vs : List C.Val} {L : C.Linked} {u₁ u₂ : Nat}
     (htf : Typed1.func Target.x86_64_linux P d body = true) (hf : Lower.func Target.x86_64_linux P d body = .ok fn)
-    (hpi : ∀ p ∈ body.params.toList, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type)
-    (hal : Typed1.argList Y cargs fty.params = true) (hft : Typed1.funTypeOk fty = true)
-    (hsig : sigOf? Target.x86_64_linux fty = some sig) (hc : C.tyCompat (.function d.type) (.function fty) = true)
-    (hargs : C.ArgsOK Target.x86_64_linux exc false (cargs.map (·.ty.ty)) (body.params.toList.map (·.incoming.ty)) vs)
-    (hexc : exc = false) :
+    (_hpi : ∀ p ∈ body.params.toList, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type)
+    (_hal : Typed1.argList Y cargs fty.params = true) (hft : Typed1.funTypeOk fty = true)
+    (hsig : sigOf? Target.x86_64_linux fty = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
+    (_hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) exc false (cargs.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs)
+    (_hexc : exc = false) :
     fn.sig = sig := by
-  subst hexc
   obtain ⟨-, hfs, -⟩ := func_inv hf
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at htf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hps⟩, hpty⟩, hdft⟩, -⟩, -⟩, -⟩, -⟩ := htf
-  obtain ⟨hsl, hfsl⟩ := argList_slices hal
-  -- The incoming types slice as the declared ones (`Slice1.check`).
-  have hinc : ∀ p ∈ body.params.toList, Slice1.CType.slice? p.incoming.ty = Slice1.CType.slice? p.var.type.ty := by
-    intro p hp
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p hp)
-    rw [slice_ctype hτ, slice_ctype ((hpi p hp).trans hτ)]
-  have hcs : ∀ e ∈ cargs, (Slice1.CType.slice? e.ty.ty).isSome := by
-    intro e he
-    have : Slice1.QualType.slice? e.ty ∈ fty.params.map Slice1.QualType.slice? := by
-      rw [← hsl]; exact List.mem_map_of_mem he
-    obtain ⟨q, hq, hqe⟩ := List.mem_map.1 this
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hfsl q hq)
-    rw [hτ] at hqe
-    rw [slice_ctype hqe.symm]; rfl
-  have hps' : ∀ p ∈ body.params.toList, (Slice1.CType.slice? p.incoming.ty).isSome := by
-    intro p hp
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hps p hp)
-    rw [hinc p hp, slice_ctype hτ]; rfl
-  have hA := argsOK_slices hargs (by simpa using hcs) (by simpa using hps')
-  simp only [List.map_map] at hA
-  -- The parameter slice types.
-  have hpe : fty.params.map Slice1.QualType.slice? = d.type.params.map Slice1.QualType.slice? := by
-    rw [← hsl, ← hpty]
-    have h₁ : cargs.map (fun e => Slice1.QualType.slice? e.ty) = cargs.map (fun e => Slice1.CType.slice? e.ty.ty) := by
-      have := map_slice_ctype (l := cargs.map (·.ty)) (by
-        intro q hq; obtain ⟨e, he, rfl⟩ := List.mem_map.1 hq
-        have : Slice1.QualType.slice? e.ty ∈ fty.params.map Slice1.QualType.slice? := by
-          rw [← hsl]; exact List.mem_map_of_mem he
-        obtain ⟨q, hq, hqe⟩ := List.mem_map.1 this
-        rw [← hqe]; exact hfsl q hq)
-      simpa [List.map_map] using this.symm
-    have h₂ : body.params.toList.map (fun p => Slice1.QualType.slice? p.var.type) =
-        body.params.toList.map (fun p => Slice1.CType.slice? p.var.type.ty) := by
-      have := map_slice_ctype (l := body.params.toList.map (·.var.type)) (by
-        intro q hq; obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hq; exact hps p hp)
-      simpa [List.map_map] using this.symm
-    have h₃ : body.params.toList.map (fun p => Slice1.CType.slice? p.incoming.ty) =
-        body.params.toList.map (fun p => Slice1.CType.slice? p.var.type.ty) := by
-      exact List.map_congr_left hinc
-    rw [h₁, h₂, ← h₃]
-    exact hA
-  have hdps : ∀ q ∈ d.type.params, (Slice1.QualType.slice? q).isSome := by
-    simp only [Typed1.funTypeOk, Bool.and_eq_true, List.all_eq_true] at hdft; exact hdft.1.2
-  have hmp := (params_mapM fty.params d.type.params hfsl hpe).trans
-    (params_mapM fty.params fty.params hfsl rfl).symm
-  -- The result types.
-  have hr : (d.type.ret.ty = .void ∧ fty.ret.ty = .void) ∨
-      (d.type.ret.ty ≠ .void ∧ fty.ret.ty ≠ .void ∧
-        styOf? Target.x86_64_linux d.type.ret.ty = styOf? Target.x86_64_linux fty.ret.ty) := by
-    have hrc : C.qtCompat d.type.ret fty.ret = true := by
-      simp only [C.tyCompat] at hc
-      exact funCompat_ret hc
-    have hd : (Slice1.QualType.slice? d.type.ret).isSome ∨ Slice1.isVoidTy d.type.ret = true := by
-      simp only [Typed1.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hdft; exact hdft.2
-    have hg : (Slice1.QualType.slice? fty.ret).isSome ∨ Slice1.isVoidTy fty.ret = true := by
-      simp only [Typed1.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft; exact hft.2
-    exact ret_agree hrc hd hg
-  rw [← sigOf?_congr hmp hr, hfs] at hsig
-  exact Option.some.inj hsig
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hdft⟩, -⟩, -⟩, -⟩, -⟩ := htf
+  have hdp : d.type.prototyped = true := by
+    simp only [Typed1.funTypeOk, Bool.and_eq_true] at hdft; exact hdft.1.1
+  have hfp : fty.prototyped = true := by
+    simp only [Typed1.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1
+  obtain ⟨R, -, -, hc⟩ := hc
+  simp only [C.tyCompatIn] at hc
+  have := VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux hc hdp hfp
+  rw [hfs, hsig] at this
+  exact Option.some.inj this
 
 end VerifiedCC.Proof.Lower

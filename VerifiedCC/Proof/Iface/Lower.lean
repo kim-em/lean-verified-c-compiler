@@ -92,15 +92,16 @@ declares and uses. -/
 def kept (P : Ast.Program) (g : GlobalVar) : Bool := g.status != .declaration || (C.usedSyms P).contains g.symbol
 
 theorem unit_globals {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) :
-    Pw (fun g y => Lower.global T g = .ok y) (P.globals.toList.filter (kept P)) U.globals := by
+    Pw (fun g y => Lower.global T P.composites g = .ok y) (P.globals.toList.filter (kept P)) U.globals := by
   unfold Lower.unit at h
   obtain ⟨gs, hgs, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
   exact forall₂_of_mapM hgs
 
-theorem global_ok {T : Target} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T g = .ok y) :
-    y.name = refOf g.symbol g.linkage ∧ C.sizeOf T g.type.ty = some y.size ∧ y.align = g.align ∧
+theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs g = .ok y) :
+    y.name = refOf g.symbol g.linkage ∧ C.objSize T cs g.type.ty = some y.size ∧ y.align = g.align ∧
       (y.init.isSome = true ↔ g.status ≠ .declaration) := by
   unfold Lower.global at h
   obtain ⟨sz, hsz, h⟩ := bind_ok h
@@ -110,14 +111,14 @@ theorem global_ok {T : Target} {g : GlobalVar} {y : Lc.Global} (h : Lower.global
 
 /-- A global of a lowered unit is the lowering of a kept object. -/
 theorem global_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {y : Lc.Global}
-    (hy : y ∈ U.globals) : ∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T g = .ok y := by
+    (hy : y ∈ U.globals) : ∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T P.composites g = .ok y := by
   obtain ⟨g, hg, hgy⟩ := pw_mem_right (unit_globals h) y hy
   obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
   exact ⟨g, hg, hk, hgy⟩
 
 /-- A kept object of a unit is lowered to one of its globals. -/
 theorem mem_of_global {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {g : GlobalVar}
-    (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T g = .ok y :=
+    (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T P.composites g = .ok y :=
   pw_mem_left (unit_globals h) g (List.mem_filter.2 ⟨hg, hk⟩)
 
 /-! ### The lowering's functions -/
@@ -259,6 +260,7 @@ theorem abiSig_of_sigOf {f : FunType} {s : Sig} (h : sigOf? Target.x86_64_linux 
 def stySl : Frontend.Slice1.Ty → Sty
   | .int k => Proof.Lower.sty (.int k)
   | .ptr _ => .ptr
+  | .comp _ => .ptr
 
 theorem styOf?_slice {q : QualType} {τ : Frontend.Slice1.Ty} (h : Frontend.Slice1.QualType.slice? q = some τ) :
     styOf? Target.x86_64_linux q.ty = some (stySl τ) := by

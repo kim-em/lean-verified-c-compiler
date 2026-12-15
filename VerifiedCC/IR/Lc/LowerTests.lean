@@ -207,17 +207,35 @@ slice, but lowered). -/
    "block", "call g/0", "end", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end", "end"]
 
 /- Initialisation of an array: the element stores in layout order (at
-their offsets), zero initialisation of the rest by integer zeros. -/
+their offsets), zero initialisation of the rest by integer zeros, the
+omitted elements together, by a loop (`Lower.initGroups`). -/
 #guard bodyTags "void f(void) { int a[3] = {5}; }" "f" =
-  ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ptrAdd 1",
-   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "ptrAdd 1",
-   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "end"]
+  ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ptrAdd 1", "set", "loop", "ite", "else",
+   "exit 0", "fi", "ptrAdd 4", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false",
+   "set VerifiedCC.IR.IntBin.add", "end", "end"]
+#guard (bodyTags "void f(void) { int a[4096] = {5}; }" "f").length = (bodyTags "void f(void) { int a[3] = {5}; }" "f").length
+-- Codex round 3 on PR #51: `{ .a = { 1 } }` of a `char a[16384]` member
+-- is no larger than of a `char a[16]` one (it was a store per element).
+#guard (bodyTags "struct S { char a[16384]; }; void f(void) { struct S v = { .a = {1} }; }" "f").length =
+  (bodyTags "struct S { char a[16]; }; void f(void) { struct S v = { .a = {1} }; }" "f").length
+
+/- The zeroing of a structure or union before its initialisers
+(`C.initPre`): a loop over its bytes (`zeroLoop`), whose code does not
+grow with the object; then the initialisers. -/
+#guard bodyTags "struct s { int a; char c; }; void f(void) { struct s v = {1}; }" "f" =
+  ["scope [0]", "set", "loop", "ite", "else", "exit 0", "fi", "ptrAdd 1",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b8) false", "set VerifiedCC.IR.IntBin.add", "end",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ptrAdd 1",
+   "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b8) false", "end"]
+#guard (bodyTags "struct s { int a; char c[1000]; }; void f(void) { struct s v = {1}; }" "f").length =
+  (bodyTags "struct s { int a; char c[10]; }; void f(void) { struct s v = {1}; }" "f").length
 
 /- The slots: parameters first, then the locals, with their sizes and
-alignments. -/
+alignments; an array of at least 16 bytes (`a`) has 16 (`C.localAlign`,
+System V AMD64 ABI §3.1.2). -/
 #guard (match lowerSrc "int f(int x, int *p) { int a[5]; int *q; return x; }" with
   | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
-  | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 4), (3, 8, 8)])]
+  | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 16), (3, 8, 8)])]
 
 /- A `const` object (outside the first slice, but lowered): its slot is
 read-only, as the C semantics' `localKind` makes its block, and its
@@ -346,6 +364,9 @@ def checkSlice1 : IO PUnit := do
       -- `parse` reads the text without a preprocessor: a program that
       -- includes a header is the driver's test (`tests/run.sh`).
       if (src.splitOn "#include").length > 1 then continue
+      -- So is a program the driver refuses on the syntax tree, before the
+      -- intake (`Driver.alignedMemberAt`).
+      if (src.splitOn "expect: slice1.member-align").length > 1 then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.
@@ -635,9 +656,9 @@ def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=
     loc := pos0 }
 
 theorem lower_const_decl :
-    ((Lower.global Target.x86_64_linux (constDecl .declaration cintTy)).toOption.map (·.readOnly),
-      (Lower.global Target.x86_64_linux (constDecl .declaration intTy)).toOption.map (·.readOnly),
-      (Lower.global Target.x86_64_linux (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
+    ((Lower.global Target.x86_64_linux #[] (constDecl .declaration cintTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux #[] (constDecl .declaration intTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux #[] (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
       (some true, some false, some false) := by
   decide
 
@@ -646,9 +667,9 @@ definition whose type is not `const` (writable in C, `C.objKind`) is
 ignored, so the object is not placed in `.rodata`; on a `const`
 definition it is kept. -/
 theorem lower_readonly_nonconst :
-    ((Lower.global Target.x86_64_linux { constDecl .definition intTy with readOnly := true }).toOption.map
+    ((Lower.global Target.x86_64_linux #[] { constDecl .definition intTy with readOnly := true }).toOption.map
         (·.readOnly),
-      (Lower.global Target.x86_64_linux { constDecl .definition cintTy with readOnly := true }).toOption.map
+      (Lower.global Target.x86_64_linux #[] { constDecl .definition cintTy with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
   decide
@@ -846,5 +867,117 @@ theorem lower_unused_obj_decl :
       | .ok u => u.globals.map (·.name.name)
       | .error _ => ["error"]) = ["usedY", "p"] := by
   decide
+
+/-! ### The bytes of a union its initialiser does not set
+
+`union w { unsigned char c; unsigned i; }; void f(void) { union w v = { 7 }; }`:
+C leaves the bytes of `v.i` beyond `v.c` unspecified; the lowering zeroes
+the whole union first (`C.initPre`, as `C.Step.initAgg` does), so `v.i`
+is 7. The loop (`zeroLoop`) counts from 0, stores a zero of one byte at
+each of the 4 offsets, by steps of 1; then `v.c` is initialised. -/
+
+namespace UnionZero
+
+def ucharTy : Ast.QualType := .mk (.int .uchar) {} none
+def uintTy : Ast.QualType := .mk (.int .uint) {} none
+
+def unionW : Ast.Composite :=
+  { tag := none, isUnion := true,
+    members := #[{ name := some "c", type := ucharTy, offset := 0, align := 1 },
+      { name := some "i", type := uintTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def prog : Ast.Program := { (default : Ast.Program) with composites := #[unionW] }
+
+def body : Ast.FunctionBody :=
+  { params := #[], locals := #[{ name := "v", type := .mk (.composite 0) {} none, align := 4, loc := pos0 }],
+    body := .block #["v"] #[.init "v" #[.store #[.member 0 0] (.mk (.intConst 7) ucharTy .rvalue pos0)]] }
+
+def fn : Ast.FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk voidTy [] false true, linkage := .external, definition := .external,
+    isInline := false, noreturn := false, body := some body, loc := pos0 }
+
+/-- The value of a constant. -/
+def cInt? : {t : Sty} → IR.Expr t → Option Int
+  | _, .const (s := s) v => some (constVal s v)
+  | _, _ => none
+
+/-- The zeroing loops of a statement (`zeroBody`): the bound of the
+counter, the size of the elements, the value stored, the step. -/
+def zeroLoops : Lc.Stmt → List (Option Int × Nat × Option Int × Option Int)
+  | .loop (.seq (.ite (.cmp _ _ k) _ _)
+      (.seq (.instr (.ptrAdd _ _ _ es)) (.seq (.instr (.init _ v _)) (.instr (.set _ (.bin _ _ c)))))) =>
+      [(cInt? k, es, cInt? v, cInt? c)]
+  | .seq a b | .ite _ a b => zeroLoops a ++ zeroLoops b
+  | .block b | .loop b | .scope _ b => zeroLoops b
+  | _ => []
+
+/-- The constants the statement's `set`s assign, and its `init`s store. -/
+def consts : Lc.Stmt → List Int × List Int
+  | .instr (.set _ e) => ((cInt? e).toList, [])
+  | .instr (.init _ e _) => ([], (cInt? e).toList)
+  | .seq a b | .ite _ a b => (((consts a).1 ++ (consts b).1), ((consts a).2 ++ (consts b).2))
+  | .block b | .loop b | .scope _ b => consts b
+  | _ => ([], [])
+
+/-- `struct s { int x; int a[4]; }`, and `struct s v = { 1 };`: the
+zeroing of the whole structure, then the store of `x`, then the zeroing
+of `a` by its four elements of four bytes. -/
+def structS : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "x", type := intTy, offset := 0, align := 4 },
+      { name := some "a", type := .mk (.array intTy (.fixed 4)) {} none, offset := 4, align := 4 }],
+    size := 20, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def progS : Ast.Program := { (default : Ast.Program) with composites := #[structS] }
+
+def bodyS : Ast.FunctionBody :=
+  { params := #[], locals := #[{ name := "v", type := .mk (.composite 0) {} none, align := 4, loc := pos0 }],
+    body := .block #["v"] #[.init "v" #[.store #[.member 0 0] (.mk (.intConst 1) intTy .rvalue pos0),
+      .zero #[.member 0 1]]] }
+
+def fnS : Ast.FunctionDecl := { fn with body := some bodyS }
+
+/-- `struct t { char a[64]; }`, and `struct t v = { .a = { 1 } };`: the
+frontend's steps store `a[0]` and zero each of `a[1]`, ..., `a[63]`. -/
+def structT : Ast.Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "a", type := .mk (.array ucharTy (.fixed 64)) {} none, offset := 0, align := 1 }],
+    size := 64, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+
+def progT : Ast.Program := { (default : Ast.Program) with composites := #[structT] }
+
+def bodyT : Ast.FunctionBody :=
+  { params := #[], locals := #[{ name := "v", type := .mk (.composite 0) {} none, align := 1, loc := pos0 }],
+    body := .block #["v"] #[.init "v" (#[.store #[.member 0 0, .element 0] (.mk (.intConst 1) ucharTy .rvalue pos0)] ++
+      ((List.range 63).map fun i => Ast.InitStep.zero #[.member 0 0, .element (i + 1)]).toArray)] }
+
+def fnT : Ast.FunctionDecl := { fn with body := some bodyT }
+
+end UnionZero
+
+theorem lower_union_zero :
+    (match Lower.func Target.x86_64_linux UnionZero.prog UnionZero.fn UnionZero.body with
+      | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
+      | .error _ => ([], [], [])) = ([(some 4, 1, some 0, some 1)], [0], [0, 7]) := by
+  decide +kernel
+
+/-- The zeroing of an array member is by its elements. -/
+theorem lower_array_zero :
+    (match Lower.func Target.x86_64_linux UnionZero.progS UnionZero.fnS UnionZero.bodyS with
+      | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
+      | .error _ => ([], [], [])) = ([(some 20, 1, some 0, some 1), (some 4, 4, some 0, some 1)], [0, 0], [0, 1, 0]) := by
+  decide +kernel
+
+/-- **The implicit zeros of a partly initialised array member** (Codex
+round 3 on PR #51), one step for each omitted element, are one loop
+(`Lower.initGroups`): after the zeroing of the whole structure, the store
+of `a[0]` and a loop of 63 one-byte zeros, with no store per element
+(the code does not grow with the array). -/
+theorem lower_zero_run :
+    (match Lower.func Target.x86_64_linux UnionZero.progT UnionZero.fnT UnionZero.bodyT with
+      | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
+      | .error _ => ([], [], [])) = ([(some 64, 1, some 0, some 1), (some 63, 1, some 0, some 1)], [0, 0], [0, 1, 0]) := by
+  decide +kernel
 
 end VerifiedCC.IR.Lc.LowerTests

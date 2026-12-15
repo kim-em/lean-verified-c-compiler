@@ -69,13 +69,16 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {l : 
   | none =>
     simp only
     split
-    · exact h hf
-    · next hc =>
-      intro hr
-      unfold checkTy at hr
-      split at hr
-      · next t ht => simp [ht] at hc
-      · exact nomatch hr
+    all_goals first
+      | exact RC.skip (h hf)
+      | split
+        · exact h hf
+        · next hc =>
+          intro hr
+          unfold checkTy at hr
+          split at hr
+          · next t ht => simp [ht] at hc
+          · exact nomatch hr
 
 mutual
 theorem expr_rc : ∀ e : Expr, RC (checkExpr e) (C.exprRefs e)
@@ -103,7 +106,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .cond a b d, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
   | .deref e, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .addrOf e, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
-  | .member _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .member e _ _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .bitField _ _ _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundAssign _ k a b _ _ _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrCompoundAssign a b _ _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
@@ -270,7 +273,7 @@ theorem check_parts {p : Program} (h : InSlice1 p) :
     (defsOf p).rejections.isEmpty = true ∧ (declsOf p).rejections.isEmpty = true := by
   unfold InSlice1 check at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.2, h.2⟩
+  exact ⟨h.1.1.2, h.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {p : Program} (h : InSlice1 p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf p).refs := by

@@ -61,3 +61,13 @@ against gcc: narrow arguments with garbage above their width, narrow and
 `_Bool` results with garbage above theirs, and the unit's outgoing
 narrow and `_Bool` arguments, which foreign callees (`ext.S`) check are
 extended to 32 bits by their type (a `_Bool` as 0 or 1).
+
+## Structures and unions
+
+| Decision | Owner | Proposal | State |
+|---|---|---|---|
+| Layout of structures and unions | `lean-c-frontend` (composite table) | System V AMD64 (psABI 3.1.2): members at increasing offsets, each aligned to its type's alignment, the size rounded up to the alignment; a union's members at offset 0; computed once by the frontend, never recomputed here | proposed |
+| Padding bytes | `lean-verified-c-compiler` | a member store writes the member's bytes only (6.2.6.1p6: the padding keeps its bytes); the padding of a static object, and a union's bytes beyond its initialised member, start as zero, as do those of a zero-initialised subobject | proposed |
+| Union type punning (6.5.2.3p3, footnote 97) | `lean-verified-c-compiler` | defined: a member read reinterprets the bytes last stored; effective types (6.5p7) are not enforced, and the compiler does no type-based alias analysis | proposed |
+| Alignment of a structure or union object | `lean-verified-c-compiler` | its table entry's (at most 16); an array of them of at least 16 bytes, global or automatic, 16 if that is more (psABI 3.1.2, as the frontend gives a global array). Any other alignment, an `_Alignas` of a structure or union object or of a member included (a member must be placed at its type's own alignment, `Slice1.memberOk`), is outside the intake | proposed |
+| Structures and unions by value at calls (psABI 3.2.3) | `lean-verified-asm` (classifier, `X86Asm.Call.classify`) | not yet in the intake: INTEGER-class aggregates of at most 16 bytes, then MEMORY class with the hidden pointer, are the next steps; mixed SSE classes come with the floats slice | proposed |

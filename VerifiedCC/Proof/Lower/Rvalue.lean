@@ -483,6 +483,19 @@ theorem lvalue_deref {e t c l} (ih : IH X Y e) (h : Typed1.lvalue Y (.mk (.deref
   rw [lvalue, lvalueNode]
   exact Succ.bindVal (ih h.1) hτ fun v hv => Succ.mono (succ_asTy hv) fun _ _ => trivial
 
+theorem lvalue_member (hc : Compat X Y) {e c i t cat l} (ih : IHL X Y e)
+    (h : Typed1.lvalue Y (.mk (.member e c i) t cat l) = true) :
+    Succ (lvalue X (.mk (.member e c i) t cat l)) (fun _ => True) := by
+  simp only [Typed1.lvalue, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨he, -⟩, hm⟩ := h
+  unfold Typed1.memberOk at hm
+  rw [← hc.P] at hm
+  rw [lvalue, lvalueNode]
+  refine Succ.bind (ih he) fun _ _ => ?_
+  split
+  · exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial
+  · rename_i hn; rw [hn] at hm; cases hm
+
 theorem list_cons {e es q qs} (ih : IH X Y e)
     (ihs : Typed1.argList Y es qs = true → Succ (rvalueList X es) (ArgsOk qs))
     (h : Typed1.argList Y (e :: es) (q :: qs) = true) : Succ (rvalueList X (e :: es)) (ArgsOk (q :: qs)) := by
@@ -574,7 +587,7 @@ theorem lvalue_succ (hc : Compat X Y) : ∀ e : Ast.Expr, IHL X Y e
   | .mk (.cond _ _ _) _ _ _, h => by simp [Typed1.lvalue] at h
   | .mk (.comma _ _) _ _ _, h => by simp [Typed1.lvalue] at h
   | .mk (.addrOf _) _ _ _, h => by simp [Typed1.lvalue] at h
-  | .mk (.member _ _ _) _ _ _, h => by simp [Typed1.lvalue] at h
+  | .mk (.member e _ _) _ _ _, h => lvalue_member hc (lvalue_succ hc e) h
   | .mk (.bitField _ _ _) _ _ _, h => by simp [Typed1.lvalue] at h
   | .mk (.assign _ _) _ _ _, h => by simp [Typed1.lvalue] at h
   | .mk (.compoundAssign _ _ _ _ _ _ _) _ _ _, h => by simp [Typed1.lvalue] at h

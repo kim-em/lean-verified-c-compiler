@@ -173,3 +173,95 @@ a `do`, or of a `for` without a condition, to the lowered code about to
 enter that `block` (`StR.enter`); the continuations of the bodies
 (`LowK.loopDo`, `loopForTest`, `loopForNone`) are known up to `kflat`,
 as `while`'s was.
+## Structures and unions (milestone 4)
+
+The slice is done in three steps, each fully checked: layout and member
+access; copies and initialisers of whole structures; passing and
+returning by value under the ABI. The first step is in.
+
+**Step 1: layout and member access.** The layout is the frontend's
+composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
+*Structures and unions*). The intake now accepts:
+
+* objects (globals, locals) of structure and union type and arrays of
+  them (`Slice1.QualType.compObject?`), of a structure or union that is
+  complete, of positive size, not packed, without a flexible array
+  member, aligned to a divisor of 16, and with no `const` member and no
+  member misaligned for its type, no `volatile` and no enumerated
+  member, and so is every structure or union it
+  holds at any depth (`Slice1.compOk`, `deepAll`), with the entry's
+  alignment, or 16 for an array of at least 16 bytes (global or
+  automatic, `C.localAlign`), never more than 16 (`checkCompObj`,
+  `checkAlign`); an automatic object of structure or union type, or an
+  array of them, has an initialiser (`checkCompInit`), and is zeroed
+  first (`Step.initAgg`, `C.initPre`), so its padding is never
+  indeterminate; no structure or union reachable from a global's or
+  function's type, through pointer members too, has an enumerated
+  member (`checkEnumReach`);
+* pointers to structures and unions (`Slice1.Ty.comp`, a pointer's
+  target only), as parameters, results, objects and operands of the
+  pointer operators (arithmetic needs the structure or union of
+  `compOk`, `Slice1.checkPtrComp`);
+* `.` and `->` of a member that is no bit-field, on an lvalue of a
+  structure or union of `compOk`, even through a pointer
+  (`Slice1.checkMember`, `Typed1.memberOk`: the member exists and its
+  offset is below `2 ^ 62`), its value read and written as the member's
+  scalar type, and decayed when it is an array;
+* `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
+* initialisers: the frontend's store and zero steps at any path of
+  elements and members (`C.subobject`, recursive, `Typed1.fits`), and
+  static initialisers checked member by member (`checkStaticInit`); the
+  padding of a static object is zero.
+
+The semantics gained `Red.member` (pointer arithmetic by the member's
+offset within the object), `objSize`/`objAlign` over the table (the old
+`sizeOf` is kept for scalars), and `Linked.WF.sameSize` (linking asks the
+sizes of an object's declarations to agree). Structure and union types
+are compared across units member by member (`Linked.CompatTy`,
+`compMatch`), which the link check decides (`Driver.CLinkCheck.compatB`). Effective types stay unenforced, so
+union type punning is defined by the byte semantics.
+
+The lowering computes a member's designator as a `ptrAdd` of the
+structure's address by the offset (`Lower.lvalueNode`), and zeroes a
+structure or union by a loop over its elements (`Lower.zeroShape`:
+element-wise for scalars and their arrays, byte by byte otherwise;
+`Lower.zeroLoop`, one store for one element), so that its code does not
+grow with the object; the proof runs the loop after C's one zeroing step
+(`StR.zeroS`, `ZeroRunS`, the fuel of the loop as the index). Zero steps
+of adjacent subobjects with elements of one size, such as the frontend's
+step for each omitted element of a partly initialised array member
+(`{ .a = { 1 } }`), are lowered as one loop (`Lower.initGroups`,
+`LowIs.zrun`): C takes its zeroing steps first, one each, which zero the
+bytes of the run (`zrun_cstar`), and the loop then reaches the same
+memory. A `char a[16384]` member initialised so is 2.7 KB of object
+code, not 1.9 MB. The proof's
+expression match gained `ML.member` and a third kind of decomposition
+head, a designator with code of its own (`OwnL`, `ownL_step`).
+
+Still rejected, with fixtures in `tests/slice1/reject`: assignment and
+lvalue conversion of a whole structure or union (`struct-assign.c`,
+`struct-copyinit.c`), structure parameters and results
+(`struct-param.c`, `struct-return.c`), bit-field accesses
+(`bitfield.c`), flexible array members (`flexarray.c`), packed
+structures (`packed.c`), alignments above 16 (`struct-align.c`),
+member alignment specifiers (`struct-member-alignas.c`, refused by the
+driver on the syntax tree, `Driver.alignedMemberAt`, since the frontend
+keeps only the effective alignment), uninitialised automatic structures
+and unions (`struct-uninit-padding.c`,
+`struct-union-uninit.c`), `volatile` members (`struct-volatile-member.c`),
+enumerated members reached through a pointer member
+(`struct-enum-through-pointer.c`), and compound literals.
+
+**Step 2 (next): copies.** Assignment, initialisation from a structure
+value, and `return` of a local copy need a block-copy primitive: a
+semantic `Red` for the aggregate assignment (a byte copy of `objSize`
+bytes, 6.5.16.1p2, with the overlap rule of 6.5.16.1p3), a copy
+instruction in the IR (or an unrolled sequence of 8-byte moves) and its
+lowering and selection, and the simulation of it.
+
+**Step 3 (next): the ABI.** Structure and union arguments and results by
+value, classified by `X86Asm.Call.classify`: INTEGER-class aggregates of
+at most 16 bytes in one or two general registers first, then MEMORY
+class (on the stack for arguments, by the hidden pointer in `%rdi` for
+results); mixed SSE classes with the floats slice. Interop tests against
+gcc in both directions (`tests/abi`).

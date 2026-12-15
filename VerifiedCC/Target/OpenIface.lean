@@ -75,6 +75,56 @@ theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompa
     have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by simp only [C.abiWidth, hs]
     simp only [e3]
 
+/-- Compatible types have the same scalar size. -/
+theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) :
+    C.scalarSize T t = C.scalarSize T t' := by
+  cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
+    first | rfl | skip
+  rename_i a b
+  cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+
+/-- A type compatible with `void` is `void`. -/
+theorem void_of_compatIn {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) : t = .void ↔ t' = .void := by
+  cases t <;> cases t' <;> simp_all [C.tyCompatIn]
+
+/-- Compatible parameter lists have the same widths. -/
+theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} :
+    ∀ {ps ps' : List QualType}, C.paramsCompatIn R ps ps' = true →
+      (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T)
+  | [], [], _ => rfl
+  | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
+    simp only [C.paramsCompatIn, Bool.and_eq_true] at h
+    rw [List.map_cons, List.map_cons, List.mapM_cons, List.mapM_cons, widths_of_paramsCompatIn T (R := R) h.2]
+    simp only [QualType.ty, C.abiWidth, scalarSize_of_compatIn T h.1]
+  | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompatIn] at h
+
+/-- Two compatible prototyped function types have the same signature. -/
+theorem abiSig_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {f f' : FunType} (h : C.funCompatIn R f f' = true)
+    (hp : f.prototyped = true) (hp' : f'.prototyped = true) :
+    abiSig T (f.params.map (·.ty)) f.ret.ty = abiSig T (f'.params.map (·.ty)) f'.ret.ty := by
+  obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
+  obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := f'
+  simp only [FunType.prototyped] at hp hp'
+  subst hp hp'
+  simp only [C.funCompatIn, C.qtCompatIn, Bool.and_self, ite_true, Bool.and_eq_true] at h
+  have hr := h.1.2
+  have hw : (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T) :=
+    widths_of_paramsCompatIn T (R := R) h.2.2
+  show abiSig T (ps.map (·.ty)) r = abiSig T (ps'.map (·.ty)) r'
+  unfold abiSig
+  rw [hw]
+  have hv := void_of_compatIn hr
+  have hs := scalarSize_of_compatIn T hr
+  by_cases hr0 : r = .void
+  · subst hr0; rw [hv.mp rfl]
+  · have hr0' : r' ≠ .void := fun e => hr0 (hv.mpr e)
+    have e1 : (match r with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
+        (C.abiWidth T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
+    have e2 : (match r' with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
+        (C.abiWidth T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
+    have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by simp only [C.abiWidth, hs]
+    simp only [e3]
+
 /-- `lookup` finds `v` when every entry at `k` holds `v` and there is one. -/
 theorem lookup_of_all {α β : Type} [BEq α] [LawfulBEq α] {k : α} {v : β} :
     ∀ {l : List (α × β)}, (∀ p ∈ l, p.1 = k → p.2 = v) → (∃ p ∈ l, p.1 = k) → l.lookup k = some v
@@ -131,8 +181,9 @@ theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none,
       · cases hgp
         simp only at hk ⊢
         obtain ⟨u', hu'⟩ := decl g P hP hg hc.1.1.1 hk
-        have hc' := hwf.sameFunType _ hs (u, f) hf (u', g) hu'
-        have := abiSig_of_compat S.target hc' hp hc.1.1.2
+        obtain ⟨R, -, -, hc'⟩ := hwf.sameFunType _ hs (u, f) hf (u', g) hu'
+        simp only [C.tyCompatIn] at hc'
+        have := abiSig_of_compatIn S.target hc' hp hc.1.1.2
         rw [hsig] at this
         exact Option.some.inj (this.trans hs').symm
       · cases hgp

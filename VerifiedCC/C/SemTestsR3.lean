@@ -179,11 +179,11 @@ theorem ext_knr_arg_exception :
   refine ⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
     fun _ => ?_⟩
   rotate_left 2
-  · unfold Linked.CompatTy; decide
+  · exact Linked.compatTy_none (by decide)
   · exact .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inr ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil
   · simp [knrSpec] at ht; exact ⟨ht, by simp [knrSpec]⟩
   · have : LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] := rfl
-    rw [this, List.mem_singleton] at hd; subst hd; unfold Linked.CompatTy; decide
+    rw [this, List.mem_singleton] at hd; subst hd; exact Linked.compatTy_none (by decide)
 
 /-! ### Empty old-style definitions: `int f(int);` and `int f() { return 0; }` -/
 
@@ -212,7 +212,10 @@ theorem empty_oldstyle_proto_unlinkable : funCompat protoF.type emptyF.type = tr
   have hdecl : LED.funDecls ⟨none, "f"⟩ = [(0, protoF), (1, emptyF)] := rfl
   have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _) (.inr rfl)
     (0, protoF) (by rw [hdecl]; simp) rfl
-  exact absurd this.2 (by decide)
+  obtain ⟨R, -, -, h⟩ := this.2
+  revert h
+  simp only [protoF, emptyBody, intTy]
+  intro h; exact absurd h (by rw [Bool.not_eq_true]; rfl)
 
 /-! ### One-past designators of incomplete arrays: `int (*p)[] = &a + 1; *p` -/
 
@@ -230,7 +233,7 @@ theorem one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
   intro h
   cases h with
   | arrayDecay hext hr =>
-    have : arrayExtent ctxA.L.target derefInc.ty.ty = (4, 4) := rfl
+    have : arrayExtent ctxA.L.target (ctxA.L.comps ctxA.act.unit) derefInc.ty.ty = (4, 4) := rfl
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [intObj, mem1] at hb; subst hb; exact absurd hle (by decide)

@@ -35,8 +35,8 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     (h : func T P f body = .ok fn) :
     fn.name = refOf f.symbol f.linkage ∧ sigOf? T f.type = some fn.sig ∧
       (funcVars body).zipIdx.mapM (fun (v, i) => do
-        let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.sizeOf T v.type.ty)
-        pure ({ id := i, size, align := v.align, writable := !C.constObj v.type } : SlotDecl)) = .ok fn.slots ∧
+        let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
+        pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type } : SlotDecl)) = .ok fn.slots ∧
       body.params.toList.zipIdx.mapM (fun (p, i) => do
         let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty)
         pure (i, t)) = .ok fn.params ∧

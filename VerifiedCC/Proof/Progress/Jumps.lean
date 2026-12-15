@@ -155,7 +155,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | exprS => exact ⟨trivial, hj.2⟩
   | block => exact ⟨jumps_null, ⟨jumpsArr_mem (by simpa [Typed1.jumps, JC, Cont.inLoop] using hj.1), hj.2.1⟩, hj.2.2⟩
   | blockUB => trivial
-  | initS => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initS | initAgg => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initNil => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initStore => exact ⟨trivial, hj.2.1, hj.2.2⟩
   | initZero => exact ⟨jumps_null, hj.2.1, hj.2.2⟩

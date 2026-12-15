@@ -10,8 +10,8 @@ import VerifiedCC.Proof.Lower.CodeInv
 `LowS X st n st' n'` says: lowering the statement `st` (`stmt X st`)
 from fresh temporary `n` returns the `Lc` statement `st'`, with `n'` the
 next fresh temporary; `LowSL` is the same for statement lists, `LowI`
-for one initialisation step of an automatic object, `ZeroR` for its zero
-stores. The constructors follow `stmt`, `initStep` and `zeroStores` case
+for one initialisation step of an automatic object, `ZeroL` for its zero
+loop. The constructors follow `stmt`, `initStep` and `zeroLoop` case
 by case; `stmt_inv` proves that every successful lowering is described
 by them, from the inversion of expressions (`CodeInv.lean`).
 
@@ -22,35 +22,74 @@ namespace VerifiedCC.Proof.Lower
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
-/-- `zeroStores base es off k`: `k` zero stores of `es` bytes from
-offset `off`. -/
-inductive ZeroR (base : Expr .ptr) (es : Nat) : Nat → Nat → Nat → List St → Nat → Prop
-  | nil {off n} : ZeroR base es off 0 n [] n
-  | cons {off k n w co a n₁ cs n₂} : bitsOf (8 * es) = some w → OffR base off n co a n₁ →
-      ZeroR base es (off + es) k n₁ cs n₂ →
-      ZeroR base es off (k + 1) n (co ++ [.instr (.init a (constOf w false 0) 1)] ++ cs) n₂
+/-- `zeroLoop base es k`, from fresh temporary `n`: one store of a zero
+for one element; otherwise the counter `n` set to 0, then the loop of
+`zeroBody` with the address temporary `n + 1`. -/
+inductive ZeroL (base : Expr .ptr) (es : Nat) : Nat → Nat → List St → Nat → Prop
+  | one {n w} : bitsOf (8 * es) = some w → ZeroL base es 1 n [.instr (.init base (constOf w false 0) 1)] n
+  | mk {k n w} : bitsOf (8 * es) = some w → k ≠ 1 →
+      ZeroL base es k n [.instr (.set ⟨n⟩ (constOf .b64 true 0)), .loop (zeroBody base es k w ⟨n⟩ ⟨n + 1⟩)] (n + 2)
 
 /-- The number and size of the scalars a zero initialisation of a
 subobject of type `q` stores. -/
-inductive ZeroSize (T : Target) (q : QualType) : Nat → Nat → Prop
-  | arr {e k es} : q.ty = .array e (.fixed k) → C.scalarSize T e.ty = some es → ZeroSize T q k es
-  | one {es} : (∀ e k, q.ty ≠ .array e (.fixed k)) → C.scalarSize T q.ty = some es → ZeroSize T q 1 es
+inductive ZeroSize (T : Target) (cs : Array Composite) (q : QualType) : Nat → Nat → Prop
+  | arr {e k es} : q.ty = .array e (.fixed k) → C.scalarSize T e.ty = some es → ZeroSize T cs q k es
+  | one {es} : (∀ e k, q.ty ≠ .array e (.fixed k)) → C.scalarSize T q.ty = some es → ZeroSize T cs q 1 es
+  /-- A structure or union, or an array of them: byte by byte. -/
+  | bytes {sz} : C.objSize T cs q.ty = some sz → ZeroSize T cs q sz 1
+
+theorem zeroShape_spec {T : Target} {cs : Array Composite} {q : QualType} {k es : Nat}
+    (h : zeroShape T cs q = some (k, es)) : ZeroSize T cs q k es := by
+  unfold zeroShape at h
+  simp only at h
+  split at h
+  · rename_i n es' hel
+    split at h
+    · cases h
+      split at hel
+      · rename_i et qs a n' heq
+        obtain ⟨_, hs, he⟩ := Option.map_eq_some_iff.1 hel
+        cases he; exact .arr (e := ⟨et, qs, a⟩) heq hs
+      · rename_i t hne
+        obtain ⟨_, hs, he⟩ := Option.map_eq_some_iff.1 hel
+        cases he
+        exact .one (fun e k' he' => by obtain ⟨et, qs, a⟩ := e; exact hne et qs a k' he') hs
+    · obtain ⟨sz, hs, he⟩ := Option.map_eq_some_iff.1 h
+      cases he; exact .bytes hs
+  · obtain ⟨sz, hs, he⟩ := Option.map_eq_some_iff.1 h
+    cases he; exact .bytes hs
 
 /-- `initStep X s ty i`. -/
 inductive LowI (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → Nat → St → Nat → Prop
-  | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T ty path.toList = some (off, sty) →
+  | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
       styOf? X.E.T sty.ty = some t → C.alignOf X.E.T sty.ty = some al →
       LowR X.E e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
       LowI X s ty (.store path e) n (seqList (code ++ co ++ [.instr (.init addr v al)])) n₂
-  | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T ty path.toList = some (off, sty) →
-      ZeroSize X.E.T sty k es → OffR (.slot s) off n co base n₁ → ZeroR base es 0 k n₁ cs n₂ →
+  | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
+      ZeroSize X.E.T X.E.P.composites sty k es → OffR (.slot s) off n co base n₁ → ZeroL base es k n₁ cs n₂ →
       LowI X s ty (.zero path) n (seqList (co ++ cs)) n₂
 
-/-- A list of initialisation steps. -/
+/-- A run of zero initialisations (`groupCons`): `zs`, of subobjects of an object
+of type `ty`, which follow one another from offset `off`, of `K` elements
+of `es` bytes in all. -/
+inductive ZRun (X : SCtx) (ty : QualType) : Nat → Nat → List InitStep → Nat → Prop
+  | nil {off es} : ZRun X ty off es [] 0
+  | cons {off es path sty k zs K} : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
+      ZeroSize X.E.T X.E.P.composites sty k es → ZRun X ty (off + k * es) es zs K →
+      ZRun X ty off es (.zero path :: zs) (k + K)
+
+/-- A list of initialisation steps: one at a time (`initStep`), or a run
+of zero initialisations of adjacent subobjects as one loop (`initGroups`),
+never the whole object's (a nonempty path). -/
 inductive LowIs (X : SCtx) (s : SlotId) (ty : QualType) : List InitStep → Nat → List St → Nat → Prop
   | nil {n} : LowIs X s ty [] n [] n
   | cons {i is n st n₁ sts n₂} : LowI X s ty i n st n₁ → LowIs X s ty is n₁ sts n₂ →
       LowIs X s ty (i :: is) n (st :: sts) n₂
+  | zrun {path zs is off sty k es K n co base n₁ cs n₂ sts n₃} : path.isEmpty = false →
+      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
+      ZeroSize X.E.T X.E.P.composites sty k es → ZRun X ty (off + k * es) es zs K →
+      OffR (.slot s) off n co base n₁ → ZeroL base es (k + K) n₁ cs n₂ → LowIs X s ty is n₂ sts n₃ →
+      LowIs X s ty (.zero path :: (zs ++ is)) n (seqList (co ++ cs) :: sts) n₃
 
 /-- `condStmt X c`: the condition's code and the integer it branches on. -/
 inductive CondS (X : SCtx) : Ast.Expr → Nat → St → ((w : Bits) × (s : Bool) × Expr (.int w s)) → Nat → Prop
@@ -66,7 +105,7 @@ mutual
 inductive LowS : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   | expr {X e n code r n₁} : LowR X.E e n code r n₁ → LowS X (.expr e) n (seqList code) n₁
   | init {X x steps n s lv sts n₁} : X.E.slotOf x = some s → X.vars.find? (·.name == x) = some lv →
-      LowIs X s lv.type steps.toList n sts n₁ → LowS X (.init x steps) n (seqList sts) n₁
+      LowIs X s lv.type (C.initPre lv.type steps) n sts n₁ → LowS X (.init x steps) n (seqList sts) n₁
   | block {X xs body n ss sts n₁} : xs.toList.map X.E.slotOf = ss.map some →
       LowSL X body.toList n sts n₁ → LowS X (.block xs body) n (.scope ss (seqList sts)) n₁
   | ite {X c t e n sc cv n₁ st n₂ se n₃} : CondS X c n sc cv n₁ → LowS X t n₁ st n₂ → LowS X e n₂ se n₃ →
@@ -161,25 +200,28 @@ theorem run_offsetAddr {base : Expr .ptr} {off s a s'} (h : (offsetAddr base off
     refine ⟨_, Em.push (by rw [ho₂, ho₁]), ?_⟩
     rw [hn₂, hn₁]; exact .pos h0
 
-theorem run_zeroStores {base : Expr .ptr} {es : Nat} :
-    ∀ {k off s l s'}, (zeroStores base es off k).run s = .ok (l, s') →
-      l = [] ∧ ∃ code, Em s s' code ∧ ZeroR base es off k s.next code s'.next
-  | 0, off, s, l, s', h => by
-    rw [zeroStores] at h; obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨rfl, [], Em.refl rfl, .nil⟩
-  | k + 1, off, s, l, s', h => by
-    rw [zeroStores] at h
-    split at h
-    case h_2 => exact (run_fail_bind h).elim
-    rename_i w hw
-    obtain ⟨w', s₁, h₁, k₁⟩ := run_bind h
-    obtain ⟨rfl, rfl⟩ := run_pure h₁
-    obtain ⟨a, s₂, h₂, k₂⟩ := run_bind k₁
-    obtain ⟨co, hemo, ho⟩ := run_offsetAddr h₂
-    obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
-    obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
-    obtain ⟨rfl, cs, hemc, hz⟩ := run_zeroStores k₃
-    refine ⟨rfl, _, (hemo.trans (Em.push ho₃)).trans hemc, ?_⟩
-    rw [hn₃] at hz; exact .cons hw ho hz
+theorem run_zeroLoop {base : Expr .ptr} {es k : Nat} {s u s'} (h : (zeroLoop base es k).run s = .ok (u, s')) :
+    ∃ code, Em s s' code ∧ ZeroL base es k s.next code s'.next := by
+  unfold zeroLoop at h
+  split at h
+  case h_2 => exact (run_fail h).elim
+  rename_i w hw
+  split at h
+  · rename_i hk
+    subst hk
+    obtain ⟨hn, ho⟩ := run_emitI h
+    exact ⟨_, Em.push (by rw [ho]), by rw [hn]; exact .one hw⟩
+  rename_i hk
+  obtain ⟨i, s₂, h₂, k₂⟩ := run_bind h
+  obtain ⟨rfl, hn₂, ho₂⟩ := run_fresh h₂
+  obtain ⟨p, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨rfl, hn₃, ho₃⟩ := run_fresh h₃
+  obtain ⟨u', s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨hn₄, ho₄⟩ := run_emitI h₄
+  obtain ⟨hn₅, ho₅⟩ := run_emit k₄
+  refine ⟨_, (Em.push (by rw [ho₄, ho₃, ho₂])).trans (Em.push ho₅), ?_⟩
+  rw [hn₅, hn₄, hn₃, hn₂]
+  exact .mk hw hk
 
 theorem run_initStep {X : SCtx} {sl ty i s st s'} (h : (initStep X sl ty i).run s = .ok (st, s')) :
     LowI X sl ty i s.next st s'.next ∧ s'.out = s.out := by
@@ -213,46 +255,118 @@ theorem run_initStep {X : SCtx} {sl ty i s st s'} (h : (initStep X sl ty i).run 
     case h_2 => exact (run_fail h).elim
     · rename_i hsub
       split at h
-      · rename_i et q a k heq
-        split at h
-        case h_2 => exact (run_fail_bind h).elim
-        rename_i es hes
-        obtain ⟨x, s₁, h₁, k₁⟩ := run_bind h
-        obtain ⟨rfl, rfl⟩ := run_pure h₁
-        have hz : ZeroSize X.E.T _ k es := .arr (e := ⟨et, q, a⟩) heq hes
-        obtain ⟨⟨st₁, u⟩, s₃, h₃, k₃⟩ := run_bind k₁
-        obtain ⟨s₄, h₄, rfl, hn₃, ho₃⟩ := run_sub h₃
-        obtain ⟨rfl, rfl⟩ := run_pure k₃
-        obtain ⟨base, s₅, h₅, k₅⟩ := run_bind h₄
-        obtain ⟨co, hemo, hoff⟩ := run_offsetAddr h₅
-        obtain ⟨stores, s₆, h₆, k₆⟩ := run_bind k₅
-        obtain ⟨rfl, cs, hemc, hzr⟩ := run_zeroStores h₆
-        rw [List.forM_eq_forM, List.forM_nil] at k₆
-        obtain ⟨-, rfl⟩ := run_pure k₆
-        refine ⟨?_, ho₃⟩
-        rw [em_nil (hemo.trans hemc), hn₃]
-        exact .zero hsub hz hoff hzr
-      · rename_i t hne
-        split at h
-        case h_2 => exact (run_fail_bind h).elim
-        rename_i es hes
-        obtain ⟨x, s₁, h₁, k₁⟩ := run_bind h
-        obtain ⟨rfl, rfl⟩ := run_pure h₁
-        have hz : ZeroSize X.E.T _ 1 es := .one (fun e k' he' => by
-          obtain ⟨et, q, a⟩ := e
-          exact hne et q a k' he') hes
-        obtain ⟨⟨st₁, u⟩, s₃, h₃, k₃⟩ := run_bind k₁
-        obtain ⟨s₄, h₄, rfl, hn₃, ho₃⟩ := run_sub h₃
-        obtain ⟨rfl, rfl⟩ := run_pure k₃
-        obtain ⟨base, s₅, h₅, k₅⟩ := run_bind h₄
-        obtain ⟨co, hemo, hoff⟩ := run_offsetAddr h₅
-        obtain ⟨stores, s₆, h₆, k₆⟩ := run_bind k₅
-        obtain ⟨rfl, cs, hemc, hzr⟩ := run_zeroStores h₆
-        rw [List.forM_eq_forM, List.forM_nil] at k₆
-        obtain ⟨-, rfl⟩ := run_pure k₆
-        refine ⟨?_, ho₃⟩
-        rw [em_nil (hemo.trans hemc), hn₃]
-        exact .zero hsub hz hoff hzr
+      case h_2 => exact (run_fail h).elim
+      rename_i k es hzs
+      have hz := zeroShape_spec hzs
+      obtain ⟨⟨st₁, u⟩, s₃, h₃, k₃⟩ := run_bind h
+      obtain ⟨s₄, h₄, rfl, hn₃, ho₃⟩ := run_sub h₃
+      obtain ⟨rfl, rfl⟩ := run_pure k₃
+      obtain ⟨base, s₅, h₅, k₅⟩ := run_bind h₄
+      obtain ⟨co, hemo, hoff⟩ := run_offsetAddr h₅
+      obtain ⟨cs, hemc, hzr⟩ := run_zeroLoop k₅
+      refine ⟨?_, ho₃⟩
+      rw [em_nil (hemo.trans hemc), hn₃]
+      exact .zero hsub hz hoff hzr
+
+/-- `initGroups`: the groups of a list of steps. -/
+inductive GroupsR (X : SCtx) (ty : QualType) : List InitGroup → List InitStep → Prop
+  | nil : GroupsR X ty [] []
+  | one {i gs l} : GroupsR X ty gs l → GroupsR X ty (.one i :: gs) (i :: l)
+  | run {path sty off k es zs K gs l} : path.isEmpty = false →
+      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) →
+      ZeroSize X.E.T X.E.P.composites sty k es → ZRun X ty (off + k * es) es zs K → GroupsR X ty gs l →
+      GroupsR X ty (.run off es (k + K) :: gs) (.zero path :: (zs ++ l))
+
+theorem zeroAt_spec {X : SCtx} {ty : QualType} {i : InitStep} {off k es}
+    (h : zeroAt X.E.T X.E.P.composites ty i = some (off, k, es)) :
+    ∃ path sty, i = .zero path ∧ path.isEmpty = false ∧
+      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) ∧
+      ZeroSize X.E.T X.E.P.composites sty k es := by
+  cases i with
+  | store _ _ => simp [zeroAt] at h
+  | string _ _ _ => simp [zeroAt] at h
+  | zero path =>
+    unfold zeroAt at h
+    by_cases hne : path.isEmpty = true
+    · simp [hne] at h
+    · rw [if_neg hne] at h
+      cases hsub : C.subobject X.E.T X.E.P.composites ty path.toList with
+      | none => rw [hsub] at h; cases h
+      | some p =>
+        obtain ⟨o, sty⟩ := p
+        rw [hsub] at h
+        simp only at h
+        cases hzs : zeroShape X.E.T X.E.P.composites sty with
+        | none => rw [hzs] at h; cases h
+        | some q =>
+          rw [hzs] at h
+          cases h
+          exact ⟨path, sty, rfl, by simpa using hne, hsub, zeroShape_spec hzs⟩
+
+theorem groupCons_spec {X : SCtx} {ty : QualType} (i : InitStep) {gs l} (h : GroupsR X ty gs l) :
+    GroupsR X ty (groupCons X.E.T X.E.P.composites ty i gs) (i :: l) := by
+  unfold groupCons
+  split
+  · rename_i off k es off' es' K gs' hz
+    split
+    · rename_i hc
+      obtain ⟨rfl, rfl⟩ := hc
+      obtain ⟨path, sty, rfl, hne, hsub, hzs⟩ := zeroAt_spec hz
+      cases h with
+      | run hne' hsub' hzs' hzr' hg =>
+        have := GroupsR.run hne hsub hzs (.cons hsub' hzs' hzr') hg
+        simpa [Nat.add_comm, Nat.add_left_comm, Nat.add_assoc] using this
+    · exact .one h
+  · rename_i off k es j gs' hz
+    split
+    · rename_i off' k' es' hj
+      split
+      · rename_i hc
+        obtain ⟨rfl, rfl⟩ := hc
+        obtain ⟨path, sty, rfl, hne, hsub, hzs⟩ := zeroAt_spec hz
+        obtain ⟨path', sty', rfl, -, hsub', hzs'⟩ := zeroAt_spec hj
+        cases h with
+        | one hg =>
+          have := GroupsR.run (zs := [.zero path']) (K := k' + 0) hne hsub hzs (.cons hsub' hzs' .nil) hg
+          simpa using this
+      · exact .one h
+    · exact .one h
+  · exact .one h
+
+theorem initGroups_spec {X : SCtx} {ty : QualType} :
+    ∀ l : List InitStep, GroupsR X ty (initGroups X.E.T X.E.P.composites ty l) l
+  | [] => .nil
+  | i :: rest => groupCons_spec i (initGroups_spec rest)
+
+/-- `initGroup X s ty g`. -/
+inductive LowG (X : SCtx) (s : SlotId) (ty : QualType) : InitGroup → Nat → St → Nat → Prop
+  | one {i n st n'} : LowI X s ty i n st n' → LowG X s ty (.one i) n st n'
+  | run {off es k n co base n₁ cs n₂} : OffR (.slot s) off n co base n₁ → ZeroL base es k n₁ cs n₂ →
+      LowG X s ty (.run off es k) n (seqList (co ++ cs)) n₂
+
+theorem run_initGroup {X : SCtx} {sl ty g s st s'} (h : (initGroup X sl ty g).run s = .ok (st, s')) :
+    LowG X sl ty g s.next st s'.next ∧ s'.out = s.out := by
+  cases g with
+  | one i =>
+    obtain ⟨hI, ho⟩ := run_initStep (by simpa [initGroup] using h)
+    exact ⟨.one hI, ho⟩
+  | run off es k =>
+    rw [initGroup] at h
+    obtain ⟨⟨st₁, u⟩, s₃, h₃, k₃⟩ := run_bind h
+    obtain ⟨s₄, h₄, rfl, hn₃, ho₃⟩ := run_sub h₃
+    obtain ⟨rfl, rfl⟩ := run_pure k₃
+    obtain ⟨base, s₅, h₅, k₅⟩ := run_bind h₄
+    obtain ⟨co, hemo, hoff⟩ := run_offsetAddr h₅
+    obtain ⟨cs, hemc, hzr⟩ := run_zeroLoop k₅
+    refine ⟨?_, ho₃⟩
+    rw [em_nil (hemo.trans hemc), hn₃]
+    exact .run hoff hzr
+
+theorem lowIs_of_groups {X : SCtx} {sl ty} :
+    ∀ {gs l}, GroupsR X ty gs l → ∀ {n sts n'}, Pw₃ (LowG X sl ty) gs n sts n' → LowIs X sl ty l n sts n'
+  | _, _, .nil, _, _, _, .nil => .nil
+  | _, _, .one hg, _, _, _, .cons (.one hI) hs => .cons hI (lowIs_of_groups hg hs)
+  | _, _, .run hne hsub hzs hzr hg, _, _, _, .cons (.run ho hz) hs => .zrun hne hsub hzs hzr ho hz (lowIs_of_groups hg hs)
 
 /-! ### Statements -/
 
@@ -296,10 +410,24 @@ theorem sinv_init {X : SCtx} {x steps} : SInv X (.init x steps) := by
   split at h
   case h_2 => exact (run_fail h).elim
   rename_i lv hlv
-  obtain ⟨sts, s₁, h₁, k₁⟩ := run_bind h
-  obtain ⟨hp, ho⟩ := run_mapM (P := LowI X sl lv.type) (fun _ _ _ _ h => run_initStep h) h₁
-  obtain ⟨rfl, rfl⟩ := run_pure k₁
-  exact ⟨.init hsl hlv (lowIs_of_pw hp), ho⟩
+  obtain ⟨pre, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨ss, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₂
+  obtain ⟨hp, ho₂⟩ := run_mapM (P := LowG X sl lv.type) (fun _ _ _ _ h => run_initGroup h) h₂
+  have hl := lowIs_of_groups (initGroups_spec steps.toList) hp
+  unfold initPreL at h₁
+  split at h₁
+  · rename_i hco
+    obtain ⟨st, s₃, h₃, k₃⟩ := run_bind h₁
+    obtain ⟨rfl, rfl⟩ := run_pure k₃
+    obtain ⟨hI, ho₃⟩ := run_initStep h₃
+    refine ⟨.init hsl hlv ?_, ho₂.trans ho₃⟩
+    simp only [C.initPre, hco, ite_true, List.cons_append, List.nil_append]
+    exact .cons hI hl
+  · rename_i hco
+    obtain ⟨rfl, rfl⟩ := run_pure h₁
+    refine ⟨.init hsl hlv ?_, ho₂⟩
+    simpa [C.initPre, hco] using hl
 
 theorem sinv_block {X : SCtx} {xs body} (ih : SLInv X body.toList) : SInv X (.block xs body) := by
   intro s st s' h

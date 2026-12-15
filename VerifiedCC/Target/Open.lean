@@ -631,14 +631,15 @@ a symbol of the linked program, `C.Linked.syms`, which has an object
 declared and used by some unit, as `C.unitSyms`, the lowering's globals
 and `extOf`'s filter: an object only declared, by every unit that
 declares it, takes no part in the program), with the size of each of
-its declarations of a complete type (`C.sizeOf`; every declaration, used
+its declarations of a complete type (`C.objSize`, with the composite
+table of the declaring unit; every declaration, used
 or not in its own unit, as `objEnv` asks of the block) and its alignment
 as the frontend gives it (`GlobalVar.align`, `_Alignas` included: the
 alignment the lowering gives the object, `Lower.global`). -/
 def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
-  (S.units.flatMap fun P => P.globals.toList).filterMap fun g =>
+  S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ then
-      (C.sizeOf S.target g.type.ty).map fun n => (g.symbol, n, g.align)
+      (C.objSize S.target P.composites g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
 /-- The alignments of the declarations without a size (an array of
@@ -648,9 +649,9 @@ unit uses). An unused `_Alignas(32)` declaration `int a[];` beside a
 used `int a[4];` still asks the environment's `a` to be 32-aligned
 (`C.InitBlock.objEnv`). -/
 def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
-  (S.units.flatMap fun P => P.globals.toList).filterMap fun g =>
+  S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
-        (C.sizeOf S.target g.type.ty).isNone then
+        (C.objSize S.target P.composites g.type.ty).isNone then
       some (g.symbol, g.align)
     else none
 

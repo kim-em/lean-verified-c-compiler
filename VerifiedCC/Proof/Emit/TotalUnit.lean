@@ -199,7 +199,7 @@ theorem bounds_fun (h : Bounds1 p) {f : FunctionDecl} (hf : f ∈ p.functions.to
 
 /-- **`Bounds1` bounds the size of every object the unit keeps.** -/
 theorem bounds_glob (h : Bounds1 p) {g : GlobalVar} (hg : g ∈ p.globals.toList) (hk : Proof.Iface.kept p g = true) :
-    (∀ n, C.sizeOf Target.x86_64_linux g.type.ty = some n → n < 2 ^ 62) ∧
+    (∀ n, C.objSize Target.x86_64_linux p.composites g.type.ty = some n → n < 2 ^ 62) ∧
       ∀ i, g.init = some i → (i.flat.toList.map Bounds1.itemLen).sum < 2 ^ 62 := by
   have := (bounds_parts h).2 g hg
   unfold Bounds1.checkGlobal at this
@@ -289,8 +289,8 @@ theorem funcs_names {T : Target} : ∀ {l : List FunctionDecl} {fs : List Lc.Fun
   | _, _, .decl hb hr => by
     simp only [List.filter_cons, hb, Option.isSome_none, Bool.false_eq_true, if_false, funcs_names hr]
 
-theorem globals_names {T : Target} : ∀ {l : List GlobalVar} {ys : List Lc.Global},
-    Pw (fun g y => Lower.global T g = .ok y) l ys → ys.map (·.name.name) = l.map (·.symbol)
+theorem globals_names {T : Target} {cs : Array Composite} : ∀ {l : List GlobalVar} {ys : List Lc.Global},
+    Pw (fun g y => Lower.global T cs g = .ok y) l ys → ys.map (·.name.name) = l.map (·.symbol)
   | _, _, .nil => rfl
   | _, _, .cons h hr => by
     simp only [List.map_cons, (global_ok h).1, globals_names hr]
@@ -339,7 +339,7 @@ theorem distinct_of (hn : Names1 p) (hu : Lower.unit Target.x86_64_linux p = .ok
 
 /-! #### Objects -/
 
-theorem global_init {T : Target} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T g = .ok y) :
+theorem global_init {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
     y.init = if g.status == .declaration then none else some ((g.init.map (·.flat)).getD #[.zeros y.size]) := by
   unfold Lower.global at h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
@@ -370,7 +370,12 @@ theorem slice_align_le {g : GlobalVar} (h : (Slice1.checkGlobal g).rejections.is
   unfold Slice1.checkObjTy at h1
   unfold Slice1.checkAlign at h2
   cases ho : Slice1.QualType.object? g.type with
-  | none => rw [ho] at h1; exact nomatch h1
+  | none =>
+    rw [ho] at h2
+    simp only at h2
+    split at h2
+    · omega
+    · exact nomatch h2
   | some tn =>
     obtain ⟨t, n⟩ := tn
     rw [ho] at h2
@@ -383,6 +388,7 @@ theorem slice_align_le {g : GlobalVar} (h : (Slice1.checkGlobal g).rejections.is
         cases t with
         | int k => cases k <;> decide
         | ptr => simp [Slice1.Ty.size]
+        | comp => simp [Slice1.Ty.size]
       · omega
     · exact nomatch h2
 
@@ -393,7 +399,7 @@ theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds1.itemLen d
 definitions of the source, with their initialisers. -/
 theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {y : Lc.Global}
     (hy : y ∈ (select (linearise q)).globals) {items : Array DataItem} (hi : y.init = some items) :
-    ∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux g = .ok y ∧
+    ∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux p.composites g = .ok y ∧
       g.status ≠ .declaration ∧ items = (g.init.map (·.flat)).getD #[.zeros y.size] := by
   rw [(select_linearise q).1] at hy
   obtain ⟨g, hg, hk, hgy⟩ := global_of_mem hu hy

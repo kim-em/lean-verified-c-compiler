@@ -57,29 +57,65 @@ theorem reach_stay {i i' : Nat} {log : List C.Event} {s : C.State} {t' : Lc.Stat
     (hms : MS EM ps us i' t' s) (hi : i' < i) : Reach EM ps us E i (s, log) none t' :=
   .inr ⟨i', (s, log), .inr ⟨.refl _, hi⟩, .inl hms⟩
 
-/-- The relation of statements reads the target's code only through
-`cfg`. -/
-theorem StR.cfg {G ρ X s k m S K m' S' K'} (h : StR G ρ X s k m S K m') (hc : cfg S' K' = cfg S K) :
-    StR G ρ X s k m S' K' m' := by
-  cases h with
-  | run h1 h2 h3 h4 => exact .run h1 h2 (hc.trans h3) h4
-  | ahead h1 h2 h3 h4 => exact .ahead h1 h2 (hc.trans h3) h4
-  | enter h1 h2 h3 h4 => exact .enter h1 h2 (hc.trans h3) h4
-  | init h1 h2 h3 h4 h5 => exact .init h1 h2 h3 (hc.trans h4) h5
-  | zero h1 h2 h3 h4 h5 => exact .zero h1 h2 h3 (hc.trans h4) h5
+/-- **A step of the loop of a zero initialisation** still to run
+(`StR.zeroS`, `ZeroRunS.step`) is matched by no C step, with the smaller
+fuel as the index. -/
+theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ sts n₁ L B tgt}
+    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hb : (a'.ctx us).slot s = some b) (his : LowIs X s ty steps n₀ sts n₁) (hk : LowK X k L B)
+    (htgt : tgt = (sts.flatMap flatS ++ L, B))
+    (hform : ∀ (us' : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+        a.ctx us' = a'.ctx us → a.temps = a'.temps → ∀ l t, Lc.Step us' E log (.stmt S K a stk m') l t →
+          l = none ∧ ∃ S' K' ρ' mL', t = .stmt S' K' { a with temps := ρ' } stk mL')
+    (hnext : ∀ (us' : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+        a.ctx us' = a'.ctx us → a.temps = a'.temps → ∀ l S' K' ρ' mL',
+          Lc.Step us' E log (.stmt S K a stk m') l (.stmt S' K' { a with temps := ρ' } stk mL') →
+          ZeroRunS (a'.ctx us) tgt m N S' K' ρ' mL')
+    (hN : N + 1 ≤ i) (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    l = none ∧ Reach EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
+  subst htgt
+  obtain ⟨rfl, S', K', ρ', mL', rfl⟩ := hform us E log a' stk' rfl rfl _ _ h
+  have hz := hnext us E log a' stk' rfl rfl _ _ _ _ _ h
+  exact ⟨rfl, reach_stay (.stmt (hA.temps ρ') hX hV (.zeroS hb his hk hz (Nat.le_refl _)) hz.meas_le hstk hd)
+    (by omega)⟩
 
 /-- A stuttering step of the target. -/
 def Stutter (S : St) (K : Lc.Cont) : Prop := (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
 
-/-- **The target's stuttering steps** are matched by no C step. -/
+/-- **The target's stuttering steps** are matched by no C step: the
+relation reads the target's code only through `cfg`, but for the loop of
+a zero initialisation (`StR.zeroS`), whose run covers every step. -/
 theorem stmt_stutter {i S K a' stk' m' s k a stk m log l t'}
     (hms : MS EM ps us i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') (hs : Stutter S K) :
     l = none ∧ Reach EM ps us E i (.stmt s k a stk m, log) l t' := by
-  obtain ⟨rfl, S', K', rfl, hc, hm⟩ := stutter_cfg h hs
-  refine ⟨rfl, ?_⟩
+  have hsc := stutter_cfg h hs
   cases hms with
-  | stmt hA hX hV hst hi hstk hd => exact reach_stay (.stmt hA hX hV (hst.cfg hc) (Nat.le_refl _) hstk hd) (by omega)
+  | stmt hA hX hV hst hi hstk hd =>
+    cases hst with
+    | zeroS hb his hk hz hN =>
+      cases hz with
+      | step _ _ hform hnext => exact zeroS_next hA hX hV hb his hk rfl hform hnext hN hstk hd h
+      | done hc' hm' _ =>
+        obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
+        exact ⟨rfl, reach_stay (.stmt hA hX hV (.init hb his hk (hc.trans hc') hm') (Nat.le_refl _) hstk hd)
+          (by omega)⟩
+    | run h1 h2 h3 h4 =>
+      obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
+      exact ⟨rfl, reach_stay (.stmt hA hX hV (.run h1 h2 (hc.trans h3) h4) (Nat.le_refl _) hstk hd) (by omega)⟩
+    | ahead h1 h2 h3 h4 =>
+      obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
+      exact ⟨rfl, reach_stay (.stmt hA hX hV (.ahead h1 h2 (hc.trans h3) h4) (Nat.le_refl _) hstk hd) (by omega)⟩
+    | enter h1 h2 h3 h4 =>
+      obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
+      exact ⟨rfl, reach_stay (.stmt hA hX hV (.enter h1 h2 (hc.trans h3) h4) (Nat.le_refl _) hstk hd) (by omega)⟩
+    | init h1 h2 h3 h4 h5 =>
+      obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
+      exact ⟨rfl, reach_stay (.stmt hA hX hV (.init h1 h2 h3 (hc.trans h4) h5) (Nat.le_refl _) hstk hd) (by omega)⟩
+    | zero h1 h2 h3 h4 h5 =>
+      obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
+      exact ⟨rfl, reach_stay (.stmt hA hX hV (.zero h1 h2 h3 (hc.trans h4) h5) (Nat.le_refl _) hstk hd) (by omega)⟩
 
 /-- **The target at an atom of its code**, or at `skip` before a
 boundary. -/

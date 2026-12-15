@@ -827,7 +827,13 @@ it was). The post-link gate also checks that the compiled C units link
 as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
-`ld` links, is refused. A partial link (`-r`, `Driver.isPartialLink`, decided on
+`ld` links, is refused. `C.Linked.WF` compares structures member by
+member but cannot see a member's alignment specifier, which C17 6.2.7p1
+also compares and the frontend drops (it keeps the effective
+alignment): the driver refuses such specifiers, and `aligned`
+attributes, on members outside system headers before elaboration
+(`Driver.alignedMemberAt`, a scan of the printed syntax tree in
+`Driver/Frontend.lean`, trusted). A partial link (`-r`, `Driver.isPartialLink`, decided on
 the link options read with their operands, so that `-Wl,-Map,-r` is not
 one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no

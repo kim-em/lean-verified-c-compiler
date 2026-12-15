@@ -271,7 +271,10 @@ theorem knr_proto_unlinkable : funCompat protoF.type knrF.type = true ∧ ¬ LK.
   have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _)
     (by first | exact .inl rfl | rfl) (0, protoF)
     (by rw [hdecl]; simp) rfl
-  exact absurd this.2 (by decide)
+  obtain ⟨R, -, -, h⟩ := this.2
+  revert h
+  simp only [protoF, knrBody, addBody, param, intTy]
+  intro h; exact absurd h (by rw [Bool.not_eq_true]; rfl)
 
 /-! ### External calls against the definition's type -/
 
@@ -305,12 +308,12 @@ theorem ext_call_def_type_ok (p : Ptr) :
   refine ⟨⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
     fun _ => ?_⟩, by decide⟩
   rotate_left 2
-  · unfold Linked.CompatTy; decide
-  · exact .cons (.inl (by decide)) .nil
+  · exact Linked.compatTy_none (by decide)
+  · exact .cons (.inl (Linked.compatTy_none (by decide))) .nil
   · simp [gSpec] at ht; exact ⟨ht, by simp [gSpec]⟩
   · have : LG.funDecls ⟨none, "g"⟩ = [(0, { fd "g" .external .none none with type := .mk intTy [pa2] false true })] :=
       rfl
-    rw [this, List.mem_singleton] at hd; subst hd; unfold Linked.CompatTy; decide
+    rw [this, List.mem_singleton] at hd; subst hd; exact Linked.compatTy_none (by decide)
 
 /-! ### Callbacks into K&R definitions: `int h() { return 7; }` -/
 

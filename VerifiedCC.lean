@@ -16,6 +16,7 @@ import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsInts
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
+import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.Spike.Lang
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -296,6 +297,7 @@ import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.Progress.Frames
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step

@@ -87,6 +87,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | conv hc => exact objPos_conv hc hp
   | ptrRel _ _ hs => exact objPos_sameObj hs hp
   | ptrAdd => exact objPos_commitAdd hp _ _
+  | member => exact objPos_commitAdd hp _ _
   | ptrDiff _ hs => exact objPos_sameObj hs hp
   | assign _ _ _ hs _ => exact objPos_store hs hp
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_load hl hp)))
@@ -102,7 +103,8 @@ theorem objPos_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs
 
 /-- Allocating objects of positive sizes. -/
 theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
-    (hpos : ∀ x lv, a.localVar x = some lv → ∀ n, sizeOf L.target lv.type.ty = some n → 0 < n) (hp : ObjPos m) :
+    (hpos : ∀ x lv, a.localVar x = some lv → ∀ n, objSize L.target (L.comps a.unit) lv.type.ty = some n → 0 < n)
+    (hp : ObjPos m) :
     ObjPos m' := by
   induction h with
   | nil => exact hp
@@ -111,14 +113,15 @@ theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : A
 end
 
 theorem ObjsPos.locals {ps : List Program} (h : ObjsPos ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
-    ∀ x lv, a.localVar x = some lv → ∀ n, C.sizeOf Target.x86_64_linux lv.type.ty = some n → 0 < n := by
+    ∀ x lv, a.localVar x = some lv → ∀ n, C.objSize Target.x86_64_linux ((srcL ps).comps a.unit) lv.type.ty = some n →
+      0 < n := by
   intro x lv hlv
   obtain ⟨sym, hd⟩ := ha
   exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
 theorem ObjsPos.params {ps : List Program} (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n :=
-  fun p hp => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+  fun p hp n hn => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n (objSize_of_sizeOf hn)
 
 variable {ps : List Program} {E : C.EnvSpec} {log : List C.Event}
 
@@ -132,6 +135,7 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
   | nullEnd => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | block hal => cases hm'; exact objPos_allocLocals hal (hO.locals hinv.acts.1) (hp _ rfl)
   | initZero _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initAgg _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | breakS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | continueS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact objPos_red hr (hp _ rfl)

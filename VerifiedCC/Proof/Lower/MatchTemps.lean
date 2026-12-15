@@ -236,6 +236,10 @@ theorem lowL_temps {X : ECtx} {e n code a n'} : LowL X e n code a n' →
   | .deref h => by
     obtain ⟨h₁, h₂, h₃⟩ := lowR_temps h
     exact ⟨h₁, h₂, h₃ _ rfl⟩
+  | .member h _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)),
+      .temp (by omega)⟩
 theorem calleeR_temps {X : ECtx} {e n code c n'} : CalleeR X e n code c n' →
     n ≤ n' ∧ WritesIn n n' code ∧ ∀ p, c = .indirect p → ReadsBelow n' p
   | .direct _ _ => ⟨Nat.le_refl _, .nil, fun _ h => by cases h⟩

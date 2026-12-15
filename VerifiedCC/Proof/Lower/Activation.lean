@@ -48,7 +48,7 @@ structure ActR (ps : List Program) (us : List Lc.Unit) (P : Program) (a : C.Act)
   unit : a'.unit = a.unit
   fn : Lower.func Target.x86_64_linux P a.fn a.body = .ok a'.fn
   slots : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.slots a.locals
-  ok : SlotsOK Target.x86_64_linux (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
+  ok : SlotsOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
 
 /-- **Atoms.** A related activation's evaluation context gives the
 lowered slots and symbols the C activation's objects and blocks. -/
@@ -74,8 +74,8 @@ theorem ActR.setDst {ps us P a a'} (hr : ActR ps us P a a') (dst : Option ATemp)
   | some d => exact hr.temps _
 
 /-- `SlotsOK` reads only the activation's function body. -/
-theorem SlotsOK.congr {T slotOf decls} {a a₁ : C.Act} (h : SlotsOK T slotOf decls a) (hb : a₁.body = a.body) :
-    SlotsOK T slotOf decls a₁ := by
+theorem SlotsOK.congr {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs slotOf decls a)
+    (hb : a₁.body = a.body) : SlotsOK T cs slotOf decls a₁ := by
   refine ⟨h.1, fun x s lv hx hlv => h.2 x s lv hx ?_⟩
   unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
 
@@ -178,7 +178,7 @@ its objects described by the slot declarations: what `actR_entry`
 needs of a definition and its lowering. -/
 structure EntryOK (T : Target) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   params : Pw (ParamOK T (funcCtx T P body).E.slotOf fn.slots) body.params.toList fn.params
-  slots : ∀ a : C.Act, a.body = body → SlotsOK T (funcCtx T P body).E.slotOf fn.slots a
+  slots : ∀ a : C.Act, a.body = body → SlotsOK T P.composites (funcCtx T P body).E.slotOf fn.slots a
 
 theorem slotR_start {slotOf : String → Option SlotId} {u d body} :
     SlotR slotOf (fun _ => none) (C.Act.start u d body).locals := fun _ _ _ => rfl

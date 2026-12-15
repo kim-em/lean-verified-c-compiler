@@ -53,7 +53,7 @@ def CInt (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : 
   ∃ p b blk u sym d body a'' m'' bs, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     L.CompatTy u a.unit (.function d.type) (.function fty) ∧
-    C.ArgsOK L.target (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
+    C.ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs ∧
     (∀ v ∈ vs, C.Passable m v) ∧ C.BindParams L (C.Act.start u d body) m body.params.toList vs a'' m'' bs
 

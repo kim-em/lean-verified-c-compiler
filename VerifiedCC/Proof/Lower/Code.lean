@@ -230,6 +230,12 @@ inductive LowL (X : ECtx) : Ast.Expr → Nat → List St → Expr .ptr → Nat �
       LowL X (.mk (.var (.global g)) ty c l) n [] (.sym (refOf g ln)) n
   | deref {e ty c l n code p n₁} : LowR X e n code (some ⟨.ptr, p⟩) n₁ →
       LowL X (.mk (.deref e) ty c l) n code p n₁
+  /-- A member: its object's address, then `ptrAdd` by the member's
+  offset in the unit's composite table (`Red.member`). -/
+  | member {e c i ty cat l n code p n₁ mb} : LowL X e n code p n₁ →
+      C.memberOf X.P.composites c i = some mb →
+      LowL X (.mk (.member e c i) ty cat l) n
+        (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)]) (.temp ⟨n₁⟩) (n₁ + 1)
 
 /-- `rvalueList X es`. -/
 inductive LowArgs (X : ECtx) : List Ast.Expr → Nat → List St → List AExpr → Nat → Prop

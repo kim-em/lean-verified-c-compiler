@@ -202,6 +202,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | conv hc => exact funBack_conv hc
   | ptrRel _ _ hs => exact funBack_sameObj hs
   | ptrAdd => exact funBack_commitAdd _ _ _
+  | member => exact funBack_commitAdd _ _ _
   | ptrDiff _ hs => exact funBack_sameObj hs
   | assign _ _ _ hs _ => exact funBack_store hs
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
@@ -259,8 +260,8 @@ theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : All
   induction h with
   | nil => exact ⟨.refl _, fun _ h => by cases h⟩
   | @cons a m x xs lv n a' m' bs _ _ _ _ ih =>
-    have hk : FunBack m (m.alloc n lv.align (localKind lv.type)).1 := funBack_alloc m _ _ _ _
-    have hnew : ScopeObjs (m.alloc n lv.align (localKind lv.type)).1 [(m.alloc n lv.align (localKind lv.type)).2] := by
+    have hk : FunBack m (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).1 := funBack_alloc m _ _ _ _
+    have hnew : ScopeObjs (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).1 [(m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).2] := by
       intro b hb blk hblk
       simp only [List.mem_singleton, alloc_snd] at hb; subst hb
       rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
@@ -342,6 +343,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
   | initZero _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initAgg _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | breakS hb =>
     simp only [StateObjs] at hs ⊢
     rw [breakOut_scopes hb, List.append_assoc] at hs

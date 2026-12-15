@@ -817,14 +817,20 @@ timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
 printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "slice1: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
-else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "slice1: a pointer in a static _Bool initialiser refused" || fail "slice1: boolinit.c: $(head -3 "$out/s1.err")"; fi
 # Issue #62: in C23 a cast to typeof(true) converts to _Bool with no
 # _Bool keyword; the fold would hide the null-pointer arithmetic.
 printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "slice1: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
-else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "slice1: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "slice1: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+# The same through a static structure's member (its initialiser is folded
+# member by member, Driver/BoolInit.lean, compInitBad).
+printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
+if "$cc" -fsyntax-only "$out/boolinit-s.c" 2>"$out/s1.err"; then fail "slice1: a cast to _Bool in a static structure's initialiser (boolinit-s.c) must be refused"
+else grep -q "^lean-cc: $out/boolinit-s.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object" "$out/s1.err" \
+  && pass "slice1: a cast to _Bool in a static structure's initialiser refused" || fail "slice1: boolinit-s.c: $(head -3 "$out/s1.err")"; fi
 printf 'int f(int a, int b) { int x = a %% b; x %%= 3; return x + (a %% 7); }\nint main(void) { return f(10, 3); }\n' > "$out/frem-ok.c"
 rm -f "$out/frem-ok"
 if "$cc" "$out/frem-ok.c" -o "$out/frem-ok" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
@@ -839,11 +845,11 @@ if grep -F "[names1.symbol]" "$out/n1s.err" > "$out/n1s.ids" && grep -F "[names1
    && cmp -s "$out/n1s.ids" "$out/n1c.ids" && [ ! -e "$out/n1.s" ]; then pass "slice1: -fsyntax-only and -S agree on a Names1 rejection"
 else fail "slice1: Names1 rejection: syntax-only $(head -2 "$out/n1s.err") / -S $(head -2 "$out/n1c.err")"; fi
 # Every input is checked, and the run fails if one is rejected.
-if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/struct.c" 2>"$out/s1.err"; then fail "slice1: mixed inputs must fail"
+if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/float.c" 2>"$out/s1.err"; then fail "slice1: mixed inputs must fail"
 else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "slice1: every input is checked" || fail "slice1: mixed inputs: $(tail -1 "$out/s1.err")"; fi
 # A rejected program also stops -c, before code generation.
-if "$cc" -c "$s1/reject/struct.c" -o "$out/struct.o" 2>"$out/s1.err"; then fail "slice1: -c on a rejected program must fail"
-else grep -q "\[slice1.type\]" "$out/s1.err" && [ ! -e "$out/struct.o" ] && pass "slice1: -c reports the rejection" || fail "slice1: -c rejection"; fi
+if "$cc" -c "$s1/reject/float.c" -o "$out/float.o" 2>"$out/s1.err"; then fail "slice1: -c on a rejected program must fail"
+else grep -q "\[slice1.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "slice1: -c reports the rejection" || fail "slice1: -c rejection"; fi
 # A unit outside Bounds1 (more than six parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
 # from --emit-c-unit (and from -fsyntax-only, reject/seven-params.c); no
@@ -855,7 +861,7 @@ else grep -q "seven.c:1:.*\[bounds1.params\]" "$out/s1.err" && grep -q "lean-cc:
   || fail "compile: bounds1 rejection: $(head -3 "$out/s1.err")"; fi
 "$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a seven-parameter function must be rejected" \
   || { grep -q "\[bounds1.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
-"$cc" --emit-c-unit="$s1/reject/struct.c" -o "$out/struct.s" 2>"$out/s1.err" && fail "--emit-c-unit: struct.c must be rejected" \
+"$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
   || { grep -q "\[slice1.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Settings the verified backend does not carry out are refused for C input.
 for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
@@ -924,12 +930,12 @@ done
 # Where the driver host-preprocesses C (a dependency file, -save-temps),
 # the frontend still checks the C source itself: a rejected program is
 # reported as such, and no dependency file is published.
-mkdir -p "$out/mdc"; cp "$s1/reject/struct.c" "$out/mdc/"
-if (cd "$out/mdc" && "$cc" -c -MD struct.c 2>"$out/s1.err"); then fail "slice1: -c -MD on a rejected program must fail"
-else grep -q "\[slice1.type\]" "$out/s1.err" && [ ! -e "$out/mdc/struct.d" ] && [ ! -e "$out/mdc/struct.o" ] \
+mkdir -p "$out/mdc"; cp "$s1/reject/float.c" "$out/mdc/"
+if (cd "$out/mdc" && "$cc" -c -MD float.c 2>"$out/s1.err"); then fail "slice1: -c -MD on a rejected program must fail"
+else grep -q "\[slice1.type\]" "$out/s1.err" && [ ! -e "$out/mdc/float.d" ] && [ ! -e "$out/mdc/float.o" ] \
   && pass "slice1: -c -MD reports the slice rejection, publishes nothing" || fail "slice1: -c -MD: $(head -3 "$out/s1.err")"; fi
-if (cd "$out/mdc" && "$cc" -c -save-temps struct.c 2>"$out/s1.err"); then fail "slice1: -c -save-temps on a rejected program must fail"
-else grep -q "\[slice1.type\]" "$out/s1.err" && [ -s "$out/mdc/struct.i" ] \
+if (cd "$out/mdc" && "$cc" -c -save-temps float.c 2>"$out/s1.err"); then fail "slice1: -c -save-temps on a rejected program must fail"
+else grep -q "\[slice1.type\]" "$out/s1.err" && [ -s "$out/mdc/float.i" ] \
   && pass "slice1: -c -save-temps keeps the .i and reports the slice rejection" || fail "slice1: -c -save-temps: $(head -3 "$out/s1.err")"; fi
 cp "$s1/accept/control.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err") && [ -s "$out/mdc/control.o" ] && grep -q "^control.o: control.c" "$out/mdc/control.d"; then

@@ -1055,6 +1055,27 @@ theorem bool_init_zero : True := by
   run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  static int x;\n  static _Bool c = (_Bool)a;\n  return x + c;\n}") (some [(4, 21)])
   trivial
 
+/-- Rebased onto PR #53: a static structure or union's initialiser is
+folded member by member as an integer object's is, so a cast to `_Bool`
+in it (written, through a typedef name, or by `typeof`) is refused
+(`BoolInit.compInitBad`); one naming objects (`&g`, a decayed array) is
+not. -/
+theorem bool_init_comp : True := by
+  run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") (some [(2, 36)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct s { int x; } g[2] = { { 1 }, { (B)(a + 100) } };") (some [(3, 40)])
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 100) };") (some [(3, 27)])
+  run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { 7 % 3, &a[1] };\nstruct s h = { sizeof(int), a };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { static struct s { int x; } v = { (_Bool)f }; return v.x; }") (some [(1, 49)])
+  trivial
+
+/-- Rebased onto PR #53: a `%` in a static structure's initialiser is
+folded, and refused; one in an automatic structure's initialiser or a
+member's operand is evaluated at run time, and kept. -/
+theorem folded_rems_comp : True := by
+  run_tac expectEq (foldedRemLines "struct s { int x; long y; } g = { 7 % 3, 1 };\nint f(struct s *p) { return p->x % 2; }") (some [1])
+  run_tac expectEq (foldedRemLines "struct s { int x; };\nint f(int a, int b) { struct s v = { a % b }; return v.x; }") (some [])
+  trivial
+
 /-- The tokens of `src` (lexed as the driver does). -/
 def lexToks (src : String) : List CFrontend.Syntax.Token :=
   (CFrontend.Syntax.lex ({} : CFrontend.Options).dialect "t.c" src).1.toList
@@ -1149,4 +1170,28 @@ theorem linker_queries : True := by
   run_tac (expectEq ([["a.c", "-Wl,--version"], ["-fvcc-require-image-check", "a.c", "-Wl,--help"], ["a.c"]].map fun a =>
     ((linkRef a).map (·.startsWith "lean-cc: a pure linker query")))
     [some true, some true, none])
+  trivial
+
+/-! Codex round 3 on PR #51: an alignment specifier or `aligned`
+attribute on a member of a structure or union is refused before
+elaboration (`Driver.alignedMemberAt`), as C17 6.2.7p1 compares member
+alignment specifiers across units and the frontend keeps only the
+effective alignment. Elsewhere (an object's), and in a system header, it
+is not; a member named `aligned` is not. -/
+
+/-- The positions (lines) `alignedMemberAt` reports in `src`, of the
+dialect `d`, with `sys` the system header. -/
+def alignedLines (src : String) (d : CFrontend.Dialect := .default) (sys : String := "") : List Nat :=
+  let (tu, _, _) := CFrontend.Syntax.parseTextFull d "t.c" src
+  (Driver.alignedMemberAt (· == sys) tu).toList.map (·.line)
+
+theorem aligned_member_at : True := by
+  run_tac expectEq (alignedLines "struct s { _Alignas(4) int x; } g;") [1]
+  run_tac expectEq (alignedLines "struct s { int x __attribute__((aligned(4))); };") [1]
+  run_tac expectEq (alignedLines "int a;\nstruct s { struct { short y __attribute__((__aligned__(2))); } n; } g;") [2]
+  run_tac expectEq (alignedLines "int f(void) { struct s { _Alignas(4) int y; } l = {0}; return l.y; }") [1]
+  run_tac expectEq (alignedLines "struct __attribute__((aligned(8))) s { int x; } g; _Alignas(8) int z;") []
+  run_tac expectEq (alignedLines "struct s { int aligned; } g; int f(void) { _Alignas(8) int q = 0; return q; }") []
+  run_tac expectEq (alignedLines "struct s f(); int g(void) { int aligned __attribute__((aligned(8))) = 1; return 0; }") []
+  run_tac expectEq (alignedLines "struct s { _Alignas(4) int x; } g;" (sys := "t.c")) []
   trivial

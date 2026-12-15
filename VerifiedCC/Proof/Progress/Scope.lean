@@ -59,7 +59,8 @@ def scE (B : List String) : Expr → Bool
 def scN (B : List String) : ExprNode → Bool
   | .var (.local x) => decide (x ∈ B)
   | .conv k e => convOk k e && scE B e
-  | .unary _ _ e | .logNot e | .deref e | .addrOf e | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ => scE B e
+  | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ =>
+      scE B e
   | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
   | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
   | .cond c a b => scE B c && scE B a && scE B b

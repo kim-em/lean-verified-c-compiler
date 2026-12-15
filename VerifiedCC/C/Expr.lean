@@ -155,7 +155,7 @@ def KidsConflict (kids : List RExpr) : Prop :=
 itself (for a sequenced operator, only the first). `none` for the leaves,
 which have their own rules, and for the nodes outside the slice. -/
 def kidsOf : ExprNode → Option (List Ast.Expr)
-  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e => some [e]
+  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ => some [e]
   | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ => some [e]
   | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .assign a b => some [a, b]
   | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
@@ -215,10 +215,11 @@ unknown length, the size of one element and the element's alignment
 C11 6.2.5p20, 6.7.6.2p1: a designator one past the end of an object, as
 `*p` for `int (*p)[] = &a + 1`, designates no array, 6.5.6p8; an element
 type outside the slice asks one byte); nothing is asked (size 0,
-alignment 1) for a type outside the slice. -/
-def arrayExtent (T : Target) : CType → Nat × Nat
-  | .array (.mk t _ _) (.fixed n) => (n * (scalarSize T t).getD 0, (scalarAlign T t).getD 1)
-  | .array (.mk t _ _) _ => ((scalarSize T t).getD 1, (scalarAlign T t).getD 1)
+alignment 1) for a type outside the slice. The elements may be
+structures or unions of the unit's table `cs` (`elemSize`). -/
+def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
+  | .array (.mk t _ _) (.fixed n) => (n * (elemSize T cs t).getD 0, (elemAlign T cs t).getD 1)
+  | .array (.mk t _ _) _ => ((elemSize T cs t).getD 1, (elemAlign T cs t).getD 1)
   | _ => (0, 1)
 
 /-! ### Redexes -/
@@ -250,7 +251,7 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   misaligned designator is an invalid indirection (6.5.3.2p4, 6.5.6p8: a
   pointer one past the end is not the operand of an evaluated `*`).
   `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
-  | arrayDecay {e ty p fp m n al b off} : arrayExtent X.L.target e.ty.ty = (n, al) →
+  | arrayDecay {e ty p fp m n al b off} : arrayExtent X.L.target (X.L.comps X.act.unit) e.ty.ty = (n, al) →
       m.Resolve (m.norm p) n al b off →
       Red X (.op (.conv .arrayDecay e) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- Function-to-pointer decay (C11 6.3.2.1p4). -/
@@ -333,6 +334,27 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   | deref {e ty p fp m} : Red X (.op (.deref e) ty [.val (.ptr p) fp]) m (.loc p fp) m
   /-- `&e` (C11 6.5.3.2p3). -/
   | addrOf {e ty p fp m} : Red X (.op (.addrOf e) ty [.loc p fp]) m (.val (.ptr p) fp) m
+  /-- `e.f`, and `p->f`, which the frontend gives as `(*p).f` (C11
+  6.5.2.3p3, p4): the member `i` of the structure or union `e`
+  designates, at the offset its unit's table entry gives (6.7.2.1p15:
+  the members of a structure at increasing addresses, p16: those of a
+  union at its start). The member is found by pointer arithmetic within
+  the object (`Mem.PtrAdd`, 6.5.6p8 with the object as an array of
+  bytes): undefined if `e` designates no live object (a null or dangling
+  `p` in `p->f`, 6.5.2.3p4: the member of an object that does not exist)
+  or the member is beyond the end of the object (`p` points into an
+  object too small for its structure). `e` must designate a structure or
+  union object (6.5.2.3p4, p3): the whole of one fits from `p` within the
+  object (`Mem.PtrAdd` by the size), so that a pointer one past the end of
+  an array of structures designates none, even for the member at offset
+  0 (`&p->x`; `&*p` cancels, 6.5.3.2p3, but a member access does not).
+  Whether the member may be accessed is decided by the access. A member
+  the table does not have (which the frontend never gives) is undefined
+  too. -/
+  | member {e c i ty p fp m mb p' sz q} : memberOf (X.L.comps X.act.unit) c i = some mb →
+      compSize (X.L.comps X.act.unit) c = some sz → m.PtrAdd (m.norm p) sz q →
+      m.PtrAdd (m.norm p) mb.offset p' →
+      Red X (.op (.member e c i) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p mb.offset)
   /-- Simple assignment (C11 6.5.16.1p2): store the converted right
   operand; the value is the stored value. Undefined if the store is
   (`Mem.Store`: dead, out of bounds, misaligned, read-only), or
@@ -393,6 +415,7 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .cmp _ k _ _, _ => cmpIsInt k ∨ k = .pointer
   | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
   | .comma .., _ | .deref _, _ | .addrOf _, _ => True
+  | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome
   | .compoundAssign _ k l _ ct _ _, _ | .incDec _ _ l k ct, _ =>

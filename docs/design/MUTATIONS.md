@@ -2661,3 +2661,135 @@ the earlier names' files are written).
 | `p43r5-failed-copy-left` | Driver/Build | publish: a failed publication's copy left | tests/lean/DriverTests `staging_publish` | not measured |
 | `p43r5-failed-dir-left` | Driver/Build | publish: a failed publication's directory left | tests/lean/DriverTests `staging_publish` | not measured |
 | `p43r5-dir-left` | Driver/Build | publish: the private directory left after success | tests/lean/DriverTests `staging_publish` | not measured |
+
+## Milestone 4, lane S: structures and unions, step 1 (layout and member access)
+
+The semantics reads structure layouts from the unit's composite table
+(`compSize`, `objSize`, `memberOf`), initialiser steps reach members
+(`subobject`), and `Red.member` designates a member by pointer arithmetic
+within the object (docs/C-SEMANTICS.md, *Structures and unions*); the
+intake admits complete, unpacked structures without flexible array
+members, and members below `2 ^ 62` (docs/design/SLICES.md). The named
+tests are `VerifiedCC/C/SemTestsStructs.lean` (semantics) and
+`tests/lean/StructsTests.lean` (intake). Five existing mutations were
+updated for the changed texts (`c-subobject-offset`,
+`c-r3-incomplete-decay`, `typed1-global-size`, `lower-unused-obj-decl`,
+`objsof-unused-decl`: `sizeOf` became `objSize` with the unit's table).
+The link check's agreement of sizes (`symOK`, `Linked.WF.sameSize`) has
+the regression test `link_sizes_agree` but no mutation: weakening it
+breaks `wfCheck_sound`, which the mutant's build of the test module
+already compiles.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4s-compsize-complete` | C/Value | compSize: an incomplete structure has a size | C/SemTestsStructs `incomplete_no_size` | not measured |
+| `m4s-objsize-array` | C/Value | objSize: an array of structures has one element's size | C/SemTestsStructs `struct_layout` | not measured |
+| `m4s-elemsize-comp` | C/Value | elemSize: no size for a structure | C/SemTestsStructs `struct_layout` | not measured |
+| `m4s-memberof-index` | C/Value | memberOf: member `i` is entry `i + 1` | C/SemTestsStructs `struct_layout` | not measured |
+| `m4s-subobject-member-offset` | C/Step | subobject: a member at its structure's offset | C/SemTestsStructs `struct_subobject` | not measured |
+| `m4s-subobject-elem-rest` | C/Step | subobject: a subobject of an element at the element's offset | C/SemTestsStructs `struct_subobject` | not measured |
+| `m4s-subobject-bitfield` | C/Step | subobject: a bit-field is a subobject | C/SemTestsStructs `bitfield_no_subobject` | not measured |
+| `m4s-red-member-offset` | C/Expr | Red.member: the member at offset 0 | C/SemTestsStructs `member_offset` | not measured |
+| `m4s-red-member-bounds` | C/Expr | Red.member: the member need not lie in the object | C/SemTestsStructs `member_beyond_ub` | not measured |
+| `m4s-member-lvalue` | C/Expr | NodeInSlice: a member of a non-lvalue | C/SemTestsStructs `member_needs_lvalue` | not measured |
+| `m4s-store-padding` | C/Mem | setBytes: a store clobbers the bytes after it | C/SemTestsStructs `member_store_keeps_padding` | not measured |
+| `m4s-compok-packed` | Frontend/Slice1 | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-compok-fam` | Frontend/Slice1 | compOk: flexible array members | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-compok-empty` | Frontend/Slice1 | compOk: empty structures | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-member-offset-bound` | Frontend/Slice1 | checkMember: any member offset | tests/lean/StructsTests `member_ok` | not measured |
+| `m4s-typed1-member` | Frontend/Typed1 | memberOk: any member offset | tests/lean/StructsTests `typed1_member_ok` | the Lower proofs (not measured) |
+| `m4s-compobj-array16` | Frontend/Slice1 | checkCompObj: a single structure aligned to 16 | tests/lean/StructsTests `comp_obj_align` | not measured |
+| `m4s-align-le-16` | Frontend/Slice1 | checkAlign: any alignment of a structure object | tests/lean/StructsTests `comp_align_le_16` | not measured |
+
+**Codex round 1 on PR #51.** The fixes have these mutations, and four
+existing ones were updated for the changed texts (`c-r2-knr-proto`,
+`c-r3-ext-knr`: compatibility across units became `Linked.CompatBy`;
+`m4s-compobj-array16`: the array exception is by type, not by element
+count). `m4s-compobj-align16` is retired: `checkCompObj` no longer
+checks that the alignment divides 16 itself, as `compOk` makes the
+entry's alignment divide 16 (`m4s-r1-comp-align16`). The link check's own candidate relation has
+`m4s-r1-clink-closure`; weakening the check of the candidate (`pairOK`)
+instead breaks `compatB_sound`, which the test module's build compiles
+first.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4s-r1-member-const` | Frontend/Slice1 | memberOk: a `const` member | tests/lean/StructsTests `comp_const_member` | not measured |
+| `m4s-r1-member-align` | Frontend/Slice1 | memberOk: a member misaligned for its type | tests/lean/StructsTests `comp_member_misaligned` | not measured |
+| `m4s-r1-comp-deep` | Frontend/Slice1 | deepAll: the held structures unchecked | tests/lean/StructsTests `comp_deep` | not measured |
+| `m4s-r1-comp-align16` | Frontend/Slice1 | compShallowOk: an alignment above 16 | tests/lean/StructsTests `comp_ok` | not measured |
+| `m4s-r1-ptr-comp` | Frontend/Slice1 | checkPtrComp: arithmetic on a pointer to any structure | tests/lean/StructsTests `ptr_comp` | not measured |
+| `m4s-r1-union-init` | Frontend/Slice1 | checkCompInit: a structure or union local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
+| `m4s-r1-compobj-arr1` | Frontend/Slice1 | checkCompObj: an array of one structure has no exception | tests/lean/StructsTests `comp_arr1_align` | not measured |
+| `m4s-r1-local-align` | C/Step | localAlign: a local array keeps its element's alignment | C/SemTestsStructs `local_array_align` | not measured |
+| `m4s-r1-member-fit` | C/Expr | Red.member: the structure need not fit from the pointer | C/SemTestsStructs `member_one_past_ub` | not measured |
+| `m4s-r1-init-agg-zero` | C/Step | initAgg: the object's bytes indeterminate, not zero | C/SemTestsStructs `union_init_zeroes` | not measured |
+| `m4s-r1-init-s-comp` | C/Step | initS: a union initialised without zeroing | C/SemTestsStructs `union_init_zeroes` | not measured |
+| `m4s-r1-compmatch-name` | C/Value | compMatch: member names not compared | tests/lean/StructsTests `link_structural` | not measured |
+| `m4s-r1-compmatch-offset` | C/Value | compMatch: member offsets not compared | tests/lean/StructsTests `link_structural` | not measured |
+| `m4s-r1-compmatch-type` | C/Value | compMatch: member types not compared | C/SemTestsStructs `compat_members_deep` | not measured |
+| `m4s-r1-compatby-diag` | C/Program | CompatBy: two entries of one unit related | C/SemTestsStructs `compat_same_unit_by_entry` | not measured |
+| `m4s-r1-clink-closure` | Driver/CLinkCheck | candidate: no pairs met through members | tests/lean/StructsTests `link_structural` | not measured |
+
+**Codex round 2 on PR #51.** The fixes have these mutations, and three
+round-1 ones were updated for the changed texts (`m4s-r1-member-const`,
+`m4s-r1-member-align`: `memberOk` also refuses enumerated and explicitly
+aligned members; `m4s-r1-comp-deep`: `deepAll` became the walk
+`deepAllGo`). The zeroing loop's mutations are killed by the lowering's
+own tests, not by the proofs, which they also break.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4s-r2-member-enum` | Frontend/Slice1 | memberOk: a member of an enumerated type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
+| `m4s-r2-member-explicit-align` | Frontend/Slice1 | memberOk: a member aligned beyond its type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
+| `m4s-r2-deep-seen` | Frontend/Slice1 | deepAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
+| `m4s-r2-init-dest` | Frontend/Slice1 | compInitStep: a store into a `volatile` subobject | tests/lean/StructsTests `init_dest` | not measured |
+| `m4s-r2-init-dest-obj` | Frontend/Slice1 | compInitStep: the initialisers of an object outside the slice refused too | tests/lean/StructsTests `init_dest_bad_object` | not measured |
+| `m4s-r2-zero-bound` | Compile/Lower | zeroBody: the loop stops one element early | IR/Lc/LowerTests `lower_union_zero` | the Lower proofs (not measured) |
+| `m4s-r2-zero-start` | Compile/Lower | zeroLoop: the counter starts at 1 | IR/Lc/LowerTests `lower_union_zero` | the Lower proofs (not measured) |
+| `m4s-r2-zero-step` | Compile/Lower | zeroBody: the counter counts by 2 | IR/Lc/LowerTests `lower_union_zero` | the Lower proofs (not measured) |
+| `m4s-r2-zero-value` | Compile/Lower | zeroBody: the loop stores ones | IR/Lc/LowerTests `lower_union_zero` | the Lower proofs (not measured) |
+| `m4s-r2-zero-scale` | Compile/Lower | zeroBody: the address steps by a byte, not an element | IR/Lc/LowerTests `lower_array_zero` | the Lower proofs (not measured) |
+
+**Codex round 3 on PR #51.** The fixes have these mutations. Three
+earlier ones were updated for the changed texts: `m4s-r1-union-init`
+(`checkUnionInit` became `checkCompInit`, killed by `comp_init`),
+`m4s-r1-member-const` and `m4s-r2-member-enum` (`memberOk` also refuses
+`volatile` members).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4s-r3-member-volatile` | Frontend/Slice1 | memberOk: a `volatile` member | tests/lean/StructsTests `comp_volatile_member` | not measured |
+| `m4s-r3-enum-reach-ptr` | Frontend/Slice1 | reachAllGo: pointer members not followed | tests/lean/StructsTests `enum_reach` | not measured |
+| `m4s-r3-enum-reach-seen` | Frontend/Slice1 | reachAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
+| `m4s-r3-enum-reach-unit` | Frontend/Slice1 | checkEnumReach: no walk | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r3-enum-reach-roots` | Frontend/Slice1 | checkEnumReach: the globals are no roots | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r3-comp-init-struct` | Frontend/Slice1 | checkCompInit: a structure local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
+| `m4s-r3-align-alignas` | Driver/Frontend | alignedScan: `_Alignas` on a member | tests/lean/DriverTests `aligned_member_at` | not measured |
+| `m4s-r3-align-attr` | Driver/Frontend | alignedScan: `aligned` on a member | tests/lean/DriverTests `aligned_member_at` | not measured |
+| `m4s-r3-align-tag` | Driver/Frontend | alignedScan: a tagged structure's body missed | tests/lean/DriverTests `aligned_member_at` | not measured |
+| `m4s-r3-align-body` | Driver/Frontend | alignedScan: every brace a structure body | tests/lean/DriverTests `aligned_member_at` | not measured |
+| `m4s-r3-align-sys` | Driver/Frontend | alignedMemberAt: system headers scanned | tests/lean/DriverTests `aligned_member_at` | not measured |
+| `m4s-r3-zero-run-adjacent` | Compile/Lower | groupCons: adjacent zeros not merged | IR/Lc/LowerTests `lower_zero_run` | not measured |
+| `m4s-r3-zero-run-count` | Compile/Lower | groupCons: a run drops its first step's elements | IR/Lc/LowerTests `lower_zero_run` | the Lower proofs (not measured) |
+| `m4s-r3-zero-run-pair` | Compile/Lower | groupCons: a pair keeps the second's elements only | IR/Lc/LowerTests `lower_zero_run` | the Lower proofs (not measured) |
+
+**Rebased onto PR #56.** The structure and union checks of statements
+(`Slice1.compStmt`) reach the bodies of the new `do` and `for` loops.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4s-rb-comp-do` | Frontend/Slice1 | compStmt: a `do` body unchecked | tests/lean/StructsTests `comp_stmt_loops` | not measured |
+| `m4s-rb-comp-for` | Frontend/Slice1 | compStmt: a `for` body unchecked | tests/lean/StructsTests `comp_stmt_loops` | not measured |
+
+**Rebased onto PR #53.** `_Bool` members are refused for now, and a
+static structure or union's initialiser is scanned for casts to `_Bool`
+(`Driver.BoolInit.compInitBad`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4s-rb53-bool-member` | Frontend/Slice1 | memberOk: a `_Bool` member | tests/lean/StructsTests `comp_bool_member` | tests/run.sh `struct-bool-member.c` (not measured) |
+| `m4s-rb53-bool-member-array` | Frontend/Slice1 | boolHeld: an array of `_Bool` not seen | tests/lean/StructsTests `comp_bool_member` | not measured |
+| `m4s-rb53-comp-init` | Driver/BoolInit | boolInitPtrs: structure initialisers not scanned | tests/lean/DriverTests `bool_init_comp` | not measured |
+| `m4s-rb53-comp-typedef` | Driver/BoolInit | compInitBad: a typedef name of `_Bool` passes | tests/lean/DriverTests `bool_init_comp` | not measured |
+| `m4s-rb53-comp-typeof` | Driver/BoolInit | compInitBad: `typeof` passes | tests/lean/DriverTests `bool_init_comp` | not measured |

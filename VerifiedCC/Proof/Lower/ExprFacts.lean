@@ -59,7 +59,7 @@ definition. -/
 def ObjsPos (ps : List Program) : Prop :=
   ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
-      C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n
+      C.objSize Target.x86_64_linux ((srcL ps).comps u) v.type.ty = some n → 0 < n
 
 /-- The setting of `Lower.correct`: the units `ps` lower to `us`, are of
 the first slice with its facts, and link. -/
@@ -106,7 +106,7 @@ inductive Start (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont → C.Cont → 
   /-- The first remaining initialiser of an automatic object, in slot
   `s` of block `b` (`C.Step.initStore` of the first step). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
-      C.subobject X.E.T ty path.toList = some (off, sty) → styOf? X.E.T sty.ty = some t →
+      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → styOf? X.E.T sty.ty = some t →
       C.alignOf X.E.T sty.ty = some al → LowR X.E e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
       LowIs X s ty rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice1.QualType.slice? sty).isSome = true →
       Start G X e (.init b off sty) (.initRest b ty rest k)

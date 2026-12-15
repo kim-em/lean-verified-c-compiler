@@ -42,11 +42,13 @@ theorem block_run {EM : EMatch} (hS : Setting ps us) {log i S K a' stk' m' xs bo
     Reach EM ps us E i (.stmt (.block xs body) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
+  have hcs : (srcL ps).comps a.unit = P.composites := CStep.comps_of_unit hA.prog
   have hlv : ∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv := fun x hx => by
     obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.1 (hg.block.2.1 x hx)
     obtain ⟨lv, hlv, -⟩ := Progress.varTy_localVar hty
     exact ⟨lv, hlv⟩
-  have hok : SlotsOK (srcL ps).target X.E.slotOf a'.fn.slots a := by rw [hS.units.target, hX]; exact hA.ok
+  have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) X.E.slotOf a'.fn.slots a := by
+    rw [hS.units.target, hX, hcs]; exact hA.ok
   have hr : SlotR X.E.slotOf a'.slots a.locals := by rw [hX]; exact hA.slots
   have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   cases h with

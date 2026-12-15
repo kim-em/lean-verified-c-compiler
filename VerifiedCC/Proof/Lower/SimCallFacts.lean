@@ -123,11 +123,12 @@ theorem entryVal_intK {k k' : IntKind} (hk : Slice1.intKindOk k = true) {z : Int
 
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
-theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool} :
+theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool} {L : C.Linked}
+    {u₁ u₂ : Nat} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
       Pw (AbiTyR Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
       Pw (ParamOK Target.x86_64_linux slotOf decls) params lps →
-      C.ArgsOK Target.x86_64_linux exc false cs (params.map (·.incoming.ty)) vs →
+      C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
       (∀ p ∈ params, (Slice1.QualType.slice? p.var.type).isSome) →
       (∀ p ∈ params, Slice1.QualType.slice? p.incoming = Slice1.QualType.slice? p.var.type) →
       (∀ p ∈ params, Typed1.qIsBool p.var.type = false) →
@@ -160,12 +161,13 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
                 rw [hpi] at hc
                 rcases hc with hc | ⟨-, hx | ⟨-, hx⟩⟩
                 · -- `c` is the parameter's integer type.
+                  obtain ⟨R, -, -, hc⟩ := hc
                   have hcint : c = .int K := by
                     cases c with
                     | int k =>
-                      simp only [C.tyCompat] at hc
+                      simp only [C.tyCompatIn] at hc
                       cases k <;> cases K <;> first | rfl | exact absurd hc (by decide)
-                    | _ => simp [C.tyCompat] at hc
+                    | _ => simp [C.tyCompatIn] at hc
                   subst hcint
                   have : t = sty (.int K) := by
                     have := hab₁.1
@@ -208,8 +210,8 @@ theorem abiTyR_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice?
   refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
   have := slice_ctype h
   rw [hq] at this
-  simp only [Slice1.CType.slice?, Option.map_eq_some_iff] at this
-  obtain ⟨σ, hσ, -⟩ := this
+  rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩
+  · simp [QualType.ty] at hf
   have := slice_ctype hσ
   rw [hf] at this
   simp [Slice1.CType.slice?] at this

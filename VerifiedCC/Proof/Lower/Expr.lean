@@ -32,6 +32,7 @@ def kbits (k : IntKind) : Bits :=
 def sty : Ty → Sty
   | .int k => .int (kbits k) (Target.x86_64_linux.isSigned k)
   | .ptr _ => .ptr
+  | .comp _ => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice1.QualType.slice? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ qs.isNone = true ∧ Slice1.CType.slice? t = some τ := by
@@ -49,10 +50,36 @@ theorem ctype_slice {t : CType} {τ : Ty} (h : Slice1.CType.slice? t = some τ) 
     split at h
     · cases h; exact .inl ⟨k, by assumption, rfl, rfl⟩
     · cases h
-  · rename_i q
+  · split at h
+    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+    · cases h
+  · rename_i q _
     cases h' : Slice1.QualType.slice? q <;> simp [h'] at h
     exact .inr ⟨q, _, rfl, h.symm⟩
   · cases h
+
+/-- A slice type is no structure or union (those are only pointees). -/
+theorem slice_ne_comp {q : QualType} {c : Nat} (h : Slice1.QualType.slice? q = some (.comp c)) : False := by
+  obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
+/-- A pointer of the slice: to a structure or union, or to a slice type. -/
+theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice1.CType.slice? (.pointer q) = some τ) :
+    (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
+      ∃ τ', Slice1.QualType.slice? q = some τ' ∧ τ = .ptr τ' := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t
+  case composite c =>
+    left
+    simp only [Slice1.CType.slice?] at h
+    split at h
+    · cases h; exact ⟨c, qs, w, rfl, rfl⟩
+    · cases h
+  all_goals
+    right
+    simp only [Slice1.CType.slice?, Option.map_eq_some_iff] at h
+    obtain ⟨σ, h1, h2⟩ := h
+    exact ⟨σ, h1, h2.symm⟩
 
 /-- The lowering's scalar type of an integer kind of the slice. -/
 theorem styOf?_int {k : IntKind} (hk : Slice1.intKindOk k = true) :
@@ -169,6 +196,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed1.arithOk k (some 
   cases τ with
   | int ik => exact ⟨ik, rfl, by simp only [Typed1.arithOk, Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.2⟩
   | ptr _ => simp [Typed1.arithOk] at hk
+  | comp _ => simp [Typed1.arithOk] at hk
 
 /-- An operation is never performed in `_Bool` (`Typed1.arithOk`). -/
 theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed1.arithOk k (some (.int ik)) = true) :
@@ -287,6 +315,7 @@ theorem valOk_get {ty : QualType} {τ : Ty} {r : Option AExpr} (h : ValOk ty r)
 theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
   cases τ
   · exact .inl ⟨_, _, rfl⟩
+  · exact .inr rfl
   · exact .inr rfl
 
 /-! ### The lowering's context agrees with the typing context -/

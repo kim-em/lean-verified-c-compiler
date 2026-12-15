@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.Proof.CStep.Size
 
 /-!
 # Allocating automatic objects
@@ -21,7 +22,7 @@ open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem
 /-- Every local the activation binds has a block of its object's size. -/
 def BoundOK (L : Linked) (a : Act) (m : Mem) : Prop :=
   ∀ x b, a.locals x = some b → ∃ lv blk, a.localVar x = some lv ∧ m.blocks b = some blk ∧
-    sizeOf L.target lv.type.ty = some blk.size
+    objSize L.target (L.comps a.unit) lv.type.ty = some blk.size
 
 theorem BoundOK.keep {L : Linked} {a : Act} {m m' : Mem} (h : BoundOK L a m) (hk : Keep m m') : BoundOK L a m' := by
   intro x b hx
@@ -78,7 +79,7 @@ theorem AllocFacts.cons {L : Linked} {a : Act} {m : Mem} {x : String} {xs : List
     {kd : BlockKind} {a' : Act} {m₁ m' : Mem} {bs : List BlockId} (hw : MInv m)
     (hc : ∃ pl, Consistent (m.alloc n al kd).1 pl) (hm₁ : Pres (m.alloc n al kd).1 m₁)
     (hn₁ : m₁.next = (m.alloc n al kd).1.next)
-    (hlv : ∃ lv, a.localVar x = some lv ∧ sizeOf L.target lv.type.ty = some n)
+    (hlv : ∃ lv, a.localVar x = some lv ∧ objSize L.target (L.comps a.unit) lv.type.ty = some n)
     (ih : MInv m₁ → AllocFacts L (a.bind x m.next) m₁ xs a' m' bs) :
     AllocFacts L a m (x :: xs) a' m' (m.next :: bs) := by
   obtain ⟨hw₀, hk₀⟩ := alloc_pres hc hw
@@ -153,7 +154,8 @@ theorem bindParams_facts {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs 
   induction h with
   | nil => exact AllocFacts.nil hw
   | @cons a m p ps v vs n c al m₂ a' m' bs hn _ hc hs _ ih =>
-    exact AllocFacts.cons hw hc (initialise_pres hs) (initialise_next hs) ⟨p.var, hlv p (List.mem_cons_self ..), hn⟩
+    exact AllocFacts.cons hw hc (initialise_pres hs) (initialise_next hs)
+      ⟨p.var, hlv p (List.mem_cons_self ..), objSize_of_sizeOf hn⟩
       fun hw₂ => ih hw₂ fun q hq => hlv q (List.mem_cons_of_mem _ hq)
 
 /-- In a list with distinct names, an object is found by its name. -/

@@ -8,6 +8,8 @@ import Driver.BoolInit
 import Driver.Overflow
 import CFrontend.Frontend
 import CFrontend.Check.Checker
+import CFrontend.Syntax.Print
+import CFrontend.Syntax.Lexer
 import VerifiedCC.Frontend.Slice1
 import VerifiedCC.Compile.Lower
 
@@ -298,6 +300,94 @@ def forDeclFunctions (tu : TranslationUnit) : Array Diagnostic :=
     | _ => acc).2
 
 end ForDecl
+/-! ### Alignment specifiers of members
+
+C17 6.2.7p1 makes two structure or union types of two units compatible
+only if, where one member is declared with an alignment specifier, the
+corresponding member is declared with an equivalent one. The frontend
+keeps only a member's effective alignment (`Ast.Member.align`), which the
+intake requires to be the member type's own (`Slice1.memberOk`), so
+`_Alignas(4) int x` and `int x` look alike to the intake and to the link
+check (`C.compMatch`). The driver therefore refuses any alignment
+specifier, or `aligned` attribute, written inside the braces of a
+structure or union definition, on the syntax tree before it is
+elaborated: each declaration is printed (`Syntax.Print.externalDecl`)
+and its tokens scanned (`alignedMemberAt`). Declarations from system
+headers are not scanned (GCC's `max_align_t` has `aligned` members);
+every unit that uses such a type takes it from the same header. -/
+
+/-- The end of the balanced group of parentheses and brackets from `i`
+(of `__attribute__((...))` or `[[...]]`), and whether an `aligned`
+attribute name (`aligned`, `__aligned__`) is in it. -/
+def alignGroupEnd (toks : Array Syntax.Token) : Nat → Nat → Nat → Bool → Nat × Bool
+  | 0, i, _, a => (i, a)
+  | fuel + 1, i, depth, a =>
+    match toks[i]? with
+    | none => (i, a)
+    | some t =>
+      match t.kind with
+      | .punct .lparen | .punct .lbracket => alignGroupEnd toks fuel (i + 1) (depth + 1) a
+      | .punct .rparen | .punct .rbracket =>
+        if depth ≤ 1 then (i + 1, a) else alignGroupEnd toks fuel (i + 1) (depth - 1) a
+      | .ident "aligned" | .ident "__aligned__" => alignGroupEnd toks fuel (i + 1) depth true
+      | _ => alignGroupEnd toks fuel (i + 1) depth a
+
+/-- The scan of `alignedMember`: `toks` from `i`, inside the braces that
+`stack` marks (`true` for a structure or union body), `pend` 1 after a
+`struct` or `union` keyword (and its attributes), 2 after its tag, when
+a `{` opens its body. -/
+def alignedScan (toks : Array Syntax.Token) : Nat → Nat → List Bool → Nat → Bool
+  | 0, _, _, _ => false
+  | fuel + 1, i, stack, pend =>
+    match toks[i]? with
+    | none => false
+    | some t =>
+      let inBody := stack.any id
+      match t.kind with
+      | .kw .alignas => inBody || alignedScan toks fuel (i + 1) stack 0
+      | .kw .attribute =>
+        let (j, a) := alignGroupEnd toks (toks.size + 1) (i + 1) 0 false
+        (inBody && a) || alignedScan toks fuel j stack pend
+      | .punct .lbracket =>
+        match toks[i + 1]? with
+        | some ⟨.punct .lbracket, _, _, _⟩ =>
+          let (j, a) := alignGroupEnd toks (toks.size + 1) i 0 false
+          (inBody && a) || alignedScan toks fuel j stack pend
+        | _ => alignedScan toks fuel (i + 1) stack 0
+      | .kw .struct | .kw .union => alignedScan toks fuel (i + 1) stack 1
+      | .ident _ => alignedScan toks fuel (i + 1) stack (if pend == 1 then 2 else 0)
+      | .punct .lbrace => alignedScan toks fuel (i + 1) ((pend != 0) :: stack) 0
+      | .punct .rbrace => alignedScan toks fuel (i + 1) stack.tail 0
+      | _ => alignedScan toks fuel (i + 1) stack 0
+
+/-- An alignment specifier (`_Alignas`, `alignas`) or an `aligned`
+attribute (GNU or standard, `[[gnu::aligned]]`) among the tokens inside
+the body of a structure or union. -/
+def alignedMember (toks : Array Syntax.Token) : Bool :=
+  alignedScan toks (toks.size + 1) 0 [] 0
+
+/-- The external declarations of a unit, not from a system header, that
+write an alignment specifier on a member (`alignedMember`), at their
+positions. -/
+def alignedMemberAt (sys : String → Bool) (tu : Syntax.TranslationUnit) : Array SrcPos :=
+  tu.decls.filterMap fun d =>
+    let pos? : Option SrcPos := match d with
+      | .decl (.mk l _ _) | .decl (.staticAssert l _ _) => some l.pos
+      | .func f => some f.loc.pos
+      | _ => none
+    match pos? with
+    | some pos =>
+      if sys pos.file then none else
+      let (toks, _) := Syntax.lex Dialect.default pos.file (Syntax.Print.externalDecl d)
+      if alignedMember toks then some pos else none
+    | none => none
+
+/-- The rejections of `alignedMemberAt`. -/
+def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit) :
+    Array VerifiedCC.Frontend.Slice1.Rejection :=
+  (alignedMemberAt sys tu).map fun pos =>
+    { id := "slice1.member-align", loc := some pos,
+      message := "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)" }
 
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names. -/
@@ -389,7 +479,7 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String)
   -- A pointer converted to `_Bool` in a static initialiser is folded
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier, _Bool or typeof outside sizeof)"
+    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier, _Bool or typeof outside sizeof, a structure or union's no _Bool, typeof or typedef name of _Bool)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,
@@ -402,7 +492,13 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String)
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
   match VerifiedCC.Compile.sourceCheck q with
-  | .ok () => return .ok q
+  | .ok () =>
+    -- Alignment specifiers of members, which the elaborated unit no
+    -- longer shows (`alignedMemberAt`).
+    let rs := match r.tu with
+      | some tu => alignedMemberRejections r.systemFiles.contains tu
+      | none => #[]
+    if rs.isEmpty then return .ok q else return .error (intakeMessage path (.rejected rs))
   | .error e => return .error (intakeMessage path e)
 
 end Driver

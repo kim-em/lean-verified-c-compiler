@@ -494,6 +494,16 @@ def lvalueNode (X : ECtx) : ExprNode → LM (Expr .ptr)
     | none => fail s!"the local '{x}' is not an object of the function"
   | .var (.global s) => do pure (.sym (← symRef X s))
   | .deref e => do asTy .ptr (← needVal (← rvalue X e))
+  | .member e c i => do
+    -- The member at its offset in the unit's composite table
+    -- (`Red.member`: `Mem.PtrAdd` by the offset, as `ptrAdd` with scale 1).
+    let base ← lvalue X e
+    match C.memberOf X.P.composites c i with
+    | some mb =>
+      let x ← fresh .ptr
+      emitI (.ptrAdd x base (constOf .b64 true mb.offset) 1)
+      pure (.temp x)
+    | none => fail "a member the structure or union does not have"
   | _ => fail "an lvalue outside the lowering's scope"
 
 /-- Lower a call's arguments, left to right. -/
@@ -541,24 +551,47 @@ def loopTest (X : SCtx) (c : Ast.Expr) : LM Lc.Stmt := do
   let (sc, ⟨_, _, ec⟩) ← condStmt X c
   pure (.seq sc (.ite ec .skip (.exit 0)))
 
-/-- `n` stores of an integer zero of `es` bytes, from offset `off` of the
-object at `base` (zero initialisation, `Step.initZero`: every byte zero,
-which is also the null pointer on the targets). -/
-def zeroStores (base : Expr .ptr) (es : Nat) (off : Nat) : Nat → LM (List Lc.Stmt)
-  | 0 => pure []
-  | n + 1 => do
-    let w ← match bitsOf (8 * es) with
-      | some w => pure w
-      | none => fail "zero initialisation of an element of an unsupported size"
-    let addr ← offsetAddr base off
-    emitI (.init addr (constOf w false 0) 1)
-    zeroStores base es (off + es) n
+/-- The body of the loop of a zero initialisation of `k` elements of
+`es` bytes (`w` bits) from `base`, with the counter `i` and the address
+temporary `p`: leave the loop once `i` is `k`; store a zero of `es` bytes
+at `base + i * es`; count. -/
+def zeroBody (base : Expr .ptr) (es k : Nat) (w : Bits) (i : Temp .offset) (p : Temp .ptr) : Lc.Stmt :=
+  .seq (.ite (.cmp .lt (.temp i) (constOf .b64 true k)) .skip (.exit 0))
+    (.seq (.instr (.ptrAdd p base (.temp i) es))
+      (.seq (.instr (.init (.temp p) (constOf w false 0) 1))
+        (.instr (.set i (.bin .add (.temp i) (constOf .b64 true 1))))))
+
+/-- A zero initialisation of `k` elements of `es` bytes from `base`
+(`Step.initZero`, `Step.initAgg`: every byte zero, which is also the null
+pointer on the targets): one store for one element, otherwise a loop, so
+that its code does not grow with the object (`zeroBody`). -/
+def zeroLoop (base : Expr .ptr) (es k : Nat) : LM Unit :=
+  match bitsOf (8 * es) with
+  | some w =>
+    if k = 1 then emitI (.init base (constOf w false 0) 1) else do
+    let i ← fresh .offset
+    let p ← fresh .ptr
+    emitI (.set i (constOf .b64 true 0))
+    emit (.loop (zeroBody base es k w i p))
+  | none => fail "zero initialisation of an element of an unsupported size"
+
+/-- The number and size of the zero stores of a zero initialisation of a
+subobject of type `q`: scalars and arrays of scalars by elements;
+structures and unions, and arrays of them (and scalars of no store
+width), byte by byte (`Step.initZero`: every byte zero). -/
+def zeroShape (T : Target) (cs : Array Composite) (q : QualType) : Option (Nat × Nat) :=
+  let elems := match q.ty with
+    | .array (.mk et _ _) (.fixed n) => (C.scalarSize T et).map ((n, ·))
+    | t => (C.scalarSize T t).map ((1, ·))
+  match elems with
+  | some (n, es) => if (bitsOf (8 * es)).isSome then some (n, es) else (C.objSize T cs q.ty).map ((·, 1))
+  | none => (C.objSize T cs q.ty).map ((·, 1))
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
 `ty`). -/
 def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → LM Lc.Stmt
   | .store path e => do
-    let some (off, sty) := C.subobject X.E.T ty path.toList
+    let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
       | fail "an initialiser of a subobject outside the lowering's scope"
     let t ← styOf X.E.T sty
     let al ← alignOfQ X.E.T sty
@@ -568,22 +601,73 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → LM Lc.Stmt
       emitI (.init addr v al)
     pure st
   | .zero path => do
-    let some (off, sty) := C.subobject X.E.T ty path.toList
+    let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
       | fail "a zero initialisation of a subobject outside the lowering's scope"
-    let (n, es) ← match sty.ty with
-      | .array (.mk et _ _) (.fixed n) =>
-        match C.scalarSize X.E.T et with
-        | some es => pure (n, es)
-        | none => fail "zero initialisation of an array of an unsupported element type"
-      | t => match C.scalarSize X.E.T t with
-        | some es => pure (1, es)
-        | none => fail "zero initialisation of an unsupported type"
+    let some (n, es) := zeroShape X.E.T X.E.P.composites sty
+      | fail "zero initialisation of an unsupported type"
     let (st, _) ← sub do
       let base ← offsetAddr (.slot s) off
-      let stores ← zeroStores base es 0 n
-      stores.forM emit
+      zeroLoop base es n
     pure st
   | .string _ _ _ => fail "string initialisers are outside the lowering's scope"
+
+/-- An initialisation step, or a run of zero initialisations of adjacent
+subobjects lowered as one: from offset `off`, `k` elements of `es` bytes. -/
+inductive InitGroup where
+  | one (i : InitStep)
+  | run (off es k : Nat)
+  deriving Repr
+
+/-- A zero initialisation of a subobject other than the whole object (a
+nonempty path) of an object of type `ty`: the subobject's offset, and
+the number and size of its elements (`zeroShape`). -/
+def zeroAt (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Option (Nat × Nat × Nat)
+  | .zero path =>
+    if path.isEmpty then none else
+    match C.subobject T cs ty path.toList with
+    | some (off, sty) => (zeroShape T cs sty).map fun ke => (off, ke.1, ke.2)
+    | none => none
+  | _ => none
+
+/-- The step `i` before the groups `gs` of the steps after it: merged
+with the first group when both are zero initialisations, the first
+group's subobjects right after `i`'s, of elements of one size. -/
+def groupCons (T : Target) (cs : Array Composite) (ty : QualType) (i : InitStep) (gs : List InitGroup) :
+    List InitGroup :=
+  match zeroAt T cs ty i, gs with
+  | some (off, k, es), .run off' es' K :: gs' =>
+    if off' = off + k * es ∧ es' = es then .run off es (k + K) :: gs' else .one i :: gs
+  | some (off, k, es), .one j :: gs' =>
+    match zeroAt T cs ty j with
+    | some (off', k', es') => if off' = off + k * es ∧ es' = es then .run off es (k + k') :: gs' else .one i :: gs
+    | none => .one i :: gs
+  | _, _ => .one i :: gs
+
+/-- The initialisation steps of an object of type `ty`, grouped: runs of
+zero initialisations of adjacent subobjects (`groupCons`), so that the
+implicit zeros of a partly initialised array (`{ .a = { 1 } }`, one step
+for each omitted element) are one loop, not a store each. -/
+def initGroups (T : Target) (cs : Array Composite) (ty : QualType) : List InitStep → List InitGroup
+  | [] => []
+  | i :: rest => groupCons T cs ty i (initGroups T cs ty rest)
+
+/-- One group of initialisation steps of the object of slot `s`, of type
+`ty`: a step (`initStep`), or a run of zeros as one loop. -/
+def initGroup (X : SCtx) (s : SlotId) (ty : QualType) : InitGroup → LM Lc.Stmt
+  | .one i => initStep X s ty i
+  | .run off es k => do
+    let (st, _) ← sub do
+      let base ← offsetAddr (.slot s) off
+      zeroLoop base es k
+    pure st
+
+/-- The zeroing of a whole structure or union, or array of them, before
+its steps (`C.initPre`), lowered. -/
+def initPreL (X : SCtx) (s : SlotId) (ty : QualType) : LM (List Lc.Stmt) :=
+  if C.holdsComp ty.ty then do
+    let st ← initStep X s ty (.zero #[])
+    pure [st]
+  else pure []
 
 mutual
 /-- Lower a statement. -/
@@ -592,8 +676,10 @@ def stmt (X : SCtx) : Ast.Stmt → LM Lc.Stmt
   | .init x steps => do
     let some s := X.E.slotOf x | fail s!"the initialised object '{x}' is not an object of the function"
     let some lv := X.vars.find? (·.name == x) | fail s!"the initialised object '{x}' has no declaration"
-    let ss ← steps.toList.mapM (initStep X s lv.type)
-    pure (seqList ss)
+    -- A structure or union is zeroed first (`C.Step.initAgg`, `C.initPre`).
+    let pre ← initPreL X s lv.type
+    let ss ← (initGroups X.E.T X.E.P.composites lv.type steps.toList).mapM (initGroup X s lv.type)
+    pure (seqList (pre ++ ss))
   | .block xs body => do
     let ss ← xs.toList.mapM fun x => match X.E.slotOf x with
       | some s => pure s
@@ -665,12 +751,13 @@ def retFnPtr (q : QualType) : Bool :=
 
 /-- Lower a function definition. Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
-`const` object's read-only (`C.localKind`). -/
+`const` object's read-only (`C.localKind`), of the alignment of the
+object's block (`C.localAlign`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
-    let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.sizeOf T v.type.ty)
-    pure ({ id := i, size, align := v.align, writable := !C.constObj v.type } : SlotDecl)
+    let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty)
     pure (i, t)
@@ -691,8 +778,8 @@ object is read-only: the frontend's flag on an object of a type that is
 not `const` is ignored, since C lets the program modify that object
 (its block is writable, `C.objKind`), and placing it in `.rodata` would
 make the machine fault where C is defined. -/
-def global (T : Target) (g : GlobalVar) : Except CompileError Lc.Global := do
-  let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.sizeOf T g.type.ty)
+def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
+  let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
   let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)
@@ -717,7 +804,7 @@ def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
   -- linked program, has no startup block, and is no part of the unit's
   -- interface; linking's checks, `C.Linked.WF`, say nothing of it).
   let globals ← (P.globals.toList.filter fun g =>
-    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T)
+    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T P.composites)
   -- The declarations the unit uses (as `unitRefs`: an unused declaration,
   -- a prototype from a header, say, is no symbol of the linked program
   -- and no part of the unit's interface). Declarations whose types are

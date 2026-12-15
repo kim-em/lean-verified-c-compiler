@@ -51,7 +51,9 @@ semantics.
 ## Scope of the first slice
 
 The slice is `int` (and the other integer types, which cost nothing
-extra), pointers, one-dimensional fixed-size arrays of scalars,
+extra), pointers, structures and unions (milestone 4: *Structures and
+unions*), one-dimensional fixed-size arrays of scalars and of structures
+and unions,
 functions, `if`/`while` (and `do`, `for`, `break`, `continue`), blocks,
 initialisations, `return`, globals, external calls and callbacks.
 
@@ -62,9 +64,10 @@ constants, the conversions `lvalue`, `arrayDecay`, `functionDecay`,
 `intToPointer`, `pointerToPointer`, `toVoid`; `unary`, `logNot`, `arith`
 and `cmp` on integers, `cmp` on pointers, `ptrAdd`, `ptrDiff`, `logAnd`,
 `logOr`, `cond`, `comma`, `deref`, `addrOf`, `assign`, `compoundAssign`,
-`ptrCompoundAssign`, `incDec`, `ptrIncDec`, and `call` (direct, through
-a function pointer, internal or external). Statements: `expr`, `init`
-(scalar stores, array element stores, zero steps), `block`, `ite`,
+`ptrCompoundAssign`, `incDec`, `ptrIncDec`, `member` (of an lvalue),
+and `call` (direct, through a function pointer, internal or external).
+Statements: `expr`, `init` (scalar stores into the object, an element or
+a member, at any depth, and zero steps), `block`, `ite`,
 `while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, and (milestone 4) `switch`,
 `case`, `default`, labelled statements and `goto` (*`switch`, labels
 and `goto`*).
@@ -131,7 +134,8 @@ this implementation, not of C:
   `WellTyped` does not state it, so it is a named restriction rather than
   a typing fact (PR 21's fourth review).
 
-TODO (later slices): structs and unions, bit-fields,
+TODO (later slices): copies, arguments and results of structures and
+unions, bit-fields,
 floating point, varargs, volatile, string literals, compound literals,
 statement expressions, builtins, TLS, atomics.
 
@@ -283,7 +287,16 @@ environment wrote into shared memory as integer bytes can be called
 
 Not enforced (the spike's decision): an object may be accessed through an
 lvalue of any type. The compiler must therefore never use type-based
-alias analysis.
+alias analysis. The structures and unions slice keeps this decision
+(*Structures and unions*): a member is accessed as an lvalue of its own
+type at an address in the object, and the access is the scalar access of
+that type, whatever the object's declared type. So reading a union
+member other than the one last stored reinterprets the stored bytes, as
+6.5.2.3p3 (footnote 97) and 6.2.6.1 say, and an access that 6.5p7 makes
+undefined (an `int` member of one structure read through a pointer to
+another structure type that overlaps it) is defined here: more defined
+than C, which only restricts the compiler (no type-based alias analysis,
+no assumption that pointers to distinct structure types do not alias).
 
 ### Alignment
 
@@ -364,9 +377,9 @@ modification (`const_local_init_ok`).
   object 6.5.6p8 speaks of for element pointers. The narrower,
   element-bounded reading would be more undefined than the standard
   requires; this reading only restricts the compiler (it must not assume
-  that a character pointer into `a[0]` never reaches `a[1]`). TODO
-  (structures slice): subobjects of structures are bounded the same way,
-  by the complete object.
+  that a character pointer into `a[0]` never reaches `a[1]`).
+  Subobjects of structures and unions are bounded the same way, by the
+  complete object (*Structures and unions*).
 * **Equality** (`Mem.PtrEq`, `Red.ptrEq`): the spike's (6.5.9p6). An
   unspecified outcome is recorded as a placement constraint.
 * **Relational comparison and subtraction** (`Mem.SameObj`, `Red.ptrRel`,
@@ -443,6 +456,145 @@ their clauses:
 Each rule has its semantics tests (`VerifiedCC/C/SemTests*.lean`), and the
 intake's end-to-end fixture `tests/slice1/accept/ints.c` runs every
 type through the compiler against gcc.
+
+## Structures and unions (`Value.lean`, `Red.member`, milestone 4)
+
+The layout is the frontend's: each unit carries a composite table
+(lean-c-frontend `docs/AST.md`, *The composite table*), one entry per
+structure or union type with its size, alignment, completeness and
+members (name, type, byte offset, bit-field data), computed under the
+System V x86-64 rules; composite types name their entry by index. The
+semantics never recomputes a layout: `compSize`, `compAlign`,
+`memberOf`, and `objSize`/`objAlign` (an object of scalar, structure or
+union type, or a one-dimensional fixed array of either) read the table of
+the unit the code belongs to (`Linked.comps`, the activation's unit). The
+old `sizeOf`/`alignOf` are kept for the scalar types and their arrays
+(`objSize` agrees with them there, `Proof.CStep.objSize_of_sizeOf`).
+
+| Rule | Clause | Where |
+|---|---|---|
+| members of a structure at increasing offsets, of a union at offset 0; size and alignment with padding (System V) | 6.7.2.1p15–p17, 6.2.8 | the frontend's table (`compSize`, `memberOf`) |
+| `e.f` and `p->f` (the frontend's `(*p).f`): the member's designator, at the entry's offset within the object designated by `e` | 6.5.2.3p3, p4 | `Red.member` |
+| the member found by pointer arithmetic within the object: undefined if `e` designates no live object (null or dangling `p`), or no whole structure (the entry's size does not fit from `e`'s address, as for `p` one past the end of an array of structures, even for `&p->f` with `f` at offset 0), or the member lies beyond its end | 6.5.2.3p4, 6.5.6p8 | `Red.member` (`Mem.PtrAdd`, twice) |
+| the member's lvalue has the member's type; reading and writing it are the scalar accesses (`Mem.Load`, `Mem.Store`) | 6.5.2.3p3, 6.3.2.1p2 | the `lvalue` conversion, `assign` |
+| arrays of structures: elements `objSize` apart | 6.2.5p20, 6.5.2.1p2 | `elemSize`, `arrayExtent`, `Mem.PtrAdd` |
+| a store to a member leaves the other bytes (padding, other members) as they were | 6.2.6.1p6, p7 | `Mem.Store` (a store changes only the member's bytes) |
+| union type punning: a member read reinterprets the bytes last stored through another member | 6.5.2.3p3 (footnote 97), 6.2.6.1 | byte semantics (*Bytes*) |
+| initialisers: a store into a member of a member of an element, by the path of the frontend's step | 6.7.9p17–p20 | `subobject` (elements and members, recursively) |
+| zero initialisation of a structure, union or array of them: every byte zero, padding included | 6.7.9p10, p21 | `Step.initZero` with `objSize` |
+| initialisation of an automatic structure, union or array of them: every byte zero first, then the frontend's steps | 6.7.9p21, 6.2.6.1p6, p7 | `Step.initAgg` (*Padding*) |
+| a local array of at least 16 bytes: aligned to 16 | System V AMD64 ABI §3.1.2 | `localAlign` in `AllocLocals` |
+| a static initialiser: the frontend's flattened items, padding zero | 6.7.9p10 | `initBytes` (*The startup state*) |
+| `sizeof`, `_Alignof` and `offsetof`: integer constants | 6.5.3.4, 6.5.3.4p3, 7.19p3 | the frontend folds them |
+
+**Padding.** A member store writes only the member's bytes, so the
+padding keeps whatever it held (6.2.6.1p6 lets it take unspecified
+values; keeping them is one choice of those values, and the compiler's
+stores, which are those of the member's width, make the same one). A
+static object's padding is zero (6.7.9p10 for the bytes no initialiser
+names; for an explicitly initialised object C leaves them unspecified,
+and the frontend's items, which the compiler emits too, give zero), and
+a zero initialisation step zeroes the whole subobject, padding included.
+The bytes of a union beyond its initialised member, and those of an
+unnamed bit-field (6.7.9p9: indeterminate), are zero in the startup
+image too: more defined than C, a choice the compiler makes as well.
+An automatic object of structure or union type (or an array of them)
+with an initialiser is zeroed whole before the initialiser's steps run
+(`Step.initAgg`; the lowering emits the same zero step first,
+`C.initPre`, as a loop of stores, `Lower.zeroLoop`), each time its
+declaration is reached, so a loop body entered again (`while`, `do`,
+`for`, after `continue` too) zeroes it again (6.8p3): its padding and, for a union, the bytes of the other
+members than the initialised one take unspecified values (6.2.6.1p6,
+p7), not indeterminate ones, and zero is the value chosen, so a read of
+another member of an initialised union (`union u v = { .c = 1 }; v.i`)
+is defined, as C17 has it (`union_init_zeroes`). An automatic object
+of structure or union type (or an array of them) without an initialiser
+is outside the intake (`Slice1.checkCompInit`): its bytes are
+indeterminate, and member stores write only the member's bytes
+(`Mem.Store`), so its padding would stay indeterminate and a
+character-typed read of it (through a union of a `struct s *` and an
+`unsigned char *`, say) undefined, where C17 6.2.6.1p6 makes it
+unspecified; so would a read of a union's other member after a store to
+a shorter one (6.2.6.1p7). Nothing else leaves an object's padding
+indeterminate in the intake: static objects are zero, whole-object
+assignment, copies, arguments and results are outside the step, and the
+intake has no `goto` or `switch` to jump past an initialiser (a block
+entered again runs its initialisers again). An uninitialised scalar
+(an `unsigned char` buffer, say) is still indeterminate and its read
+undefined, the semantics' general choice (*Bytes and the uninitialised-read rule*).
+
+**Pointer arithmetic within a structure.** As for arrays (*Pointer
+operations*), pointer arithmetic and comparisons are bounded by the
+complete object (the block), not by the member: `&s.a[0] + 3` may reach
+the next member. 6.5.6p8 bounds an element pointer by its array, so this
+is more defined than C, which only restricts the compiler.
+
+**Writability.** A structure with a `const` member is a writable object
+(`objKind`: only a `const`-qualified object type is read-only, 6.7.3p6),
+which would make a store to the `const` member through a pointer
+(`*(int *)&s.k = 1`, undefined by 6.7.3p6) defined. Such structures and
+unions, with a `const` member at any depth, are therefore outside the
+intake (`Slice1.memberOk`), until the semantics tracks `const` per
+member.
+
+**Alignment checks.** A conversion to a pointer to a structure or union
+checks no alignment (`ptrAlign` is 1 for types without a scalar
+alignment), and `Red.member` checks none of the structure either (only
+that it fits in the object from the pointer): an access through a member
+checks the accessed member's own alignment at the address it is at
+(`Mem.Aligned`), which is what the access needs. A misaligned structure
+pointer is therefore not undefined by itself (6.3.2.3p7 makes the
+conversion that makes one undefined): an access through it is undefined
+only if the selected member's address is misaligned for the member's
+type. Such pointers can arise in the intake: a union of a `struct s *`
+and an `unsigned long` can expose an object's address, change the
+integer's bytes, and read the pointer back, and a `char` member at
+offset 0 can then be read through it whatever its alignment. This is
+more defined than C.
+
+**Across units.** Structure and union types of two units are compared
+member by member through their tables (`Linked.CompatTy`, `compMatch`;
+*Type compatibility*), wherever they sit in the tables; within one unit,
+two entries are two types (6.7.2.3p5). Linking also asks the sizes of an
+object's declarations to agree (`Linked.WF.sameSize`), so that its
+startup block has one size; compatible complete types have one layout
+(`compMatch` compares the frontend's sizes and offsets, which the
+System V rules determine from the members).
+
+**Out of this step** (the intake rejects them, docs/design/SLICES.md):
+assignment, copy and initialisation of a whole structure or union from
+another (`x = y`, `struct s l = g;`), structure and union arguments and
+results (the ABI step), bit-field accesses, flexible array members,
+packed structures and members (a member with its own `packed` attribute,
+misaligned for its type), explicit alignments other than the type's own
+(of objects, and of members: `Member.align` must be the member type's
+alignment), alignment specifiers and `aligned` attributes on members
+even of the type's own alignment (C17 6.2.7p1 compares the specifiers
+across units, which the frontend does not keep: the driver refuses them
+on the syntax tree, `Driver.alignedMemberAt`, outside system headers)
+and alignments above 16, `const` and `volatile` members
+(and arrays of such elements; a structure with a `volatile` member is
+outside the slice whatever its objects' initialisers store), members of
+a type naming an enumerated type, `_Bool` members (and arrays of `_Bool`
+as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
+member's byte can be written through a union's other members or left by
+the zeroing and padding rules, and those paths have not been checked
+against `_Bool`'s two values; a pointer to `_Bool` as a member is in),
+automatic structures and unions
+without an initialiser, compound literals. Each restriction covers
+the structures and unions held by value at any depth (`Slice1.compOk`),
+and applies wherever such a type is used: objects, member accesses, and
+pointer arithmetic on pointers to it (`Slice1.checkPtrComp`). The
+enumerated members are refused more widely, over every structure or
+union reachable from the type of any global or function of the unit
+through members, pointer members included (`Slice1.checkEnumReach`,
+`reachAll`): the link check compares those (`Driver.CLinkCheck.memberPairs`),
+and compares enumerated types by table index, not by definition. A
+static structure or union's initialiser is folded member by member as an
+integer object's is (`StaticInit.staticScalar`), so the driver refuses a
+cast to `_Bool` in it, written, through a typedef name or by `typeof`
+(`Driver.BoolInit.compInitBad`), as it does in integer objects'
+initialisers (*Restrictions of the supported domain*).
 
 ## Conversions (`Conv`)
 
@@ -1146,11 +1298,19 @@ has a prototype, it has no ellipsis and no parameter type that the
 default argument promotions change (6.7.6.3p15; `compat_semantic`).
 `Linked.CompatTy L u₁ u₂` takes the units of the two types, so that
 tagged types, whose table indices are per unit, can be compared through
-their entries; it has the shape of the milestone-4 branch's
-`Linked.SameTy` (type identity over per-unit type environments), with
-which it is to be merged. TODO (with that merge): enumerated, structure
-and union types across units are compared member by member (6.2.7p1);
-here they are compared by index, which is exact within one unit. For a
+their entries: it is `tyCompatIn R` for some relation `R` between the
+two tables' entries (`Linked.CompatBy`) that relates only entries
+matching member by member (`Linked.CompRel`, `compMatch`: the same tag,
+kind and, if both are complete, members of the same names, offsets,
+bit-field data and alignments, of types compatible by `R`, in the same
+order; 6.2.7p1), and, within one unit, relates an entry only to itself.
+For recursive types (`struct node { struct node *next; }`) compatibility
+is the largest such relation, so any one shows it; the linking check
+builds a candidate from the pairs the types meet and checks it
+(`Driver.CLinkCheck.compatB`, `compatB_sound`). Two departures, both
+incomplete rather than unsound: 6.2.7p1 lets the members of two unions
+be listed in any order, which `compMatch` does not, and enumerated
+types are still compared by index (they are outside the slice). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
 the definition's promoted ones (`funCompat` cannot: a function type does
 not record the definition's parameters); the linking check does
@@ -1182,13 +1342,16 @@ static storage duration are initialised before program startup):
   symbols plus offsets, resolved through the unit's symbols), or zeros for
   a tentative definition (6.9.2p2, 6.7.9p10); read-only if its type is
   `const` (`objKind`). Every byte of the initialiser is an integer byte
-  or a pointer fragment, none indeterminate: in the first slice that is
-  exact, since its object types (`int`, pointers and arrays of them)
-  have no padding, unnamed bit-fields or unions, so the frontend's
-  defined-bit mask (`--emit=data`, `defined`) covers the whole object
-  (`tests/lean/Slice1Tests.lean`). With structures and unions the bytes
-  outside the mask must start indeterminate (6.2.6.1p6, 6.7.9p9; *Known
-  imprecisions*);
+  or a pointer fragment, none indeterminate: for scalars and their arrays
+  that is exact, since they have no padding, unnamed bit-fields or
+  unions, so the frontend's defined-bit mask (`--emit=data`, `defined`)
+  covers the whole object (`tests/lean/Slice1Tests.lean`). For
+  structures and unions the bytes outside the mask (padding, unnamed
+  bit-fields, a union's bytes beyond its initialised member) are zero,
+  as the frontend's items give them and the compiler emits them: one of
+  the values C leaves unspecified (indeterminate for an unnamed
+  bit-field, 6.7.9p9), so more defined than C (*Structures and unions*,
+  *Padding*); the size is `objSize` with the defining unit's table;
 * an object no unit defines (`extern`), owned by the environment, of the
   size its declarations give (if all declare an incomplete array, the
   environment's choice of a positive multiple of the element size, as
@@ -1481,8 +1644,10 @@ behaviour; a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no identifier, no `_Bool` (or C23 `bool`) and
 no `typeof` (C23 `(typeof(true))p` converts to `_Bool`: issue #62)
-outside the operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`;
-this also refuses the defined
+outside the operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`),
+and a structure or union's no `_Bool` or `typeof` keyword and no
+typedef name declared with one (`compInitBad`: its initialiser may name
+objects, `&g`; this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
 does for a pointer converted to an integer, then a repin); a function declared
@@ -1491,9 +1656,11 @@ frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
 static objects
 that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
-startup memory, as no image of them can be loaded); enumerated, structure and union types of different units are
+startup memory, as no image of them can be loaded); enumerated types of different units are
 compatible only with the same table index (TODO with the milestone-4
-type identity); objects declared with a type outside the slice (other
+type identity; the intake keeps them out, of structures and unions
+too), and unions of different units only with their members in the
+same order (*Type compatibility*); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
 not place code at a requested alignment); a compound assignment or
@@ -1549,14 +1716,19 @@ checked for compatibility (*Type compatibility*).
   objects), from which the composition gives `Bridge.ImageAreaOK`
   (`Main.imageAreaOK_of_footprint`).
 * The startup bytes of an explicitly initialised object come from the
-  frontend's flattened items alone, which give padding as zero. That is
-  exact for the first slice (no padding: *The startup state*), but the
-  slice that adds structures and unions must make the bytes outside the
-  frontend's defined-bit mask (padding, unnamed bit-fields, a union's
-  bytes outside its initialised member) indeterminate; the mask is not
-  in the AST (lean-c-frontend computes it for `--emit=data` from the
-  typed initialiser and the layout, `Elab.definedMask`), so that slice
-  derives it from `StaticInit` and the composite table.
+  frontend's flattened items alone, which give padding as zero (*The
+  startup state*). For structures and unions that is more defined than
+  C (padding unspecified, an unnamed bit-field indeterminate, 6.7.9p9);
+  the compiler emits the same bytes, so it only restricts the compiler.
+  A more precise semantics would make the bytes outside the frontend's
+  defined-bit mask indeterminate; the mask is not in the AST
+  (lean-c-frontend computes it for `--emit=data`, `Elab.definedMask`).
+* Structure and union types across units are compared member by member
+  (*Type compatibility*), but a union's members must be listed in the
+  same order in both units (6.2.7p1 allows any order), and enumerated
+  types are compared by table index (the intake refuses them, as members
+  of structures and unions included), so some valid multi-unit programs
+  do not link.
 * The decidable slice predicate of the theorems (`InSlice1`) lives with
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice1.intake`): the elaborated unit without

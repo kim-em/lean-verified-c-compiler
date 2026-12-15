@@ -87,9 +87,9 @@ theorem abiTyR_of_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.sli
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   simp only [QualType.ty] at hq
   subst hq
-  simp only [Slice1.CType.slice?, Option.map_eq_some_iff] at ht
-  obtain ⟨τ', hτ', -⟩ := ht
-  exact slice_not_fun hτ' f hf
+  rcases ptr_slice ht with ⟨c, qs', w', rfl, -⟩ | ⟨τ', hτ', -⟩
+  · simp [QualType.ty] at hf
+  · exact slice_not_fun hτ' f hf
 
 theorem argList_abi {Y : Typed1.Ctx} :
     ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed1.argList Y es qs = true →
@@ -142,8 +142,11 @@ theorem callSearch : CallSearch := by
   rw [← hX] at hAt
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
-  rcases MR.decomp hAt hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩
+  rcases MR.decomp hAt hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
+    ⟨_, _, _, _, _, _, _, -, -, hcode, -, ho, -⟩
   · exact .inl hw.bad
+  rotate_left
+  · cases ho; simp at hcode
   obtain ⟨fn, cargs, fty, ty, kf, ks, callee, n₁, vs, n₂, sig', dst', rfl, hi, rfl, hcal, hargs, hsig, hres, hvo⟩ :=
     Own.callHead ho hcode.symm rfl
   simp only [Instr.call.injEq] at hi

@@ -315,6 +315,7 @@ theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms c
 theorem lowL_atoms {X : ECtx} {e n code a n'} : LowL X e n code a n' → Atoms code
   | .local _ | .global _ => .nil
   | .deref h => lowR_atoms h
+  | .member h _ => (lowL_atoms h).append (.instr _)
 theorem calleeR_atoms {X : ECtx} {e n code c n'} : CalleeR X e n code c n' → Atoms code
   | .direct _ _ => .nil
   | .indirect _ h => lowR_atoms h

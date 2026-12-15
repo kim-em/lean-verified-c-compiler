@@ -144,9 +144,9 @@ for s in run selftest; do
 done
 
 # --- Failures judged per invocation (lean-cc-wrap.sh records them).
-# Outside the first slice (a structure type); do, for, break and continue are
-# in it since milestone 4.
-printf 'struct s { int a; };\nint f(struct s *p) { return p->a; }\n' > "$out/rej.c"
+# Outside the first slice (a floating-point type); do, for, break and
+# continue, and structures and unions, are in it since milestone 4.
+printf 'double f(double x) { return x; }\n' > "$out/rej.c"
 # Stand-ins for lean-cc (the wrapper runs nothing not named lean-cc): one
 # that crashes, one that fails silently.
 mkdir "$out/crashing" "$out/silent"
