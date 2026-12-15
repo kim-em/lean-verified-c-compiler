@@ -3,7 +3,11 @@
 # which these statements mention only in the hypothesis
 # `compile ... = .ok out` (docs/design/HYGIENE.md, *Elided bodies*). Such a
 # constant is still listed, by name and type fingerprint, and the listing
-# fails if any listed definition uses it. Never elide a semantic
+# fails if any listed definition uses it, with one exception: a
+# definition on the exact statement-wrapper path of a tracked statement
+# that elides the constant itself (TotalStatement below, listed with its
+# body, which uses compileUnit, under TotalIntakeStatement and
+# TotalWTStatement; issue #27, docs/design/HYGIENE.md). Never elide a semantic
 # definition: that would hide it from the check. Changes to this file need
 # human review, like the statements themselves.
 #
