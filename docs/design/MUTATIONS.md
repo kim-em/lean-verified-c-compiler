@@ -2911,3 +2911,13 @@ statement is typed and scoped.
 | `m4v-zero-split` | C/Step | Step.initZeroSplit: never applies, so `volatile int a[2] = {};` is stuck | C/SemTestsVolatile `vol_zero_all_split` | not measured |
 | `m4v-record-all` | C/Step | recordEv: the event is recorded for every pending external call, not only the nearest | C/SemTestsVolatile `vol_step_event_nearest` | not measured |
 | `m4v-param-unrevealed` | C/Step | Step.initVol: the block must already be revealed, so a fresh volatile parameter is never written | C/SemTestsVolatile `vol_param_entry_trace` | not measured |
+
+**After PR #69 (switch).** `Slice1.compStmt` had no case for `switch`,
+`case`, `default` (or `label`), so a structure or union operation in a
+`switch` went unchecked; it now reaches them.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4s-rb69-comp-switch` | Frontend/Slice1 | compStmt: a `switch` body unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
+| `m4s-rb69-comp-case` | Frontend/Slice1 | compStmt: a `case` or `default` statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
+| `m4s-rb69-comp-label` | Frontend/Slice1 | compStmt: a labelled statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |

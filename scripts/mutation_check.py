@@ -6751,8 +6751,8 @@ MUTATIONS += [
     dict(id="m4s-rb-comp-for",
          what="Slice1.compStmt: the body of a for loop has no structure and union checks",
          file=SLICE1,
-         hunks=[("      | none => ok) ++ compStmt cs vars loc b\n  | .ret (some e) => compExpr cs e",
-                 "      | none => ok)\n  | .ret (some e) => compExpr cs e")],
+         hunks=[("      | none => ok) ++ compStmt cs vars loc b\n  | .switch e b =>",
+                 "      | none => ok)\n  | .switch e b =>")],
          test=(STRUCTS_TESTS, "comp_stmt_loops")),
 ]
 
@@ -6785,6 +6785,26 @@ MUTATIONS += [
          hunks=[("    | .kw .bool | .kw .typeof | .kw .typeofUnqual => true\n    | .ident n => bt.contains n",
                  "    | .kw .bool => true\n    | .ident n => bt.contains n")],
          test=("tests/lean/DriverTests.lean", "bool_init_comp")),
+]
+
+# Milestone 4, structures and unions: compStmt after PR #69 (switch).
+MUTATIONS += [
+    dict(id="m4s-rb69-comp-switch",
+         what="Slice1.compStmt: the body of a switch has no structure and union checks",
+         file=SLICE1,
+         hunks=[("  | .switch e b => compExpr cs e ++ compStmt cs vars e.loc b\n", "")],
+         test=(STRUCTS_TESTS, "comp_stmt_switch")),
+    dict(id="m4s-rb69-comp-case",
+         what="Slice1.compStmt: a case or default label's statement has no structure and union checks",
+         file=SLICE1,
+         hunks=[("  | .case _ _ b | .default b | .label _ b => compStmt cs vars loc b\n", "")],
+         test=(STRUCTS_TESTS, "comp_stmt_switch")),
+    dict(id="m4s-rb69-comp-label",
+         what="Slice1.compStmt: a labelled statement has no structure and union checks",
+         file=SLICE1,
+         hunks=[("  | .case _ _ b | .default b | .label _ b => compStmt cs vars loc b\n",
+                 "  | .case _ _ b | .default b => compStmt cs vars loc b\n")],
+         test=(STRUCTS_TESTS, "comp_stmt_switch")),
 ]
 
 if __name__ == "__main__":

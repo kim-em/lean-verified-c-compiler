@@ -300,6 +300,18 @@ theorem comp_stmt_loops :
       (Slice1.compStmt #[volComp] [volLv] pos0 (.for none none .null)).rejections.isEmpty = true := by
   decide +kernel
 
+/-- They reach a `switch`'s body and its labelled statements (PR #69's
+`switch`, `case` and `default`), and a statement under a label (`L:`,
+in a function body, here built directly; PR #76's `goto` brings labels
+into the slice). -/
+theorem comp_stmt_switch :
+    (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default volInit)).rejections.isEmpty = false ∧
+      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 volInit))).rejections.isEmpty = false ∧
+      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
+      (Slice1.compStmt #[volComp] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
+      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
+  decide +kernel
+
 /-- A member access: to a member that exists, at an offset below `2 ^ 62`. -/
 theorem member_ok :
     (Slice1.checkMember cs pos0 0 1).rejections.isEmpty = true ∧
