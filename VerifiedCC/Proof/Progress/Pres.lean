@@ -58,7 +58,7 @@ theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {bo
   have hfn : a'.fn = d := af.fn
   have hunit : a'.unit = u := af.unit
   refine ⟨hm', ⟨?_, af.boundOK fun _ _ h => by cases h⟩, P, pnames body, by rw [hunit]; exact hP, ?_, ?_⟩
-  · rw [hbody, hU.target]; exact hsizes
+  · rw [hbody, hU.target, hunit, comps_of_unit hP]; exact hsizes
   · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
       (List.nodup_append.1 hnd).2.1, facts.refs⟩
     unfold ctxOf; rw [hbody, hfn]; exact hst
@@ -66,15 +66,16 @@ theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {bo
 
 theorem GoodStep.store {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
     {e : Ast.Expr} {off : Nat} (h : GoodStep P a B ty (.store path e))
-    (hs : subobject Target.x86_64_linux ty path.toList = some (off, sty)) :
+    (hs : subobject Target.x86_64_linux P.composites ty path.toList = some (off, sty)) :
     (Slice1.QualType.slice? sty).isSome = true ∧
       (Typed1.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) := by
   obtain ⟨h₁, h₂, h₃⟩ := h
   simp only [Typed1.initStep] at h₁
   have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
-  rw [hT, hs] at h₁
+  have hP : (ctxOf P a).P = P := rfl
+  rw [hT, hP, hs] at h₁
   simp only [Bool.and_eq_true] at h₁
-  exact ⟨h₁.1.1, h₁.1.2, by simpa [scStep] using h₂, by simpa [stepRefs] using h₃⟩
+  exact ⟨h₁.1.1.1, h₁.1.1.2, by simpa [scStep] using h₂, by simpa [stepRefs] using h₃⟩
 
 /-- **Preservation.** -/
 theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInv L s) :
@@ -115,23 +116,32 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hfresh, -, hbody⟩ := hg.block
     have af := allocLocals_facts hal hm.1
     have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
-    refine ⟨hm', ⟨by rw [af.body]; exact hact.sizes, af.boundOK (hact.bound)⟩, P, xs.toList ++ B,
+    refine ⟨hm', ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK (hact.bound)⟩, P, xs.toList ++ B,
       by rw [af.unit]; exact hP, goodS_null, fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
       af.bound, hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx⟩
   | blockUB => trivial
-  | @initS x steps k a stk m b lv hb hlv =>
+  | @initS x steps k a stk m b lv hb hlv _ =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     obtain ⟨hx, ty, hty, hsteps⟩ := hg.init
     obtain ⟨lv', hlv', hty'⟩ := varTy_localVar hty
     rw [hlv] at hlv'; cases hlv'
     exact ⟨hm, hact, P, B, hP, goodS_null, fun st hst => hty' ▸ hsteps st hst, ⟨x, lv, hx, hb, hlv, rfl⟩, hk⟩
+  | @initAgg x steps k a stk m b lv n blk hb hlv _ _ hblk _ _ =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨hx, ty, hty, hsteps⟩ := hg.init
+    obtain ⟨lv', hlv', hty'⟩ := varTy_localVar hty
+    rw [hlv] at hlv'; cases hlv'
+    obtain ⟨hm', hkp⟩ := hm.pres (pres_update (blk' := Mem.setBytes blk 0 (List.replicate n (.int 0))) hblk
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, fun st hst => hty' ▸ hsteps st hst,
+      ⟨x, lv, hx, hb, hlv, rfl⟩, hk⟩
   | initNil =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     exact ⟨hm, hact, P, B, hP, goodS_null, hk.2.2⟩
   | @initStore b ty steps i path e k a stk m off sty hi hsub =>
     obtain ⟨hm, hact, P, B, hP, -, hsteps, hb, hk⟩ := hs
     have hst := hsteps _ (List.mem_of_getElem? hi)
-    rw [hU.target] at hsub
+    rw [hU.target, comps_of_unit hP] at hsub
     obtain ⟨hsl, he⟩ := hst.store hsub
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk he
     refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩

@@ -397,7 +397,7 @@ theorem red_TR {Y : Typed1.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h :
   | commaL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
-  | localVar | globalVar | deref => exact .loc
+  | localVar | globalVar | deref | member => exact .loc
   | intConst | load | arrayDecay | funDecay | conv | unary | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
 

@@ -67,7 +67,7 @@ theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (lcs.map linear
 /-- A kept object of a unit is a lowered global of its symbol, of its type's size. -/
 theorem global_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) {n : Nat}
-    (hn : C.sizeOf Target.x86_64_linux g.type.ty = some n) :
+    (hn : C.objSize Target.x86_64_linux P.composites g.type.ty = some n) :
     (C.symOf u g.symbol g.linkage, n) ∈ Bridge.symsOf (lcs.map linearise) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
@@ -168,6 +168,7 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     rw [hsize]
     obtain ⟨hdecl, hst⟩ := objDefs_iff.1 (hd ▸ List.mem_singleton_self _)
     obtain ⟨P, hP, hg, rfl⟩ := objDecls_inv hdecl
+    rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hsz
     exact global_symsOf hl hP hg (kept_of_def hst) hsz
   | objEnv hmem _ hsizes =>
     obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source hs
@@ -175,7 +176,7 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
       have ht := (lower_ok hlow).2.1
       obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1
         (Option.isSome_of_any (ht.globalSize g hg hk))
-      rw [hsizes _ (mem_objDecls hP hg) n hn]
+      rw [hsizes _ (mem_objDecls hP hg) n (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hn)]
       exact global_symsOf hl hP hg hk hn
     · exfalso
       rcases hwf.oneKind _ hs with h | h

@@ -46,12 +46,16 @@ theorem target_eq (hS : Setting ps us) {P : Program} {X : SCtx} {body : Function
     (hX : X.E = (funcCtx Target.x86_64_linux P body).E) : (srcL ps).target = X.E.T := by
   rw [hS.units.target, hX]; rfl
 
+theorem comps_eq {P : Program} {X : SCtx} {a : C.Act} {a' : Lc.Act} (hA : ActR ps us P a a')
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) : (srcL ps).comps a.unit = X.E.P.composites := by
+  rw [CStep.comps_of_unit hA.prog, hX]; rfl
+
 /-- **The declaration of an initialised object**: C finds its block, the
 target runs the steps lowered for its slot. -/
 theorem init_run {EM : EMatch} (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
     {log i S K a' stk' m' x steps k a stk m l t' P X n₀ s lv sts n₁ L B}
     (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
-    (hsl : X.E.slotOf x = some s) (hlv : X.vars.find? (·.name == x) = some lv)
+    (hsl : X.E.slotOf x = some s) (hlv : X.vars.find? (·.name == x) = some lv) (hco : C.holdsComp lv.type.ty = false)
     (his : LowIs X s lv.type steps.toList n₀ sts n₁) (hk : LowK X k L B)
     (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk')
@@ -68,7 +72,7 @@ theorem init_run {EM : EMatch} (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps
     show a'.slots s = some b
     rw [hA.slots x s (by rw [← hX]; exact hsl), hb]
   rw [flatS_seqList] at hc
-  exact IH.via hS (.initS hb hlv₀) (by have := cmeas_initS x steps b lv.type k a stk m; omega)
+  exact IH.via hS (.initS hb hlv₀ hco) (by have := cmeas_initS x steps b lv.type k a stk m; omega)
     (.stmt hA hX hV (.init hslot his hk hc hm) hi hstk hd) hinv h
 
 /-- **The end of the initialisation steps.** -/
@@ -89,7 +93,7 @@ theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM
     (IH : StmtIH (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
-    (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T ty path.toList = some (off, sty))
+    (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty))
     (ht : styOf? X.E.T sty.ty = some t) (hal : C.alignOf X.E.T sty.ty = some al)
     (hl : LowR X.E ex n₀ code (some ⟨t, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
     (his : LowIs X s ty rest n₂ sts n₃) (hk : LowK X k L B)
@@ -103,16 +107,19 @@ theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM
     ((lowR_atoms hl).append (offR_atoms ho)).append (.instr _)
   simp only [List.flatMap_cons, hat.seqList] at hc
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
-  have hsub' : C.subobject (srcL ps).target ty path.toList = some (off, sty) := by rw [target_eq hS hX]; exact hsub
+  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
+    rw [target_eq hS hX, comps_eq hA hX]; exact hsub
   have hsl : (VerifiedCC.Frontend.Slice1.QualType.slice? sty).isSome = true := by
-    obtain ⟨-, -, P₀, B₀, -, -, hgk⟩ := hinv.sinv
+    obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
     have h₁ := (hgk.1 _ (List.mem_cons_self ..)).1
     simp only [Frontend.Typed1.initStep] at h₁
     have hT : (Progress.ctxOf P₀ a).T = Target.x86_64_linux := rfl
     have hT' : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
-    rw [hT, ← hT', hsub] at h₁
+    have hPc : (Progress.ctxOf P₀ a).P.composites = X.E.P.composites := by
+      rw [← comps_eq hA hX, CStep.comps_of_unit hP₀]; rfl
+    rw [hT, ← hT', hPc, hsub] at h₁
     simp only [Bool.and_eq_true] at h₁
-    exact h₁.1.1
+    exact h₁.1.1.1
   refine start_stay F hS hcall IH (.initStore (i := 0) rfl hsub') hA hX hV
     (by rw [h1, h2]; simpa using Start.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega

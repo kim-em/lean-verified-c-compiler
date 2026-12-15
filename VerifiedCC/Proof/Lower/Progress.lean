@@ -159,7 +159,10 @@ theorem ms_progress (hR : RetsOK ps)
     {i t s₁} (hms : MS EM ps us i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
     (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
-  | stmt hA hX _ hs => exact .inr (lc_stmt_step ((hs.allOK (hA.slotsDecl hX)).codeOK))
+  | stmt hA hX _ hs =>
+    rcases hs.allOK (hA.slotsDecl hX) with h | h
+    · exact .inr (lc_stmt_step h.codeOK)
+    · exact .inr (h _ _ _ _ _ rfl rfl)
   | expr hA hX _ hc => exact .inr (lc_stmt_step (hcode hA hX hc))
   | ret hA hk hrv hs hdc hm => exact ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm)
   | @wait _ _ _ stk' => exact .inr (wait_progress fun h => hf (by subst h; trivial))

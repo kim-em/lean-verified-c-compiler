@@ -81,20 +81,20 @@ theorem arrayLen_beq {a b : Nat} (h : (ArrayLen.fixed a == ArrayLen.fixed b) = t
   simp only [instBEqArrayLen.beq] at h
   simpa using h
 
-theorem scalarSize_compat {T : Target} {t t' : CType} (h : tyCompat t t' = true) {n n' : Nat}
+theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
     (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
-  cases t <;> cases t' <;> simp [scalarSize, tyCompat] at hn hn' h
+  cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
   · rw [← hn, ← hn', intKind_beq h]
   · rw [← hn, ← hn']
 
-theorem sizeOf_compat {T : Target} {t t' : CType} (h : tyCompat t t' = true) {n n' : Nat}
+theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
     (hn : C.sizeOf T t = some n) (hn' : C.sizeOf T t' = some n') : n = n' := by
   cases t with
   | array e k =>
     cases t' with
     | array e' k' =>
       obtain ⟨t, q, w⟩ := e; obtain ⟨t', q', w'⟩ := e'
-      cases k <;> cases k' <;> simp [C.sizeOf, scalarSize, tyCompat, qtCompat] at hn hn' h
+      cases k <;> cases k' <;> simp [C.sizeOf, scalarSize, tyCompatIn, qtCompatIn] at hn hn' h
       rename_i a b
       obtain ⟨⟨-, hc⟩, hk⟩ := h
       have hab : a = b := by
@@ -104,25 +104,47 @@ theorem sizeOf_compat {T : Target} {t t' : CType} (h : tyCompat t t' = true) {n 
         · simp only [BEq.beq, instBEqArrayLen.beq] at hk; cases hk
       obtain ⟨x, hx, rfl⟩ := hn; obtain ⟨y, hy, rfl⟩ := hn'
       rw [scalarSize_compat hc hx hy, hab]
-    | _ => simp [tyCompat] at h
+    | _ => simp [tyCompatIn] at h
   | _ =>
     cases t' with
-    | array => simp [tyCompat] at h
+    | array => simp [tyCompatIn] at h
     | _ => exact scalarSize_compat (T := T) h hn hn'
+
+/-- A type compatible with a scalar has its scalar size as an element. -/
+theorem elemSize_compat {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R t t' = true) {n : Nat}
+    (hn : scalarSize T t = some n) : C.elemSize T cs t' = scalarSize T t' := by
+  cases t <;> cases t' <;> simp_all [C.elemSize, scalarSize, tyCompatIn]
+
+/-- An incomplete array compatible with a type of a size: that size is a
+multiple of the element's. -/
+theorem objSize_incomplete {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {e : QualType} {t' : CType}
+    (h : tyCompatIn R (.array e .incomplete) t' = true)
+    {n n' : Nat} (hn : scalarSize T e.ty = some n) (hn' : C.objSize T cs t' = some n') : n' % n = 0 := by
+  obtain ⟨t, q, w⟩ := e
+  cases t' with
+  | array e' k' =>
+    obtain ⟨t', q', w'⟩ := e'
+    cases k' <;> simp [C.objSize, tyCompatIn, qtCompatIn] at hn' h
+    case incomplete => simp [C.elemSize, scalarSize] at hn'
+    obtain ⟨⟨-, hc⟩, -⟩ := h
+    obtain ⟨y, hy, rfl⟩ := hn'
+    rw [elemSize_compat hc hn] at hy
+    rw [scalarSize_compat hc hn hy]; simp
+  | _ => simp [tyCompatIn] at h
 
 /-- An incomplete array compatible with a complete type: the complete
 type's size is a multiple of the element's. -/
-theorem sizeOf_incomplete {T : Target} {e : QualType} {t' : CType} (h : tyCompat (.array e .incomplete) t' = true)
+theorem sizeOf_incomplete {T : Target} {R : Nat → Nat → Bool} {e : QualType} {t' : CType} (h : tyCompatIn R (.array e .incomplete) t' = true)
     {n n' : Nat} (hn : scalarSize T e.ty = some n) (hn' : C.sizeOf T t' = some n') : n' % n = 0 := by
   obtain ⟨t, q, w⟩ := e
   cases t' with
   | array e' k' =>
     obtain ⟨t', q', w'⟩ := e'
-    cases k' <;> simp [C.sizeOf, scalarSize, tyCompat, qtCompat] at hn' h
+    cases k' <;> simp [C.sizeOf, scalarSize, tyCompatIn, qtCompatIn] at hn' h
     obtain ⟨⟨-, hc⟩, -⟩ := h
     obtain ⟨y, hy, rfl⟩ := hn'
     rw [scalarSize_compat hc hn hy]; simp
-  | _ => simp [tyCompat] at h
+  | _ => simp [tyCompatIn] at h
 
 /-- The declaration with the largest alignment (the first such). -/
 def maxDecl : List (Nat × GlobalVar) → Option (Nat × GlobalVar)
@@ -182,7 +204,7 @@ theorem maxDecl_dvd {ds : List (Nat × GlobalVar)} {d} (h : maxDecl ds = some d)
 /-- The size of the startup block of an object the units declare and no
 unit defines: that of a declaration of complete type. -/
 def envSize (S : Linked) (s : Sym) : Nat :=
-  ((S.objDecls s).findSome? fun d => C.sizeOf S.target d.2.type.ty).getD 1
+  ((S.objDecls s).findSome? fun d => C.objSize S.target (S.comps d.1) d.2.type.ty).getD 1
 
 /-- The declaration giving an environment object's alignment and kind. -/
 def envDecl (S : Linked) (s : Sym) : GlobalVar := ((maxDecl (S.objDecls s)).map (·.2)).getD default
@@ -204,7 +226,7 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
         died := none, shared := sh, kind := .function none s.name, owner := .env }
     else match S.objDefs s with
     | [(u, g)] =>
-      let n := (C.sizeOf S.target g.type.ty).getD 0
+      let n := (C.objSize S.target (S.comps u) g.type.ty).getD 0
       let bs := (initBytes S u g n).getD []
       { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := revealAt FL sh s, exposed := sh,
         born := 0, died := none, shared := sh, kind := objKind g.type, owner := .unit }
@@ -224,7 +246,8 @@ complete, positive size of every object symbol (the lowering's). -/
 structure BlockFacts (S : Linked) : Prop where
   wf : S.WF
   pow2 : ∀ s ∈ S.syms, ∀ d ∈ S.objDecls s, Pow2 d.2.align
-  complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] → ∃ d ∈ S.objDecls s, ∃ n, C.sizeOf S.target d.2.type.ty = some n ∧ 0 < n
+  complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] → ∃ d ∈ S.objDecls s, ∃ n,
+    C.objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n
 
 theorem findSome_spec {α β : Type} {f : α → Option β} : ∀ {l : List α} {b : β}, l.findSome? f = some b →
     ∃ a ∈ l, f a = some b
@@ -249,14 +272,16 @@ theorem findSome_isSome {α β : Type} {f : α → Option β} : ∀ {l : List α
 
 /-- An environment object's size is every complete declaration's, and positive. -/
 theorem envSize_spec {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s ∈ S.syms) (hd : S.objDecls s ≠ []) :
-    0 < envSize S s ∧ ∀ d ∈ S.objDecls s, ∀ n, C.sizeOf S.target d.2.type.ty = some n → envSize S s = n := by
+    0 < envSize S s ∧ ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n →
+      envSize S s = n := by
   obtain ⟨d₀, hd₀, n₀, hn₀, hpos⟩ := hF.complete s hs hd
   obtain ⟨m, hm⟩ := Option.isSome_iff_exists.1
-    (findSome_isSome (f := fun d : Nat × GlobalVar => C.sizeOf S.target d.2.type.ty) hd₀ (by rw [hn₀]; rfl))
+    (findSome_isSome (f := fun d : Nat × GlobalVar => C.objSize S.target (S.comps d.1) d.2.type.ty) hd₀
+      (by rw [hn₀]; rfl))
   obtain ⟨d₁, hd₁, hm₁⟩ := findSome_spec hm
   have hsz : envSize S s = m := by unfold envSize; rw [hm]; rfl
-  have heq : ∀ d ∈ S.objDecls s, ∀ n, C.sizeOf S.target d.2.type.ty = some n → m = n := fun d hd n hn =>
-    sizeOf_compat (hF.wf.sameObjType s hs d₁ hd₁ d hd).2 hm₁ hn
+  have heq : ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n → m = n :=
+    fun d hd n hn => hF.wf.sameSize s hs d₁ hd₁ d hd _ _ hm₁ hn
   refine ⟨?_, fun d hd n hn => hsz.trans (heq d hd n hn)⟩
   rw [hsz, heq d₀ hd₀ n₀ hn₀]; exact hpos
 
@@ -304,10 +329,10 @@ theorem initBlock_blockFor {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s �
           refine ⟨hpos, ?_⟩
           obtain ⟨d₀, hd₀, n₀, hn₀, -⟩ := hF.complete s hs hd
           have hc := (hF.wf.sameObjType s hs d' hd' d₀ hd₀).2
-          unfold Linked.CompatTy at hc
+          obtain ⟨R, -, -, hc⟩ := hc
           rw [hty] at hc
           rw [hsz d₀ hd₀ n₀ hn₀]
-          exact sizeOf_incomplete hc hn hn₀
+          exact objSize_incomplete hc hn hn₀
         · rw [he]; exact maxDecl_dvd hdm (hF.pow2 s hs)
 
 /-! ### Reachability by the environment depends on no address -/
@@ -577,7 +602,7 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     (hpow : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList, Pow2 g.align)
     (hpos : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList,
       (g.status != .declaration || (usedSyms P).contains g.symbol) = true →
-      (C.sizeOf S.target g.type.ty).any (0 < ·) = true) : BlockFacts S where
+      (C.objSize S.target P.composites g.type.ty).any (0 < ·) = true) : BlockFacts S where
   wf := hwf
   pow2 s _ d hd := by
     obtain ⟨P, hP, hg, -⟩ := mem_objDecls_iff hd
@@ -592,11 +617,11 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
       obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
       have := hpos u P hP g hg hk
-      obtain ⟨n, hn, hn0⟩ : ∃ n, C.sizeOf S.target g.type.ty = some n ∧ 0 < n := by
-        cases h' : C.sizeOf S.target g.type.ty with
+      obtain ⟨n, hn, hn0⟩ : ∃ n, C.objSize S.target P.composites g.type.ty = some n ∧ 0 < n := by
+        cases h' : C.objSize S.target P.composites g.type.ty with
         | none => rw [h'] at this; cases this
         | some n => rw [h'] at this; exact ⟨n, rfl, by simpa using this⟩
-      exact ⟨(u, g), mem_objDecls hP hg, n, hn, hn0⟩
+      exact ⟨(u, g), mem_objDecls hP hg, n, by rw [Proof.CStep.comps_of_unit hP]; exact hn, hn0⟩
     · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
       have hfd := mem_funDecls hP (List.mem_filter.1 hf).1
       have hsm : symOf u f.symbol f.linkage ∈ S.syms := by
@@ -689,25 +714,25 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
     (hfit : Open.declsFit L (ifaceOf units) = true) (hwf : (srcOf units).WF) {s : Sym} (hs : s ∈ (srcOf units).syms)
     (hdefs : (srcOf units).objDefs s = []) {d : Nat × GlobalVar} (hd : d ∈ (srcOf units).objDecls s)
     (objs : List X64.Obj) (st : Link.Linked.Stack) (a : Nat) (ha : (X64.Emit.layout L objs st).symAddr s = some a) :
-    a % d.2.align = 0 ∧ ∀ n, C.sizeOf Target.x86_64_linux d.2.type.ty = some n →
+    a % d.2.align = 0 ∧ ∀ n, C.objSize Target.x86_64_linux ((srcOf units).comps d.1) d.2.type.ty = some n →
       ∃ p ∈ L.pieces, p.kind ≠ .text ∧ p.base ≤ a ∧ a + n ≤ p.hi := by
   obtain ⟨hext, rfl⟩ := env_external hwf hs hdefs hd
   have ha' : Open.addrNat L d.2.symbol = some a := ha
   obtain ⟨P, hP, hg, -⟩ := mem_objDecls_iff hd
-  have hgm : d.2 ∈ (srcOf units).units.flatMap fun P => P.globals.toList :=
-    List.mem_flatMap.2 ⟨P, List.mem_of_getElem? hP, hg⟩
+  rw [Proof.CStep.comps_of_unit hP]
   have hcond : (d.2.linkage == .external && ((srcOf units).objDefs ⟨none, d.2.symbol⟩).isEmpty &&
       (srcOf units).syms.contains ⟨none, d.2.symbol⟩) = true := by
     have he : (d.2.linkage == .external) = true := by rw [hext]; rfl
     simp [he, hdefs, hs]
   simp only [Open.declsFit, Bool.and_eq_true, List.all_eq_true] at hfit
   obtain ⟨⟨⟨hA, -⟩, -⟩, hD⟩ := hfit
-  cases hn : C.sizeOf Target.x86_64_linux d.2.type.ty with
+  cases hn : C.objSize Target.x86_64_linux P.composites d.2.type.ty with
   | some n =>
     have hm : (d.2.symbol, n, d.2.align) ∈ (ifaceOf units).objs := by
       show _ ∈ Open.objsOf (srcOf units)
       unfold Open.objsOf
-      exact List.mem_filterMap.2 ⟨d.2, hgm, by rw [ite_eq_left_iff.mpr (fun h => absurd hcond h)]; simp [srcOf, hn]⟩
+      exact List.mem_flatMap.2 ⟨P, List.mem_of_getElem? hP, List.mem_filterMap.2 ⟨d.2, hg,
+        by rw [ite_eq_left_iff.mpr (fun h => absurd hcond h)]; simp [srcOf, hn]⟩⟩
     have h := hA _ hm
     simp only [ha', Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, bne_iff_ne, ne_eq] at h
     obtain ⟨-, ⟨hmod, ⟨p, hp, ⟨⟨⟨-, hk⟩, hb⟩, hh⟩⟩⟩, -⟩ := h
@@ -718,10 +743,10 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
     have hm : (d.2.symbol, d.2.align) ∈ (ifaceOf units).objAligns := by
       show _ ∈ Open.objAlignsOf (srcOf units)
       unfold Open.objAlignsOf
-      refine List.mem_filterMap.2 ⟨d.2, hgm, ?_⟩
+      refine List.mem_flatMap.2 ⟨P, List.mem_of_getElem? hP, List.mem_filterMap.2 ⟨d.2, hg, ?_⟩⟩
       have hc : (d.2.linkage == .external && ((srcOf units).objDefs ⟨none, d.2.symbol⟩).isEmpty &&
           (srcOf units).syms.contains ⟨none, d.2.symbol⟩ &&
-          (C.sizeOf (srcOf units).target d.2.type.ty).isNone) = true := by
+          (C.objSize (srcOf units).target P.composites d.2.type.ty).isNone) = true := by
         rw [hcond]; simp [srcOf, hn]
       rw [ite_eq_left_iff.mpr (fun h => absurd hc h)]
     have h := hD _ hm

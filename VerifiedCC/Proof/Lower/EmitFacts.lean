@@ -461,6 +461,11 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     simp only [Typed1.lvalue, Bool.and_eq_true] at ht
     have := ih ht.1 hr
     exact ⟨this.1, this.2.get⟩
+  case member =>
+    intro e c i ty cat l n code p n₁ mb hL hmb ih ht hr
+    simp only [Typed1.lvalue, Bool.and_eq_true] at ht
+    have := ih ht.1.1 hr
+    exact ⟨this.1.append (CodeGood.instr ⟨this.2, by simp⟩ trivial), trivial⟩
   case nil => intro n _ _; exact ⟨CodeGood.nil, fun _ h => nomatch h⟩
   case cons =>
     intro e es n c v n₁ cs vs n₂ hR hA ihr iha ht hr
@@ -479,18 +484,27 @@ end
 section
 variable {E : ECtx} {Y : Typed1.Ctx} {S : List String} {ret : QualType}
 
-theorem zeroR_good {base : IR.Expr .ptr} {es : Nat} (hb : ESyms (SymGood E.P S) base) :
-    ∀ {off k n cs n'}, ZeroR base es off k n cs n' → CodeGood E.P S cs := by
-  intro off k n cs n' h
-  induction h with
-  | nil => exact CodeGood.nil
-  | cons _ hO _ ih =>
-    have := offR_good hO hb
-    refine (this.1.append ?_).append ih
-    exact CodeGood.one ⟨⟨this.2, by simp⟩, trivial⟩
+theorem zeroL_good {base : IR.Expr .ptr} {es : Nat} (hb : ESyms (SymGood E.P S) base) :
+    ∀ {k n cs n'}, ZeroL base es k n cs n' → CodeGood E.P S cs := by
+  intro k n cs n' h
+  cases h with
+  | one => exact CodeGood.one ⟨⟨hb, by simp [ESyms, constOf]⟩, trivial⟩
+  | mk =>
+  refine CodeGood.cons ⟨by simp [ISyms, ESyms, constOf], trivial⟩ (CodeGood.one ?_)
+  simp only [Lc.Stmt.Every, zeroBody]
+  exact ⟨⟨by simp [CGood, ESyms, constOf], trivial, trivial⟩, ⟨⟨hb, trivial⟩, trivial⟩,
+    ⟨by simp [ISyms, ESyms, constOf], trivial⟩, ⟨by simp [ISyms, ESyms, constOf], trivial⟩⟩
 
 theorem stepListRefs_cons_store {path : Array SubobjectStep} {e : Ast.Expr} {st : List InitStep} :
     C.stepListRefs (.store path e :: st) = C.exprRefs e ++ C.stepListRefs st := rfl
+
+theorem stepListRefs_append : ∀ l₁ l₂ : List InitStep, C.stepListRefs (l₁ ++ l₂) = C.stepListRefs l₁ ++ C.stepListRefs l₂
+  | [], _ => rfl
+  | .store _ e :: l, l₂ => by
+    show C.exprRefs e ++ C.stepListRefs (l ++ l₂) = (C.exprRefs e ++ C.stepListRefs l) ++ _
+    rw [stepListRefs_append l l₂, List.append_assoc]
+  | .zero _ :: l, l₂ => stepListRefs_append l l₂
+  | .string _ _ _ :: l, l₂ => stepListRefs_append l l₂
 
 theorem lowI_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {s ty i n st n'}
     (h : LowI X s ty i n st n') (ht : Typed1.initStep Y ty i = true)
@@ -502,14 +516,14 @@ theorem lowI_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (
     have hse : Typed1.expr Y ‹Ast.Expr› = true := by
       simp only [Typed1.initStep] at ht
       split at ht
-      · simp only [Bool.and_eq_true] at ht; exact ht.1.2
+      · simp only [Bool.and_eq_true] at ht; exact ht.1.1.2
       · cases ht
     have h1 := lowR_good hT hY hR hse hr
     have h2 := offR_good hO (P := X.E.P) (S := S) trivial
     exact CodeGood.seq ((h1.1.append h2.1).append (CodeGood.one ⟨⟨h2.2, h1.2.get⟩, trivial⟩))
   | zero hsub hz hO hZ =>
     have h2 := offR_good hO (P := X.E.P) (S := S) trivial
-    exact CodeGood.seq (h2.1.append (zeroR_good h2.2 hZ))
+    exact CodeGood.seq (h2.1.append (zeroL_good h2.2 hZ))
 
 theorem lowIs_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {s ty} :
     ∀ {is n sts n'}, LowIs X s ty is n sts n' → (∀ i ∈ is, Typed1.initStep Y ty i = true) →
@@ -528,6 +542,14 @@ theorem lowIs_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} 
       cases i with
       | store path e => exact hr x (by rw [stepListRefs_cons_store]; exact List.mem_append_right _ hx)
       | _ => exact hr x (by simpa [C.stepListRefs] using hx)
+  | @zrun path zs is _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hO hZ _ ih =>
+    intro ht hr
+    have h2 := offR_good hO (P := E.P) (S := S) trivial
+    refine CodeGood.cons (CodeGood.seq (h2.1.append (zeroL_good h2.2 hZ))) (ih (fun j hj => ht j (by simp [hj])) ?_)
+    intro x hx
+    apply hr x
+    show x ∈ C.stepListRefs (zs ++ is)
+    rw [stepListRefs_append]; exact List.mem_append_right _ hx
 
 theorem condS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} (hX : X.E = E) {c n sc cv n'}
     (h : CondS X c n sc cv n') (ht : Typed1.expr Y c = true) (hr : ∀ x ∈ C.exprRefs c, x ∈ S) :
@@ -582,8 +604,11 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
       simp only [Typed1.Ctx.varTy, ← hv, hlv, Option.map_some]
     rw [hty] at ht
     simp only [List.all_eq_true] at ht
-    have hr' : ∀ x ∈ C.stepListRefs steps.toList, x ∈ S := by
-      intro x hx; apply hr; cases steps; exact hx
+    have hr' : ∀ x ∈ C.stepListRefs (C.initPre lv.type steps), x ∈ S := by
+      intro x hx; apply hr; obtain ⟨l⟩ := steps
+      unfold C.initPre at hx
+      have : x ∈ C.stepListRefs l := by split at hx <;> simpa [C.stepListRefs] using hx
+      exact this
     exact CodeGood.seq (lowIs_good hT hY hE hI ht hr')
   case block =>
     intro X xs body n ss sts n₁ hm hL ih hE hv ht hr

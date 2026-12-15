@@ -238,7 +238,7 @@ theorem GoodS.init {x : String} {steps : Array InitStep} (h : GoodS P a B (.init
     simp only [List.all_eq_true] at h₁
     obtain ⟨st⟩ := steps
     simp only [stmtRefs, stepArrRefs] at h₅
-    exact ⟨h₂.1, ty, hty, fun s hs => ⟨h₁ s hs, h₂.2 s hs, fun r hr => h₅ r (stepListRefs_mem hs r hr)⟩⟩
+    exact ⟨h₂.1, ty, hty, fun s hs => ⟨h₁ s (List.mem_append_right _ hs), h₂.2 s hs, fun r hr => h₅ r (stepListRefs_mem hs r hr)⟩⟩
   · cases h₁
 
 /-- `GoodS` depends on the activation only through its function. -/

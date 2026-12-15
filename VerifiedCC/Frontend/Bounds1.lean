@@ -117,7 +117,7 @@ keeps it), that is too large: its type's size, or its initialiser's
 length, at least `maxObjSize`. -/
 def checkGlobal (p : Program) (g : GlobalVar) : Array Rejection :=
   if g.status != .declaration || (VerifiedCC.C.usedSyms p).contains g.symbol then
-    (if (VerifiedCC.C.sizeOf Target.x86_64_linux g.type.ty).all (· < maxObjSize) then #[] else
+    (if (VerifiedCC.C.objSize Target.x86_64_linux p.composites g.type.ty).all (· < maxObjSize) then #[] else
       #[{ id := "bounds1.size", loc := some g.loc,
           message := s!"the global '{g.name}' is of 2^62 bytes or more, beyond the first slice's objects" }]) ++
     (match g.init with

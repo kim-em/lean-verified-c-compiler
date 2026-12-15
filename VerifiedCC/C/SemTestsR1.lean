@@ -212,12 +212,12 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
   have hod : LU.objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : LU.funDecls ⟨none, "main"⟩ = [(0, mainFd mainRet0)] := rfl
   have hfd : LU.funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
     implies_true, List.length_nil, List.length_singleton]
-  all_goals first | decide | trivial
+  all_goals first | decide | trivial | exact Linked.compatTy_none (by decide) | (intro h; exact absurd h (by decide))
 
 /-! ### Linking at open startup: a declaration (no definition) of `int x`, and
 `unsigned x = 0;` -/
@@ -249,7 +249,10 @@ theorem openInit_requires_WF (s : State × List Event) : ¬ openInit LX s := by
   have hd : LX.objDecls ⟨none, "x"⟩ = [(0, gv "x" .external .declaration), (1, gx2)] := rfl
   have := hwf.sameObjType ⟨none, "x"⟩ (by decide) (0, gv "x" .external .declaration) (by rw [hd]; simp)
     (1, gx2) (by rw [hd]; simp)
-  exact absurd this.2 (by decide : ¬ tyCompat (.int .int) (.int .uint) = true)
+  obtain ⟨R, -, -, h⟩ := this.2
+  change tyCompatIn R (.int .int) (.int .uint) = true at h
+  simp only [tyCompatIn] at h
+  exact absurd h (by decide)
 
 /-! ### External calls: `int f(int);` defined by the environment, called through `int (*)(void)` -/
 
@@ -310,10 +313,12 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       | mk r ps v pr =>
       intro hpr h₁ h₂
       cases hpr
-      simp only [Linked.CompatTy, tyCompat, fTy, voidFty, funCompat, Bool.and_eq_true, ↓reduceIte, Bool.and_true] at h₁ h₂
+      obtain ⟨R₁, -, -, h₁⟩ := h₁
+      obtain ⟨R₂, -, -, h₂⟩ := h₂
+      simp only [tyCompatIn, fTy, voidFty, funCompatIn, Bool.and_eq_true, ↓reduceIte, Bool.and_true] at h₁ h₂
       cases ps with
-      | nil => simp [paramsCompat] at h₁
-      | cons _ _ => simp [paramsCompat] at h₂
+      | nil => simp [paramsCompatIn] at h₁
+      | cons _ _ => simp [paramsCompatIn] at h₂
     | kid hi hp' =>
       rename_i i _ _
       match i, hi with
@@ -589,8 +594,8 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
   have hs₂ : Mem.Initialise (m1.alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl
-    (show tyCompat (.function addTy) (.function addTyI) = true by decide)
-    (.cons (.inl rfl) (.cons (.inl rfl) .nil)) (by simp [Passable, Val.Indet])
+    (Linked.compatTy_none (by decide))
+    (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet])
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
       (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil))),
     rfl, rfl, rfl, rfl, rfl⟩

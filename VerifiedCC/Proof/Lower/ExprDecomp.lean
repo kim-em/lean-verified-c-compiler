@@ -134,6 +134,13 @@ whose result goes to the temporary `n₂` after the operands'
       Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
       Own (.op (.call fn args fty) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
 
+/-- **The head designators**: a member whose object's code has run; its
+own statement is the `ptrAdd` of the member's offset (C's `Red.member`). -/
+inductive OwnL : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
+  | member {e c i ty k n p n₁ mb} : ML X G ρ m k n [] p n₁ → C.memberOf X.P.composites c i = some mb →
+      OwnL (.op (.member e c i) ty [k]) n [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)] (.temp ⟨n₁⟩)
+        (n₁ + 1)
+
 end
 
 section
@@ -147,13 +154,23 @@ def MCtx (K : C.RExpr → C.RExpr) (n₀ : Nat) (r₀ : Option AExpr) (n₀' : N
     (P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop) : Prop :=
   ∀ ρ' m' k' c', MR X G ρ' m' k' n₀ c' r₀ n₀' → AgreeBelow n₀ ρ ρ' → P ρ' m' (K k') c'
 
+variable (X G ρ) in
+/-- A context of the match around a head designator (`OwnL`), as
+`MCtx` is around a head operand. -/
+def MCtxL (K : C.RExpr → C.RExpr) (n₀ : Nat) (p₀ : Expr .ptr) (n₀' : Nat)
+    (P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop) : Prop :=
+  ∀ ρ' m' k' c', ML X G ρ' m' k' n₀ c' p₀ n₀' → AgreeBelow n₀ ρ ρ' → P ρ' m' (K k') c'
+
 variable (L a X G Y ρ m) in
 /-- **The decomposition at the head**: C goes wrong, or reaches by redex
 steps keeping the memory `K h`, `h` the head (from temporary `n₀ ≥ lo`),
-the code `c₀` it owns followed by `tail`, and the rest a context. -/
+the code `c₀` it owns followed by `tail`, and the rest a context; the
+head is an operand (`Own`) or a designator (`OwnL`). -/
 def Decomp (k : C.RExpr) (lo : Nat) (code : List St) (P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop) : Prop :=
-  Wrongs L a k m ∨ ∃ K h n₀ c₀ r₀ n₀' tail, IsCtx K ∧ RStar L a k m (K h) m ∧ code = c₀ ++ tail ∧ lo ≤ n₀ ∧
-    Own X G ρ m h n₀ c₀ r₀ n₀' ∧ GR L a h ∧ TR Y h ∧ MCtx X G ρ K n₀ r₀ n₀' (fun ρ' m' e c => P ρ' m' e (c ++ tail))
+  Wrongs L a k m ∨ (∃ K h n₀ c₀ r₀ n₀' tail, IsCtx K ∧ RStar L a k m (K h) m ∧ code = c₀ ++ tail ∧ lo ≤ n₀ ∧
+    Own X G ρ m h n₀ c₀ r₀ n₀' ∧ GR L a h ∧ TR Y h ∧ MCtx X G ρ K n₀ r₀ n₀' (fun ρ' m' e c => P ρ' m' e (c ++ tail))) ∨
+    ∃ K h n₀ c₀ p₀ n₀' tail, IsCtx K ∧ RStar L a k m (K h) m ∧ code = c₀ ++ tail ∧ lo ≤ n₀ ∧
+    OwnL X G ρ m h n₀ c₀ p₀ n₀' ∧ GR L a h ∧ TR Y h ∧ MCtxL X G ρ K n₀ p₀ n₀' (fun ρ' m' e c => P ρ' m' e (c ++ tail))
 
 variable (X G) in
 /-- The match of an operand. -/
@@ -169,24 +186,37 @@ theorem Decomp.lift {K₁ : C.RExpr → C.RExpr} (hK : IsCtx K₁) {k : C.RExpr}
     {P Q : Cfg.Temps → C.Mem → C.RExpr → List St → Prop} (hlo : lo' ≤ lo) (h : Decomp L a X G Y ρ m k lo code P)
     (hf : ∀ ρ' m' e c, P ρ' m' e c → AgreeBelow lo ρ ρ' → Q ρ' m' (K₁ e) (c ++ rest)) :
     Decomp L a X G Y ρ m (K₁ k) lo' (code ++ rest) Q := by
-  rcases h with hw | ⟨K, h, n₀, c₀, r₀, n₀', tail, hK', hs, rfl, hn, ho, hg, ht, hc⟩
+  rcases h with hw | ⟨K, h, n₀, c₀, r₀, n₀', tail, hK', hs, rfl, hn, ho, hg, ht, hc⟩ |
+    ⟨K, h, n₀, c₀, p₀, n₀', tail, hK', hs, rfl, hn, ho, hg, ht, hc⟩
   · exact .inl (hw.ctx hK)
-  · refine .inr ⟨fun x => K₁ (K x), h, n₀, c₀, r₀, n₀', tail ++ rest, hK.comp hK', hs.ctx hK, by simp, by omega,
-      ho, hg, ht, fun ρ' m' k' c' hk ha => ?_⟩
+  · refine .inr (.inl ⟨fun x => K₁ (K x), h, n₀, c₀, r₀, n₀', tail ++ rest, hK.comp hK', hs.ctx hK, by simp, by omega,
+      ho, hg, ht, fun ρ' m' k' c' hk ha => ?_⟩)
+    have := hf _ _ _ _ (hc ρ' m' k' c' hk ha) (ha.mono hn)
+    simpa using this
+  · refine .inr (.inr ⟨fun x => K₁ (K x), h, n₀, c₀, p₀, n₀', tail ++ rest, hK.comp hK', hs.ctx hK, by simp, by omega,
+      ho, hg, ht, fun ρ' m' k' c' hk ha => ?_⟩)
     have := hf _ _ _ _ (hc ρ' m' k' c' hk ha) (ha.mono hn)
     simpa using this
 
 theorem Decomp.pre {k k₁ : C.RExpr} {lo : Nat} {code : List St} {P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop}
     (hs : RStar L a k m k₁ m) (h : Decomp L a X G Y ρ m k₁ lo code P) : Decomp L a X G Y ρ m k lo code P := by
-  rcases h with hw | ⟨K, h, n₀, c₀, r₀, n₀', tail, hK, hs', hc, hn, ho, hg, ht, hm⟩
+  rcases h with hw | ⟨K, h, n₀, c₀, r₀, n₀', tail, hK, hs', hc, hn, ho, hg, ht, hm⟩ |
+    ⟨K, h, n₀, c₀, p₀, n₀', tail, hK, hs', hc, hn, ho, hg, ht, hm⟩
   · exact .inl (hw.pre hs)
-  · exact .inr ⟨K, h, n₀, c₀, r₀, n₀', tail, hK, hs.trans hs', hc, hn, ho, hg, ht, hm⟩
+  · exact .inr (.inl ⟨K, h, n₀, c₀, r₀, n₀', tail, hK, hs.trans hs', hc, hn, ho, hg, ht, hm⟩)
+  · exact .inr (.inr ⟨K, h, n₀, c₀, p₀, n₀', tail, hK, hs.trans hs', hc, hn, ho, hg, ht, hm⟩)
 
 /-- A head is its own decomposition. -/
 theorem Decomp.own {h : C.RExpr} {n : Nat} {c : List St} {r : Option AExpr} {n' : Nat}
     (ho : Own X G ρ m h n c r n') (hg : GR L a h) (ht : TR Y h) : Decomp L a X G Y ρ m h n c (MRP X G n r n') :=
-  .inr ⟨fun x => x, h, n, c, r, n', [], IsCtx.id, .refl, by simp, Nat.le_refl _, ho, hg, ht,
-    fun _ _ _ _ hk _ => by simpa using hk⟩
+  .inr (.inl ⟨fun x => x, h, n, c, r, n', [], IsCtx.id, .refl, by simp, Nat.le_refl _, ho, hg, ht,
+    fun _ _ _ _ hk _ => by simpa using hk⟩)
+
+/-- A head designator is its own decomposition. -/
+theorem Decomp.ownL {h : C.RExpr} {n : Nat} {c : List St} {p : Expr .ptr} {n' : Nat}
+    (ho : OwnL X G ρ m h n c p n') (hg : GR L a h) (ht : TR Y h) : Decomp L a X G Y ρ m h n c (MLP X G n p n') :=
+  .inr (.inr ⟨fun x => x, h, n, c, p, n', [], IsCtx.id, .refl, by simp, Nat.le_refl _, ho, hg, ht,
+    fun _ _ _ _ hk _ => by simpa using hk⟩)
 
 theorem Decomp.code {k : C.RExpr} {lo : Nat} {code code' : List St} {P} (he : code = code')
     (h : Decomp L a X G Y ρ m k lo code P) : Decomp L a X G Y ρ m k lo code' P := he ▸ h
@@ -828,6 +858,11 @@ theorem LowL.decomp : ∀ {e n code p n'}, LowL X e n code p n' → code ≠ [] 
     dec_pass (isCtx_one _ _) (Nat.le_refl _) hc
       (fun h1 => LowR.decomp h h1 (gr_src (gr_kid gg (by simp))) (tr_src (tr_kid tt (by simp))))
       fun _ _ _ _ h _ => ML.deref h
+  | _, _, _, _, _, .member h hmb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_one (isCtx_one _ _) (Nat.le_refl _)
+      (fun h1 => LowL.decomp h h1 (gr_src (gr_kid gg (by simp))) (tr_src (tr_kid tt (by simp))))
+      (fun _ _ _ _ h' _ => ML.member h' hmb)
+      (fun h0 => by subst h0; exact Decomp.ownL (.member (.src h) hmb) gg tt)
 
 theorem CalleeR.decomp : ∀ {e n code f n'}, CalleeR X e n code f n' → code ≠ [] → GE L a e → SrcT Y e →
     Decomp L a X G Y ρ m (.src e) n code (MCP X G n f n')
@@ -987,6 +1022,11 @@ theorem ML.decomp : ∀ {k n code p n'}, ML X G ρ m k n code p n' → code ≠ 
   | _, _, _, _, _, .deref h, hc, hg, ht =>
     dec_pass (isCtx_one _ _) (Nat.le_refl _) hc
       (fun h1 => MR.decomp h h1 (gr_kid hg (by simp)) (tr_kid ht (by simp))) fun _ _ _ _ h _ => ML.deref h
+  | _, _, _, _, _, .member h hmb, _, hg, ht =>
+    dec_one (isCtx_one _ _) (Nat.le_refl _)
+      (fun h1 => ML.decomp h h1 (gr_kid hg (by simp)) (tr_kid ht (by simp)))
+      (fun _ _ _ _ h' _ => ML.member h' hmb)
+      (fun h0 => by subst h0; exact Decomp.ownL (.member h hmb) hg ht)
 
 theorem MCallee.decomp : ∀ {k n code f n'}, MCallee X G ρ m k n code f n' → code ≠ [] → GR L a k → TR Y k →
     Decomp L a X G Y ρ m k n code (MCP X G n f n')

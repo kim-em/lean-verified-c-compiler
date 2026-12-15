@@ -280,7 +280,7 @@ theorem addr_items_sym {cs : List Target.Link.Component} {envRet : Kraken.Label}
 
 /-! ### The lowered global -/
 
-theorem global_init {T : Target} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T g = .ok y)
+theorem global_init {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y)
     (hst : g.status ≠ .declaration) : y.init = some ((g.init.map (·.flat)).getD #[.zeros y.size]) := by
   unfold Lower.global at h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
@@ -554,7 +554,8 @@ theorem dataImagePiece : DataImagePiece := by
     obtain ⟨y, hy, hgy⟩ := mem_of_global hU' hg (kept_of_def hst)
     obtain ⟨hyn, hysz, -, -⟩ := global_ok hgy
     have hyn' : y.size = n := by
-      have : C.sizeOf Target.x86_64_linux g.type.ty = some n := hn
+      have : C.objSize Target.x86_64_linux P.composites g.type.ty = some n := by
+        rw [← VerifiedCC.Proof.CStep.comps_of_unit (L := srcOf units) hPu]; exact hn
       rw [hysz] at this; cases this; rfl
     have hyi := global_init hgy hst
     have ht : Frontend.Typed1 P := by

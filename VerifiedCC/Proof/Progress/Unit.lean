@@ -117,12 +117,12 @@ theorem defFacts {P : Program} (h₁ : Typed1 P) (h₂ : Scoped1 P) {d : Functio
 theorem func_facts {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed1.func Target.x86_64_linux P d body = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
-    (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.sizeOf Target.x86_64_linux v.type.ty).isSome) ∧
+    (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites v.type.ty).isSome) ∧
       (pnames body ++ Typed1.blockVars body.body).Nodup ∧
       Typed1.stmt { P, vars } d.type.ret body.body = true := by
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hnames⟩, hsz⟩, -⟩, -⟩, -⟩, hbnd⟩, hst⟩, -⟩, -⟩ := h
-  exact ⟨hnames, fun v hv => (hsz v hv).1, by simpa [pnames] using hbnd, hst⟩
+  exact ⟨hnames, fun v hv => (hsz v hv).1.1, by simpa [pnames] using hbnd, hst⟩
 
 /-- `Typed1.func`: every `break` and `continue` of the body is inside a
 loop of it. -/

@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Frontend.Bounds1
 import VerifiedCC.Frontend.Typed1Facts
+import VerifiedCC.Proof.CStep.Size
 
 /-!
 # The lowering succeeds on the source domain
@@ -134,13 +135,12 @@ theorem findIdx?_lt {vars : List LocalVar} {y : String} {i : Nat} (h : vars.find
 theorem retFnPtr_slice {q : QualType} {τ : Slice1.Ty} (h : Slice1.QualType.slice? q = some τ) :
     retFnPtr q = false := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, -⟩
+  unfold retFnPtr
+  split
+  · rename_i heq
+    simp only [QualType.ty] at heq; subst heq
+    simp [Slice1.CType.slice?, Slice1.QualType.slice?] at ht
   · rfl
-  · cases hq : Slice1.QualType.slice? q' with
-    | none => simp [Slice1.CType.slice?, hq] at ht
-    | some τ'' =>
-      obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty hq
-      rcases ctype_slice ht' with ⟨_, -, rfl, rfl⟩ | ⟨q'', τ''', rfl, -⟩ <;> rfl
 
 /-- The result type of a function type of the slice is no pointer to a
 function. -/
@@ -160,12 +160,12 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
   unfold Lower.func
   dsimp only
   obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
-    (k := fun x : LocalVar × Nat => (x.2, x.1.align)) (f := fun (x : LocalVar × Nat) => do
+    (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites x.1)) (f := fun (x : LocalVar × Nat) => do
       let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
-          (VerifiedCC.C.sizeOf Target.x86_64_linux x.fst.type.ty)
-      pure ({ id := x.snd, size := size, align := x.fst.align, writable := !C.constObj x.fst.type } : SlotDecl))
+          (VerifiedCC.C.objSize Target.x86_64_linux P.composites x.fst.type.ty)
+      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, writable := !C.constObj x.fst.type } : SlotDecl))
     (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
-      obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1
+      obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1.1
       exact ⟨_, by rw [hsz']; rfl, rfl⟩
   rw [hslots]
   obtain ⟨params, hparams, hpm⟩ := ex_mapM_map (g := id)
@@ -211,7 +211,9 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody}
     rw [hsm] at this
     obtain ⟨x, hx, he⟩ := List.mem_map.mp this
     simp only [Prod.mk.injEq] at he
-    rw [← he.2]; simpa using (hsz x.1 (fst_mem_of_mem_zipIdx hx)).2
+    rw [← he.2]
+    have h := hsz x.1 (fst_mem_of_mem_zipIdx hx)
+    exact (VerifiedCC.Proof.CStep.localAlign_ok h.1.2 h.2.1).1
   · rw [hpids, hbody.2.1]
     refine List.nodup_append.mpr ⟨List.nodup_range', nodup_filterMap_findIdx (List.nodup_append.mp hbnd).2.1, ?_⟩
     intro a ha c hc' hac
@@ -275,7 +277,7 @@ theorem unit_ok {p : Program} (h : Frontend.Typed1 p) :
   have hf := h.funcs
   unfold Lower.unit
   dsimp only
-  obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux)
+  obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux p.composites)
     (l := p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol) fun g hg' => by
     obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2)
     exact ⟨_, by unfold Lower.global; rw [hsz]; rfl⟩

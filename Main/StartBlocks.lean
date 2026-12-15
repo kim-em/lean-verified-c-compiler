@@ -31,20 +31,21 @@ open VerifiedCC.Proof.Iface (lower_get_left lower_get_right kept mem_of_global g
 /-! ### The C side -/
 
 /-- Compatible types with the same qualifiers are `const` together (C11
-6.7.3p9: an array's qualifiers are its elements'; `C.qtCompat` compares
+6.7.3p9: an array's qualifiers are its elements'; `C.qtCompatIn` compares
 them). -/
-theorem constObj_compat {a b : QualType} (hq : a.quals = b.quals) (hc : C.tyCompat a.ty b.ty = true) :
+theorem constObj_compat {R : Nat → Nat → Bool} {a b : QualType} (hq : a.quals = b.quals)
+    (hc : C.tyCompatIn R a.ty b.ty = true) :
     C.constObj a = C.constObj b := by
   obtain ⟨t, q, w⟩ := a
   obtain ⟨t', q', w'⟩ := b
   simp only [QualType.quals] at hq
   subst hq
   simp only [QualType.ty] at hc
-  cases t <;> cases t' <;> simp [C.tyCompat] at hc <;> try rfl
+  cases t <;> cases t' <;> simp [C.tyCompatIn] at hc <;> try rfl
   rename_i e n e' n'
   obtain ⟨ta, qa, wa⟩ := e
   obtain ⟨tb, qb, wb⟩ := e'
-  simp only [C.qtCompat, Bool.and_eq_true] at hc
+  simp only [C.qtCompatIn, Bool.and_eq_true] at hc
   have hqc : qa.const = qb.const := by
     have h := hc.1.1
     obtain ⟨c1, v1, r1⟩ := qa
@@ -53,7 +54,7 @@ theorem constObj_compat {a b : QualType} (hq : a.quals = b.quals) (hc : C.tyComp
     cases c1 <;> cases c2 <;> cases v1 <;> cases v2 <;> cases r1 <;> cases r2 <;> decide
   simp only [C.constObj, hqc]
 
-theorem global_readOnly {T : Target} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T g = .ok y) :
+theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
     y.readOnly = (C.constObj g.type && (g.readOnly || g.status == .declaration)) := by
   unfold Lower.global at h
   obtain ⟨sz, -, h⟩ := bind_ok h
@@ -82,7 +83,7 @@ theorem global_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (h
 /-- A global of the lowered units is the lowering of an object of the unit. -/
 theorem global_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {G : Cfg.Unit} (hG : (lcs.map linearise)[u]? = some G)
     {y : Lc.Global} (hy : y ∈ G.globals) :
-    ∃ P g, ps[u]? = some P ∧ g ∈ P.globals.toList ∧ Lower.global Target.x86_64_linux g = .ok y := by
+    ∃ P g, ps[u]? = some P ∧ g ∈ P.globals.toList ∧ Lower.global Target.x86_64_linux P.composites g = .ok y := by
   obtain ⟨U, hU, rfl⟩ := gs_get_inv hG
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
   obtain ⟨g, hg, -, hgy⟩ := global_of_mem (lower_ok hlow).2.2 (y := y) hy
@@ -229,7 +230,8 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     have h2 := mem_objDecls hP hg'
     rw [hys] at h2
     have hc := hwf.sameObjType s hs _ hg _ h2
-    have he := constObj_compat hc.1 hc.2
+    obtain ⟨R, -, -, hc2⟩ := hc.2
+    have he := constObj_compat hc.1 hc2
     have hg0 : C.constObj g.type = false := by
       rw [hk] at hkw
       simp only [C.objKind, C.BlockKind.object.injEq, Bool.not_eq_true'] at hkw

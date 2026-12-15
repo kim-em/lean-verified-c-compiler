@@ -95,7 +95,7 @@ set_option hygiene false in
 macro_rules
   | `(tactic| plain_tac) => `(tactic| (intros; (try simp only [] at *); repeat (first
       | assumption | exact Plain.nil | exact Plain.instr _ | exact Plain.ite _ _ _
-      | exact lowR_plain ‹_› | exact lowL_plain ‹_› | exact calleeR_plain ‹_› | exact lowArgs_plain ‹_› | exact zeroR_plain ‹_› | exact condR_plain ‹_› | exact ptrAddR_plain ‹_› | exact offR_plain ‹_› | exact ptrTail_plain ‹_›
+      | exact lowR_plain ‹_› | exact lowL_plain ‹_› | exact calleeR_plain ‹_› | exact lowArgs_plain ‹_› | exact condR_plain ‹_› | exact ptrAddR_plain ‹_› | exact offR_plain ‹_› | exact ptrTail_plain ‹_›
       | exact Plain.cons (truthR_plain ‹_›) Plain.nil
       | apply Plain.append | refine Plain.cons (by trivial) ?_)))
 
@@ -143,21 +143,34 @@ theorem lowStep_plain {X : SCtx} {s n st n'} (h : LowStep X s n st n') : Plain (
   | some hl => rw [(lowR_plain hl).seqFlat]; exact lowR_plain hl
   | none => exact Plain.nil
 
-theorem zeroR_plain {base es off k n cs n'} (h : ZeroR base es off k n cs n') : Plain cs := by
-  induction h with
-  | nil => exact Plain.nil
-  | cons _ ho _ ih => exact ((offR_plain ho).append (Plain.instr _)).append ih
-
-theorem lowI_plain {X : SCtx} {s ty i n st n'} (h : LowI X s ty i n st n') : Plain (flatS st) := by
+/-- The lowered code of an initialisation step: instructions, and the
+loop of a zero initialisation (`ZeroL`), whose `exit` leaves it. -/
+theorem lowI_allOK {fn B} {X : SCtx} {s ty i n st n'} (h : LowI X s ty i n st n') : AllOK fn (flatS st) B := by
   cases h with
-  | store _ _ _ hl ho => exact Plain.seqPlain (((lowR_plain hl).append (offR_plain ho)).append (Plain.instr _))
-  | zero _ _ ho hz => exact Plain.seqPlain ((offR_plain ho).append (zeroR_plain hz))
+  | store _ _ _ hl ho => exact (Plain.seqPlain (((lowR_plain hl).append (offR_plain ho)).append (Plain.instr _))).allOK
+  | zero _ _ ho hz =>
+    rw [flatS_seqList, List.flatMap_append, (offR_plain ho).flatMap]
+    cases hz
+    · exact (offR_plain ho).allOK.append (AllOK.cons trivial AllOK.nil)
+    · exact (offR_plain ho).allOK.append (AllOK.cons trivial (AllOK.cons trivial AllOK.nil))
 
-theorem lowIs_plain {X : SCtx} {s ty steps n sts n'} (h : LowIs X s ty steps n sts n') :
-    Plain (sts.flatMap flatS) := by
+/-- The lowered code of a zero initialisation, of any number of elements. -/
+theorem zero_allOK {fn B} {s : SlotId} {off n co base n₁ es kk cs n₂}
+    (ho : OffR (.slot s) off n co base n₁) (hz : ZeroL base es kk n₁ cs n₂) :
+    AllOK fn (flatS (seqList (co ++ cs))) B := by
+  rw [flatS_seqList, List.flatMap_append, (offR_plain ho).flatMap]
+  cases hz
+  · exact (offR_plain ho).allOK.append (AllOK.cons trivial AllOK.nil)
+  · exact (offR_plain ho).allOK.append (AllOK.cons trivial (AllOK.cons trivial AllOK.nil))
+
+theorem lowIs_allOK {fn B} {X : SCtx} {s ty steps n sts n'} (h : LowIs X s ty steps n sts n') :
+    AllOK fn (sts.flatMap flatS) B := by
   induction h with
-  | nil => exact Plain.nil
-  | cons hi _ ih => rw [List.flatMap_cons]; exact (lowI_plain hi).append ih
+  | nil => exact AllOK.nil
+  | cons hi _ ih => rw [List.flatMap_cons]; exact (lowI_allOK hi).append ih
+  | zrun _ _ _ _ ho hz _ ih =>
+    rw [List.flatMap_cons]
+    exact (zero_allOK ho hz).append ih
 
 /-! ### Statements and continuations -/
 
@@ -181,7 +194,7 @@ theorem LowK.ctxOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) : Ctx
 theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B := by
   cases h with
   | expr hl => rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
-  | init _ _ hi => rw [flatS_seqList]; exact (lowIs_plain hi).allOK
+  | init _ _ hi => rw [flatS_seqList]; exact lowIs_allOK hi
   | @block _ xs _ _ ss _ _ hx _ =>
     refine AllOK.cons (fun s hs => ?_) AllOK.nil
     have : some s ∈ xs.toList.map X.E.slotOf := by rw [hx]; exact List.mem_map_of_mem hs
@@ -240,7 +253,7 @@ theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullR G rt X c k r n tail B)
   | forStep => exact AllOK.nil
   | ret _ hk => exact AllOK.cons (by trivial) (lowK_allOK hk hs)
   | init _ _ _ ho hi hk _ =>
-    exact ((offR_plain ho).append (Plain.instr _)).allOK.append ((lowIs_plain hi).allOK.append (lowK_allOK hk hs))
+    exact ((offR_plain ho).append (Plain.instr _)).allOK.append ((lowIs_allOK hi).append (lowK_allOK hk hs))
 
 theorem decR_allOK {fn X c k t code B} (h : DecR X c k t code B) : AllOK fn code B := by
   have hx : ∀ {K : Lc.Cont} {b : St}, AllOK fn ((if t then [] else [.exit 0]) : List St) (.loop b K) := by
@@ -284,16 +297,23 @@ theorem zeroRun_plain {G : Cfg.Ctx} {ρ mL rem mC} (h : ZeroRun G ρ mL rem mC) 
     exact Plain.cons trivial (ih ρ' mL' hst)
 
 /-- **The code a statement match runs** has its `exit`s and `scope`s
-`StOK`. -/
-theorem StR.allOK {fn G ρ X s k m S K m'} (h : StR G ρ X s k m S K m') (hs : SlotsDecl fn X.E) :
-    AllOK fn (cfg S K).1 (cfg S K).2 := by
+`StOK`; or the match is of the loop of a zero initialisation still to
+run (`StR.zeroS`), which has a step. -/
+theorem StR.allOK {fn G ρ X i s k m S K m'} (h : StR G ρ X i s k m S K m') (hs : SlotsDecl fn X.E) :
+    AllOK fn (cfg S K).1 (cfg S K).2 ∨
+      ∀ (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Lc.Act) (stk : List Lc.Frame),
+        a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk m') l t := by
   cases h with
-  | run hS hk hc _ => rw [hc]; exact (lowS_allOK hS (hk.ctxOK hs)).append (lowK_allOK hk hs)
-  | ahead hk _ hc _ => rw [hc]; exact lowK_block_allOK hk rfl _ rfl
-  | enter _ hk hc _ => rw [hc]; exact AllOK.cons (by trivial) (lowK_block_allOK hk rfl _ rfl)
-  | init _ hi hk hc _ => rw [hc]; exact (lowIs_plain hi).allOK.append (lowK_allOK hk hs)
+  | run hS hk hc _ => left; rw [hc]; exact (lowS_allOK hS (hk.ctxOK hs)).append (lowK_allOK hk hs)
+  | ahead hk _ hc _ => left; rw [hc]; exact lowK_block_allOK hk rfl _ rfl
+  | enter _ hk hc _ => left; rw [hc]; exact AllOK.cons (by trivial) (lowK_block_allOK hk rfl _ rfl)
+  | init _ hi hk hc _ => left; rw [hc]; exact (lowIs_allOK hi).append (lowK_allOK hk hs)
   | zero _ hi hk hc hz =>
-    rw [hc]; exact ((zeroRun_plain hz).allOK.append (lowIs_plain hi).allOK).append (lowK_allOK hk hs)
+    left; rw [hc]; exact ((zeroRun_plain hz).allOK.append (lowIs_allOK hi)).append (lowK_allOK hk hs)
+  | zeroS _ hi hk hz _ =>
+    cases hz with
+    | done hc _ _ => left; rw [hc]; exact (lowIs_allOK hi).append (lowK_allOK hk hs)
+    | step _ hex _ _ => right; exact hex
 
 /-- **The expression match's code has a next step** (the `codeOK` of
 `ExprFacts`). -/

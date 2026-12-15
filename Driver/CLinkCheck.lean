@@ -25,21 +25,124 @@ namespace Driver.CLinkCheck
 open VerifiedCC.C CFrontend CFrontend.Ast
 
 /-- `C.DeclTypeOK`, decided. -/
-def declTypeOKB (T : Target) (t : CType) : Bool :=
-  (sizeOf T t).isSome ||
+def declTypeOKB (T : Target) (cs : Array Composite) (t : CType) : Bool :=
+  (objSize T cs t).isSome ||
     match t with
     | .array e .incomplete => (scalarSize T e.ty).isSome
     | _ => false
 
-theorem declTypeOKB_sound {T : Target} {t : CType} (h : declTypeOKB T t = true) : DeclTypeOK T t := by
+theorem declTypeOKB_sound {T : Target} {cs : Array Composite} {t : CType}
+    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := by
   unfold declTypeOKB at h
   unfold DeclTypeOK
-  cases hs : (sizeOf T t).isSome
+  cases hs : (objSize T cs t).isSome
   · simp only [hs, Bool.false_or] at h
     right
     match t, h with
     | .array e .incomplete, h => exact ⟨e, rfl, h⟩
   · exact .inl rfl
+
+/-! ### Compatibility across units, decided
+
+`C.Linked.CompatBy` asks for a relation between two units' composite
+tables that relates only member-by-member compatible entries. The
+checker builds the candidate: the pairs of entries a parallel walk of
+the two types meets where both name a structure or union (`tyPairs`),
+closed under the pairs of their members' types (`closure`); then checks
+that every pair in it matches (`compMatch`, with the candidate for the
+members' pairs), and within one unit that it relates each entry only to
+itself. That check alone makes the candidate a witness
+(`compatB_sound`); how it was built matters only for completeness. -/
+
+mutual
+/-- The pairs of entries (unit `u₁`'s, unit `u₂`'s) at which a parallel
+walk of two types meets a structure or union in both: those
+`tyCompatIn` asks its relation of. -/
+def tyPairs : CType → CType → List (Nat × Nat)
+  | .pointer a, .pointer b => qtPairs a b
+  | .array a _, .array b _ => qtPairs a b
+  | .function f, .function g => funPairs f g
+  | .composite a, .composite b => [(a, b)]
+  | _, _ => []
+  termination_by structural t => t
+
+def qtPairs : QualType → QualType → List (Nat × Nat)
+  | .mk t _ _, .mk t' _ _ => tyPairs t t'
+  termination_by structural q => q
+
+def funPairs : FunType → FunType → List (Nat × Nat)
+  | .mk r ps _ _, .mk r' ps' _ _ => qtPairs r r' ++ paramsPairs ps ps'
+  termination_by structural f => f
+
+def paramsPairs : List QualType → List QualType → List (Nat × Nat)
+  | q :: qs, q' :: qs' => qtPairs q q' ++ paramsPairs qs qs'
+  | _, _ => []
+  termination_by structural qs => qs
+end
+
+/-- The pairs of entries the members of entries `a` and `b` lead to. -/
+def memberPairs (cs₁ cs₂ : Array Composite) (p : Nat × Nat) : List (Nat × Nat) :=
+  match cs₁[p.1]?, cs₂[p.2]? with
+  | some c, some c' => (c.members.toList.zip c'.members.toList).flatMap fun mm => qtPairs mm.1.type mm.2.type
+  | _, _ => []
+
+/-- The pairs reachable from `frontier` through `memberPairs`, with
+`seen`, in at most `rounds` rounds (each adds a pair not seen, so
+`cs₁.size * cs₂.size + 1` rounds reach the closure of pairs of entries;
+a pair of no entries leads nowhere). -/
+def closure (cs₁ cs₂ : Array Composite) : Nat → List (Nat × Nat) → List (Nat × Nat) → List (Nat × Nat)
+  | 0, seen, frontier => seen ++ frontier
+  | _ + 1, seen, [] => seen
+  | rounds + 1, seen, frontier@(_ :: _) =>
+    let seen' := seen ++ frontier
+    closure cs₁ cs₂ rounds seen' (((frontier.flatMap (memberPairs cs₁ cs₂)).filter fun p => !seen'.contains p).eraseDups)
+
+/-- The relation of a list of pairs. -/
+def relOf (cl : List (Nat × Nat)) (a b : Nat) : Bool := cl.contains (a, b)
+
+/-- A pair of the candidate relation `R` matches (`C.compMatch`). -/
+def pairOK (cs₁ cs₂ : Array Composite) (R : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
+  match cs₁[p.1]?, cs₂[p.2]? with
+  | some c, some c' => compMatch R c c'
+  | _, _ => false
+
+/-- The candidate relation for the check `P`, from the pairs `init` its
+types meet. -/
+def candidate (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat)) : List (Nat × Nat) :=
+  closure (L.comps u₁) (L.comps u₂) ((L.comps u₁).size * (L.comps u₂).size + 1) [] init.eraseDups
+
+/-- `C.Linked.CompatBy`, checked of the candidate. -/
+def compatB (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) : Bool :=
+  (candidate L u₁ u₂ init).all (pairOK (L.comps u₁) (L.comps u₂) (relOf (candidate L u₁ u₂ init))) &&
+    (u₁ != u₂ || (candidate L u₁ u₂ init).all fun p => p.1 == p.2) &&
+    P (relOf (candidate L u₁ u₂ init))
+
+theorem compatB_sound {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)} {P : (Nat → Nat → Bool) → Bool}
+    (h : compatB L u₁ u₂ init P = true) : L.CompatBy u₁ u₂ P := by
+  unfold compatB at h
+  generalize candidate L u₁ u₂ init = cl at h
+  simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  refine ⟨relOf cl, fun a b hab => ?_, fun he a b hab => ?_, h3⟩
+  · have hm : (a, b) ∈ cl := by simpa [relOf] using hab
+    have := h1 _ hm
+    unfold pairOK at this
+    split at this
+    · rename_i c c' hc hc'
+      exact ⟨c, c', hc, hc', this⟩
+    · cases this
+  · have hm : (a, b) ∈ cl := by simpa [relOf] using hab
+    rcases h2 with h2 | h2
+    · exact absurd he h2
+    · exact h2 _ hm
+
+/-- `C.Linked.CompatTy`, decided (soundly). -/
+def compatTyB (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Bool :=
+  compatB L u₁ u₂ (tyPairs t₁ t₂) (tyCompatIn · t₁ t₂)
+
+theorem compatTyB_sound {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType} (h : compatTyB L u₁ u₂ t₁ t₂ = true) :
+    L.CompatTy u₁ u₂ t₁ t₂ :=
+  compatB_sound h
 
 /-- The number of bytes `initItemBytes` gives for an item, without
 building them: a zero run's length is its count, so a large tentative
@@ -83,14 +186,14 @@ lengths (`itemLen`), in time linear in the number of items, not in the
 object's size: a tentative definition's zeros and an initialiser's zero
 runs are not expanded (PR 21's fifth review). -/
 def initOKB (L : Linked) (d : Nat × GlobalVar) : Bool :=
-  match sizeOf L.target d.2.type.ty with
+  match objSize L.target (L.comps d.1) d.2.type.ty with
   | some n => match d.2.init with
     | some i => (i.flat.toList.mapM (itemLen L d.1)).map List.sum == some n
     | none => true
   | none => true
 
 theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = true) :
-    ∀ n, sizeOf L.target d.2.type.ty = some n → ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n := by
+    ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n := by
   intro n hn
   unfold initOKB at h
   rw [hn] at h
@@ -115,14 +218,21 @@ def symOK (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
-    decide (d.2.type.quals = d'.2.type.quals) && tyCompat d.2.type.ty d'.2.type.ty) &&
-  (L.funDecls s).all (fun d => (L.funDecls s).all fun d' => tyCompat (.function d.2.type) (.function d'.2.type)) &&
+    decide (d.2.type.quals = d'.2.type.quals) && compatTyB L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
+  (L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
+    compatTyB L d.1 d'.1 (.function d.2.type) (.function d'.2.type)) &&
   (L.funDefs s).all (fun d => !(d.2.2.knr || !d.2.1.type.prototyped) ||
     (L.funDecls s).all fun d' => !d'.2.type.prototyped ||
-      (!d'.2.type.variadic && paramsCompat d'.2.type.params (d.2.2.params.toList.map (·.incoming)))) &&
+      (!d'.2.type.variadic &&
+        compatB L d'.1 d.1 (paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+          (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming))))) &&
   (s.unit.isNone || (L.objDefs s).length + (L.funDefs s).length == 1) &&
-  (L.objDecls s).all (fun d => declTypeOKB L.target d.2.type.ty) &&
-  (L.objDefs s).all (fun d => (sizeOf L.target d.2.type.ty).isSome) &&
+  (L.objDecls s).all (fun d => declTypeOKB L.target (L.comps d.1) d.2.type.ty) &&
+  (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) d.2.type.ty).isSome) &&
+  (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
+    match objSize L.target (L.comps d.1) d.2.type.ty, objSize L.target (L.comps d'.1) d'.2.type.ty with
+    | some n, some n' => n == n'
+    | _, _ => true) &&
   (L.objDecls s).all (fun d => !d.2.threadLocal) &&
   (L.objDecls s).all (fun d => decide (d.2.attrs = {})) &&
   (L.funDecls s).all (fun d => decide (d.2.attrs = {})) &&
@@ -142,24 +252,28 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
     (∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s, L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)) ∧
     (∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) → ∀ d' ∈ L.funDecls s,
       d'.2.type.prototyped = true →
-        d'.2.type.variadic = false ∧ paramsCompat d'.2.type.params (d.2.2.params.toList.map (·.incoming)) = true) ∧
+        d'.2.type.variadic = false ∧
+          L.CompatBy d'.1 d.1 (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming)))) ∧
     (s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1) ∧
-    (∀ d ∈ L.objDecls s, DeclTypeOK L.target d.2.type.ty) ∧
-    (∀ d ∈ L.objDefs s, (sizeOf L.target d.2.type.ty).isSome) ∧
+    (∀ d ∈ L.objDecls s, DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
+    (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
+    (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
+      objSize L.target (L.comps d.1) d.2.type.ty = some n →
+      objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n') ∧
     (∀ d ∈ L.objDecls s, d.2.threadLocal = false) ∧
     (∀ d ∈ L.objDecls s, d.2.attrs = {}) ∧
     (∀ d ∈ L.funDecls s, d.2.attrs = {}) ∧
     (∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly) ∧
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
-    (∀ d ∈ L.objDefs s, ∀ n, sizeOf L.target d.2.type.ty = some n →
+    (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
       ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) := by
   simp only [symOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩ := h
-  refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => h4 d hd d' hd', ?_, ?_,
-    fun d hd => declTypeOKB_sound (h7 d hd), h8, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩ := h
+  refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
+    fun d hd => declTypeOKB_sound (h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
     fun d hd => initOKB_sound (h14 d hd)⟩
   · simpa [Bool.or_eq_true, List.isEmpty_iff] using h2
-  · exact h3 d hd d' hd'
+  · exact ⟨(h3 d hd d' hd').1, compatTyB_sound (h3 d hd d' hd').2⟩
   · intro d hd hk d' hd' hp
     have h := h5 d hd
     have hk' : (d.2.2.knr || !d.2.1.type.prototyped) = true := by
@@ -167,11 +281,15 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
     simp only [hk', Bool.not_true, Bool.false_or, List.all_eq_true] at h
     have := h d' hd'
     simp only [hp, Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true'] at this
-    exact this
+    exact ⟨this.1, compatB_sound this.2⟩
   · intro hu
     rcases (by simpa [Bool.or_eq_true] using h6 : s.unit = none ∨ _) with hn | hn
     · simp [hn] at hu
     · exact hn
+  · intro d hd d' hd' n n' hn hn'
+    have := hz d hd d' hd'
+    rw [hn, hn'] at this
+    simpa using this
 
 /-- **Soundness**: a set of units `wfCheck` accepts links (`C.Linked.WF`). -/
 theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
@@ -183,7 +301,8 @@ theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
     fun s m => (k s m).2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
 not link, if they do not (`wfCheck`); the message names the first

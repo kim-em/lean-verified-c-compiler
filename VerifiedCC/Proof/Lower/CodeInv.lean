@@ -690,10 +690,26 @@ theorem linv_deref {e ty c l} (ih : RInv X e) : LInv X (.mk (.deref e) ty c l) :
   subst hv
   exact ⟨code, hem, .deref hl⟩
 
-theorem linv_other {n ty c l} (h₁ : ∀ x, n ≠ .var (.local x)) (h₂ : ∀ g, n ≠ .var (.global g))
-    (h₃ : ∀ e, n ≠ .deref e) : LInv X (.mk n ty c l) := by
+theorem linv_member {e c i ty cat l} (ih : LInv X e) : LInv X (.mk (.member e c i) ty cat l) := by
   intro s a s' h
-  rw [lvalue, lvalueNode.eq_4 X n h₁ h₂ h₃] at h
+  rw [lvalue, lvalueNode] at h
+  obtain ⟨base, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨code, hem, hl⟩ := ih _ _ _ h₁
+  split at k₁
+  · rename_i mb hmb
+    obtain ⟨x, s₂, h₂, k₂⟩ := run_bind k₁
+    obtain ⟨rfl, hn₂, ho₂⟩ := run_fresh h₂
+    obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+    obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
+    obtain ⟨rfl, rfl⟩ := run_pure k₃
+    refine ⟨_, hem.trans (Em.push (by rw [ho₃, ho₂])), ?_⟩
+    rw [hn₃, hn₂]; exact .member hl hmb
+  · exact (run_fail k₁).elim
+
+theorem linv_other {n ty c l} (h₁ : ∀ x, n ≠ .var (.local x)) (h₂ : ∀ g, n ≠ .var (.global g))
+    (h₃ : ∀ e, n ≠ .deref e) (h₄ : ∀ e c i, n ≠ .member e c i) : LInv X (.mk n ty c l) := by
+  intro s a s' h
+  rw [lvalue, lvalueNode.eq_5 X n h₁ h₂ h₃ h₄] at h
   exact (run_fail h).elim
 
 theorem ainv_nil : AInv X [] := by
@@ -780,32 +796,58 @@ theorem lvalue_inv : ∀ e : Ast.Expr, LInv X e
   | .mk (.var (.global _)) _ _ _ => linv_global
   | .mk (.deref e) _ _ _ => linv_deref (rvalue_inv e)
   | .mk (.intConst _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.floatConst _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.stringLit _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.conv _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.unary _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.logNot _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.arith _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.cmp _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.ptrAdd _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.ptrDiff _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.logAnd _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.logOr _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.cond _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.comma _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.addrOf _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
-  | .mk (.member _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.member e _ _) _ _ _ => linv_member (lvalue_inv e)
   | .mk (.bitField _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.assign _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.compoundAssign _ _ _ _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.ptrCompoundAssign _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.incDec _ _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.ptrIncDec _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.call _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.builtin _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.vaArg _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.compoundLit _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
   | .mk (.stmtExpr _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ h; cases h)
+    (by intro _ _ _ h; cases h)
 
 theorem args_inv : ∀ args : Array Ast.Expr, AInv X args.toList
   | ⟨es⟩ => list_inv es

@@ -336,6 +336,11 @@ inductive ML : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
   | src {e n code a n'} : LowL X e n code a n' → ML (.src e) n code a n'
   | loc {p fp n a n'} : a.eval G ρ = some (.ptr p) → ReadsBelow n' a → n ≤ n' → ML (.loc p fp) n [] a n'
   | deref {e ty k n code p n₁} : MR k n code (some ⟨.ptr, p⟩) n₁ → ML (.op (.deref e) ty [k]) n code p n₁
+  /-- A member: its object's designator, then the `ptrAdd` of its offset
+  (which runs with C's `Red.member`). -/
+  | member {e c i ty k n code p n₁ mb} : ML k n code p n₁ → C.memberOf X.P.composites c i = some mb →
+      ML (.op (.member e c i) ty [k]) n (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)])
+        (.temp ⟨n₁⟩) (n₁ + 1)
 
 /-- The callee of a call. -/
 inductive MCallee : C.RExpr → Nat → List St → Callee → Nat → Prop
@@ -423,6 +428,7 @@ theorem ML.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .src h, _, _ => .src h
   | _, _, _, _, _, .loc hv hr hn, _, ha => .loc (by rw [← eval_agree ha _ hr]; exact hv) hr hn
   | _, _, _, _, _, .deref h, hc, ha => .deref (MR.done h hc ha)
+  | _, _, _, _, _, .member .., hc, _ => by simp at hc
 end
 
 
@@ -592,6 +598,10 @@ theorem ML.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
   | _, _, _, _, _, .deref h => by
     obtain ⟨h₁, h₂, h₃⟩ := MR.bounds h
     exact ⟨h₁, h₂, h₃ _ rfl⟩
+  | _, _, _, _, _, .member h _ => by
+    obtain ⟨h₁, h₂, -⟩ := ML.bounds h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)),
+      .temp (by omega)⟩
 
 theorem MCallee.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     ∀ {e n code c n'}, MCallee X G ρ m e n code c n' →

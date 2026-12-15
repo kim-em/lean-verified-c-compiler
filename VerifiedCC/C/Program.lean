@@ -32,6 +32,13 @@ structure Linked where
   target : Target
   units : List Program
 
+/-- The composite table of unit `u` (its structures and unions, which
+its types name by index). -/
+def Linked.comps (L : Linked) (u : Nat) : Array Composite :=
+  match L.units[u]? with
+  | some P => P.composites
+  | none => #[]
+
 /-- A symbol of the linked program: one with external linkage is global
 (`unit = none`); one with internal or no linkage belongs to its unit (C11
 6.2.2: the same identifier with internal linkage in two units denotes two
@@ -226,22 +233,48 @@ def initBytes (L : Linked) (u : Nat) (g : GlobalVar) (size : Nat) : Option (List
   | some i => (i.flat.toList.mapM (initItemBytes L u)).map List.flatten
   | none => some (List.replicate size (.int 0))
 
+/-- `R` relates entries of unit `u₁`'s composite table to entries of unit
+`u₂`'s only when they are compatible structure or union types, member by
+member (`compMatch`, C11 6.2.7p1), with `R` for the entries their members
+name: compatibility of recursive types (`struct node { struct node
+*next; }`) is the largest such relation, so any one shows it. -/
+def Linked.CompRel (L : Linked) (u₁ u₂ : Nat) (R : Nat → Nat → Bool) : Prop :=
+  ∀ a b, R a b = true → ∃ c c', (L.comps u₁)[a]? = some c ∧ (L.comps u₂)[b]? = some c' ∧ compMatch R c c' = true
+
+/-- A compatibility check `P` of the types of unit `u₁` against those of
+unit `u₂` holds for a relation of their composite tables' entries
+(`CompRel`); within one unit (`u₁ = u₂`), the relation relates an entry
+only to itself (a unit's table has one entry per structure or union
+type, so two entries are two types, C11 6.7.2.3p5). -/
+def Linked.CompatBy (L : Linked) (u₁ u₂ : Nat) (P : (Nat → Nat → Bool) → Bool) : Prop :=
+  ∃ R, L.CompRel u₁ u₂ R ∧ (u₁ = u₂ → ∀ a b, R a b = true → a = b) ∧ P R = true
+
 /-- `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it, are
-compatible types (C11 6.2.7p1; `tyCompat`): typedef spellings ignored,
-qualifiers of nested types compared. The units are arguments, so that
-types naming table entries (enumerations, structures and unions, whose
-indices are per unit) can be compared through the entries; this has the
-shape of the milestone-4 branch's `Linked.SameTy` (a type identity over
-per-unit type environments), and is to be merged with it as its
-compatibility generalisation. -/
-def Linked.CompatTy (_L : Linked) (_u₁ _u₂ : Nat) (t₁ t₂ : CType) : Prop := tyCompat t₁ t₂ = true
+compatible types (C11 6.2.7p1; `tyCompatIn`): typedef spellings ignored,
+qualifiers of nested types compared, and structures and unions compared
+member by member through the units' tables (`CompatBy`). -/
+def Linked.CompatTy (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
+  L.CompatBy u₁ u₂ (tyCompatIn · t₁ t₂)
+
+/-- A compatibility check that relates no entries (of types naming no
+structure or union) holds. -/
+theorem Linked.compatBy_none {L : Linked} {u₁ u₂ : Nat} {P : (Nat → Nat → Bool) → Bool}
+    (h : P (fun _ _ => false) = true) : L.CompatBy u₁ u₂ P :=
+  ⟨fun _ _ => false, fun _ _ h => (nomatch h), by first | exact ⟨fun _ _ _ h => (nomatch h), h⟩ | exact h⟩
+
+/-- Types naming no structure or union are compatible if they are with
+the empty relation (`decide` shows it). -/
+theorem Linked.compatTy_none {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
+    (h : tyCompatIn (fun _ _ => false) t₁ t₂ = true) : L.CompatTy u₁ u₂ t₁ t₂ :=
+  Linked.compatBy_none h
 
 /-- A type an object may be declared with: one of the slice (with a
-size), or an array of unknown length of scalars (C11 6.7.6.2p4, an
+size, `objSize`, structures and unions of its unit's table `cs`
+included), or an array of unknown length of scalars (C11 6.7.6.2p4, an
 incomplete type, completed by another declaration or by the
 environment's definition). -/
-def DeclTypeOK (T : Target) (t : CType) : Prop :=
-  (sizeOf T t).isSome ∨ ∃ e, t = .array e .incomplete ∧ (scalarSize T e.ty).isSome
+def DeclTypeOK (T : Target) (cs : Array Composite) (t : CType) : Prop :=
+  (objSize T cs t).isSome ∨ ∃ e, t = .array e .incomplete ∧ (scalarSize T e.ty).isSome
 
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
@@ -272,16 +305,25 @@ structure Linked.WF (L : Linked) : Prop where
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
-      d'.2.type.variadic = false ∧ paramsCompat d'.2.type.params (d.2.2.params.toList.map (·.incoming)) = true
+      d'.2.type.variadic = false ∧
+        L.CompatBy d'.1 d.1 (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
   /-- A symbol with internal (or no) linkage that the program uses is
   defined in its own unit (C11 6.9p3): the environment cannot define it,
   so `static int f(void);` called but never defined does not link. -/
   localDef : ∀ s ∈ L.syms, s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1
-  /-- Objects are declared with a type of the slice: a scalar, or a
-  one-dimensional array of scalars, of fixed length or (for a
-  declaration) incomplete; a definition's type is complete. -/
-  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, DeclTypeOK L.target d.2.type.ty
-  defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (sizeOf L.target d.2.type.ty).isSome
+  /-- Objects are declared with a type of the slice: a scalar, a
+  structure or union, or a one-dimensional array of either, of fixed
+  length, or (for a declaration) an array of scalars of unknown length;
+  a definition's type is complete. -/
+  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, DeclTypeOK L.target (L.comps d.1) d.2.type.ty
+  defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome
+  /-- The declarations of an object that have a size agree on it (C11
+  6.2.7p2: they have compatible types, which have one layout, as
+  `compMatch` asks of structures and unions; stated of the sizes the
+  units' tables give, which the proofs use). -/
+  sameSize : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
+    objSize L.target (L.comps d.1) d.2.type.ty = some n →
+    objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n'
   /-- No thread-local objects, no symbol attributes (weak, alias, section,
   visibility), and no inline-only function definitions (C11 6.7.4p7). -/
   noTls : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.threadLocal = false
@@ -294,7 +336,7 @@ structure Linked.WF (L : Linked) : Prop where
   units are undefined). -/
   alignDef : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align
   /-- Every defined object's initialiser is in the slice, and covers it. -/
-  initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, sizeOf L.target d.2.type.ty = some n →
+  initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
     ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n
 
 /-! ### The startup state -/
@@ -340,12 +382,12 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       blk.owner = .unit → blk.size = 1 → blk.align = 1 → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
       blk.owner = .env → blk.size = 1 → blk.align = 1 → InitBlock L s blk
-  | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → sizeOf L.target g.type.ty = some n →
+  | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
       blk.kind = objKind g.type → blk.owner = .unit →
       (∀ i, blk.contents i = bs.getD i .undef) → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
-      (∀ d ∈ L.objDecls s, ∀ n, sizeOf L.target d.2.type.ty = some n → blk.size = n) →
+      (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
       (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
         0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →

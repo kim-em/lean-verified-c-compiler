@@ -219,12 +219,27 @@ def keptPart (a : Act) (keep : List BlockId) : List PathFrame → Cont → Cont 
     | none => (k, .block xs :: fs)
 
 /-- The offset and type of the subobject at `path` of an object of type
-`ty`. In the slice the only subobjects are the elements of a
-one-dimensional array (C11 6.2.5p20, 6.5.2.1p2). -/
-def subobject (T : Target) : QualType → List SubobjectStep → Option (Nat × QualType)
+`ty`, with the unit's composite table `cs`: an element of a
+one-dimensional array (C11 6.2.5p20, 6.5.2.1p2: element `i` is `i`
+elements' size from the start), or a member of a structure or union, at
+the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
+of that. A bit-field member is not a subobject here: its initialisation
+is a bit-field write, outside the slice. -/
+def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × QualType)
   | ty, [] => some (0, ty)
-  | .mk (.array q (.fixed n)) _ _, [.element i] =>
-      if i < n then (scalarSize T q.ty).map fun sz => (i * sz, q) else none
+  | .mk (.array q (.fixed n)) _ _, .element i :: rest =>
+      if i < n then
+        match elemSize T cs q.ty, subobject T cs q rest with
+        | some sz, some (o, t) => some (i * sz + o, t)
+        | _, _ => none
+      else none
+  | .mk (.composite c) _ _, .member c' i :: rest =>
+      if c' = c then
+        match memberOf cs c i with
+        | some mb => if mb.bitField.isNone then
+            (subobject T cs mb.type rest).map fun (o, t) => (mb.offset + o, t) else none
+        | none => none
+      else none
   | _, _ => none
 
 /-- Call-stack frames. -/
@@ -306,18 +321,42 @@ section Semantics
 
 variable (L : Linked) (E : EnvSpec)
 
+/-- The alignment of the block of an automatic object: the frontend's,
+or for an array of at least 16 bytes at least 16 (System V AMD64 ABI
+§3.1.2: "a local or global array variable of length at least 16 bytes
+... always has alignment of at least 16 bytes"; the frontend raises a
+global array's itself, and the lowering's slots take this one). -/
+def localAlign (T : Target) (cs : Array Composite) (lv : LocalVar) : Nat :=
+  match lv.type.ty, objSize T cs lv.type.ty with
+  | .array _ _, some n => if 16 ≤ n then max lv.align 16 else lv.align
+  | _, _ => lv.align
+
+/-- A structure or union, or an array of them (`Step.initAgg`). -/
+def holdsComp : CType → Bool
+  | .composite _ => true
+  | .array (.mk (.composite _) _ _) _ => true
+  | _ => false
+
+/-- The initialisation steps of an object of type `ty`, as the lowering
+runs them: for a structure or union, or an array of them, the zeroing of
+the whole object that `Step.initAgg` makes first, then the frontend's
+steps. -/
+def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
+  (if holdsComp ty.ty then [.zero #[]] else []) ++ steps.toList
+
 /-- Allocate the automatic objects `xs` of a block (C11 6.2.4p6: each
 entry creates new instances, with indeterminate values, 6.7.9p10). An
 object that no placement can hold is undefined, as an explicit
 restriction of the supported domain ("object too large to place", the
-spike's rule). A `const` object's block is read-only (`localKind`). -/
+spike's rule). A `const` object's block is read-only (`localKind`); its
+alignment is `localAlign`'s. -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
-  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → sizeOf L.target lv.type.ty = some n →
-      (∃ pl, Mem.Consistent (m.alloc n lv.align (localKind lv.type)).1 pl) →
-      AllocLocals (a.bind x (m.alloc n lv.align (localKind lv.type)).2) (m.alloc n lv.align (localKind lv.type)).1
-        xs a' m' bs →
-      AllocLocals a m (x :: xs) a' m' ((m.alloc n lv.align (localKind lv.type)).2 :: bs)
+  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
+      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).1 pl) →
+      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).2)
+        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).1 xs a' m' bs →
+      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).2 :: bs)
 
 /-- A jump enters the frames `fs` (outermost first) on top of `k`, the
 continuation of the construct it jumps into: every block on the way in
@@ -402,7 +441,8 @@ parameter types), as for a K&R definition of the units
 def ExtTypeOK (L : Linked) (u u' : Nat) (fty : FunType) (argTys : List CType) (vs : List Val) (t : FunType)
     (knr : Bool) : Prop :=
   L.CompatTy u' u (.function t) (.function fty) ∧
-    (t.prototyped = true → ArgsOK L.target (!fty.prototyped && knr) t.variadic argTys (t.params.map (·.ty)) vs)
+    (t.prototyped = true →
+      ArgsOK L.target (L.CompatTy u u') (!fty.prototyped && knr) t.variadic argTys (t.params.map (·.ty)) vs)
 
 /-- The call from unit `u` through `fty` of the environment's function
 `sym` matches the function's definition: its type `t`, and whether it is
@@ -460,7 +500,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       L.funDefIn u sym = some (d, body) → L.CompatTy u a.unit (.function d.type) (.function fty) →
-      ArgsOK L.target (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty)) vs →
       (∀ v ∈ vs, Passable m v) →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
@@ -557,28 +597,43 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt (.block xs body) k a stk m) none (.stmt .null (.seq body.toList (.endBlock bs k)) a' stk m')
   /-- A block whose objects cannot be placed (explicit restriction). -/
   | blockUB {xs body k a stk m} :
-      (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (sizeOf L.target lv.type.ty).isSome) →
+      (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) lv.type.ty).isSome) →
       (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.stmt (.block xs body) k a stk m) none .wrong
   /-- The initialisation of an automatic object at its declaration (C11
   6.8p3, 6.7.9): its steps, which initialise disjoint subobjects. The
   evaluations of an initialiser list are indeterminately sequenced
   (6.7.9p23), so the steps are taken in any order, each value stored into
   its own subobject (`initStore`, `initZero`). -/
-  | initS {x steps k a stk m b lv} : a.locals x = some b → a.localVar x = some lv →
+  | initS {x steps k a stk m b lv} : a.locals x = some b → a.localVar x = some lv → holdsComp lv.type.ty = false →
       Step (.stmt (.init x steps) k a stk m) none (.stmt .null (.initRest b lv.type steps.toList k) a stk m)
+  /-- The initialisation of a structure or union, or an array of them,
+  first sets every byte of the object to zero, then takes its steps as
+  `initS` does. The steps initialise the members (6.7.9p21: those not
+  explicitly initialised implicitly, as zero steps); the other bytes,
+  padding (6.2.6.1p6) and, for a union, those of other members than the
+  initialised one (6.2.6.1p7), take unspecified values, and zero is the
+  value this semantics chooses, so that reading them through another
+  member of a union is no use of an indeterminate value (and so not
+  undefined, `Step.condUB`), as C17 has it. -/
+  | initAgg {x steps k a stk m b lv n blk} : a.locals x = some b → a.localVar x = some lv →
+      holdsComp lv.type.ty = true → objSize L.target (L.comps a.unit) lv.type.ty = some n →
+      m.blocks b = some blk → blk.alive → n ≤ blk.size →
+      Step (.stmt (.init x steps) k a stk m) none
+        (.stmt .null (.initRest b lv.type steps.toList k) a stk
+          (m.update b (Mem.setBytes blk 0 (List.replicate n (.int 0)))))
   | initNil {b ty k a stk m} : Step (.stmt .null (.initRest b ty [] k) a stk m) none (.stmt .null k a stk m)
   /-- Evaluate any remaining initialiser, then store its value into its
   subobject. -/
   | initStore {b ty steps i path e k a stk m off sty} : steps[i]? = some (.store path e) →
-      subobject L.target ty path.toList = some (off, sty) →
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.expr (.src e) (.init b off sty) (.initRest b ty (steps.eraseIdx i) k) a stk m)
   /-- Zero initialisation of a subobject (C11 6.7.9p10): every byte
   zero, which is arithmetic zero and, on this target, the null pointer
   (psABI: the null pointer is all zero bits). -/
   | initZero {b ty steps i path k a stk m off sty n blk} : steps[i]? = some (.zero path) →
-      subobject L.target ty path.toList = some (off, sty) →
-      sizeOf L.target sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
+      objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
           (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))))

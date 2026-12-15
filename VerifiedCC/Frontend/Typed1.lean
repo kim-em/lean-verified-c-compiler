@@ -85,7 +85,8 @@ def tyOf (e : Expr) : Option Ty := QualType.slice? e.ty
 /-- `e` has the slice type `int`. -/
 def isInt (e : Expr) : Bool := tyOf e == some (.int .int)
 
-/-- `e` has a slice pointer type. -/
+/-- `e` has a slice pointer type (to a slice type, or to a structure or
+union). -/
 def isPtr (e : Expr) : Bool :=
   match tyOf e with
   | some (.ptr _) => true
@@ -202,6 +203,15 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
     | none => false
   | _ => false
 
+/-- The member `i` of the structure or union `c` of the unit exists, at
+an offset below `2 ^ 62` (the lowering adds it to the address of the
+structure as a 64-bit offset; `Slice1.checkComps` rejects a larger one,
+an implementation limit as `Bounds1`'s bound of objects). -/
+def memberOk (X : Ctx) (c i : Nat) : Bool :=
+  match C.memberOf X.P.composites c i with
+  | some mb => decide (mb.offset < 2 ^ 62)
+  | none => false
+
 mutual
 /-- The typing facts of an expression (the node at its type). -/
 def expr (X : Ctx) : Expr → Bool
@@ -262,6 +272,7 @@ def lvalue (X : Ctx) : Expr → Bool
   | .mk (.var (.local x)) _ _ _ => (X.varTy x).isSome
   | .mk (.var (.global s)) _ _ _ => (C.declLinkage X.P s).isSome
   | .mk (.deref e) _ _ _ => expr X e && isPtr e
+  | .mk (.member e c i) _ _ _ => lvalue X e && decide (e.cat = .lvalue) && memberOk X c i
   | _ => false
 
 /-- The callee of a call: a named function the unit declares. -/
@@ -276,15 +287,25 @@ def argList (X : Ctx) : List Expr → List QualType → Bool
   | _, _ => false
 end
 
+/-- The subobject at offset `off`, of type `sty`, lies within the object
+of type `ty`: both have sizes, and it ends before the object does (the
+frontend's layout puts every member and element within its object). -/
+def fits (X : Ctx) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
+  match C.objSize X.T X.P.composites sty.ty, C.objSize X.T X.P.composites ty.ty with
+  | some n, some N => decide (off + n ≤ N)
+  | _, _ => false
+
 /-- An initialisation step of the object of type `ty`: the subobject
-exists (`C.subobject`), and a store stores a value of its type; a zero
-initialisation zeroes a scalar or an array of scalars. -/
+exists (`C.subobject`) within the object (`fits`), and a store stores a
+value of its type; a zero initialisation zeroes an object of the slice
+(a scalar, a structure or union, or an array of either). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → Bool
-  | .store path e => match C.subobject X.T ty path.toList with
-    | some (_, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty
+  | .store path e => match C.subobject X.T X.P.composites ty path.toList with
+    | some (off, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty &&
+        fits X ty off sty
     | none => false
-  | .zero path => match C.subobject X.T ty path.toList with
-    | some (_, sty) => (QualType.object? sty).isSome
+  | .zero path => match C.subobject X.T X.P.composites ty path.toList with
+    | some (off, sty) => fits X ty off sty
     | none => false
   | .string _ _ _ => false
 
@@ -293,7 +314,7 @@ mutual
 def stmt (X : Ctx) (ret : QualType) : Stmt → Bool
   | .expr e => expr X e
   | .init x steps => match X.varTy x with
-    | some ty => steps.toList.all (initStep X ty)
+    | some ty => (C.initPre ty steps).all (initStep X ty)
     | none => false
   | .block xs body => xs.toList.all (fun x => (X.varTy x).isSome) && stmts X ret body
   | .ite c t e => expr X c && isScalar c && stmt X ret t && stmt X ret e
@@ -420,19 +441,23 @@ def jumpsList (inLoop : Bool) : List Stmt → Bool
   | s :: ss => jumps inLoop s && jumpsList inLoop ss
 end
 
-/-- The typing facts of a function definition. No parameter is a
-`_Bool`: C converts an argument to its parameter's type at entry
-(`C.entryVal`), which for `_Bool` is a comparison with 0 that the
-lowered entry, which stores the argument as it is, would need the
-argument's value to be 0 or 1 for, a fact about C's values of type
-`_Bool` that the proof does not track (docs/C-SEMANTICS.md, *Known
-restrictions*). -/
+/-- The typing facts of a function definition: no parameter is a
+`_Bool`, and its parameters and locals have distinct names and object
+types with a positive size (`objSize`, structures and unions of the
+unit's table included) and a positive alignment dividing 16 (the
+frame's, which the lowering's slots keep). C converts an argument to its
+parameter's type at entry (`C.entryVal`), which for `_Bool` is a
+comparison with 0 that the lowered entry, which stores the argument as
+it is, would need the argument's value to be 0 or 1 for, a fact about
+C's values of type `_Bool` that the proof does not track
+(docs/C-SEMANTICS.md, *Known restrictions*). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool :=
   let vars := b.params.toList.map (·.var) ++ b.locals.toList
   let X : Ctx := { T, P, vars }
   b.params.toList.all (fun p => !qIsBool p.var.type) &&
   (vars.map (·.name)).Nodup &&
-  vars.all (fun v => (C.sizeOf T v.type.ty).isSome && 0 < v.align) &&
+  vars.all (fun v => (C.objSize T P.composites v.type.ty).isSome && 0 < v.align &&
+    (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
   b.params.toList.all (fun p => (QualType.slice? p.var.type).isSome) &&
   b.params.toList.map (fun p => QualType.slice? p.var.type) == f.type.params.map QualType.slice? &&
   funTypeOk f.type &&
@@ -478,7 +503,7 @@ def check (p : Program) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
   (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all
-    (fun g => (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·)) &&
+    (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&

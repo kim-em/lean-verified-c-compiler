@@ -69,6 +69,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | localVar => exact .loc
   | globalVar => exact .loc
   | deref => exact .loc
+  | member => exact .loc
   | intConst | load | arrayDecay | funDecay | conv | unary | logNot | arith | cmpInt | ptrEq | ptrRel | ptrAdd
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
 
@@ -84,6 +85,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | localVar => simp [NotLv] at hr
   | globalVar => simp [NotLv] at hr
   | deref => simp [NotLv] at hr
+  | member => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
   | logAndL => split <;> trivial
   | logOrL => split <;> trivial
@@ -96,6 +98,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrEq _ _ he => exact observe_pres he
   | ptrRel _ _ hs => exact sameObj_pres hs
   | ptrAdd => exact commitAdd_pres _ _ _
+  | member => exact commitAdd_pres _ _ _
   | ptrDiff _ hs => exact sameObj_pres hs
   | assign _ _ _ hs => exact store_pres hs
   | compound _ _ _ hl hc₁ _ _ hc₂ hs =>

@@ -37,7 +37,10 @@ theorem ctype_slice {t : CType} {τ : Slice1.Ty} (h : Slice1.CType.slice? t = so
     split at h
     · cases h; exact .inl ⟨k, by assumption, rfl, rfl⟩
     · cases h
-  · rename_i q
+  · split at h
+    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+    · cases h
+  · rename_i q _
     cases h' : Slice1.QualType.slice? q <;> simp [h'] at h
     exact .inr ⟨q, _, rfl, h.symm⟩
   · cases h
@@ -379,6 +382,10 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ e : Ast.Expr, IHL L a P B e
     simp only [Typed1.lvalue, Bool.and_eq_true] at h₁
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl
       (ge_expr hc e h₁.1 (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
+  | .mk (.member e _ _) _ _ _, h₁, h₂, h₃ => by
+    simp only [Typed1.lvalue, Bool.and_eq_true, decide_eq_true_eq] at h₁
+    exact ge_one rfl (.inl (by simpa [NodeInSlice] using h₁.1.2)) rfl
+      (ge_lvalue hc e h₁.1.1 (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
   | .mk (.intConst _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
   | .mk (.floatConst _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
   | .mk (.stringLit _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
@@ -394,7 +401,6 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ e : Ast.Expr, IHL L a P B e
   | .mk (.cond _ _ _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
   | .mk (.comma _ _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
   | .mk (.addrOf _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
-  | .mk (.member _ _ _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
   | .mk (.bitField _ _ _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
   | .mk (.assign _ _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h
   | .mk (.compoundAssign _ _ _ _ _ _ _) _ _ _, h, _, _ => by simp [Typed1.lvalue] at h

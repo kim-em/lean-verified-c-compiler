@@ -70,12 +70,14 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | seqd {n ty fp r} : GR L a r → GR L a (.seqd n ty fp r)
 
 /-- A runtime expression that does not evaluate to a designator: not a
-designator, a variable or an indirection. -/
+designator, a variable, an indirection or a member access. -/
 def NotLv : RExpr → Prop
   | .loc _ _ => False
   | .src (.mk (.var _) _ _ _) => False
   | .src (.mk (.deref _) _ _ _) => False
   | .op (.deref _) _ _ => False
+  | .src (.mk (.member _ _ _) _ _ _) => False
+  | .op (.member _ _ _) _ _ => False
   | _ => True
 
 /-! ### Statements, continuations and expression contexts -/
@@ -128,9 +130,10 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
 /-- The objects of the activation's function have sizes, and every local
 the activation binds has a block of its type's size. -/
 structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
-  sizes : ∀ v ∈ a.body.params.toList.map (·.var) ++ a.body.locals.toList, (sizeOf L.target v.type.ty).isSome
+  sizes : ∀ v ∈ a.body.params.toList.map (·.var) ++ a.body.locals.toList,
+    (objSize L.target (L.comps a.unit) v.type.ty).isSome
   bound : ∀ x b, a.locals x = some b → ∃ lv blk, a.localVar x = some lv ∧ m.blocks b = some blk ∧
-    sizeOf L.target lv.type.ty = some blk.size
+    objSize L.target (L.comps a.unit) lv.type.ty = some blk.size
 
 /-- A suspended full expression, with one call hole. -/
 def SuspOK (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=

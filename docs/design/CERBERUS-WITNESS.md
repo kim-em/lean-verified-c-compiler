@@ -554,6 +554,17 @@ representation of a `_Bool` value (C17 6.2.6.1p5), so the read is
 undefined (p32, `UB012_lvalue_read_trap_representation`; the semantics
 has no `Decode.bool` rule for it).
 
+Probes p33 to p35 (milestone 4, the structures and unions slice) are
+outside the overlap as well: the spike has no structures or unions. They
+probe the C semantics' rules of *Structures and unions*
+(docs/C-SEMANTICS.md), and Cerberus agrees with each C17 expectation:
+union type punning is defined, so the first byte of `0x01020304` is 4 on
+x86-64 (p33, `Specified(1)`); member isolation: stores to members
+through `.` and `->` leave the other members' values as they were (p34,
+`Specified(1)`; it does not observe the padding, whose bytes C17 leaves
+unspecified, 6.2.6.1p6); an array of structures with a designated
+initialiser, walked by a pointer (p35, `Specified(1)`).
+
 ## The probes
 
 The probes are in `tests/cerberus/`. Citations are to `VerifiedCC/Spike/`

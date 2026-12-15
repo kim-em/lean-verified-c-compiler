@@ -78,7 +78,7 @@ def tableTy : QualType := .mk (.array intTy (.fixed 4)) {} none
 /-- `int table[4]` has 16 bytes, alignment 4; `table[2]` is at offset
 8; there is no `table[4]` to initialise. -/
 theorem table_layout : sizeOf T tableTy.ty = some 16 ∧ alignOf T tableTy.ty = some 4 ∧
-    subobject T tableTy [.element 2] = some (8, intTy) ∧ subobject T tableTy [.element 4] = none :=
+    subobject T #[] tableTy [.element 2] = some (8, intTy) ∧ subobject T #[] tableTy [.element 4] = none :=
   ⟨rfl, rfl, rfl, rfl⟩
 
 /-! ### Linking: two units. The first declares `int counter` without defining

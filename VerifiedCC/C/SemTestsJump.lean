@@ -283,8 +283,10 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
           cases hen
           have h1 : actF.localVar "y" = some lvy := rfl
           rw [h1] at hlv; cases hlv
-          have h2 : sizeOf LU.target lvy.type.ty = some 4 := rfl
+          have h2 : objSize LU.target (LU.comps actF.unit) lvy.type.ty = some 4 := rfl
           rw [h2] at hsz; cases hsz
+          have h3 : localAlign LU.target (LU.comps actF.unit) lvy = 4 := rfl
+          rw [h3]
           refine .inr ⟨rfl, ?_⟩
           simp [Mem.alloc, Mem.update]
   case switchSkip hsel => rw [sw2_select] at hsel; cases hsel
@@ -319,7 +321,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
           cases hen'
           have h1 : actF.localVar "y" = some lvy := rfl
           rw [h1] at hlv; cases hlv
-          have h2 : sizeOf LU.target lvy.type.ty = some 4 := rfl
+          have h2 : objSize LU.target (LU.comps actF.unit) lvy.type.ty = some 4 := rfl
           rw [h2] at hsz; cases hsz
           rfl
   case switchSkip hsel => rw [sw2_select] at hsel; cases hsel

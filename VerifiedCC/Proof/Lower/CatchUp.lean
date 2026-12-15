@@ -448,6 +448,7 @@ theorem LowL.catchUp (hA : AtomR X G L a) :
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cul hk (cu_deref (nodeOK_slice hn fun _ _ _ h => by cases h)
       (LowR.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+  | _, _, _, _, _, .member .., hc, _, _ => by simp at hc
 end
 
 end
@@ -530,6 +531,7 @@ theorem ML.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .deref h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
     exact cu_deref (hn fun _ _ _ h => by cases h) (MR.catchUp hA h hc hg' ht')
+  | _, _, _, _, _, .member .., hc, _, _ => by simp at hc
 end
 
 end

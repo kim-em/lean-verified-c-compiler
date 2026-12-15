@@ -260,6 +260,7 @@ theorem ML.good : ∀ {k n code p n'}, ML X G ρ m k n code p n' → Good k ∧ 
   | _, _, _, _, _, .loc .. => ⟨quiet_loc.good, fun _ => quiet_loc⟩
   | _, _, _, _, _, .deref h =>
     ⟨good_one (MR.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MR.good h).2 hc)⟩
+  | _, _, _, _, _, .member h _ => ⟨good_one (ML.good h).1, fun hc => (nil_ne hc).elim⟩
 
 theorem MCallee.good : ∀ {k n code f n'}, MCallee X G ρ m k n code f n' → Good k ∧ (code = [] → Quiet k)
   | _, _, _, _, _, .src _ => ⟨quiet_src.good, fun _ => quiet_src⟩

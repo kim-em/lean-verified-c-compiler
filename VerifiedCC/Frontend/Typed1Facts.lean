@@ -26,7 +26,7 @@ theorem Typed1.funcsNodup (h : Typed1 p) : (p.functions.toList.map (·.symbol)).
   simp only [Typed1, Typed1.check, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
 theorem Typed1.globalSize (h : Typed1 p) :
     ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
-      (C.sizeOf Target.x86_64_linux g.type.ty).any (0 < ·) = true := by
+      (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
   simp only [Typed1, Typed1.check, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
   exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
 theorem Typed1.funcs (h : Typed1 p) : ∀ f ∈ p.functions.toList, (match f.body with
