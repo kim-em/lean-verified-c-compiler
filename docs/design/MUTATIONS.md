@@ -2919,5 +2919,6 @@ statement is typed and scoped.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4s-rb69-comp-switch` | Frontend/Slice1 | compStmt: a `switch` body unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
-| `m4s-rb69-comp-case` | Frontend/Slice1 | compStmt: a `case` or `default` statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
+| `m4s-rb69-comp-case` | Frontend/Slice1 | compStmt: a `case` or `default` statement unchecked (labels still checked) | tests/lean/StructsTests `comp_switch_source` | not measured |
+| `m4s-rb69-comp-switch-ctl` | Frontend/Slice1 | compStmt: a `switch`'s controlling expression unchecked | tests/lean/StructsTests `comp_switch_source` | not measured |
 | `m4s-rb69-comp-label` | Frontend/Slice1 | compStmt: a labelled statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
