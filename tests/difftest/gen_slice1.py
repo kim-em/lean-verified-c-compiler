@@ -4,7 +4,7 @@
 
 PLAN.md, *Testing* item 1, for milestone 3. With the default features
 the programs use only the first slice (PLAN.md, *Milestones*, 3, as
-VerifiedCC/Frontend/Slice1.lean decides it): `int`, pointers to `int`,
+VerifiedCCSpec/Frontend/Slice1.lean decides it): `int`, pointers to `int`,
 one-dimensional `int` arrays, functions, `if`/`else`, `while`, globals,
 compound assignment, `++`/`--`, pointer arithmetic and comparison, and
 direct calls of named functions, including calls into the environment

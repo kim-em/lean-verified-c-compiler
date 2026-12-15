@@ -1,4 +1,4 @@
-// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCC/C/Step.lean)
+// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCCSpec/C/Step.lean)
 // c11-expectation: none
 // c11-cite: C17 6.8.4.2p7 (the jump skips the initialiser, so x is indeterminate: 6.2.4p6 gives an indeterminate value at entry, 6.8p3 initialises only when the declaration is reached), 6.2.6.2 (int has no trap representations here, so reading x yields an unspecified value, 3.19.3); 6.3.2.1p2 does not apply (x is declared with an initialiser); Frontend/Slice1.lean casePastInit
 /* The jump to `case 1` skips the initialisation of x, which is then

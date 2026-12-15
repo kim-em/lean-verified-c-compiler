@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
 
 [[require]]
 name = "Kraken"
@@ -21,10 +21,17 @@ rev = "076f3f988cbbb2e0dd7580474e22d0ba037ae9fe"
 autoImplicit = false
 relaxedAutoImplicit = false
 
+# The specification: the C semantics, the target model, the intake's
+# acceptance predicates, the object interface and the statements of the
+# main theorems (PLAN.md, *Components*). It imports nothing from the
+# compiler (`scripts/spec-imports.sh`).
+[[lean_lib]]
+name = "VerifiedCCSpec"
+
 [[lean_lib]]
 name = "VerifiedCC"
 
-# The main theorems live in `Main/Correctness.lean` (see PLAN.md,
+# The main theorems live in `VerifiedCCSpec/Correctness.lean` (see PLAN.md,
 # "The correctness theorems").
 [[lean_lib]]
 name = "Main"

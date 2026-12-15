@@ -19,7 +19,7 @@ linked program `srcOf units`, with the hypotheses `Typed1` and `Scoped1`
 of each unit in place of `InSlice1`: neither `InSlice1` nor `Typed1`
 requires a variable to be used inside its scope, and `Typed1` admits an
 integer conversion between pointer types, both of which are stuck (see
-`Proof/Progress/Scope.lean`).
+`Frontend/Scoped1.lean`).
 
 Owner: lane A.
 -/

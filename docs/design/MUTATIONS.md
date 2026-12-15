@@ -737,7 +737,7 @@ Two mutations cover what the move added to the target semantics:
 
 ### Milestone 3, linking
 
-The linked-program model (`Target/Link.lean`), the linked-image check
+The linked-program model (`Target/X64/Link.lean`), the linked-image check
 (`Target/LinkCheck.lean`) and read-only data in the target semantics
 (`Image.readOnly`, `Loaded.readOnly`) are checked by
 `Target/LinkTests.lean`, which imports only the two linking modules.
@@ -1121,7 +1121,7 @@ parameter test `const_param_readonly` guards the same definition as
 
 ### Milestone 3, lane G
 
-The open target semantics with the C events (`VerifiedCC/Target/Open.lean`,
+The open target semantics with the C events (`VerifiedCCSpec/Target/X64/Open.lean`,
 docs/TARGET-SEMANTICS.md, *The open semantics with the C events*) has the
 last block of the list. Each mutation breaks one rule of the boundary and
 is killed by a definitions-only test in `VerifiedCC/Target/OpenTests.lean`
@@ -1135,33 +1135,33 @@ hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The spa
 
 | Mutation | File | Change | Killed by |
 |---|---|---|---|
-| `open-arg-width` | Target/Open | abiOf: an ABI value is not the register's low bits | OpenTests `argVals_low_bits` |
-| `open-extcall-width` | Target/Open | Step.extCall: every argument is passed as 64 bits | OpenTests `extCall_widths` |
-| `open-ret-width` | Target/Open | Step.extRet: the result is all of `rax`, also for `void` | OpenTests `extRet_void` |
-| `open-retout-anywhere` | Target/Open | Step.retOut: return to the environment at any address | OpenTests `retOut_only_at_ra` |
-| `open-callin-ra` | Target/Open | Step.callIn: the return address need not be in foreign code | OpenTests `callIn_foreign_ra` |
-| `open-intercept-ra` | Target/Open | Intercepted: the unit may execute at the innermost return address | OpenTests `ra_intercepted` |
-| `open-alloc-unmapped` | Target/Open | Ops.alloc: unmapped bytes may be allocated | OpenTests `alloc_needs_mapped` |
-| `open-alloc-unrecorded` | Target/Open | Ops.alloc: the allocation is not recorded | OpenTests `alloc_needs_mapped` |
-| `open-unrecord` | Target/Open | unrecord: a free does not end the allocation | OpenTests `free_unrecords` |
-| `open-private-visible` | Target/Open | Private: the units' bytes are private to the environment | OpenTests `scribble_keeps_visible` |
-| `open-private-heap` | Target/Open | Private: live allocations are private to the environment | OpenTests `scribble_keeps_heap` |
-| `open-scribble-none` | Target/Open | Scribble: private bytes may not change unlisted | OpenTests `scribble_changes_private` |
-| `open-exit-toplevel` | Target/Open | Step.exit: only with nothing pending | OpenTests `exit_pending` |
-| `open-idle-any` | Target/Open | Step.envIdle: also with nothing pending | OpenTests `idle_needs_pending` |
-| `open-boot-name` | Target/Open | CStep.boot: the startup call's event is at address 0, not `main`'s | OpenTests `boot_calls_main` |
-| `open-mainret` | Target/Open | CStep.mainRet: the return of `main` is not a call of `exit` | OpenTests `mainRet_exits` |
-| `open-exit-returns` | Target/Open | CStep.step: a call of `exit` may return | OpenTests `exit_never_returns` |
-| `open-foreign-code` | Target/Open | image: every text piece is foreign code | OpenTests `fixture_open_image` |
-| `open-local-label` | Target/Open | entriesOf: a static function's entry at its bare name | OpenTests `iface_two_units` |
-| `open-ext-defined` | Target/Open | extOf: a function another unit defines is foreign | OpenTests `iface_two_units` |
-| `open-output-writes` | Target/Open | Ops.output: an output writes its byte into memory | OpenTests `output_no_memory` |
-| `open-exit-ops` | Target/Open | Step.exit: the operations of `exit` are not checked against memory | OpenTests `exit_ops_checked` |
-| `open-abort-ops` | Target/Open | Step.abort: the operations of `abort` are not checked against memory | OpenTests `exit_ops_checked` |
-| `open-envstep-any` | Target/Open | Step.envStep: also with no external call pending | OpenTests `envStep_needs_pending` |
-| `open-envstep-pops` | Target/Open | Step.envStep: the operations end the pending call | OpenTests `envStep_stays_pending` |
-| `open-boot-addr` | Target/Open | CStep.boot: any entry named `main` may be booted, not the label `main` | OpenTests `boot_calls_main` |
-| `open-boot-int` | Target/Open | mainEntry: the booted `main` returns 64 bits, not an `int` | OpenTests `boot_calls_main` |
+| `open-arg-width` | Target/X64/Open | abiOf: an ABI value is not the register's low bits | OpenTests `argVals_low_bits` |
+| `open-extcall-width` | Target/X64/Open | Step.extCall: every argument is passed as 64 bits | OpenTests `extCall_widths` |
+| `open-ret-width` | Target/X64/Open | Step.extRet: the result is all of `rax`, also for `void` | OpenTests `extRet_void` |
+| `open-retout-anywhere` | Target/X64/Open | Step.retOut: return to the environment at any address | OpenTests `retOut_only_at_ra` |
+| `open-callin-ra` | Target/X64/Open | Step.callIn: the return address need not be in foreign code | OpenTests `callIn_foreign_ra` |
+| `open-intercept-ra` | Target/X64/Open | Intercepted: the unit may execute at the innermost return address | OpenTests `ra_intercepted` |
+| `open-alloc-unmapped` | Target/X64/Open | Ops.alloc: unmapped bytes may be allocated | OpenTests `alloc_needs_mapped` |
+| `open-alloc-unrecorded` | Target/X64/Open | Ops.alloc: the allocation is not recorded | OpenTests `alloc_needs_mapped` |
+| `open-unrecord` | Target/X64/Open | unrecord: a free does not end the allocation | OpenTests `free_unrecords` |
+| `open-private-visible` | Target/X64/Open | Private: the units' bytes are private to the environment | OpenTests `scribble_keeps_visible` |
+| `open-private-heap` | Target/X64/Open | Private: live allocations are private to the environment | OpenTests `scribble_keeps_heap` |
+| `open-scribble-none` | Target/X64/Open | Scribble: private bytes may not change unlisted | OpenTests `scribble_changes_private` |
+| `open-exit-toplevel` | Target/X64/Open | Step.exit: only with nothing pending | OpenTests `exit_pending` |
+| `open-idle-any` | Target/X64/Open | Step.envIdle: also with nothing pending | OpenTests `idle_needs_pending` |
+| `open-boot-name` | Target/X64/Open | CStep.boot: the startup call's event is at address 0, not `main`'s | OpenTests `boot_calls_main` |
+| `open-mainret` | Target/X64/Open | CStep.mainRet: the return of `main` is not a call of `exit` | OpenTests `mainRet_exits` |
+| `open-exit-returns` | Target/X64/Open | CStep.step: a call of `exit` may return | OpenTests `exit_never_returns` |
+| `open-foreign-code` | Target/X64/Open | image: every text piece is foreign code | OpenTests `fixture_open_image` |
+| `open-local-label` | Target/X64/Open | entriesOf: a static function's entry at its bare name | OpenTests `iface_two_units` |
+| `open-ext-defined` | Target/X64/Open | extOf: a function another unit defines is foreign | OpenTests `iface_two_units` |
+| `open-output-writes` | Target/X64/Open | Ops.output: an output writes its byte into memory | OpenTests `output_no_memory` |
+| `open-exit-ops` | Target/X64/Open | Step.exit: the operations of `exit` are not checked against memory | OpenTests `exit_ops_checked` |
+| `open-abort-ops` | Target/X64/Open | Step.abort: the operations of `abort` are not checked against memory | OpenTests `exit_ops_checked` |
+| `open-envstep-any` | Target/X64/Open | Step.envStep: also with no external call pending | OpenTests `envStep_needs_pending` |
+| `open-envstep-pops` | Target/X64/Open | Step.envStep: the operations end the pending call | OpenTests `envStep_stays_pending` |
+| `open-boot-addr` | Target/X64/Open | CStep.boot: any entry named `main` may be booted, not the label `main` | OpenTests `boot_calls_main` |
+| `open-boot-int` | Target/X64/Open | mainEntry: the booted `main` returns 64 bits, not an `int` | OpenTests `boot_calls_main` |
 
 ### Milestone 3, lane A4: Lc after the C semantics' third review
 
@@ -1231,13 +1231,13 @@ the new boot event (the address of `main`).
 
 | Mutation | File | Change | Killed by |
 |---|---|---|---|
-| `open-callin-addr` | Target/Open | Step.callIn: the event carries address 0, not the entry's address | OpenTests `callIn_by_address` |
-| `open-ra-ext` | Target/Open | ForeignRet: the environment's return address may be a foreign function's address | OpenTests `callIn_ra_not_ext` |
-| `open-guard-min` | Target/Open | guardMin: no guard below the stack is required | OpenTests `boundary_guard` |
-| `open-objs-fit` | Target/Open | objsFit: a foreign object smaller than the declaration fits | OpenTests `objs_too_small` |
-| `open-loaded-objs` | Target/Open | LinkLoaded: the fit of the declared objects is not assumed | OpenTests `linkLoaded_objsFit` |
-| `open-ext-proto` | Target/Open | extOf: an old-style declaration gives a signature with no arguments | OpenTests `iface_old_decl` |
-| `open-objs-none` | Target/Open | ifaceOf: the declared objects are not listed | OpenTests `iface_used_decl` (since PR 21: `iface_old_decl`'s object is unused) |
+| `open-callin-addr` | Target/X64/Open | Step.callIn: the event carries address 0, not the entry's address | OpenTests `callIn_by_address` |
+| `open-ra-ext` | Target/X64/Open | ForeignRet: the environment's return address may be a foreign function's address | OpenTests `callIn_ra_not_ext` |
+| `open-guard-min` | Target/X64/Open | guardMin: no guard below the stack is required | OpenTests `boundary_guard` |
+| `open-objs-fit` | Target/X64/Open | objsFit: a foreign object smaller than the declaration fits | OpenTests `objs_too_small` |
+| `open-loaded-objs` | Target/X64/Open | LinkLoaded: the fit of the declared objects is not assumed | OpenTests `linkLoaded_objsFit` |
+| `open-ext-proto` | Target/X64/Open | extOf: an old-style declaration gives a signature with no arguments | OpenTests `iface_old_decl` |
+| `open-objs-none` | Target/X64/Open | ifaceOf: the declared objects are not listed | OpenTests `iface_used_decl` (since PR 21: `iface_old_decl`'s object is unused) |
 
 ### Milestone 3, lane A5: Lc and Cfg after the C semantics' fourth review
 
@@ -1536,7 +1536,7 @@ Run of 2026-12-13 (`scripts/mutation_check.py -j 4`, the whole list:
 
 ### PR 15 review 1, first-slice intake
 
-The first mutations of the intake (`VerifiedCC/Frontend/Slice1.lean`),
+The first mutations of the intake (`VerifiedCCSpec/Frontend/Slice1.lean`),
 killed by kernel-checked tests on hand-built programs in
 `tests/lean/Slice1Tests.lean` (module `Slice1Tests` of the `Tests`
 library: `module_of` names the modules under `tests/lean/` from there).
@@ -1562,12 +1562,12 @@ functions do not reduce in the kernel; it is tested by `#guard`s in
 ### Integration round 2, the loaded image's footprint
 
 The footprint the main statements ask the environment's image area to
-cover (decision 12, `Target/Open.lean`).
+cover (decision 12, `Target/X64/Open.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `open-footprint-red` | Target/Open | Open.footprint: the 16 bytes below the stack are not in the footprint | OpenTests `footprint_below_stack` | not measured |
-| `open-footprint-code` | Target/Open | Open.footprint: the `.text` hull is not in the footprint | OpenTests `footprint_code` | not measured |
+| `open-footprint-red` | Target/X64/Open | Open.footprint: the 16 bytes below the stack are not in the footprint | OpenTests `footprint_below_stack` | not measured |
+| `open-footprint-code` | Target/X64/Open | Open.footprint: the `.text` hull is not in the footprint | OpenTests `footprint_code` | not measured |
 
 
 ## Milestone 3, lane A15: the facts of the first slice
@@ -1652,39 +1652,39 @@ assumes each (`Proof/Emit/EmitChecks.lean`); `Emit.total` owes them.
 ### Integration round 3, the foreign definitions of the declarations
 
 The link-time check of the open loader assumption (`Open.declsFit`,
-`Target/Open.lean`), killed by `decide` tests on a hand-built linked
+`Target/X64/Open.lean`), killed by `decide` tests on a hand-built linked
 program (`declsL`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `decls-align` | Target/Open | declsFit: a declared object's address need not be a multiple of its alignment | OpenTests `decls_misaligned` | not measured |
-| `decls-size` | Target/Open | declsFit: a declared object need only start inside a foreign piece | OpenTests `decls_too_large` | not measured |
-| `decls-kind` | Target/Open | declsFit: a declared object may lie in foreign code | OpenTests `decls_in_text` | not measured |
-| `decls-func` | Target/Open | declsFit: a declared object's symbol may be a function | OpenTests `decls_func_symbol` | not measured |
-| `decls-disjoint` | Target/Open | declsFit: two declared objects may overlap | OpenTests `decls_overlap` | not measured |
-| `decls-extern` | Target/Open | declsFit: an external may lie outside foreign code | OpenTests `decls_extern_not_text` | not measured |
-| `decls-ext` | Target/Open | declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code | OpenTests `decls_ext_not_text` | not measured |
-| `decls-loaded` | Target/Open | LinkLoaded: the placement of the declarations' foreign definitions is not assumed | OpenTests `linkLoaded_declsFit` | not measured |
+| `decls-align` | Target/X64/Open | declsFit: a declared object's address need not be a multiple of its alignment | OpenTests `decls_misaligned` | not measured |
+| `decls-size` | Target/X64/Open | declsFit: a declared object need only start inside a foreign piece | OpenTests `decls_too_large` | not measured |
+| `decls-kind` | Target/X64/Open | declsFit: a declared object may lie in foreign code | OpenTests `decls_in_text` | not measured |
+| `decls-func` | Target/X64/Open | declsFit: a declared object's symbol may be a function | OpenTests `decls_func_symbol` | not measured |
+| `decls-disjoint` | Target/X64/Open | declsFit: two declared objects may overlap | OpenTests `decls_overlap` | not measured |
+| `decls-extern` | Target/X64/Open | declsFit: an external may lie outside foreign code | OpenTests `decls_extern_not_text` | not measured |
+| `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code | OpenTests `decls_ext_not_text` | not measured |
+| `decls-loaded` | Target/X64/Open | LinkLoaded: the placement of the declarations' foreign definitions is not assumed | OpenTests `linkLoaded_declsFit` | not measured |
 
 ### Integration round 3, the pieces apart from the stack
 
 The loader assumption of a linked program (`Link.LinkLoaded.pieces`,
-`Target/Link.lean`).
+`Target/X64/Link.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `link-pieces-zero` | Target/Link | LinkLoaded.pieces: a piece may lie at address 0 | LinkTests `atZero_not_loaded` | not measured |
-| `link-pieces-stack` | Target/Link | LinkLoaded.pieces: a piece may overlap the stack | LinkTests `onStack_not_loaded` | not measured |
+| `link-pieces-zero` | Target/X64/Link | LinkLoaded.pieces: a piece may lie at address 0 | LinkTests `atZero_not_loaded` | not measured |
+| `link-pieces-stack` | Target/X64/Link | LinkLoaded.pieces: a piece may overlap the stack | LinkTests `onStack_not_loaded` | not measured |
 
 ### Integration round 3, the stack's alignment
 
 The loader assumption's stack alignment (`X64.Loaded.stackAlign`,
-`Target/X64.lean`: the psABI's page size and process-entry `%rsp`).
+`Target/X64/Machine.lean`: the psABI's page size and process-entry `%rsp`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `loaded-top-align8` | Target/X64 | Loaded.stackAlign: `top` need only be 8-byte aligned | Spike/TargetTests `unaligned_stack_not_loaded` | not measured |
-| `loaded-lo-align8` | Target/X64 | Loaded.stackAlign: `stackLo` need only be 8-byte aligned | Spike/TargetTests `unaligned_stackLo_not_loaded` | not measured |
+| `loaded-top-align8` | Target/X64/Machine | Loaded.stackAlign: `top` need only be 8-byte aligned | Spike/TargetTests `unaligned_stack_not_loaded` | not measured |
+| `loaded-lo-align8` | Target/X64/Machine | Loaded.stackAlign: `stackLo` need only be 8-byte aligned | Spike/TargetTests `unaligned_stackLo_not_loaded` | not measured |
 
 ### Integration round 3: the sections' alignment
 
@@ -1704,20 +1704,20 @@ section placed at a multiple of its alignment aligns its objects
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `main-bases-aligned` | Main/Correctness | LinkedFrom: a section may be placed off its alignment | Main/Compose `Chain.refines` | not measured |
+| `main-bases-aligned` | VerifiedCCSpec/Correctness | LinkedFrom: a section may be placed off its alignment | Main/Compose `linkedFromObj_of` | not measured |
 | `linkcheck-align-unchecked` | Target/LinkCheck | alignErrors: a misaligned section passes | Target/LinkTests `misaligned_section_rejected` | not measured |
 
 ### Integration round 3: the interface intercepts only used, callable functions
 
-The interface's foreign functions (`Open.extOf`, `Target/Open.lean`):
+The interface's foreign functions (`Open.extOf`, `Target/X64/Open.lean`):
 only used declarations with at most six parameters, so the loader
 assumption `Boundary.arity` is not vacuous for an unused header
 declaration.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `extof-unused` | Target/Open | extOf: an unused declaration is intercepted | Target/OpenTests `iface_two_units` | not measured |
-| `extof-arity` | Target/Open | extOf: a declaration with more than six parameters is intercepted | Target/OpenTests `iface_seven_params` | not measured |
+| `extof-unused` | Target/X64/Open | extOf: an unused declaration is intercepted | Target/OpenTests `iface_two_units` | not measured |
+| `extof-arity` | Target/X64/Open | extOf: a declaration with more than six parameters is intercepted | Target/OpenTests `iface_seven_params` | not measured |
 
 
 The first-slice intake's rule that a function with internal linkage is
@@ -1858,9 +1858,9 @@ address: `objEnv` aligns the block to every declaration's alignment.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `objsof-unused-decl` | Target/Open | objsOf: an unused declaration is listed | Target/OpenTests `iface_old_decl` | not measured |
-| `declsfit-objaligns` | Target/Open | declsFit: `objAligns` is not checked against the address | Target/OpenTests `decls_incomplete_misaligned` | not measured |
-| `ifaceof-objaligns` | Target/Open | ifaceOf: `objAligns := []` | Target/OpenTests `iface_incomplete_align` | not measured |
+| `objsof-unused-decl` | Target/X64/Open | objsOf: an unused declaration is listed | Target/OpenTests `iface_old_decl` | not measured |
+| `declsfit-objaligns` | Target/X64/Open | declsFit: `objAligns` is not checked against the address | Target/OpenTests `decls_incomplete_misaligned` | not measured |
+| `ifaceof-objaligns` | Target/X64/Open | ifaceOf: `objAligns := []` | Target/OpenTests `iface_incomplete_align` | not measured |
 
 ## PR 21, round 1: the compiled unit's writable objects reach the link
 
@@ -1952,7 +1952,7 @@ storage, is a `C.InitMem` but no `ImageMem` (`tests/lean/ImageStartTests.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `imagemem-envstatic` | Main/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+| `imagemem-envstatic` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
 
 ## PR 21, round 2: the linked-image check of C units checks the fit of the foreign definitions
 
@@ -1966,8 +1966,8 @@ given. `tests/link-image.sh` refuses the compiled `rw-main.c` against a
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `objsfit-size-image` | Target/Open | objsFit: any size fits | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as `objsfit-size`), tests/link-image.sh (not measured) |
-| `declsfit-align-image` | Target/Open | declsFit: no alignment | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as the declsFit block), tests/link-image.sh (not measured) |
+| `objsfit-size-image` | Target/X64/Open | objsFit: any size fits | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as `objsfit-size`), tests/link-image.sh (not measured) |
+| `declsfit-align-image` | Target/X64/Open | declsFit: no alignment | Target/ImageTests `iface_fit_checked` | Target/OpenTests (as the declsFit block), tests/link-image.sh (not measured) |
 | `cunit-iface-empty` | Driver/CUnit | ifaceOfC: no units | tests/lean/DriverTests `ifaceOfC_objs` | tests/link-image.sh (not measured) |
 
 ## PR 21, round 2: the statements' premises are satisfiable
@@ -1986,8 +1986,8 @@ returns 0 (a nonempty call/return trace).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `imagelabel-external-none` | Main/Correctness | imageLabel: no label for external linkage | tests/lean/ImageStartTests `mU_image` | statement-deps (golden) |
-| `entries-external-local` | Target/Open | entriesOf: external functions at the unit-qualified label | Compile/LinkPipelineTests `id_unit_premises` | not measured |
+| `imagelabel-external-none` | VerifiedCCSpec/Correctness | imageLabel: no label for external linkage | tests/lean/ImageStartTests `mU_image` | statement-deps (golden) |
+| `entries-external-local` | Target/X64/Open | entriesOf: external functions at the unit-qualified label | Compile/LinkPipelineTests `id_unit_premises` | not measured |
 
 ## Milestone 3, lane F: C input through the verified pipeline in the driver
 
@@ -2058,7 +2058,7 @@ passes `a/io.c` with `b/io.c`.
 | `img-arity-ignored` | Target/ImageCheck | ifaceProblems: arities not compared | Target/ImageTests `arity_checked` | tests/link-image.sh (not measured) |
 | `cunit-tag-stem` | Driver/CUnit | tagOf: the stem only | tests/lean/DriverTests `tagOf_distinct` | tests/link-image.sh (not measured) |
 | `s1-static-unused` | Frontend/Slice1 | checkStaticDecl: unused static prototypes rejected | tests/lean/Slice1Tests `static_unused_accepted` | tests/slice1 `accept/static-unused.c` (not measured) |
-| `imagemem-foreign-bytes` | Main/Correctness | ImageMem: foreign objects need not hold the loaded bytes | tests/lean/ImageStartTests `foreign_bytes_checked` | statement-deps (golden) |
+| `imagemem-foreign-bytes` | VerifiedCCSpec/Correctness | ImageMem: foreign objects need not hold the loaded bytes | tests/lean/ImageStartTests `foreign_bytes_checked` | statement-deps (golden) |
 
 ## Lane D: dynamically linked executables
 
@@ -2076,8 +2076,8 @@ corrupted gcc-linked images (not measured as mutation kills).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `open-ra-envcode` | Target/Open | ForeignRet: return addresses only in the image's foreign code | OpenTests `fixture_libc_ret` | not measured |
-| `open-envcode-code` | Target/Open | EnvCode: may lie in the code range | OpenTests `fixture_libc_ret` | not measured |
+| `open-ra-envcode` | Target/X64/Open | ForeignRet: return addresses only in the image's foreign code | OpenTests `fixture_libc_ret` | not measured |
+| `open-envcode-code` | Target/X64/Open | EnvCode: may lie in the code range | OpenTests `fixture_libc_ret` | not measured |
 | `elf-dyn-bindnow` | Elf | dynamicErrors: lazy binding accepted | ElfTests `dyn_lazy` | tests/link-image.sh (not measured) |
 | `elf-dyn-interp` | Elf | dynamicErrors: any interpreter | ElfTests `dyn_interp` | tests/link-image.sh (not measured) |
 | `elf-dyn-symtab` | Elf | dynamicErrors: DT_SYMTAB unchecked | ElfTests `dyn_tables` | not measured |
@@ -2111,12 +2111,12 @@ the linker outputs named after the staging name refused
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `r6-visible-all-objects` | Target/Open | image: every object symbol visible | Target/ForeignPrivateTests `count_private` | not measured |
-| `r6-visible-no-decls` | Target/Open | image: the declared foreign objects not visible | Target/ForeignPrivateTests `count_declared_visible` | Proof/Emit/Gaps (not measured) |
-| `r6-footprint-decls-only` | Target/Open | footprint: only the visible objects reserved | Target/ForeignPrivateTests `count_footprint` | statement-deps (golden) |
-| `r6-exit-frame-rsp` | Target/Open | exitCtl: the post-`main` rsp recorded | Target/OpenTests `exit_bound` | not measured |
-| `r6-boundary-unsat-import` | Target/Open | Boundary: unsatisfiable with an import | Compile/OpenLoadedTests `tc_loaded` | not measured |
-| `r6-extcall-no-slot` | Target/Open | Step.extCall: 16 bytes above rsp needed | Compile/OpenLoadedTests `tc_call_out` | not measured |
+| `r6-visible-all-objects` | Target/X64/Open | image: every object symbol visible | Target/ForeignPrivateTests `count_private` | not measured |
+| `r6-visible-no-decls` | Target/X64/Open | image: the declared foreign objects not visible | Target/ForeignPrivateTests `count_declared_visible` | Proof/Emit/Gaps (not measured) |
+| `r6-footprint-decls-only` | Target/X64/Open | footprint: only the visible objects reserved | Target/ForeignPrivateTests `count_footprint` | statement-deps (golden) |
+| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the post-`main` rsp recorded | Target/OpenTests `exit_bound` | not measured |
+| `r6-boundary-unsat-import` | Target/X64/Open | Boundary: unsatisfiable with an import | Compile/OpenLoadedTests `tc_loaded` | not measured |
+| `r6-extcall-no-slot` | Target/X64/Open | Step.extCall: 16 bytes above rsp needed | Compile/OpenLoadedTests `tc_call_out` | not measured |
 | `r6-dyn-meta-reloc` | Target/Elf | dynRelocErrors: a field may meet the loader's metadata | Target/ElfTests `dyn_reloc_meta` | not measured |
 | `r6-dyn-meta-tags` | Target/Elf | loaderMeta: the DT_STRTAB range left out | Target/ElfTests `dyn_reloc_meta` | not measured |
 | `r6-relro-unmapped` | Target/ImageCheck | dynamicProblems: RELRO pages need not be mapped | Target/ElfTests `dyn_relro_unmapped` | not measured |
@@ -2160,9 +2160,11 @@ fixed by the same proofs.
 | `r7-drv-symlink-loop` | Driver/Build | canonicalPath: a symlink loop resolves to a link of it | tests/lean/DriverTests `aliases_dangling` | not measured |
 | `r7-drv-start-dest` | Driver/CheckImage | startCallProblemOf: the startup may call another address than `main` | tests/lean/DriverTests `start_calls_main` | tests/run.sh (not measured) |
 | `r7-drv-start-ret` | Driver/CheckImage | startCallProblemOf: the return label need not follow the startup call | tests/lean/DriverTests `start_calls_main` | not measured |
-| `r7-cc-foreign-in-code` | Target/Open | Boundary.foreignInCode: the foreign code ends before the code's end | tests/lean/CompiledLoadedTests `cc_loaded'` | Compile/OpenLoadedTests (not measured) |
-| `r7-cc-iface-ext` | Target/Open | ifaceOf: no import listed | tests/lean/CompiledLoadedTests `cc_compiled` | not measured |
-| `r7-cc-linked-foreign` | Main/Correctness | LinkedFrom: the foreign components must be marked ours | tests/lean/CompiledLoadedTests `cc_linkedFrom` | not measured |
+| `r7-cc-foreign-in-code` | Target/X64/Open | Boundary.foreignInCode: the foreign code ends before the code's end | tests/lean/CompiledLoadedTests `cc_loaded'` | Compile/OpenLoadedTests (not measured) |
+| `r7-cc-iface-ext` | Target/X64/Open | ifaceOf: no import listed | tests/lean/CompiledLoadedTests `cc_compiled` | not measured |
+| `r7-cc-linked-foreign` | VerifiedCCSpec/Correctness | LinkedFrom: the foreign components must be marked ours | tests/lean/CompiledLoadedTests `cc_linkedFrom` | not measured |
+| `r96-drv-compile-result` | Driver/CUnit | compileProgram: the driver returns another object than compileUnit's | Driver/CUnit `compileProgram_eq` (PR #96's first review) | scripts/check-axioms.sh's self-tests (not measured) |
+| `r96-drv-emit-text` | Driver/CUnit | emitText: the text assembled is not the object's printing | Driver/CUnit `emitText_eq` (PR #96's second review) | not measured |
 
 ## PR 21, round 8
 
@@ -2264,14 +2266,14 @@ memory operands.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `x64-repin-sse-scalar` | Target/X64 | AvxOperation.addrs: a scalar SSE operation's memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
-| `x64-repin-sse-bitwise` | Target/X64 | AvxOperation.addrs: an SSE bitwise operation's memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
-| `x64-repin-cvtsi2s` | Target/X64 | AvxOperation.addrs: cvtsi2ss/cvtsi2sd's integer memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
-| `x64-repin-fma` | Target/X64 | AvxOperation.addrs: an FMA3 operation's memory src3 is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
-| `link-repin-sse-scalar` | Target/Link | AvxOperation.symMods: a scalar SSE operation's memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
-| `link-repin-sse-bitwise` | Target/Link | AvxOperation.symMods: an SSE bitwise operation's memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
-| `link-repin-cvtsi2s` | Target/Link | AvxOperation.symMods: cvtsi2ss/cvtsi2sd's integer memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
-| `link-repin-fma` | Target/Link | AvxOperation.symMods: an FMA3 operation's memory src3 is not checked | Target/LinkTests `sse_got_rejected` | not measured |
+| `x64-repin-sse-scalar` | Target/X64/Machine | AvxOperation.addrs: a scalar SSE operation's memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
+| `x64-repin-sse-bitwise` | Target/X64/Machine | AvxOperation.addrs: an SSE bitwise operation's memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
+| `x64-repin-cvtsi2s` | Target/X64/Machine | AvxOperation.addrs: cvtsi2ss/cvtsi2sd's integer memory source is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
+| `x64-repin-fma` | Target/X64/Machine | AvxOperation.addrs: an FMA3 operation's memory src3 is not a memory operand | Spike/TargetTests `sse_operand_stackInstr` | not measured |
+| `link-repin-sse-scalar` | Target/X64/Link | AvxOperation.symMods: a scalar SSE operation's memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
+| `link-repin-sse-bitwise` | Target/X64/Link | AvxOperation.symMods: an SSE bitwise operation's memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
+| `link-repin-cvtsi2s` | Target/X64/Link | AvxOperation.symMods: cvtsi2ss/cvtsi2sd's integer memory source is not checked | Target/LinkTests `sse_got_rejected` | not measured |
+| `link-repin-fma` | Target/X64/Link | AvxOperation.symMods: an FMA3 operation's memory src3 is not checked | Target/LinkTests `sse_got_rejected` | not measured |
 
 ## Milestone 4, lane A: the integer-types slice of the intake
 
@@ -2296,7 +2298,7 @@ assignment clause.
 
 ## Milestone 4, `switch` and `goto`
 
-The C semantics' jumps (`VerifiedCC/C/Step.lean`; docs/C-SEMANTICS.md,
+The C semantics' jumps (`VerifiedCCSpec/C/Step.lean`; docs/C-SEMANTICS.md,
 *`switch`, labels and `goto`*), killed by the definitions-only tests of
 `VerifiedCC/C/SemTestsJump.lean`.
 
@@ -2389,8 +2391,8 @@ loop (C17 6.8.6.2p1, 6.8.6.3p1).
 | `m4-slice1-dowhile-cond` | Frontend/Slice1 | Slice1.checkStmt: the condition of a do statement is not checked | tests/lean/Slice1Tests `doWhile_parts_checked` | not measured |
 | `m4-slice1-for-step` | Frontend/Slice1 | Slice1.checkStmt: the step of a for statement is not checked | tests/lean/Slice1Tests `for_parts_checked` | not measured |
 | `m4-slice1-for-body` | Frontend/Slice1 | Slice1.checkStmt: the body of a for statement is not checked | tests/lean/Slice1Tests `for_parts_checked` | not measured |
-| `m4-scoped1-for-cond` | Proof/Progress/Scope | Scoped1 (scS): the condition of a for statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
-| `m4-scoped1-dowhile-cond` | Proof/Progress/Scope | Scoped1 (scS): the condition of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+| `m4-scoped1-for-cond` | Frontend/Scoped1 | Scoped1 (scS): the condition of a for statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+| `m4-scoped1-dowhile-cond` | Frontend/Scoped1 | Scoped1 (scS): the condition of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
 
 Review round 1 of B2a. A `for` clause 1 declares only objects (C17
 6.8.5p3), checked by the driver on the syntax tree because elaboration
@@ -2407,7 +2409,7 @@ scoped on its own.
 | `m4-do-continue-body` | C/Step | nullDo: the end of a do loop's body (and continue) runs the body again without the condition | C/SemTestsJump `continue_do_cond` | not measured |
 | `m4-for-continue-no-step` | C/Step | nullForStep: the end of a for loop's body (and continue) skips the step | C/SemTestsJump `for_no_cond_step` | not measured |
 | `m4-dowhile-scoped-body` | Frontend/Typed1 | Typed1.stmtScoped: the body of a do statement is not scoped | IR/Lc/LowerTests `typed1_loop_scoped` | not measured |
-| `m4-scoped1-dowhile-body` | Proof/Progress/Scope | Scoped1 (scS): the body of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
+| `m4-scoped1-dowhile-body` | Frontend/Scoped1 | Scoped1 (scS): the body of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
 
 ## Milestone 4, lane A2: the integer slice's follow-ups (issue #48) and `_Bool`
 
@@ -2814,8 +2816,8 @@ semantics' `switchUB` covers a pointer.
 | `m4-typed1-switch-body` | Frontend/Typed1 | Typed1.stmt: the statement of a default label is not typed | IR/Lc/LowerTests `typed1_switch` | not measured |
 | `m4-typed1-jumps-switch-cont` | Frontend/Typed1 | Typed1.jumps: a continue inside a switch needs no loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
 | `m4-typed1-jumps-switch-brk` | Frontend/Typed1 | Typed1.jumps: a break inside a switch needs a loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
-| `m4-scoped1-switch-cond` | Proof/Progress/Scope | Scoped1 (scS): the controlling expression of a switch is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
-| `m4-scoped1-case-body` | Proof/Progress/Scope | Scoped1 (scS): the statement of a case label is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
+| `m4-scoped1-switch-cond` | Frontend/Scoped1 | Scoped1 (scS): the controlling expression of a switch is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
+| `m4-scoped1-case-body` | Frontend/Scoped1 | Scoped1 (scS): the statement of a case label is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
 | `m4-switch-ptr-ub` | C/Step | switchUB: a switch on a pointer has no rule | C/SemTestsJump `switch_ptr_ub` | not measured |
 | `m4-case-range-off` | Driver/CaseRange | isRange: a '...' at depth 0 does not make a case label a range | DriverTests `case_ranges` | not measured |
 | `m4-case-range-ternary` | Driver/CaseRange | isRange: the ':' of a conditional expression ends the case label | DriverTests `case_ranges` | not measured |
@@ -2979,7 +2981,7 @@ statement is typed and scoped.
 | `m4-typed1-labels-goto` | Frontend/Typed1 | Typed1.labelsOk: a goto need not name a label of the function body | IR/Lc/LowerTests `typed1_labels` | not measured |
 | `m4-typed1-labelnames-loop` | Frontend/Typed1 | Typed1.labelNames: the labels inside a loop or switch are not found | IR/Lc/LowerTests `typed1_labels` | not measured |
 | `m4-typed1-label-body` | Frontend/Typed1 | Typed1.stmt: the statement of a label is not typed | IR/Lc/LowerTests `typed1_labels` | not measured |
-| `m4-scoped1-label-body` | Proof/Progress/Scope | Scoped1 (scS): the statement of a label is not scoped | Proof/Progress/ScopeTests `scS_label` | not measured |
+| `m4-scoped1-label-body` | Frontend/Scoped1 | Scoped1 (scS): the statement of a label is not scoped | Proof/Progress/ScopeTests `scS_label` | not measured |
 
 ## Issue 78 (the goto follow-ups of PR 76's second review)
 

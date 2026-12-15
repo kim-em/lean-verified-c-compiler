@@ -8,7 +8,7 @@ later slices follow the same route.
 
 ## One cumulative intake
 
-The main theorems (`VerifiedCC/Main/Correctness.lean`) quantify over the
+The main theorems (`VerifiedCCSpec/Correctness.lean`) quantify over the
 units of the intake, `InSlice1 p ∧ Typed1 p ∧ Scoped1 p` (with
 `Bounds1` and `Names1` for totality). A slice **widens these predicates
 in place**; it does not add a parallel `InSlice2`. The names stay those

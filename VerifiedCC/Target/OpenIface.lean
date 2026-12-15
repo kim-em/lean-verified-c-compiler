@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Target.Open
+import VerifiedCCSpec.Target.X64.Open
 
 /-!
 # The interface of linked C units: what it says about the units

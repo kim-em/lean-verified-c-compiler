@@ -5,17 +5,213 @@ Changes to this file go through a `needs-human-review` PR (PLAN.md,
 *Ground rules*).
 
 This file lists what a reader must trust to believe the compiler's
-theorems (PLAN.md, *The correctness theorems*, *Finite stack*). So far
-the only end-to-end theorem is the spike's, `spike_correct`
-(`VerifiedCC/Spike/EndToEnd.lean:130`). Until milestone 3 states the
-refinement and totality theorems in `Main/Correctness.lean`, it stands in
-for them: `scripts/main-theorems.txt` lists `spike_correct`,
-`spike_no_stuck` and `tiny_spike_correct`, and the proof-hygiene checks
-(section 1) run on these. Each entry
+theorems (PLAN.md, *The correctness theorems*, *Finite stack*). The main
+theorems are milestone 3's, stated in `VerifiedCCSpec/Correctness.lean`
+and proved in `Main/Theorems.lean` for the compiler `Compile.compileObj`
+(`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`;
+`scripts/main-proved.txt`); `TotalStatement` and `TotalWTStatement` are
+stated and not proved yet (`scripts/main-unproved.txt`). The milestone-2
+spike's end-to-end theorems (`spike_correct`, `spike_no_stuck`,
+`tiny_spike_correct`, `VerifiedCC/Spike/EndToEnd.lean`) are kept and
+checked too (`scripts/main-theorems.txt`), as the exceptions the older
+entries below still describe: where an entry speaks of the spike, it is
+about those theorems, not about the milestone-3 ones. The proof-hygiene
+checks (section 1) run on both lists. Each entry
 says what is trusted, where it is stated, and whether the proof checks
 it or something outside the proof (the loader, the OS, the environment)
 must establish it. Line numbers are those of the commit that last
 changed this file.
+
+**The specification library.** Every definition a main theorem's
+statement mentions lives in the library `VerifiedCCSpec`
+(`VerifiedCCSpec/`, PLAN.md, *Components*): the behaviours
+(`Sem/Behaviour.lean`), the C semantics (`C/`, with the spike's memory
+and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
+and the target's events still use), the x86-64 target model
+(`Target/X64/`: `Kraken.lean`, `Lift.lean`, `Machine.lean`, `Link.lean`,
+`Open.lean`, the first target instance), the intake's acceptance
+predicates (`Frontend/`: `Slice1`, `Typed1`, `Bounds1`, `Names1`,
+`Scoped1`), the object interface (`Target/X64/Obj.lean`: `Object`,
+`ObjSection`, `Object.component`; `Compile/Error.lean`: `Opts`,
+`CompileError`) and the statements (`Correctness.lean`). The library
+imports nothing from the compiler, the proofs, the driver or the tests:
+`scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
+checks that every module of its elaborated import closure is owned by the specification or by a declared
+dependency (an allowlist: the packages of `lake-manifest.json` and the
+toolchain; *The external dependencies of the statements* below), and
+that the root `VerifiedCCSpec.lean` imports all of it, with a self-test
+on planted bad imports (direct, transitive, and a module of an unknown
+local root) built in a private scratch directory. The
+module paths moved; the namespaces did not (`VerifiedCC.C.*`,
+`VerifiedCC.Target.*`, `VerifiedCC.Main.RefinesStatement`, …).
+
+**The compiler the theorems are about.** The statements quantify over a
+compiler, `compile : Compiler` (`Opts → Ast.Program → Except
+CompileError Object`), so its body is not part of what they depend on.
+The proved theorems are about `Compile.compileObj`
+(`compile_refines : RefinesStatement Compile.compileObj`, and so on;
+`scripts/main-compiler.txt`), which is `Compile.compileUnit`, the driver's
+entry point, with the compiler-side fields of its output (`Obj.frames`,
+`Obj.tag`) forgotten (`Obj.toObject`).
+`scripts/check-axioms.sh` checks the link from the theorems to the
+executable (`scripts/CheckStatementType.lean`, self-tested, PR #96's
+first review):
+- each proved theorem's type is exactly its statement applied to
+  `compileObj`, and `compileObj`'s definition is exactly `fun o p =>
+  Except.map Obj.toObject (compileUnit o p)`;
+- the driver's compile function returns `compileUnit`'s object
+  unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
+  exactly the statement committed in `main-compiler.txt`
+  (`compileProgram path tag p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag } p)`), with the standard axioms only,
+  and of the committed shape (no hypotheses, no `let`, the arguments
+  forwarded; PR #96's second review);
+- the driver's emission is one pure function, `Driver.CUnit.emitText`:
+  `compileProgram`'s object with the asm library's printing of its
+  `asm` (`emitText_eq`, pinned and checked the same way), and
+  `compileToAsm`, the normal path of a C input, calls it and both
+  writes that text and records that object for the image check;
+- the executable's code reaches the compiler only through
+  `compileProgram`: from `lean-cc`'s `main`, following the definitions
+  its code uses (with their `implemented_by` and `partial`
+  implementations), no constant of the compiler's code modules
+  (`VerifiedCC.Compile`, `.IR`, `.Bridge`, `.Backend`, except the object's
+  data, `Backend.X64.Obj`) is reached other than through `compileProgram`
+  or the intake's check `Compile.sourceCheck` (`-fsyntax-only`, and
+  before the compile; it returns no object), `compileProgram` is
+  reached, and `compileToAsm` reaches `emitText`;
+- the executable is the lakefile's `lean-cc`, whose root module
+  (`Driver.Main`) is read from `lakefile.toml` (a `lakefile.lean`
+  beside it, which Lake would read instead, is refused), and the `main`
+  checked is Lean's unqualified `main` of that module.
+The equations committed in `main-compiler.txt` are checked for their
+shape only: that their right sides say what is meant is reviewed by
+hand, like the statements. The reachability check follows the Lean
+definitions' values, not native implementations (the runtime's
+primitives, compiled code): issue #110 tracks both, and the other
+round-3 items.
+
+**What applying the milestone-3 theorems to `lean-cc` trusts today**
+(PLAN.md, *The correctness theorems*, its list of the trusted base). The theorems are about `compileObj` on the elaborated
+units; to conclude that an executable `lean-cc` produced behaves as its
+C source, one trusts:
+- the frontend's elaboration of the C text into `Ast.Program`
+  (lean-c-frontend), and the external preprocessor when it is used;
+- the specification: the C semantics, the target lifting and Kraken
+  (above), and its known weaknesses (below);
+- the asm library's printer (`VerifiedAsm.Program.print`: that the text
+  `emitText` returns assembles to `Object.asm`'s code and data);
+- the driver's IO: that `compileToAsm` writes the text `emitText`
+  returns (a reference check sees no data flow: an emission path that
+  ran `emitText` aside and wrote other text would pass it, and
+  `check-axioms.sh`'s self-test pins that gap), the unit records, and
+  the staging and publication of outputs (section 4, *The linked-image
+  check in the driver*: the link is staged privately, checked, and only
+  then published);
+- the host assembler, the linker, the C library and the startup code
+  (`Driver.startupAsm`, or the C library's), with the linked-image check
+  as a check of the links in its scope (below);
+- the Lean kernel, Lean's native compiler and runtime, and the inventory
+  of native primitives (*Native code*, below);
+- every external-function contract: foreign code keeps the boundary's
+  conventions (the open semantics' assumptions).
+
+**Future work, not trusted yet because not done yet.** The totality
+statements `TotalStatement` and `TotalWTStatement` are not proved
+(`scripts/main-unproved.txt`); inline assembly and the slices after the
+first are not accepted, so they have no contracts yet; the data flow of
+the driver's IO and the native edges (#110) are trusted rather than
+checked.
+
+**The milestone-2 spike is not in this list.** The entries below that
+speak of the milestone-2 spike (its code generator `Codegen.compile`,
+its Lean-only end-to-end theorem, the absences it records) are about the
+spike's theorems (`scripts/main-theorems.txt`), which the executable
+does not run.
+
+**The unit tag.** The executable also reads `Obj.tag`, which is not in
+the statements: the unit's tag, which the unit's local labels carry
+(`Open.localLabel`), and which the driver makes unique per invocation
+(`CUnit.uniqueTag`), refuses when two linked units share it, and passes
+to the image check with each unit's source. That an object's tag is
+the `unitTag` it was compiled with is proved (`Proof.Emit.emit_tag`,
+used by `Main/Start.lean`), so the driver's tag and the label prefix of
+the object it links agree.
+
+**The external dependencies of the statements.** The statements, and
+the definitions they depend on (`tests/statement-deps/`), use these
+pinned packages (lakefile.toml, lake-manifest.json), which are trusted
+as part of the specification:
+- lean-c-frontend (`CFrontend`): the source language, `Ast.Program`,
+  `Ast.Expr` and `Ast.Types`, its `Target` (the data model), its
+  `Diagnostic` (in `CompileError`), and the typing judgement
+  `CFrontend.Check.WellTyped`, which `TotalWTStatement` quantifies over;
+- lean-verified-asm (`VerifiedAsm.Program`, the checked assembly program
+  of `Object.asm` and its checker; `X86Asm.Program`, `X86Asm.Encode`,
+  `X86Asm.Link`, the x86-64 instance);
+- Kraken (`Kraken.X64` and `Kraken.Mem`, `Kraken.Effects`,
+  `Kraken.Layout`, `Kraken.BitVec`, `Kraken.ToBytes`): the instruction
+  semantics, the directives of `Object.sections` and the machine state;
+- hardwarefloat (`IEEEFloat`, `X86Float`; through Kraken's floating-point
+  instructions).
+`scripts/spec-imports.sh` checks that the specification imports only
+itself, these packages and the toolchain (an allowlist of owners).
+
+**Trusted tooling outside the specification.** The linked-image check
+(`VerifiedCC/Target/LinkCheck.lean`, `Elf.lean`, `Disasm.lean`,
+`ImageCheck.lean`, `ImageUnits.lean`; *The linked-image check in the
+driver* below) is trusted executable code that the driver runs on the
+links of executables with C compiled by lean-cc that are in its scope
+(*Which links get the check*, below: not, for example, a PIE, and under
+`-fvcc-require-image-check` the others are refused), not a definition
+the statements mention, so it is not in `VerifiedCCSpec`. It imports
+nothing from the compiler either. Trusted with it are the driver's
+adapters that choose its input (PR #96's fourth review):
+`CUnit.unitOfObj`, which makes the check's compiled unit of an object
+(its sections, symbols and writable objects), and `CheckImage.postLink`
+and its callers in `Driver/Main.lean`, which choose the units, the
+foreign functions and the file the check reads. An adapter that passed
+the check other units than those linked, or another file than the one
+published, would weaken the check without failing it.
+
+**Known weaknesses of the statements** (PR #96's second review; a
+follow-up issue). Both predate the specification library:
+- an `Object`'s `asm` (what the asm library prints and the driver
+  assembles) and its `sections` (what the target semantics and the
+  theorems see) are not stated to be the same code and data
+  (`VerifiedCCSpec/Target/X64/Obj.lean`): that they agree is trusted,
+  and checked only by the linked-image check, on the links it covers;
+- the totality statement (`TotalStatement`, `Correctness.lean`) asks
+  only that the compiler returns an object, not that the object links:
+  a compiler whose objects never link would satisfy it.
+
+**Target genericity** (PLAN.md, milestone 13: AArch64 is "a back end,
+not a redesign"). The target-specific part of the specification is one
+instance per target: x86-64's is `VerifiedCCSpec/Target/X64/` (the
+machine and its SysV boundary, the link model, the open semantics with
+its ABI uses, the object interface); an AArch64 instance would be
+`VerifiedCCSpec/Target/AArch64/` with the same roles. The C semantics
+takes the frontend's `Target` as a parameter. Nothing is generalised
+yet; these places hard-code x86-64 where a target parameter would fit:
+- the statements (`Correctness.lean`): `srcOf` fixes `target :=
+  Target.x86_64_linux`, `TotalWTStatement` fixes `WellTyped
+  Target.x86_64_linux`, and they name the x86-64 instance directly
+  (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
+  `Open.ifaceOf`, `Link.Linked`, `Link.Component`, `MachineState`,
+  `Label`, and `Object`, whose `asm` is a `VerifiedAsm.Program
+  X86Asm.x86_64` and whose sections are Kraken directives);
+- the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
+  half (an AArch64 user address space is usually `2 ^ 48`), and the
+  System V layouts assumed in `C/Value.lean`'s documentation;
+- the acceptance predicates: `Slice1` (sizes from
+  `x86_64_linux.intLayout`, `objSize`, `objAlign` and `subobject` at
+  `x86_64_linux`, `targetName`), `Typed1` (`T := x86_64_linux`, the
+  integer conversions), `Bounds1` (`objSize` at `x86_64_linux`; the
+  `2 ^ 47` rationale);
+- the spike's `Spike/Lang.lean` and `Spike/Mem.lean`, still in the
+  specification for `Event`, `Access` and the pointer representation.
+The register-level ABI (`argRegs`, six integer arguments, the
+callee-saved registers) is in the x86-64 instance, where it belongs.
 
 **No unexpected stuck states.** `Refines` alone would let a stuck machine
 state be matched by a stuck source state. `spike_no_stuck`
@@ -29,11 +225,12 @@ well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
 semantics never gets stuck. Nothing new is trusted: the statement is about
 the same semantics.
 
-**Totality's domain.** `TotalStatement Accepted` (`Main/Correctness.lean`)
-says that `compileUnit` succeeds on every unit satisfying `Accepted`,
-under a unit tag the asm library accepts. The proved form is
-`TotalIntakeStatement := TotalStatement (fun p => Intake p ∧ Bounds1 p ∧
-Names1 p)`: the frontend intake, plus two decidable source predicates
+**Totality's domain.** `TotalStatement compile Accepted`
+(`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
+unit satisfying `Accepted`, under a unit tag the asm library accepts. The
+proved form is `TotalIntakeStatement compileObj`, with
+`TotalIntakeStatement compile := TotalStatement compile (fun p => Intake p
+∧ Bounds1 p ∧ Names1 p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
 `Frontend.Bounds1` (six parameters per function and call, objects below
@@ -50,7 +247,7 @@ calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
 
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
-PR 21's fourth review). `TotalWTStatement := TotalStatement (fun p =>
+PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice1 p ∧ Bounds1 p ∧ Names1 p)` states it
 for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
 **not proved yet** (`scripts/main-unproved.txt`): it owes `WellTyped ∧
@@ -111,9 +308,12 @@ constraints in `Typed1` itself, so the API boundary enforces them.)
   theorems `compile_refines`, `compile_no_stuck`, `compile_safe`, each
   with its statement definition) is read by `check-axioms.sh` and
   `kernel-check.sh` only; `check-axioms.sh` also checks that each one's
-  type is, syntactically, its statement constant
-  (`scripts/CheckStatementType.lean`; `compile_refines : RefinesStatement`),
-  so that a weaker type cannot be swapped in. `scripts/main-statements.txt`
+  type is, syntactically, its statement constant applied to the compiler
+  of `scripts/main-compiler.txt` (`scripts/CheckStatementType.lean`;
+  `compile_refines : RefinesStatement Compile.compileObj`), so that a
+  weaker type, or another compiler, cannot be swapped in, and the
+  compiler's link to the driver (*The compiler the theorems are about*
+  above). `scripts/main-statements.txt`
   (the statement definitions, `RefinesStatement` and the others) is read
   by `statement-deps.sh`, which tracks what the statements mean, and by
   `check-axioms.sh`, which cross-checks the lists (PR 21's second review):
@@ -159,15 +359,15 @@ constraints in `Typed1` itself, so the API boundary enforces them.)
 These definitions give the theorem its meaning, so they are trusted. They
 are written to be read.
 
-- **The source semantics (spike).** `VerifiedCC/Spike/Lang.lean` and
-  `VerifiedCC/Spike/Mem.lean` (design: `docs/design/MEMORY-SPIKE.md`).
+- **The source semantics (spike).** `VerifiedCCSpec/Spike/Lang.lean` and
+  `VerifiedCCSpec/Spike/Mem.lean` (design: `docs/design/MEMORY-SPIKE.md`).
   `Spike.lts fm P genv` is the right-hand side of `spike_correct`. The
   floating-point model `fm : FloatModel` (`Lang.lean:61`) is a parameter,
   so the theorem holds for every model. The source semantics also states
   the environment contracts. An environment step that breaks one is
   `envBad`, and after that any target behaviour is permitted
-  (`VerifiedCC/Sem/Behaviour.lean:131`).
-- **Behaviours and refinement.** `VerifiedCC/Sem/Behaviour.lean`:
+  (`VerifiedCCSpec/Sem/Behaviour.lean:131`).
+- **Behaviours and refinement.** `VerifiedCCSpec/Sem/Behaviour.lean`:
   `Behaves`, `Beh.Improves` (`:131`) and `Refines` (`:138`). A target
   behaviour is permitted if it equals a source behaviour (so a target
   trap, `Beh.trap tr`, needs a source trap after the same trace; a source
@@ -191,11 +391,11 @@ are written to be read.
   model MXCSR: SSE results assume round-to-nearest-even, masked exceptions,
   and no DAZ or FTZ, matching the MXCSR premise in PLAN.md.
 - **The target lifting**, documented in `docs/TARGET-SEMANTICS.md`:
-  - `VerifiedCC/Target/Lift.lean`. `Out` (`:65`) turns Kraken's effect
+  - `VerifiedCCSpec/Target/X64/Lift.lean`. `Out` (`:65`) turns Kraken's effect
     trees into outcomes. Every `undefined` choice is a separate outcome
     (`:76`). Access requests are checked against the image's permissions.
     Faults are kept apart from unimplemented instructions.
-  - `VerifiedCC/Target/X64.lean`. The open process: `Image`, the
+  - `VerifiedCCSpec/Target/X64/Machine.lean`. The open process: `Image`, the
     permissions `Image.perms` (`:181`: a read or write is permitted
     exactly when every byte of its span is mapped in the memory at the
     start of the step, `SpanMapped` `:170`; execute permission is
@@ -307,7 +507,7 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
   non-return (PLAN.md, *External functions*, lines 361–369; milestone 3,
   lines 969–971).
 
-### What the open target semantics assumes of the environment (milestone 3, `Target/Open.lean`)
+### What the open target semantics assumes of the environment (milestone 3, `Target/X64/Open.lean`)
 
 The milestone-3 theorems use `Open.lts` (docs/TARGET-SEMANTICS.md, *The
 open semantics with the C events*). Its machine rules are `X64.Step`'s;
@@ -599,7 +799,7 @@ case has a compiled witness too (`Behaves.react_of_cycle`,
 `Sem/Behaviour.lean`, builds the infinite run from a state predicate that
 recurs after each run with the cycle's events).
 
-### Linked programs (milestone 3, `Target/Link.lean`)
+### Linked programs (milestone 3, `Target/X64/Link.lean`)
 
 A linked program is again one `Image` (`Linked.toImage`): the code range
 is the hull of `.text`, the read-only data the hull of `.rodata`, the
@@ -662,7 +862,7 @@ linked program with data (`fixture_loaded`), and the whole open loader
 assumption `Open.LinkLoaded`, with a call/return trace of the open
 process from it, for one with an entry (`Compile.OpenLoadedTests.id_loaded`,
 `id_call_return`; PR 21's fifth review), and for a compiled unit with a resolved
-import that also meets `Main.LinkedFrom compileUnit`, with a trace that
+import that also meets `Main.LinkedFrom compileObj`, with a trace that
 calls out and returns (`tests/lean/CompiledLoadedTests.lean`,
 `cc_premises`, `cc_call_return`; PR 21's seventh review). The compiler's
 output there is checked by evaluation when the file is elaborated
@@ -829,6 +1029,21 @@ executables*) passes the linked-image check when the reader
   finalizers* above) voids the guarantee.
 
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
+
+**Which links get the check** (a summary of the rest of this section):
+every link of an executable that includes C units compiled by lean-cc,
+compiled in the same invocation or recompiled from the unit records in
+its inputs: freestanding (`-nostdlib`) or with the host C library,
+non-PIE, eager binding. A partial link (`-r`) makes an object, not an
+executable, and is checked when it is linked into one. Not checked, and
+said so on standard error, never silently: a PIE (`-pie`), a static
+glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
+compiled in the invocation and no record in its inputs; a link that
+includes none of the recorded units, or units with no code or data.
+`-fvcc-require-image-check` refuses each of these (before the link
+where it can be decided from the options, `Driver.linkRefusal`; after it,
+from the units the image carries, `Driver/Main.lean`), so with it every
+executable `lean-cc` produces from C is checked, or the build fails.
 
 PLAN.md (*Testing*, item 6) asks the linked-image check for every
 compiled program, with `lean-cc` failing if the image does not match.
@@ -1011,7 +1226,7 @@ None of them is used by `spike_correct`:
 - the remaining linker and loader facts: TLS, position-independent code,
   lazy binding and shared objects (milestone 3 models static non-PIC
   linking with relocations, `.rodata` permissions and preemption,
-  `Target/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,
+  `Target/X64/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,
   *The dynamic loader* above);
 - external-function contracts beyond the spike's;
 - inline-assembly contracts.

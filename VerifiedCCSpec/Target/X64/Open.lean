@@ -2,14 +2,14 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Target.Link
-import VerifiedCC.C.Env
-import VerifiedCC.C.Program
+import VerifiedCCSpec.Target.X64.Link
+import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Program
 
 /-!
 # The open target semantics with the C semantics' events (milestone 3)
 
-`Target/X64.lean` runs a unit, or a linked program (`Target/Link.lean`),
+`Target/X64/Machine.lean` runs a unit, or a linked program (`Target/X64/Link.lean`),
 as an open process whose boundary events are the spike's (`Spike.Event`:
 64-bit arguments and results, byte reads and writes, one return address
 `envRet` for every call in). The C semantics (`C.openLTS`) has other

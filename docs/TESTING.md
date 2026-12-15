@@ -2,7 +2,7 @@
 
 PLAN.md, *Testing*, items 1 (differential testing) and 2 (ABI interop),
 for milestone 3 (the first slice: `int`, pointers, functions, `if`/`while`,
-globals and external calls, as `VerifiedCC/Frontend/Slice1.lean` decides
+globals and external calls, as `VerifiedCCSpec/Frontend/Slice1.lean` decides
 it). The harnesses are ready before `lean-cc` compiles C. Until it does,
 they run against gcc as a self-test and must detect deliberately injected
 faults. As soon as `lean-cc` has the frontend and the slice check, every
@@ -94,7 +94,7 @@ message fails rather than skips.)
 
 The authority on whether a program is in the first slice is the slice
 check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
-and `VerifiedCC/Frontend/Slice1.lean` and nothing else. The slice checker
+and `VerifiedCCSpec/Frontend/Slice1.lean` and nothing else. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long` function) with a `[slice1.*]`
@@ -143,7 +143,7 @@ other type, no
 cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
-`goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCC/Frontend/Slice1.lean`
+`goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice1.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
 quick mode applies it to 840 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops` and 120 with `+bits,+loops,+switch`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the

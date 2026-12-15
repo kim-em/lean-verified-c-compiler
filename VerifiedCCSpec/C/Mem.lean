@@ -2,14 +2,14 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Spike.Mem
+import VerifiedCCSpec.Spike.Mem
 import CFrontend.Ast.Types
 
 /-!
 # The memory model of the C semantics
 
 This is the memory model fixed by the milestone-2 spike
-(`VerifiedCC/Spike/Mem.lean`, `docs/design/MEMORY-SPIKE.md`), generalised
+(`VerifiedCCSpec/Spike/Mem.lean`, `docs/design/MEMORY-SPIKE.md`), generalised
 for C (`docs/C-SEMANTICS.md`, *Memory*). Pointer values (`Ptr`) and
 abstract bytes (`AByte`) are the spike's, unchanged. What changes:
 

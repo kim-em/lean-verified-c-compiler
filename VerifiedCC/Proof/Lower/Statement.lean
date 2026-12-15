@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Syms
-import VerifiedCC.Proof.Progress.Scope
+import VerifiedCCSpec.Frontend.Scoped1
 
 /-!
 # The statement of `Lower.correct`

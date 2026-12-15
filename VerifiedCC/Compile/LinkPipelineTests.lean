@@ -5,18 +5,18 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.LinkTests
-import VerifiedCC.Target.Open
+import VerifiedCCSpec.Target.X64.Open
 
 /-!
 # The compiled unit's writable objects reach the link (PR 21's first review)
 
 `tests/link-image/rw-main.c` declares the object `y` without `const` and
 `main` reads it. Compiled by `compileUnit` (through the frontend's parser,
-as `Compile.PipelineTests` does), its `Obj.writable` lists `y`, and its
-link component (`Obj.component`) linked with a foreign definition of `y`
+as `Compile.PipelineTests` does), its `Object.writable` lists `y`, and its
+link component (`Object.component`) linked with a foreign definition of `y`
 in `.rodata` fails with `LinkError.readOnlyObject "y"`; against a foreign
 `.data` definition of `y` it links. So emission's writable metadata
-(`Emit.emitUnit`'s `writable`, `Obj.writable`) and `Obj.component`'s are
+(`Emit.emitUnit`'s `writable`, `Object.writable`) and `Object.component`'s are
 what the link model's read-only check sees, on the pipeline's output and
 not only on the hand-written units of `tests/link-image.sh`, which runs
 the same source end to end (`lean-cc --emit-c-unit`, `--c-unit`).
@@ -67,7 +67,7 @@ theorem rw_main_writable_link : True := by
 `int f(int x) { return x; }` compiled by `compileUnit` (tag `u`), its one
 section placed at `0x401000` (a multiple of its alignment), linked before
 a foreign startup component: the computable parts of the main theorems'
-premises hold of the result. `LinkedFrom compileUnit`'s clauses (every
+premises hold of the result. `LinkedFrom compileObj`'s clauses (every
 unit compiles, one base per section, each aligned, the foreign component
 foreign, `Link.link` succeeds), `Link.LinkLoaded.wf` (`wfErrors = []`),
 `Open.LinkLoaded`'s `objsFit` and `declsFit` for the units' interface
@@ -79,7 +79,7 @@ and the label that `Main.ImageMem` places `f`'s revealed block at.
 What is not here, and why: the kernel cannot evaluate `compileUnit` (the
 asm library's checker, `Program.check`, which emission runs, does not
 reduce in the kernel; lowering, linearisation and selection do), so
-`LinkedFrom compileUnit …` cannot be proved for a concrete unit without
+`LinkedFrom compileObj …` cannot be proved for a concrete unit without
 native evaluation, which the project forbids. These are therefore
 checked by the interpreter when the file is elaborated (`run_tac`), as
 `rw_main_writable_link` is. `X64.Loaded` of a machine state, the rest of

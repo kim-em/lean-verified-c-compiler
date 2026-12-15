@@ -327,7 +327,7 @@ partial def constCount (n : Name) : Expr → Nat
 def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Except String (Array String) := do
   let elide := (elideAll.find? thm).getD {}
   -- A theorem's statement is its type. A statement not yet proved is a
-  -- definition of it (`Main/Correctness.lean`, `…Statement : Prop`, or a
+  -- definition of it (`VerifiedCCSpec/Correctness.lean`, `…Statement : Prop`, or a
   -- function to `Prop` of its parameters): its type and value. The
   -- definition itself is not listed. The statement's own fingerprint is
   -- of its type (a theorem's, not its proof) or of the whole definition

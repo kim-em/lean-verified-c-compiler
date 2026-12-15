@@ -4,7 +4,9 @@
 #  1. textual, over every tracked .lean file (scripts/audit_source.py);
 #  2. semantic, over the elaborated environment of every tracked module
 #     (scripts/Audit.lean): no axioms declared, transitive axioms only the
-#     standard three, no extern or implemented_by.
+#     standard three, no extern or implemented_by;
+# and that the specification imports nothing from the compiler
+# (scripts/spec-imports.sh).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 mapfile -t files < <(git ls-files '*.lean') || { echo "audit: cannot list files" >&2; exit 2; }
@@ -24,5 +26,7 @@ for f in "${files[@]}"; do
 done
 lake build "${mods[@]}" >/dev/null 2>&1 || { echo "audit: not every module builds" >&2; exit 2; }
 lake env lean --run scripts/Audit.lean "${mods[@]}" || status=1
+# The specification imports nothing from the compiler (with its self-test).
+scripts/spec-imports.sh || status=1
 [ $status -eq 0 ] && echo "audit: textual check clean"
 exit $status

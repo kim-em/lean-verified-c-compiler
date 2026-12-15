@@ -12,7 +12,7 @@ the supported domain beyond the standard, this is said explicitly
 (*Implementation-defined behaviour*, *Restrictions*).
 
 The memory model is the one fixed by the milestone-2 spike
-(`docs/design/MEMORY-SPIKE.md`, `VerifiedCC/Spike/Mem.lean`), generalised
+(`docs/design/MEMORY-SPIKE.md`, `VerifiedCCSpec/Spike/Mem.lean`), generalised
 as described under *Memory*. Decisions taken there and reviewed there are
 summarised here, not re-argued.
 
@@ -32,7 +32,7 @@ summarised here, not re-argued.
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
-transition system in the sense of `VerifiedCC/Sem/Behaviour.lean`, whose
+transition system in the sense of `VerifiedCCSpec/Sem/Behaviour.lean`, whose
 behaviours are termination, divergence (silent or reactive), undefined
 behaviour after a trace prefix, environment contract violation after
 a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
@@ -77,7 +77,7 @@ and `goto`*).
 A construct outside this set has no rule; an execution that reaches one
 is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
 will restrict their domain by the compiler's slice predicate
-(`InSlice1`, `VerifiedCC/Frontend/Slice1.lean` on the frontend-intake
+(`InSlice1`, `VerifiedCCSpec/Frontend/Slice1.lean` on the frontend-intake
 branch), which accepts a subset of what the semantics covers (it rejects,
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
@@ -111,7 +111,7 @@ entity with a body (`tests/slice1/accept/staticfwd.c`).
 and two further decidable source predicates compiles. Both are limits of
 this implementation, not of C:
 
-* `Frontend.Names1` (`VerifiedCC/Frontend/Names1.lean`): every symbol of
+* `Frontend.Names1` (`VerifiedCCSpec/Frontend/Names1.lean`): every symbol of
   the unit (the objects and functions it defines, or declares and uses,
   and the symbols its initialisers take the address of) is an ASCII
   identifier that is neither `_GLOBAL_OFFSET_TABLE_` nor starts with
@@ -127,7 +127,7 @@ this implementation, not of C:
   one entity per symbol (C17 6.2.2), so distinctness costs a C program
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
-* `Frontend.Bounds1` (`VerifiedCC/Frontend/Bounds1.lean`): no function
+* `Frontend.Bounds1` (`VerifiedCCSpec/Frontend/Bounds1.lean`): no function
   the unit defines, or declares and uses, and no call, has more than six parameters (all in
   registers, until the ABI slice), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
@@ -1529,7 +1529,7 @@ the trace exactly for the functions that become defined
 **Unused declarations.** Only the symbols a unit defines, and those its
 definitions refer to (`usedSyms`: in function bodies and in the address
 items of static initialisers), are symbols of the linked program
-(`unitSyms`). This is the intake's policy (`VerifiedCC/Frontend/Slice1.lean`:
+(`unitSyms`). This is the intake's policy (`VerifiedCCSpec/Frontend/Slice1.lean`:
 a declaration is checked only when used), so `extern double unused;`
 from a header neither needs a type of the slice nor a startup block
 (`unused_decl_ignored`). Every declaration of a symbol that is in the
@@ -2001,7 +2001,7 @@ checked for compatibility (*Type compatibility*).
   C17 6.3.2.3p7 defines that round trip when the intermediate pointer is
   aligned: the semantics does not record the type a pointer value came
   from.
-* The target lifting (`Target/Open.lean`, docs/TARGET-SEMANTICS.md)
+* The target lifting (`Target/X64/Open.lean`, docs/TARGET-SEMANTICS.md)
   carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
   annotations and the silent environment step, the callee address of
   `Event.callIn`, the environment's operations with a call pending

@@ -42,6 +42,16 @@ target semantics and the proofs.
 The pipeline is: frontend → this compiler → the asm library's building
 blocks, peephole pass, encoder and output → link with `gcc`/`ld`.
 
+**The specification** lives in its own library, `VerifiedCCSpec`, in this
+repository. It holds the C semantics and behaviours, the target model
+(one instance per target, x86-64 first), the intake's acceptance
+predicates, the object interface and the statements of the main
+theorems, stated for an arbitrary compiler. It imports nothing from the
+compiler, the proofs or the driver (checked by
+`scripts/spec-imports.sh`); the compiler imports it and proves the
+statements of itself. Once it stabilises, it moves to its own
+repository.
+
 Interfaces follow the companion plans. The frontend's `docs/INTERFACE.md`
 says who supplies symbol names, fresh identifiers, linkage, sections,
 layouts and static data. The asm library's *Integration with the compiler
@@ -479,7 +489,7 @@ Use the spike to fix the memory model and the uninitialised-read rule.
 
 ## The correctness theorems
 
-State both in `Main/Correctness.lean`, in a form a reader can audit without
+State both in `VerifiedCCSpec/Correctness.lean`, in a form a reader can audit without
 reading the proofs. Every constant the statements depend on is reachable
 from `docs/C-SEMANTICS.md` and `docs/TARGET-SEMANTICS.md`. A CI script
 lists that set of constants, and fails if it changes without a matching

@@ -2,8 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.Expr
-import VerifiedCC.Sem.Behaviour
+import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.Sem.Behaviour
 
 /-!
 # Statements, calls, and the open semantics

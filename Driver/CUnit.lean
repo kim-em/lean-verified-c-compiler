@@ -7,7 +7,7 @@ import Driver.UnitRecord
 import Std.Async.System
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Target.ImageCheck
-import VerifiedCC.Target.Open
+import VerifiedCCSpec.Target.X64.Open
 
 /-!
 # A C file through the verified pipeline
@@ -76,6 +76,33 @@ def compileProgram (path tag : String) (p : CFrontend.Ast.Program) : Except Stri
   match Compile.compileUnit { unitTag := tag } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
+
+/-- **What the driver compiles** (docs/TRUST.md, *The compiler the
+theorems are about*): `compileProgram` returns `compileUnit`'s object
+unchanged, and on an error its diagnostic. With `compileObj`'s definition
+(`compileUnit`'s result, the compiler-side fields forgotten), the object
+the driver emits is the one the main theorems are about. Its statement
+is pinned in scripts/main-compiler.txt and checked by
+scripts/check-axioms.sh. -/
+theorem compileProgram_eq (path tag : String) (p : CFrontend.Ast.Program) :
+    compileProgram path tag p = Except.mapError (errorMessage path) (Compile.compileUnit { unitTag := tag } p) := by
+  unfold compileProgram
+  cases Compile.compileUnit { unitTag := tag } p <;> rfl
+
+/-- **The text the driver assembles** for a unit (before its unit record,
+`UnitRecord.noteAsm`), with the object it is printed from: the asm
+library's printing of `compileProgram`'s object (`emitText_eq`).
+`compileToAsm` (`Driver/Main.lean`) writes this text and records this
+object for the linked-image check, so the object printed is the one
+returned (PR #96's second review; docs/TRUST.md, *The compiler the
+theorems are about*). -/
+def emitText (path tag : String) (p : CFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
+  (compileProgram path tag p).map fun o => (o, o.asm.print)
+
+/-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
+theorem emitText_eq (path tag : String) (p : CFrontend.Ast.Program) :
+    emitText path tag p = Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag p) :=
+  rfl
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the elaborated source, or say why it cannot be. `o` are
@@ -291,7 +318,7 @@ def ifaceOfC (srcs : List (String × CFrontend.Ast.Program)) : Target.Open.Iface
 /-- The compiled unit as the linked-image check's input: its sections as
 pieces (each anchored by its start label, with its alignment, which the
 check asks of its placement), its symbols and its writable objects
-(`Obj.component`'s data). -/
+(`Object.component`'s data). -/
 def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.CompiledUnit where
   name
   pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }

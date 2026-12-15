@@ -31,17 +31,17 @@ theorem progress1Units : Progress1Units := fun E units m₀ ht hs h₀ tr =>
   C.progress1_units E units m₀ ht hs h₀ tr
 
 /-- **Theorem 2**: compiled units refine their source. -/
-theorem compile_refines : RefinesStatement := chain.refines
+theorem compile_refines : RefinesStatement Compile.compileObj := chain.refines
 
 /-- **Theorem 2'**: every machine behaviour is permitted by a source behaviour that is not stuck. -/
-theorem compile_no_stuck : NoStuckStatement := chain.noStuck (ProgressStatement.of_units progress1Units)
+theorem compile_no_stuck : NoStuckStatement Compile.compileObj := chain.noStuck (ProgressStatement.of_units progress1Units)
 
 /-- **The safe-program corollary.** -/
-theorem compile_safe : SafeStatement := safe_of_refines compile_refines
+theorem compile_safe : SafeStatement Compile.compileObj := safe_of_refines compile_refines
 
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
 within the first slice's implementation limits (`Bounds1`, `Names1`)
 compiles, for every unit tag the asm library accepts. -/
-theorem compile_total : TotalIntakeStatement := total_intake
+theorem compile_total : TotalIntakeStatement Compile.compileObj := total_intake
 
 end VerifiedCC.Main

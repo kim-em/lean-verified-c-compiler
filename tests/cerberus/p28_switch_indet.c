@@ -1,4 +1,4 @@
-// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCC/C/Step.lean)
+// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCCSpec/C/Step.lean)
 // c11-expectation: every
 // c11-cite: C17 6.7.9p10, 6.3.2.1p2 (v indeterminate); docs/C-SEMANTICS.md Step.switchUB; C/SemTestsJump switch_indet_ub
 /* A switch on an uninitialised int: the controlling expression's value is

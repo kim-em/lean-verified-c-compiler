@@ -5,7 +5,7 @@ theorems. All of them read the list of main theorems from
 `scripts/main-theorems.txt` (one `MODULE NAME` per line, parsed by
 `scripts/main-theorems.sh`), so adding a theorem there brings it under
 every check. Until milestone 3 states the refinement and totality theorems
-in `Main/Correctness.lean`, the list holds the spike's end-to-end theorems
+in `VerifiedCCSpec/Correctness.lean`, the list holds the spike's end-to-end theorems
 `spike_correct`, `spike_no_stuck` and `tiny_spike_correct`
 (`VerifiedCC/Spike/EndToEnd.lean`). Each check has a self-test that shows
 it can fail. Times are on the development machine, after `lake build`.
@@ -117,7 +117,7 @@ change is reported too: a false alarm, on the safe side.
 
 ### Statements not yet proved
 
-The milestone-3 theorems are stated in `Main/Correctness.lean` as
+The milestone-3 theorems are stated in `VerifiedCCSpec/Correctness.lean` as
 definitions of their statements (`TotalStatement`, `RefinesStatement`,
 `NoStuckStatement`, `SafeStatement`), until the lanes' lemmas prove them
 (PLAN.md forbids a placeholder theorem). `scripts/main-statements.txt`
@@ -126,20 +126,50 @@ lists them (same format as `main-theorems.txt`), and only
 `StatementDeps.lean` starts the closure from its type and value (the
 definition itself is not listed), so their dependencies are tracked from
 now on, with golden files like the theorems' (self-tested: a statement
-definition's changed dependency is reported). Each mentions the compiler
-only in the success hypothesis, through `LinkedFrom compileUnit …` (the
-compiler a parameter of `LinkedFrom`) or `compileUnit o p = .ok obj`, so
-`compileUnit` is elided for each. When a statement is proved, the
+definition's changed dependency is reported). Each takes the compiler as
+a parameter (`compile : Compiler`, in `LinkedFrom compile …` or
+`compile o p = .ok obj`), so no compiler constant is in their closure
+and nothing is elided. When a statement is proved, the
 theorem is listed in `scripts/main-proved.txt` (`MODULE NAME STATEMENT`),
 which `check-axioms.sh` and `kernel-check.sh` read, and its statement
-stays in `main-statements.txt`: `statement-deps.sh` cannot start from
-the theorem, whose type is the statement constant, which mentions the
-elided `compileUnit`. `check-axioms.sh` checks that each listed
-theorem's type is its statement constant itself
+stays in `main-statements.txt`: `statement-deps.sh` does not start from
+the theorem, whose type is the statement applied to the compiler
+(`scripts/main-compiler.txt`: `Compile.compileObj`), whose body is not
+the statement's. `check-axioms.sh` checks that each listed
+theorem's type is its statement constant applied to that compiler
 (`scripts/CheckStatementType.lean`), so the statement tracked is the one
-proved; its self-test refuses a listed theorem with a non-standard
-axiom, one whose type is the statement unfolded, one of another
-statement, and a statement that is not a `Prop`. It also cross-checks the
+proved, of the compiler the driver runs: `compileObj` is exactly
+`compileUnit` with `Obj.toObject`, the driver's `CUnit.compileProgram`
+returns `compileUnit`'s object unchanged (`CUnit.compileProgram_eq`,
+whose type is the committed statement, of the committed shape), the
+driver's `CUnit.emitText` prints that object (`emitText_eq`), and the
+`main` of the lakefile's `lean-cc` reaches the compiler only through
+`compileProgram`, with its emission path `compileToAsm` reaching
+`emitText` (docs/TRUST.md, *The compiler the theorems are about*; PR
+#96's first and second reviews). Its self-test refuses a listed theorem with a
+non-standard axiom, one whose type is the statement unfolded, one of
+another statement, a statement that is not a `Prop`, and, with a
+compiler, a theorem about another compiler, a statement that is no
+predicate of a compiler, a compiler that is not exactly its entry point
+forgotten, a driver theorem of another type, a driver that mentions the
+entry point but returns another result, a driver statement whose right
+side does not use the entry point or whose left side is not the driver,
+a driver theorem with a non-standard axiom or missing, a driver
+statement with an impossible hypothesis, an unused `let` or arguments
+not forwarded, an emission statement about another function, an
+executable that runs the entry point besides the driver (directly or in
+a `partial def`), never reaches the driver or the emission path, or runs
+a check not allowed, an emission path that does not reach the emission,
+an exe line that does not match the lakefile's executable, a
+`lakefile.lean` beside `lakefile.toml`, a root module without `main`, a
+decoy (the root's `main` does not compile, a helper of the same module
+does), and malformed compiler files (incomplete, a key twice, an
+unknown key);
+each refusal must be for its expected reason, which it prints. The
+probes are compiled in a private scratch directory, with their own
+lakefile, not in the checkout. One
+probe pins a known gap: an emission path that runs the emission aside
+and writes other text passes (no data flow is checked). It also cross-checks the
 lists (PR 21's second review): `main-proved.txt` is not empty, every
 proved row's statement is listed in `main-statements.txt` (so
 `statement-deps.sh` tracks the statement proved, not an older one), and
@@ -184,14 +214,11 @@ outside the wrapper path (PR #43's fourth review, self-tested). If any other
 listed definition uses it, its body matters and the listing fails
 (self-tested, also for the semantic arguments of a wrapper, which are
 followed). The wrapper case is a statement that unfolds to another
-(issue #27): `TotalIntakeStatement` and
-`TotalWTStatement` are `TotalStatement` of their predicates, which
-elides `compileUnit` in its own listing; they elide it too, so
-`TotalStatement` is listed with its body (which names `compileUnit`) and
-`compileUnit`'s body is not followed, and their goldens move only when
-the statements, `TotalStatement` or the predicates change (self-tested:
-a nested statement's elided body may change; without the inner
-statement's own elision the listing is refused). So `tiny_spike_correct` elides nothing: its statement is
+(issue #27; self-tested: a nested statement's elided body may change;
+without the inner statement's own elision the listing is refused). The
+milestone-3 statements used it until they took the compiler as a
+parameter (`TotalIntakeStatement compile := TotalStatement compile …`);
+they elide nothing now. So `tiny_spike_correct` elides nothing: its statement is
 about `CodegenProof.tinyOut`, the code `compile` produces for `tinyProg`,
 and its list includes the whole code generator. The elision list is part
 of what the reviewer reviews: eliding a semantic definition would hide

@@ -25,7 +25,7 @@ Spike source program  ──constprop──▶  Spike program  ──(identity)�
 * `Spike/Codegen.lean`, `Spike/CodegenProof.lean`: the code generator and
   `compile_correct` (backward simulation from flat memory to `Target/X64`),
   with `tiny_correct` showing its hypotheses are satisfiable.
-* `Target/Lift.lean`: Kraken's effect trees as a relation, with access
+* `Target/X64/Lift.lean`: Kraken's effect trees as a relation, with access
   permissions checked and faults kept apart from unimplemented
   instructions.
 
@@ -619,7 +619,7 @@ and `ptrEq_one_byte` check the placement condition on pointer equality.
 
 Mutation checks (PLAN.md, *Validation*): `scripts/mutation-check.sh`
 applies deliberate changes to the definitions of `Spike/Mem.lean`,
-`Spike/Lang.lean` and `Target/X64.lean`, one at a time in a scratch copy,
+`Spike/Lang.lean` and `Target/X64/Machine.lean`, one at a time in a scratch copy,
 and checks that a named regression test rejects each. The tests it names
 live in `Spike/SemTests.lean` and `Spike/TargetTests.lean`, which import
 only the definitions (the bridge proofs reject most source mutations

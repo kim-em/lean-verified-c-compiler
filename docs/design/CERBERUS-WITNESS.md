@@ -514,7 +514,7 @@ here, not from Cerberus's build documentation.
 ## The overlap
 
 A probe is in the documented overlap when the spike language
-(`VerifiedCC/Spike/Lang.lean`) can express every operation it uses. Each
+(`VerifiedCCSpec/Spike/Lang.lean`) can express every operation it uses. Each
 probe was checked against `Expr` (constants, variables, `add sub mul and
 or xor eq ltu` on integers) and `Stmt` (`load`/`store` at `u8`, `i64`,
 `ptr`; `ptrAdd`; `ptrToInt`; `intToPtr`; `ptrEq`; `scope`; `seq`; `ite`;
@@ -529,7 +529,7 @@ is in the overlap. p18 uses relational pointer comparison (`&x < &y`), which the
 spike verdict, and is not counted as an agreement or a disagreement.
 p26-p30 and p36-p39 (milestone 4) use `switch`, labels and `goto`, which
 the spike lacks; they are outside the overlap in the same way, and their C11
-expectations are those of the C semantics (`VerifiedCC/C/Step.lean`,
+expectations are those of the C semantics (`VerifiedCCSpec/C/Step.lean`,
 docs/C-SEMANTICS.md, *`switch`, labels and `goto`*).
 
 Probes p20 to p25 (milestone 4, the integer-types slice) are outside the

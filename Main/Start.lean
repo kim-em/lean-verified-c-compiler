@@ -182,7 +182,7 @@ def Chain.ofPieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : DataImageP
 
 /-- **Theorem 2 from the three pieces.** -/
 theorem refines_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : DataImagePiece) :
-    RefinesStatement :=
+    RefinesStatement compileObj :=
   (Chain.ofPieces h1 h2 h3).refines
 
 end VerifiedCC.Main

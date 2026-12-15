@@ -2,12 +2,12 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Target.X64
+import VerifiedCCSpec.Target.X64.Machine
 
 /-!
 # Regression tests of the target lifting, independent of the proofs
 
-Checks of the definitions of `Target/X64.lean` that import nothing else,
+Checks of the definitions of `Target/X64/Machine.lean` that import nothing else,
 complementing the machine-level checks of `CodegenProof/Guard.lean`.
 `scripts/mutation-check.sh` checks that each rejects its mutation
 (docs/design/MUTATIONS.md):

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mutation checks of the semantics' regression tests (PLAN.md,
 # *Validation*). For each mutation of a definition in Spike/Mem.lean,
-# Spike/Lang.lean or Target/X64.lean, copies the repository to a scratch
+# Spike/Lang.lean or Target/X64/Machine.lean, copies the repository to a scratch
 # directory, applies the mutation there, builds the named regression test's
 # module and expects it to fail in that test. The working tree is never
 # modified. Not part of tests/run.sh: about a minute with the default four

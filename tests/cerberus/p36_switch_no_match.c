@@ -1,4 +1,4 @@
-// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCC/C/Step.lean)
+// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCCSpec/C/Step.lean)
 // c11-expectation: none
 // c11-cite: C17 6.8.4.2p5 (no matching case and no default: no part of the body runs); C/Step.lean switchSkip
 /* A switch whose value matches no case label and that has no default

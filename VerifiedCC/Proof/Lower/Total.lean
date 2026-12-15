@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Syms
-import VerifiedCC.Frontend.Bounds1
+import VerifiedCCSpec.Frontend.Bounds1
 import VerifiedCC.Frontend.Typed1Facts
 import VerifiedCC.Proof.CStep.Size
 

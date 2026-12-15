@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Target.X64
+import VerifiedCCSpec.Target.X64.Machine
 
 /-!
 # Nothing maps a byte
@@ -456,7 +456,7 @@ theorem Loaded.canonical_star {I : Image} {s₀ : MachineState} (hl : Loaded I s
     | some mb => exact ih mb hb (fun x hx => hs.unmapped h₀ hb (hc x hx)) m hm
 
 /-- An intercepted address lies outside the guard and the stack: it is in
-the code (`Boundary.inCode`; in `Target/X64.lean`), which is outside them (`Loaded.codeSep`). -/
+the code (`Boundary.inCode`; in `Target/X64/Machine.lean`), which is outside them (`Loaded.codeSep`). -/
 theorem Loaded.offStack {I : Image} {s₀ : MachineState} (h : Loaded I s₀) {pc : Int64}
     (hpc : Intercepted I pc) : ¬ (I.guardLo ≤ pc.toBitVec.toNat ∧ pc.toBitVec.toNat < I.top) := by
   have := h.boundary.inCode pc hpc

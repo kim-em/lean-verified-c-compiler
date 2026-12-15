@@ -81,7 +81,7 @@ theorem objLabel_comp {objs : List Obj} {bases : List (List Nat)}
   have hjb : j < b.length := by have := hbs u o b ho hbu; omega
   let p : Link.Piece := { foreign := false, kind := o.sections[j].kind, base := b[j], dirs := o.sections[j].dirs }
   have hpc : p ∈ (o.component b).pieces := by
-    simp only [Obj.component, List.mem_map]
+    simp only [Object.component, List.mem_map]
     exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   simp only [compLabels, List.mem_flatMap, List.mem_map]
   refine ⟨_, ⟨p, hpc, rfl⟩, ?_⟩

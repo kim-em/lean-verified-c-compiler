@@ -1,12 +1,17 @@
-# The statements of the milestone-3 main theorems, not yet proved
-# (Main/Correctness.lean: definitions `…Statement : Prop`, composed from
-# the lanes' lemmas in Main/Compose.lean), one per line as "MODULE NAME".
-# Read by scripts/statement-deps.sh only: their dependencies are tracked
-# from now on. When a statement is proved, its theorem replaces it here
-# and moves to scripts/main-theorems.txt (docs/design/HYGIENE.md).
-Main.Correctness VerifiedCC.Main.TotalStatement
-Main.Correctness VerifiedCC.Main.TotalIntakeStatement
-Main.Correctness VerifiedCC.Main.RefinesStatement
-Main.Correctness VerifiedCC.Main.NoStuckStatement
-Main.Correctness VerifiedCC.Main.SafeStatement
-Main.Correctness VerifiedCC.Main.TotalWTStatement
+# The statements of the milestone-3 main theorems
+# (VerifiedCCSpec/Correctness.lean: definitions `…Statement (compile :
+# Compiler) : Prop`, or of a premise too), one per line as "MODULE NAME".
+# Read by scripts/statement-deps.sh, which tracks what each one depends
+# on (tests/statement-deps/), and by scripts/check-axioms.sh, which
+# cross-checks the lists: each one is proved (a theorem in
+# scripts/main-proved.txt whose type is it applied to the compiler) or
+# listed in scripts/main-unproved.txt, and every proved row's statement
+# is listed here. A statement stays here when it is proved: the listing
+# tracks the statement, the proved theorem only states it
+# (docs/design/HYGIENE.md).
+VerifiedCCSpec.Correctness VerifiedCC.Main.TotalStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.TotalIntakeStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.RefinesStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.NoStuckStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.SafeStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.TotalWTStatement

@@ -272,7 +272,7 @@ theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List O
   have hjb : j < b.length := by have := hcover u o b ho hbu; omega
   let p : Link.Piece := { foreign := false, kind := o.sections[j].kind, base := b[j], dirs := o.sections[j].dirs }
   have hpc : p ∈ (o.component b).pieces := by
-    simp only [Obj.component, List.mem_map]
+    simp only [Object.component, List.mem_map]
     exact ⟨(o.sections[j], b[j]), List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩, rfl⟩
   have hstrong : ∀ d ∈ (o.component b).defs, d.weak = false := emit_defs_strong heo
   have herase : ((o.component b).pieces.map fun p => Link.erase (compsOf objs bases foreign) u p (o.component b)) =

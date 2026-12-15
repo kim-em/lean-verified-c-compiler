@@ -2,8 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.Program
-import VerifiedCC.Frontend.Slice1
+import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.Frontend.Slice1
 
 /-!
 # The source units link: a decision procedure for `C.Linked.WF`

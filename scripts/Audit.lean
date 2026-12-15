@@ -17,7 +17,7 @@ open Lean
 /-- Modules of this repository: every module named on the command line
 (`scripts/audit.sh` passes all tracked modules), and any module under these
 prefixes that they import. -/
-def ourPrefixes : List Name := [`VerifiedCC, `Main, `Driver, `DriverTests, `Slice1Tests]
+def ourPrefixes : List Name := [`VerifiedCCSpec, `VerifiedCC, `Main, `Driver, `DriverTests, `Slice1Tests]
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 

@@ -1,4 +1,4 @@
-// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCC/C/Step.lean)
+// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCCSpec/C/Step.lean)
 // c11-expectation: none
 // c11-cite: C17 6.8.6.2 (continue goes to the loop, past the switch), 6.8.6.3 (break leaves the switch); C/SemTestsJump continue_skips_switch, break_leaves_switch
 /* continue and break inside a switch inside a for loop: continue skips

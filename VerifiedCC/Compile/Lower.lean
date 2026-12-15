@@ -2,15 +2,15 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Compile.Error
+import VerifiedCCSpec.Compile.Error
 import VerifiedCC.Compile.BitOps
-import VerifiedCC.Frontend.Bounds1
-import VerifiedCC.Frontend.Names1
-import VerifiedCC.Frontend.Typed1
-import VerifiedCC.Proof.Progress.Scope
+import VerifiedCCSpec.Frontend.Bounds1
+import VerifiedCCSpec.Frontend.Names1
+import VerifiedCCSpec.Frontend.Typed1
+import VerifiedCCSpec.Frontend.Scoped1
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Expr.Sem
-import VerifiedCC.C.Step
+import VerifiedCCSpec.C.Step
 
 /-!
 # Lowering: the frontend's AST to `Lc`

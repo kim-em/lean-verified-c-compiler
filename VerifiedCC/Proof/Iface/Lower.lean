@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Compile.Pipeline
-import VerifiedCC.Target.Open
+import VerifiedCCSpec.Target.X64.Open
 
 /-!
 # What the passes keep of the units' interface

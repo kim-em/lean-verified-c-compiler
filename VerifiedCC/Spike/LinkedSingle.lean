@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Spike.EndToEnd
-import VerifiedCC.Target.Link
+import VerifiedCCSpec.Target.X64.Link
 
 /-!
 # The single-unit theorems as linked programs

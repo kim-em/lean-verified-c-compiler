@@ -97,7 +97,7 @@ are about.
   spike's events (`Spike.Event`: 64-bit arguments, reads and writes). The
   C semantics' events carry ABI-width values and the environment's
   allocations, frees, `exit` and `abort` (`C.Event`). Lane G adds
-  `Target/Open.lean`: the same `X64.Step` for the unit's instructions,
+  `Target/X64/Open.lean`: the same `X64.Step` for the unit's instructions,
   with boundary steps labelled by `C.Event` (argument widths from the
   external functions' signatures; `exit`, `abort`, the environment's
   silent step; `EnvOp.alloc`/`free` annotations checked against the
@@ -194,7 +194,7 @@ the target of its simulation).
   `SilentBad` disjunct. Also lane A: `C.progress1`, that an `InSlice1`
   program's C execution is never stuck, for the no-stuck theorem.
   *(Proved, `Proof/Progress/*`.)* Its hypotheses are `Typed1` and
-  `Scoped1` (`Proof/Progress/Scope.lean`) of each unit, not `InSlice1`:
+  `Scoped1` (`Frontend/Scoped1.lean`) of each unit, not `InSlice1`:
   neither `InSlice1` nor `Typed1` requires a local to be used inside a
   block that binds it (`{ { int x; } x = 1; }` as an AST is stuck: no
   binding of `x`), and `Typed1` admits an integer conversion kind between
@@ -557,15 +557,19 @@ the fixtures compile from their `.c` sources.
 
 ## 4. The main theorems (milestone 3)
 
-**As stated (lane G).** The statements are in `Main/Correctness.lean`
+**As stated (lane G).** The statements are in `VerifiedCCSpec/Correctness.lean`
 as definitions (`TotalStatement`, `RefinesStatement`,
 `NoStuckStatement`, `SafeStatement`) until they are proved, and
 `Main/Compose.lean` proves them from the lanes' lemmas (`Chain`,
 `total_of_passes`). They differ from the sketch below in these points:
 the units are a `List (Opts × Ast.Program)` (each unit with its options,
 so no unit can be left out of the compilation by a short `opts`); the
-link premise is `LinkedFrom compileUnit units bases foreign envRet L`
-(`bases` one per object, foreign components marked foreign); the target
+link premise is `LinkedFrom compile units bases foreign envRet L`, for
+the compiler `compile : Compiler` the statement is applied to (`bases`
+one per object, foreign components marked foreign), and the proved
+instance is `LinkedFrom compileObj …` (`compileObj` is `compileUnit`
+with the compiler-side fields forgotten; `Main.linkedFromObj_of` turns
+it into the proofs' `LinkedFromObj` over `compileUnit`); the target
 is `Open.lts (Open.image L st (ifaceOf units))` from `Open.init s₀`
 under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
 addresses); `ArityAgrees` is gone, since the open semantics takes the
@@ -587,7 +591,7 @@ passes (`Compile.checkLowered`: `Typed1`, `Scoped1`, `Lc.Ok`;
 (`total_of_passes`, docs/COMPLETENESS.md rows 6 to 9). The
 whole-program corollary is not stated yet: see *Open points*.
 
-In `Main/Correctness.lean` (lane G), stated over the trusted definitions
+In `VerifiedCCSpec/Correctness.lean` (lane G), stated over the trusted definitions
 only (`C.openLTS`, `C.closedLTS`, `C.InitMem`, `C.Linked.WF`,
 `C.EnvSpec`, `Open.lts`, `Link.link`, `Link.LinkLoaded`, `Sem.Refines`,
 `Sem.Behaves`, `Beh.Improves`, `Slice1.InSlice1`, `Bounds1`, the
@@ -661,7 +665,7 @@ definition, identical types), a premise on the link configuration.
 `E` of all three statements (decision 12, option a: `∀ x,
 Open.footprint L st (ifaceOf units) x → E.imageArea x`; the footprint is
 the stack with the 16 bytes below it, the `.text` hull, our pieces of
-every kind and the symbol table's objects, `Target/Open.lean`): the
+every kind and the symbol table's objects, `Target/X64/Open.lean`): the
 theorems assume an environment that keeps its allocations out of our
 image (`EnvSpec.imageArea`), and an allocation inside it is the
 environment's violation. The composition discharges `ImageAreaOK` from
@@ -728,7 +732,7 @@ first PR and agreed with lane G before its proof starts.
 | `Spike/Codegen.lean` | replaced by selection, assignment and emission; kept: `rsp` equals the flat stack pointer at instruction boundaries, a probe for each new stack extent, padding to 16 before calls, relative branch targets. Dropped: zeroing slots (C objects start indeterminate), the stubs for externals (linking puts foreign functions in the image) |
 | `Spike/CodegenProof/*` | the Kraken toolkit (`Instr`, `Exec`, `Steps`, `Wp`, `Bytes`, `Guard`, `Exhaustion`, `Env`, `React`, `Diverge`, `Trace`, `Layout`, `Compile`'s `labels_of_compile`/`extent_of_compile`) generalised into `Proof/Emit/*`, as copies; the spike's files stay untouched |
 | `Spike/EndToEnd.lean`, `LinkedSingle.lean` | milestone-2 evidence; leave `main-theorems.txt` when Theorems 1, 2, 2' arrive |
-| `Target/X64.lean`, `Loaded.lean`, `Link.lean`, `LinkCheck.lean` | kept; `Target/Open.lean` adds the `C.Event` boundary on top (D7) |
+| `Target/X64/Machine.lean`, `Loaded.lean`, `Link.lean`, `LinkCheck.lean` | kept; `Target/X64/Open.lean` adds the `C.Event` boundary on top (D7) |
 
 ## 6. Growth
 
@@ -767,7 +771,7 @@ Seven lanes. Each owns exactly the files listed (new files in its
 directories included); `VerifiedCC.lean`'s import list is append-only by
 any lane. Tests for a lane's modules are its own files. Changes to the
 trusted base (`C/`, `Target/`, `docs/C-SEMANTICS.md`,
-`docs/TARGET-SEMANTICS.md`, `docs/TRUST.md`, `Main/Correctness.lean`) go
+`docs/TARGET-SEMANTICS.md`, `docs/TRUST.md`, `VerifiedCCSpec/Correctness.lean`) go
 through `needs-human-review` PRs.
 
 **Lane A — Lowering and the C side.**
@@ -819,9 +823,9 @@ components from the image), `scripts/disasm-compare.sh`; extensions of
 delivery path, and the four-way gcc interop tests on the fixtures.
 
 **Lane G — Statements, composition and hygiene.**
-Owns `Main/Correctness.lean`, new `Main/Compose.lean`,
+Owns `VerifiedCCSpec/Correctness.lean`, new `Main/Compose.lean`,
 `Compile/Pipeline.lean`, `Compile/Error.lean`, `Backend/Target.lean`; new
-`Target/Open.lean` (D7) with its section of `docs/TARGET-SEMANTICS.md`;
+`Target/X64/Open.lean` (D7) with its section of `docs/TARGET-SEMANTICS.md`;
 `docs/design/COMPILER-ARCH.md`, new `docs/COMPLETENESS.md` (the failure
 census), `docs/TRUST.md`, `scripts/main-theorems.txt`,
 `tests/statement-deps/`, `lakefile.toml`, `STATUS.md`. Delivers
@@ -839,7 +843,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 | D → E | `Mx` syntax; `Mx.lts`; `Mx.Ok` | `Backend/X64/Mx.lean`, `Backend/X64/Mx/Sem.lean` |
 | E → F | `Obj`, `ObjSection.start`, `Obj.component` | `Backend/X64/Obj.lean` |
 | E → C | `Emit.data` (data bytes of the image) | `Proof/Emit/Data.lean` |
-| G → E, F | `Open.lts` (the target with `C.Event`) | `Target/Open.lean` |
+| G → E, F | `Open.lts` (the target with `C.Event`) | `Target/X64/Open.lean` |
 | all → G | the top-level lemma of each lane, statement as in section 3 | each lane's `Proof/*/Main.lean` |
 
 ### Order constraints
@@ -860,9 +864,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
    the largest proofs. Both start on day one with what needs no other
    lane: C ports the spike's memory lemmas to `C.Mem`; E generalises the
    spike's Kraken toolkit and proves each `Mx` instruction's sequence.
-5. **Trusted base early:** `Target/Open.lean` (G) and the `LinkCheck`
+5. **Trusted base early:** `Target/X64/Open.lean` (G) and the `LinkCheck`
    extensions (F) go to human review as soon as they are written; the
-   statements of Theorems 1 and 2 in `Main/Correctness.lean` follow when
+   statements of Theorems 1 and 2 in `VerifiedCCSpec/Correctness.lean` follow when
    the lanes' top-level lemma statements are agreed.
 6. **Waiting on other repositories:** `WellTyped` (lean-c-frontend 5, 6)
    for the final form of Theorem 1 (lane A's `Typed1` bridges the gap);
@@ -872,7 +876,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 ## 8. Open points
 
 * ~~`Open.lts` and callbacks: the spike's lifting has one `envRet` label
-  for every call in~~. Resolved (lane G, `Target/Open.lean`): each
+  for every call in~~. Resolved (lane G, `Target/X64/Open.lean`): each
   `callIn` pushes a return address of the environment's choice in foreign
   code, recorded in its `env` frame, and `retOut` happens when control
   reaches it. Calls in are by address, at the entries of `Open.ifaceOf`;
@@ -1122,7 +1126,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   - **Totality is proved** (lane T): `Main.compile_total :
     TotalIntakeStatement` (`Main/Total.lean`, `Main/Theorems.lean`), no
     hypothesis, standard axioms only. Its domain is `Intake p ∧
-    Bounds1 p ∧ Names1 p` (`Main/Correctness.lean`, trusted;
+    Bounds1 p ∧ Names1 p` (`VerifiedCCSpec/Correctness.lean`, trusted;
     docs/C-SEMANTICS.md, *Implementation limits of totality*). The
     debts: `CheckSpec` proved against the pinned checker
     (`Proof/Asm/CheckSpec.lean`, `checkSpec`); `lin_checks`

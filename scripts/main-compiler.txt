@@ -1,0 +1,35 @@
+# The compiler the proved main theorems (scripts/main-proved.txt) are
+# about, and its link to the driver (docs/TRUST.md, *The compiler the
+# theorems are about*). Read by scripts/check-axioms.sh, which passes it to
+# scripts/CheckStatementType.lean. Each key exactly once:
+#   compiler C          every proved theorem's type is its statement applied to C;
+#   entry E, forget F   C is exactly `fun o p => Except.map F (E o p)`;
+#   driver MODULE D     the driver's compile function;
+#   driver-eq T TEXT    the theorem T (axioms checked) has exactly the type
+#                       TEXT elaborates to: what D returns, in terms of E;
+#   emit T              the driver's emission: the object and its text;
+#   emit-eq T TEXT      likewise: what T returns, in terms of D;
+#   emit-path P         the normal emission path, which must reach T;
+#   exe NAME MODULE     the executable NAME of lakefile.toml (no
+#                       lakefile.lean beside it) and its root module
+#                       MODULE, checked against the lakefile; its entry
+#                       point is Lean's unqualified `main`, of MODULE;
+#   pipeline M...       the compiler's code modules (module prefixes), which
+#                       MAIN's code may reach only through D or an allowed check;
+#   data M...           modules exempt from `pipeline` (the object's fields);
+#   allow N...          checks MAIN may run that produce no object.
+# Changes need human review, like the statements themselves.
+compiler VerifiedCC.Compile.compileObj
+entry VerifiedCC.Compile.compileUnit
+forget VerifiedCC.Backend.X64.Obj.toObject
+driver Driver.CUnit Driver.CUnit.compileProgram
+driver-eq Driver.CUnit.compileProgram_eq ∀ (path tag : String) (p : CFrontend.Ast.Program), Driver.CUnit.compileProgram path tag p = Except.mapError (Driver.CUnit.errorMessage path) (VerifiedCC.Compile.compileUnit { unitTag := tag } p)
+emit Driver.CUnit.emitText
+emit-eq Driver.CUnit.emitText_eq ∀ (path tag : String) (p : CFrontend.Ast.Program), Driver.CUnit.emitText path tag p = Except.map (fun (o : VerifiedCC.Backend.X64.Obj) => (o, o.asm.print)) (Driver.CUnit.compileProgram path tag p)
+emit-path compileToAsm
+exe lean-cc Driver.Main
+pipeline VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Bridge VerifiedCC.Backend
+data VerifiedCC.Backend.X64.Obj
+# The intake's check (`Except CompileError Unit`), run by `-fsyntax-only`
+# and before the compile (`Driver.frontendSlice1`).
+allow VerifiedCC.Compile.sourceCheck

@@ -1,4 +1,4 @@
-// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCC/C/Step.lean)
+// overlap: outside (Spike/Lang.lean has no switch, labels or goto; milestone 4 C semantics, VerifiedCCSpec/C/Step.lean)
 // c11-expectation: none
 // c11-cite: C17 6.8.6.1 (a backward goto out of a block ends its objects' lifetimes, 6.2.4p6, and re-entering creates new ones); C/SemTestsJump goto_out_frees
 /* A backward goto out of a block and in again: y's first instance ends at

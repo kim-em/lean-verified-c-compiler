@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Bridge.FlatMem
-import VerifiedCC.Sem.Behaviour
+import VerifiedCCSpec.Sem.Behaviour
 
 /-!
 # `Cfg` over flat memory
