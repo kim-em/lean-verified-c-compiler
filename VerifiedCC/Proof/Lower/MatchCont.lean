@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.CodeStmt
+import VerifiedCC.Proof.Lower.SwitchSeek
 import VerifiedCC.IR.Lc.Sem
 
 /-!
@@ -24,7 +24,8 @@ it, and decrease the measure `stSize S + kSize K` (`seq_cfg`,
 in the context `X` is run by the lowered code as the statements `L` then
 the boundary `B`: the rest of a compound statement (`seq`), the end of a
 block (`scope`), the end of one iteration of a loop (`block` inside the
-loop's `loop`). The remaining initialisation steps of an object
+loop's `loop`), the end of a `switch` body (the `block` the lowered
+`switch` runs it in). The remaining initialisation steps of an object
 (`C.Cont.initRest`, only ever on top of a continuation) are related
 where the slot of the object is known (`StR.init`, `FullR.init`). The
 exit depths of `break` and `continue` (`SCtx.brk`, `SCtx.cont`) leave the
@@ -165,6 +166,9 @@ inductive LowK : SCtx → C.Cont → List St → Lc.Cont → Prop
       LowS X.loopBody body n b n₂ → LowStep X step n₂ st n₃ →
       kflat K₀ = (flatS st, .loop (.seq .skip (.seq (.block b) st)) K) →
       LowK X.loopBody (.loopFor none step body k) [] (.block K₀)
+  /-- The end of a `switch` body: the `block` the lowered `switch` runs
+  its body in (`Lc.Step.switchV`), which `exit 0` leaves. -/
+  | endSwitch {X k K} : LowK X k (kflat K).1 (kflat K).2 → LowK X.switchBody (.endSwitch k) [] (.block K)
 
 /-- A loop's continuation in the C semantics: the end of its body. -/
 def LoopK : C.Cont → Prop
@@ -198,6 +202,9 @@ theorem lowK_break {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.brk = some d) 
     refine ⟨[], _, K, _, rfl, ?_, hk, rfl, rfl⟩
     show K₀.exitOut 0 = _
     rw [exitOut_kflat, hK₀]; rfl
+  | @endSwitch _ _ K hk _ =>
+    simp only [SCtx.switchBody, Option.some.injEq] at hd; subst hd
+    exact ⟨[], _, K, _, rfl, rfl, hk, rfl, rfl⟩
 
 /-- `continue`, lowered to `exit d`, leaves the same blocks as the C
 semantics' `continue`, to where the end of the loop's body continues: the
@@ -226,6 +233,13 @@ theorem lowK_continue {X k L B} (h : LowK X k L B) {d : Nat} (hd : X.cont = some
   | loopForNone hk hb hs hK₀ =>
     simp only [SCtx.loopBody, Option.some.injEq] at hd; subst hd
     exact ⟨[], _, _, _, rfl, rfl, .loopForNone hk hb hs hK₀, trivial, rfl, rfl⟩
+  | @endSwitch _ _ K _ ih =>
+    simp only [SCtx.switchBody] at hd
+    obtain ⟨d', hd', rfl⟩ := Option.map_eq_some_iff.1 hd
+    obtain ⟨bs, k', K', X', h₁, h₂, h₃, h₄, h₅, h₆⟩ := ih hd'
+    refine ⟨bs, k', K', X', h₁, ?_, h₃, h₄, h₅, h₆⟩
+    show K.exitOut d' = _
+    rw [exitOut_kflat]; exact h₂
 
 /-- The blocks the activation frees when it returns: those of the
 enclosing blocks, the same in both. -/
@@ -241,6 +255,9 @@ theorem lowK_scopes {X k L B} (h : LowK X k L B) : k.scopes = B.scopes := by
   | @loopForNone _ _ _ _ _ _ _ _ _ K K₀ _ _ _ hK₀ ih =>
     show _ = K₀.scopes
     rw [scopes_kflat K₀, hK₀, ← scopes_kflat] at *; exact ih
+  | @endSwitch _ _ K _ ih =>
+    show _ = K.scopes
+    rw [scopes_kflat K]; exact ih
 
 /-- A continuation that only the end of the block around a loop's body
 reaches, up to `kflat`. -/
@@ -259,6 +276,7 @@ theorem LowK.block_congr {X k K₀ K} (h : LowK X k [] (.block K₀)) (he : kfla
   | loopDo hk hb ht hK₀ => cases hB; exact .loopDo hk hb ht (he.trans hK₀)
   | loopForTest hk ht hb hs hK₀ => cases hB; exact .loopForTest hk ht hb hs (he.trans hK₀)
   | loopForNone hk hb hs hK₀ => cases hB; exact .loopForNone hk hb hs (he.trans hK₀)
+  | endSwitch hk => cases hB; rw [← he] at hk; exact .endSwitch hk
 
 
 /-! ### The code of an expression runs as a list of statements -/

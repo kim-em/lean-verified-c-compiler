@@ -957,6 +957,24 @@ theorem folded_rems_assign : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) {\n  return sizeof (x %= 3);\n}") (some [2])
   trivial
 
+/-! PR #69, Codex round 1: the frontend drops a GNU `case` range it finds
+empty before converting its endpoints (kim-em/lean-c-frontend#92), so
+every one is refused (`Driver.CaseRange`). -/
+
+/-- The lines of the `case` tokens of `src` whose label is a GNU range. -/
+def caseRangeLines (src : String) : List Nat :=
+  (CaseRange.caseRangesIn ({} : CFrontend.Options).dialect "test.c" src).map (·.line)
+
+/-- A range is found, also with a conditional expression, a cast or a
+parenthesised `...`-free operand in its label; a plain `case`, a
+variadic prototype, a `?:` in a plain label and a range designator are
+not ranges. -/
+theorem case_ranges : True := by
+  run_tac expectEq (caseRangeLines "int f(unsigned u) {\n  switch (u) {\n  case 4294967296UL ... 1: return 1;\n  case 7: return 3;\n  }\n  return 2;\n}") [3]
+  run_tac expectEq (caseRangeLines "int f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3 ... 5: return 1;\n  case (int)8 ... (9): return 2;\n  }\n  return 0;\n}") [3, 4]
+  run_tac expectEq (caseRangeLines "int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3: return g(1, 2);\n  default: return 0;\n  }\n}") []
+  trivial
+
 /-- The diagnostics of the driver's first elaboration of `src` (with the
 frontend's system files). -/
 def firstPass (fo : CFrontend.Options) (src : String) : Array CFrontend.Diagnostic :=

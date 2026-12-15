@@ -173,9 +173,9 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
     · cases st with
       | some e => exact expr_rc e
       | none => exact RC.nil _
-  | _, .switch _ _ => RC.reject _
-  | _, .case _ _ _ => RC.reject _
-  | _, .default _ => RC.reject _
+  | _, .switch e b => RC.skipR (RC.app (expr_rc e) (stmt_rc _ b))
+  | loc, .case _ _ s => stmt_rc loc s
+  | loc, .default s => stmt_rc loc s
   | _, .label _ _ => RC.reject _
   | _, .goto _ => RC.reject _
   | _, .break => RC.nil _

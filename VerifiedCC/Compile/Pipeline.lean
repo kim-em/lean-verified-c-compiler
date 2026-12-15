@@ -105,7 +105,9 @@ def compileWith (B : Backend) (o : Opts) (p : CFrontend.Ast.Program) : Except Co
   B.emit o (B.select g)
 
 /-- Compile one translation unit for x86-64: the asm library's checked
-program and its model. -/
+program and its model. The caller must check the frontend's `WellTyped`
+first, as the driver does (`Lower.sourceCheck`; docs/TRUST.md, *Callers
+of the AST API check `WellTyped` first*). -/
 def compileUnit (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.Obj :=
   compileWith x64 o p
 

@@ -92,4 +92,12 @@ theorem scS_loops :
       (false, false, false, false, false, true) := by
   decide
 
+/-- The controlling expression and the body of a `switch`, and the
+statements of its labels, are scoped (`scS`). -/
+theorem scS_switch :
+    (scS [] (.switch readX .null), scS [] (.switch zero (.case 1 1 (.expr readX))),
+      scS [] (.switch zero (.default (.expr readX))), scS ["x"] (.switch readX (.default (.expr readX)))) =
+      (false, false, false, true) := by
+  decide
+
 end VerifiedCC.Proof.Progress.ScopeTests

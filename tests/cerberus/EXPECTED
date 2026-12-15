@@ -46,3 +46,7 @@ p32_bool_trap_byte           c11:every  every  outside-overlap     1 | UB012_lva
 p33_union_pun                c11:none   none   outside-overlap     1 | Specified(1)
 p34_member_isolation         c11:none   none   outside-overlap     1 | Specified(1)
 p35_struct_array             c11:none   none   outside-overlap     1 | Specified(1)
+p36_switch_no_match          c11:none   none   outside-overlap     1 | Specified(7)
+p37_switch_into_scope        c11:none   none   outside-overlap     1 | Specified(4)
+p38_switch_promoted_cases    c11:none   none   outside-overlap     1 | Specified(2)
+p39_switch_past_init         c11:none   none   outside-overlap     1 | Unspecified('signed int')

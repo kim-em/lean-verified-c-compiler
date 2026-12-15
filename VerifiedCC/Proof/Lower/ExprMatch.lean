@@ -145,5 +145,6 @@ theorem exprMatch_start {ps : List Program} {us : List Lc.Unit} {P : Program} {X
   | ret hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hl) hk) rfl
   | init hb _ ht hal hl ho his hk hsl =>
     exact start_mr hl (.init hb ht hal ho his hk hsl) (by simp)
+  | switchCond hl hb hk => exact start_mr hl (.switchCond hb hk) rfl
 
 end VerifiedCC.Proof.Lower

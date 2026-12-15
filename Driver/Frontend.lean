@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Args
 import Driver.FoldedRem
 import Driver.BoolInit
+import Driver.CaseRange
 import Driver.Overflow
 import CFrontend.Frontend
 import CFrontend.Check.Checker
@@ -429,6 +430,14 @@ def frontendSlice1 (fo : CFrontend.Options) (path : String)
   -- `parseFile`, keeping the preprocessed text for the check of folded
   -- remainders (`FoldedRem.foldedRemsIn`).
   let (pdiags, text?) ← preprocessFile checked fo' path
+  if let some text := text? then
+    -- A GNU `case` range the frontend found empty before converting its
+    -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
+    -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,
+    -- whose diagnostics for the range (a duplicate case, say) it would
+    -- otherwise meet first.
+    if let some pos := (CaseRange.caseRangesIn fo'.dialect (displayName path) text).head? then
+      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the first slice: the frontend tests it for emptiness before converting its endpoints to the controlling type, and drops it (kim-em/lean-c-frontend#92) [slice1.case-range]\nlean-cc: {path}: outside the first slice (1 reason above)"
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
     | some text =>

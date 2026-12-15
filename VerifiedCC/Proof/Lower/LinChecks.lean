@@ -695,6 +695,17 @@ theorem lowS_ok {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowS X st n s n' 
     exact ⟨every_seqList' this.1, this.2⟩
   | _, _, _, _, _, .retNone, _, _ => by simp
   | _, _, _, _, _, .null, _, _ => trivial
+  | _, _, _, _, _, .switch hv hb, hN, ht => by
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    cases hv with
+    | mk hl =>
+      have h1 := lowR_ok hN hl ht.1.1.1
+      have hx := h1.2 _ rfl
+      exact ⟨every_seqList' h1.1, ⟨by simpa [COk, SlotsLt, exprSlots] using hx,
+        fun lo hi => by simpa [COk, SlotsLt, exprSlots, Compile.Linearise.caseTest] using hx⟩, lowS_ok hb hN ht.1.2⟩
+  | _, _, _, _, _, .case hb, hN, ht | _, _, _, _, _, .dflt hb, hN, ht => by
+    have := lowS_ok hb hN (by simpa [Typed1.stmt] using ht)
+    exact this
 
 theorem lowSL_ok {ret : QualType} : ∀ {X : SCtx} {ss n sts n'}, LowSL X ss n sts n' →
     (∀ x s, X.E.slotOf x = some s → s < N) → Typed1.stmtList Y ret ss = true → CodeOk N sts

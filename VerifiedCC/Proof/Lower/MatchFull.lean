@@ -27,7 +27,8 @@ followed in the lowered code by the statements
 * `ret`: the lowered `ret` of the result, of the function's lowered result
   type `rt` (`RetR`);
 * `init b off ty`: the address of the subobject (`OffR`) and the
-  initialising store (`Instr.init`).
+  initialising store (`Instr.init`);
+* `switchCond body`: the lowered `switch` on the integer result.
 
 The step lemmas once the expression's own code has run: the C
 expression catches up on what has no lowered code (`CU`), then takes its
@@ -104,6 +105,10 @@ inductive FullR (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprCont → C.Cont
       LowIs X s ty₀ rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice1.QualType.slice? ty).isSome = true →
       FullR G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
         (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
+  /-- The controlling expression of `switch (e) body`, of integer result
+  `x`: the lowered `switch` on `x` (`SwV`), then the continuation. -/
+  | switchCond {X body k w sg x n b n₁ L B} : LowS X.switchBody body n b n₁ → LowK X k L B →
+      FullR G rt X (.switchCond body) k (some ⟨.int w sg, x⟩) n (.switch x b :: L) B
 
 /-! ### Truth values -/
 

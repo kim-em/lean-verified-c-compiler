@@ -10,7 +10,7 @@ import VerifiedCC.C.Step
 
 The first language slice (PLAN.md, milestone 3) is `int`, pointers,
 functions, `if`/`while`, globals and calls to external functions;
-milestone 4 adds `do`, `for`, `break` and `continue`. This
+milestone 4 adds `do`, `for`, `switch`, `break` and `continue`. This
 module decides whether an elaborated translation unit of
 `lean-c-frontend` (`CFrontend.Ast.Program`, `docs/AST.md` of that
 repository) lies in the slice, and otherwise says precisely why not.
@@ -69,8 +69,10 @@ docs/design/SLICES.md).
   which the frontend holds in a `__range.N` temporary: see `checkLocal`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
-  the frontend's AST), `break`, `continue`, `return` and the null
-  statement. Not `switch`, labels or `goto`.
+  the frontend's AST), `switch` with its `case` (also GNU ranges) and
+  `default` labels, where no label is past the initialisation of an
+  object in whose scope it is (`casePastInit`), `break`, `continue`,
+  `return` and the null statement. Not labels or `goto`.
 * **Expressions.** Locals and globals; integer constants of the slice's
   integer types (with any suffix, and `sizeof`, which the frontend folds
   to an `unsigned long` constant); lvalue
@@ -491,6 +493,36 @@ def Stmt.loc? : Stmt → Option SrcPos
     | _ => none
   | _ => none
 
+/-- The statement initialises an object of the block it is an item of
+(`init`, possibly labelled). -/
+def initsAt : Stmt → Bool
+  | .init _ _ => true
+  | .case _ _ s | .default s | .label _ s => initsAt s
+  | _ => false
+
+mutual
+/-- A `case` or `default` label of the statement, outside nested
+`switch`es, comes after the initialisation of an object of a block
+around it inside the `switch` body (`seen`: of a block around the
+statement): a jump to it would enter the object's scope past its
+initialiser (C17 6.8.4.2p2 permits it; the slice does not, so every
+initialised object is initialised before it is used). -/
+def casePastInit (seen : Bool) : Stmt → Bool
+  | .case _ _ s | .default s => seen || casePastInit seen s
+  | .label _ s => casePastInit seen s
+  | .block _ body => casePastInitArr seen body
+  | .ite _ t e => casePastInit seen t || casePastInit seen e
+  | .while _ b | .doWhile b _ | .for _ _ b => casePastInit seen b
+  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => false
+
+def casePastInitArr (seen : Bool) : Array Stmt → Bool
+  | ⟨ss⟩ => casePastInitList seen ss
+
+def casePastInitList (seen : Bool) : List Stmt → Bool
+  | [] => false
+  | s :: ss => casePastInit seen s || casePastInitList (seen || initsAt s) ss
+end
+
 mutual
 /-- Check a statement; `loc` is the position of the closest statement
 before it that has one. -/
@@ -510,8 +542,13 @@ def checkStmt (loc : SrcPos) : Stmt → Result
     (match st with
       | some e => checkExpr e
       | none => ok) ++ checkStmt loc b
-  | .switch e _ => reject "slice1.stmt" e.loc "switch statements are a later slice"
-  | .case _ _ _ | .default _ => reject "slice1.stmt" loc "case labels are a later slice"
+  | .switch e b =>
+    checkExpr e ++ checkStmt e.loc b ++
+      (if casePastInit false b then
+        reject "slice1.jump-init" e.loc
+          "a case or default label of this switch is past the initialisation of an object in whose scope it is (the jump would bypass the initialiser), outside the first slice"
+      else ok)
+  | .case _ _ s | .default s => checkStmt loc s
   | .label n _ => reject "slice1.stmt" loc s!"the label '{n}' is outside the first slice (labels and goto are a later slice)"
   | .goto n => reject "slice1.stmt" loc s!"'goto {n}' is outside the first slice (labels and goto are a later slice)"
   | .break | .continue => ok

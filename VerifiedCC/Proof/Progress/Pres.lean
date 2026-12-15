@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Progress.Frames
+import VerifiedCC.Proof.Progress.Seek
 
 /-!
 # Every step keeps the progress invariant
@@ -184,11 +184,30 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     rw [hsc] at hm
     obtain ⟨hm', hsk⟩ := MemOK.freeAll hm
     exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, hk'⟩
-  | switchS | labelS | caseS | defaultS | gotoLeave | gotoS =>
+  | switchS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.switch.1
+    exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg.switch.2, hk⟩
+  | caseS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, hg.label (.inl rfl), hk⟩
+  | defaultS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, hg.label (lo := 0) (hi := 0) (.inr rfl), hk⟩
+  | labelS | gotoLeave | gotoS =>
     obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
   | gotoUB => trivial
-  | nullSwitch => obtain ⟨-, -, -, -, -, -, ⟨⟩⟩ := hs
-  | switchV | switchSkip => obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
+  | nullSwitch =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+  | switchV hsel hent =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, hc, hk⟩ := hs
+    obtain ⟨hm', hact', hu, -, -, B', ht, hk'⟩ :=
+      enter_good hent (selectCase_good hc hsel) (k := .endSwitch _) hk hm hact
+    exact ⟨hm', hact', P, B', by rw [hu]; exact hP, ht, hk'⟩
+  | switchSkip =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
+    exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
   | switchEnterUB | switchUB => trivial
   | retNone => exact hs.1
   | retSome =>

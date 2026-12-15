@@ -162,9 +162,8 @@ block around the loop), `break` and `continue` (C17 6.8.5, 6.8.6.2,
   state the C semantics' `Cont.breakOut` and `Cont.continueAt` find the
   loop (`Proof/Progress/Jumps.lean`, `JInv`, the invariant of progress
   that carries it along the steps), and the lowering its exit (`X.brk`,
-  `X.cont`). For now a `switch` body is treated as part of the context
-  around it, so a `break` inside a `switch` must also be inside a loop;
-  the `switch` slice widens this.
+  `X.cont`). The `switch` slice (below) widens this: a `break` may be
+  inside a loop or a `switch`.
 
 In the proofs, the simulation of the lowering (`Proof/Lower`) relates the
 end of a loop's body to the lowered code that has left the `block`
@@ -265,3 +264,48 @@ at most 16 bytes in one or two general registers first, then MEMORY
 class (on the stack for arguments, by the hidden pointer in `%rdi` for
 results); mixed SSE classes with the floats slice. Interop tests against
 gcc in both directions (`tests/abi`).
+
+## `switch`, `case` and `default` (milestone 4, lane B)
+
+The intake now accepts `switch (e) body` with `case` and `default`
+labels in its body (C17 6.8.4.2), and `break` inside a `switch`. Labels
+and `goto` are still rejected. The intake and the proofs cover the GNU
+ranges `case lo ... hi` too, but the driver refuses every one before
+elaboration (`Driver/CaseRange.lean`, `[slice1.case-range]`): the pinned
+frontend drops a range that is empty before its endpoints are converted
+to the controlling type (kim-em/lean-c-frontend#92).
+
+* `Slice1.checkStmt` checks the controlling expression and the body,
+  and rejects (`[slice1.jump-init]`) a `switch` one of whose `case` or
+  `default` labels is reached past the initialiser of an object in
+  scope there (`casePastInit`): such a jump would leave the object
+  indeterminate, and every initialised local aggregate must have its
+  padding zeroed (the structs slice relies on it). A declaration without
+  an initialiser before a label, as in `switch (n) { int t; case 1: ... }`,
+  is accepted: the jump enters its scope with the object indeterminate
+  (6.8.4.2p7's example), which the semantics models (`Enter`).
+* `Typed1.stmt`: the controlling expression is typed and of an integer
+  type (it is promoted, 6.8.4.2p5), and every `case` value of the
+  `switch` (`caseRanges`, the labels not inside a nested `switch`) is a
+  value of that type (`constOk`), so the lowering's comparisons see the
+  same integers. `Typed1.stmtScoped` and `Scoped1` scope the parts.
+* `Typed1.jumps brk cont`: `break` needs a loop or a `switch` around it,
+  `continue` a loop (`Typed1.func` asks `jumps false false`).
+* The semantics' `switchUB` now covers every value that is not an
+  integer (a pointer too, which 6.8.4.2p1 excludes from well-typed
+  programs), as the `Lc` rule does; the progress invariant carries no
+  value types.
+
+The lowering (`Lower.stmt`) gives the controlling expression's code and
+then `Lc.switch` over the lowered body, in `X.switchBody` (`break` is
+`exit 0`, out of the `block` the switch enters; `continue` one deeper),
+and each `case` and `default` label a label number (`SCtx.lb`, counted
+by `nlabels`), so that `Lc.Ok`'s labels are `0, ..., n - 1`. The
+relational lowering (`LowS.case`, `LowS.dflt`) does not track the
+numbers, which only `Lc.Ok` needs (`Lower.stmt_succ`).
+
+In the proofs, the jump of a `switch` follows the path `C.seek` finds in
+the body; the progress invariant, the jump invariant and the typing
+invariant hold along it (`Progress.PathGood`, `JPath`, `TPath`), and
+the simulation relates it to the path `Lc.seek` finds in the lowered
+body.

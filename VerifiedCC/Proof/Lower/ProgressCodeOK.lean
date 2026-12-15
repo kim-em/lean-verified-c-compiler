@@ -191,6 +191,23 @@ theorem LowK.ctxOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) : Ctx
   cont d hd := by obtain ⟨_, _, _, _, _, h, _⟩ := lowK_continue h hd; rw [h]; rfl
   slots := hs
 
+/-- The `scope`s on the path of a `switch` jump in a lowered body have
+declared slots: they are the body's blocks' (`lowS_selectCase`). -/
+theorem switch_stOK {fn : Lc.Func} {X : SCtx} {body n b n' B} {w s} (x : Expr (.int w s))
+    (h : LowS X.switchBody body n b n') (hs : SlotsDecl fn X.E) : StOK fn B (.switch x b) := by
+  intro v fs t hsel ss hss sl hsl
+  have hr := lowS_selectCase h v
+  rw [hsel] at hr
+  cases hc : C.selectCase v body with
+  | none => rw [hc] at hr; exact hr.elim
+  | some p =>
+    rw [hc] at hr
+    obtain ⟨Y, _, _, hp, _⟩ := hr
+    obtain ⟨xs, hx⟩ := hp.scopes ss hss
+    have : some sl ∈ xs.map X.switchBody.E.slotOf := by rw [hx]; exact List.mem_map_of_mem hsl
+    obtain ⟨y, -, hy⟩ := List.mem_map.1 this
+    exact hs y sl hy
+
 theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B := by
   cases h with
   | expr hl => rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
@@ -209,6 +226,13 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn 
     rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK.append (AllOK.cons (by trivial) AllOK.nil)
   | retNone => exact AllOK.cons (by trivial) AllOK.nil
   | null => exact AllOK.nil
+  | switch hv hb =>
+    cases hv with
+    | mk hl =>
+      show AllOK fn (flatS (seqList _) ++ [_]) B
+      rw [(lowR_plain hl).seqFlat]
+      exact (lowR_plain hl).allOK.append (AllOK.cons (switch_stOK _ hb hc.slots) AllOK.nil)
+  | case _ | dflt _ => exact AllOK.cons trivial AllOK.nil
 
 theorem lowSL_allOK {fn X B} (hc : CtxOK fn X B) :
     ∀ {ss n sts n'}, LowSL X ss n sts n' → AllOK fn (sts.flatMap flatS) B
@@ -219,23 +243,24 @@ theorem lowK_allOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) : All
   induction h with
   | stop => exact AllOK.nil
   | seq hsl hk ih => exact (lowSL_allOK ((LowK.seq hsl hk).ctxOK hs) hsl).append (ih hs)
-  | endBlock | loopWhile | loopDo | loopForTest | loopForNone => exact AllOK.nil
+  | endBlock | loopWhile | loopDo | loopForTest | loopForNone | endSwitch => exact AllOK.nil
 
 /-- What the lowered code runs after C has ended a loop's body
 (`StR.ahead`). -/
-theorem lowK_block_allOK {fn X k L B} (h : LowK X k L B) :
+theorem lowK_block_allOK {fn X k L B} (h : LowK X k L B) (hs : SlotsDecl fn X.E) :
     L = [] → ∀ K₀, B = .block K₀ → AllOK fn (kflat K₀).1 (kflat K₀).2 := by
   induction h with
   | stop => intro _ _ h; cases h
   | seq _ _ ih =>
     intro hL K₀ hB
-    exact ih (List.append_eq_nil_iff.1 hL).2 K₀ hB
+    exact ih hs (List.append_eq_nil_iff.1 hL).2 K₀ hB
   | endBlock => intro _ _ h; cases h
   | loopWhile _ _ _ hK₀ => intro _ K₀ h; cases h; rw [hK₀]; exact AllOK.nil
   | loopDo _ _ ht hK₀ =>
     intro _ K₀ h; cases h; rw [hK₀]; exact (testS_plain ht).allOK
   | loopForTest _ _ _ hst hK₀ | loopForNone _ _ hst hK₀ =>
     intro _ K₀ h; cases h; rw [hK₀]; exact (lowStep_plain hst).allOK
+  | endSwitch hk => intro _ K₀ h; cases h; exact lowK_allOK hk hs
 
 /-! ### The expression match -/
 
@@ -254,6 +279,7 @@ theorem fullR_allOK {fn G rt X c k r n tail B} (h : FullR G rt X c k r n tail B)
   | ret _ hk => exact AllOK.cons (by trivial) (lowK_allOK hk hs)
   | init _ _ _ ho hi hk _ =>
     exact ((offR_plain ho).append (Plain.instr _)).allOK.append ((lowIs_allOK hi).append (lowK_allOK hk hs))
+  | switchCond hb hk => exact AllOK.cons (switch_stOK _ hb hs) (lowK_allOK hk hs)
 
 theorem decR_allOK {fn X c k t code B} (h : DecR X c k t code B) : AllOK fn code B := by
   have hx : ∀ {K : Lc.Cont} {b : St}, AllOK fn ((if t then [] else [.exit 0]) : List St) (.loop b K) := by
@@ -305,8 +331,8 @@ theorem StR.allOK {fn G ρ X i s k m S K m'} (h : StR G ρ X i s k m S K m') (hs
         a.ctx us = G → a.temps = ρ → ∃ l t, Lc.Step us E log (.stmt S K a stk m') l t := by
   cases h with
   | run hS hk hc _ => left; rw [hc]; exact (lowS_allOK hS (hk.ctxOK hs)).append (lowK_allOK hk hs)
-  | ahead hk _ hc _ => left; rw [hc]; exact lowK_block_allOK hk rfl _ rfl
-  | enter _ hk hc _ => left; rw [hc]; exact AllOK.cons (by trivial) (lowK_block_allOK hk rfl _ rfl)
+  | ahead hk _ hc _ => left; rw [hc]; exact lowK_block_allOK hk hs rfl _ rfl
+  | enter _ hk hc _ => left; rw [hc]; exact AllOK.cons (by trivial) (lowK_block_allOK hk hs rfl _ rfl)
   | init _ hi hk hc _ => left; rw [hc]; exact (lowIs_allOK hi).append (lowK_allOK hk hs)
   | zero _ hi hk hc hz =>
     left; rw [hc]; exact ((zeroRun_plain hz).allOK.append (lowIs_allOK hi)).append (lowK_allOK hk hs)

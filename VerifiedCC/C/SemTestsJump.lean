@@ -21,8 +21,9 @@ rules of `C.Step`; docs/C-SEMANTICS.md, *`switch`, labels and `goto`*).
   (`nested_case_hidden`), but a `goto` finds a label inside it
   (`goto_into_nested_switch`); a `switch` on an indeterminate value is
   undefined (`switch_indet_ub`), and so is one on the missing value of
-  a call (`switch_void_ub`); the jump enters the blocks on its way with
-  new, indeterminate objects, past their initialisers
+  a call (`switch_void_ub`) or on a pointer (`switch_ptr_ub`); the jump
+  enters the blocks on its way with new, indeterminate objects, past
+  their initialisers
   (`switch_enters_scope`), and where they can be placed it is not also
   undefined (`switch_placed_defined`); from the statement, the
   controlling expression is evaluated, then the jump made
@@ -153,14 +154,20 @@ theorem switch_skip_step (E : EnvSpec) (fp : Footprint) (k : Cont) (a : Act) (st
 
 /-- A `switch` on an indeterminate value is undefined. -/
 theorem switch_indet_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
-    Step LU E log (.expr (.val .undef fp) (.switchCond duffBody) k a stk m) none .wrong := .switchUB (.inl trivial)
+    Step LU E log (.expr (.val .undef fp) (.switchCond duffBody) k a stk m) none .wrong := .switchUB fun _ h => by cases h
 
 /-- A `switch` on the missing value of a call that reached the `}` of
 an `int` function (`switch (f())` with `int f(void) {}`) is undefined
 (6.9.1p12): the value is `.void`, as no promotion applies to an `int`
 result. -/
 theorem switch_void_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
-    Step LU E log (.expr (.val .void fp) (.switchCond duffBody) k a stk m) none .wrong := .switchUB (.inr rfl)
+    Step LU E log (.expr (.val .void fp) (.switchCond duffBody) k a stk m) none .wrong := .switchUB fun _ h => by cases h
+
+/-- A `switch` on a pointer is undefined (C11 6.8.4.2p1 makes it a
+constraint violation; a well-typed program has none). -/
+theorem switch_ptr_ub (E : EnvSpec) (fp : Footprint) (p : Ptr) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    Step LU E log (.expr (.val (.ptr p) fp) (.switchCond duffBody) k a stk m) none .wrong :=
+  .switchUB fun _ h => by cases h
 
 /-- The jump to `case 2` enters the switch body as `Enter` says: on top
 of the end of the `switch`, the blocks without objects, the rest of
@@ -326,7 +333,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
           rfl
   case switchSkip hsel => rw [sw2_select] at hsel; cases hsel
   case switchEnterUB hsel _ hno => rw [sw2_select] at hsel; cases hsel; exact absurd ⟨_, _, _, hen⟩ hno
-  case switchUB hv => rcases hv with hv | hv <;> cases hv
+  case switchUB hv => exact absurd rfl (hv 2)
   case exprStep hp hr => cases plug_val hp; cases hr
   case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
   case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with | placed _ hr _ => simp [RedInSlice] at hr

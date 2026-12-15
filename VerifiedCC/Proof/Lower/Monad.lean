@@ -44,6 +44,84 @@ theorem jumpFree_gotosOk (B : IR.Lc.Stmt) : ∀ {S : List IR.SlotId} {st : IR.Lc
   | _, .label .., h | _, .case .., h | _, .dflt .., h | _, .goto .., h | _, .switch .., h => by
     simp [IR.Lc.Stmt.jumpFree] at h
 
+/-- The statement has no `goto`. -/
+def gotoFree : IR.Lc.Stmt → Bool
+  | .goto .. => false
+  | .seq a b | .ite _ a b => gotoFree a && gotoFree b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => gotoFree b
+  | .skip | .instr _ | .exit _ | .ret _ => true
+
+/-- The ranges of the statement's `case` labels outside nested
+`switch`es, in order (`Typed1.caseRanges`). -/
+def caseRangesLc : IR.Lc.Stmt → List (Int × Int)
+  | .case _ lo hi b => (lo, hi) :: caseRangesLc b
+  | .label _ b | .dflt _ b | .block b | .loop b | .scope _ b => caseRangesLc b
+  | .seq a b | .ite _ a b => caseRangesLc a ++ caseRangesLc b
+  | .switch .. | .goto .. | .skip | .instr _ | .exit _ | .ret _ => []
+
+theorem jumpFree_gotoFree : ∀ {st : IR.Lc.Stmt}, st.jumpFree = true → gotoFree st = true
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ => rfl
+  | .seq a b, h | .ite _ a b, h => by
+    simp only [IR.Lc.Stmt.jumpFree, Bool.and_eq_true] at h
+    simp [gotoFree, jumpFree_gotoFree h.1, jumpFree_gotoFree h.2]
+  | .block b, h | .loop b, h | .scope _ b, h => by
+    simp only [IR.Lc.Stmt.jumpFree] at h; simp [gotoFree, jumpFree_gotoFree h]
+  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by simp [IR.Lc.Stmt.jumpFree] at h
+
+theorem jumpFree_caseRanges : ∀ {st : IR.Lc.Stmt}, st.jumpFree = true → caseRangesLc st = []
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ => rfl
+  | .seq a b, h | .ite _ a b, h => by
+    simp only [IR.Lc.Stmt.jumpFree, Bool.and_eq_true] at h
+    simp [caseRangesLc, jumpFree_caseRanges h.1, jumpFree_caseRanges h.2]
+  | .block b, h | .loop b, h | .scope _ b, h => by
+    simp only [IR.Lc.Stmt.jumpFree] at h; simp [caseRangesLc, jumpFree_caseRanges h]
+  | .label .., h | .case .., h | .dflt .., h | .goto .., h | .switch .., h => by simp [IR.Lc.Stmt.jumpFree] at h
+
+theorem gotoFree_gotosOk (B : IR.Lc.Stmt) : ∀ {S : List IR.SlotId} {st : IR.Lc.Stmt}, gotoFree st = true →
+    IR.Lc.Stmt.gotosOk B S st = true
+  | _, .skip, _ | _, .instr _, _ | _, .exit _, _ | _, .ret _, _ => rfl
+  | _, .seq a b, h | _, .ite _ a b, h => by
+    simp only [gotoFree, Bool.and_eq_true] at h
+    simp [IR.Lc.Stmt.gotosOk, gotoFree_gotosOk B h.1, gotoFree_gotosOk B h.2]
+  | _, .block b, h | _, .loop b, h | _, .scope _ b, h | _, .label _ b, h | _, .case _ _ _ b, h
+  | _, .dflt _ b, h | _, .switch _ b, h => by
+    simp only [gotoFree] at h; simp [IR.Lc.Stmt.gotosOk, gotoFree_gotosOk B h]
+  | _, .goto .., h => by simp [gotoFree] at h
+
+/-- A `case` label the body of a `switch` jumps to has a range of
+`caseRangesLc`. -/
+theorem mem_cands_caseRanges : ∀ {st : IR.Lc.Stmt} {c : List IR.Lc.PathFrame × IR.Lc.Stmt},
+    c ∈ st.cands false → c.2.isCase = true → c.2.caseRange ∈ caseRangesLc st
+  | .label _ t, c, h, hc | .dflt _ t, c, h, hc => by
+    simp only [IR.Lc.Stmt.cands, List.mem_cons] at h
+    rcases h with rfl | h
+    · simp [IR.Lc.Stmt.isCase] at hc
+    · simp only [caseRangesLc]; exact mem_cands_caseRanges (st := t) h hc
+  | .case _ lo hi t, c, h, hc => by
+    simp only [IR.Lc.Stmt.cands, List.mem_cons] at h
+    rcases h with rfl | h
+    · simp [IR.Lc.Stmt.caseRange, caseRangesLc]
+    · exact List.mem_cons_of_mem _ (mem_cands_caseRanges (st := t) h hc)
+  | .seq a b, c, h, hc => by
+    simp only [IR.Lc.Stmt.cands, List.mem_append, List.mem_map] at h
+    simp only [caseRangesLc, List.mem_append]
+    rcases h with ⟨p, hp, rfl⟩ | h
+    · exact .inl (mem_cands_caseRanges (st := a) (c := p) hp hc)
+    · exact .inr (mem_cands_caseRanges (st := b) h hc)
+  | .ite _ a b, c, h, hc => by
+    simp only [IR.Lc.Stmt.cands, List.mem_append] at h
+    simp only [caseRangesLc, List.mem_append]
+    rcases h with h | h
+    · exact .inl (mem_cands_caseRanges h hc)
+    · exact .inr (mem_cands_caseRanges h hc)
+  | .block t, c, h, hc | .loop t, c, h, hc | .scope _ t, c, h, hc => by
+    simp only [IR.Lc.Stmt.cands, List.mem_map] at h
+    obtain ⟨p, hp, rfl⟩ := h
+    simp only [caseRangesLc]; exact mem_cands_caseRanges (st := t) hp hc
+  | .switch .., _, h, _ => by simp [IR.Lc.Stmt.cands] at h
+  | .skip, _, h, _ | .instr _, _, h, _ | .exit _, _, h, _ | .ret _, _, h, _ | .goto .., _, h, _ => by
+    simp [IR.Lc.Stmt.cands] at h
+
 /-- Every statement emitted so far is `StOk`. -/
 def OutOk (s : LState) : Prop := ∀ st ∈ s.out.toList, StOk st
 

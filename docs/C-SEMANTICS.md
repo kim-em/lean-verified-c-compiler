@@ -54,8 +54,9 @@ The slice is `int` (and the other integer types, which cost nothing
 extra), pointers, structures and unions (milestone 4: *Structures and
 unions*), one-dimensional fixed-size arrays of scalars and of structures
 and unions,
-functions, `if`/`while` (and `do`, `for`, `break`, `continue`), blocks,
-initialisations, `return`, globals, external calls and callbacks.
+functions, `if`/`while` (and `do`, `for`, `break`, `continue`,
+`switch`, `case`, `default`), blocks, initialisations, `return`,
+globals, external calls and callbacks.
 
 Precisely, the expression nodes with rules are: variables, integer
 constants, the conversions `lvalue`, `arrayDecay`, `functionDecay`,
@@ -77,7 +78,8 @@ is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
 will restrict their domain by the compiler's slice predicate
 (`InSlice1`, `VerifiedCC/Frontend/Slice1.lean` on the frontend-intake
 branch), which accepts a subset of what the semantics covers (it rejects,
-for example, `switch`, function pointers, pointer–integer casts and pointer
+for example, labels and `goto`, a `switch` whose jump would skip an
+initialiser, function pointers, pointer–integer casts and pointer
 subtraction). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
@@ -834,8 +836,9 @@ integers.
   6.8.4.2p5). A `switch` on an indeterminate value is undefined
   (`switchUB`), as branching on one is (*Uninitialised reads*), and so is
   one on the missing value of a call that reached the `}` of a
-  non-`void` function (`.void`, 6.9.1p12); one on a pointer is ill-typed
-  and has no rule.
+  non-`void` function (`.void`, 6.9.1p12), or on a pointer, which is
+  ill-typed (6.8.4.2p1): `switchUB` covers every value that is not an
+  integer.
 * **`break` and `continue`** (6.8.6.3, 6.8.6.2). `break` leaves the
   innermost loop or `switch` (`Cont.breakOut` stops at `endSwitch`);
   `continue` passes over a `switch` to the innermost loop
@@ -1650,7 +1653,15 @@ typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`; this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
-does for a pointer converted to an integer, then a repin); a function declared
+does for a pointer converted to an integer, then a repin); a GNU `case`
+range (`case lo ... hi`): the frontend tests it for emptiness on its
+endpoints as written, before converting them to the controlling type
+(6.8.4.2p5), and drops one it finds empty, so in a `switch` on an
+`unsigned int`, `case 4294967296UL ... 1:` (`0 ... 1` after the
+conversion) would be lost; `lean-cc` refuses every `case` label of the
+preprocessed unit, system headers included, with a `...` before the `:`
+that ends it, `[slice1.case-range]` (`Driver/CaseRange.lean`, PR #69;
+TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
 frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);

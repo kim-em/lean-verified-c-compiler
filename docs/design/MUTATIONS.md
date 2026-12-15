@@ -2377,7 +2377,7 @@ loop (C17 6.8.6.2p1, 6.8.6.3p1).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4-jumps-anywhere` | Frontend/Typed1 | Typed1.jumps: break and continue may be outside every loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
+| `m4-jumps-anywhere` | Frontend/Typed1 | Typed1.jumps: break may be outside every loop and switch | IR/Lc/LowerTests `typed1_jumps` | not measured |
 | `m4-jumps-loop-context` | Frontend/Typed1 | Typed1.jumps: a loop's body has the context of the loop, not inside it | IR/Lc/LowerTests `typed1_jumps` | not measured |
 | `m4-func-jumps` | Frontend/Typed1 | Typed1.func: a function body's break and continue need not be inside a loop | IR/Lc/LowerTests `typed1_func_jumps` | not measured |
 | `m4-dowhile-scalar` | Frontend/Typed1 | Typed1.stmt: the condition of a do statement need not be scalar | IR/Lc/LowerTests `typed1_loop_conds` | not measured |
@@ -2793,3 +2793,31 @@ static structure or union's initialiser is scanned for casts to `_Bool`
 | `m4s-rb53-comp-init` | Driver/BoolInit | boolInitPtrs: structure initialisers not scanned | tests/lean/DriverTests `bool_init_comp` | not measured |
 | `m4s-rb53-comp-typedef` | Driver/BoolInit | compInitBad: a typedef name of `_Bool` passes | tests/lean/DriverTests `bool_init_comp` | not measured |
 | `m4s-rb53-comp-typeof` | Driver/BoolInit | compInitBad: `typeof` passes | tests/lean/DriverTests `bool_init_comp` | not measured |
+
+Milestone 4, lane B2b: `switch`, `case` and `default` in the first
+slice. The intake refuses a `switch` one of whose labels is past an
+initialisation in whose scope it is (`slice1.jump-init`), types the
+controlling expression as an integer and the `case` values as its
+values, lets `break` leave a `switch`, and scopes the parts; the
+semantics' `switchUB` covers a pointer.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-slice1-switch-init` | Frontend/Slice1 | Slice1.checkStmt: a switch label past an initialisation is not refused (slice1.jump-init) | tests/lean/Slice1Tests `switch_past_init_rejected` | not measured |
+| `m4-slice1-switch-init-seq` | Frontend/Slice1 | casePastInitList: the initialisations earlier in a block are forgotten | tests/lean/Slice1Tests `switch_past_init_rejected` | not measured |
+| `m4-slice1-switch-init-block` | Frontend/Slice1 | casePastInit: a nested block forgets the initialisations of the blocks around it | tests/lean/Slice1Tests `switch_past_init_rejected` | not measured |
+| `m4-slice1-switch-init-loop` | Frontend/Slice1 | casePastInit: the labels inside a loop of the switch body are not looked at | tests/lean/Slice1Tests `switch_past_init_rejected` | not measured |
+| `m4-slice1-switch-init-nested` | Frontend/Slice1 | casePastInit: the labels of a nested switch count for the outer one | tests/lean/Slice1Tests `switch_accepted` | not measured |
+| `m4-slice1-switch-body` | Frontend/Slice1 | Slice1.checkStmt: the body of a switch is not checked | tests/lean/Slice1Tests `switch_parts_checked` | not measured |
+| `m4-typed1-switch-int` | Frontend/Typed1 | Typed1.stmt: the controlling expression of a switch need not have an integer type | IR/Lc/LowerTests `typed1_switch` | not measured |
+| `m4-typed1-case-fits` | Frontend/Typed1 | Typed1.stmt: a case value need not be a value of the controlling expression's type | IR/Lc/LowerTests `typed1_switch` | not measured |
+| `m4-typed1-switch-body` | Frontend/Typed1 | Typed1.stmt: the statement of a default label is not typed | IR/Lc/LowerTests `typed1_switch` | not measured |
+| `m4-typed1-jumps-switch-cont` | Frontend/Typed1 | Typed1.jumps: a continue inside a switch needs no loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
+| `m4-typed1-jumps-switch-brk` | Frontend/Typed1 | Typed1.jumps: a break inside a switch needs a loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
+| `m4-scoped1-switch-cond` | Proof/Progress/Scope | Scoped1 (scS): the controlling expression of a switch is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
+| `m4-scoped1-case-body` | Proof/Progress/Scope | Scoped1 (scS): the statement of a case label is not scoped | Proof/Progress/ScopeTests `scS_switch` | not measured |
+| `m4-switch-ptr-ub` | C/Step | switchUB: a switch on a pointer has no rule | C/SemTestsJump `switch_ptr_ub` | not measured |
+| `m4-case-range-off` | Driver/CaseRange | isRange: a '...' at depth 0 does not make a case label a range | DriverTests `case_ranges` | not measured |
+| `m4-case-range-ternary` | Driver/CaseRange | isRange: the ':' of a conditional expression ends the case label | DriverTests `case_ranges` | not measured |
+| `m4-continue-anywhere` | Frontend/Typed1 | Typed1.jumps: continue may be outside every loop | IR/Lc/LowerTests `typed1_jumps` | not measured |
+| `m4-switch-continue` | Frontend/Typed1 | Typed1.jumps: a switch is a target for continue, as a loop is | IR/Lc/LowerTests `typed1_jumps` | not measured |

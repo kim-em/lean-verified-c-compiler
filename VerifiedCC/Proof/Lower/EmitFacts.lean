@@ -654,6 +654,23 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
     exact ⟨CodeGood.seq this.1, this.2⟩
   case retNone => intros; exact RGood.none
   case null => intros; trivial
+  case switch =>
+    intro X e body n sc v n₁ b n₂ hV hB ih hE hv ht hr
+    simp only [Typed1.stmt, Bool.and_eq_true] at ht
+    simp only [C.stmtRefs, List.mem_append] at hr
+    cases hV with
+    | mk hR =>
+      subst hE
+      have h1 := lowR_good hT hY hR ht.1.1.1 (fun x hx => hr x (.inl hx))
+      have hx : ESyms (SymGood X.E.P S) _ := h1.2 _ rfl
+      exact ⟨CodeGood.seq h1.1, ⟨⟨hx, hx⟩, fun lo hi => ⟨⟨hx, trivial⟩, hx, trivial⟩⟩,
+        ih rfl hv ht.1.2 (fun x hx => hr x (.inr hx))⟩
+  case case =>
+    intro X lo hi t n b n₁ l hB ih hE hv ht hr
+    exact ih hE hv ht hr
+  case dflt =>
+    intro X t n b n₁ l hB ih hE hv ht hr
+    exact ih hE hv ht hr
   case some =>
     intro X e n code r n₁ hR hE ht hr
     subst hE

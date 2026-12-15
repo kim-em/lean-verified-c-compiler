@@ -73,7 +73,7 @@ theorem fullR_head {G rt X c k r n tail B} (h : FullR G rt X c k r n tail B) {i 
   | forCond _ hc =>
     obtain ⟨_, h⟩ := condR_head hc (by simpa only [List.append_assoc] using he) hi; cases h
   | forStep => cases he
-  | ret => cases he
+  | ret | switchCond => cases he
   | init _ _ _ ho =>
     obtain ⟨_, h⟩ := offR_head ho (by simpa only [List.append_assoc] using he) hi
     simp only [List.cons_append, List.cons.injEq, Lc.Stmt.instr.injEq] at h
@@ -142,7 +142,7 @@ theorem exprMatch_call_of (hC : CallSearch) {ps us} (hS : Setting ps us)
         generalize (cfg (.instr (.call dst f sig args)) K).2 = B at hf
         rw [hcode] at hT
         cases hf with
-        | discard | forStep | ret | init => simp [IsCond] at hcond
+        | discard | forStep | ret | init | switchCond => simp [IsCond] at hcond
         | ite hc' | whileCond _ hc' | doCond _ _ hc' | forCond _ hc' =>
           obtain ⟨rfl, -⟩ := condR_detD hcr hc'
           try simp only [List.append_assoc] at hT

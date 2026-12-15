@@ -115,5 +115,10 @@ theorem null_run (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
     cases h
     exact reach_stay (.stmt hA hX hV (.ahead (.loopForNone hk' hb hs hK₀) trivial (cfg_skip _) hm) (Nat.le_refl _)
       hstk hd) (by have := meas_skipBlock K₀; omega)
+  | @endSwitch X₀ k' K₀ hk' =>
+    obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
+    cases h
+    exact reach_step .nullSwitch (.stmt (i := meas .skip K₀) (X := X₀) hA hX hV (.run (LowS.null (n := 0)) hk'
+      (by simp [cfg_skip, flatS]) hm) (Nat.le_refl _) hstk hd)
 
 end VerifiedCC.Proof.Lower

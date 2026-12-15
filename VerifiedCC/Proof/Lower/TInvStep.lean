@@ -70,6 +70,7 @@ theorem typedK_breakOut {Y ret} : ∀ {k : C.Cont} {bs k'}, k.breakOut = some (b
     exact typedK_breakOut (k := k) h ht
   | .loopWhile _ _ k, _, _, h, ht => by cases h; exact ht.2.2.2
   | .loopDo _ _ k, _, _, h, ht | .loopFor _ _ _ k, _, _, h, ht => by cases h; exact ht.2
+  | .endSwitch k, _, _, h, ht => by cases h; exact ht
 
 theorem typedK_continueAt {Y ret} :
     ∀ {k : C.Cont} {bs k'}, k.continueAt = some (bs, k') → TypedK Y ret k → TypedK Y ret k'
@@ -83,6 +84,7 @@ theorem typedK_continueAt {Y ret} :
     exact typedK_continueAt (k := k) h ht
   | .loopWhile .., _, _, h, ht => by cases h; exact ht
   | .loopDo .., _, _, h, ht | .loopFor .., _, _, h, ht => by cases h; exact ht
+  | .endSwitch k, _, _, h, ht => typedK_continueAt (k := k) h ht
 
 theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedF ps f) (ev : C.Event) :
     ∀ f ∈ C.recordEv stk ev, TypedF ps f := by
@@ -128,6 +130,112 @@ theorem stmt_for {Y ret} {c st : Option Ast.Expr} {b : Stmt} (h : Typed1.stmt Y 
   refine ⟨fun e he => ?_, fun e he => ?_, h.2⟩
   · subst he; simpa using h.1.1
   · subst he; exact h.1.2
+
+/-! ### Jumps into a `switch` body -/
+
+/-- The frames of a path into a typed statement, and its target, typed
+as the continuation they make (`TypedK`). -/
+def TPath (Y : Typed1.Ctx) (ret : QualType) : List C.PathFrame → Stmt → Prop
+  | [], t => Typed1.stmt Y ret t = true
+  | .seq rest :: fs, t => Typed1.stmtList Y ret rest = true ∧ TPath Y ret fs t
+  | .block _ :: fs, t | .endSwitch :: fs, t => TPath Y ret fs t
+  | .loopWhile c b :: fs, t =>
+      (Typed1.expr Y c = true ∧ Typed1.isScalar c = true ∧ Typed1.stmt Y ret b = true) ∧ TPath Y ret fs t
+  | .loopDo b c :: fs, t => Typed1.stmt Y ret (.doWhile b c) = true ∧ TPath Y ret fs t
+  | .loopFor c st b :: fs, t => Typed1.stmt Y ret (.for c st b) = true ∧ TPath Y ret fs t
+
+mutual
+theorem seek_tpath {Y : Typed1.Ctx} {ret : QualType} : ∀ {J : C.JumpTo} (s : Stmt) {fs : List C.PathFrame} {t : Stmt},
+    Typed1.stmt Y ret s = true → C.seek J s = some (fs, t) → TPath Y ret fs t
+  | _, .label _ _, _, _, hs, _ => by simp [Typed1.stmt] at hs
+  | _, .case _ _ s, _, _, hs, h | _, .default s, _, _, hs, h => by
+    simp only [C.seek] at h
+    split at h
+    · cases h; exact hs
+    · exact seek_tpath s (by simpa [Typed1.stmt] using hs) h
+  | _, .block xs ⟨ss⟩, _, _, hs, h => by
+    simp only [C.seek, C.seekArr, Option.map_eq_some_iff] at h
+    obtain ⟨⟨fs', t'⟩, h', he⟩ := h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    simp only [Typed1.stmt, Typed1.stmts, Bool.and_eq_true] at hs
+    exact (seekList_tpath ss hs.2 h' : TPath Y ret fs' t')
+  | J, .ite _ t e, _, _, hs, h => by
+    have h' := stmt_ite hs
+    simp only [C.seek] at h
+    cases ht : C.seek J t with
+    | some p => rw [ht] at h; cases h; exact seek_tpath t h'.2.1 ht
+    | none => rw [ht] at h; exact seek_tpath e h'.2.2 h
+  | _, .while _ b, _, _, hs, h => by
+    simp only [C.seek, Option.map_eq_some_iff] at h
+    obtain ⟨⟨fs', t'⟩, h', he⟩ := h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨stmt_while hs, (seek_tpath b (stmt_while hs).2.2 h' : TPath Y ret fs' t')⟩
+  | _, .doWhile b _, _, _, hs, h => by
+    simp only [C.seek, Option.map_eq_some_iff] at h
+    obtain ⟨⟨fs', t'⟩, h', he⟩ := h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨hs, (seek_tpath b (stmt_doWhile hs).2.2 h' : TPath Y ret fs' t')⟩
+  | _, .for _ _ b, _, _, hs, h => by
+    simp only [C.seek, Option.map_eq_some_iff] at h
+    obtain ⟨⟨fs', t'⟩, h', he⟩ := h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨hs, (seek_tpath b (stmt_for hs).2.2 h' : TPath Y ret fs' t')⟩
+  | _, .switch _ b, _, _, hs, h => by
+    simp only [C.seek] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨⟨fs', t'⟩, h', he⟩ := h
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      simp only [Typed1.stmt, Bool.and_eq_true] at hs
+      exact (seek_tpath b hs.1.2 h' : TPath Y ret fs' t')
+    · cases h
+  | _, .expr _, _, _, _, h | _, .init _ _, _, _, _, h | _, .goto _, _, _, _, h | _, .break, _, _, _, h
+  | _, .continue, _, _, _, h | _, .ret _, _, _, _, h | _, .null, _, _, _, h => by simp [C.seek] at h
+
+theorem seekList_tpath {Y : Typed1.Ctx} {ret : QualType} :
+    ∀ {J : C.JumpTo} (ss : List Stmt) {fs : List C.PathFrame} {t : Stmt},
+    Typed1.stmtList Y ret ss = true → C.seekList J ss = some (fs, t) → TPath Y ret fs t
+  | _, [], _, _, _, h => by simp [C.seekList] at h
+  | _, s :: ss, _, _, hs, h => by
+    simp only [Typed1.stmtList, Bool.and_eq_true] at hs
+    simp only [C.seekList] at h
+    split at h
+    · rename_i fs' t' h₁
+      cases h
+      exact ⟨hs.2, seek_tpath s hs.1 h₁⟩
+    · exact seekList_tpath ss hs.2 h
+end
+
+theorem selectCase_tpath {Y : Typed1.Ctx} {ret : QualType} {n : Int} {body t : Stmt} {fs : List C.PathFrame}
+    (hs : Typed1.stmt Y ret body = true) (h : C.selectCase n body = some (fs, t)) : TPath Y ret fs t := by
+  unfold C.selectCase at h
+  cases hc : C.seek (.case n) body with
+  | some p => rw [hc] at h; cases h; exact seek_tpath body hs hc
+  | none => rw [hc] at h; exact seek_tpath body hs h
+
+/-- Entering a typed path gives a typed continuation. -/
+theorem enter_typed {L : C.Linked} {Y : Typed1.Ctx} {ret : QualType} {a a' : C.Act} {m m' : C.Mem} {fs : List C.PathFrame}
+    {k k' : C.Cont} (h : C.Enter L a m fs k a' m' k') :
+    ∀ {t : Stmt}, TPath Y ret fs t → TypedK Y ret k → TypedK Y ret k' ∧ Typed1.stmt Y ret t = true := by
+  induction h with
+  | nil => exact fun hp hk => ⟨hk, hp⟩
+  | seq _ ih | loopDo _ ih | loopFor _ ih => exact fun hp hk => ih hp.2 ⟨hp.1, hk⟩
+  | loopWhile _ ih => exact fun hp hk => ih hp.2 ⟨hp.1.1, hp.1.2.1, hp.1.2.2, hk⟩
+  | endSwitch _ ih | block _ _ ih => exact fun hp hk => ih hp hk
+
+theorem enter_same {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List C.PathFrame} {k k' : C.Cont}
+    (h : C.Enter L a m fs k a' m' k') : a'.unit = a.unit ∧ a'.fn = a.fn ∧ a'.body = a.body := by
+  induction h with
+  | nil => exact ⟨rfl, rfl, rfl⟩
+  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih => exact ih
+  | block hal _ ih =>
+    obtain ⟨h₁, h₂, h₃⟩ := allocLocals_same hal
+    exact ⟨ih.1.trans h₁, ih.2.1.trans h₂, ih.2.2.trans h₃⟩
 
 /-- **Every C step keeps the typing invariant**, for units with
 `Typed1`. -/
@@ -189,11 +297,19 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
   | forNone => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨(stmt_for h₁).2.2, h₁, h⟩, hs.2⟩
   | breakS hb => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, typedK_breakOut hb h⟩, hs.2⟩
   | continueS hb => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, typedK_continueAt hb h⟩, hs.2⟩
-  | switchS | labelS | caseS | defaultS | gotoLeave | gotoS =>
+  | switchS =>
+    exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => by
+      simp only [Typed1.stmt, Bool.and_eq_true] at h₁
+      exact ⟨.src (.inl h₁.1.1.1), h₁.1.2, h⟩, hs.2⟩
+  | caseS | defaultS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨by simpa [Typed1.stmt] using h₁, h⟩, hs.2⟩
+  | labelS | gotoLeave | gotoS =>
     obtain ⟨⟨_, _, h, _⟩, _⟩ := hs; simp [Typed1.stmt] at h
   | gotoUB | switchEnterUB | switchUB => trivial
-  | nullSwitch => obtain ⟨⟨_, _, _, h⟩, _⟩ := hs; exact h.elim
-  | switchV | switchSkip => obtain ⟨⟨_, _, _, h, _⟩, _⟩ := hs; exact h.elim
+  | nullSwitch => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | switchSkip => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | switchV hsel hen =>
+    exact ⟨ActT.congr (hs.1.mono fun _ _ ⟨_, hc, h⟩ => (enter_typed hen (selectCase_tpath hc hsel) h).symm)
+      (enter_same hen), hs.2⟩
   | retNone => exact hs.2
   | retSome =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => by

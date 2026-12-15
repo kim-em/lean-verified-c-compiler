@@ -46,6 +46,12 @@ parentheses, `docs/C-SEMANTICS.md`):
   the loop with `exit 0`; the body is a `block`, so that `continue` is
   `exit 0` from the body and `break` is `exit 1` (counted from the body's
   top level; each nested `block` or `loop` adds one).
+* **`switch`** is `Lc.switch` on the promoted controlling expression's
+  integer value; its body counts as a `block` for `exit`, so `break` is
+  `exit 0` from its top level and `continue` one more than outside it.
+  `case` and `default` labels are `Lc.case` and `Lc.dflt`, numbered with
+  the other labels of the function in source order (`SCtx.lb`,
+  `nlabels`), from 0, as `Lc.Func.check` requires.
 * **Objects.** Every parameter and block-scope object is a slot, numbered
   by its position among the function's parameters and locals (the
   frontend makes their names unique); each C block is a `scope` of its
@@ -528,6 +534,10 @@ structure SCtx where
   vars : List LocalVar
   brk : Option Nat := none
   cont : Option Nat := none
+  /-- The number of the statement's first label (`label`, `case`,
+  `default`): the labels of the function body before it, in source
+  order. -/
+  lb : Nat := 0
 
 /-- Inside one more `block` or `loop`. -/
 def SCtx.deeper (X : SCtx) : SCtx := { X with brk := X.brk.map (· + 1), cont := X.cont.map (· + 1) }
@@ -535,6 +545,30 @@ def SCtx.deeper (X : SCtx) : SCtx := { X with brk := X.brk.map (· + 1), cont :=
 /-- The body of a loop: inside its `block`, `continue` leaves the block
 and `break` the loop too. -/
 def SCtx.loopBody (X : SCtx) : SCtx := { X with brk := some 1, cont := some 0 }
+
+/-- The body of a `switch`: inside it, `break` leaves the `switch`
+(`exit 0` from its top level), and `continue` also leaves it. -/
+def SCtx.switchBody (X : SCtx) : SCtx := { X with brk := some 0, cont := X.cont.map (· + 1) }
+
+/-- `k` labels later. -/
+def SCtx.shift (X : SCtx) (k : Nat) : SCtx := { X with lb := X.lb + k }
+
+mutual
+/-- The number of labels (`label`, `case`, `default`) of a statement. -/
+def nlabels : Ast.Stmt → Nat
+  | .case _ _ s | .default s | .label _ s => nlabels s + 1
+  | .block _ body => nlabelsArr body
+  | .ite _ t e => nlabels t + nlabels e
+  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => nlabels b
+  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => 0
+
+def nlabelsArr : Array Ast.Stmt → Nat
+  | ⟨ss⟩ => nlabelsList ss
+
+def nlabelsList : List Ast.Stmt → Nat
+  | [] => 0
+  | s :: ss => nlabels s + nlabelsList ss
+end
 
 /-- A full expression as a statement (its value discarded). -/
 def exprStmt (X : SCtx) (e : Ast.Expr) : LM Lc.Stmt := do
@@ -545,6 +579,14 @@ def exprStmt (X : SCtx) (e : Ast.Expr) : LM Lc.Stmt := do
 and the integer it branches on. -/
 def condStmt (X : SCtx) (c : Ast.Expr) : LM (Lc.Stmt × ((w : Bits) × (s : Bool) × Expr (.int w s))) :=
   sub do condOf (← needVal (← rvalue X.E c))
+
+/-- The controlling expression of a `switch`: its statements and its
+integer value (an integer type: the frontend promotes it). -/
+def switchVal (X : SCtx) (e : Ast.Expr) : LM (Lc.Stmt × ((w : Bits) × (s : Bool) × Expr (.int w s))) :=
+  sub do
+    match ← needVal (← rvalue X.E e) with
+    | ⟨.int w s, x⟩ => pure ⟨w, s, x⟩
+    | ⟨.ptr, _⟩ => fail "a switch on a pointer"
 
 /-- Leave the loop unless the condition holds. -/
 def loopTest (X : SCtx) (c : Ast.Expr) : LM Lc.Stmt := do
@@ -687,7 +729,7 @@ def stmt (X : SCtx) : Ast.Stmt → LM Lc.Stmt
     pure (.scope ss (← stmts X body))
   | .ite c t e => do
     let (sc, ⟨_, _, ec⟩) ← condStmt X c
-    pure (.seq sc (.ite ec (← stmt X t) (← stmt X e)))
+    pure (.seq sc (.ite ec (← stmt X t) (← stmt (X.shift (nlabels t)) e)))
   | .while c body => do
     let test ← loopTest X c
     let b ← stmt X.loopBody body
@@ -716,8 +758,13 @@ def stmt (X : SCtx) : Ast.Stmt → LM Lc.Stmt
     pure (.seq s (.ret v))
   | .ret none => pure (.ret none)
   | .null => pure .skip
-  | .switch _ _ | .case _ _ _ | .default _ | .label _ _ | .goto _ =>
-    fail "switch, labels and goto are outside the lowering's scope"
+  | .switch e body => do
+    let (sc, ⟨_, _, ev⟩) ← switchVal X e
+    pure (.seq sc (.switch ev (← stmt X.switchBody body)))
+  | .case lo hi t => do pure (.case X.lb lo hi (← stmt (X.shift 1) t))
+  | .default t => do pure (.dflt X.lb (← stmt (X.shift 1) t))
+  | .label _ _ | .goto _ =>
+    fail "labels and goto are outside the lowering's scope"
 
 def stmts (X : SCtx) : Array Ast.Stmt → LM Lc.Stmt
   | ⟨ss⟩ => do pure (seqList (← stmtList X ss))
@@ -726,7 +773,7 @@ def stmtList (X : SCtx) : List Ast.Stmt → LM (List Lc.Stmt)
   | [] => pure []
   | s :: ss => do
     let s' ← stmt X s
-    pure (s' :: (← stmtList X ss))
+    pure (s' :: (← stmtList (X.shift (nlabels s)) ss))
 end
 
 /-! ### Functions and units -/
@@ -837,7 +884,15 @@ A unit outside the source domain is rejected with every reason
 lowering and the pipeline rely on (`Frontend.Typed1` and
 `Proof.Progress.Scoped1`, which the frontend's `WellTyped` is to imply)
 is an internal error: the lowering's correctness is proved for `Typed1`
-units only, so that a successful lowering carries them. -/
+units only, so that a successful lowering carries them.
+
+A caller must check the frontend's `WellTyped` judgement first
+(`CFrontend.Check.checkWellTyped`), as the driver does: `Typed1` does not
+check all of C's constraints on `switch` (a promoted controlling
+expression, `case` and `default` only inside a `switch`, distinct `case`
+values, at most one `default`; docs/TRUST.md, *Callers of the AST API
+check `WellTyped` first*), so an AST violating one is accepted here and
+compiled by the semantics' rules, which then describe no C program. -/
 def sourceCheck (p : Program) : Except CompileError Unit :=
   let rs := sourceRejections p
   if rs.isEmpty then

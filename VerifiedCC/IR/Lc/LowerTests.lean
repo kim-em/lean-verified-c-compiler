@@ -278,7 +278,20 @@ interface with the environment; a used one does. -/
 /-! ### The source predicates -/
 
 /- Outside the first slice: rejected with the slice's reasons. -/
-#guard rejections "int f(int n) { switch (n) { default: ; } return n; }" = ["slice1.stmt"]
+#guard rejections "int f(int n) { l: return n; }" = ["slice1.stmt"]
+
+/- A `switch` is in the slice, but not a `case` label reached past the
+initialiser of an object in scope there: the jump would skip it, which
+leaves the object's padding unset (PR #51 relies on every initialised
+local aggregate having its padding zeroed). -/
+#guard rejections "int f(int n) { switch (n) { default: ; } return n; }" = []
+#guard rejections "int f(int n) { switch (n) { int x = 1; case 1: return x; } return 0; }" =
+  ["slice1.jump-init"]
+#guard rejections "int f(int n) { switch (n) { case 1: { int x = 1; return x; } default: ; } return 0; }" = []
+#guard rejections "int f(int n) { switch (n) { { int x = 1; case 1: return x; } } return 0; }" =
+  ["slice1.jump-init"]
+#guard rejections "int f(int n) { switch (n) { int x; case 1: x = 1; return x; } return 0; }" = []
+#guard rejections "int f(int n) { int x = 1; switch (n) { case 1: return x; } return 0; }" = []
 
 /- Seven parameters: rejected by `Bounds1`, at the definition and at the
 call; six are accepted. -/
@@ -367,6 +380,10 @@ def checkSlice1 : IO PUnit := do
       -- So is a program the driver refuses on the syntax tree, before the
       -- intake (`Driver.alignedMemberAt`).
       if (src.splitOn "expect: slice1.member-align").length > 1 then continue
+      -- A rejection the driver makes before elaboration is not the
+      -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
+      -- so the elaborated program is in the slice).
+      if !accept && (src.splitOn "expect: slice1.case-range").length > 1 then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.
@@ -581,17 +598,36 @@ theorem typed1_loop_parts :
   decide
 
 theorem typed1_jumps :
-    (Frontend.Typed1.jumps false .break, Frontend.Typed1.jumps false .continue,
-      Frontend.Typed1.jumps false (.block #[] #[.null, .break]),
-      Frontend.Typed1.jumps false (.ite readP .null .continue)) = (false, false, false, false) ∧
-    (Frontend.Typed1.jumps false (.for none none (.block #[] #[.break, .continue])),
-      Frontend.Typed1.jumps false (.doWhile (.ite readP .break .continue) readP),
-      Frontend.Typed1.jumps false (.while readP .break)) = (true, true, true) := by
+    (Frontend.Typed1.jumps false false .break, Frontend.Typed1.jumps false false .continue,
+      Frontend.Typed1.jumps false false (.block #[] #[.null, .break]),
+      Frontend.Typed1.jumps false false (.ite readP .null .continue)) = (false, false, false, false) ∧
+    (Frontend.Typed1.jumps false false (.for none none (.block #[] #[.break, .continue])),
+      Frontend.Typed1.jumps false false (.doWhile (.ite readP .break .continue) readP),
+      Frontend.Typed1.jumps false false (.while readP .break)) = (true, true, true) ∧
+    -- `break` leaves a `switch`, but `continue` needs a loop around it.
+    (Frontend.Typed1.jumps false false (.switch readP (.default .break)),
+      Frontend.Typed1.jumps false false (.switch readP (.case 1 1 .continue)),
+      Frontend.Typed1.jumps false false (.while readP (.switch readP (.default .continue))),
+      Frontend.Typed1.jumps true true (.switch readP (.block #[] #[.case 1 1 .break, .continue]))) =
+      (true, false, true, true) := by
   decide
 
 /-- `0`, an `int` constant: a condition that uses no object. -/
 def zeroC : Ast.Expr :=
   .mk (.intConst 0) (.mk (.int .int) {} none) .rvalue pos0
+
+/-- A `switch` (C17 6.8.4.2) is typed when its controlling expression
+has an integer type (not a pointer, 6.8.4.2p1), its body is typed, and
+each of its `case` values is a value of that type (`constOk`; those of a
+nested `switch` are that one's). -/
+theorem typed1_switch :
+    (stmtOk (.switch zeroC (.case 1 1 .null)), stmtOk (.switch readP (.default .null)),
+      stmtOk (.switch zeroC (.case (-2147483648) 2147483647 .null)),
+      stmtOk (.switch zeroC (.case 1 2147483648 .null)), stmtOk (.switch zeroC (.default (.expr voidP))),
+      stmtOk (.switch zeroC (.switch zeroC (.case 1 1 .null)))) =
+      (true, false, true, false, true, true) ∧
+    stmtOk (.switch zeroC (.default (.expr (nullP voidP)))) = false := by
+  decide
 
 /-- The condition, the step and the body of a loop are scoped
 (`Typed1.stmtScoped`), also the body alone of a `do` loop with a
