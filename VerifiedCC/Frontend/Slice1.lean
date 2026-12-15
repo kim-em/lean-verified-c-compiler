@@ -1131,6 +1131,8 @@ def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt
     (match st with
       | some e => compExpr cs e
       | none => ok) ++ compStmt cs vars loc b
+  | .switch e b => compExpr cs e ++ compStmt cs vars e.loc b
+  | .case _ _ b | .default b | .label _ b => compStmt cs vars loc b
   | .ret (some e) => compExpr cs e
   | _ => ok
 

@@ -8,6 +8,7 @@ import VerifiedCC.Frontend.Slice1
 import VerifiedCC.Frontend.Typed1
 import Driver.CLinkCheck
 import VerifiedCC.C.SemTests
+import Lean.Elab.Tactic.Basic
 
 /-! Unit tests of the structures and unions slice of the intake (milestone
 4, docs/design/SLICES.md, *Structures and unions*), on programs
@@ -299,6 +300,42 @@ theorem comp_stmt_loops :
       (Slice1.compStmt #[volComp] [volLv] pos0 (.for none none volInit)).rejections.isEmpty = false ∧
       (Slice1.compStmt #[volComp] [volLv] pos0 (.for none none .null)).rejections.isEmpty = true := by
   decide +kernel
+
+/-- They reach a `switch`'s body and its labelled statements (PR #69's
+`switch`, `case` and `default`), and a statement under a label (`L:`,
+in a function body, here built directly; PR #76's `goto` brings labels
+into the slice). -/
+theorem comp_stmt_switch :
+    (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default volInit)).rejections.isEmpty = false ∧
+      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 volInit))).rejections.isEmpty = false ∧
+      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
+      (Slice1.compStmt #[volComp] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
+      (Slice1.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
+  decide +kernel
+
+open Lean Elab Tactic in
+/-- Fail the tactic unless `a == b`. -/
+def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+/-- A structure with a packed, misaligned member `i` (`slice1.member` on
+access) and a function of `p` and `k` with the body `body`; with
+`packed := false`, the member is aligned and the access in the slice. -/
+def swSrc (body : String) (packed := true) : String :=
+  s!"struct s {"{"} char c; int i{if packed then " __attribute__((packed))" else ""}; {"}"}; " ++
+    s!"int f(struct s *p, int k) {"{"} {body} return 0; {"}"}"
+
+/-- From source (Codex on PR #80): a misaligned member read in a
+`switch`'s controlling expression, under `case 0:` and under `default:`,
+is refused, as it is outside one; with the member aligned it is
+accepted. These programs passed `Slice1.check` before `compStmt` had
+its `switch`, `case` and `default` cases. -/
+theorem comp_switch_source : True := by
+  run_tac expectEq (ids? (swSrc "switch (p->i) { case 0: return 1; }")) (some ["slice1.member"])
+  run_tac expectEq (ids? (swSrc "switch (k) { case 0: return p->i; }")) (some ["slice1.member"])
+  run_tac expectEq (ids? (swSrc "switch (k) { default: return p->i; }")) (some ["slice1.member"])
+  run_tac expectEq (ids? (swSrc "switch (p->i) { case 0: return p->i; default: return 1; }" (packed := false))) (some [])
+  trivial
 
 /-- A member access: to a member that exists, at an offset below `2 ^ 62`. -/
 theorem member_ok :
