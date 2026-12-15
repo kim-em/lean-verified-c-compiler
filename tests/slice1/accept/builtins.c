@@ -1,7 +1,8 @@
 /* In the slice since milestone 4 (original work, Apache-2.0): GCC's byte
-   swaps and bit counts of each width, __builtin_unreachable on a path not
-   taken, and __builtin_expect, __builtin_constant_p and offsetof, which
-   the frontend elaborates to a conversion and to constants. */
+   swaps and bit counts of each width, with their exact result types,
+   __builtin_unreachable on a path not taken, and __builtin_expect,
+   __builtin_constant_p and offsetof, which the frontend elaborates to a
+   conversion and to constants. */
 struct s { char c; int i; long l; };
 int check(unsigned x, unsigned long y) {
   if (__builtin_bswap16((unsigned short)x) != 0x7856) return 1;
@@ -33,6 +34,17 @@ int check(unsigned x, unsigned long y) {
   int z = 7;
   z = __builtin_popcount(z++);
   if (z != 3) return 22;
+  /* The result types are fixed: a byte swap's is its parameter type
+     (unsigned long for bswap64), a count's is int. _Generic matches the
+     exact type, with no promotion (C17 6.5.1.1p2). */
+  if (!_Generic(__builtin_bswap16((unsigned short)x), unsigned short: 1, default: 0)) return 23;
+  if (!_Generic(__builtin_bswap32(x), unsigned int: 1, default: 0)) return 24;
+  if (!_Generic(__builtin_bswap64(y), unsigned long: 1, default: 0)) return 25;
+  if (!_Generic(__builtin_clzll(1ull), int: 1, default: 0)) return 26;
+  if (!_Generic(__builtin_popcountl(y), int: 1, default: 0)) return 27;
+  /* sizeof does not evaluate its operand (C17 6.5.3.4p2), so clz of zero
+     is fine there; only constant folding is missing (C-SEMANTICS.md). */
+  if (sizeof(__builtin_clz(0)) != sizeof(int)) return 28;
   return 42;
 }
 int main(void) { return check(0x12345678u, 0x0102030405060708ul); }

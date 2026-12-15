@@ -499,17 +499,22 @@ value (`Red.builtin`, `Footprint.settle`; C17 6.5.2.2p10, as for
 stores `3` when `x` is `7`, as GCC gives (`builtin_return_settles` and
 `assign_builtin_ok` in `SemTestsR1.lean`; `tests/slice1/accept/builtins.c`).
 
-The builtins are in the slice only where they are evaluated at run time.
-GCC folds a byte swap or bit count of a constant to an integer constant
-expression, so it can use one in a static initialiser or a case label.
-lean-c-frontend does not fold them, and it rejects both uses: a static
+The one missing use is constant folding. GCC folds a byte swap or bit
+count of a constant to an integer constant expression, so it can use one
+where C requires a constant expression, such as a static initialiser or
+a case label. lean-c-frontend does not fold them, and it rejects both
+uses: a static
 initialiser with `init.not-constant`, and a case label with
 `const.not-constant` (`tests/slice1/reject/builtin-static.c` and
-`builtin-case.c`). Folding them is a frontend change.
+`builtin-case.c`). Folding them is a frontend change. Other uses outside
+evaluation are accepted: `sizeof(__builtin_clz(0))` is `sizeof(int)`,
+since `sizeof` does not evaluate its operand (C17 6.5.3.4p2), and
+`_Generic` sees the result type (both in
+`tests/slice1/accept/builtins.c`).
 
 | Builtin | Value | Where |
 |---|---|---|
-| `__builtin_bswap16/32/64(x)` | `x` with its 2, 4 or 8 bytes in reverse order, of `x`'s type | `bitBuiltin`, `byteSwap` |
+| `__builtin_bswap16/32/64(x)` | `x` with its 2, 4 or 8 bytes in reverse order, of the builtin's fixed parameter type (`unsigned short`, `unsigned int`, `unsigned long`) | `bitBuiltin`, `byteSwap` |
 | `__builtin_clz`, `clzl`, `clzll` | the number of leading zero bits of the 32- or 64-bit operand, an `int`; undefined for `0` | `bitBuiltin` (`BitVec.clz`) |
 | `__builtin_ctz`, `ctzl`, `ctzll` | the number of trailing zero bits, an `int`; undefined for `0` | `bitBuiltin` (`BitVec.ctz`) |
 | `__builtin_popcount`, `popcountl`, `popcountll` | the number of one bits, an `int` | `bitBuiltin` (`BitVec.cpop`) |

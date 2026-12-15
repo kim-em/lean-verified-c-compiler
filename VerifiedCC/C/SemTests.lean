@@ -86,9 +86,11 @@ theorem bit_counts : bitBuiltin (.clz 32) 1 = some 31 ∧ bitBuiltin (.clz 64) 0
 theorem byte_swaps : bitBuiltin (.bswap 32) 0x12345678 = some 0x78563412 ∧ bitBuiltin (.bswap 16) 0x1234 = some 0x3412 ∧
     bitBuiltin (.bswap 64) 0x0102030405060708 = some 0x0807060504030201 := by decide
 
-/-- Other widths are not GCC's builtins. -/
+/-- Other widths are outside this slice: GCC has no 16-bit `clz` or 8-bit
+byte swap, and its `__builtin_bswap128` (of `unsigned __int128`) is left
+out, as `__int128` is. -/
 theorem bit_widths : bitBuiltin (.clz 16) 1 = none ∧ bitBuiltin (.bswap 8) 1 = none ∧
-    bitBuiltin .unreachable 0 = none := by decide
+    bitBuiltin (.bswap 128) 1 = none ∧ bitBuiltin .unreachable 0 = none := by decide
 
 /-- `__builtin_popcount(7)` steps to `3` (with the operand's accesses
 settled: `SemTestsR1.builtin_return_settles`). -/

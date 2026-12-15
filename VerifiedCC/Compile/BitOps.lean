@@ -65,8 +65,8 @@ def bswapE (x : U64) : Nat → U64
 /-- The operand's `w` low bits, at `unsigned long`. -/
 def lowBits {w : Bits} {s : Bool} (x : Expr (.int w s)) : U64 := .bin .and (.conv x) (c64 (2 ^ w.n - 1))
 
-/-- The byte swap and bit counts of the lowering, at the widths of GCC's
-builtins (`C.bitBuiltin`): the operand's width in bits. -/
+/-- The byte swap and bit counts of the lowering, at this slice's widths
+(`C.bitBuiltin`; not `__builtin_bswap128`): the operand's width in bits. -/
 def widthOf : Builtin → Option Nat
   | .bswap w => if w = 16 ∨ w = 32 ∨ w = 64 then some w else none
   | .clz w | .ctz w | .popcount w => if w = 32 ∨ w = 64 then some w else none
