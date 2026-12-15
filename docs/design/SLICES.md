@@ -323,7 +323,11 @@ The intake now accepts labelled statements and `goto` (C17 6.8.6.1).
   both has an object declared without an initialiser
   (`[slice1.goto-back]`: C17 6.8p3 makes the object indeterminate again,
   but the frontend's AST has no statement at the declaration;
-  docs/C-SEMANTICS.md, *`switch`, labels and `goto`*). Jumps into a
+  docs/C-SEMANTICS.md, *`switch`, labels and `goto`*), or over the
+  initialisation of a structure, union or array whose block it stays in
+  (`[slice1.goto-reinit]`, PR 76's first review: the initialiser would
+  run again on the object it may read, and the semantics zeroes or
+  orders it unlike gcc; `tests/slice1/reject/goto-reinit.c`). Jumps into a
   block past a declaration without an initialiser, into a loop body and
   into a `switch` body are accepted.
 * `Typed1.labelsOk`: the labels of a function are distinct and every

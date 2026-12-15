@@ -439,6 +439,17 @@ def run(d):
           if re.match(r"^\s+(case|default)\b", ln)))
     t("lexical slice check: +switch programs are in the first slice",
       all(not check_slice1.check(x, ()) for x in sws))
+    t("generator: default programs have no goto",
+      not any(re.search(r"\bgoto\b", x) for x in texts))
+    gts = [gen_slice1.generate(s, gen_slice1.parse_features("+goto,+switch,+loops"), "medium") for s in range(40)]
+    for what, pat in (("a backward goto (its label on a block, its counter decremented first)",
+                       r"^\s+(L\d+): \{\n\s+gc\d+ = gc\d+ - 1;\n(?:.*\n)*?\s+goto \1;"),
+                      ("a forward goto into the start of a sibling block",
+                       r"^\s+goto (L\d+);\n(?:.*\n)*?\s+\}\n\s+\{\n\s+\1: ;$")):
+        n = sum(1 for x in gts if re.search(pat, x, re.M))
+        t(f"generator: {what} occurs with +goto ({n} of {len(gts)})", n >= len(gts) // 4)
+    t("lexical slice check: +goto programs are in the first slice",
+      all(not check_slice1.check(x, ()) for x in gts))
 
     # --- The ABI generator: no function pointers; no out-of-bounds pointer.
     abi = [gen_abi.generate(s)[0] for s in range(30)]

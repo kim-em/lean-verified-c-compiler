@@ -281,6 +281,9 @@ interface with the environment; a used one does. -/
 #guard rejections "int f(int n) { goto l; { int x = 1; l: return x + n; } }" = ["slice1.jump-init"]
 #guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice1.goto-back"]
 #guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
+#guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice1.goto-reinit"]
+#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice1.goto-reinit"]
+#guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
 /- A `switch` is in the slice, but not a `case` label reached past the
 initialiser of an object in scope there: the jump would skip it, which

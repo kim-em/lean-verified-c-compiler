@@ -14,8 +14,8 @@ and calls back from it into named functions of the unit. They never use
 pointers, casts, pointer subtraction, string, character or floating
 literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
 which are outside the first slice, for later slices; `loops` adds `do`,
-`for`, `break` and `continue`, and `switch` adds `switch` statements,
-both in the first slice since milestone 4.)
+`for`, `break` and `continue`, `switch` adds `switch` statements, and
+`goto` adds labels and `goto`, all in the first slice since milestone 4.)
 
 Every program is free of undefined behaviour and has a unique
 observation (its standard output and exit status), by construction:
@@ -31,9 +31,9 @@ observation (its standard output and exit status), by construction:
   - array indices go through `dt_idx`, which is always in bounds;
   - every call other than the pure helpers is a whole statement, so no
     expression has two side effects whose order is unspecified;
-  - every loop (`while`, and with loops `do` and `for`) counts down a
-    dedicated counter that nothing else can write, decremented before
-    any `continue` can run, and every generated function decrements a global budget
+  - every loop (`while`, and with loops `do` and `for`, and with goto a
+    backward `goto`) counts down a dedicated counter that nothing else
+    can write, decremented before any `continue` can run, and every generated function decrements a global budget
     on entry and returns at once when it is exhausted, so recursion
     (direct, mutual, or through callbacks from the runtime) terminates;
     main gives every top-level call a fresh budget, so each called
@@ -83,6 +83,7 @@ FEATURES = {
     "incdec": (True, "++ and -- on int"),
     "loops": (False, "do-while and for loops, break and continue (each loop still counts down its own counter, decremented before break or continue can run)"),
     "switch": (False, "switch statements with case and default labels, fall through and break (each label's statements in a block of their own, so no jump passes an initialised declaration)"),
+    "goto": (False, "labels and goto: a backward goto that counts down its own counter, its label on a block, and a forward goto out of a block into the start of a sibling block (no jump passes an initialised declaration or goes back over one in a block it stays in)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
 
@@ -549,6 +550,8 @@ class Gen:
             opts.append("jump")
         if self.has("switch") and depth < self.maxdepth:
             opts.append("switch")
+        if self.has("goto") and depth < self.maxdepth:
+            opts.append("goto")
         k = r.choice(opts)
         if k == "assign":
             lv = self.int_lvalues()
@@ -666,6 +669,37 @@ class Gen:
                 if self.p(0.6):
                     out.append(f"{ind}  break;")
             out.append(f"{ind}}}")
+            return out
+        if k == "goto":
+            lab = self.fresh("L")
+            if self.p(0.5):
+                # Backward: the label is on a block, after the counter's
+                # initialisation, so the jump back passes no declaration
+                # of the block it stays in (the body's are in the
+                # labelled block, which it leaves); the counter is
+                # decremented first, as a loop's is.
+                gc = self.fresh("gc")
+                out = [f"{ind}{{", f"{ind}  int {gc} = {r.randrange(1, 5)};"]
+                self.scopes.append([Var(gc, "int", depth + 1, assignable=False, addressable=False)])
+                out.append(f"{ind}{lab}: {{")
+                out.append(f"{ind}    {gc} = {gc} - 1;")
+                out += self.block(ind + "    ", depth + 2, 2)
+                out.append(f"{ind}  }}")
+                cond = f"{gc} > 0"
+                if self.p(0.4):
+                    cond += f" && {self.int_expr(1)}"
+                out += [f"{ind}  if ({cond}) {{", f"{ind}    goto {lab};", f"{ind}  }}", f"{ind}}}"]
+                self.scopes.pop()
+                return out
+            # Forward, between sibling blocks: out of the first (from a
+            # block inside it) to the start of the second, before any of
+            # its declarations.
+            out = [f"{ind}{{", f"{ind}  {{", f"{ind}    if ({self.int_expr(1)}) {{", f"{ind}      goto {lab};",
+                   f"{ind}    }}"]
+            out += self.block(ind + "    ", depth + 2, 2)
+            out += [f"{ind}  }}", f"{ind}  {{", f"{ind}  {lab}: ;"]
+            out += self.block(ind + "    ", depth + 2, 2)
+            out += [f"{ind}  }}", f"{ind}}}"]
             return out
         raise AssertionError(k)
 

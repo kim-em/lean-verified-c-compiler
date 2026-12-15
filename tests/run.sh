@@ -757,6 +757,11 @@ done
 printf 'int x = 2147483646 + 1;\nint main(void) { return x; }\n' > "$out/novf.c"
 "$cc" -fsyntax-only "$out/novf.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
   && pass "slice1: static initialiser at the int bound accepted" || fail "slice1: no overflow: $(head -3 "$out/s1.err")"
+# PR #76, Codex round 1: gcc's answer for reject/goto-reinit.c, which the
+# loop above checks lean-cc refuses (it would answer 1), is 42.
+gcc -std=c17 -w "$s1/reject/goto-reinit.c" -o "$out/reinit-gcc" && { "$out/reinit-gcc"; grc=$?; } || grc=x
+[ "$grc" = 42 ] && pass "slice1: gcc's program for reject/goto-reinit.c exits with 42" \
+  || fail "slice1: goto-reinit.c: gcc's program should exit with 42 (got $grc)"
 # PR #69, Codex round 1: the frontend drops a GNU case range that is
 # empty only before its endpoints are converted (kim-em/lean-c-frontend#92),
 # so a program gcc runs to exit status 1 would compile to one exiting with 2.

@@ -2855,7 +2855,9 @@ Milestone 4, lane B2b: labels and `goto` in the first slice. The intake
 refuses a `goto` with no label and a label defined twice
 (`slice1.goto`), a `goto` into an object's scope past its initialisation
 (`slice1.jump-init`), and a `goto` back inside a block with an object
-declared without an initialiser (`slice1.goto-back`); `Typed1.labelsOk`
+declared without an initialiser (`slice1.goto-back`) or over the
+initialisation of a structure, union or array in a block it stays in
+(`slice1.goto-reinit`); `Typed1.labelsOk`
 asks distinct labels and a label for every `goto`, and the labelled
 statement is typed and scoped.
 
@@ -2869,6 +2871,9 @@ statement is typed and scoped.
 | `m4-slice1-goto-back` | Frontend/Slice1 | Slice1.gotoProblems: a goto back inside a block with an object without an initialiser is not refused (slice1.goto-back) | tests/lean/Slice1Tests `goto_rejected` | not measured |
 | `m4-slice1-goto-back-uninit` | Frontend/Slice1 | Slice1.sites: no block counts as having an object without an initialiser | tests/lean/Slice1Tests `goto_rejected` | not measured |
 | `m4-slice1-goto-back-forward` | Frontend/Slice1 | Slice1.gotoProblems: a forward goto inside a block with an object without an initialiser is refused as going back | tests/lean/Slice1Tests `goto_accepted` | not measured |
+| `m4-slice1-goto-reinit` | Frontend/Slice1 | Slice1.gotoProblems: a goto back over the initialisation of an aggregate in a block it stays in is not refused (slice1.goto-reinit) | tests/lean/Slice1Tests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
+| `m4-slice1-goto-reinit-agg` | Frontend/Slice1 | Slice1.checkFunction: no local counts as an aggregate | tests/lean/Slice1Tests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
+| `m4-slice1-goto-reinit-scope` | Frontend/Slice1 | Slice1.sites: a block's objects are not in scope inside it | tests/lean/Slice1Tests `goto_reinit_rejected` | not measured |
 | `m4-typed1-labels-nodup` | Frontend/Typed1 | Typed1.labelsOk: the labels of a function body need not be distinct | IR/Lc/LowerTests `typed1_labels` | not measured |
 | `m4-typed1-labels-goto` | Frontend/Typed1 | Typed1.labelsOk: a goto need not name a label of the function body | IR/Lc/LowerTests `typed1_labels` | not measured |
 | `m4-typed1-labelnames-loop` | Frontend/Typed1 | Typed1.labelNames: the labels inside a loop or switch are not found | IR/Lc/LowerTests `typed1_labels` | not measured |
