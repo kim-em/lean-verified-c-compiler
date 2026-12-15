@@ -494,7 +494,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           die s!"lean-cc: {out}: two lean-cc units with the tag {u.obj.tag} ({", ".intercalate ((us.filter (·.obj.tag == u.obj.tag)).map (·.path))}): the same source compiled twice; their anchors would be ambiguous in the image"
         do
           -- The source units link (`C.Linked.WF`, a premise of the
-          -- refinement theorem), decided by `CLinkCheck.wfCheck`.
+          -- refinement theorem), checked by `CLinkCheck.wfCheck`
+          -- (`wfCheck_sound`; `problem_eq_none`), which also refuses what
+          -- `C.Linked.WF` cannot see (enumerated types in structures).
           if let some e := CLinkCheck.problem (us.map (·.prog)) then
             die s!"lean-cc: {out}: the C units do not link: {e}"
           -- The environment's return label: `__vcc_env_ret` (the driver's

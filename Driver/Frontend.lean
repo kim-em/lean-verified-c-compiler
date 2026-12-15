@@ -338,27 +338,42 @@ def alignGroupEnd (toks : Array Syntax.Token) : Nat → Nat → Nat → Bool →
       | .punct .lbrace => alignGroupEnd toks fuel (i + 1) depth a true
       | _ => alignGroupEnd toks fuel (i + 1) depth a br
 
+/-- Why `alignedScan` refuses a declaration: an alignment specifier or
+`aligned` attribute on a member (`member`), or a brace in an attribute's
+arguments (`brace`), refused whatever it opens (issue #91: reported as
+such, not as a member's specifier). -/
+inductive AlignHit where
+  | member
+  | brace
+  deriving DecidableEq, Repr, BEq
+
+/-- What `alignedScan` reports for the attribute group ending at `j`:
+a brace in it (`br`), an `aligned` in it (`a`) inside a body, or the scan
+of the rest. -/
+@[inline] def alignGroupHit (inBody a br : Bool) (rest : Unit → Option AlignHit) : Option AlignHit :=
+  if br then some .brace else if inBody && a then some .member else rest ()
+
 /-- The scan of `alignedMember`: `toks` from `i`, inside the braces that
 `stack` marks (`true` for a structure or union body), `pend` 1 after a
 `struct` or `union` keyword (and its attributes), 2 after its tag, when
-a `{` opens its body. -/
-def alignedScan (toks : Array Syntax.Token) : Nat → Nat → List Bool → Nat → Bool
-  | 0, _, _, _ => false
+a `{` opens its body. The first refusal, if any. -/
+def alignedScan (toks : Array Syntax.Token) : Nat → Nat → List Bool → Nat → Option AlignHit
+  | 0, _, _, _ => none
   | fuel + 1, i, stack, pend =>
     match toks[i]? with
-    | none => false
+    | none => none
     | some t =>
       let inBody := stack.any id
       match t.kind with
-      | .kw .alignas => inBody || alignedScan toks fuel (i + 1) stack 0
+      | .kw .alignas => if inBody then some .member else alignedScan toks fuel (i + 1) stack 0
       | .kw .attribute =>
         let (j, a, br) := alignGroupEnd toks (toks.size + 1) (i + 1) 0 false false
-        br || (inBody && a) || alignedScan toks fuel j stack pend
+        alignGroupHit inBody a br fun _ => alignedScan toks fuel j stack pend
       | .punct .lbracket =>
         match toks[i + 1]? with
         | some ⟨.punct .lbracket, _, _, _⟩ =>
           let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false
-          br || (inBody && a) || alignedScan toks fuel j stack pend
+          alignGroupHit inBody a br fun _ => alignedScan toks fuel j stack pend
         | _ => alignedScan toks fuel (i + 1) stack 0
       | .kw .struct | .kw .union => alignedScan toks fuel (i + 1) stack 1
       | .ident _ => alignedScan toks fuel (i + 1) stack (if pend == 1 then 2 else 0)
@@ -368,8 +383,9 @@ def alignedScan (toks : Array Syntax.Token) : Nat → Nat → List Bool → Nat 
 
 /-- An alignment specifier (`_Alignas`, `alignas`) or an `aligned`
 attribute (GNU or standard, `[[gnu::aligned]]`) among the tokens inside
-the body of a structure or union. -/
-def alignedMember (toks : Array Syntax.Token) : Bool :=
+the body of a structure or union, or a brace in an attribute's
+arguments: the first. -/
+def alignedMember (toks : Array Syntax.Token) : Option AlignHit :=
   alignedScan toks (toks.size + 1) 0 [] 0
 
 /-- The declarations of system headers with member alignment specifiers
@@ -384,9 +400,9 @@ def alignedAllowed : List String :=
     "long double __max_align_ld __attribute__((__aligned__(__alignof__(long double)))) ; } max_align_t;"]
 
 /-- The external declarations of a unit that
-write an alignment specifier on a member (`alignedMember`), at their
-positions. -/
-def alignedMemberAt (sys : String → Bool) (tu : Syntax.TranslationUnit) : Array SrcPos :=
+write an alignment specifier on a member, or a brace in an attribute's
+arguments (`alignedMember`), at their positions, with the reason. -/
+def alignedMemberAt (sys : String → Bool) (tu : Syntax.TranslationUnit) : Array (SrcPos × AlignHit) :=
   tu.decls.filterMap fun d =>
     let pos? : Option SrcPos := match d with
       | .decl (.mk l _ _) | .decl (.staticAssert l _ _) => some l.pos
@@ -396,15 +412,19 @@ def alignedMemberAt (sys : String → Bool) (tu : Syntax.TranslationUnit) : Arra
     | some pos =>
       let text := Syntax.Print.externalDecl d
       let (toks, _) := Syntax.lex Dialect.default pos.file text
-      if alignedMember toks && !(sys pos.file && alignedAllowed.contains text) then some pos else none
+      match alignedMember toks with
+      | some h => if sys pos.file && alignedAllowed.contains text then none else some (pos, h)
+      | none => none
     | none => none
 
 /-- The rejections of `alignedMemberAt`. -/
 def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit) :
     Array VerifiedCC.Frontend.Slice1.Rejection :=
-  (alignedMemberAt sys tu).map fun pos =>
+  (alignedMemberAt sys tu).map fun (pos, h) =>
     { id := "slice1.member-align", loc := some pos,
-      message := "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)" }
+      message := match h with
+        | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
+        | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names. -/

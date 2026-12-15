@@ -1341,7 +1341,14 @@ effective alignment. Elsewhere (an object's) it is not, nor is GCC's
 dialect `d`, with `sys` the system header. -/
 def alignedLines (src : String) (d : CFrontend.Dialect := .default) (sys : String := "") : List Nat :=
   let (tu, _, _) := CFrontend.Syntax.parseTextFull d "t.c" src
-  (Driver.alignedMemberAt (· == sys) tu).toList.map (·.line)
+  (Driver.alignedMemberAt (· == sys) tu).toList.map (·.1.line)
+
+/-- The reasons `alignedMemberAt` gives in `src`, and the messages of its
+rejections, in order. -/
+def alignedWhy (src : String) (d : CFrontend.Dialect := .default) : List (Driver.AlignHit × String) :=
+  let (tu, _, _) := CFrontend.Syntax.parseTextFull d "t.c" src
+  ((Driver.alignedMemberAt (fun _ => false) tu).toList.map (·.2)).zip
+    ((Driver.alignedMemberRejections (fun _ => false) tu).toList.map (·.message))
 
 /-- GCC's `max_align_t`, as its `<stddef.h>` defines it. -/
 def maxAlignT : String :=
@@ -1366,6 +1373,22 @@ theorem aligned_member_at : True := by
   -- Codex round 4: a structure defined in an attribute's argument.
   run_tac expectEq (alignedLines
     "int pad __attribute__((aligned(_Alignof(struct s { _Alignas(4) int x; }))));\nstruct s g;") [1]
+  trivial
+
+/-- Issue #91: a brace in an attribute's arguments is refused as such, not
+as a member's alignment specifier, on both branches of the scan
+(`__attribute__((...))` and `[[...]]`); a member's specifier is still
+refused as one. -/
+def isBrace (l : List (Driver.AlignHit × String)) : Bool :=
+  l.length == 1 && l.all fun (h, m) => h == .brace && (m.splitOn "a brace in the arguments of an attribute").length > 1
+
+theorem aligned_brace_reason : True := by
+  run_tac expectEq (isBrace (alignedWhy
+    "int pad __attribute__((aligned(_Alignof(struct s { _Alignas(4) int x; }))));")) true
+  -- `[[...]]` is C23's (gnu23 here).
+  run_tac expectEq (alignedLines "[[gnu::aligned(_Alignof(struct s { _Alignas(4) int x; }))]] int pad;" ⟨.c23, true⟩) [1]
+  run_tac expectEq (isBrace (alignedWhy "[[gnu::aligned(_Alignof(struct s { _Alignas(4) int x; }))]] int pad;" ⟨.c23, true⟩)) true
+  run_tac expectEq ((alignedWhy "struct s { _Alignas(4) int x; } g;").map (·.1)) [.member]
   trivial
 
 /-! Codex round 4 on PR #51 (issue #59): the link check (`CLinkCheck.problem`)
@@ -1419,6 +1442,47 @@ theorem link_incomplete_unused : True := by
   run_tac do expectEq (links? [← linkUnit "inc-used", incDef]) (some false)
   trivial
 
+/-- A structure `s` of alignment 4 (`int x`), defined as `g` with the
+specifier `def`, in a unit of its own. -/
+def alignDef (spec : String) : String := s!"struct s {"{"} int x; {"}"}; {spec} struct s g = {"{"} 3 {"}"};"
+/-- Units of tests/link-units declaring `g` (not defining it) with
+`struct s` incomplete: inc-decl.c with no specifier, align-decl-4.c with
+`_Alignas(4)`, align-decl-8.c with `_Alignas(8)`; align-used-8.c with
+`struct s` complete, `g` used. -/
+def alignDecl (spec : String) : IO String := linkUnit (if spec == "" then "inc-decl" else s!"align-decl-{spec}")
+
+/-- Issue #91 (Codex round 1 on PR #102): the link check does not compare
+alignment specifiers, only, as `C.Linked.WF` does, that each
+declaration's alignment divides the definition's. The elaborated units
+keep one effective alignment per object, so they cannot tell `_Alignas`
+(C17 6.7.5p7: equivalent specifiers) from GNU's `aligned` (a minimum),
+an explicit specifier equal to the type's alignment from none, or the
+defining declaration's specifier from an earlier redeclaration's; and no
+link main accepted is refused.
+- GNU C (gnu17, the frontend's default dialect): `aligned(4)` declared
+  against `aligned(16)` defined links, as GCC links it
+  (tests/link-units/gnu-aligned-4.c); `aligned(32)` declared does not,
+  as the definition is not aligned for it (gnu-aligned-32.c).
+- C17: `_Alignas(4)` on an incomplete declaration links with
+  `_Alignas(4)` on the definition (align-decl-4.c); with `_Alignas(8)`
+  on the definition, or with none, it links too, which C17 makes
+  undefined but the units cannot show.
+- A unit whose declaration `_Alignas(4) int a[4]` (not a definition) precedes its definition
+  without one (align-redecl-def.c), with a unit declaring `a` with
+  `_Alignas(4)` (align-used-arr.c), links: the definition's own lack of
+  a specifier does not show in the merged object. -/
+theorem link_align_specifiers : True := by
+  run_tac do expectEq (links? [← linkUnit "gnu-aligned-4", "int a[4] __attribute__((aligned(16))) = { 1 };"]) (some true)
+  run_tac do expectEq (links? [← linkUnit "gnu-aligned-32", "int a[4] __attribute__((aligned(16))) = { 1 };"]) (some false)
+  run_tac do expectEq (links? [← alignDecl "4", alignDef "_Alignas(4)"]) (some true)
+  run_tac do expectEq (links? [← alignDecl "4", alignDef "_Alignas(8)"]) (some true)
+  run_tac do expectEq (links? [← alignDecl "4", alignDef ""]) (some true)
+  run_tac do expectEq (links? [← alignDecl "8", alignDef ""]) (some false)
+  run_tac do expectEq (links? [← alignDecl "", alignDef "_Alignas(8)"]) (some true)
+  run_tac do expectEq (links? [← linkUnit "align-used-8", alignDef "_Alignas(16)"]) (some true)
+  run_tac do expectEq (links? [← linkUnit "align-redecl-def", ← linkUnit "align-used-arr"]) (some true)
+  trivial
+
 /-- An unused declaration that reaches an enumerated member, which the
 intake leaves to the link check (`Slice1.checkEnumReach`), is refused
 when another unit contributes its symbol (`CLinkCheck.enumOK`), and
@@ -1442,8 +1506,58 @@ theorem link_enum_unused : True := by
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "gp"]) (some false)
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "other"]) (some true)
   run_tac expectEq ((([enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCheck { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
+  trivial
+
+/-- The link check (`wfCheck`) for units elaborated by the frontend, as a
+caller with ASTs runs it, not through `problem`. Issue #91: two units
+whose `struct in` holds different enumerated types at one index pass
+`C.Linked.WF` (`wfCore`), which compares enumerated types by index (C17
+6.2.7p1), and fail `wfCheck`; units without enumerated members pass
+both. `problem` is `none` exactly when `wfCheck` holds
+(`problem_eq_none`). -/
+def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
+  (srcs.mapM elabUnit?).map fun ps =>
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    (CLinkCheck.wfCore L, CLinkCheck.wfCheck L)
+
+theorem link_check_ast : True := by
+  -- enum-in-decl.c: `struct in` holding `enum e { A }`, `g` declared.
+  run_tac do
+    let decl ← linkUnit "enum-in-decl"
+    expectEq (wfLinks? [decl, "enum d { B, C }; struct in { enum d k; }; struct in g;"]) (some (true, false))
+  run_tac do expectEq (wfLinks? [← alignDecl "", alignDef "_Alignas(8)"]) (some (true, true))
+  trivial
+
+/-- A unit with `t` structures (an `int` member each) and `k` defined
+globals, global `i` of structure `i % t`. -/
+def manyComps (k t : Nat) : VerifiedCC.C.Linked :=
+  let c : CFrontend.Ast.Composite := { (default : CFrontend.Ast.Composite) with
+    members := #[{ name := some "m", type := .mk (.int .int) {} none, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true }
+  { target := CFrontend.Target.x86_64_linux,
+    units := [{ (default : CFrontend.Ast.Program) with
+      composites := Array.replicate t c,
+      globals := (List.range k).toArray.map fun i => { (default : CFrontend.Ast.GlobalVar) with
+        name := s!"g{i}", symbol := s!"g{i}", linkage := .external, status := .definition,
+        type := .mk (.composite (i % t)) {} none, align := 4 } }] }
+
+/-- Issue #91: the link check's enumerated-type guard walks each unit's
+table once (`CLinkCheck.enumWalks`, `enumUnitsOK`), not once per
+declaration (`enumOK` of every symbol, which folds over the whole table
+for each): with 1,000 globals over 4,000 structures in one unit, one
+walk, from all 1,000 roots, and it agrees with `enumOK`. Counted, not
+timed (Codex round 1 on PR #102: a pause during one of two timed
+intervals could fail the build). -/
+theorem enum_units_once : True := by
+  run_tac do
+    let L := manyComps 1000 4000
+    let ws := CLinkCheck.enumWalks L
+    expectEq ws.length 1
+    expectEq (ws.map (·.2.length)) [1000]
+    expectEq (CLinkCheck.enumUnitsOK L) true
+    expectEq (L.syms.all (CLinkCheck.enumOK L)) true
   trivial
 
 /-- The intake's side of it (`Slice1.checkEnumReach`): a function the unit
