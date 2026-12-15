@@ -214,6 +214,38 @@ theorem enter_jk {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Act}
   | endSwitch _ ih => exact fun hp hk => ih hp hk
   | block _ _ ih => exact fun hp hk => ih hp hk
 
+/-- The kept part of a path keeps the jump invariant. -/
+theorem keptPart_jk {a : Act} {keep : List BlockId} : ∀ {fs : List PathFrame} {k : Cont} {t : Stmt},
+    JPath k.inBrk k.inLoop fs t → JK k →
+      JK (keptPart a keep fs k).1 ∧ JPath (keptPart a keep fs k).1.inBrk (keptPart a keep fs k).1.inLoop
+        (keptPart a keep fs k).2 t
+  | [], _, _, hp, hk => ⟨hk, hp⟩
+  | .seq rest :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .seq rest k) hp.2 ⟨hp.1, hk⟩
+  | .loopWhile c b :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .loopWhile c b k) hp.2 ⟨hp.1, hk⟩
+  | .loopDo b c :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .loopDo b c k) hp.2 ⟨hp.1, hk⟩
+  | .loopFor c st b :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .loopFor c st b k) hp.2 ⟨hp.1, hk⟩
+  | .endSwitch :: fs, k, _, hp, hk => keptPart_jk (fs := fs) (k := .endSwitch k) hp hk
+  | .block xs :: fs, k, _, hp, hk => by
+    simp only [keptPart]
+    cases keptOf a keep xs with
+    | none => exact ⟨hk, hp⟩
+    | some bs => exact keptPart_jk (fs := fs) (k := .endBlock bs k) hp hk
+
+/-- **A `goto`'s kept part** keeps the jump invariant, the rest of its
+path too. -/
+theorem goto_jk (hU : Units L) {l : String} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+    {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
+    (hs : SInv L (.stmt (.goto l) k a stk m)) (hseek : seek (.label l) a.body.body = some (fs, t))
+    (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) : JK k₁ ∧ JPath k₁.inBrk k₁.inLoop rest t := by
+  obtain ⟨-, hact, P, B, hP, -, hk⟩ := hs
+  replace hk := goodK_of hk (by nostop)
+  obtain ⟨-, hj, -⟩ := body_good hU hact hP
+  have hp := seek_jpath _ hj hseek
+  obtain ⟨bs, hbase, -, -⟩ := GoodK.base hk
+  have := keptPart_jk (a := a) (keep := k.scopes) (fs := fs) (k := k.base) (t := t)
+    (by rw [hbase]; exact hp) (by rw [hbase]; trivial)
+  rw [hkp] at this; exact this
+
 theorem JF.recordEv {stk : List Frame} (h : ∀ f ∈ stk, JF f) (ev : Event) : ∀ f ∈ C.recordEv stk ev, JF f := by
   match stk, h with
   | .pending .. :: stk, h =>
@@ -261,8 +293,12 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | retNone => exact hj.2.2
   | retSome => exact ⟨trivial, hj.2⟩
   | switchS | caseS | defaultS => exact ⟨hj.1, hj.2⟩
-  | labelS | gotoLeave | gotoS =>
-    obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+  | labelS => exact ⟨hj.1, hj.2⟩
+  | gotoLeave hseek hkp _ => exact ⟨rfl, (goto_jk hU hs hseek hkp).1, hj.2.2⟩
+  | gotoS hseek hkp _ hen =>
+    obtain ⟨hk₁, hp⟩ := goto_jk hU hs hseek hkp
+    obtain ⟨hk', ht⟩ := enter_jk hen hp hk₁
+    exact ⟨ht, hk', hj.2.2⟩
   | gotoUB => trivial
   | nullSwitch | switchSkip => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | @switchV n fp body k a stk m fs t a' m' k' hsel hent =>

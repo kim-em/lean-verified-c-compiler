@@ -517,6 +517,7 @@ theorem zeroH_of_obj (hS : Setting ps us)
   have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
     rw [← hTX, ← hCX]; exact hsub
   obtain ⟨hmo, hact, P₀, B₀, hP₀, -, hk⟩ := hinv.sinv
+  replace hk := hk.resolve_right (by rintro ⟨h, -⟩; cases h)
   obtain ⟨hsteps, ⟨x, lv, hx, hbx, hlv, hty⟩, hk'⟩ := hk
   have hT₀ : (Progress.ctxOf P₀ a).T = (srcL ps).target := by rw [hS.units.target]; rfl
   have hC₀ : (Progress.ctxOf P₀ a).P.composites = (srcL ps).comps a.unit := by
@@ -557,6 +558,7 @@ theorem zero_cstep (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
   have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
     rw [← hTX, ← hCX]; exact hsub
   obtain ⟨hmo, hact, P₀, B₀, hP₀, -, hk⟩ := hinv.sinv
+  replace hk := hk.resolve_right (by rintro ⟨h, -⟩; cases h)
   obtain ⟨hsteps, ⟨x, lv, hx, hbx, hlv, hty⟩, hk'⟩ := hk
   have hT₀ : (Progress.ctxOf P₀ a).T = (srcL ps).target := by rw [hS.units.target]; rfl
   have hC₀ : (Progress.ctxOf P₀ a).P.composites = (srcL ps).comps a.unit := by
@@ -650,6 +652,7 @@ theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
   obtain ⟨hmo, hact, P₀, B₀, hP₀, hg, hk⟩ := hinv.sinv
+  replace hk := hk.resolve_right (by rintro ⟨-, h⟩; cases h)
   obtain ⟨hx, -, -, -⟩ := hg.init
   have hlv' : a.localVar x = some lv := by rw [← hlv, hV]; rfl
   obtain ⟨lv', blk, hlv'', hblk, hsz⟩ := hact.bound x b hb

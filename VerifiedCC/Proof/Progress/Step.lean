@@ -126,6 +126,9 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
   | stmt st k a stk m =>
     refine .inr (.inr (.inr ?_))
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    rcases hk with hk | ⟨rfl, rfl⟩
+    rotate_left
+    · exact ⟨_, _, .nullStop⟩
     cases st with
     | expr e => exact ⟨_, _, .exprS⟩
     | init x steps =>
@@ -217,6 +220,19 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
     | switch e body => exact ⟨_, _, .switchS⟩
     | case lo hi s => exact ⟨_, _, .caseS⟩
     | default s => exact ⟨_, _, .defaultS⟩
-    | _ => exact absurd hg.1 (by simp [Typed1.stmt])
+    | label l s => exact ⟨_, _, .labelS⟩
+    | goto l =>
+      obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (seek_label _ hg.goto_label)
+      cases hkp : keptPart a k.scopes fs k.base with
+      | mk k₁ rest =>
+      by_cases hleave : ∃ b ∈ k.scopes, b ∉ k₁.scopes
+      · exact ⟨_, _, .gotoLeave hseek hkp hleave⟩
+      · have hall : ∀ b ∈ k.scopes, b ∈ k₁.scopes := fun b hb =>
+          Classical.byContradiction fun h => hleave ⟨b, hb, h⟩
+        by_cases hen : ∃ a' m' k', Enter L a m rest k₁ a' m' k'
+        · obtain ⟨a', m', k', hen⟩ := hen
+          exact ⟨_, _, .gotoS hseek hkp hall hen⟩
+        · obtain ⟨B₁, -, hp₁, -, -⟩ := goto_kept hU hm hact hP hk hseek hkp
+          exact ⟨_, _, .gotoUB hseek hkp hall (pathGood_sized hact hp₁) hen⟩
 
 end VerifiedCC.Proof.Progress

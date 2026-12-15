@@ -138,6 +138,13 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
     obtain ⟨a₂, m₂, k₂, he', h⟩ := ih hok hr (fun xs hx => hlv xs (List.mem_cons_of_mem _ hx)) hm
       (.loopForNone hk hb hs (by simp [kflat])) he
     exact ⟨a₂, m₂, k₂, .loopFor he', h⟩
+  | switch _ ih =>
+    intro a a' m mL k K a₂' mL₂ K₂ hok hr hlv hm hk he
+    cases he with
+    | block he =>
+    obtain ⟨a₂, m₂, k₂, he', h⟩ := ih hok hr (fun xs hx => hlv xs (List.mem_cons_of_mem _ hx)) hm
+      (.endSwitch hk) he
+    exact ⟨a₂, m₂, k₂, .endSwitch he', h⟩
 
 /-- **C's entry has a lowered one.** -/
 theorem enterR_c {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.PathFrame} {Y : SCtx}
@@ -186,5 +193,11 @@ theorem enterR_c {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List L
     | loopFor he =>
     obtain ⟨a₂', mL₂, K₂, he'⟩ := ih (K := .block (.seq _ (.loop _ K))) hok hm he
     exact ⟨a₂', mL₂, K₂, .loop (.seq (.block he'))⟩
+  | switch _ ih =>
+    intro a a' m mL k K a₂ m₂ k₂ hok hm he
+    cases he with
+    | endSwitch he =>
+    obtain ⟨a₂', mL₂, K₂, he'⟩ := ih (K := .block K) hok hm he
+    exact ⟨a₂', mL₂, K₂, .block he'⟩
 
 end VerifiedCC.Proof.Lower

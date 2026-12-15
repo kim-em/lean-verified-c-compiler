@@ -60,7 +60,7 @@ theorem cfg_skip (K : Lc.Cont) : cfg .skip K = kflat K := by simp [cfg, flatS]
 /-- The continuations of a statement state of C, in the slice: no `do`
 or `for` loop. -/
 theorem Inv.goodK {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) :
-    ∃ P B, Progress.GoodS P a B s ∧ Progress.GoodK P a B k := by
+    ∃ P B, Progress.GoodS P a B s ∧ (Progress.GoodK P a B k ∨ (k = .stop ∧ s = .null)) := by
   obtain ⟨-, -, P, B, -, hs, hk⟩ := hinv.sinv
   exact ⟨P, B, hs, hk⟩
 

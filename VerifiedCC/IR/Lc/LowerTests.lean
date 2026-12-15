@@ -278,7 +278,12 @@ interface with the environment; a used one does. -/
 /-! ### The source predicates -/
 
 /- Outside the first slice: rejected with the slice's reasons. -/
-#guard rejections "int f(int n) { l: return n; }" = ["slice1.stmt"]
+#guard rejections "int f(int n) { goto l; { int x = 1; l: return x + n; } }" = ["slice1.jump-init"]
+#guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice1.goto-back"]
+#guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
+#guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice1.goto-reinit"]
+#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice1.goto-reinit"]
+#guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
 /- A `switch` is in the slice, but not a `case` label reached past the
 initialiser of an object in scope there: the jump would skip it, which
@@ -646,6 +651,19 @@ theorem typed1_switch :
         .case 2147483648 2147483648 .null])),
       stmtOk (.switch zeroL (.switch zeroC (.case 2147483648 2147483648 .null)))) =
       (false, true, false, false) := by
+  decide
+
+/-- The labels of a function body are distinct and every `goto` names
+one of them, wherever the label is (`Typed1.labelsOk`); the statement of
+a label is typed (`Typed1.stmt`). -/
+theorem typed1_labels :
+    (Frontend.Typed1.labelsOk (.block #[] #[.goto "L", .label "L" .null]),
+      Frontend.Typed1.labelsOk (.goto "L"),
+      Frontend.Typed1.labelsOk (.block #[] #[.label "L" .null, .label "L" .null]),
+      Frontend.Typed1.labelsOk (.block #[] #[.while readP (.label "L" .null), .goto "L"])) =
+      (true, false, false, true) ∧
+    (stmtOk (.label "L" .null), stmtOk (.label "L" (.expr (nullP voidP))), stmtOk (.goto "L")) =
+      (true, false, true) := by
   decide
 
 /-- The condition, the step and the body of a loop are scoped

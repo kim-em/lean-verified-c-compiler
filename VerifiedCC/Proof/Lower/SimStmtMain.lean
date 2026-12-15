@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimStmtBlock
+import VerifiedCC.Proof.Lower.SimStmtGoto
 
 /-!
 # The statement step lemmas
@@ -163,6 +164,7 @@ theorem init_any_run {EM : EMatch} (hS : Setting ps us) (hZ : ZeroH ps us E) {n 
     exact init_run hS IH hA hX hV hsl hlv hco his hk hc hm hi hstk hd hlt hinv h
   | true =>
     obtain ⟨-, -, P₀, B₀, -, hg, hgk⟩ := hinv.sinv
+    replace hgk := hgk.resolve_right (by rintro ⟨-, h⟩; cases h)
     obtain ⟨hx, ty, hty, -⟩ := hg.init
     obtain ⟨b, -, hb⟩ := hgk.bound x hx
     have hslot : (a'.ctx us).slot s = some b := by
@@ -227,6 +229,8 @@ theorem stmt_reach (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps 
         | switch hv hb => exact switch_run F hS hcall ih hA hX hV hv hb hk hc hm hi hstk hd hle hinv h
         | case ht => exact case_run hA hX hV ht hk (by simpa [flatS] using hc) hm hstk hd hst h
         | dflt ht => exact dflt_run hA hX hV ht hk (by simpa [flatS] using hc) hm hstk hd hst h
+        | label hl ht => exact label_run hA hX hV ht hk (by simpa [flatS] using hc) hm hstk hd hst h
+        | goto hl => exact goto_run hS hA hX hV hl hk (by simpa [flatS] using hc) hm hstk hd hinv hst h
       | ahead hk hlk hc hm => exact null_ahead F hS hcall ih hA hX hV hk hlk hc hm hi hstk hd hle hinv hst h
       | enter hs hk hc hm => exact enter_run hA hX hV hs hk hc hm hi hstk hd hst h
       | init hb his hk hc hm => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm hi hstk hd hle hinv h

@@ -72,7 +72,11 @@ docs/design/SLICES.md).
   the frontend's AST), `switch` with its `case` (also GNU ranges) and
   `default` labels, where no label is past the initialisation of an
   object in whose scope it is (`casePastInit`), `break`, `continue`,
-  `return` and the null statement. Not labels or `goto`.
+  `return`, the null statement, labels and `goto` (`checkGotos`: its
+  label is defined, the jump enters no object's scope past its
+  initialisation, a jump back stays out of no block with an object
+  declared without an initialiser, and does not run the initialisation
+  of a structure, union or array again, `gotoProblems`).
 * **Expressions.** Locals and globals; integer constants of the slice's
   integer types (with any suffix, and `sizeof`, which the frontend folds
   to an `unsigned long` constant); lvalue
@@ -523,6 +527,108 @@ def casePastInitList (seen : Bool) : List Stmt → Bool
   | s :: ss => casePastInit seen s || casePastInitList (seen || initsAt s) ss
 end
 
+/-- The objects a block item initialises (`init`, possibly labelled):
+those whose scope, in the block, the items after it are in with the
+object initialised. -/
+def initNames : Stmt → List String
+  | .init x _ => [x]
+  | .case _ _ s | .default s | .label _ s => initNames s
+  | _ => []
+
+/-- A label (`isLabel`) or a `goto` of a function body, in source order
+(`pos`), with the objects initialised before it in the blocks around it
+(`inits`: it is in their scope, past their initialisation), the blocks
+around it that have an object with no initialisation among their items
+(`blocks`, numbered in source order), and the objects of the blocks
+around it (`scope`). -/
+structure JumpSite where
+  name : String
+  isLabel : Bool
+  pos : Nat
+  inits : List String
+  blocks : List Nat
+  scope : List String
+  deriving Repr, Inhabited
+
+mutual
+/-- The labels and `goto`s of a statement, numbered from `n` (the
+statement's labels, `goto`s and blocks share the numbering), in the
+blocks `blks` with the objects `inits` initialised before it, among the
+objects `scope` of the blocks around it; and the next number. A label is found everywhere, inside loops, `if` arms and
+nested `switch`es, as a `goto` finds it (6.2.1p3). -/
+def sites (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) : Stmt → Nat × List JumpSite
+  | .label l s =>
+    let r := sites inits blks scope (n + 1) s
+    (r.1, ⟨l, true, n, inits, blks, scope⟩ :: r.2)
+  | .goto l => (n + 1, [⟨l, false, n, inits, blks, scope⟩])
+  | .case _ _ s | .default s => sites inits blks scope n s
+  | .block xs body =>
+    let uninit := xs.toList.any fun x => !(body.toList.any fun s => x ∈ initNames s)
+    sitesArr inits (if uninit then n :: blks else blks) (scope ++ xs.toList) (n + 1) body
+  | .ite _ t e =>
+    let a := sites inits blks scope n t
+    let b := sites inits blks scope a.1 e
+    (b.1, a.2 ++ b.2)
+  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => sites inits blks scope n b
+  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null => (n, [])
+
+def sitesArr (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+    Array Stmt → Nat × List JumpSite
+  | ⟨ss⟩ => sitesList inits blks scope n ss
+
+def sitesList (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+    List Stmt → Nat × List JumpSite
+  | [] => (n, [])
+  | s :: ss =>
+    let a := sites inits blks scope n s
+    let b := sitesList (inits ++ initNames s) blks scope a.1 ss
+    (b.1, a.2 ++ b.2)
+end
+
+/-- The problems of a `goto` `g` of a function body whose labels are
+`labels`: its label is not defined (the frontend checks 6.8.6.1p1, but
+the slice relies on it), the jump enters the scope of an object past its
+initialisation (`[slice1.jump-init]`, as for a `case` label:
+every initialised object is initialised before it is used), or it goes
+back (its label at or before it) while a block around both has an object
+declared without an initialiser, which C makes indeterminate again when
+the jump reaches its declaration again (6.8p3) but the frontend's AST,
+with no statement there, would keep (`[slice1.goto-back]`;
+docs/C-SEMANTICS.md, *A declaration reached again*; coarse: the AST does
+not say where the declaration was); or it goes back over the
+initialisation of an aggregate `agg` (a structure, union or array) whose
+block stays (initialised before the `goto`, not before the label, and in
+scope at the label), which would run again on the same object
+(`[slice1.goto-reinit]`): the semantics and the lowering zero an object
+of a structure type before its initialiser, and take an array's steps
+in order, while its initialiser may read the object's current value. -/
+def gotoProblems (loc : SrcPos) (agg : List String) (labels : List JumpSite) (g : JumpSite) : Result :=
+  match labels.find? (·.name == g.name) with
+  | none => reject "slice1.goto" loc s!"'goto {g.name}' has no label '{g.name}' in its function"
+  | some l =>
+    (if l.inits.all (· ∈ g.inits) then ok else
+      reject "slice1.jump-init" loc
+        s!"'goto {g.name}' jumps past the initialisation of an object into its scope (the jump would bypass the initialiser), outside the first slice") ++
+    (if l.pos < g.pos && l.blocks.any (· ∈ g.blocks) then
+      reject "slice1.goto-back" loc
+        s!"'goto {g.name}' jumps back inside a block with an object declared without an initialiser, which the jump could reach again (C17 6.8p3 makes it indeterminate again; the frontend's program does not), outside the first slice"
+     else ok) ++
+    (if g.inits.any (fun x => x ∈ agg && x ∉ l.inits && x ∈ l.scope) then
+      reject "slice1.goto-reinit" loc
+        s!"'goto {g.name}' jumps back over the initialisation of a structure, union or array in the same block, which would initialise the object again while its initialiser can read it, outside the first slice"
+     else ok)
+
+/-- The checks of a function body's labels and `goto`s
+(`gotoProblems`), with the function's objects of a structure, union or
+array type `agg`; label names are unique (6.8.1p3, which the frontend
+checks too). -/
+def checkGotos (loc : SrcPos) (agg : List String) (body : Stmt) : Result :=
+  let ss := (sites [] [] [] 0 body).2
+  let labels := ss.filter (·.isLabel)
+  (if (labels.map (·.name)).Nodup then ok else
+    reject "slice1.goto" loc "a label is defined twice in this function") ++
+  (ss.filter (!·.isLabel)).foldl (fun acc g => acc ++ gotoProblems loc agg labels g) ok
+
 mutual
 /-- Check a statement; `loc` is the position of the closest statement
 before it that has one. -/
@@ -549,8 +655,8 @@ def checkStmt (loc : SrcPos) : Stmt → Result
           "a case or default label of this switch is past the initialisation of an object in whose scope it is (the jump would bypass the initialiser), outside the first slice"
       else ok)
   | .case _ _ s | .default s => checkStmt loc s
-  | .label n _ => reject "slice1.stmt" loc s!"the label '{n}' is outside the first slice (labels and goto are a later slice)"
-  | .goto n => reject "slice1.stmt" loc s!"'goto {n}' is outside the first slice (labels and goto are a later slice)"
+  | .label _ s => checkStmt loc s
+  | .goto _ => ok
   | .break | .continue => ok
 
 def checkStmts (loc : SrcPos) : Array Stmt → Result
@@ -678,7 +784,10 @@ def checkFunction (f : FunctionDecl) : Result :=
       (if QualType.slice? p.incoming == QualType.slice? p.var.type then ok else
         reject "slice1.function" p.var.loc s!"a parameter of {what} is passed with another type")) ok ++
     b.locals.foldl (fun acc v => acc ++ checkLocal f.name v) ok ++
-    checkStmt f.loc b.body
+    checkStmt f.loc b.body ++
+    checkGotos f.loc (b.locals.toList.filterMap fun v => match v.type.ty with
+      | .array .. | .composite .. => some v.name
+      | _ => none) b.body
 
 /-- A function with internal linkage that the unit declares, does not
 define (`static int f(void);` and no definition) and uses (`used`, the

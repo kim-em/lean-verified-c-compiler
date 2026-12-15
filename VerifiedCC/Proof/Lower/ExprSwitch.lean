@@ -76,7 +76,7 @@ theorem done_switch (hS : Setting ps us) {i S K a' stk' m' e body k a stk m l t'
           exact hx.act.alloc (by rw [← hx.ctx]; exact hr₂) hfn hbd hu
         have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hx.dst
         have hms : MS (exprMatch us) ps us (meas t₀ K₂) (.stmt t₀ K₂ a₂' stk' m₂') (.stmt t k₂ a₂ stk m₂) :=
-          .stmt hA₂ (by rw [hp.ctx.1, hbd]; exact hx.ctx) (by rw [hp.ctx.2, hbd]; exact hx.vars)
+          .stmt hA₂ (by rw [hp.ctx.1, hbd]; exact hx.ctx) (by rw [hp.ctx.2.1, hbd]; exact hx.vars)
             (.run ht hk₂ rfl hm₂) (Nat.le_refl _) hx.stk hd₂
         rcases cu_then (E := E) (stk := stk) (log := log) (k := k) hcu
             (fun _ _ hv => .inl (by rw [hval he hv]; exact .switchV hc heC)) with hpl | hbad

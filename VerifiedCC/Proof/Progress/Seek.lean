@@ -28,7 +28,7 @@ the names `B` in scope, and its target. -/
 def PathGood (P : Program) (a : Act) : List String → List PathFrame → Stmt → Prop
   | B, [], t => GoodS P a B t
   | B, .seq rest :: fs, t => (∀ s ∈ rest, GoodS P a B s) ∧ PathGood P a B fs t
-  | B, .block xs :: fs, t => (∀ x ∈ xs, x ∉ B) ∧ (∀ x ∈ xs, ((ctxOf P a).varTy x).isSome) ∧
+  | B, .block xs :: fs, t => (xs.Nodup ∧ ∀ x ∈ xs, x ∉ B) ∧ (∀ x ∈ xs, ((ctxOf P a).varTy x).isSome) ∧
       PathGood P a (xs ++ B) fs t
   | B, .loopWhile c b :: fs, t => GoodS P a B (.while c b) ∧ PathGood P a B fs t
   | B, .loopDo b c :: fs, t => GoodS P a B (.doWhile b c) ∧ PathGood P a B fs t
@@ -49,23 +49,27 @@ mutual
 /-- The path to a jump's target inside a statement satisfying `GoodS`. -/
 theorem seek_good : ∀ {J : JumpTo} {B : List String} (s : Stmt) {fs : List PathFrame} {t : Stmt},
     GoodS P a B s → seek J s = some (fs, t) → PathGood P a B fs t
-  | _, _, .label _ _, _, _, hg, _ => absurd hg.1 (by simp [Typed1.stmt])
+  | _, _, .label _ s, _, _, hg, h => by
+    simp only [seek] at h
+    split at h
+    · cases h; exact hg
+    · exact seek_good s (hg.label (lo := 0) (hi := 0) (.inr (.inr rfl))) h
   | _, _, .case lo hi s, _, _, hg, h => by
     simp only [seek] at h
     split at h
     · cases h; exact hg
-    · exact seek_good s (hg.label (.inl rfl)) h
+    · exact seek_good s (hg.label (l := "") (.inl rfl)) h
   | _, _, .default s, _, _, hg, h => by
     simp only [seek] at h
     split at h
     · cases h; exact hg
-    · exact seek_good s (hg.label (lo := 0) (hi := 0) (.inr rfl)) h
+    · exact seek_good s (hg.label (lo := 0) (hi := 0) (l := "") (.inr (.inl rfl))) h
   | _, _, .block xs ⟨ss⟩, _, _, hg, h => by
     simp only [seek, seekArr, Option.map_eq_some_iff] at h
     obtain ⟨⟨fs', t'⟩, h', he⟩ := h
     cases he
     obtain ⟨hfr, hty, hbody⟩ := hg.block
-    exact ⟨hfr, hty, seekList_good ss hbody h'⟩
+    exact ⟨⟨hg.block_nodup, hfr⟩, hty, seekList_good ss hbody h'⟩
   | J, _, .ite _ t e, _, _, hg, h => by
     simp only [seek] at h
     cases ht : seek J t with
@@ -157,9 +161,10 @@ theorem enter_good {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Ac
     intro B t stk hp hk hm hact
     have af := allocLocals_facts hal hm.1
     have hm₁ : MemOK L m₁ (Cont.endBlock bs k).scopes stk := hm.enter af.minv af.keep af.nodup af.fresh af.live
-    have hact₁ : ActOK L a₁ m₁ := ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK hact.bound⟩
+    have hact₁ : ActOK L a₁ m₁ := ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK hact.bound,
+      by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1)⟩
     have hk₁ : GoodK P a₁ (xs ++ B) (.endBlock bs k) :=
-      ⟨xs, B, rfl, af.bound, hk.congr af.body af.fn fun x hx => af.other x fun h => hp.1 x h hx⟩
+      ⟨xs, B, rfl, af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hp.1.2 x h hx)⟩
     obtain ⟨hm', hact', hu, hb, hf, rest⟩ := ih (hp.2.2.congr af.body af.fn) hk₁ hm₁ hact₁
     exact ⟨hm', hact', hu.trans af.unit, hb.trans af.body, hf.trans af.fn, rest⟩
 

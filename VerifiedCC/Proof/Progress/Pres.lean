@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Progress.Seek
+import VerifiedCC.Proof.Progress.Goto
 
 /-!
 # Every step keeps the progress invariant
@@ -22,7 +22,15 @@ open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.C
 variable {L : Linked} {E : EnvSpec}
 
 theorem goodS_null {P : Program} {a : Act} {B : List String} : GoodS P a B .null :=
-  ⟨rfl, rfl, by simp [Typed1.blockVars], by simp [Typed1.blockVars], by simp [stmtRefs]⟩
+  ⟨rfl, rfl, by simp [Typed1.blockVars], by simp [Typed1.blockVars], by simp [stmtRefs], by simp [Typed1.gotoNames]⟩
+
+/-- A statement other than the end `.null` of a `.stop` continuation runs
+in a `GoodK` one. -/
+theorem goodK_of {P : Program} {a : Act} {B : List String} {s : Stmt} {k : Cont}
+    (h : GoodK P a B k ∨ (k = .stop ∧ s = .null)) (hn : ¬ (k = .stop ∧ s = .null)) : GoodK P a B k :=
+  h.resolve_right hn
+
+macro "nostop" : tactic => `(tactic| (rintro ⟨h1, h2⟩; first | (cases h1; done) | (cases h2; done)))
 
 /-- A new full expression: `Typed1`-typed, scoped, using the unit's
 globals. -/
@@ -57,12 +65,16 @@ theorem enter_fun (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {bo
   have hbody : a'.body = body := af.body
   have hfn : a'.fn = d := af.fn
   have hunit : a'.unit = u := af.unit
-  refine ⟨hm', ⟨?_, af.boundOK fun _ _ h => by cases h⟩, P, pnames body, by rw [hunit]; exact hP, ?_, ?_⟩
+  refine ⟨hm', ⟨?_, af.boundOK (fun _ _ h => by cases h), ⟨sym, by rw [hunit, hfn, hbody]; exact hdef⟩,
+    af.inj (fun _ _ _ h => by cases h) fun _ _ h => by cases h⟩, P, pnames body,
+    by rw [hunit]; exact hP, ?_, .inl ?_⟩
   · rw [hbody, hU.target, hunit, comps_of_unit hP]; exact hsizes
   · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
-      (List.nodup_append.1 hnd).2.1, facts.refs⟩
-    unfold ctxOf; rw [hbody, hfn]; exact hst
-  · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, rfl⟩
+      (List.nodup_append.1 hnd).2.1, facts.refs, ?_⟩
+    · unfold ctxOf; rw [hbody, hfn]; exact hst
+    · rw [hbody]; exact (func_gotos facts.func)
+  · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
+    af.onto (List.nodup_append.1 hnd).1⟩⟩
 
 theorem GoodStep.store {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
     {e : Ast.Expr} {off : Nat} (h : GoodStep P a B ty (.store path e))
@@ -84,62 +96,76 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   -- Statements.
   | nullSeq =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, hk.1 _ (List.mem_cons_self ..), fun s hs => hk.1 s (List.mem_cons_of_mem _ hs), hk.2⟩
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, hk.1 _ (List.mem_cons_self ..), .inl ⟨fun s hs => hk.1 s (List.mem_cons_of_mem _ hs), hk.2⟩⟩
   | nullSeqEnd =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, goodS_null, hk.2⟩
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk.2⟩
   | nullEnd =>
-    obtain ⟨hm, hact, P, B, hP, -, xs, B', rfl, -, hk⟩ := hs
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨xs, B', rfl, -, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨hm', hsk⟩ := MemOK.freeAll hm
-    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, hk⟩
+    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, hk.symm.imp_right fun h => ⟨h.1, rfl⟩⟩
   | nullWhile =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, hk.1, hk.2⟩
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, hk.1, .inl hk.2⟩
   | nullDo =>
-    obtain ⟨hm, hact, P, B, hP, -, hg, hk⟩ := hs
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hg, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.doWhile.1
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
   | nullForStep =>
-    obtain ⟨hm, hact, P, B, hP, -, hg, hk⟩ := hs
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hg, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hg.for.2.1 _ rfl)
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
   | nullFor =>
-    obtain ⟨hm, hact, P, B, hP, -, hg, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, hg, hk⟩
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hg, hk⟩ := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, hg, .inl hk⟩
   | nullStop => exact hs.1
   | exprS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, -⟩ := src_ok hU hP hk hg.expr
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inl rfl, trivial, hk⟩
   | @block xs body k a stk m a' m' bs hal =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨hfresh, -, hbody⟩ := hg.block
     have af := allocLocals_facts hal hm.1
     have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
-    refine ⟨hm', ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK (hact.bound)⟩, P, xs.toList ++ B,
-      by rw [af.unit]; exact hP, goodS_null, fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
-      af.bound, hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx⟩
+    refine ⟨hm', ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK (hact.bound),
+      by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1)⟩, P, xs.toList ++ B,
+      by rw [af.unit]; exact hP, goodS_null, .inl ⟨fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
+      af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx)⟩⟩
   | blockUB => trivial
   | @initS x steps k a stk m b lv hb hlv _ =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨hx, ty, hty, hsteps⟩ := hg.init
     obtain ⟨lv', hlv', hty'⟩ := varTy_localVar hty
     rw [hlv] at hlv'; cases hlv'
-    exact ⟨hm, hact, P, B, hP, goodS_null, fun st hst => hty' ▸ hsteps st hst, ⟨x, lv, hx, hb, hlv, rfl⟩, hk⟩
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl ⟨fun st hst => hty' ▸ hsteps st hst, ⟨x, lv, hx, hb, hlv, rfl⟩, hk⟩⟩
   | @initAgg x steps k a stk m b lv n blk hb hlv _ _ hblk _ _ =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨hx, ty, hty, hsteps⟩ := hg.init
     obtain ⟨lv', hlv', hty'⟩ := varTy_localVar hty
     rw [hlv] at hlv'; cases hlv'
     obtain ⟨hm', hkp⟩ := hm.pres (pres_update (blk' := Mem.setBytes blk 0 (List.replicate n (.int 0))) hblk
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
-    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, fun st hst => hty' ▸ hsteps st hst,
-      ⟨x, lv, hx, hb, hlv, rfl⟩, hk⟩
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, .inl ⟨fun st hst => hty' ▸ hsteps st hst,
+      ⟨x, lv, hx, hb, hlv, rfl⟩, hk⟩⟩
   | initNil =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, goodS_null, hk.2.2⟩
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk.2.2⟩
   | @initStore b ty steps i path e k a stk m off sty hi hsub =>
-    obtain ⟨hm, hact, P, B, hP, -, hsteps, hb, hk⟩ := hs
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     have hst := hsteps _ (List.mem_of_getElem? hi)
     rw [hU.target, comps_of_unit hP] at hsub
     obtain ⟨hsl, he⟩ := hst.store hsub
@@ -148,70 +174,99 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     show (accessOf L.target sty).isSome = true
     rw [hU.target]; exact (scalar_access hsl).2
   | @initZero b ty steps i path k a stk m off sty n blk hi hsub hn hblk hal hoff =>
-    obtain ⟨hm, hact, P, B, hP, -, hsteps, hb, hk⟩ := hs
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨hm', hkp⟩ := hm.pres (pres_update (blk' := Mem.setBytes blk off (List.replicate n (.int 0))) hblk
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
     exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null,
-      fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩
+      .inl ⟨fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩⟩
   | iteS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨hc, ht, he⟩ := hg.ite
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hc
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨ht, he⟩, hk⟩
   | whileS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.while.1
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
   | doS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, hg.doWhile.2, hg, hk⟩
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, hg.doWhile.2, .inl ⟨hg, hk⟩⟩
   | forS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hg.for.1 _ rfl)
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg, hk⟩
   | forNone =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, hg.for.2.2, hg, hk⟩
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, hg.for.2.2, .inl ⟨hg, hk⟩⟩
   | breakS hb =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨B', hk', hsc⟩ := hk.breakOut hb
     rw [hsc] at hm
     obtain ⟨hm', hsk⟩ := MemOK.freeAll hm
-    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, hk'⟩
+    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, .inl hk'⟩
   | continueS hb =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨B', hk', hsc⟩ := hk.continueAt hb
     rw [hsc] at hm
     obtain ⟨hm', hsk⟩ := MemOK.freeAll hm
-    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, hk'⟩
+    exact ⟨hm', hact.sk hsk, P, B', hP, goodS_null, .inl hk'⟩
   | switchS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.switch.1
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, hg.switch.2, hk⟩
   | caseS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, hg.label (.inl rfl), hk⟩
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, hg.label (l := "") (.inl rfl), .inl hk⟩
   | defaultS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, hg.label (lo := 0) (hi := 0) (.inr rfl), hk⟩
-  | labelS | gotoLeave | gotoS =>
-    obtain ⟨-, -, _, _, -, hg, -⟩ := hs; exact absurd hg.1 (by simp [Typed1.stmt])
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, hg.label (lo := 0) (hi := 0) (l := "") (.inr (.inl rfl)), .inl hk⟩
+  | labelS =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, hg.label (lo := 0) (hi := 0) (.inr (.inr rfl)), .inl hk⟩
+  | gotoLeave hseek hkp _ =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
+    obtain ⟨B₁, hk₁, -, hnd, hsub⟩ := goto_kept hU hm hact hP hk hseek hkp
+    obtain ⟨hm', hsk⟩ := hm.freeSub hnd hsub
+    exact ⟨hm', hact.sk hsk, P, B₁, hP, hg.goto_any, .inl hk₁⟩
+  | gotoS hseek hkp hall hen =>
+    obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
+    obtain ⟨B₁, hk₁, hp₁, hnd, hsub⟩ := goto_kept hU hm hact hP hk hseek hkp
+    have hm₁ := hm.perm ((List.perm_ext_iff_of_nodup (List.nodup_append.1 hm.2.1.1).1 hnd).2
+      fun b => ⟨hall b, hsub b⟩)
+    obtain ⟨hm', hact', hu, -, -, B', ht, hk'⟩ := enter_good hen hp₁ hk₁ hm₁ hact
+    exact ⟨hm', hact', P, B', by rw [hu]; exact hP, ht, .inl hk'⟩
   | gotoUB => trivial
   | nullSwitch =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
   | switchV hsel hent =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, hc, hk⟩ := hs
     obtain ⟨hm', hact', hu, -, -, B', ht, hk'⟩ :=
       enter_good hent (selectCase_good hc hsel) (k := .endSwitch _) hk hm hact
-    exact ⟨hm', hact', P, B', by rw [hu]; exact hP, ht, hk'⟩
+    exact ⟨hm', hact', P, B', by rw [hu]; exact hP, ht, .inl hk'⟩
   | switchSkip =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
   | switchEnterUB | switchUB => trivial
   | retNone => exact hs.1
   | retSome =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk hg.ret
     exact ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, trivial, hk⟩
   -- Expressions.
@@ -251,39 +306,39 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   -- Full expressions.
   | discardV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
   | discardL =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
   | iteV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, ⟨ht, he⟩, hk⟩ := hs
     rename_i b _
-    exact ⟨hm, hact, P, B, hP, by cases b <;> assumption, hk⟩
+    exact ⟨hm, hact, P, B, hP, by cases b <;> assumption, .inl hk⟩
   | whileV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
     split
-    · exact ⟨hm, hact, P, B, hP, hw.while.2, hw, hk⟩
-    · exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+    · exact ⟨hm, hact, P, B, hP, hw.while.2, .inl ⟨hw, hk⟩⟩
+    · exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
   | doV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
     split
-    · exact ⟨hm, hact, P, B, hP, hw, hk⟩
-    · exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+    · exact ⟨hm, hact, P, B, hP, hw, .inl hk⟩
+    · exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
   | forV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
     split
-    · exact ⟨hm, hact, P, B, hP, hw.for.2.2, hw, hk⟩
-    · exact ⟨hm, hact, P, B, hP, goodS_null, hk⟩
+    · exact ⟨hm, hact, P, B, hP, hw.for.2.2, .inl ⟨hw, hk⟩⟩
+    · exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
   | forStepV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, hw, hk⟩ := hs
-    exact ⟨hm, hact, P, B, hP, hw, hk⟩
+    exact ⟨hm, hact, P, B, hP, hw, .inl hk⟩
   | condUB => trivial
   | retV => exact hs.1
   | retMissingUB => trivial
   | initV _ hst =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (initialise_pres hst)
-    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, hk⟩
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, .inl hk⟩
   | initUB => trivial
   -- Returns.
   | retInternal _ hp =>

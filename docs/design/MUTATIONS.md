@@ -2850,3 +2850,32 @@ with the variable set empty).
 | `i65-mode-noexec` | Driver/Build | linkerMode: no execute bit | tests/lean/DriverTests `linker_mode` | `staging_publish` (not measured) |
 | `i65-publish-throw-left` | Driver/Build | publish: a tool that cannot be started skips the cleanup | tests/lean/DriverTests `staging_publish` | not measured |
 | `i65-dep-env-empty` | Driver/Frontend | depEnvSet: an empty value does not count | tests/lean/DriverTests `dep_env_guard` | tests/run.sh (not measured) |
+
+Milestone 4, lane B2b: labels and `goto` in the first slice. The intake
+refuses a `goto` with no label and a label defined twice
+(`slice1.goto`), a `goto` into an object's scope past its initialisation
+(`slice1.jump-init`), and a `goto` back inside a block with an object
+declared without an initialiser (`slice1.goto-back`) or over the
+initialisation of a structure, union or array in a block it stays in
+(`slice1.goto-reinit`); `Typed1.labelsOk`
+asks distinct labels and a label for every `goto`, and the labelled
+statement is typed and scoped.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-slice1-goto-missing` | Frontend/Slice1 | Slice1.gotoProblems: a goto with no label in its function is not refused (slice1.goto) | tests/lean/Slice1Tests `goto_rejected` | not measured |
+| `m4-slice1-label-twice` | Frontend/Slice1 | Slice1.checkGotos: a label defined twice in a function is not refused (slice1.goto) | tests/lean/Slice1Tests `goto_rejected` | not measured |
+| `m4-slice1-goto-init` | Frontend/Slice1 | Slice1.gotoProblems: a goto into an object's scope past its initialisation is not refused (slice1.jump-init) | tests/lean/Slice1Tests `goto_rejected` | not measured |
+| `m4-slice1-goto-init-seq` | Frontend/Slice1 | Slice1.sitesList: the initialisations earlier in a block are forgotten | tests/lean/Slice1Tests `goto_rejected` | not measured |
+| `m4-slice1-goto-loop` | Frontend/Slice1 | Slice1.sites: the labels inside a loop or switch are not found | tests/lean/Slice1Tests `goto_rejected` | not measured |
+| `m4-slice1-goto-back` | Frontend/Slice1 | Slice1.gotoProblems: a goto back inside a block with an object without an initialiser is not refused (slice1.goto-back) | tests/lean/Slice1Tests `goto_rejected` | not measured |
+| `m4-slice1-goto-back-uninit` | Frontend/Slice1 | Slice1.sites: no block counts as having an object without an initialiser | tests/lean/Slice1Tests `goto_rejected` | not measured |
+| `m4-slice1-goto-back-forward` | Frontend/Slice1 | Slice1.gotoProblems: a forward goto inside a block with an object without an initialiser is refused as going back | tests/lean/Slice1Tests `goto_accepted` | not measured |
+| `m4-slice1-goto-reinit` | Frontend/Slice1 | Slice1.gotoProblems: a goto back over the initialisation of an aggregate in a block it stays in is not refused (slice1.goto-reinit) | tests/lean/Slice1Tests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
+| `m4-slice1-goto-reinit-agg` | Frontend/Slice1 | Slice1.checkFunction: no local counts as an aggregate | tests/lean/Slice1Tests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
+| `m4-slice1-goto-reinit-scope` | Frontend/Slice1 | Slice1.sites: a block's objects are not in scope inside it | tests/lean/Slice1Tests `goto_reinit_rejected` | not measured |
+| `m4-typed1-labels-nodup` | Frontend/Typed1 | Typed1.labelsOk: the labels of a function body need not be distinct | IR/Lc/LowerTests `typed1_labels` | not measured |
+| `m4-typed1-labels-goto` | Frontend/Typed1 | Typed1.labelsOk: a goto need not name a label of the function body | IR/Lc/LowerTests `typed1_labels` | not measured |
+| `m4-typed1-labelnames-loop` | Frontend/Typed1 | Typed1.labelNames: the labels inside a loop or switch are not found | IR/Lc/LowerTests `typed1_labels` | not measured |
+| `m4-typed1-label-body` | Frontend/Typed1 | Typed1.stmt: the statement of a label is not typed | IR/Lc/LowerTests `typed1_labels` | not measured |
+| `m4-scoped1-label-body` | Proof/Progress/Scope | Scoped1 (scS): the statement of a label is not scoped | Proof/Progress/ScopeTests `scS_label` | not measured |

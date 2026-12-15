@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprMatch
+import VerifiedCC.Proof.Lower.GotoLabels
 
 /-!
 # The code of the expression match has a next step
@@ -177,7 +178,11 @@ theorem lowIs_allOK {fn B} {X : SCtx} {s ty steps n sts n'} (h : LowIs X s ty st
 /-- The slots of the objects of a lowering context are declared in the
 function. -/
 def SlotsDecl (fn : Lc.Func) (E : ECtx) : Prop :=
-  ∀ x s, E.slotOf x = some s → (slotDecl fn.slots s).isSome
+  (∀ x s, E.slotOf x = some s → (slotDecl fn.slots s).isSome) ∧
+  -- Every label the context numbers is found in the function body, along
+  -- a path whose scopes are declared.
+  ∀ x l, E.lab x = some l → ∃ fs t, Lc.seek (.label l) fn.body = some (fs, t) ∧
+    ∀ ss, Lc.PathFrame.scope ss ∈ fs → ∀ s ∈ ss, (slotDecl fn.slots s).isSome
 
 /-- The `break` and `continue` depths of a context leave enclosing
 constructs of the boundary `B`, and its objects' slots are declared. -/
@@ -206,7 +211,7 @@ theorem switch_stOK {fn : Lc.Func} {X : SCtx} {body n b n' B} {w s} (x : Expr (.
     obtain ⟨xs, hx⟩ := hp.scopes ss hss
     have : some sl ∈ xs.map X.switchBody.E.slotOf := by rw [hx]; exact List.mem_map_of_mem hsl
     obtain ⟨y, -, hy⟩ := List.mem_map.1 this
-    exact hs y sl hy
+    exact hs.1 y sl hy
 
 theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn X B) : AllOK fn (flatS S₀) B := by
   cases h with
@@ -216,7 +221,7 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn 
     refine AllOK.cons (fun s hs => ?_) AllOK.nil
     have : some s ∈ xs.toList.map X.E.slotOf := by rw [hx]; exact List.mem_map_of_mem hs
     obtain ⟨x, -, hx'⟩ := List.mem_map.1 this
-    exact hc.slots x s hx'
+    exact hc.slots.1 x s hx'
   | ite hc' _ _ => exact ((condS_plain hc').append (Plain.ite _ _ _)).allOK
   | «while» | doWhile | forTest | forNone => exact AllOK.cons (by trivial) AllOK.nil
   | brk hk => exact AllOK.cons (hc.brk _ hk) AllOK.nil
@@ -232,7 +237,8 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowS X s n S₀ n') (hc : CtxOK fn 
       show AllOK fn (flatS (seqList _) ++ [_]) B
       rw [(lowR_plain hl).seqFlat]
       exact (lowR_plain hl).allOK.append (AllOK.cons (switch_stOK _ hb hc.slots) AllOK.nil)
-  | case _ | dflt _ => exact AllOK.cons trivial AllOK.nil
+  | case _ | dflt _ | label _ _ => exact AllOK.cons trivial AllOK.nil
+  | goto hl => exact AllOK.cons (hc.slots.2 _ _ hl) AllOK.nil
 
 theorem lowSL_allOK {fn X B} (hc : CtxOK fn X B) :
     ∀ {ss n sts n'}, LowSL X ss n sts n' → AllOK fn (sts.flatMap flatS) B
@@ -304,16 +310,45 @@ theorem fullM_allOK {fn us X e c k m code B a'} (h : FullM us X e c k m code B a
 /-- The slots of a related activation's objects are declared. -/
 theorem ActR.slotsDecl {ps us P a a'} (hA : ActR ps us P a a') {X : SCtx}
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) : SlotsDecl a'.fn X.E := by
-  intro x s hx
-  rw [hX] at hx
-  obtain ⟨lv, hlv, hp⟩ := findIdx?_getElem hx
-  have hf : (funcVars a.body).find? (·.name == x) ≠ none := by
-    intro hn
-    rw [List.find?_eq_none] at hn
-    exact hn lv (List.mem_of_getElem? hlv) hp
-  obtain ⟨lv', hlv'⟩ := Option.ne_none_iff_exists'.1 hf
-  obtain ⟨d, hd, -⟩ := hA.ok.2 x s lv' hx hlv'
-  rw [hd]; rfl
+  have hsl : ∀ x s, X.E.slotOf x = some s → (slotDecl a'.fn.slots s).isSome := by
+    intro x s hx
+    rw [hX] at hx
+    obtain ⟨lv, hlv, hp⟩ := findIdx?_getElem hx
+    have hf : (funcVars a.body).find? (·.name == x) ≠ none := by
+      intro hn
+      rw [List.find?_eq_none] at hn
+      exact hn lv (List.mem_of_getElem? hlv) hp
+    obtain ⟨lv', hlv'⟩ := Option.ne_none_iff_exists'.1 hf
+    obtain ⟨d, hd, -⟩ := hA.ok.2 x s lv' hx hlv'
+    rw [hd]; rfl
+  refine ⟨hsl, fun x l hxl => ?_⟩
+  rw [hX] at hxl
+  obtain ⟨-, -, -, -, nn, hlow⟩ := func_inv hA.fn
+  have hx : x ∈ Frontend.Typed1.labelNames a.body.body := by
+    rw [labelNames_eq]
+    have hxl' : (labs a.body.body).idxOf? (some x) = some l := hxl
+    unfold List.idxOf? at hxl'
+    obtain ⟨hlt, he, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hxl'
+    simp only [beq_iff_eq] at he
+    exact List.mem_filterMap.2 ⟨some x, he ▸ List.getElem_mem hlt, rfl⟩
+  have hc := c_seek_label a.body.body hx
+  have hs := lowS_seek (swJ_label (X := funcCtx Target.x86_64_linux P a.body) (L := labs a.body.body) rfl hxl)
+    hlow rfl
+  cases hcs : C.seek (.label x) a.body.body with
+  | none => rw [hcs] at hc; cases hc
+  | some p =>
+    rw [hcs] at hs
+    cases hls : Lc.seek (.label l) a'.fn.body with
+    | none => rw [hls] at hs; exact hs.elim
+    | some q =>
+      rw [hls] at hs
+      obtain ⟨Y, -, -, hp, -⟩ := hs
+      refine ⟨q.1, q.2, rfl, fun ss hss s hs' => ?_⟩
+      obtain ⟨xs, hxs⟩ := hp.scopes ss hss
+      have : some s ∈ xs.map (funcCtx Target.x86_64_linux P a.body).E.slotOf := by
+        rw [hxs]; exact List.mem_map_of_mem hs'
+      obtain ⟨y, -, hy⟩ := List.mem_map.1 this
+      exact hsl y s (by rw [hX]; exact hy)
 
 theorem zeroRun_plain {G : Cfg.Ctx} {ρ mL rem mC} (h : ZeroRun G ρ mL rem mC) : Plain rem := by
   induction h with

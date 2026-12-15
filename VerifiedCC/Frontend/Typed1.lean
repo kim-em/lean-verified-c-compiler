@@ -354,8 +354,8 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → Bool
   | .null => true
   | .switch e b => expr X e && isIntTy e && stmt X ret b &&
       (caseRanges b).all fun r => constOk e.ty r.1 && constOk e.ty r.2
-  | .case _ _ s | .default s => stmt X ret s
-  | _ => false
+  | .case _ _ s | .default s | .label _ s => stmt X ret s
+  | .goto _ => true
 
 def stmts (X : Ctx) (ret : QualType) : Array Stmt → Bool
   | ⟨ss⟩ => stmtList X ret ss
@@ -435,8 +435,8 @@ def stmtScoped (inScope : List String) : Stmt → Bool
   | .ret (some e) => exprScoped inScope e
   | .ret none | .null | .break | .continue => true
   | .switch e b => exprScoped inScope e && stmtScoped inScope b
-  | .case _ _ s | .default s => stmtScoped inScope s
-  | _ => false
+  | .case _ _ s | .default s | .label _ s => stmtScoped inScope s
+  | .goto _ => true
 
 def stmtArrScoped (inScope : List String) : Array Stmt → Bool
   | ⟨ss⟩ => stmtListScoped inScope ss
@@ -470,6 +470,50 @@ def jumpsList (brk cont : Bool) : List Stmt → Bool
   | s :: ss => jumps brk cont s && jumpsList brk cont ss
 end
 
+mutual
+/-- The names of a statement's labels, in source order, everywhere (a
+`goto` finds a label inside loops, `if` arms and nested `switch`es,
+6.2.1p3). -/
+def labelNames : Stmt → List String
+  | .label l s => l :: labelNames s
+  | .case _ _ s | .default s => labelNames s
+  | .block _ body => labelNamesArr body
+  | .ite _ t e => labelNames t ++ labelNames e
+  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => labelNames b
+  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => []
+
+def labelNamesArr : Array Stmt → List String
+  | ⟨ss⟩ => labelNamesList ss
+
+def labelNamesList : List Stmt → List String
+  | [] => []
+  | s :: ss => labelNames s ++ labelNamesList ss
+end
+
+mutual
+/-- The labels of a statement's `goto`s. -/
+def gotoNames : Stmt → List String
+  | .goto l => [l]
+  | .label _ s | .case _ _ s | .default s => gotoNames s
+  | .block _ body => gotoNamesArr body
+  | .ite _ t e => gotoNames t ++ gotoNames e
+  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => gotoNames b
+  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null => []
+
+def gotoNamesArr : Array Stmt → List String
+  | ⟨ss⟩ => gotoNamesList ss
+
+def gotoNamesList : List Stmt → List String
+  | [] => []
+  | s :: ss => gotoNames s ++ gotoNamesList ss
+end
+
+/-- The labels of a function body are distinct (6.8.1p3) and every
+`goto` names one of them (6.8.6.1p1): so the C semantics' `seek` finds
+a `goto`'s target, and the lowering numbers it. -/
+def labelsOk (body : Stmt) : Bool :=
+  (labelNames body).Nodup && (gotoNames body).all (· ∈ labelNames body)
+
 /-- The typing facts of a function definition: no parameter is a
 `_Bool`, and its parameters and locals have distinct names and object
 types with a positive size (`objSize`, structures and unions of the
@@ -493,7 +537,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) : Bool
   (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
   stmt X f.type.ret b.body &&
   stmtScoped (b.params.toList.map (·.var.name)) b.body &&
-  jumps false false b.body
+  jumps false false b.body && labelsOk b.body
 
 /-- A function type with a signature of the slice: its parameters and
 result slice types (or `void`), so that the lowering gives it a signature

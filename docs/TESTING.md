@@ -144,7 +144,7 @@ cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
 none). This is the first slice as `VerifiedCC/Frontend/Slice1.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 600 generated programs (120 of them with `+loops` and 120 with `+switch,+loops`), and the lexical check to
+quick mode applies it to 720 generated programs (120 of them with `+loops`, 120 with `+switch,+loops` and 120 with `+goto,+switch,+loops`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
@@ -173,8 +173,18 @@ still counts down its own counter, which is decremented before any
 label, over a controlling expression often masked into that range; each
 label's statements are a block of their own, so the body declares
 nothing a jump to a label could pass, and each block ends with `break`
-or falls through to the next label. The quick mode runs the compiler
-under test on both (`+loops`, and `+switch,+loops`). `gen_slice1.py --list-features` lists all
+or falls through to the next label. The opt-in feature `+goto` adds
+labels and `goto` (in the first slice since milestone 4): a backward
+`goto` to a label on a block, after the initialisation of its own
+counter, which the labelled block decrements first and the `goto`
+tests, so it terminates as a loop does; and a forward `goto` out of a
+block (from a block inside it) to a label at the start of the next
+sibling block, before its declarations. So no jump passes an
+initialised declaration into its scope, and no backward jump reaches a
+declaration again in a block it stays in (`slice1.jump-init`,
+`slice1.goto-back`, `slice1.goto-reinit`). The quick mode runs the
+compiler under test on all three (`+loops`, `+switch,+loops`, and
+`+goto,+switch,+loops`). `gen_slice1.py --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**

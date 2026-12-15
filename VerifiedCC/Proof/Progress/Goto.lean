@@ -1,0 +1,307 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Progress.Seek
+
+/-!
+# `goto` keeps the invariant
+
+A `goto l` jumps along the path to its label from the top of the
+function body (`seek`), keeping the part of the path whose blocks it is
+in (`keptPart`) on top of the outermost frame of its continuation
+(`Cont.base`), the end of the body with the parameters' blocks.
+
+* The function body is `GoodS` with the parameters in scope
+  (`body_good`, from `ActOK.defn` and the units' `Typed1` and
+  `Scoped1`), so the path is `PathGood` (`seek_good`); its label is one
+  of the body's (`GoodS`'s last conjunct), so `seek` finds it
+  (`seek_label`).
+* The outermost frame of a `GoodK` continuation is the end of the body,
+  with the parameters' names in scope and blocks (`GoodK.base`).
+* The kept part is a `GoodK` continuation, and the rest of the path is
+  `PathGood` for its names (`keptPart_good`); its blocks are distinct
+  (`ActOK.inj`, the names of the path being distinct) and among the
+  blocks the jump is in (`keptPart_scopes`), so the memory invariant
+  holds after the blocks left are freed (`MemOK.freeSub`).
+
+Owner: lane B.
+-/
+
+namespace VerifiedCC.Proof.Progress
+
+open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+
+variable {L : Linked} {P : Program} {a : Act}
+
+/-! ### `seek` finds a label of a statement -/
+
+theorem seekList_isSome_of {J : JumpTo} {s : Stmt} {ss : List Stmt} (h : (seek J s).isSome) :
+    (seekList J (s :: ss)).isSome := by
+  simp only [seekList]; split <;> simp_all
+
+theorem seekList_isSome_tail {J : JumpTo} {s : Stmt} {ss : List Stmt} (h : (seekList J ss).isSome) :
+    (seekList J (s :: ss)).isSome := by
+  simp only [seekList]; split <;> simp_all
+
+mutual
+/-- A label of a statement is found by a `goto`'s jump to it. -/
+theorem seek_label : ∀ {x : String} (s : Stmt), x ∈ Typed1.labelNames s → (seek (.label x) s).isSome
+  | x, .label y t, h => by
+    simp only [Typed1.labelNames, List.mem_cons] at h
+    show (if (JumpTo.label x).hits (.label y t) = true then some ([], Stmt.label y t)
+      else seek (.label x) t).isSome = true
+    cases hh : (JumpTo.label x).hits (.label y t)
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      rcases h with rfl | h
+      · simp [JumpTo.hits] at hh
+      · exact seek_label t h
+    · rfl
+  | x, .case lo hi t, h | x, .default t, h => by
+    simp only [Typed1.labelNames] at h
+    simp only [seek, JumpTo.hits]
+    exact seek_label t h
+  | x, .block xs body, h => by
+    simp only [Typed1.labelNames] at h
+    cases body with
+    | mk ss =>
+      simp only [seek, seekArr, Option.isSome_map]
+      exact seekList_label ss h
+  | x, .ite _ t e, h => by
+    simp only [Typed1.labelNames, List.mem_append] at h
+    simp only [seek]
+    rcases h with h | h
+    · have := seek_label t h; cases hs : seek (.label x) t <;> simp_all
+    · have := seek_label e h; cases hs : seek (.label x) t <;> simp_all
+  | x, .while _ b, h | x, .doWhile b _, h | x, .for _ _ b, h | x, .switch _ b, h => by
+    simp only [Typed1.labelNames] at h
+    simp only [seek, Option.isSome_map]
+    exact seek_label b h
+  | _, .expr _, h | _, .init _ _, h | _, .goto _, h | _, .break, h | _, .continue, h | _, .ret _, h
+  | _, .null, h => by
+    simp [Typed1.labelNames] at h
+
+theorem seekList_label : ∀ {x : String} (ss : List Stmt), x ∈ Typed1.labelNamesArr ⟨ss⟩ →
+    (seekList (.label x) ss).isSome
+  | _, [], h => by simp [Typed1.labelNamesArr, Typed1.labelNamesList] at h
+  | x, s :: ss, h => by
+    simp only [Typed1.labelNamesArr, Typed1.labelNamesList, List.mem_append] at h
+    rcases h with h | h
+    · exact seekList_isSome_of (seek_label s h)
+    · exact seekList_isSome_tail (seekList_label ss (by simpa [Typed1.labelNamesArr] using h))
+end
+
+/-! ### The function body -/
+
+/-- **The function body** of an activation of the units is `GoodS` with
+the parameters in scope, its jumps inside loops, its labels distinct
+and its names distinct. -/
+theorem body_good (hU : Units L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
+    GoodS P a (pnames a.body) a.body.body ∧ Typed1.jumps false false a.body.body = true ∧
+      (pnames a.body ++ Typed1.blockVars a.body.body).Nodup := by
+  obtain ⟨sym, hdef⟩ := hact.defn
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have facts := defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd
+  obtain ⟨-, -, hnd, hst⟩ := func_facts facts.func
+  refine ⟨⟨hst, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
+    (List.nodup_append.1 hnd).2.1, facts.refs, func_gotos facts.func⟩, func_jumps facts.func, hnd⟩
+
+/-! ### The outermost frame -/
+
+/-- The outermost frame of a `GoodK` continuation is the end of the
+function body, its blocks those of the parameters. -/
+theorem GoodK.base : ∀ {B : List String} {k : Cont}, GoodK P a B k →
+    ∃ bs, k.base = .endBlock bs .stop ∧ GoodK P a (pnames a.body) (.endBlock bs .stop) ∧
+      ∀ b ∈ bs, ∃ x ∈ pnames a.body, a.locals x = some b
+  | _, .stop, h => h.elim
+  | _, .seq _ k, h => GoodK.base (k := k) h.2
+  | _, .loopWhile _ _ k, h | _, .loopDo _ _ k, h | _, .loopFor _ _ _ k, h => GoodK.base (k := k) h.2
+  | _, .initRest _ _ _ k, h => GoodK.base (k := k) h.2.2
+  | _, .endSwitch k, h => GoodK.base (k := k) h
+  | _, .endBlock bs k, ⟨xs, B', rfl, hxs, hk⟩ => by
+    rcases hk with ⟨rfl, rfl, rfl, hon⟩ | hk
+    · exact ⟨bs, rfl, ⟨pnames a.body, [], by simp [pnames], hxs, .inl ⟨rfl, rfl, rfl, hon⟩⟩, hon⟩
+    · cases k with
+      | stop => exact hk.elim
+      | _ => have h := GoodK.base hk; exact h
+
+/-- The blocks of the outermost frame are the last of the scopes. -/
+theorem Cont.base_scopes (k : Cont) : ∃ pre, k.scopes = pre ++ k.base.scopes := by
+  induction k with
+  | stop => exact ⟨[], rfl⟩
+  | endBlock bs k ih =>
+    cases k with
+    | stop => exact ⟨[], by simp [Cont.base]⟩
+    | _ =>
+      obtain ⟨pre, h⟩ := ih
+      exact ⟨bs ++ pre, by simp only [Cont.scopes, Cont.base] at h ⊢; rw [h, List.append_assoc]⟩
+  | _ =>
+    rename_i ih
+    obtain ⟨pre, h⟩ := ih
+    exact ⟨pre, by simpa only [Cont.scopes, Cont.base] using h⟩
+
+/-! ### The kept part of the path -/
+
+theorem mapM_spec {α β} {f : α → Option β} : ∀ {xs : List α} {bs : List β}, xs.mapM f = some bs →
+    (∀ x ∈ xs, ∃ b ∈ bs, f x = some b) ∧ (∀ b ∈ bs, ∃ x ∈ xs, f x = some b) ∧
+      ((∀ x y b, f x = some b → f y = some b → x = y) → xs.Nodup → bs.Nodup)
+  | [], bs, h => by simp at h; subst h; simp
+  | x :: xs, bs, h => by
+    simp only [List.mapM_cons] at h
+    cases hx : f x with
+    | none => simp [hx] at h
+    | some b =>
+      cases hs : xs.mapM f with
+      | none => simp [hx, hs] at h
+      | some bs' =>
+        simp [hx, hs] at h
+        subst h
+        obtain ⟨h1, h2, h3⟩ := mapM_spec hs
+        refine ⟨fun y hy => ?_, fun c hc => ?_, fun hi hnd => ?_⟩
+        · rcases List.mem_cons.1 hy with rfl | hy
+          · exact ⟨b, List.mem_cons_self .., hx⟩
+          · obtain ⟨c, hc, he⟩ := h1 y hy; exact ⟨c, List.mem_cons_of_mem _ hc, he⟩
+        · rcases List.mem_cons.1 hc with rfl | hc
+          · exact ⟨x, List.mem_cons_self .., hx⟩
+          · obtain ⟨y, hy, he⟩ := h2 c hc; exact ⟨y, List.mem_cons_of_mem _ hy, he⟩
+        · obtain ⟨hx', hnd'⟩ := List.nodup_cons.1 hnd
+          refine List.nodup_cons.2 ⟨fun hb => ?_, h3 hi hnd'⟩
+          obtain ⟨y, hy, he⟩ := h2 b hb
+          exact hx' (hi x y b hx he ▸ hy)
+
+/-- The kept blocks of a block's objects are their blocks, among
+`keep`. -/
+theorem keptOf_spec {keep : List BlockId} {xs : List String} {bs : List BlockId}
+    (h : keptOf a keep xs = some bs) (hinj : ∀ x y b, a.locals x = some b → a.locals y = some b → x = y) :
+    (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧ (∀ b ∈ bs, b ∈ keep ∧ ∃ x ∈ xs, a.locals x = some b) ∧
+      (xs.Nodup → bs.Nodup) := by
+  have hf : ∀ x b, (match a.locals x with
+      | some b => if b ∈ keep then some b else none
+      | none => none) = some b → a.locals x = some b ∧ b ∈ keep := by
+    intro x b hx
+    split at hx
+    · rename_i c hc
+      split at hx
+      · cases hx; exact ⟨hc, by assumption⟩
+      · cases hx
+    · cases hx
+  obtain ⟨h1, h2, h3⟩ := mapM_spec h
+  refine ⟨fun x hx => ?_, fun b hb => ?_, h3 fun x y b hx hy => hinj x y b (hf x b hx).1 (hf y b hy).1⟩
+  · obtain ⟨b, hb, he⟩ := h1 x hx; exact ⟨b, hb, (hf x b he).1⟩
+  · obtain ⟨x, hx, he⟩ := h2 b hb; exact ⟨(hf x b he).2, x, hx, (hf x b he).1⟩
+
+/-- **The kept part of a good path** is a good continuation, with
+distinct blocks among `keep` and those it starts from, and the rest of
+the path is good for its names. -/
+theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
+    ∀ {B : List String} {fs : List PathFrame} {k : Cont} {t : Stmt},
+      PathGood P a B fs t → GoodK P a B k → k.scopes.Nodup → (∀ b ∈ k.scopes, ∃ x ∈ B, a.locals x = some b) →
+      ∃ B', GoodK P a B' (keptPart a keep fs k).1 ∧ PathGood P a B' (keptPart a keep fs k).2 t ∧
+        (keptPart a keep fs k).1.scopes.Nodup ∧
+        ∀ b ∈ (keptPart a keep fs k).1.scopes, b ∈ keep ∨ b ∈ k.scopes
+  | B, [], k, t, hp, hk, hnd, _ => ⟨B, hk, hp, hnd, fun _ h => .inr h⟩
+  | B, .seq rest :: fs, k, t, hp, hk, hnd, hon => by
+    obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .seq rest k) hp.2 ⟨hp.1, hk⟩ hnd hon
+    exact ⟨B', h1, h2, h3, h4⟩
+  | B, .loopWhile c b :: fs, k, t, hp, hk, hnd, hon => by
+    obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .loopWhile c b k) hp.2 ⟨hp.1, hk⟩ hnd hon
+    exact ⟨B', h1, h2, h3, h4⟩
+  | B, .loopDo b c :: fs, k, t, hp, hk, hnd, hon => by
+    obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .loopDo b c k) hp.2 ⟨hp.1, hk⟩ hnd hon
+    exact ⟨B', h1, h2, h3, h4⟩
+  | B, .loopFor c st b :: fs, k, t, hp, hk, hnd, hon => by
+    obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .loopFor c st b k) hp.2 ⟨hp.1, hk⟩ hnd hon
+    exact ⟨B', h1, h2, h3, h4⟩
+  | B, .endSwitch :: fs, k, t, hp, hk, hnd, hon => by
+    obtain ⟨B', h1, h2, h3, h4⟩ := keptPart_good hact (keep := keep) (fs := fs) (k := .endSwitch k) hp hk hnd hon
+    exact ⟨B', h1, h2, h3, h4⟩
+  | B, .block xs :: fs, k, t, hp, hk, hnd, hon => by
+    simp only [keptPart]
+    cases hkb : keptOf a keep xs with
+    | none => exact ⟨B, hk, hp, hnd, fun _ h => .inr h⟩
+    | some bs =>
+      simp only
+      obtain ⟨hb1, hb2, hb3⟩ := keptOf_spec hkb hact.inj
+      obtain ⟨⟨hxnd, hfr⟩, -, hp'⟩ := hp
+      have hnd' : (Cont.endBlock bs k).scopes.Nodup := by
+        simp only [Cont.scopes]
+        refine List.nodup_append.2 ⟨hb3 hxnd, hnd, fun b hb b' hb' => ?_⟩
+        rintro rfl
+        obtain ⟨-, x, hx, he⟩ := hb2 b hb
+        obtain ⟨y, hy, he'⟩ := hon b hb'
+        exact hfr x hx (hact.inj x y b he he' ▸ hy)
+      have hon' : ∀ b ∈ (Cont.endBlock bs k).scopes, ∃ x ∈ xs ++ B, a.locals x = some b := by
+        intro b hb
+        simp only [Cont.scopes] at hb
+        rcases List.mem_append.1 hb with hb | hb
+        · obtain ⟨-, x, hx, he⟩ := hb2 b hb; exact ⟨x, List.mem_append_left _ hx, he⟩
+        · obtain ⟨x, hx, he⟩ := hon b hb; exact ⟨x, List.mem_append_right _ hx, he⟩
+      obtain ⟨B', h1, h2, h3, h4⟩ :=
+        keptPart_good hact (keep := keep) (fs := fs) (k := .endBlock bs k) hp' ⟨xs, B, rfl, hb1, .inr hk⟩ hnd' hon'
+      refine ⟨B', h1, h2, h3, fun b hb => ?_⟩
+      rcases h4 b hb with h | h
+      · exact .inl h
+      · simp only [Cont.scopes] at h
+        rcases List.mem_append.1 h with h | h
+        · exact .inl (hb2 b h).1
+        · exact .inr h
+
+/-! ### Memory -/
+
+/-- `MemOK` depends on the order of the current scopes only up to a
+permutation. -/
+theorem MemOK.perm {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOK L m cur stk)
+    (hp : cur.Perm cur') : MemOK L m cur' stk :=
+  ⟨h.1, ⟨(hp.append_right _).nodup_iff.1 h.2.1.1, fun b hb => h.2.1.2 b ((hp.append_right _).mem_iff.2 hb)⟩,
+    h.2.2⟩
+
+/-- **Leaving the scopes** a `goto` does not keep: freeing those of
+`cur` not in `cur'`. -/
+theorem MemOK.freeSub {m : Mem} {cur cur' : List BlockId} {stk : List Frame} (h : MemOK L m cur stk)
+    (hnd : cur'.Nodup) (hsub : ∀ b ∈ cur', b ∈ cur) :
+    MemOK L (m.freeAll (cur.filter (· ∉ cur'))) cur' stk ∧ SizeKeep m (m.freeAll (cur.filter (· ∉ cur'))) := by
+  have hnd₀ : cur.Nodup := (List.nodup_append.1 h.2.1.1).1
+  have hp₁ : (cur.filter (· ∉ cur') ++ cur.filter fun b => !decide (b ∉ cur')).Perm cur :=
+    List.filter_append_perm _ _
+  have hp₂ : (cur.filter fun b => !decide (b ∉ cur')).Perm cur' := by
+    refine (List.perm_ext_iff_of_nodup (hnd₀.filter _) hnd).2 fun b => ?_
+    simp only [List.mem_filter, decide_not, Bool.not_not, decide_eq_true_eq]
+    exact ⟨fun h => h.2, fun h => ⟨hsub b h, h⟩⟩
+  exact MemOK.freeAll (h.perm (hp₁.symm.trans (hp₂.append_left _)))
+
+/-! ### The jump -/
+
+theorem GoodS.goto_any {B B' : List String} {l : String} (h : GoodS P a B (.goto l)) : GoodS P a B' (.goto l) :=
+  ⟨h.1, rfl, by simp [Typed1.blockVars], by simp [Typed1.blockVars], h.2.2.2.2.1, h.2.2.2.2.2⟩
+
+theorem GoodS.goto_label {B : List String} {l : String} (h : GoodS P a B (.goto l)) :
+    l ∈ Typed1.labelNames a.body.body :=
+  h.2.2.2.2.2 l (by simp [Typed1.gotoNames])
+
+/-- **The kept part of a `goto`'s path** from the top of the function
+body is a good continuation, with distinct blocks among those the jump
+is in, and the rest of the path is good for its names. -/
+theorem goto_kept (hU : Units L) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
+    {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
+    (hm : MemOK L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
+    (hk : GoodK P a B k) (hs : seek (.label l) a.body.body = some (fs, t))
+    (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) :
+    ∃ B₁, GoodK P a B₁ k₁ ∧ PathGood P a B₁ rest t ∧ k₁.scopes.Nodup ∧ ∀ b ∈ k₁.scopes, b ∈ k.scopes := by
+  obtain ⟨hbody, -, -⟩ := body_good hU hact hP
+  have hpg := seek_good _ hbody hs
+  obtain ⟨bs, hbase, hgb, hon⟩ := GoodK.base hk
+  obtain ⟨pre, hpre⟩ := Cont.base_scopes k
+  have hnd : k.scopes.Nodup := (List.nodup_append.1 hm.2.1.1).1
+  have hndb : k.base.scopes.Nodup := by rw [hpre] at hnd; exact (List.nodup_append.1 hnd).2.1
+  rw [hbase] at hndb
+  have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes, ∃ x ∈ pnames a.body, a.locals x = some b := by
+    intro b hb; simp only [Cont.scopes, List.append_nil] at hb; exact hon b hb
+  obtain ⟨B₁, h1, h2, h3, h4⟩ := keptPart_good hact (keep := k.scopes) hpg hgb hndb honb
+  rw [← hbase, hkp] at h1 h2 h3 h4
+  refine ⟨B₁, h1, h2, h3, fun b hb => ?_⟩
+  rcases h4 b hb with h | h
+  · exact h
+  · rw [hpre]; exact List.mem_append_right _ h
+
+end VerifiedCC.Proof.Progress

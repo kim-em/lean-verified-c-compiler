@@ -127,7 +127,8 @@ if [ "$real_slice" -eq 1 ]; then
   done
   dt slice --seeds 0:120 --size large --features +loops > "$out/real-slice-loops.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +switch,+loops > "$out/real-slice-switch.log" 2>&1 || ok=0
-  if [ "$ok" -eq 1 ]; then pass "600 generated programs (seeds 0-119, three sizes, and large with +loops and with +switch,+loops) pass the real slice check (lean-cc -fsyntax-only)"
+  dt slice --seeds 0:120 --size large --features +goto,+switch,+loops > "$out/real-slice-goto.log" 2>&1 || ok=0
+  if [ "$ok" -eq 1 ]; then pass "720 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops and with +goto,+switch,+loops) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
@@ -460,6 +461,10 @@ else
   if dtc run --seeds "$SEEDS" --features +switch,+loops --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, switch inside and around loops (+switch,+loops): $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0 (+switch,+loops): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-goto"
+  if dtc run --seeds "$SEEDS" --features +goto,+switch,+loops --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
+  then pass "$cut vs gcc -O0, labels and goto with switch and loops (+goto,+switch,+loops): $nseeds seeds, zero disagreements"
+  else fail "$cut vs gcc -O0 (+goto,+switch,+loops): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi

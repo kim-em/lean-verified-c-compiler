@@ -176,8 +176,8 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
   | _, .switch e b => RC.skipR (RC.app (expr_rc e) (stmt_rc _ b))
   | loc, .case _ _ s => stmt_rc loc s
   | loc, .default s => stmt_rc loc s
-  | _, .label _ _ => RC.reject _
-  | _, .goto _ => RC.reject _
+  | loc, .label _ s => stmt_rc loc s
+  | _, .goto _ => RC.nil _
   | _, .break => RC.nil _
   | _, .continue => RC.nil _
 
@@ -238,7 +238,7 @@ theorem function_rc (f : FunctionDecl) : RC (checkFunction f) (bodyRefs f) := by
   unfold checkFunction bodyRefs
   cases f.body with
   | none => exact RC.nil _
-  | some b => exact RC.skip (RC.skip (stmt_rc _ _))
+  | some b => exact RC.skip (RC.skipR (RC.skip (stmt_rc _ _)))
 
 theorem dataItem_rc (d : DataItem) : RC (DataItem.refs d) (addrRefs d) := by
   cases d <;> first | exact RC.refer _ | exact RC.nil _

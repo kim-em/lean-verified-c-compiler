@@ -147,8 +147,7 @@ def TPath (Y : Typed1.Ctx) (ret : QualType) : List C.PathFrame → Stmt → Prop
 mutual
 theorem seek_tpath {Y : Typed1.Ctx} {ret : QualType} : ∀ {J : C.JumpTo} (s : Stmt) {fs : List C.PathFrame} {t : Stmt},
     Typed1.stmt Y ret s = true → C.seek J s = some (fs, t) → TPath Y ret fs t
-  | _, .label _ _, _, _, hs, _ => by simp [Typed1.stmt] at hs
-  | _, .case _ _ s, _, _, hs, h | _, .default s, _, _, hs, h => by
+  | _, .label _ s, _, _, hs, h | _, .case _ _ s, _, _, hs, h | _, .default s, _, _, hs, h => by
     simp only [C.seek] at h
     split at h
     · cases h; exact hs
@@ -228,6 +227,43 @@ theorem enter_typed {L : C.Linked} {Y : Typed1.Ctx} {ret : QualType} {a a' : C.A
   | loopWhile _ ih => exact fun hp hk => ih hp.2 ⟨hp.1.1, hp.1.2.1, hp.1.2.2, hk⟩
   | endSwitch _ ih | block _ _ ih => exact fun hp hk => ih hp hk
 
+/-- The kept part of a typed path is typed. -/
+theorem keptPart_tk {Y : Typed1.Ctx} {ret : QualType} {a : C.Act} {keep : List C.BlockId} :
+    ∀ {fs : List C.PathFrame} {k : C.Cont} {t : Stmt}, TPath Y ret fs t → TypedK Y ret k →
+      TypedK Y ret (C.keptPart a keep fs k).1 ∧ TPath Y ret (C.keptPart a keep fs k).2 t
+  | [], _, _, hp, hk => ⟨hk, hp⟩
+  | .seq rest :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .seq rest k) hp.2 ⟨hp.1, hk⟩
+  | .loopWhile c b :: fs, k, _, hp, hk =>
+    keptPart_tk (fs := fs) (k := .loopWhile c b k) hp.2 ⟨hp.1.1, hp.1.2.1, hp.1.2.2, hk⟩
+  | .loopDo b c :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .loopDo b c k) hp.2 ⟨hp.1, hk⟩
+  | .loopFor c st b :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .loopFor c st b k) hp.2 ⟨hp.1, hk⟩
+  | .endSwitch :: fs, k, _, hp, hk => keptPart_tk (fs := fs) (k := .endSwitch k) hp hk
+  | .block xs :: fs, k, _, hp, hk => by
+    simp only [C.keptPart]
+    cases C.keptOf a keep xs with
+    | none => exact ⟨hk, hp⟩
+    | some bs => exact keptPart_tk (fs := fs) (k := .endBlock bs k) hp hk
+
+/-- The outermost frame of a typed continuation is typed. -/
+theorem TypedK.base {Y : Typed1.Ctx} {ret : QualType} (k : C.Cont) : TypedK Y ret k → TypedK Y ret k.base := by
+  induction k with
+  | stop => exact id
+  | seq _ k ih => exact fun h => ih h.2
+  | loopWhile _ _ k ih => exact fun h => ih h.2.2.2
+  | loopDo _ _ k ih | loopFor _ _ _ k ih | initRest _ _ _ k ih => exact fun h => ih h.2
+  | endSwitch k ih => exact ih
+  | endBlock _ k ih =>
+    cases k with
+    | stop => exact fun _ => trivial
+    | _ => exact fun h => ih h
+
+theorem ActT.and {a : C.Act} {f g : Typed1.Ctx → QualType → Prop} (hf : ActT ps a f) (hg : ActT ps a g) :
+    ActT ps a fun Y ret => f Y ret ∧ g Y ret := by
+  obtain ⟨P, hP, h₁⟩ := hf
+  obtain ⟨P', hP', h₂⟩ := hg
+  rw [hP] at hP'; cases hP'
+  exact ⟨P, hP, h₁, h₂⟩
+
 theorem enter_same {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List C.PathFrame} {k k' : C.Cont}
     (h : C.Enter L a m fs k a' m' k') : a'.unit = a.unit ∧ a'.fn = a.fn ∧ a'.body = a.body := by
   induction h with
@@ -240,7 +276,7 @@ theorem enter_same {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List C.Pat
 /-- **Every C step keeps the typing invariant**, for units with
 `Typed1`. -/
 theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hs : TInv ps s) : TInv ps s' := by
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInv (srcL ps) s) (hs : TInv ps s) : TInv ps s' := by
   cases h with
   | nullSeq => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => by simp only [TypedK, Typed1.stmtList, Bool.and_eq_true] at h; exact ⟨h.1.1, h.1.2, h.2⟩, hs.2⟩
   | nullSeqEnd => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨h₁, h.2⟩, hs.2⟩
@@ -302,8 +338,21 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
       simp only [Typed1.stmt, Bool.and_eq_true] at h₁
       exact ⟨.src (.inl h₁.1.1.1), h₁.1.2, h⟩, hs.2⟩
   | caseS | defaultS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨by simpa [Typed1.stmt] using h₁, h⟩, hs.2⟩
-  | labelS | gotoLeave | gotoS =>
-    obtain ⟨⟨_, _, h, _⟩, _⟩ := hs; simp [Typed1.stmt] at h
+  | labelS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨by simpa [Typed1.stmt] using h₁, h⟩, hs.2⟩
+  | @gotoLeave l k a stk m fs t k₁ rest hseek hkp _ =>
+    obtain ⟨sym, hd⟩ := hsi.2.1.defn
+    have hb := (tinv_entry hT hd rfl rfl rfl []).mono fun _ _ h => h.1
+    exact ⟨(hs.1.and hb).mono fun _ _ ⟨⟨_, hk⟩, hbt⟩ => by
+      have := keptPart_tk (a := a) (keep := k.scopes) (seek_tpath _ hbt hseek) (TypedK.base _ hk)
+      rw [hkp] at this
+      exact ⟨rfl, this.1⟩, hs.2⟩
+  | @gotoS l k a stk m fs t k₁ rest a' m' k' hseek hkp _ hen =>
+    obtain ⟨sym, hd⟩ := hsi.2.1.defn
+    have hb := (tinv_entry hT hd rfl rfl rfl []).mono fun _ _ h => h.1
+    exact ⟨ActT.congr ((hs.1.and hb).mono fun _ _ ⟨⟨_, hk⟩, hbt⟩ => by
+      have := keptPart_tk (a := a) (keep := k.scopes) (seek_tpath _ hbt hseek) (TypedK.base _ hk)
+      rw [hkp] at this
+      exact (enter_typed hen this.2 this.1).symm) (enter_same hen), hs.2⟩
   | gotoUB | switchEnterUB | switchUB => trivial
   | nullSwitch => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | switchSkip => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩

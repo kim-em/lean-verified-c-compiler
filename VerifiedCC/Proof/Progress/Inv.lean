@@ -22,10 +22,14 @@ first slice (`SInv`), from which `C.progress1` follows:
 * **statements** (`GoodS`), **continuations** (`GoodK`) and **expression
   contexts** (`GoodC`): the typing facts of `Typed1`, scoping (`scS`)
   with the names in scope `B`, block names fresh for `B`, and the globals
-  used by the unit; each `endBlock` of a continuation binds its names to
-  its blocks;
+  used by the unit, and every `goto` names a label of the function body;
+  each `endBlock` of a continuation binds its names to its blocks, and
+  the outermost is the parameters' block (`GoodK` of `.stop` is false:
+  a statement state reaches `.stop` only as the end of a `null` body,
+  which `SInv` allows on its own), the base `keptPart` builds on;
 * **activations** (`ActOK`): every bound local's block exists, with the
-  size of the local's type;
+  size of the local's type; the activation runs a definition of its unit
+  (`defn`), and distinct locals have distinct blocks (`inj`);
 * **memory** (`CStep.MInv`) and **scopes** (`ScopesOK`): the blocks the
   activations will free are distinct, alive, and the units'.
 
@@ -96,7 +100,8 @@ def stepRefs : InitStep → List String
 the names `B` in scope. -/
 def GoodS (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
   Typed1.stmt (ctxOf P a) a.fn.type.ret s = true ∧ scS B s = true ∧ (∀ x ∈ Typed1.blockVars s, x ∉ B) ∧
-    (Typed1.blockVars s).Nodup ∧ ∀ r ∈ stmtRefs s, r ∈ usedSyms P
+    (Typed1.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
+    ∀ l ∈ Typed1.gotoNames s, l ∈ Typed1.labelNames a.body.body
 
 /-- An initialisation step of an object of type `ty`. -/
 def GoodStep (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
@@ -105,9 +110,11 @@ def GoodStep (P : Program) (a : Act) (B : List String) (ty : QualType) (st : Ini
 /-- A continuation of the activation `a`, with the names `B` in scope at
 its top. -/
 def GoodK (P : Program) (a : Act) : List String → Cont → Prop
-  | B, .stop => B = []
+  | _, .stop => False
   | B, .seq rest k => (∀ s ∈ rest, GoodS P a B s) ∧ GoodK P a B k
-  | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧ GoodK P a B' k
+  | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧
+      ((k = .stop ∧ xs = a.body.params.toList.map (·.var.name) ∧ B' = [] ∧
+          ∀ b ∈ bs, ∃ x ∈ xs, a.locals x = some b) ∨ GoodK P a B' k)
   | B, .loopWhile c body k => GoodS P a B (.while c body) ∧ GoodK P a B k
   | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStep P a B ty st) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodK P a B k
@@ -134,6 +141,10 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
     (objSize L.target (L.comps a.unit) v.type.ty).isSome
   bound : ∀ x b, a.locals x = some b → ∃ lv blk, a.localVar x = some lv ∧ m.blocks b = some blk ∧
     objSize L.target (L.comps a.unit) lv.type.ty = some blk.size
+  /-- It runs a definition of the units. -/
+  defn : ∃ sym, L.funDefIn a.unit sym = some (a.fn, a.body)
+  /-- Distinct locals have distinct blocks. -/
+  inj : ∀ x y b, a.locals x = some b → a.locals y = some b → x = y
 
 /-- A suspended full expression, with one call hole. -/
 def SuspOK (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
@@ -164,7 +175,7 @@ def MemOK (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop 
 /-- **The progress invariant.** -/
 def SInv (L : Linked) : State → Prop
   | .stmt s k a stk m => MemOK L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ GoodS P a B s ∧ GoodK P a B k
+      ∃ P B, L.units[a.unit]? = some P ∧ GoodS P a B s ∧ (GoodK P a B k ∨ (k = .stop ∧ s = .null))
   | .expr e c k a stk m => MemOK L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
         GoodC L P a B c ∧ GoodK P a B k

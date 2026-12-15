@@ -63,6 +63,7 @@ theorem init_run {EM : EMatch} (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach EM ps us E i (.stmt (.init x steps) k a stk m, log) l t' := by
   obtain ⟨-, -, P₀, B₀, -, hg, hgk⟩ := hinv.sinv
+  replace hgk := hgk.resolve_right (by rintro ⟨-, h⟩; cases h)
   obtain ⟨hx, ty, hty, -⟩ := hg.init
   obtain ⟨lv₀, hlv₀, -⟩ := Progress.varTy_localVar hty
   obtain ⟨b, -, hb⟩ := hgk.bound x hx
@@ -111,6 +112,7 @@ theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM
     rw [target_eq hS hX, comps_eq hA hX]; exact hsub
   have hsl : (VerifiedCC.Frontend.Slice1.QualType.slice? sty).isSome = true := by
     obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
+    replace hgk := hgk.resolve_right (by rintro ⟨h, -⟩; cases h)
     have h₁ := (hgk.1 _ (List.mem_cons_self ..)).1
     simp only [Frontend.Typed1.initStep] at h₁
     have hT : (Progress.ctxOf P₀ a).T = Target.x86_64_linux := rfl

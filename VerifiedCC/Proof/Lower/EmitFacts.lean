@@ -671,6 +671,11 @@ theorem lowS_good (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {X : SCtx} {
   case dflt =>
     intro X t n b n₁ l hB ih hE hv ht hr
     exact ih hE hv ht hr
+  case label =>
+    intro X lb t n b n₁ l _ hB ih hE hv ht hr
+    exact ih hE hv ht hr
+  case goto =>
+    intros; trivial
   case some =>
     intro X e n code r n₁ hR hE ht hr
     subst hE

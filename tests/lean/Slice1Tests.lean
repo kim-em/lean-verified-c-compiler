@@ -217,6 +217,75 @@ theorem switch_past_init_rejected :
       (["slice1.jump-init"], ["slice1.jump-init"], ["slice1.jump-init"]) := by
   decide +kernel
 
+/-! Labels and `goto` (C17 6.8.6.1, milestone 4) are in the slice
+(`checkGotos`). Accepted: a forward and a backward jump, a jump into a
+block past a declaration without an initialiser, out of a block, back
+past an initialisation it is already past, and forward inside a block
+with an object that has no initialisation. Refused: a `goto` with
+no label (`slice1.goto`), a label defined twice (`slice1.goto`), a jump
+into an object's scope past its initialisation, also from before the
+initialisation in the same block, or into a loop body
+(`slice1.jump-init`), and a jump back inside a block with an object that
+has no initialisation (`slice1.goto-back`, C17 6.8p3). -/
+
+theorem goto_accepted :
+    (idsOf (check (inBody #[.goto "L", .label "L" .null])),
+      idsOf (check (inBody #[.label "L" .null, .ite i0 (.goto "L") .null])),
+      idsOf (check (inBody #[.goto "L", .block #["x"] #[.label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .goto "L"], .label "L" .null])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .label "L" .null, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[.goto "L", .label "L" .null]]))) =
+      ([], [], [], [], [], []) := by
+  decide +kernel
+
+theorem goto_rejected :
+    (idsOf (check (inBody #[.goto "M", .label "L" .null])),
+      idsOf (check (inBody #[.label "L" .null, .label "L" .null])),
+      idsOf (check (inBody #[.goto "L", .block #["x"] #[initX, .label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[.goto "L", initX, .label "L" .null]])),
+      idsOf (check (inBody #[.block #["x"] #[initX, .while i0 (.label "L" .null)], .goto "L"])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, .goto "L"]]))) =
+      (["slice1.goto"], ["slice1.goto"], ["slice1.jump-init"], ["slice1.jump-init"], ["slice1.jump-init"],
+        ["slice1.goto-back"]) := by
+  decide +kernel
+
+/-! A backward jump over the initialisation of a structure, union or
+array whose block stays would run that initialiser again on the same
+object, which the semantics zeroes (or takes in member order) first
+while the initialiser may read it; it is refused (`slice1.goto-reinit`,
+PR 76's first review). A scalar's initialisation, one the label is
+already past, and one in a block the jump leaves (a new object next
+time) are accepted. -/
+
+/-- `int x[2];` -/
+private def arrX : LocalVar :=
+  { name := "x", type := .mk (.array intQ (.fixed 2)) {} none, align := 4, loc := at_ "t.c" }
+
+/-- `x = {0, 0}` -/
+private def initArrX : Stmt := .init "x" #[.store #[.element 0] i0, .store #[.element 1] i0]
+
+private def withLocals (ls : Array LocalVar) (ss : Array Stmt) : Program :=
+  unit #[mkFn "f" "t.c" .external [] ls (.block #[] (ss.push (.ret (some i0))))]
+
+private def gotoIds (agg : List String) (body : Stmt) : List String :=
+  (checkGotos (at_ "t.c") agg body).rejections.toList.map (·.id)
+
+theorem goto_reinit_rejected :
+    (idsOf (check (withLocals #[arrX] #[.block #["x"] #[.label "L" .null, initArrX, .goto "L"]])),
+      gotoIds ["x"] (.block #["x"] #[.label "L" .null, initX, .goto "L"]),
+      gotoIds ["x"] (.block #["x"] #[.label "L" .null, initX, .block #[] #[.goto "L"]])) =
+      (["slice1.goto-reinit"], ["slice1.goto-reinit"], ["slice1.goto-reinit"]) := by
+  decide +kernel
+
+theorem goto_reinit_accepted :
+    (idsOf (check (withLocals #[arrX] #[.block #["x"] #[initArrX, .label "L" .null, .goto "L"]])),
+      idsOf (check (withLocals #[] #[.block #["x"] #[.label "L" .null, initX, .goto "L"]])),
+      gotoIds ["x"] (.block #["x"] #[initX, .label "L" .null, .goto "L"]),
+      gotoIds ["x"] (.block #[] #[.label "L" .null, .block #["x"] #[initX, .goto "L"]]),
+      gotoIds [] (.block #["x"] #[.label "L" .null, initX, .goto "L"])) =
+      ([], [], [], [], []) := by
+  decide +kernel
+
 theorem range_temp_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =

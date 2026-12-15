@@ -78,8 +78,10 @@ is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
 will restrict their domain by the compiler's slice predicate
 (`InSlice1`, `VerifiedCC/Frontend/Slice1.lean` on the frontend-intake
 branch), which accepts a subset of what the semantics covers (it rejects,
-for example, labels and `goto`, a `switch` whose jump would skip an
-initialiser, function pointers, pointer–integer casts and pointer
+for example, a `switch` or `goto` whose jump would skip an
+initialiser, a backward `goto` that reaches a declaration again in its
+block (one without an initialiser, or a structure's, union's or array's
+initialiser), function pointers, pointer–integer casts and pointer
 subtraction). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
@@ -899,15 +901,28 @@ integers.
   for a `goto` back across a declaration without an initialiser, keeping
   the old bytes disagrees with the semantics' chosen rule for
   indeterminate objects, and a proof against it could miss behaviour
-  that rule allows. The goto slice (milestone 4, lane B2b; not yet in
-  the intake, whose `Slice1.checkStmt` rejects every `goto` today) is
-  therefore planned to refuse such a jump until the frontend marks the
-  declaration (*Known imprecisions*, kim-em/lean-c-frontend#60). The AST
-  does not say where such a declaration was, so the planned rule is
-  coarse. A `goto` whose label is at or before it in source order will
-  be refused if a block enclosing both has an object without an `init`
-  statement. Only such a `goto` reaches a declaration again while its
-  block stays live: a `switch` and a loop enter their blocks anew.
+  that rule allows. The first slice (`Slice1.checkGotos`) therefore
+  refuses such a jump until the frontend marks the declaration (*Known
+  imprecisions*, kim-em/lean-c-frontend#60). The AST does not say where
+  such a declaration was, so the rule is coarse. A `goto` whose label is
+  at or before it in source order is refused (`slice1.goto-back`) if a
+  block enclosing both has an object without an `init` statement. Only
+  such a `goto` reaches a declaration again while its block stays live:
+  a `switch` and a loop enter their blocks anew. The slice also refuses
+  a `goto` that jumps into the scope of an object past its initialiser
+  (`slice1.jump-init`; 6.8.6.1 allows it, and the object would be
+  indeterminate where the program may read it). And it refuses a
+  backward `goto` over the initialisation of a structure, union or array
+  whose block it stays in (`slice1.goto-reinit`, PR 76's first review):
+  the initialiser runs again on the same object, and may read it, but
+  `initAgg` zeroes an object of a structure type before the
+  initialiser's steps, and an array's zero steps run in member order
+  among its stores, and gcc orders them differently (C17 6.7.9p23 leaves
+  the order of the initialiser's evaluations unspecified). `{ L: ; struct S s = { again ?
+  s.x + 1 : 41 }; ... goto L; }` returns 42 under gcc and would return 1
+  here (`tests/slice1/reject/goto-reinit.c`). A scalar's initialiser is
+  one store of a value computed first, so it reads the old value as gcc
+  does.
 
 ## Calls (`CallStep`)
 

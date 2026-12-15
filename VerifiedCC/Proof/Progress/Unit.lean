@@ -121,7 +121,7 @@ theorem func_facts {P : Program} {d : FunctionDecl} {body : FunctionBody}
       (pnames body ++ Typed1.blockVars body.body).Nodup ∧
       Typed1.stmt { P, vars } d.type.ret body.body = true := by
   simp only [Typed1.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hnames⟩, hsz⟩, -⟩, -⟩, -⟩, hbnd⟩, hst⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hnames⟩, hsz⟩, -⟩, -⟩, -⟩, hbnd⟩, hst⟩, -⟩, -⟩, -⟩ := h
   exact ⟨hnames, fun v hv => (hsz v hv).1.1, by simpa [pnames] using hbnd, hst⟩
 
 /-- `Typed1.func`: every `break` and `continue` of the body is inside a
@@ -129,6 +129,21 @@ loop of it, and every `break` inside a loop or `switch` of it. -/
 theorem func_jumps {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed1.func Target.x86_64_linux P d body = true) : Typed1.jumps false false body.body = true := by
   simp only [Typed1.func, Bool.and_eq_true] at h
+  exact h.1.2
+
+/-- `Typed1.func`: the body's labels are distinct and every `goto` names
+one of them. -/
+theorem func_labels {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed1.func Target.x86_64_linux P d body = true) : Typed1.labelsOk body.body = true := by
+  simp only [Typed1.func, Bool.and_eq_true] at h
+  exact h.2
+
+/-- `Typed1.func`: every `goto` of the body names one of its labels. -/
+theorem func_gotos {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed1.func Target.x86_64_linux P d body = true) :
+    ∀ l ∈ Typed1.gotoNames body.body, l ∈ Typed1.labelNames body.body := by
+  have h := func_labels h
+  simp only [Typed1.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   exact h.2
 
 end VerifiedCC.Proof.Progress

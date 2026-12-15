@@ -134,6 +134,12 @@ inductive LowS : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   `Lc.Ok` (`Lower.stmt_succ`), not to the simulation. -/
   | case {X lo hi t n b n₁ l} : LowS X t n b n₁ → LowS X (.case lo hi t) n (.case l lo hi b) n₁
   | dflt {X t n b n₁ l} : LowS X t n b n₁ → LowS X (.default t) n (.dflt l b) n₁
+  /-- A label, at its number among the function's labels (`SCtx.lab`). -/
+  | label {X lb t n b n₁ l} : X.lab lb = some l → LowS X t n b n₁ → LowS X (.label lb t) n (.label l b) n₁
+  /-- A `goto` to the label's number, with any path: the path matters only
+  to `Lc.Ok` (`gotosOk`) and to linearisation, not to `Lc`'s jump, which
+  finds its target by `seek`. -/
+  | goto {X lb n l path} : X.lab lb = some l → LowS X (.goto lb) n (.goto l path) n
 
 /-- The step of a `for`. -/
 inductive LowStep : SCtx → Option Ast.Expr → Nat → St → Nat → Prop
@@ -610,6 +616,24 @@ theorem sinv_default {X : SCtx} {t} (ih : SInv (X.shift 1) t) : SInv X (.default
   obtain ⟨rfl, rfl⟩ := run_pure k₁
   exact ⟨.dflt hl, ho₁⟩
 
+theorem sinv_label {X : SCtx} {lb t} (ih : SInv (X.shift 1) t) : SInv X (.label lb t) := by
+  intro s st s' h
+  rw [stmt] at h
+  split at h
+  case isFalse => exact (run_fail h).elim
+  case isTrue hl₀ =>
+    obtain ⟨b, s₁, h₁, k₁⟩ := run_bind h
+    obtain ⟨hl, ho₁⟩ := ih _ _ _ h₁
+    obtain ⟨rfl, rfl⟩ := run_pure k₁
+    exact ⟨.label hl₀ hl, ho₁⟩
+
+theorem sinv_goto {X : SCtx} {lb} : SInv X (.goto lb) := by
+  intro s st s' h
+  rw [stmt] at h
+  split at h
+  · obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨.goto (by assumption), rfl⟩
+  · exact (run_fail h).elim
+
 theorem sinv_break {X : SCtx} : SInv X .break := by
   intro s st s' h
   rw [stmt] at h
@@ -663,8 +687,8 @@ theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInv X st
   | X, .switch _ body => sinv_switch (stmt_inv X.switchBody body)
   | X, .case _ _ t => sinv_case (stmt_inv (X.shift 1) t)
   | X, .default t => sinv_default (stmt_inv (X.shift 1) t)
-  | _, .label _ _ => sinv_fail (fun _ _ h => by rw [stmt] at h; exact run_fail h)
-  | _, .goto _ => sinv_fail (fun _ _ h => by rw [stmt] at h; exact run_fail h)
+  | X, .label _ t => sinv_label (stmt_inv (X.shift 1) t)
+  | _, .goto _ => sinv_goto
 
 theorem stmtList_inv : ∀ (X : SCtx) (ss : List Ast.Stmt), SLInv X ss
   | _, [] => fun s sts s' h => by
