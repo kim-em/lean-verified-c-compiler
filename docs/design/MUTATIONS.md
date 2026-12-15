@@ -2769,7 +2769,7 @@ earlier ones were updated for the changed texts: `m4s-r1-union-init`
 | `m4s-r3-align-attr` | Driver/Frontend | alignedScan: `aligned` on a member | tests/lean/DriverTests `aligned_member_at` | not measured |
 | `m4s-r3-align-tag` | Driver/Frontend | alignedScan: a tagged structure's body missed | tests/lean/DriverTests `aligned_member_at` | not measured |
 | `m4s-r3-align-body` | Driver/Frontend | alignedScan: every brace a structure body | tests/lean/DriverTests `aligned_member_at` | not measured |
-| `m4s-r3-align-sys` | Driver/Frontend | alignedMemberAt: system headers scanned | tests/lean/DriverTests `aligned_member_at` | not measured |
+| `m4s-r3-align-sys` | Driver/Frontend | alignedMemberAt: system headers not scanned (round 4) | tests/lean/DriverTests `aligned_member_at` | not measured |
 | `m4s-r3-zero-run-adjacent` | Compile/Lower | groupCons: adjacent zeros not merged | IR/Lc/LowerTests `lower_zero_run` | not measured |
 | `m4s-r3-zero-run-count` | Compile/Lower | groupCons: a run drops its first step's elements | IR/Lc/LowerTests `lower_zero_run` | the Lower proofs (not measured) |
 | `m4s-r3-zero-run-pair` | Compile/Lower | groupCons: a pair keeps the second's elements only | IR/Lc/LowerTests `lower_zero_run` | the Lower proofs (not measured) |
@@ -3193,3 +3193,22 @@ block of `tests/run.sh` (and its freestanding `main` tests) run:
 | `m4s-rb69-comp-case` | Frontend/Slice1 | compStmt: a `case` or `default` statement unchecked (labels still checked) | tests/lean/StructsTests `comp_switch_source` | not measured |
 | `m4s-rb69-comp-switch-ctl` | Frontend/Slice1 | compStmt: a `switch`'s controlling expression unchecked | tests/lean/StructsTests `comp_switch_source` | not measured |
 | `m4s-rb69-comp-label` | Frontend/Slice1 | compStmt: a labelled statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
+
+**Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
+mutations; `m4s-r3-align-attr` and `m4s-r3-align-sys` were updated for
+the changed texts (the scan's groups also report braces; system headers
+are scanned), and `m4s-r3-enum-reach-roots` for the roots of
+`checkEnumReach`, now the defined or used globals and functions only.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4s-r4-align-brace` | Driver/Frontend | alignGroupEnd: a brace in an attribute's arguments | tests/lean/DriverTests `aligned_member_at` | not measured |
+| `m4s-r4-align-allow-user` | Driver/Frontend | alignedMemberAt: `max_align_t` admitted from any file | tests/lean/DriverTests `aligned_member_at` | not measured |
+| `m4s-r4-member-nested-array` | Frontend/Slice1 | memberAlign: one level of arrays only | tests/lean/StructsTests `comp_member_nested_array` | not measured |
+| `m4s-r4-enum-unused` | Frontend/Slice1 | checkEnumReach: unused declarations' types checked too | tests/lean/StructsTests `enum_reach_unit` | not measured |
+| `m4s-r4-enum-link` | Driver/CLinkCheck | problem: no enumerated-member check of a linked symbol's declarations | tests/lean/DriverTests `link_enum_unused` | not measured |
+| `m4s-r4-enum-link-fun` | Driver/CLinkCheck | enumOK: function declarations not checked | tests/lean/DriverTests `link_enum_unused` | not measured |
+| `m4s-r4-enum-link-obj` | Driver/CLinkCheck | enumOK: object declarations not checked | tests/lean/DriverTests `link_enum_unused` | not measured |
+| `m4s-r4-decl-used` | Driver/CLinkCheck | declUsedB: every declaration counts as used | tests/lean/DriverTests `link_incomplete_unused` | not measured |
+| `m4s-r4-enum-unused-fun` | Frontend/Slice1 | checkEnumReach: unused function declarations' types checked too | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |
+| `m4s-r4-enum-used-fun` | Frontend/Slice1 | checkEnumReach: a declared and called function left to the link check | tests/lean/DriverTests `enum_reach_unused_fun` | not measured |

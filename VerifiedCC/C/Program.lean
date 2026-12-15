@@ -276,6 +276,12 @@ environment's definition). -/
 def DeclTypeOK (T : Target) (cs : Array Composite) (t : CType) : Prop :=
   (objSize T cs t).isSome ∨ ∃ e, t = .array e .incomplete ∧ (scalarSize T e.ty).isSome
 
+/-- The declaration `d` of a global object, with its unit, is a
+definition, or its unit uses the symbol (`usedSyms`, as `unitSyms` asks
+of the symbols a unit contributes). -/
+def Linked.DeclUsed (L : Linked) (d : Nat × GlobalVar) : Prop :=
+  d.2.status ≠ .declaration ∨ ∃ P, L.units[d.1]? = some P ∧ d.2.symbol ∈ usedSyms P
+
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
 structure Linked.WF (L : Linked) : Prop where
@@ -314,8 +320,13 @@ structure Linked.WF (L : Linked) : Prop where
   /-- Objects are declared with a type of the slice: a scalar, a
   structure or union, or a one-dimensional array of either, of fixed
   length, or (for a declaration) an array of scalars of unknown length;
-  a definition's type is complete. -/
-  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, DeclTypeOK L.target (L.comps d.1) d.2.type.ty
+  a definition's type is complete. A declaration its unit does not use
+  (`Linked.DeclUsed`) need not have such a type: a unit that declares
+  `g` of the incomplete type `struct s`, with no definition, and never
+  names it (C11 6.7.2.3p8; tests/link-units/inc-decl.c) is completed by
+  another unit's definition; the declaration must still be compatible
+  (`compat`), and its alignment divide the definition's (`align`). -/
+  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty
   defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome
   /-- The declarations of an object that have a size agree on it (C11
   6.2.7p2: they have compatible types, which have one layout, as

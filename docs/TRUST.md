@@ -860,9 +860,17 @@ procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`), so that
 member but cannot see a member's alignment specifier, which C17 6.2.7p1
 also compares and the frontend drops (it keeps the effective
 alignment): the driver refuses such specifiers, and `aligned`
-attributes, on members outside system headers before elaboration
-(`Driver.alignedMemberAt`, a scan of the printed syntax tree in
-`Driver/Frontend.lean`, trusted). A partial link (`-r`, `Driver.isPartialLink`, decided on
+attributes, on members before elaboration (`Driver.alignedMemberAt`, a
+scan of the printed syntax tree in `Driver/Frontend.lean`, trusted), in
+system headers too, but for GCC's `max_align_t` exactly as printed
+(`Driver.alignedAllowed`: no tag and members of reserved names, so no
+program's own type is compatible with it), and refuses any brace inside
+an attribute's arguments, which could define a structure the scan would
+not see. `C.Linked.WF` also compares enumerated types by table index, not
+by definition: the gate refuses any declaration of a linked symbol, used
+or not, whose type reaches a structure or union with an enumerated member
+(`Driver.CLinkCheck.enumOK`; the intake refuses those of the symbols a
+unit defines or uses). A partial link (`-r`, `Driver.isPartialLink`, decided on
 the link options read with their operands, so that `-Wl,-Map,-r` is not
 one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no

@@ -194,9 +194,11 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   `checkAlign`); an automatic object of structure or union type, or an
   array of them, has an initialiser (`checkCompInit`), and is zeroed
   first (`Step.initAgg`, `C.initPre`), so its padding is never
-  indeterminate; no structure or union reachable from a global's or
-  function's type, through pointer members too, has an enumerated
-  member (`checkEnumReach`);
+  indeterminate; no structure or union reachable from the type of a
+  global or function the unit defines or uses, through pointer members
+  too, has an enumerated member (`checkEnumReach`; of an unused
+  declaration of a symbol another unit contributes, the driver's link
+  check refuses it, `CLinkCheck.enumOK`);
 * pointers to structures and unions (`Slice1.Ty.comp`, a pointer's
   target only), as parameters, results, objects and operands of the
   pointer operators (arithmetic needs the structure or union of

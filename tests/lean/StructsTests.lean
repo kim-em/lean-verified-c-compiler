@@ -90,7 +90,13 @@ def accepted (src : String) : Bool :=
 -- An enumerated member reached only through a pointer member, by a pointer.
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
   some ["slice1.type"]
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" ==
+#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }" ==
+  some ["slice1.type"]
+#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); void h(void) { f(0); }" ==
+  some ["slice1.type"]
+-- An unused declaration reaching one is the link check's (`CLinkCheck.enumOK`), not the unit's.
+#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" == some []
+#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g; void f(struct out *q);" ==
   some ["slice1.type"]
 -- A volatile member, even if never stored to.
 #guard ids? "struct s { volatile int v; int x; } g = { 1, 2 };" == some ["slice1.type"]
@@ -103,6 +109,8 @@ def accepted (src : String) : Bool :=
   some ["slice1.type", "slice1.init", "slice1.member"]
 -- a member aligned beyond its type's alignment
 #guard ids? "struct s { char c; _Alignas(8) int x; } g;" == some ["slice1.type"]
+-- Codex round 4: a misaligned array of arrays.
+#guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice1.type"]
 #guard ids? "struct s { int a; } x, y; void f(void) { x = y; }" == some ["slice1.type"]
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice1.type"]
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice1.expr"]
@@ -162,6 +170,19 @@ theorem comp_ok : Slice1.compOk cs 0 = true ∧ Slice1.compOk cs 1 = false ∧ S
 puts its structure outside the slice (`Slice1.memberOk`). -/
 theorem comp_member_misaligned : Slice1.compOk cs 8 = false ∧
     Slice1.compOk #[comp #[{ name := some "i", type := intTy, offset := 1, align := 4 }] 8 4] 0 = false := by
+  decide +kernel
+
+/-- `int [n][n]`. -/
+def int2Ty (n : Nat) : QualType := .mk (.array (.mk (.array intTy (.fixed n)) {} none) (.fixed n)) {} none
+
+/-- Codex round 4: a member of an array of arrays is checked for its
+alignment through every level (`Slice1.memberAlign`): `int a[1][1]` at
+offset 1 (its own `packed` attribute) is misaligned; `int a[2][2]` at
+offset 4 is not. -/
+theorem comp_member_nested_array :
+    Slice1.compOk #[comp #[{ name := some "c", type := charTy, offset := 0, align := 1 },
+      { name := some "a", type := int2Ty 1, offset := 1, align := 1 }] 5 1] 0 = false ∧
+    Slice1.compOk #[comp #[mem 0, { name := some "a", type := int2Ty 2, offset := 4, align := 4 }] 20 4] 0 = true := by
   decide +kernel
 
 /-- So does a `const` member, at any depth. -/
@@ -366,12 +387,16 @@ def enumG (c : Nat) : GlobalVar where
 
 def enumP (c : Nat) : Program := { P with composites := enumCs, globals := #[enumG c] }
 
-/-- The unit-level check (`Slice1.checkEnumReach`) refuses a global, used
-or not, whose type reaches an enumerated member (2 through a pointer
-member), and accepts one that reaches none (3). -/
+/-- The unit-level check (`Slice1.checkEnumReach`) refuses a global the
+unit uses whose type reaches an enumerated member (2 through a pointer
+member), accepts one that reaches none (3), and leaves an unused one to
+the link check (`CLinkCheck.enumOK`). -/
 theorem enum_reach_unit :
-    (Slice1.checkEnumReach (enumP 2)).rejections.isEmpty = false ∧
-      (Slice1.checkEnumReach (enumP 3)).rejections.isEmpty = true := by
+    (Slice1.checkEnumReach (enumP 2) (· == "g")).rejections.isEmpty = false ∧
+      (Slice1.checkEnumReach (enumP 3) (· == "g")).rejections.isEmpty = true ∧
+      (Slice1.checkEnumReach (enumP 2) (fun _ => false)).rejections.isEmpty = true ∧
+      (Slice1.checkEnumReach { enumP 2 with globals := #[{ enumG 2 with status := .tentative }] }
+        (fun _ => false)).rejections.isEmpty = false := by
   decide +kernel
 
 /-- `Typed1`'s fact of a member: it exists, at an offset below `2 ^ 62`. -/
