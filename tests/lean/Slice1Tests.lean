@@ -335,9 +335,13 @@ theorem checkGotos_skip (loc : SrcPos) (agg : List String) (body : Stmt) (h : ha
     checkGotos loc agg body = ok := by
   simp [checkGotos, h]
 
-/-- 3000 initialised objects, in blocks of 100, and no jump. -/
+/-- 3000 initialised objects, in 30 blocks of 100 distinct locals, each
+with its own initialiser (issue #87: not one local initialised 100 times
+per block), and no jump. -/
 private def manyInits : Stmt :=
-  .block #[] ((List.range 30).toArray.map fun _ => .block #["x"] ((List.range 100).toArray.map fun _ => initX))
+  .block #[] ((List.range 30).toArray.map fun b =>
+    let names := (List.range 100).toArray.map fun i => s!"x{b}_{i}"
+    .block names (names.map fun x => .init x #[.store #[] i0]))
 
 theorem checkGotos_many_inits : checkGotos (at_ "t.c") [] manyInits = ok :=
   checkGotos_skip _ _ _ (by decide +kernel)

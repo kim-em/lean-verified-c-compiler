@@ -60,7 +60,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_ints  # noqa: E402
 
-GENERATOR_VERSION = 6
+GENERATOR_VERSION = 7
 
 INT_MAX = 2147483647
 INT_MIN = -2147483648
@@ -730,12 +730,15 @@ class Gen:
                 out += [f"{ind}  if ({cond}) {{", f"{ind}    goto {lab};", f"{ind}  }}", f"{ind}}}"]
                 self.scopes.pop()
                 return out
-            if self.p(0.5):
+            if self.has("nested") and self.p(0.5):
                 # Forward between sibling blocks with locals on both
-                # sides (issue #78): the shared outer block's object is
-                # kept, the first block's are freed by the jump out of
-                # it, and the second block's are allocated after the
-                # label, which is before their declarations.
+                # sides (issue #78), so only with nested declarations
+                # (issue #87): the shared outer block's object is kept,
+                # the first block's end their lifetimes with the jump out
+                # of it, and the second block's begin theirs on entry to
+                # it, by the jump (C17 6.2.4p6); their initialisers run
+                # after the label, at their declarations, which follow
+                # it.
                 out = [f"{ind}{{"]
                 self.scopes.append([])
                 out += self.decl(ind + "  ", depth + 1)
