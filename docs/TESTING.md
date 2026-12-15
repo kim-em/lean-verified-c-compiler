@@ -139,10 +139,11 @@ initialisers), functions (up to eight parameters), `if`/`else`, `while`,
 `return`, globals (`static` and external, initialised or not, and global
 pointers initialised with addresses), and direct calls of named
 functions, including external ones. There is no function pointer, no
-`switch` or `goto`, no other type, no
+other type, no
 cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
-none). This is the first slice as `VerifiedCC/Frontend/Slice1.lean`
+none); with the default feature set there is also no `switch` and no
+`goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCC/Frontend/Slice1.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
 quick mode applies it to 720 generated programs (120 of them with `+loops`, 120 with `+switch,+loops` and 120 with `+goto,+switch,+loops`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the

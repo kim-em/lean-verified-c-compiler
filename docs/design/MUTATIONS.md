@@ -2907,6 +2907,24 @@ statement is typed and scoped.
 | `m4-typed1-label-body` | Frontend/Typed1 | Typed1.stmt: the statement of a label is not typed | IR/Lc/LowerTests `typed1_labels` | not measured |
 | `m4-scoped1-label-body` | Proof/Progress/Scope | Scoped1 (scS): the statement of a label is not scoped | Proof/Progress/ScopeTests `scS_label` | not measured |
 
+## Issue 78 (the goto follow-ups of PR 76's second review)
+
+`Slice1.checkGotos` skips a function body with no label and no `goto`
+(`hasJumps`): its jump sites cost time quadratic in the initialised
+objects. `checkGotos_skip` proves the skip for every such body (so the
+skip's removal fails to build it, with no timing), and
+`checkGotos_many_inits` applies it to 3000 initialised objects. Also:
+the generator's sibling-block jump with locals on both sides and in the
+shared outer block (`GENERATOR_VERSION` 5), the scalar counterpart of
+`goto-reinit.c` as an accept fixture compared with gcc (42), and the
+docs.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i78-goto-skip-off` | Frontend/Slice1 | checkGotos: no skip | tests/lean/Slice1Tests `checkGotos_skip` | not measured |
+| `i78-hasjumps-switch` | Frontend/Slice1 | hasJumps: a switch skipped | tests/lean/Slice1Tests `hasJumps_found` | not measured |
+| `i78-hasjumps-case` | Frontend/Slice1 | hasJumps: under case or default not found | tests/lean/Slice1Tests `hasJumps_found` | not measured |
+
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
 | Mutation | File | Change | Killed by | Also rejected by |

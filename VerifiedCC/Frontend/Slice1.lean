@@ -618,11 +618,33 @@ def gotoProblems (loc : SrcPos) (agg : List String) (labels : List JumpSite) (g 
         s!"'goto {g.name}' jumps back over the initialisation of a structure, union or array in the same block, which would initialise the object again while its initialiser can read it, outside the first slice"
      else ok)
 
+mutual
+/-- The statement has a label or a `goto` somewhere (issue #78: without
+either, `checkGotos` has nothing to check, and skips building the
+jump sites, whose cost grows with the initialised objects). -/
+def hasJumps : Stmt → Bool
+  | .label _ _ | .goto _ => true
+  | .case _ _ s | .default s => hasJumps s
+  | .block _ body => hasJumpsArr body
+  | .ite _ t e => hasJumps t || hasJumps e
+  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => hasJumps b
+  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null => false
+
+def hasJumpsArr : Array Stmt → Bool
+  | ⟨ss⟩ => hasJumpsList ss
+
+def hasJumpsList : List Stmt → Bool
+  | [] => false
+  | s :: ss => hasJumps s || hasJumpsList ss
+end
+
 /-- The checks of a function body's labels and `goto`s
 (`gotoProblems`), with the function's objects of a structure, union or
 array type `agg`; label names are unique (6.8.1p3, which the frontend
-checks too). -/
+checks too). A body with no label and no `goto` (`hasJumps`) has
+nothing to check, and the jump sites are not built (issue #78). -/
 def checkGotos (loc : SrcPos) (agg : List String) (body : Stmt) : Result :=
+  if !hasJumps body then ok else
   let ss := (sites [] [] [] 0 body).2
   let labels := ss.filter (·.isLabel)
   (if (labels.map (·.name)).Nodup then ok else
