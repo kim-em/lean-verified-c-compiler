@@ -3230,6 +3230,25 @@ block of `tests/run.sh` (and its freestanding `main` tests) run:
 | `m4s-rb69-comp-switch-ctl` | Frontend/Slice1 | compStmt: a `switch`'s controlling expression unchecked | tests/lean/StructsTests `comp_switch_source` | not measured |
 | `m4s-rb69-comp-label` | Frontend/Slice1 | compStmt: a labelled statement unchecked | tests/lean/StructsTests `comp_stmt_switch` | not measured |
 
+## Issue 70 (the one-pass branch check)
+
+`imageProblems` checks our direct branches with `callTargetProblemsFast`:
+the program laid out once, its labels and the directives at each address
+in hash maps (the first of each), and each piece's directives numbered
+in one pass. `callTargetProblemsFast_eq` proves it equal to
+`callTargetProblems`, the specification, which is now
+`callTargetProblemsWith` given `Linked.addr`, `fetchOk` and
+`Piece.withAddrs`. `img-call-target`, `-call-target-ext`,
+`-call-dest-label`, `-const-add` and `-jcc-dest` were updated for the
+generalized text (`callTargetProblemsWith`, `constValueWith`,
+`branchDestsWith`); they now mutate both versions. A mutation of the
+hash maps or of `addrsFrom` breaks `callTargetProblemsFast_eq`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i70-image-slow-calltarget` | Target/ImageCheck | imageProblems: the quadratic callTargetProblems | VerifiedCC/Target/ImageTests `call_target_fast` (the constants `imageProblems` uses) | not measured |
+| `i70-fast-fetch-any` | Target/ImageCheck | callTargetProblemsFast: a destination passes whatever is at its address | Target/ImageCheck `callTargetProblemsFast_eq` | VerifiedCC/Target/ImageTests `call_target_fast` (not measured) |
+
 **Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
 mutations; `m4s-r3-align-attr` and `m4s-r3-align-sys` were updated for
 the changed texts (the scan's groups also report braces; system headers
