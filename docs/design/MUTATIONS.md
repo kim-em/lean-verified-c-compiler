@@ -3271,6 +3271,31 @@ is not one the proofs (`startsAt_find`) survive, so it has no mutation.
 | `i95-index-eager` | Target/ImageCheck | callTargetProblemsFast: the index built without a direct branch | VerifiedCC/Target/ImageTests `call_target_index` (the constants `callTargetProblemsFast` uses) | not measured |
 | `i95-has-branches-any` | Target/ImageCheck | hasBranches: a label of ours counts as a direct branch | VerifiedCC/Target/ImageTests `call_target_index` | not measured |
 
+## Issue 94 (the image check in one pass)
+
+`checkFile` runs `checkFast`, `relocProblemsFast` and
+`readBackProblemsFast` (`Target/ImageFast.lean`, `Target/ImageCheck.lean`).
+These build the labels' hash map once (`labelMap`, passed to
+`modelOfMap`), number each piece's directives in one pass (`addrsOf`),
+and compute our pieces' ranges once. `checkFast_eq`,
+`relocProblemsFast_eq` and `readBackProblemsFast_eq` prove them equal to
+`LinkCheck.check`, `relocProblems` and `readBackProblems`, the
+specifications `checkFile_nil` is stated with. The fast checks run the
+specifications' own text: `LinkCheck.contentErrors`, `Disasm.decodeErrors`
+and `Disasm.disasmErrors` are `contentErrorsWith`, `decodeErrorsWith` and
+`disasmErrorsWith` at the model's values and `Piece.withAddrs`, and the
+fast checks call the same definitions with `labelMap`'s model and
+`addrsOf`. So the `chk-*` and `dis-*` mutations change both, and their
+tests still kill them. The mutations below change only the cost.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i94-check-slow` | Target/ImageCheck | checkFile: `LinkCheck.check` | VerifiedCC/Target/ImageTests `check_fast` (the constants `checkFile` uses) | not measured |
+| `i94-reloc-slow` | Target/ImageCheck | checkFile: `relocProblems` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
+| `i94-readback-slow` | Target/ImageCheck | checkFile: `readBackProblems` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
+| `i94-check-relayout` | Target/ImageFast | checkFast: `Linked.model` (a layout for each lookup) | VerifiedCC/Target/ImageTests `check_fast` (the constants `checkFast` uses) | not measured |
+| `i94-decode-withaddrs` | Target/ImageFast | decodeErrorsFast: `Piece.withAddrs` | VerifiedCC/Target/ImageTests `check_fast` | not measured |
+
 **Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
 mutations; `m4s-r3-align-attr` and `m4s-r3-align-sys` were updated for
 the changed texts (the scan's groups also report braces; system headers

@@ -6696,6 +6696,40 @@ MUTATIONS += [
          test=(IMGTESTS, "call_target_index")),
 ]
 
+# --- Issue #94: the image check, the relocation check and the read-back
+# in one pass (`Target/ImageFast.lean`; docs/design/MUTATIONS.md,
+# *Issue 94*).
+IMGFAST = "VerifiedCC/Target/ImageFast.lean"
+MUTATIONS += [
+    dict(id="i94-check-slow",
+         what="checkFile: the image check by the quadratic LinkCheck.check, not checkFast",
+         file=IMGCHECK,
+         hunks=[("ps ++ (checkFast L R).map .image ++", "ps ++ (check L R).map .image ++")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i94-reloc-slow",
+         what="checkFile: the relocations checked by relocProblems, a piece's size summed for each relocation",
+         file=IMGCHECK,
+         hunks=[("++ relocProblemsFast f L ++", "++ relocProblems f L ++")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i94-readback-slow",
+         what="checkFile: the read-back by the quadratic readBackProblems, not readBackProblemsFast",
+         file=IMGCHECK,
+         hunks=[("++ readBackProblemsFast L R listing ++", "++ readBackProblems L R listing ++")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i94-check-relayout",
+         what="checkFast: the model's own symbol values (a layout for each lookup), not the label map's",
+         file=IMGFAST,
+         hunks=[("  let M := modelOfMap (labelMap L)\n  sectionErrors L R",
+                 "  let M := L.model\n  sectionErrors L R")],
+         test=(IMGTESTS, "check_fast")),
+    dict(id="i94-decode-withaddrs",
+         what="decodeErrorsFast: the directives numbered by the quadratic Piece.withAddrs, not addrsOf",
+         file=IMGFAST,
+         hunks=[("decodeErrorsWith R (ourInstrsWith L fun p => addrsOf p.base p.dirs)",
+                 "decodeErrorsWith R (ourInstrsWith L Piece.withAddrs)")],
+         test=(IMGTESTS, "check_fast")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

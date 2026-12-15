@@ -229,38 +229,50 @@ def relocOk (k : X86Asm.Encode.RelocKind) : Bool := k.modifier?.isNone
 /-- The instruction `i` of size `n` at `a` is in the image: an encoding of
 it (near or short branches) of `n` bytes, with supported relocations, that
 resolves against the model's addresses without overflow to the image's
-code bytes at `a`. -/
-def instrOk (a n : Nat) (i : Instr) : Bool :=
+code bytes at `a`; with the symbols' values `sv` and `mv` (`instrOk`: the
+model's). -/
+def instrOkWith (sv : Label → Option Int) (mv : SymModifier → Label → Option Int) (a n : Nat) (i : Instr) : Bool :=
   [X86Asm.Encode.BranchSize.near, .short].any fun bs =>
     match X86Asm.Encode.encode i bs with
     | .ok frag =>
       frag.size == n && frag.fixups.all (relocOk ·.kind) &&
-        match frag.resolve L.symValue a L.modValue with
+        match frag.resolve sv a mv with
         | .ok bytes => bytesOf R.codeByte a n == some bytes
         | .error _ => false
     | .error _ => false
 
 /-- The directive `d` of our units' code, at `a`, is in the image (see the
-module documentation, *code*). -/
-def codeDirOk (a : Nat) (d : SDir) : Bool :=
+module documentation, *code*), with instructions checked by `iok` and
+data words' bytes from `db` (`codeDirOk`: the model's). -/
+def codeDirOkWith (iok : Nat → Nat → Instr → Bool) (db : SDir → Nat → Option (List UInt8)) (a : Nat) (d : SDir) : Bool :=
   match d.directive with
-  | .instr i => 0 < d.size && instrOk L R a d.size i
+  | .instr i => 0 < d.size && iok a d.size i
   | .label _ => d.size == 0
   | .byteArray arr =>
     if arr.size == d.size then bytesOf R.codeByte a d.size == some arr.toList
     else arr.size == 0 && (bytesOf R.codeByte a d.size).isSome
-  | .word _ _ => match L.dirBytes d a with
+  | .word _ _ => match db d a with
     | some bs => bytesOf R.codeByte a d.size == some bs
     | none => false
 
 /-! ## Data -/
 
 /-- The directive `d` of our units' `.rodata` or `.data`, at `a`: the
-image's data holds its bytes as the model resolves them. -/
-def dataDirOk (a : Nat) (d : SDir) : Bool :=
-  match L.dirBytes d a with
+image's data holds its bytes as `db` gives them (`dataDirOk`: as the model
+resolves them). -/
+def dataDirOkWith (db : SDir → Nat → Option (List UInt8)) (a : Nat) (d : SDir) : Bool :=
+  match db d a with
   | some bs => bytesOf R.dataByte a bs.length == some (bs.map (·.toBitVec))
   | none => false
+
+/-- `instrOkWith` with the model's symbol values. -/
+def instrOk (a n : Nat) (i : Instr) : Bool := instrOkWith R L.symValue L.modValue a n i
+
+/-- `codeDirOkWith` with the model's instructions and data words. -/
+def codeDirOk (a : Nat) (d : SDir) : Bool := codeDirOkWith R (instrOk L R) L.dirBytes a d
+
+/-- `dataDirOkWith` with the model's data bytes. -/
+def dataDirOk (a : Nat) (d : SDir) : Bool := dataDirOkWith R L.dirBytes a d
 
 /-- The section `s`, not executable, holds zero at every address of
 `[lo, hi)` it contains: it is `@nobits` (zero-filled, checked without
@@ -274,14 +286,20 @@ def RawSection.zeroData (s : RawSection) (lo hi : Nat) : Bool :=
 def bssOk (p : Piece) : Bool :=
   R.covers p.base p.hi && R.sections.all fun s => !s.meets p.base p.hi || s.zeroData p.base p.hi
 
-def contentErrors : List ImageError :=
+/-- The content errors with instructions checked by `iok`, data words'
+bytes from `db` and each piece's directives numbered by `dirs`
+(`contentErrors`: the model's, and `Piece.withAddrs`). -/
+def contentErrorsWith (iok : Nat → Nat → Instr → Bool) (db : SDir → Nat → Option (List UInt8))
+    (dirs : Piece → List (Nat × SDir)) : List ImageError :=
   L.pieces.flatMap fun p =>
     if p.foreign then []
     else match p.kind with
-      | .text => p.withAddrs.filterMap fun (a, d) => if codeDirOk L R a d then none else some (ImageError.code a)
-      | .rodata | .data => p.withAddrs.filterMap fun (a, d) =>
-          if dataDirOk L R a d then none else some (ImageError.data a)
+      | .text => (dirs p).filterMap fun (a, d) => if codeDirOkWith R iok db a d then none else some (ImageError.code a)
+      | .rodata | .data => (dirs p).filterMap fun (a, d) =>
+          if dataDirOkWith R db a d then none else some (ImageError.data a)
       | .bss => if bssOk R p then [] else [ImageError.data p.base]
+
+def contentErrors : List ImageError := contentErrorsWith L R (instrOk L R) L.dirBytes Piece.withAddrs
 
 /-! ## Symbols -/
 
@@ -459,6 +477,7 @@ theorem contentErrors_nil (h : contentErrors L R = []) (p : Piece) (hp : p ∈ L
     (p.kind = .text → ∀ x ∈ p.withAddrs, codeDirOk L R x.1 x.2 = true) ∧
     (p.kind = .rodata ∨ p.kind = .data → ∀ x ∈ p.withAddrs, dataDirOk L R x.1 x.2 = true) ∧
     (p.kind = .bss → bssOk R p = true) := by
+  unfold contentErrors contentErrorsWith at h
   have h' := List.flatMap_eq_nil_iff.mp h p hp
   simp only [hf] at h'
   refine ⟨fun hk x hx => ?_, fun hk x hx => ?_, fun hk => ?_⟩
@@ -476,7 +495,7 @@ theorem check_initMem (h : check L R = []) : InitMem L R.dataByte := by
   · obtain ⟨-, hm⟩ := pieceErrors_nil L R hp p hp'
     exact pieceMapped_spec R (hm.resolve_left hk) a h1 h2
   · have hd := (contentErrors_nil L R hc p hp' hf).2.1 hk x hx
-    unfold dataDirOk at hd
+    unfold dataDirOk dataDirOkWith at hd
     revert hd
     cases e : L.dirBytes x.2 x.1 with
     | none => simp

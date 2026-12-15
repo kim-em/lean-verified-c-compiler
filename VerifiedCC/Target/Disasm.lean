@@ -43,39 +43,52 @@ namespace VerifiedCC.Target.Disasm
 open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck
 open X86Asm.Encode
 
-/-- Our units' instructions in `.text`: address, layout size, instruction. -/
-def ourInstrs (L : Linked) : List (Nat × Nat × Instr) :=
+/-- Our units' instructions in `.text`: address, layout size, instruction;
+with each piece's directives numbered by `dirs` (`ourInstrs`:
+`Piece.withAddrs`). -/
+def ourInstrsWith (L : Linked) (dirs : Piece → List (Nat × SDir)) : List (Nat × Nat × Instr) :=
   (L.pieces.filter fun p => !p.foreign && p.kind == .text).flatMap fun p =>
-    p.withAddrs.filterMap fun (a, d) => match d.directive with
+    (dirs p).filterMap fun (a, d) => match d.directive with
       | .instr i => some (a, d.size, i)
       | _ => none
+
+def ourInstrs (L : Linked) : List (Nat × Nat × Instr) := ourInstrsWith L Piece.withAddrs
 
 /-- The model's instruction `i` of `n` bytes at `a`, normalised and
 resolved against the model's addresses: what decoding its bytes must give
 (see the module documentation). -/
-def expected (L : Linked) (a n : Nat) (i : Instr) : Except String (NormInstr Int) :=
+def expectedWith (sv : Label → Option Int) (mv : SymModifier → Label → Option Int) (a n : Nat) (i : Instr) :
+    Except String (NormInstr Int) :=
   let fits (bs : BranchSize) : Bool := match encode i bs with
     | .ok f => f.size == n
     | .error _ => false
   match [BranchSize.near, .short].find? fits with
   | none => .error s!"no encoding of the instruction has the layout's {n} bytes"
-  | some bs => (X86Asm.Decode.normalise L.symValue a i bs (R := L.modValue)).mapError toString
+  | some bs => (X86Asm.Decode.normalise sv a i bs (R := mv)).mapError toString
+
+/-- `expectedWith` with the model's symbol values. -/
+def expected (L : Linked) (a n : Nat) (i : Instr) : Except String (NormInstr Int) :=
+  expectedWith L.symValue L.modValue a n i
 
 /-- **The decoder on the image**: every instruction of our units' code
 where the asm library's decoder reads something other than the model's
 instruction from the image's bytes, with the reason. -/
-def decodeErrors (L : Linked) (R : RawImage) : List (Nat × String) :=
-  (ourInstrs L).filterMap fun (a, n, i) =>
+def decodeErrorsWith (R : RawImage) (instrs : List (Nat × Nat × Instr))
+    (exp : Nat → Nat → Instr → Except String (NormInstr Int)) : List (Nat × String) :=
+  instrs.filterMap fun (a, n, i) =>
     match bytesOf R.codeByte a n with
     | none => some (a, "not in the image's code")
     | some bs =>
-      match X86Asm.Decode.decodeList bs, expected L a n i with
+      match X86Asm.Decode.decodeList bs, exp a n i with
       | .error e, _ => some (a, s!"the decoder rejects the image's bytes: {e}")
       | _, .error e => some (a, e)
       | .ok (d, len), .ok want =>
         if len != n then some (a, s!"the decoder reads {len} bytes, the layout has {n}")
         else if d != want then some (a, s!"the decoder reads {reprStr d}, the model has {reprStr want}")
         else none
+
+/-- `decodeErrorsWith` of our instructions, with the model's. -/
+def decodeErrors (L : Linked) (R : RawImage) : List (Nat × String) := decodeErrorsWith R (ourInstrs L) (expected L)
 
 /-! ## The independent disassembler -/
 
@@ -180,12 +193,13 @@ first review); there must be exactly one, its bytes must be the image's
 there (so `objdump` read the bytes the other checks read), of the
 layout's size, and its text the model's instruction, with no prefix the
 instruction does not have (`prefixesOk`). -/
-def disasmErrors (L : Linked) (R : RawImage) (listing : String) : List (Nat × String) :=
+def disasmErrorsWith (R : RawImage) (listing : String) (instrs : List (Nat × Nat × Instr))
+    (exp : Nat → Nat → Instr → Except String (NormInstr Int)) : List (Nat × String) :=
   let rows := parseListing listing
   let insns : Std.HashMap Nat (List Row) := rows.foldl (fun m r => m.insert r.addr (r :: m.getD r.addr [])) {}
-  (ourInstrs L).filterMap fun (a, n, i) =>
+  instrs.filterMap fun (a, n, i) =>
     let sec := (R.sectionAt a).map (·.name)
-    match (insns.getD a []).filter (some ·.sec == sec), expected L a n i with
+    match (insns.getD a []).filter (some ·.sec == sec), exp a n i with
     | [], _ => some (a, "objdump starts no instruction here")
     | _, .error e => some (a, e)
     | [r], .ok want =>
@@ -202,5 +216,9 @@ def disasmErrors (L : Linked) (R : RawImage) (listing : String) : List (Nat × S
           else none
         | .ok (), none => some (a, s!"objdump reads '{r.text}': cannot parse it")
     | rs, _ => some (a, s!"objdump lists {rs.length} instructions here in section {sec.getD "?"}")
+
+/-- `disasmErrorsWith` of our instructions, with the model's. -/
+def disasmErrors (L : Linked) (R : RawImage) (listing : String) : List (Nat × String) :=
+  disasmErrorsWith R listing (ourInstrs L) (expected L)
 
 end VerifiedCC.Target.Disasm
