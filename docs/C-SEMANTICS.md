@@ -1039,9 +1039,13 @@ integers.
   separately, two things differ. What C fixes: 6.7.9p23 makes the
   evaluations of the initialiser list's expressions indeterminately
   sequenced, and says nothing about when the members with no
-  initialiser are zeroed (6.7.9p21, p10). The semantics leaves that
-  open too: `Step.initZero` may take any remaining zero step, before,
-  between or after the stores (`initStore`). What the compilers do: the
+  initialiser are zeroed (6.7.9p21, p10). For nonvolatile elements the
+  semantics leaves that open too: `Step.initZero` may take any remaining
+  nonvolatile zero step, before, between or after the stores
+  (`initStore`). A volatile element's zero write (`Step.initZeroVol`)
+  and a volatile store wait for every volatile step before them in the
+  list, so the volatile writes, explicit and implicit, happen in list
+  order (issue #113). What the compilers do: the
   order lean-cc runs is its lowering's, the zero steps in member order
   among the stores, while gcc may zero those members at another point,
   so an initialiser that reads the array could see either value under
