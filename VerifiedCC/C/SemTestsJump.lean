@@ -339,6 +339,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with | placed _ hr _ => simp [RedInSlice] at hr
   case exprConflictUB => cases plug_val ‹Plug _ _ _ _›
   case callUB => cases plug_val ‹Plug _ _ _ _›
+  case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id
   case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ <;> cases h
   case call hc' => cases hc' <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
 

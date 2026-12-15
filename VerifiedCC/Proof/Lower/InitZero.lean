@@ -525,6 +525,8 @@ theorem zeroH_of_obj (hS : Setting ps us)
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
   simp only [Frontend.Typed1.initStep] at h₁
   rw [hT₀, hC₀, hsub'] at h₁
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
+  obtain ⟨h₁, hnv⟩ := h₁
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
@@ -537,7 +539,7 @@ theorem zeroH_of_obj (hS : Setting ps us)
   have hob := hobj hinv b hb'm blk hblk
   have hnn : nn = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hn)
   subst hnn
-  refine ⟨_, .initZero (i := 0) rfl hsub' hn hblk hal hle, fun code B S K hc => ?_⟩
+  refine ⟨_, .initZero (i := 0) rfl hsub' hnv hn hblk hal hle, fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hb hm hblk hal hob
     (block_size_le hmo.1 hblk) hle
   exact ⟨_, hF S K hc⟩
@@ -566,6 +568,8 @@ theorem zero_cstep (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
   simp only [Frontend.Typed1.initStep] at h₁
   rw [hT₀, hC₀, hsub'] at h₁
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
+  obtain ⟨h₁, hnv⟩ := h₁
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
@@ -578,7 +582,7 @@ theorem zero_cstep (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
   have hob := hinv.objs b (List.mem_append_left _ hb'm) blk hblk
   have hnn : nn = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hn)
   subst hnn
-  exact ⟨blk, hblk, hal, hob, hle, .initZero (i := 0) rfl hsub' hn hblk hal hle⟩
+  exact ⟨blk, hblk, hal, hob, hle, .initZero (i := 0) rfl hsub' hnv hn hblk hal hle⟩
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/

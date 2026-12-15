@@ -283,6 +283,7 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
     · exact .inr ⟨_, hm.envOps hops, .inr fun h => hc ((hs.contractOK _).2 h)⟩
   | extCall => cases h
   | retOut => cases h
+  | vol => cases h
 
 /-! ### The steps -/
 
@@ -421,7 +422,9 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
       exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun ⟨m₃, vs₃, h₃⟩ => noReadList_none hno h₃⟩)⟩),
         .inr (.inl rfl)⟩
     obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (entryIds hok.entry.params hv') (hb.ext m.extDefs)
-    have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) ((hs.contractOK _).1 hc) ht' hops' hv' hb'
+    have hnv : C.hasVolParam body = false := by
+      obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht'; exact Progress.def_noVolParam hU hdef
+    have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) ((hs.contractOK _).1 hc) ht' hops' hv' hnv hb'
     obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
       (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)

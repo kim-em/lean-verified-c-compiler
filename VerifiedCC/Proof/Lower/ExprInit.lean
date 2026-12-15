@@ -190,7 +190,7 @@ theorem done_init (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n t v n
   · exact .inl (.inl hbad)
   by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m''
   · obtain ⟨m'', hI⟩ := hI
-    refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc (hcr.init_iff.2 hI))).star,
+    refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc (Progress.scalar_access hsl).1 (hcr.init_iff.2 hI))).star,
       .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI)) hx.meas
         hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
     · exact Prod.ext (by rw [hT]; simp) hB

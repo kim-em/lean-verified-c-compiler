@@ -108,6 +108,39 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | _ => exact Pres.refl _
 
+/-! ### Volatile accesses
+
+An expression of the slice has no volatile access: `NodeInSlice` asks
+the lvalue of a conversion or an assignment to be non-volatile, so no
+`VolStep` and no `Step.volUB` applies to its redexes. -/
+
+theorem GR.not_volLoad {el : Ast.Expr} {ty : QualType} {kids : List RExpr}
+    (h : GR L a (.op (.conv .lvalue el) ty kids)) (hv : el.ty.quals.volatile = true) : False := by
+  cases h with
+  | op hn =>
+    rcases hn with hn | ⟨_, _, _, hn⟩
+    · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
+    · cases hn
+
+theorem GR.not_volAssign {l r : Ast.Expr} {ty : QualType} {kids : List RExpr}
+    (h : GR L a (.op (.assign l r) ty kids)) (hv : l.ty.quals.volatile = true) : False := by
+  cases h with
+  | op hn =>
+    rcases hn with hn | ⟨_, _, _, hn⟩
+    · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
+    · cases hn
+
+theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (hv : VolStep L r m ev r' m') :
+    False := by
+  cases hv with
+  | load hv => exact h.not_volLoad hv
+  | store hv => exact h.not_volAssign hv
+
+theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target r) : False := by
+  match r, hv with
+  | .op (.conv .lvalue _) _ [.loc _ _], hv => exact h.not_volLoad hv.1
+  | .op (.assign _ _) _ [.loc _ _, .val _ _], hv => exact h.not_volAssign hv.1
+
 /-! ### `Plug` -/
 
 theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by

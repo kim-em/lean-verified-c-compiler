@@ -258,7 +258,7 @@ theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
 theorem stkLive_recordEv (stk : List Cfg.Frame) (ev : Event) : stkLive (Cfg.recordEv stk ev) = stkLive stk := by
   match stk with
   | [] => rfl
-  | .internal .. :: _ => rfl
+  | .internal .. :: stk => simp [Cfg.recordEv, stkLive_cons, frameAct, stkLive_recordEv stk ev]
   | .pending .. :: _ => simp [Cfg.recordEv, stkLive_cons, frameAct]
 
 theorem mem_eraseEach : ∀ {l bs : List BlockId} {x : BlockId}, x ∈ eraseEach l bs → x ∈ l

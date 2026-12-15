@@ -64,16 +64,23 @@ def Typed (gs : List Cfg.Unit) : Cfg.State → Prop
   | .wait stk _ => Chain gs stk ∧ NotInt stk
   | _ => True
 
-theorem chain_recordEv {stk : List Cfg.Frame} (ev : Event) (h : Chain gs stk) : Chain gs (recordEv stk ev) := by
+theorem below_recordEv {fn : Func} {stk : List Cfg.Frame} (ev : Event) (h : Below fn stk) :
+    Below fn (recordEv stk ev) := by
   match stk, h with
   | [], h => exact h
   | .internal .. :: _, h => exact h
+  | .pending .. :: _, _ => trivial
+
+theorem chain_recordEv {stk : List Cfg.Frame} (ev : Event) (h : Chain gs stk) : Chain gs (recordEv stk ev) := by
+  match stk, h with
+  | [], h => exact h
+  | .internal .. :: _, h => exact ⟨h.1, h.2.1, below_recordEv ev h.2.2.1, chain_recordEv ev h.2.2.2⟩
   | .pending .. :: _, h => exact h
 
 theorem notInt_recordEv {stk : List Cfg.Frame} (ev : Event) (h : NotInt stk) : NotInt (recordEv stk ev) := by
   match stk, h with
   | [], h => exact h
-  | .internal .. :: _, h => exact h
+  | .internal .. :: _, h => exact absurd rfl (h _ _ _ _ _)
   | .pending .. :: _, _ => intro _ _ _ _ _ h; cases h
 
 theorem below_notInt {fn : Func} {stk : List Cfg.Frame} (h : NotInt stk) : Below fn stk := by

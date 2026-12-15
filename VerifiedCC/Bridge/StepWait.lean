@@ -859,17 +859,19 @@ theorem lookup_mem {l : List (Label × Cfg.Block)} {k : Label} {b : Cfg.Block} (
 theorem stackRel_recordEv {ta : TA} {m : Mem} {ev : Event} :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta m (recordEv stk ev) fstk
   | _, _, .nil => .nil
-  | _, _, .internal ha hs => .internal ha hs
+  | _, _, .internal ha hs => .internal ha (stackRel_recordEv hs)
   | _, _, .pending ha hs => .pending ha hs
 
 theorem stkLive_recordEv (ev : Event) : ∀ stk : List Cfg.Frame, stkLive (recordEv stk ev) = stkLive stk
   | [] => rfl
-  | .internal .. :: _ => rfl
+  | .internal .. :: stk => by
+    simp only [Cfg.recordEv, stkLive, List.flatMap_cons] at *
+    rw [← stkLive, ← stkLive, stkLive_recordEv ev stk]
   | .pending .. :: _ => rfl
 
 theorem stkCode_recordEv (ev : Event) : ∀ {stk : List Cfg.Frame}, StkCode gs stk → StkCode gs (recordEv stk ev)
   | [], h => h
-  | .internal .. :: _, h => h
+  | .internal .. :: _, h => ⟨h.1, stkCode_recordEv ev h.2⟩
   | .pending .. :: _, h => h
 
 theorem readOnly_out (hwf : FL.WF gs) {x : Nat} (h : readOnlyB gs FL x = true) :
@@ -1062,6 +1064,7 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
     exact .inl (bad _ h)
   | extCall => exact hw.elim
   | retOut => exact hw.elim
+  | vol => exact hw.elim
 
 theorem actRel_temps {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa) {ρ : Cfg.Temps}
     {env : FTemps} (ht : TempsRel ta m ρ env) (H : Heap) :

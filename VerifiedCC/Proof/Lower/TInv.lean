@@ -134,6 +134,21 @@ theorem tinv_entry {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {
       subst hu hfn hb
       exact h.1.1.1.2
 
+/-- A function of units with `Typed1` has no volatile parameter. -/
+theorem tinv_noVolParam {ps : List Program} (hT : ∀ P ∈ ps, Typed1 P) {u : Nat} {sym : String} {d : FunctionDecl}
+    {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) : C.hasVolParam body = false := by
+  unfold C.Linked.funDefIn at hd
+  cases hP : ps[u]? with
+  | none => simp [hP] at hd
+  | some P =>
+    simp only [hP] at hd
+    cases hf : P.functions.toList.find? (·.symbol == sym) with
+    | none => simp [hf] at hd
+    | some f =>
+      simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
+      obtain ⟨b, hfb, rfl, rfl⟩ := hd
+      exact Typed1.func_noVolParam (typed1_func (hT P (List.mem_of_getElem? hP)) hf hfb)
+
 /-! ### C's redex steps -/
 
 /-- An expression no longer unevaluated at its root. -/

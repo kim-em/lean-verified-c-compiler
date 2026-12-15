@@ -90,7 +90,12 @@ theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedF ps f) (e
     ∀ f ∈ C.recordEv stk ev, TypedF ps f := by
   match stk, h with
   | [], h => exact h
-  | .internal .. :: _, h => exact h
+  | .internal e c k a :: stk, h =>
+    intro g hg
+    simp only [C.recordEv, List.mem_cons] at hg
+    rcases hg with rfl | hg
+    · exact h (.internal e c k a) List.mem_cons_self
+    · exact typedF_recordEv (fun f hf => h f (List.mem_cons_of_mem _ hf)) ev g hg
   | .pending f args hist rt e c k a :: stk, h =>
     intro g hg
     simp only [C.recordEv, List.mem_cons] at hg
@@ -322,8 +327,23 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
     rw [hsub] at this
     simp only [Bool.and_eq_true] at this
     exact this.1.1.2
-  | initZero hi _ _ _ _ _ =>
+  | initZero hi _ _ _ _ _ _ =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
+  | initZeroVol =>
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩,
+      typedF_recordEv hs.2 _⟩
+  | @initZeroSplit b ty steps i path k a stk m off sty q n hi hsub _ hv =>
+    -- No zero step of the slice has a volatile part (`Typed1.initStep`).
+    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
+    have := h.1 _ (List.mem_of_getElem? hi)
+    simp only [Typed1.initStep] at this
+    have hT' : (actY P a).T = Target.x86_64_linux := rfl
+    have hP' : (actY P a).P = P := rfl
+    rw [hT', hP'] at this
+    rw [comps_of_unit hP] at hsub
+    simp only [srcL] at hsub
+    rw [hsub] at this; simp only [hv] at this
+    simp at this
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩
   | whileS =>
@@ -366,10 +386,20 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
       simp only [Typed1.stmt, Bool.and_eq_true] at h₁
       exact ⟨.src (.inl h₁.1.1), fun _ he => by cases he; exact h₂, h⟩, hs.2⟩
   | exprStep _ hp hr => exact TInv.rstep hs ⟨_, _, hp, hr⟩
+  | @vol _ _ r' _ _ _ _ _ _ _ _ _ hp hv =>
+    -- A volatile access leaves a value: typed, as every value is.
+    have hval : ∃ v fp, r' = C.RExpr.val v fp := by cases hv <;> exact ⟨_, _, rfl⟩
+    obtain ⟨v, fp, hv'⟩ := hval
+    subst hv'
+    obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := hs
+    exact ⟨⟨P, hP, (plug_TR hp hr).2 .val, hc.notSrc (plug_notSrc hp (fun _ h => by cases h)), hk⟩,
+      typedF_recordEv hf _⟩
+  | volUB => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with
-    | internal hp _ _ _ _ _ _ hdef _ _ _ hb =>
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ hv => rw [tinv_noVolParam hT hdef] at hv; cases hv
+    | internal hp _ _ _ _ _ _ hdef _ _ _ _ hb =>
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
@@ -391,9 +421,10 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
     · exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨(stmt_for hc).2.2, hc, h⟩, hs.2⟩
     · exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | forStepV => exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨hc, h⟩, hs.2⟩
-  | condUB | retMissingUB | initUB => trivial
+  | condUB | retMissingUB | initUB | initVolUB => trivial
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, typedF_recordEv hs.2 _⟩
   | retInternal _ hp =>
     exact ⟨ExprT.plug (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
@@ -402,7 +433,10 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed1 P) {E : C.EnvSpec} {log : List C.E
   | extRet _ _ _ hp =>
     exact ⟨ExprT.plug (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | callIn _ ht _ _ hb =>
+  | callInVol _ ht _ _ hv =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    rw [tinv_noVolParam hT hdef] at hv; cases hv
+  | callIn _ ht _ _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     exact ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) (bindParams_same hb), typedF_recordEv hs _⟩
   | callInUB | exit | abort | envBad => trivial

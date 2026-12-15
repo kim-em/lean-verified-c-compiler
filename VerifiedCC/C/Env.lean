@@ -71,6 +71,14 @@ inductive Event where
   a function that writes a byte and then computes for ever has the
   byte in its trace (`Step.envStep`, then `Step.envIdle`). -/
   | envStep (ops : List EnvOp)
+  /-- A volatile access by the units (C11 5.1.2.3p6, 6.7.3p7): a read
+  (`write` false) or a write of the object at address `addr`, with the
+  value read or written as an ABI value, whose width is the access's
+  (`VolAbi`: a pointer is its address, not exposed by the event;
+  `Step.vol`, `Step.initVol`, `Step.initZeroVol`). A read sees the
+  object's bytes in the modelled memory: changes outside the modelled
+  steps (6.7.3p7) are outside the model (docs/PROFILE.md, *Volatile*). -/
+  | vol (write : Bool) (addr : Nat) (v : AbiVal)
   deriving DecidableEq, Repr
 
 namespace Mem

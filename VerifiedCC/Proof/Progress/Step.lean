@@ -113,10 +113,10 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
             · exact ⟨_, _, .retV fun _ => hvd⟩
           · exact ⟨_, _, .retV fun h => absurd h hv⟩
         | init b off ty =>
-          obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target ty).isSome = true from hc)
+          obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target ty).isSome = true from hc.1)
           by_cases hst : ∃ m', m.Initialise c' al (.blk b off) v b off m'
           · obtain ⟨m', hst⟩ := hst
-            exact ⟨_, _, .initV hca hst⟩
+            exact ⟨_, _, .initV hca hc.2 hst⟩
           · exact ⟨_, _, .initUB hca hst⟩
       | loc p fp =>
         cases c with
@@ -187,12 +187,14 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
             simp only [Typed1.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub)⟩
+              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub) (fun _ _ h => by simp at h)⟩
             · cases h₁
           | zero path =>
             simp only [Typed1.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
+              simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
+              obtain ⟨h₁, hnv⟩ := h₁
               replace hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) := by
                 rw [hU.target, comps_of_unit hP]; exact hsub
               obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
@@ -208,7 +210,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
               obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hb'm)
               rw [hblk] at hblk'
               cases hblk'
-              exact ⟨_, _, .initZero (i := 0) rfl hsub hn hblk hal hle⟩
+              exact ⟨_, _, .initZero (i := 0) rfl hsub hnv hn hblk hal hle⟩
             · cases h₁
           | string => simp [Typed1.initStep] at h₁
     | «break» =>

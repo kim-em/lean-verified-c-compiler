@@ -165,10 +165,10 @@ theorem Goal.step {i i' : Nat} {s s' : Lc.State} {lg l c} (hr : Rel us i' c s') 
 
 theorem recordEv_rel {ev : Event} {stk stk'} (h : StackR stk stk') :
     StackR (Cfg.recordEv stk ev) (Lc.recordEv stk' ev) := by
-  cases h with
+  induction h with
   | nil => exact .nil
-  | cons hf hs => cases hf with
-    | internal h1 h2 h3 => exact .cons (.internal h1 h2 h3) hs
+  | cons hf hs ih => cases hf with
+    | internal h1 h2 h3 => exact .cons (.internal h1 h2 h3) ih
     | pending h1 h2 h3 => exact .cons (.pending h1 h2 h3) hs
 
 theorem contractOK_iff {lg : List Event} {ev : Event} {stk stk'} (h : StackR stk stk') :
@@ -254,6 +254,7 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
     · exact .inr ⟨m₁, hm, .inr fun h' => h ((contractOK_iff hs).2 h')⟩
   | extCall => exact h.elim
   | retOut => exact h.elim
+  | vol => exact h.elim
 
 theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
     (h : Lc.EnvViolation us E lg stk' m ev) : Cfg.EnvViolation (us.map linearise) E lg stk m ev := by
@@ -289,6 +290,7 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
     · exact .inr ⟨m₁, hm, .inr fun h' => h ((contractOK_iff hs).1 h')⟩
   | extCall => exact h.elim
   | retOut => exact h.elim
+  | vol => exact h.elim
 
 /-! ### Calls -/
 

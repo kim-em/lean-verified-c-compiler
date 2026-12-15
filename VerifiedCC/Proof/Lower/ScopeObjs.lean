@@ -231,6 +231,17 @@ theorem funBack_toAbiRet {L : Linked} {m m' : Mem} {t v r} (h : ToAbiRet L m t v
 theorem funBack_ofAbi {T : Target} {m m' : Mem} {t a v} (h : OfAbi T m t a m' v) : FunBack m m' := by
   cases h <;> exact .refl _
 
+theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : FunBack m m' := by
+  cases h with
+  | int => exact .refl _
+  | ptr _ h _ => exact funBack_revealPtr h
+
+theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') :
+    FunBack m m' := by
+  cases h with
+  | load _ _ hl hr ht => exact (funBack_load hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | store _ _ _ hs _ hr ht => exact (funBack_store hs).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+
 theorem funBack_ofAbiList {T : Target} {m m' : Mem} {ts as vs} (h : OfAbiList T m ts as m' vs) : FunBack m m' := by
   induction h with
   | nil => exact .refl _
@@ -342,8 +353,12 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | block hal =>
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
-  | initZero _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initZero _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initZeroVol _ _ _ _ _ hb _ _ _ hr =>
+    simp only [StateObjs, recordEv_scopes] at hs ⊢
+    exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
   | initAgg _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initZeroSplit => exact hs
   | breakS hb =>
     simp only [StateObjs] at hs ⊢
     rw [breakOut_scopes hb, List.append_assoc] at hs
@@ -353,16 +368,22 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     rw [continueAt_scopes hb, List.append_assoc] at hs
     exact hs.leave _
   | exprStep _ _ hr => exact ScopeObjs.back hs (funBack_red hr)
+  | vol _ _ hv =>
+    simp only [StateObjs, recordEv_scopes] at hs ⊢
+    exact ScopeObjs.back hs (funBack_volStep hv)
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       obtain ⟨hk, hn⟩ := bindParams_objs hb
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes] using hn.append (ScopeObjs.back hs hk)
     | external _ _ _ _ _ _ _ _ _ ht _ hx =>
       have := ScopeObjs.back hs ((funBack_toAbiList ht).trans (funBack_exposeClosure hx))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
-  | initV _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
+  | initV _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
+  | initVol _ _ hi hr ht =>
+    simp only [StateObjs, recordEv_scopes] at hs ⊢
+    exact ScopeObjs.back hs ((funBack_initialise hi).trans ((funBack_reveal hr).trans (funBack_volAbi ht)))
   | retInternal =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _
@@ -372,7 +393,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))
-  | callIn _ _ hops hv hb =>
+  | callIn _ _ hops hv _ hb | callInVol _ _ hops hv _ hb =>
     obtain ⟨hk, hn⟩ := bindParams_objs hb
     have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_ofAbiList hv)).trans hk))
     simpa [StateObjs, Cont.scopes, recordEv_scopes] using this
