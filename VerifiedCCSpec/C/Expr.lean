@@ -778,17 +778,20 @@ format has no rule). -/
         (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
   /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold a `va_list`
   (`VaListGet`, with a pointer that has provenance, `VaStarted`, unless
-  the structure is the environment's, `VaEnvArea`, or recorded as
-  initialised, `Mem.vaLive`: an external variadic function with no
-  variadic argument to pass may leave both pointers unwritten, the psABI
-  asking neither area then, and so does a copy of its list); its bytes are copied into the structure `dest` points
+  the structure is the environment's, `VaEnvArea`, recorded as
+  initialised, `Mem.vaLive`, or has neither pointer written,
+  `VaUnwritten`: an external variadic function with no variadic argument
+  to pass may leave both pointers unwritten, the psABI asking neither
+  area then, in storage of either side, and so does a copy of its list;
+  a zero `va_list` never started, with two null pointers, has no step); its bytes are copied into the structure `dest` points
   to, a live writable object, so that `dest` reads the same arguments
   from the same one on (the psABI's `va_list` holds no pointer to
   itself, so a copy of its bytes is a copy of its state). Reinitialising
   a `dest` without a `va_end` in between (7.16.1.2p2) is defined, as with
   GCC. -/
   | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
-      VaListGet m s bs os m₁ gp ovf reg → (VaStarted ovf reg ∨ VaEnvArea m₁ bs ∨ m.vaLive bs os = true) →
+      VaListGet m s bs os m₁ gp ovf reg →
+      (VaStarted ovf reg ∨ VaEnvArea m₁ bs ∨ m.vaLive bs os = true ∨ VaUnwritten m₁ sblk os) →
       m₁.blocks bs = some sblk →
       m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
       X.L.target.vaList = .sysvX86_64 →

@@ -2839,8 +2839,8 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-arg-enum` | C/Varargs | VaArgOK: pointers naming an enumerated type compared by table index | C/SemTestsVarargs `ok_enum_ptr` | not measured |
 | `va-osz-min` | C/Step | CallStep.internalVa: an empty overflow area is a zero-sized block (allocated and placed) | C/SemTestsVarargs `call_va_enters` | not measured |
 | `va-get-reg-prov` | C/Varargs | VaRegOK: a null pointer counts as having provenance | C/SemTestsVarargs `va_end_null_no_step` | not measured |
-| `va-copy-env` | C/Expr | Red.vaCopy: an environment's list with no pointer written cannot be copied | C/SemTestsVarargs `va_copy_env_empty` | not measured |
-| `va-copy-recorded` | C/Expr | Red.vaCopy: a recorded list with both pointers unwritten cannot be copied | C/SemTestsVarargs `va_copy_env_twice` | not measured |
+| `va-copy-env` | C/Expr | Red.vaCopy: an environment's list with null pointers cannot be copied | C/SemTestsVarargs `va_copy_env_zero_twice` | not measured |
+| `va-copy-recorded` | C/Expr | Red.vaCopy: a recorded list with null pointers cannot be copied | C/SemTestsVarargs `va_copy_env_zero_twice` | not measured |
 | `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
 | `va-copy-started` | C/Expr | Red.vaCopy: a never-started list (two null pointers) may be copied | C/SemTestsVarargs `va_copy_null_no_step` | not measured |
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
@@ -2865,6 +2865,7 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-env-area` | C/Varargs | VaEnvArea: no area is the environment's | C/SemTestsVarargs `va_arg_env_area` | not measured |
 | `va-entry-ret` | C/Step | CallStep.internalVa: a structure result's hidden pointer ignored | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
 | `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
+| `va-copy-unwritten` | C/Expr | Red.vaCopy: a units' va_list with neither pointer written cannot be copied | C/SemTestsVarargs `va_copy_unit_empty` | not measured |
 | `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
 | `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
 | `va-target-end` | C/Expr | Red.vaEnd: steps on any target's va_list | C/SemTestsVarargs `va_end_sysv` | not measured |

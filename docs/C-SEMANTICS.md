@@ -1922,9 +1922,14 @@ activation has none.
     pointer unwritten, which reads as null (`VaPtrField`), and `va_arg`
     reads through the other (`va_arg_env_no_reg`); `va_start` in the
     units always sets both.
-  `va_arg` at a type of the INTEGER class (the integer types and
-  pointers) is of the slice, so one with no step is undefined; at
-  another type it is stuck (`va_inSlice`).
+  `va_arg` at an integer type or a pointer type (the INTEGER class, but
+  for enumerated types) is of the slice, so one with no step is
+  undefined; at another type it is stuck (`va_inSlice`). That includes
+  an enumerated type, though it is of the INTEGER class: `va_arg(ap,
+  enum E)` of an `int` argument, defined when `int` is `enum E`'s
+  compatible type (6.7.2.2p4, 7.16.1.1p2), is stuck (outside the slice,
+  not undefined) even if its result is discarded, as enumerated objects
+  have no rules yet (*Small constructs*).
 * `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a structure that a
   `va_start` or `va_copy` initialised and no `va_end` ended since
   (`Mem.vaLive`, the semantics' record of that abstract state), whatever
@@ -1978,7 +1983,11 @@ undefined or indeterminate, as GCC does on x86-64):
   a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
-  holds (`VaListGet`), not how it got there;
+  holds (`VaListGet`), not how it got there. A copy does not carry the
+  record that a structure was initialised (`Mem.vaLive`, which only
+  `va_start` and `va_copy` set), so a list whose bytes do not show it
+  (neither pointer with provenance) is one for `va_copy` (`VaUnwritten`)
+  but not for `va_end` once copied so;
 * after `ap` is passed to a function that applies `va_arg` to it, C
   makes the caller's `ap` indeterminate (7.16p3), to be passed only to
   `va_end`. On x86-64 `va_list` is an array type
@@ -2000,11 +2009,15 @@ undefined or indeterminate, as GCC does on x86-64):
   is), which may reveal or expose blocks as any pointer read does. A
   `va_copy` of such a list needs neither pointer to have provenance: one
   with no variadic argument may leave both unwritten
-  (`va_copy_env_empty`). That accepts any structure of the environment's,
-  also one never started (a refinement: the environment's objects are
-  its own business, as its areas are), and is by the owner, not by how
-  the list was started: one the environment started in the units'
-  storage with neither pointer written is refused (below);
+  (`va_copy_env_empty`), in its storage or the units' (`VaUnwritten`,
+  `va_copy_unit_empty`: C11 7.16.1.2 does not ask who owns `src`). That
+  accepts any structure of the environment's, also one never started (a
+  refinement: the environment's objects are its own business, as its
+  areas are), and in the units' storage any with neither pointer written
+  (a refinement too: one with `gp_offset` written and both pointers not
+  can only come from the environment, or a partial copy), while a zero
+  `va_list` never started, with two null pointers, stays undefined
+  (`va_copy_null_no_step`);
 * `va_arg` at a pointer type of an argument of a pointer type, either
   naming an enumerated type, a complex type, a union, an atomic type, a
   variable length array or an aligned typedef's type at any depth
@@ -2013,17 +2026,18 @@ undefined or indeterminate, as GCC does on x86-64):
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): across units
-  the semantics compares enumerated types by their table indices
-  (`tyCompatIn`), not by their definitions (6.2.7p1) or their compatible
-  integer types (6.7.2.2p4), and union members in order, though 6.2.7p1
+  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
+  never relates an enumerated type to its compatible integer type
+  (`tyCompatIn`; 6.7.2.2p4 makes them compatible), and it compares union
+  members in order, though 6.2.7p1
   lets two units declare them in any order, and it relates a complex or
   an atomic type to nothing, not even itself, and the lengths of variable length
   arrays as written, though such an array is compatible with one of any
   length (6.7.6.2p6); so the check would make undefined a
-  read that C defines, such as `enum E *`, `union U *`, or `struct S *`
-  for a `struct S` with an `enum E` member, passed from one unit and read
-  in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
+  read that C defines, such as `enum E *` read as `unsigned *` (for an
+  `enum E` whose compatible type is `unsigned int`), `union U *`, or
+  `struct S *` for a `struct S` with such a member, passed from one unit
+  and read in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
   (*)[2])` read as `int (*)(int, int (*)[*])`. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
@@ -2033,49 +2047,50 @@ undefined or indeterminate, as GCC does on x86-64):
   calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
   `tyCompatIn` is a follow-up of its own, which then removes
   `VaInexact`. The seven cases:
-  * enumerated types, compared by table index
-    (`VerifiedCCSpec/C/Value.lean:195`, `| .enum a, .enum b => a == b`),
-    not by definition or with their compatible integer type. This also
-    accepts too much: two unrelated enumerated types at the same index
-    of their units' tables are compatible, at linking and calls too, so
-    the fix is to compare definitions in both directions;
+  * enumerated types, compared only with enumerated types
+    (`VerifiedCCSpec/C/Value.lean:204`, `| .enum a, .enum b => E a b`,
+    by their constants across units, `Linked.enumRel`), never with their
+    compatible integer type (6.7.2.2p4; the restriction of *Small
+    constructs*, as enumerated types have no values yet);
   * union members, compared in order (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:243`, the `zip` of the members), though
+    `VerifiedCCSpec/C/Value.lean:252`, the `zip` of the members), though
     a union's may be declared in any order;
-  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:202`,
+  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:211`,
     the fallthrough `| _, _ => false`), so `_Atomic int` is not
     compatible even with itself;
   * complex types, likewise with no case (the same fallthrough), so
     `double _Complex` is not compatible with itself; only pointers to
     them reach `va_arg`, as complex values are outside the slice;
-  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:198`,
+  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:207`,
     `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
     `[*]` length is compatible only with itself, not with any length
     (6.7.6.2p6);
   * the alignment of an aligned typedef (`typedef int AI
     __attribute__((aligned(8)))`), compared as part of the qualifiers
-    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:207`, `q == q'` on
+    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:216`, `q == q'` on
     `Quals`, whose `align` is not a C qualifier), so `AI *` and `int *`
     are not compatible though the frontend treats them as such; also
-    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:245`,
-    `qtCompatIn R mm.1.type mm.2.type`), so two `struct S` whose member
+    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:254`,
+    `qtCompatIn R E mm.1.type mm.2.type`), so two `struct S` whose member
     is spelled `AI` in one and `_Alignas(8) int` in the other are not
     compatible;
   * the flexible-array flag of a structure (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:242`, `c.hasFlexibleArray ==
+    `VerifiedCCSpec/C/Value.lean:251`, `c.hasFlexibleArray ==
     c'.hasFlexibleArray`), so `struct F { long n; char tag; char data[];
     }` in one unit and the same with `char data[1]` in another are not
     compatible, though their last members' types are (6.7.6.2p6).
 
 **Refused or limited** for now:
 
-* a `va_list` in the units' storage that an external variadic function
-  started (through a pointer, `va_start(*pap, n)`) with neither of its
-  pointers written: no environment step records it as initialised
-  (`Mem.vaLive` is the semantics'), and its bytes do not tell it from a
-  zero `va_list` never started, so `va_copy` and `va_end` of it are
-  undefined. GCC's `va_start` writes both pointers, so a list from it
-  has provenance in at least one (`VaStarted`);
+* `va_end` by the units of a `va_list` in their storage that an
+  external variadic function started (through a pointer, `va_start(*pap,
+  n)`) with neither of its pointers written: no environment step records
+  it as initialised (`Mem.vaLive` is the semantics'), and neither
+  pointer has provenance, so it has no step. C asks that `va_end` be in
+  the function of the `va_start` (7.16.1.4p3), the environment's here, so
+  the semantics only declines a refinement it grants elsewhere. GCC's
+  `va_start` writes both pointers, so a list from it has provenance in
+  at least one (`VaStarted`);
 
 * `va_arg` at a structure, union, enumerated or floating type, and
   variadic arguments of those types (`vaWords`, `vaLayout`): the SSE

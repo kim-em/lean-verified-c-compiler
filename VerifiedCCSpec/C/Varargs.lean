@@ -253,9 +253,21 @@ inductive VaPtrField (m : Mem) (bs : List AByte) : Mem → Ptr → Prop
 left: at least one has provenance. `va_start` leaves both pointing at
 the areas, and one an external variadic function started may leave one
 unwritten (`VaPtrField`), or both if it has no variadic argument (which
-`Red.vaCopy` accepts by the structure's owner or record instead); a
+`Red.vaCopy` accepts instead by `VaUnwritten`, the structure's owner or
+its record); a
 `static va_list` never started holds two null pointers. -/
 def VaStarted (ovf reg : Ptr) : Prop := VaRegOK reg ∨ VaRegOK ovf
+
+/-- Neither pointer member of the `va_list` at offset `off` of `blk`
+(`overflow_arg_area`, `reg_save_area`) reads as a pointer: both were
+never written (`VaPtrField.none`), as an external variadic function with
+no variadic argument may leave them, the psABI asking neither area, in
+storage of the environment's or of the units' (a callback's caller
+passing `&ap` in). A `static va_list` never started holds two null
+pointers, which do read as pointers. -/
+def VaUnwritten (m : Mem) (blk : Block) (off : Nat) : Prop :=
+  (∀ m' q, ¬ Mem.Decode m .ptr (Mem.getBytes blk (off + 8) 8) m' (.ptr q)) ∧
+    ∀ m' q, ¬ Mem.Decode m .ptr (Mem.getBytes blk (off + 16) 8) m' (.ptr q)
 
 /-- The `va_list` structure that `p` points to, read: the object `b` and
 the offset of the structure, which must be a live object, in bounds and
@@ -310,8 +322,8 @@ def isCharPtr : CType → Bool
 any depth (through pointers, arrays, function types and the members of
 the structures and unions of `u`'s table), a type whose compatibility
 across units `tyCompatIn` decides more strictly than C11 6.2.7p1: an
-enumerated type (compared by table index, not by definition, nor with
-its compatible integer type, 6.7.2.2p4), a union (whose members are
+enumerated type (never related to its compatible integer type, though
+6.7.2.2p4 makes them compatible: `enum E *` and `unsigned *`), a union (whose members are
 compared in order, though two units may declare them in any order), a
 complex or an atomic type (which `tyCompatIn` relates to nothing, not
 even itself), or
@@ -358,9 +370,9 @@ A model choice: two pointer types either of which names an enumerated
 type, a complex type, a union, an atomic type, a variable length array
 or an aligned typedef, also through the members of a structure or union (`VaInexact`),
 always agree. `tyCompatIn` decides their
-compatibility more strictly than C11 6.2.7p1 (enumerated types by table
-index, union members in order, complex and atomic types never), so it would make
-undefined a read that C defines (`enum E *`, `union U *` with the
+compatibility more strictly than C11 6.2.7p1 (enumerated types never with
+their compatible integer types, union members in order, complex and atomic types never), so it would make
+undefined a read that C defines (`enum E *` read as `unsigned *`, `union U *` with the
 members declared in another order, or `struct S *` for a `struct S`
 with such a member, passed from one unit and read in another; `_Atomic
 int *` or `double _Complex *` read as itself; `int (*)(int, int (*)[2])` read as `int (*)(int,

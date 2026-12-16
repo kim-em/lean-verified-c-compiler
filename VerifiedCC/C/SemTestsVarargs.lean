@@ -341,9 +341,9 @@ theorem noConflict_nil2 : NoConflict [[], []] := by
 
 /-! ### The type check (C11 7.16.1.1p2) -/
 
-theorem not_compat {t t' : CType} (h : ∀ R, tyCompatIn R t t' = false) : ¬ L.CompatTy 0 0 t t' := by
+theorem not_compat {t t' : CType} (h : ∀ R, tyCompatIn R (L.enumRel 0 0) t t' = false) : ¬ L.CompatTy 0 0 t t' := by
   rintro ⟨R, -, -, hR⟩
-  have h' : tyCompatIn R t t' = true := hR
+  have h' : tyCompatIn R (L.enumRel 0 0) t t' = true := hR
   rw [h R] at h'
   cases h'
 
@@ -431,13 +431,15 @@ theorem not_ok_uchar_char (v : Val) :
 
 /-- **Pointers naming an enumerated type agree** (a model choice,
 `VaArgOK`): `enum E *` from one unit read as `enum E *` in another,
-though the two units' `enum E` are at different table indices (0 and 1),
-as `tyCompatIn` compares them. -/
+whatever `tyCompatIn` says of the two (here their tables have no
+entries, so `Linked.enumRel` relates nothing): it never relates an
+enumerated type to its compatible integer type. -/
 theorem ok_enum_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.enum 0) {} none)) 1 (.pointer (.mk (.enum 1) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .enum)⟩)))
 
-/-- `struct S { enum E e; }` in two units, `E` at table indices 0 and 1. -/
+/-- `struct S { enum E e; }` in two units, `E` at indices 0 and 1 of
+tables with no entries. -/
 def compS (e : Nat) : Composite :=
   { tag := some "S", isUnion := false, members := #[{ name := some "e", type := .mk (.enum e) {} none, offset := 0 }],
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
@@ -589,12 +591,15 @@ theorem resolve_of {M : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : 
 theorem field_frags {m m' : Mem} {p q : Ptr} (h : VaPtrField m (ptrFrags p) m' q) : q = p :=
   (field_frags_eq h).2
 
+/-- Bytes never written do not read as a pointer. -/
+theorem field_undef_none {m m' : Mem} {q : Ptr} (h : Mem.Decode m .ptr (List.replicate 8 .undef) m' (.ptr q)) : False := by
+  cases h with
+  | ptrWhole hw => simp [Mem.wholePtr, List.replicate] at hw
+  | ptrInts _ _ hi => simp [Mem.intBytes, List.replicate, List.mapM_cons, Mem.intByte] at hi
+
 /-- A pointer member never written reads as the null address. -/
 theorem field_undef {m : Mem} : VaPtrField m (List.replicate 8 .undef) m (.addr 0) :=
-  .none fun m' q h => by
-    cases h with
-    | ptrWhole hw => simp [Mem.wholePtr, List.replicate] at hw
-    | ptrInts _ _ hi => simp [Mem.intBytes, List.replicate, List.mapM_cons, Mem.intByte] at hi
+  .none fun _ _ h => field_undef_none h
 
 /-- Reading a `va_list` at block 0 that holds `l`, and pointer members
 that read as `po` and `pr`. -/
@@ -1194,14 +1199,14 @@ theorem va_copy_env_twice :
         exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
       (by rw [getBytes_at mEC_b3, show bytesAt mEC 3 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
       (by rw [getBytes_at mEC_b3, show bytesAt mEC 3 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    (.inr (.inr rfl)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
+    (.inr (.inr (.inl rfl))) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
 
 /-- **Nor has `va_copy` from it** (C11 7.16.1.2p2: `src` must have been
 initialised): neither of its pointers has provenance (`VaStarted`). -/
 theorem va_copy_null_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (copyR (.blk 3 0) ap) apNull r' m' := by
   intro h
   cases h with
-  | vaCopy _ hg hs =>
+  | vaCopy _ hg hs hsb =>
     cases hg with
     | mk hR hb hd₁ hf₂ hf₃ =>
       cases hR
@@ -1212,11 +1217,69 @@ theorem va_copy_null_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (copyR (.blk 3 0
       obtain ⟨e₂, rfl⟩ := field_frags_eq hf₂
       obtain ⟨e₃, rfl⟩ := field_frags_eq hf₃
       subst e₃; subst e₂; subst e₁
-      rcases hs with (h | h) | h | h
+      rcases hs with (h | h) | h | h | h
       · exact h 0 rfl
       · exact h 0 rfl
       · exact notEnv_of (by decide) h
       · exact absurd h (by decide)
+      · exact h.1 _ (.addr 0) (by
+          rw [getBytes_at hsb, show bytesAt (apNull.commit ap true) 0 (0 + 8) 8 = ptrFrags (.addr 0) by decide]
+          exact .ptrWhole (wholePtr_frags _))
+
+/-- A `va_list` of the environment's (block 0) with both pointers null:
+one never started, or one it started and then zeroed. -/
+def mEnvZero : Mem :=
+  (mVa.update 0 { blkOf 24 8 16 with owner := .envHeap }).setAt 0 0
+    ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags (.addr 0) ++ ptrFrags (.addr 0))
+
+/-- `mEnvZero` once `va_copy(ap2, ap)` copied it into the units' second
+`va_list` (3). -/
+def mEZ : Mem :=
+  ((mEnvZero.commit (.blk 3 0) true).setAt 3 0 (bytesAt mEnvZero 0 0 vaListSize)).setLive 3 0 true
+
+theorem mEZ_b3 : mEZ.blocks 3 = some (Mem.setBytes (blkOf 24 8 48) 0 (bytesAt mEnvZero 0 0 vaListSize)) := rfl
+
+/-- **`va_copy` accepts a list of the environment's by its owner**
+(`VaEnvArea`), though both pointers are null (no `VaStarted`) and
+written (no `VaUnwritten`); **and its copy by the record** (`Mem.vaLive`),
+in the units' storage, with the same null pointers. -/
+theorem va_copy_env_zero_twice :
+    Red X (copyR (.blk 3 0) ap) mEnvZero (.val .void []) mEZ ∧
+      ∃ m', Red X (copyR ap (.blk 3 0)) mEZ (.val .void []) m' :=
+  ⟨.vaCopy (m := mEnvZero) (m₁ := mEnvZero) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (field_of (by decide)) (field_of (by decide)))
+    (.inr (.inl ⟨_, rfl, by decide⟩)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl,
+   _, .vaCopy (m := mEZ) (m₁ := mEZ) (bs := 3) (os := 0) (bd := 0) (od := 0) noConflict_nil2
+    (.mk (m₁ := mEZ) (m₂ := mEZ) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (Nat.dvd_zero 8)) rfl
+      (by
+        rw [getBytes_at mEZ_b3, show bytesAt mEZ 3 0 4 = (bytesOfInt 4 48).map .int by decide]
+        exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
+      (by rw [getBytes_at mEZ_b3, show bytesAt mEZ 3 8 8 = ptrFrags (.addr 0) by decide]; exact field_of rfl)
+      (by rw [getBytes_at mEZ_b3, show bytesAt mEZ 3 16 8 = ptrFrags (.addr 0) by decide]; exact field_of rfl))
+    (.inr (.inr (.inl rfl))) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
+
+/-- `mEnvEmpty`'s bytes in a `va_list` of the units' (block 0 their
+object): an external variadic function with no variadic argument
+started it there, in the storage `&ap` of a caller of the units passed
+it (C11 7.16p3), leaving both pointers unwritten. -/
+def mUnitEmpty : Mem :=
+  (mVa.update 0 (blkOf 24 8 16)).setAt 0 0 ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
+
+/-- **`va_copy` of that list steps too** (C11 7.16.1.2 does not ask who
+owns `src`): neither pointer is written (`VaUnwritten`), unlike a zero
+`va_list` never started (`va_copy_null_no_step`). -/
+theorem va_copy_unit_empty : ∃ m', Red X (copyR (.blk 3 0) ap) mUnitEmpty (.val .void []) m' :=
+  ⟨_, .vaCopy (m := mUnitEmpty) (m₁ := mUnitEmpty) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by rw [show bytesAt mUnitEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
+      (by rw [show bytesAt mUnitEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
+    (.inr (.inr (.inr ⟨fun m' q h => by
+        rw [getBytes_at (m := mUnitEmpty) (b := 0) rfl, show bytesAt mUnitEmpty 0 (0 + 8) 8 = List.replicate 8 .undef by decide] at h
+        exact (field_undef_none h), fun m' q h => by
+        rw [getBytes_at (m := mUnitEmpty) (b := 0) rfl, show bytesAt mUnitEmpty 0 (0 + 16) 8 = List.replicate 8 .undef by decide] at h
+        exact (field_undef_none h)⟩)))
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
 
 /-- **`va_end` ends `ap`**: its step makes the structure indeterminate, so a
 later `va_arg` (or `va_end`) on it has no step (C11 7.16.1.3p2). -/
