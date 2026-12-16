@@ -16,6 +16,7 @@ import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsMainArgvFrontend
+import VerifiedCC.C.SemTestsMultidim
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof

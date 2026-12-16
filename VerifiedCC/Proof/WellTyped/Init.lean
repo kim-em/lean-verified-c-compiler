@@ -177,6 +177,11 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
     simp only [Slice.compInitStep, rej_append, isEmpty_append] at hm
     simp only [Slice.checkInitStep, rej_append, isEmpty_append] at hc
     obtain ⟨hm1, hm2⟩ := hm
+    have hrow : Slice.rowsOnPath X.P.composites ty path.toList = false := by
+      cases h : Slice.rowsOnPath X.P.composites ty path.toList
+      · rfl
+      · rw [h] at hm1; simp [reject_ne] at hm1
+    rw [hrow] at hm1; simp only [Bool.false_eq_true, ↓reduceIte] at hm1
     cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
     | none => rw [hsub] at hm1; simp [reject_ne] at hm1
     | some os =>
@@ -209,6 +214,11 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           exact ⟨⟨⟨hcond.1, hve⟩, heq⟩, fits_of hT hcond.2⟩
   | zero path =>
     simp only [Slice.compInitStep] at hm
+    have hrow : Slice.rowsOnPath X.P.composites ty path.toList = false := by
+      cases h : Slice.rowsOnPath X.P.composites ty path.toList
+      · rfl
+      · rw [h] at hm; simp [reject_ne] at hm
+    rw [hrow] at hm; simp only [Bool.false_eq_true, ↓reduceIte] at hm
     cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
     | none => rw [hsub] at hm; simp [reject_ne] at hm
     | some os =>
