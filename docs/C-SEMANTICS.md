@@ -1862,9 +1862,11 @@ never silent (`vol_add_not_silent`).
   computation type, also to an integer object (`volatile int v;
   v *= 1.5;`, computed in `double`), or a floating `++`/`--`, of a
   volatile object (`volatile double d; d += 1.0;`) is no `VolRMWRedex`
-  and has no rule, as its non-volatile form has none (`Red.compound` and
-  `Red.incDec` are integer only; `frontend_rmw_float_outside` checks
-  `VolRMWRedex` on the frontend's nodes);
+  and has no rule: `Red.fcompound` and `Red.fincDec` take only a
+  non-volatile lvalue, and their volatile forms, which would make
+  events, are not modelled (*Floating compound assignment and
+  `++`/`--`*; `frontend_rmw_float_outside` checks `VolRMWRedex` on the
+  frontend's nodes);
   the GNU `int += pointer` form (`intPtrAddAssign`) has no rule, volatile
   or not. The intake refuses every volatile object, so the compiler and
   its proofs are unchanged (`GR.not_volRMW`).
