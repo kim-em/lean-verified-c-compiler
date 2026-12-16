@@ -4053,8 +4053,10 @@ loses nothing; it can miss a correspondence only where the key cannot
 tell unnamed bit-fields of two enumerated types apart (it records an
 enumerated type by its tag, or without one by its constants, the
 tables' indices being the units' own, so two of one tag declared in
-different scopes look alike): such units are
-refused, the check being
+different scopes look alike), or in an elaborated AST whose union makes
+one name accessible twice (a constraint violation, 6.7p3 with
+6.7.2.1p13, which the frontend refuses), as the key records a named
+member's name, not its type: such units are refused, the check being
 sound, not complete. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
 6.2.7p1): across units, the same tag (or none for both) and, if both are

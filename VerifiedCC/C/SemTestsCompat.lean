@@ -301,8 +301,11 @@ def knrBodyA : FunctionBody :=
   { params := #[⟨{ name := "x", type := atomicShortQ, align := 2, loc := default }, atomicShortQ, false⟩],
     locals := #[], body := .ret none, knr := true }
 
+/-- The definition, with the prototyped type `int (_Atomic short)` (the
+body still old-style, `knr`), so that the function types are compatible
+and only the atomic guard of `knrProto` refuses. -/
 def knrA : FunctionDecl :=
-  { SemTests.fd "f" .external .external (some knrBodyA) with type := .mk intTy [] false false }
+  { SemTests.fd "f" .external .external (some knrBodyA) with type := .mk intTy [atomicShortQ] false true }
 
 def LKA : Linked :=
   { target := T, units := [{ P with functions := #[protoA] }, { P with functions := #[knrA] }] }

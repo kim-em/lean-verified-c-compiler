@@ -106,59 +106,72 @@ def paramsPairs : List QualType → List QualType → List (Nat × Nat)
   termination_by structural qs => qs
 end
 
-/-- The first member of `ns` that `f` accepts, and the others. -/
-def pick (f : Member → Bool) : List Member → Option (Member × List Member)
+/-- The first member of `ns` that `f` accepts, and the others (after
+`acc`, those passed over, reversed): tail-recursive, so a long search
+takes no stack. -/
+def pickGo (f : Member → Bool) (acc : List Member) : List Member → Option (Member × List Member)
   | [] => none
-  | n :: ns => if f n then some (n, ns) else (pick f ns).map fun (m, r) => (m, n :: r)
+  | n :: ns => if f n then some (n, acc.reverse ++ ns) else pickGo f (n :: acc) ns
 
-theorem pick_sound {f : Member → Bool} :
-    ∀ {ns : List Member} {m : Member} {r : List Member}, pick f ns = some (m, r) → ns.Perm (m :: r) ∧ f m = true
-  | [], _, _, h => by simp [pick] at h
-  | n :: ns, m, r, h => by
-    unfold pick at h
+/-- The first member of `ns` that `f` accepts, and the others. -/
+def pick (f : Member → Bool) (ns : List Member) : Option (Member × List Member) := pickGo f [] ns
+
+theorem pickGo_sound {f : Member → Bool} :
+    ∀ {ns acc : List Member} {m : Member} {r : List Member}, pickGo f acc ns = some (m, r) →
+      (acc.reverse ++ ns).Perm (m :: r) ∧ f m = true
+  | [], _, _, _, h => by simp [pickGo] at h
+  | n :: ns, acc, m, r, h => by
+    unfold pickGo at h
     split at h
     · simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨.refl _, by assumption⟩
-    · cases hp : pick f ns with
-      | none => simp [hp] at h
-      | some mr =>
-        obtain ⟨m', r'⟩ := mr
-        simp only [hp, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨hperm, hf⟩ := pick_sound hp
-        exact ⟨(hperm.cons n).trans (.swap m' n r'), hf⟩
+      exact ⟨List.perm_middle, by assumption⟩
+    · have := pickGo_sound h
+      simpa using this
 
-/-- A one-to-one correspondence of `ms` to `pool` under `g`, found
-greedily: each member of `ms` takes the first member left in `pool`
-that it matches. -/
-def corr (g : Member → Member → Bool) : List Member → List Member → Option (List Member)
-  | [], [] => some []
-  | [], _ :: _ => none
-  | m :: ms, pool => match pick (g m) pool with
-    | some (n, rest) => (corr g ms rest).map (n :: ·)
+theorem pick_sound {f : Member → Bool} {ns : List Member} {m : Member} {r : List Member}
+    (h : pick f ns = some (m, r)) : ns.Perm (m :: r) ∧ f m = true := by
+  simpa using pickGo_sound h
+
+/-- A one-to-one correspondence of `ms` to `pool` under `g`, after `acc`
+(the members taken so far, reversed), found greedily: each member of
+`ms` takes the first member left in `pool` that it matches.
+Tail-recursive, so a union of many members takes no stack. -/
+def corrGo (g : Member → Member → Bool) : List Member → List Member → List Member → Option (List Member)
+  | acc, [], [] => some acc.reverse
+  | _, [], _ :: _ => none
+  | acc, m :: ms, pool => match pick (g m) pool with
+    | some (n, rest) => corrGo g (n :: acc) ms rest
     | none => none
 
-theorem corr_sound {g : Member → Member → Bool} :
-    ∀ {ms pool σ : List Member}, corr g ms pool = some σ →
-      σ.Perm pool ∧ ms.length = σ.length ∧ (ms.zip σ).all (fun mm => g mm.1 mm.2) = true
-  | [], [], σ, h => by simp only [corr, Option.some.injEq] at h; subst h; simp
-  | [], _ :: _, _, h => by simp [corr] at h
-  | m :: ms, pool, σ, h => by
-    unfold corr at h
+/-- A one-to-one correspondence of `ms` to `pool` under `g`, found
+greedily (`corrGo`). -/
+def corr (g : Member → Member → Bool) (ms pool : List Member) : Option (List Member) := corrGo g [] ms pool
+
+theorem corrGo_sound {g : Member → Member → Bool} :
+    ∀ {ms acc pool σ : List Member}, corrGo g acc ms pool = some σ →
+      ∃ τ, σ = acc.reverse ++ τ ∧ τ.Perm pool ∧ ms.length = τ.length ∧
+        (ms.zip τ).all (fun mm => g mm.1 mm.2) = true
+  | [], acc, [], σ, h => by
+    simp only [corrGo, Option.some.injEq] at h; subst h; exact ⟨[], by simp, .refl _, rfl, rfl⟩
+  | [], _, _ :: _, _, h => by simp [corrGo] at h
+  | m :: ms, acc, pool, σ, h => by
+    unfold corrGo at h
     split at h
     · rename_i n rest hp
-      cases hc : corr g ms rest with
-      | none => simp [hc] at h
-      | some σ' =>
-        simp only [hc, Option.map_some, Option.some.injEq] at h
-        subst h
-        obtain ⟨hperm, hn⟩ := pick_sound hp
-        obtain ⟨hperm', hl, ha⟩ := corr_sound hc
-        refine ⟨((hperm'.cons n).trans hperm.symm), by simp [hl], ?_⟩
-        simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true]
-        exact ⟨hn, ha⟩
+      obtain ⟨τ, rfl, hperm', hl, ha⟩ := corrGo_sound h
+      obtain ⟨hperm, hn⟩ := pick_sound hp
+      refine ⟨n :: τ, by simp, (hperm'.cons n).trans hperm.symm, by simp [hl], ?_⟩
+      simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true]
+      exact ⟨hn, ha⟩
     · cases h
+
+theorem corr_sound {g : Member → Member → Bool} {ms pool σ : List Member} (h : corr g ms pool = some σ) :
+    σ.Perm pool ∧ ms.length = σ.length ∧ (ms.zip σ).all (fun mm => g mm.1 mm.2) = true := by
+  obtain ⟨τ, hσ, h1, h2, h3⟩ := corrGo_sound h
+  simp only [List.reverse_nil, List.nil_append] at hσ
+  subst hσ
+  exact ⟨h1, h2, h3⟩
 
 /-- A correspondence of a reordering `a` of `ms` to `b` gives one of `ms`
 itself, to a reordering of `b`. -/
