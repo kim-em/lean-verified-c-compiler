@@ -15,7 +15,9 @@ test's module, and reports
   either not reached or still passes);
 * `SURVIVED` the build succeeds;
 * `NOPATCH`  the text to replace does not occur exactly once (the
-  definition has changed; update the mutation);
+  definition has changed; update the mutation; normally refused as a
+  setup error before the mutants run, see hunk_errors, which
+  tests/mutation_check_test.py also runs on every mutation);
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private);
 * `NOSPAN`   the named test's span cannot be determined (see decl_span;
@@ -5572,8 +5574,18 @@ def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
 
+def run_env(cmd):
+    """The environment of CMD. Lake runs without the shared artifact cache
+    (LAKE_ARTIFACT_CACHE=false): the baseline's and the mutants' outputs
+    stay in the scratch copy and go with it, instead of filling the
+    shared cache (~/.cache/lake) with outputs nothing else reuses."""
+    if cmd and os.path.basename(cmd[0]) == "lake":
+        return dict(os.environ, LAKE_ARTIFACT_CACHE="false")
+    return None
+
+
 def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=run_env(cmd))
     return p.returncode, p.stdout
 
 
@@ -5625,16 +5637,34 @@ def copy_private(src, dst):
                 raise CopyError(f"{os.path.join(d, n)} is still a symlink after copying {src}")
 
 
+def copied_files(root, env=None):
+    """The working tree's files the scratch copy holds (`make_copy`): those
+    `git ls-files` lists (tracked, and untracked but not ignored) that are
+    regular files, links to them followed (a tracked link to a directory
+    is one entry, not its files, so none is copied). The list is read as
+    bytes and each path decoded as the file system does. None if ROOT is
+    not itself the top of a Git checkout (an extracted archive, also one
+    inside another checkout); a checkout whose files Git cannot list
+    (a corrupt index, say) exits."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
+    if top.returncode != 0 or os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n"))) != os.path.realpath(root):
+        return None
+    r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
+                       env=env)
+    if r.returncode != 0:
+        sys.exit("mutation-check: git ls-files failed:\n" + r.stderr.decode("utf-8", "replace"))
+    rels = (os.fsdecode(b) for b in r.stdout.split(b"\0") if b)
+    return [rel for rel in rels if os.path.isfile(os.path.join(root, rel))]
+
+
 def make_copy(dest):
-    """Copy the working tree's files (tracked, and untracked but not
-    ignored) and `.lake` to `dest`, all as private files (copy_private:
-    symlinks are copied through, so no build output is shared)."""
-    rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], ROOT)
-    if rc != 0:
-        sys.exit("mutation-check: git ls-files failed:\n" + out)
-    for rel in out.split("\0"):
-        if not rel or not os.path.isfile(os.path.join(ROOT, rel)):
-            continue
+    """Copy the working tree's files (`copied_files`) and `.lake` to
+    `dest`, all as private files (copy_private: symlinks are copied
+    through, so no build output is shared)."""
+    files = copied_files(ROOT)
+    if files is None:
+        sys.exit(f"mutation-check: {ROOT} is not the top of a Git checkout")
+    for rel in files:
         d = os.path.join(dest, os.path.dirname(rel))
         os.makedirs(d, exist_ok=True)
         copy_file(os.path.join(ROOT, rel), os.path.join(dest, rel))
@@ -5872,6 +5902,183 @@ def decl_span_lines(lines, name):
 def decl_span(path, name):
     """The 1-based line range [start, end) of top-level declaration `name`."""
     return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
+
+
+def in_package(file):
+    """The mutation's file is a Lake package's source (under .lake/), which
+    Lake checks out at the manifest's pin when the tree is built."""
+    return file.startswith(".lake/")
+
+
+def package_root(file):
+    """The directory of the package holding FILE (.lake/packages/P), or
+    None."""
+    parts = file.split("/")
+    return "/".join(parts[:3]) if len(parts) > 3 and parts[1] == "packages" else None
+
+
+class SourceError(Exception):
+    """A mutation's file that cannot be checked (`hunk_errors` reports
+    it): no regular file, no UTF-8 text, a symbolic link at a package's
+    pin, or a Git lookup that failed."""
+
+
+def read_file(base, file):
+    """The text of FILE in the tree BASE, or None if it has none. Links
+    are followed, as the scratch copy follows them (`make_copy`). A target
+    that is no regular file (a directory, a FIFO) or no UTF-8 text is
+    refused (SourceError)."""
+    path = os.path.join(base, file)
+    if not os.path.lexists(path):
+        return None
+    if not os.path.isfile(path):
+        raise SourceError(f"{file} is not a regular file")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise SourceError(f"{file} cannot be read: {e}")
+
+
+def hunk_errors(base, muts, require_packages=False, source=read_file):
+    """The mutations (in the tree BASE) whose hunks do not apply: as
+    `apply` does, each hunk in turn, its text occurring exactly once in
+    the file after the earlier hunks. A hunk the code has drifted from
+    (matching nowhere, or in several places) would otherwise surface
+    only as NOPATCH in the weekly run. A missing file is an error, except
+    (without `require_packages`) in a package the tree has not installed
+    (no .lake/packages/P, as in a checkout that was never built).
+    `source(base, file)` gives a file's text, or None if it is missing."""
+    bad = []
+    for m in muts:
+        try:
+            s = source(base, m["file"])
+        except SourceError as e:
+            bad.append(f"{m['id']}: {e}")
+            continue
+        if s is None:
+            pkg = package_root(m["file"])
+            uninstalled = in_package(m["file"]) and (pkg is None or not os.path.isdir(os.path.join(base, pkg)))
+            if require_packages or not uninstalled:
+                bad.append(f"{m['id']}: no file {m['file']}")
+            continue
+        for old, new in m["hunks"]:
+            n = s.count(old)
+            if n != 1:
+                bad.append(f"{m['id']}: hunk occurs {n} times in {m['file']}: {old[:60]!r}")
+                break
+            s = s.replace(old, new)
+    return bad
+
+
+# The repository-local variables Git takes from the environment
+# (`git rev-parse --local-env-vars`), which would make a command run in a
+# package's checkout act on another repository (a hook's GIT_DIR, say).
+GIT_LOCAL_ENV = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+                 "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+                 "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+                 "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]
+
+
+def git_env():
+    """The environment for Git commands in a package's checkout: without
+    the repository-local variables, and never fetching
+    (GIT_NO_LAZY_FETCH, Git 2.45 or later: a clone may be partial, with
+    a promisor remote that a lookup of a missing object would fetch
+    from)."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCAL_ENV}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    return env
+
+
+def git_no_fetch_ok():
+    """Git honours GIT_NO_LAZY_FETCH (2.45 or later)."""
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, env=git_env())
+    m = re.search(r"(\d+)\.(\d+)", r.stdout)
+    return r.returncode == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
+
+
+def pinned_source(pins, skipped, unpinned, copied=None):
+    """A `source` for `hunk_errors` that reads a package's file as its Git
+    blob at the pin PINS gives the package (name to revision: the
+    manifest's), whatever revision the package's checkout is at, and the
+    repository's files as they are (`read_file`), or, given COPIED (the
+    files of `copied_files`), only those the scratch copy would hold, the
+    others missing (None). Git runs in the
+    package's own repository (its .git, never an enclosing one), without
+    replacement refs, and never fetches (`git_env`). A file of a package
+    with no checkout (never built), or that no Git can be kept from
+    fetching (`git_no_fetch_ok`), is added to SKIPPED (its path to the
+    reason) and read as empty; every other failure is reported (SourceError, with
+    Git's message): an unavailable object, a checkout that is not a Git
+    repository, a symbolic link in the pinned tree (which the scratch
+    copy would follow but a blob does not: refused rather than resolved). A package the manifest does not pin is
+    added to UNPINNED (a stale target); a file the pinned tree does not
+    have, or has as a directory or submodule, is missing (None). Blobs
+    are read as UTF-8 with universal newlines, as `read_file` reads the
+    tree."""
+    env = git_env()
+    fetch_safe = git_no_fetch_ok()
+
+    def git(gitdir, *args):
+        r = subprocess.run(["git", "--no-replace-objects", "--git-dir", gitdir, *args], capture_output=True, env=env)
+        if r.returncode != 0:
+            raise SourceError(f"git {' '.join(args)} in {gitdir}: {r.stderr.decode('utf-8', 'replace').strip()}")
+        return r.stdout
+
+    copied = None if copied is None else set(copied)
+
+    def source(base, file):
+        if not in_package(file):
+            if copied is not None and file not in copied:
+                return None
+            return read_file(base, file)
+        parts = file.split("/")
+        name, rest = parts[2], "/".join(parts[3:])
+        rev = pins.get(name)
+        if rev is None:
+            unpinned.add(name)
+            return None
+        repo = os.path.join(base, ".lake", "packages", name)
+        try:
+            os.lstat(repo)
+        except FileNotFoundError:
+            skipped[file] = "no package checkout"
+            return ""
+        except OSError as e:
+            raise SourceError(f"{repo} cannot be reached: {e}")
+        if not os.path.isdir(repo):
+            raise SourceError(f"{repo} is not a directory")
+        if not fetch_safe:
+            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
+            return ""
+        gitdir = os.path.join(repo, ".git")
+        if not os.path.exists(gitdir):
+            raise SourceError(f"{repo} is not a Git checkout (no .git)")
+        entry = git(gitdir, "ls-tree", "--full-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
+        if not entry:
+            return None
+        mode, kind, oid = entry.split("\t", 1)[0].split()
+        if mode == "120000":
+            raise SourceError(f"{file} is a symbolic link at the pin, which mutations may not name")
+        if kind != "blob":
+            return None
+        try:
+            text = git(gitdir, "cat-file", "blob", oid).decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise SourceError(f"{file} at the pin is not UTF-8 text: {e}")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+    return source
+
+
+def setup_errors(base, muts, built):
+    """The setup errors before the baseline build (`built` false: the
+    hunks outside packages, and the named tests' spans) or after it
+    (`built` true: the packages' hunks, at the pin the build checked
+    out, every target required: `check` opens it)."""
+    if built:
+        return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
+    return hunk_errors(base, [m for m in muts if not in_package(m["file"])]) + test_span_errors(base, muts)
 
 
 def test_span_errors(base, muts):
@@ -6394,7 +6601,7 @@ def main(argv):
         except CopyError as e:
             print(f"mutation-check: {e}", file=sys.stderr)
             return 2
-        bad = test_span_errors(base, muts)
+        bad = setup_errors(base, muts, built=False)
         if bad:
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
@@ -6404,6 +6611,11 @@ def main(argv):
             print(out[-4000:])
             print("BASELINE FAIL: the unmutated copy does not build the test modules")
             return 1
+        bad = setup_errors(base, muts, built=True)
+        if bad:
+            for b in bad:
+                print(f"mutation-check: setup error: {b}", file=sys.stderr)
+            return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
             results = list(ex.map(lambda m: check(base, work, m, keep, full), muts))
