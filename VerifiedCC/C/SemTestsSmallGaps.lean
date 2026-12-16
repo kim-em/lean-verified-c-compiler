@@ -238,7 +238,7 @@ integer, are zero. -/
 theorem nullptr_load :
     Red ctxA npLoad ptrObj (.val (.int 0) [⟨false, 0, 0, 8, false, false⟩]) (ptrObj.commit (.blk 0 0) true) := by
   refine .loadNullptr rfl rfl (.mk (blk := B0) (.blk rfl rfl rfl (by decide)
-    (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_)
+    (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
   exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
     (exposeZeros (ptrObj.commit (.blk 0 0) true) [0, 0, 0, 0, 0, 0, 0, 0]) rfl
 
@@ -251,7 +251,7 @@ value (C23 7.21.2). -/
 theorem nullptr_load_frag :
     ∃ m', Red ctxA npLoad nullFragObj (.val (.int 0) [⟨false, 0, 0, 8, false, false⟩]) m' := by
   refine ⟨nullFragObj.commit (.blk 0 0) true, .loadNullptr rfl rfl (.mk (blk := { B0 with contents := fun i => .frag (.addr 0) i })
-    (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_)⟩
+    (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])⟩
   have he : ∀ m : Mem, ∀ l : List Nat, Mem.ExposeFrags m (l.map fun i => .frag (.addr 0) i) m := by
     intro m l; induction l with
     | nil => exact .nil
