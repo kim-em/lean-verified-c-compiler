@@ -6421,6 +6421,18 @@ checked for compatibility (*Type compatibility*).
   intake refuses atomics, `slice.atomic`). The fix is a value or an
   exclusion for enumerated types at the ABI boundary (`OfAbi` or
   `noAbiTy`), with enumerated values.
+* **Spurious undefined behaviour for atomic structure or union
+  parameters.** A definition with a parameter of atomic structure or
+  union type (`int g(_Atomic(struct S) arg)`) has no binding rule: the
+  atomic type has no size (`objSize`, `atomicScalarOk`), so neither
+  `BindParams.cons` nor `consAgg` binds it. Its argument is read through
+  `_Atomic` as a structure (`OfAbiList` of `CType.nonAtomic`, the
+  structure ABI), so a callback into `g` with a valid argument is
+  `Step.callInUB`, and a direct call `Step.callUB`, even if `g` never
+  reads `arg`, where C defines the call. The intake refuses atomics, so
+  this does not reach the compiler. The fix is an exclusion like
+  `VolAggParams` for these parameters (out of the domain, not undefined),
+  or a size and binding for atomic aggregates.
 * **Unlabelled atomic undefined behaviour (owed to milestone 10).**
   `Step.atomicUB`, `Step.atomicVolUB` and `Step.atomicUBSome` step to
   `.wrong` with no label: they do not record which access of the

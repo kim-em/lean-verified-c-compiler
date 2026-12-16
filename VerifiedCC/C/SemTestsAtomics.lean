@@ -1213,6 +1213,46 @@ theorem atomic_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
   .atomicUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ (fun h => by cases h)
     (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) abload_no_step
 
+/-- `volatile _Atomic _Bool`, and a `seq_cst` load of it at block 0. -/
+def avBoolTy : QualType := .mk (.atomic (.int .bool) 1 1) { volatile := true } none
+
+def avbload : RExpr := .op (.atomicLoad (lv avBoolTy) .seqCst) SemTestsVolatile.boolTy [.loc (.blk 0 0) []]
+
+theorem avbload_no_step :
+    ¬ ∃ ev r' m', AtomicVolStep L2 actA avbload (SemTestsVolatile.bmemAt 0x1002) ev r' m' := by
+  rintro ⟨ev, r', m', h⟩
+  cases h with
+  | load _ hs _ _ =>
+    cases hs with
+    | load _ hacc hl =>
+      rw [show atomicAccessOf L2.target (lv avBoolTy).ty = some (.bool, 1) from rfl] at hacc
+      cases hacc
+      cases hl with
+      | mk hr hb hd =>
+        cases hr
+        simp only [SemTestsVolatile.bmemAt, SemTestsVolatile.bmem, Mem.update] at hb
+        simp at hb; subst hb
+        change Mem.Decode (SemTestsVolatile.bmemAt 0x1002) .bool [.frag (.blk 1 0) 0] _ _ at hd
+        generalize hk : Chunk.bool = c at hd
+        cases hd with
+        | bool he hi hv =>
+          rw [SemTestsVolatile.bmem_byte _ _ he] at hi
+          cases hi
+          exact absurd hv (by decide)
+        | flt => cases hk
+        | indet _ _ he hi => rw [SemTestsVolatile.bmem_byte _ _ he] at hi; cases hi
+        | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet => cases hk
+
+/-- **A volatile atomic load may be undefined in another placement**
+(`Step.atomicVolUB`, with `Mem.RevealMore`): the `volatile _Atomic
+_Bool` holds a byte of a pointer to block 1, so its value depends on
+where block 1 is; placed at `0x1002`, the byte is 2, no `_Bool` value
+(6.2.6.1p5), so the `seq_cst` load, valid in its order, is undefined. -/
+theorem atomic_vol_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step L2 E log (.expr avbload .discard k actA [] SemTestsVolatile.bmem) none .wrong :=
+  .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ rfl
+    (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) avbload_no_step
+
 /-! #### Volatile atomic loads and stores -/
 
 def vaload (o : MemOrder) : RExpr := .op (.atomicLoad (lv vaIntTy) o) intTy [.loc (.blk 0 4) []]
@@ -1820,5 +1860,44 @@ theorem call_va_atomic_not_out :
   · cases hc
   · exact absurd (hl 8 0 rfl) (by decide)
   · exact hv rfl
+
+/-- `_Atomic(struct S) f(int n, ...)`, as `SemTestsVarargs.fS` with an
+atomic structure result (its size and alignment 4, as GCC gives an
+atomic version of a 4-byte structure). -/
+def fSA : FunType := .mk (.mk (.atomic (.composite 0) 4 4) {} none) [intTy] true true
+def fdSA : FunctionDecl := { SemTestsVarargs.fdV with type := fSA }
+def LVSA : Linked :=
+  { target := T, units := [{ SemTestsVarargs.unitV with composites := #[SemTestsVarargs.compS 0], functions := #[fdSA] }] }
+
+theorem compat_fSA : LVSA.CompatTy 0 0 (.function fSA) (.function fSA) :=
+  ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨SemTestsVarargs.compS 0, SemTestsVarargs.compS 0, by
+      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
+      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
+      simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; decide⟩,
+    fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
+
+theorem bind_nSA : ∃ a' m' bs, BindParams LVSA (Act.start 0 fdSA SemTestsVarargs.bodyV) SemTestsVarargs.mF
+    SemTestsVarargs.bodyV.params.toList [.int 1] a' m' bs := by
+  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 (localKind intTy)).1.blocks b = none := by
+    intro b hb
+    have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
+    have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
+    simp [Mem.alloc, Mem.update, SemTestsVarargs.mF, h₀, h₁]
+  exact ⟨_, _, _, .cons (v := .int 1) rfl rfl ⟨_, SemTestsVarargs.consistent_fin _ 4 (by decide) rfl hout (by decide)⟩
+      (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+
+/-- **A variadic definition returning an atomic structure is outside the
+domain** (`VaCallOut`), as one returning the structure
+(`SemTestsVarargs.call_va_struct_ret_out`): the psABI may pass the
+result through a hidden pointer in `%rdi`, which the layout does not
+model, and the result type is read through `_Atomic`
+(`CType.nonAtomic`), so `CallStep.internalVa` does not enter it either
+(`SemTestsVarargs.call_va_no_struct_ret`). -/
+theorem call_va_atomic_struct_ret_out :
+    VaCallOut LVSA 0 SemTestsVarargs.mF #[SemTestsVarargs.exI (.intConst 1), SemTestsVarargs.exI (.intConst 5)] fSA
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []] :=
+  ⟨_, _, _, _, _, 0, "f", fdSA, SemTestsVarargs.bodyV, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
+    by simp [Passable, Val.Indet], rfl, rfl, rfl, compat_fSA, .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
+    bind_nSA, .inr (.inr (.inl ⟨0, rfl⟩))⟩
 
 end VerifiedCC.C.SemTestsAtomics

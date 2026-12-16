@@ -1425,7 +1425,7 @@ outside the domain instead, `call_va_struct_ret_out`): every call step
 into a variadic function's body is into one with another result type. -/
 theorem call_va_no_struct_ret {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' stk' m'}
     (h : CallStep L' E log e c k a stk m none (.stmt s (.endBlock bs k') a' stk' m'))
-    (hv : a'.fn.type.variadic = true) : ∀ c, a'.fn.type.ret.ty ≠ .composite c := by
+    (hv : a'.fn.type.variadic = true) : ∀ c, a'.fn.type.ret.ty.nonAtomic ≠ .composite c := by
   cases h
   case internal =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›

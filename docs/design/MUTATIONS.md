@@ -3499,11 +3499,13 @@ initialisation steps), each killed by a test of
 Atomics under the sequential semantics (`VerifiedCCSpec/C/Atomic.lean`,
 the atomic rules of `Step.lean`, and the atomic cases of `Value.lean`
 and `Expr.lean`; docs/C-SEMANTICS.md, *Atomics*). One mutation per rule
-or premise, each killed by a definitions-only test in
-`VerifiedCC/C/SemTestsAtomics.lean`. The runs measured only the named
+or premise, each killed by a definitions-only test, most in
+`VerifiedCC/C/SemTestsAtomics.lean` and some in the files that test the
+rule the atomics extend (`SemTestsFloat`, `SemTestsVarargs`, as the
+table says), so an atomics-only build does not reproduce them all. The runs measured only the named
 test; whether the compiler's proofs also reject a mutant is not measured
 (the intake refuses atomics, so the proofs only rule the atomic steps
-out). Run once each (`-j 8`): all 90 killed in their named tests
+out). Run once each (`-j 8`): all 93 killed in their named tests
 (`atom-same-int` was first rejected in the helper `same_int_ne`, before
 its named test `cas_failure`; it now names `same_int_ne`). The second
 batch (`atom-casfail-order` with its new text, `atom-casfail-store`,
@@ -3576,7 +3578,10 @@ with `atom-vainexact-atomic`, whose text changed), and the twentieth,
 after merging #160 (structures as values), whose `OfAbiRet`, `ToAbiRet`,
 `OfAbiList` and `ArgsReadable` gained the composite table: the 46
 mutations whose texts differ from either parent, `atom-*`, `m4sv-*` and
-the others of those sites, all killed; each batch was run once on its own.
+the others of those sites, all killed), and the twenty-first
+(`atom-va-ret-nonatomic`, `atom-vacallout-ret-nonatomic`,
+`atom-volub-reveal`, with #161's `va-entry-ret` and `va-callout-ret`,
+whose texts now read `ret.ty.nonAtomic`); each batch was run once on its own.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3670,6 +3675,9 @@ the others of those sites, all killed; each batch was run once on its own.
 | `atom-vainexact-atomic` | C/Varargs | VaInexact: every atomic type covered, whatever its base | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
 | `atom-vainexact-atomic-base` | C/Varargs | VaInexact: an atomic type with an inexact base not covered | C/SemTestsVarargs `ok_atomic_complex_ptr` | not measured |
 | `atom-volstore-mem` | C/Step | AtomicVolStep.store: the memory before the write kept | C/SemTestsAtomics `atomic_vol_store` | not measured |
+| `atom-va-ret-nonatomic` | C/Step | CallStep.internalVa: an atomic structure result entered | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
+| `atom-vacallout-ret-nonatomic` | C/Step | VaCallOut: an atomic structure result not outside | C/SemTestsAtomics `call_va_atomic_struct_ret_out` | not measured |
+| `atom-volub-reveal` | C/Step | Step.atomicVolUB: no `RevealMore` | C/SemTestsAtomics `atomic_vol_placement_ub` | not measured |
 ## Milestone 4, structures and unions as values (the ABI step)
 
 The semantics copies whole structures and unions (`Red.loadAgg`,
