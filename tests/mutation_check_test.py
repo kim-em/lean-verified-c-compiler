@@ -570,27 +570,35 @@ try:
     import subprocess  # noqa: E402
     prepo = os.path.join(hdir, ".lake", "packages", "R")
     os.makedirs(prepo)
-    git = ["git", "-C", prepo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    git = ["git", "-C", prepo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+           "-c", "core.hooksPath=/dev/null"]
     subprocess.run(["git", "init", "-q", prepo], check=True)
     with open(os.path.join(prepo, "A.lean"), "w", encoding="utf-8") as f:
-        f.write("def pinned := 1\n")
+        f.write("def pinned := 1 -- \u27e8\u27e9\n")
     subprocess.run(git + ["add", "A.lean"], check=True)
     subprocess.run(git + ["commit", "-q", "-m", "pin"], check=True)
     rev = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    # The checkout moves past the pin (HEAD is another commit).
     with open(os.path.join(prepo, "A.lean"), "w", encoding="utf-8") as f:
         f.write("def later := 1\n")
+    subprocess.run(git + ["commit", "-q", "-am", "later"], check=True)
     at_pin = hm("at-pin", ("def pinned := 1", "def pinned := 2"), file=".lake/packages/R/A.lean")
     drifted = hm("drifted", ("def later := 1", "def later := 2"), file=".lake/packages/R/A.lean")
     renamed = hm("renamed", ("x", "y"), file=".lake/packages/R/Gone.lean")
     unfetched = hm("unfetched", ("x", "y"), file=".lake/packages/U/X.lean")
-    sk = set()
-    errs = mc.hunk_errors(hdir, [at_pin, drifted, renamed, unfetched],
-                          source=mc.pinned_source({"R": rev, "U": "0" * 40}, sk))
+    stray = hm("stray", ("x", "y"), file=".lake/packages/V/X.lean")
+    sk, unp = set(), set()
+    errs = mc.hunk_errors(hdir, [at_pin, drifted, renamed, unfetched, stray],
+                          source=mc.pinned_source({"R": rev, "U": "0" * 40}, sk, unp))
     check("pinned_source: a hunk is checked at the pin, not the package's working tree",
           not any(e.startswith("at-pin:") for e in errs) and any(e.startswith("drifted:") for e in errs))
     check("pinned_source: a file the fetched pin does not have is reported",
           any(e.startswith("renamed:") and "no file" in e for e in errs))
     check("pinned_source: an unfetched pin is skipped, and said so", sk == {"U"})
+    check("pinned_source: a package the manifest does not pin is reported", unp == {"V"})
+    check("pinned_source: a blob is read as UTF-8 (as read_file reads the tree), whatever the locale",
+          mc.pinned_source({"R": rev}, set(), set())(hdir, ".lake/packages/R/A.lean")
+          == "def pinned := 1 -- \u27e8\u27e9\n")
 
     # --- Every mutation's hunks apply: the repository's files as checked
     #     out, a package's at the manifest's pin (its Git blob, whatever
@@ -600,11 +608,13 @@ try:
     import json  # noqa: E402
     with open(os.path.join(ROOT, "lake-manifest.json"), encoding="utf-8") as f:
         pins = {p["name"]: p.get("rev") for p in json.load(f)["packages"]}
-    skipped = set()
-    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped))
+    skipped, unpinned = set(), set()
+    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped, unpinned))
     drift = [e for e in drift if not any(f".lake/packages/{n}/" in e for n in skipped)]
     for e in drift:
         check("hunk_errors: a hunk does not apply: " + e, False)
+    for n in sorted(unpinned):
+        check(f"hunk_errors: a mutation names the package {n}, which lake-manifest.json does not pin", False)
     npkg = sum(1 for m in mc.MUTATIONS if mc.in_package(m["file"]))
     check(f"hunk_errors: every mutation's hunks apply ({len(mc.MUTATIONS)} mutations, {npkg} in packages at their "
           f"pins; packages skipped, pinned source unavailable: {sorted(skipped) or 'none'})", drift == [])

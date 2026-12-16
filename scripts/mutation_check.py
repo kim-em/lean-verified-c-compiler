@@ -5924,28 +5924,44 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
     return bad
 
 
-def pinned_source(pins, skipped):
+def pinned_source(pins, skipped, unpinned):
     """A `source` for `hunk_errors` that reads a package's file as its Git
     blob at the pin PINS gives the package (name to revision: the
     manifest's), whatever revision the package's checkout is at, and the
-    repository's files as they are. A package whose pinned commit is not
-    in its checkout (never fetched, or no checkout) is added to SKIPPED
-    and its files read as empty; a file the pinned commit does not have
-    is missing (None)."""
+    repository's files as they are. Git never fetches here
+    (GIT_NO_LAZY_FETCH: Lake's clones are partial). A package whose pinned
+    commit, tree or blob is not in its checkout (never fetched, or no
+    checkout) is added to SKIPPED and its files read as empty; a package
+    the manifest does not pin is added to UNPINNED (a stale target); a
+    file the pinned tree does not have is missing (None). Blobs are read
+    as UTF-8, as `read_file` reads the tree."""
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+
+    def git(repo, *args):
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, env=env)
+
     def source(base, file):
         if not in_package(file):
             return read_file(base, file)
         parts = file.split("/")
         name, rest = parts[2], "/".join(parts[3:])
-        repo = os.path.join(base, ".lake", "packages", name)
         rev = pins.get(name)
-        have = rev is not None and os.path.isdir(repo) and subprocess.run(
-            ["git", "-C", repo, "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True).returncode == 0
-        if not have:
+        if rev is None:
+            unpinned.add(name)
+            return None
+        repo = os.path.join(base, ".lake", "packages", name)
+        ls = git(repo, "ls-tree", "-z", rev, "--", rest) if os.path.isdir(repo) else None
+        if ls is None or ls.returncode != 0:
             skipped.add(name)
             return ""
-        r = subprocess.run(["git", "-C", repo, "show", f"{rev}:{rest}"], capture_output=True, text=True)
-        return r.stdout if r.returncode == 0 else None
+        entry = ls.stdout.decode("utf-8").rstrip("\0")
+        if not entry:
+            return None
+        blob = git(repo, "cat-file", "blob", entry.split()[2])
+        if blob.returncode != 0:
+            skipped.add(name)
+            return ""
+        return blob.stdout.decode("utf-8")
     return source
 
 

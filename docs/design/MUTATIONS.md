@@ -55,7 +55,10 @@ replaces a short distinctive piece of text in one definition, runs
   manifest's pin; and caught on the merge path by
   `tests/mutation_check_test.py`, which checks every mutation's hunks,
   the repository's against the checkout and a package's against its
-  Git blob at the manifest's pin, so without a build; the post-build
+  Git blob at the manifest's pin, so without a build (a package whose
+  pinned objects are not fetched, as in a fresh checkout, is skipped and
+  named on the PASS line; merge CI builds first, so it has them; a
+  package the manifest does not pin fails); the post-build
   check reads the package's working tree, which Lake leaves as it is
   when it is at the pin with local edits, so the two can disagree on a
   locally edited package);
