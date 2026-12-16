@@ -460,7 +460,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | localVar | globalVar | deref | member => exact .loc
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | builtin | overflow
   | memcpy | memcpyZero | logNot | arith | farith | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd
-  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
+  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec =>
+    exact .val
   | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
   | litPick | litZero | litZeroSplit | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | litStore => exact .val

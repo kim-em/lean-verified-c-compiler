@@ -12,6 +12,7 @@ import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.Target.X64.Kraken
 import VerifiedCCSpec.Target.X64.Lift

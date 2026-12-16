@@ -103,6 +103,9 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | litZero _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litZeroSplit _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litStore _ _ _ _ _ hi => exact objPos_initialise hi hp
+  | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
+    exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_load hl hp)))
+  | fincDec _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
   | _ => exact hp
 
 theorem objPos_toAbiList {T : Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) (hp : ObjPos m) : ObjPos m' := by
@@ -153,6 +156,10 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
     -- No volatile access in the slice (`GR.not_volStep`).
     obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
     exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+  | volRMW _ hpl hv =>
+    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hb =>
@@ -171,6 +178,7 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_ofAbiList hv (objPos_envOps hops (hp _ rfl)))
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
+  | emitCons | emitNil => exact hp _ hm'
   | gotoLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | gotoS _ _ _ hen =>
     cases hm'

@@ -97,6 +97,7 @@ theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
     | mk hr _ _ =>
       cases hr with
       | blk => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | fcompound _ _ _ _ _ _ ha => cases ha
 
 def lp : Ast.Expr := .mk (.var (.local "p")) ptrTy .lvalue default
 

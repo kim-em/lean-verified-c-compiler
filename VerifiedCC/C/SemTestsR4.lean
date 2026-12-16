@@ -229,6 +229,7 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
   | vol hn => exact absurd hc hn
   | trap hn => exact absurd hc hn
   | stmtExprS hn => exact absurd hc hn
+  | volRMW hn | volRMWUB hn | volRMWReadConflictUB hn => exact absurd hc hn
   | _ => rfl
 
 /-! ### Character aliases of a scalar: `(x = 1) + (*(unsigned char *)&x = 2)` -/

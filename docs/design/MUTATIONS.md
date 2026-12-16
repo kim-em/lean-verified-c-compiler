@@ -2188,7 +2188,6 @@ tests/lean/IntakeTests; `Proof/Progress/ScopeTests`).
 | `m4-bi-nis-width` | C/Expr | NodeInSlice: a builtin of any width is in the slice | C/SemTests `bswap128_stuck` | not measured |
 | `m4-bi-ctz-zero` | C/Value | bitBuiltin: ctz of zero is defined | C/SemTests `ctz32_high_ub` | not measured |
 | `m4-bi-unreachable-outside` | C/Expr | NodeInSlice: `__builtin_unreachable` is outside the slice | C/SemTests `unreachable_inSlice` | not measured |
-| `m4-bi-slice1-memcpy` | Frontend/Slice | forbidden?: `__builtin_memcpy` is not refused | tests/lean/IntakeTests `other_builtins_rejected` | not measured |
 | `m4-bi-slice1-args` | Frontend/Slice | checkNode: a builtin's operands are not checked | tests/lean/IntakeTests `bit_builtin_operand_checked` | not measured |
 | `m4-bi-typed1-width` | Frontend/Typed | bitOperandOk: an operand of any width | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
 | `m4-bi-typed1-signed` | Frontend/Typed | bitOperandOk: a signed operand | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
@@ -2306,8 +2305,8 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 ## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
 
 `Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
-by `C/SemTestsMemcpy.lean`. The compiler's slice does not accept the
-builtin yet.
+by `C/SemTestsMemcpy.lean`. The compiler's slice accepts the builtin
+since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2337,6 +2336,22 @@ builtin yet.
 | `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 | `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+
+## Milestone 4, `__builtin_memcpy`, lowered: the intake (B-4b)
+
+The intake of `__builtin_memcpy` of a constant size (`Slice.memcpyLen?`,
+`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`, the `void *` result of
+`Typed`'s `pointerToPointer` rule, and `Slice.checkExpr`'s `discarded`,
+which admits the builtin only where its value is discarded). `forbidden?` no longer refuses the
+builtin, so `m4-bi-slice1-memcpy` is gone, and `m4-trap-slice1` and
+`m4-ovf-slice-mul-refused` add their refusal after the floating builtins'
+instead. The lowering (`Compile.Lower`) is untrusted and has no
+mutations (*Scope*).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
+| `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
@@ -2808,3 +2823,68 @@ still refuses both.
 | `cl-one-step-cover` | C/Subobject | oneStep: a single step need not cover the whole object | VerifiedCC/C/SemTestsCompLit `lit_reeval_partial_stuck` | not measured |
 | `cl-zero-parts-fam` | C/Subobject | zeroParts: a flexible array member gets a zero step (which has no size, so the literal is stuck) | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
 | `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
+
+## Multi-event steps and volatile read-modify-write: the semantics
+
+`State.emit`, `Step.emitCons`, `Step.emitNil`, `Step.volRMW` and
+`Step.volRMWUB` (`C/Step.lean`), and `VolRMW` and `VolRMWReadEvs`
+(`C/VolRMW.lean`), checked by `C/SemTestsVolRMW.lean`. The compiler's
+slice does not accept volatile objects yet.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `me-emitcons-silent` | C/Step | Step.emitCons: a pending event is dropped (the drain step is silent) | C/SemTestsVolRMW `emit_cons_only` | not measured |
+| `me-emitnil-resume` | C/Step | Step.emitNil: the drain does not resume the state the step reached | C/SemTestsVolRMW `emit_nil_only` | not measured |
+| `me-volrmw-order` | C/Step | Step.volRMW: the pending events are in reverse order (the write before the read) | C/SemTestsVolRMW `vol_add_step_trace` | not measured |
+| `me-volrmwub-noread` | C/Step | Step.volRMWUB: undefined before the read's event | C/SemTestsVolRMW `vol_add_overflow_step` | not measured |
+| `me-readevs-empty` | C/VolRMW | VolRMWReadEvs: an undefined read-modify-write may make no event although its read can be made | C/SemTestsVolRMW `vol_add_overflow_has_read` | not measured |
+| `me-rmw-compound-order` | C/VolRMW | VolRMW.compound: the write's event before the read's | C/SemTestsVolRMW `vol_add_events` | not measured |
+| `me-rmw-incdec-post` | C/VolRMW | VolRMW.incDec: a postfix operator's value is the new value | C/SemTestsVolRMW `vol_postinc_events` | not measured |
+| `me-rmw-ptrincdec-post` | C/VolRMW | VolRMW.ptrIncDec: a postfix operator's value is the new pointer | C/SemTestsVolRMW `vol_ptr_postinc_events` | not measured |
+| `me-rmw-ptrcompound-value` | C/VolRMW | VolRMW.ptrCompound: the value is the pointer read, not the one stored | C/SemTestsVolRMW `vol_ptr_add_events` | not measured |
+| `me-redex-int-rhs` | C/VolRMW | VolRMWRedex: only an integer right operand (an indeterminate one is stuck, not undefined) | C/SemTestsVolRMW `vol_add_indet_ub` | not measured |
+| `me-volrmw-readconflict` | C/Step | Step.volRMW: the write is made although the read conflicts | C/SemTestsVolRMW `vol_rmw_read_conflict_no_write` | not measured |
+| `me-readconflict-write` | C/Step | Step.volRMWReadConflictUB: the write's event is made too | C/SemTestsVolRMW `vol_rmw_read_conflict_ub` | not measured |
+| `me-plug2-position` | C/VolRMW | Plug2.kid: the second replacement is not made at the position of the first | C/SemTestsVolRMW `vol_rmw_conflict_at_position` | not measured |
+
+## Milestone 4, floating compound assignment and `++`/`--` (the C semantics)
+
+`Red.fcompound`, `Red.fincDec`, `RedUB.fcompoundBack`, `fltOne` and the slice's floating nodes
+(`NodeInSlice`, `FltCompoundInSlice`; docs/C-SEMANTICS.md, *Floating
+compound assignment and `++`/`--`*). One mutation per premise, each
+killed by a definitions-only test in `VerifiedCC/C/SemTestsFltCompound.lean`.
+Run once each (`-j 8`): all 22 killed in their named tests
+(`fc-back-ub` and `fc-back-slice` after Codex round 1 on PR #172,
+`fc-bool-back` and `fc-op` after round 2, when `fc-slice-back`,
+`fc-slice-to` and `fc-back-slice` moved to tests whose other conversion
+is of the slice, and were run again). Only the named
+tests were measured, not the compiler's proofs. The premises without a
+mutation are `accessOf` (shared with the integer rules, whose mutations
+cover it) and `FltIncDecInSlice`'s parts (one mutation removes the whole
+disjunct; the frontend gives a floating `++`/`--` its operand's type and
+kind, `SemTestsFltCompoundFrontend`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fc-read` | C/Expr | Red.fcompound: the read of `l` not in the conflict check | C/SemTestsFltCompound `fcompound_read_conflict_ub` | not measured |
+| `fc-clash` | C/Expr | Red.fcompound: no check of the store against unsettled writes | C/SemTestsFltCompound `fcompound_clash_ub` | not measured |
+| `fc-back` | C/Expr | Red.fcompound: no conversion back to `l`'s type | C/SemTestsFltCompound `fcompound_int_trunc` | not measured |
+| `fc-tocomp` | C/Expr | Red.fcompound: no conversion to the computation type | C/SemTestsFltCompound `fcompound_int_trunc` | not measured |
+| `fc-value` | C/Expr | Red.fcompound: the value before the conversion back | C/SemTestsFltCompound `fcompound_int_trunc` | not measured |
+| `fc-kind` | C/Expr | Red.fcompound: the format not the node's kind | C/SemTestsFltCompound `fcompound_kind_mismatch` | not measured |
+| `fc-volatile` | C/Expr | Red.fcompound: a volatile `l` updated as an ordinary object | C/SemTestsFltCompound `fcompound_volatile_stuck` | not measured |
+| `fi-one64` | C/FltCompound | fltOne: the `double` `1.0` is `2.0` | C/SemTestsFltCompound `fincDec_post` | not measured |
+| `fi-one32` | C/FltCompound | fltOne: the `float` `1.0f` is `2.0f` | C/SemTestsFltCompound `fincDec_float` | not measured |
+| `fi-post` | C/Expr | Red.fincDec: postfix `++` has the new value | C/SemTestsFltCompound `fincDec_post` | not measured |
+| `fi-dir` | C/Expr | Red.fincDec: `--` adds `1.0` | C/SemTestsFltCompound `fincDec_pre_dec` | not measured |
+| `fi-clash` | C/Expr | Red.fincDec: no check of the update against unsettled writes | C/SemTestsFltCompound `fincDec_clash_ub` | not measured |
+| `fi-volatile` | C/Expr | Red.fincDec: a volatile operand updated as an ordinary object | C/SemTestsFltCompound `fcompound_volatile_stuck` | not measured |
+| `fc-slice` | C/Expr | NodeInSlice: no floating compound assignment | C/SemTestsFltCompound `fcompound_inSlice` | not measured |
+| `fi-slice` | C/Expr | NodeInSlice: no floating `++`/`--` | C/SemTestsFltCompound `fincDec_inSlice` | not measured |
+| `fc-slice-back` | C/FltCompound | FltCompoundInSlice: any conversion back | C/SemTestsFltCompound `fcompound_back_out` | not measured |
+| `fc-slice-to` | C/FltCompound | FltCompoundInSlice: any conversion to the computation type | C/SemTestsFltCompound `fcompound_tc_out` | not measured |
+| `fc-slice-op` | C/FltCompound | FltCompoundInSlice: a floating `%=` | C/SemTestsFltCompound `fcompound_rem_out` | not measured |
+| `fc-back-ub` | C/Expr | RedUB.fcompoundBack: no undefined choice of the result | C/SemTestsFltCompound `fcompound_snan_ub` | not measured |
+| `fc-back-slice` | C/Expr | RedUB.fcompoundBack: also outside the slice | C/SemTestsFltCompound `fcompound_back_out_no_ub` | not measured |
+| `fc-bool-back` | C/FltCompound | fltBack: the frontend's tag to `_Bool` | C/SemTestsFltCompound `fcompound_bool_step` | not measured |
+| `fc-op` | C/Expr | Red.fcompound: every operator adds | C/SemTestsFltCompound `fcompound_div` | not measured |

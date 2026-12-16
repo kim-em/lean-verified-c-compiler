@@ -153,6 +153,10 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _
+  | @copy _ _ _ pd ps _ _ _ _ _ _ _ _ _ _ _ _ hbd =>
+    refine ((commit m pd true).trans (commit _ ps true)).trans ?_
+    exact update (by rw [commit_blocks, commit_blocks]; exact hbd) (by rfl)
+  | copyZero => exact refl _
 
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : OwnK m m' := by
   obtain ⟨_, _, _, _, _, he, _, hc⟩ := h

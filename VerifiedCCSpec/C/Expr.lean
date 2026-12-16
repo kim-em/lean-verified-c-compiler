@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Subobject
+import VerifiedCCSpec.C.FltCompound
 
 /-!
 # Expressions
@@ -655,6 +656,49 @@ format has no rule). -/
   6.5.2.5p4), with the footprint of its initialisation. -/
   | litDone {x ty fp m b} : X.act.locals x = some b →
       Red X (.op (.compoundLit x ⟨[]⟩) ty [.val .void fp]) m (.loc (.blk b 0) fp) m
+  -- Floating compound assignment and `++`/`--` (docs/C-SEMANTICS.md,
+  -- *Floating compound assignment and `++`/`--`*).
+  /-- Compound assignment `l op= r` with a floating computation type `ct`
+  (C11 6.5.16.2p3, 6.3.1.8): `l` is read once and converted to `ct`
+  (`tc`; exactly when the value is representable in `ct`, otherwise
+  rounded to nearest, 6.3.1.4p2: `16777217` to `float`),
+  combined with `r` (already of `ct`) by `FltArith` in `ct`'s format, and
+  the result converted back to `l`'s type (`fc`, or `toBool` to `_Bool`:
+  `fltBack`) and stored; the value is
+  the stored value (6.5.16p3). Converting back to an integer type other
+  than `_Bool` is undefined if the truncated result is out of range, a NaN
+  or an infinity (6.3.1.4p1, `Conv.fltToInt`): `int i = 0; i += 3e9;`; to
+  `_Bool` it is a comparison with 0, always defined (6.3.1.2). Where `FltArith`
+  permits several results and some of them do not convert back, the step
+  is undefined although others take it (`RedUB.fcompoundBack`). The read
+  of `l` takes part in the conflict check, and the store in the write
+  check, as for `compound`. -/
+  | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
+      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
+      NoConflict [f₁ ++ [⟨false, b, off, c.size, false⟩], f₂] → m.Load c al p b off m₁ x →
+      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
+      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ →
+      Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₄
+  /-- `++`/`--` on a floating lvalue (C11 6.5.2.4, 6.5.3.1): `l op= 1`
+  (6.5.3.1p2, 6.5.2.4p2), computed in `l`'s own type, so in its format:
+  the value plus or minus `1.0` (`fltOne`), by `FltArith`, and stored. A
+  prefix operator's value is the new value, a postfix one's the old,
+  bit for bit. The floating arithmetic is total (F.3: with
+  `double d = DBL_MAX;`, `d++` stores `DBL_MAX`; with `d = INFINITY`,
+  `d--` stores `INFINITY`), and there is no conversion back, so no result
+  of `FltArith` is undefined (a signalling NaN may become any value,
+  F.2.1); the update is undefined only through the access (an
+  indeterminate value, an unsequenced write clash). The
+  update is unsequenced with the side effects of the operand, as for
+  `incDec`. -/
+  | fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x f r m₂} : l.ty.quals.volatile = false →
+      accessOf X.L.target l.ty = some (c, al) → arithFltOf X.L.target k = some f →
+      m.Load c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
+      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false⟩ →
+      Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
+        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₂
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
@@ -681,9 +725,12 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome
-  | .compoundAssign _ k l _ ct _ _ _, _ | .incDec _ _ l k ct _, _ =>
-      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (arithIntOf k).isSome ∧
-        (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc
+  | .compoundAssign o k l _ ct tc fc _, _ =>
+      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (((arithIntOf k).isSome ∧
+        (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltCompoundInSlice T o k l.ty.ty ct.ty tc fc)
+  | .incDec _ _ l k ct _, _ =>
+      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (((arithIntOf k).isSome ∧
+        (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltIncDecInSlice T k l.ty.ty ct.ty)
   | _, _ => False
 
 /-- A redex of the slice with every operand evaluated. If it has no `Red`
@@ -714,11 +761,30 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   pointer's bytes, then an overflowing `+=` or `++`), `Red.ptrCompound`,
   `Red.ptrIncDec` (a pointer read from bytes that are not one pointer's,
   whose provenance depends on the placement, then out-of-bounds
-  arithmetic), `Red.load` itself (a `_Bool` read of a pointer's byte, a
+  arithmetic), `Red.fcompound` (an `int` read of a pointer's bytes, then
+  a `+= 4.0` whose sum leaves `int`'s range for some placements), `Red.load` itself (a `_Bool` read of a pointer's byte, a
   non-value representation for some placements) and the conversions
   (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
   | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
+  -- Floating compound assignment (docs/C-SEMANTICS.md, *Floating compound
+  -- assignment and `++`/`--`*).
+  /-- A floating compound assignment some permitted result of whose
+  operation does not convert back to `l`'s type is undefined, even if
+  another result does and `Red.fcompound` takes it: the result is the
+  implementation's choice (`FltArith`), not the program's, as for
+  placements (docs/design/FLOATS.md, *The compound step's undefined
+  branches*). `int i = 0; i += x;` with `x` a signalling NaN: the sum may
+  be `0.0`, which converts back, or a NaN, which does not (6.3.1.4p1,
+  C11 4p2). Only for a node of the slice (`FltCompoundInSlice`): a
+  conversion back outside the slice has no result for any value, and
+  the node is stuck, not undefined. -/
+  | fcompoundBack {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
+      FltCompoundInSlice X.L.target o k l.ty.ty ct.ty tc fc →
+      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → m.Load c al p b off m₁ x →
+      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
+      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →
+      RedUB X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

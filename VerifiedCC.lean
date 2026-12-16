@@ -103,6 +103,7 @@ import VerifiedCC.Proof.Linearise.Ok
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Lower.SliceRefs
+import VerifiedCC.Proof.WellTyped.Program
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt
@@ -310,8 +311,12 @@ import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
+import VerifiedCC.C.SemTestsVolRMW
+import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsCompLit
 import VerifiedCC.C.SemTestsCompLitFrontend
+import VerifiedCC.C.SemTestsFltCompound
+import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests

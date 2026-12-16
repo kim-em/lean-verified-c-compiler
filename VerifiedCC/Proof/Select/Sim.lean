@@ -200,10 +200,28 @@ theorem itemOK_lift {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : Lis
     obtain ⟨i, s', hpl, hr⟩ := hm l t' hs
     exact ⟨i, s', by simpa using Plus.step hstep hpl.star, hr⟩
 
+theorem selCopy_ne_nil (rd rs t : Mx.VReg) (n : Nat) : selCopy rd rs t n ≠ [] := by
+  unfold selCopy
+  split
+  · simp
+  · rename_i hn
+    intro h
+    obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.1 h
+    have e1 : n / 8 = 0 := by
+      cases hq : n / 8 with
+      | zero => rfl
+      | succ q => rw [hq] at h1; simp [selPieces] at h1
+    have e2 : n % 8 = 0 := by
+      cases hq : n % 8 with
+      | zero => rfl
+      | succ q => rw [hq] at h2; simp [selPieces] at h2
+    omega
+
 theorem selInstr_ne_nil (i : IR.Instr) : selInstr i ≠ [] := by
   cases i with
   | call dst f sig args => cases f <;> simp [selInstr]
   | intToPtr x e => simp only [selInstr]; split <;> simp
+  | copy d s n => simp only [selInstr]; intro h; exact selCopy_ne_nil _ _ _ n (List.append_eq_nil_iff.1 h).2
   | _ => simp [selInstr]
 
 /-- An instruction other than a call. -/

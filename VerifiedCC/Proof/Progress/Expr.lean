@@ -76,7 +76,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | member => exact .loc
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
-  | ptrIncDec | builtin | overflow | memcpy | memcpyZero => exact .val
+  | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
   | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk
   | litPick | litZero | litDone => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
   | litStore => exact .val
@@ -122,6 +122,9 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | litZero _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litZeroSplit _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litStore _ _ _ _ _ hst => exact initialise_pres hst
+  | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
+    exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
+  | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses
@@ -153,6 +156,19 @@ theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (
   cases hv with
   | load hv => exact h.not_volLoad hv
   | store hv => exact h.not_volAssign hv
+
+/-- Nor a volatile read-modify-write: `NodeInSlice` asks the lvalue of
+a compound assignment or `++`/`--` to be non-volatile. -/
+theorem GR.not_volRMW {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : GR L a r)
+    (hv : VolRMW L.target r m evs r' m') : False := by
+  cases hv with
+  | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv =>
+    cases h with
+    | op hn =>
+      rcases hn with hn | ⟨_, _, _, hn, -⟩ | ⟨_, _, hn⟩
+      · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
+      · cases hn
+      · cases hn
 
 theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target r) : False := by
   unfold VolRedex at hv

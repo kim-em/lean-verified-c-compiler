@@ -26,6 +26,7 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | `ptrToInt` | `Conv.ptrToInt` |
 | `intToPtr` | `Conv.intToPtr` |
 | `ptrTruth` | `C.truth` (`Red.logNot`, `Step.iteV`) |
+| `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
 
 An instruction other than a call with no step is undefined behaviour
 (the languages' `instrUB` rules), as a redex of the C semantics with no
@@ -114,6 +115,25 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   undefined for a pointer to a dead object. -/
   | ptrTruth {x p m v b} : p.eval X ρ = some v → truth m v = some b →
       InstrStep X ρ (.ptrTruth x p) m (ρ.set ⟨_, x⟩ (.int (if b then 1 else 0))) m
+  /-- `*d := *s` for `n` bytes (C17 7.24.2.1; `Red.memcpy`, the same
+  conditions on the same memory): both pointers reach `n` bytes of a live
+  object, the destination's writable, the two ranges disjoint; the bytes
+  are copied as abstract bytes. -/
+  | copy {d s m pd ps bd od bs os blkd blks} {n : Nat} : 0 < n → d.eval X ρ = some (.ptr pd) →
+      s.eval X ρ = some (.ptr ps) →
+      Mem.Resolve m (m.norm pd) n 1 bd od → Mem.Resolve m (m.norm ps) n 1 bs os →
+      m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
+      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od) →
+      InstrStep X ρ (.copy d s n) m ρ
+        (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
+  /-- `*d := *s` for 0 bytes (`Red.memcpyZero`, the same conditions):
+  both pointers valid arguments (`Mem.ZeroArg`, into or just past a live
+  object), the destination's object writable; no byte is accessed, so the
+  memory is unchanged and no ambiguous pointer is committed. -/
+  | copyZero {d s m pd ps bd bs blkd} : d.eval X ρ = some (.ptr pd) → s.eval X ρ = some (.ptr ps) →
+      Mem.ZeroArg m (m.norm pd) bd → Mem.ZeroArg m (m.norm ps) bs →
+      m.blocks bd = some blkd → blkd.isWritable →
+      InstrStep X ρ (.copy d s 0) m ρ m
 
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
 `Expr.eval`, every instruction other than a call by `InstrStep`.

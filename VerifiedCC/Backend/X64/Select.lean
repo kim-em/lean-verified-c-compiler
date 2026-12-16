@@ -39,7 +39,10 @@ Pointer operations are integer ones: `ptrAdd` a 64-bit multiply and add,
 `ptrCmp` an unsigned `setcc`, `ptrDiff` the exact distance divided by the
 scale rounding down, by unsigned 64-bit operations that never fault,
 `ptrToInt` a `mov` at the integer's width, `intToPtr` a `movx` by the
-integer's signedness, `ptrTruth` a `setcc ne` against 0.
+integer's signedness, `ptrTruth` a `setcc ne` against 0, `copy` a
+`mov` from the source and a `store` to the destination for every eight
+bytes, then for every byte left (`selCopy`; a `mov` to a scratch
+register for 0 bytes).
 Calls are `Mx.call` (direct) and `Mx.callInd`; slot `alloc` and `free`
 have no code.
 
@@ -185,6 +188,22 @@ def selDst : Option ATemp → Option (Bits × Mx.VReg)
   | none => none
   | some ⟨t, x⟩ => some (Mx.width t, tempReg x)
 
+/-- Copy `q` pieces of width `w` from `[rs + o]` to `[rd + o]` and up
+through the scratch register `t` (`Cfg.copyPieces`). -/
+def selPieces (w : Bits) (rd rs t : Mx.VReg) : Nat → Nat → List Mx.Instr
+  | _, 0 => []
+  | o, q + 1 => .mov w t (.mem { base := .reg rs, disp := o }) ::
+      .store w { base := .reg rd, disp := o } (.reg t) :: selPieces w rd rs t (o + w.bytes) q
+
+/-- Copy `n` bytes from `[rs]` to `[rd]` through `t`, in the order of the
+flat semantics (`Cfg.copyBytes`): eight bytes at a time while at least
+eight remain, then one at a time. A copy of 0 bytes is a `mov` of `rd`
+into `t`, which changes nothing but the scratch register, so that no
+instruction's tile is empty. -/
+def selCopy (rd rs t : Mx.VReg) (n : Nat) : List Mx.Instr :=
+  if n = 0 then [.mov .b64 t (.reg rd)]
+  else selPieces .b64 rd rs t 0 (n / 8) ++ selPieces .b8 rd rs t (8 * (n / 8)) (n % 8)
+
 /-- The tile of an instruction. -/
 def selInstr : Instr → List Mx.Instr
   | .set (t := t) x e =>
@@ -236,6 +255,10 @@ def selInstr : Instr → List Mx.Instr
   | .ptrTruth x p =>
       let (ip, rp, _) := toReg (selExpr p 0)
       ip ++ [.setcc .b64 .ne (tempReg x) rp (.imm 0)]
+  | .copy d s n =>
+      let (id, rd, k₁) := toReg (selExpr d 0)
+      let (is, rs, k₂) := toReg (selExpr s k₁)
+      id ++ is ++ selCopy rd rs (tmpReg k₂) n
   | .call dst (.direct f) _ args =>
       let (ia, rs, _) := selArgs args 0
       ia ++ [.call f rs (selDst dst)]

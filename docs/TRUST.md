@@ -259,9 +259,32 @@ for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
 InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
 from `TotalIntakeStatement`. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
-nothing of alignments), is now `Bounds`'s (`bounds.align`). A further
-gap is known and filed: `Slice` checks the declarations its own
-references reach, `Typed` those of `C.usedSyms`.
+nothing of alignments), is now `Bounds`'s (`bounds.align`). Proved so
+far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
+`WellTyped` and `InSlice` (`Proof.WellTyped.typed_of_funcs`: distinct
+symbols, positive sizes of the objects it defines or uses, the prototypes
+and slice signatures of the declarations it uses), whose premise is
+that each function definition has the facts of `Typed.func`; what is left
+is that premise, and `Scoped`. On the notion of "used" (part 2 of
+the issue), the coverage is one way: `Slice` checks the declarations its
+own references reach, and those references include `C.usedSyms`, the
+notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
+inclusion, for a unit in the slice: on a refused unit the slice's walk
+may stop at an unsupported expression before reaching its operands).
+The converse fails and need not hold: in `extern int g; _Bool b = &g;`
+the slice sees `g` in the typed initializer, but the flattened
+initializer is the byte `1`, so the lowered unit has no reference to
+`g` and `g` is not in `C.usedSyms` (C still uses `g`, and C17 6.9p5
+still asks for its definition somewhere in the program); the slice
+then checks a declaration the lowering does not reference, which only
+refuses more. The judgement admits an lvalue whose value is
+discarded without its lvalue conversion (an expression statement, a
+`for` loop's first or third clause, a comma's left operand), which `Typed` has
+no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
+more forms the judgement admits and `Typed` does not (a compound
+assignment's conversion kinds, a byte swap's result type, `return e;`
+with a `void` `e`; docs/C-SEMANTICS.md, *Restrictions of the supported
+domain*; lean-c-frontend#138).
 
 **Callers of the AST API check `WellTyped` first** (PR #69, Codex round
 1). The theorems are about the semantics of the AST they are given, but
