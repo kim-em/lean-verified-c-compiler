@@ -991,5 +991,6 @@ theorem fenv_pragma_floats_rejected :
 (`Pragma.words`): any white space between them. -/
 theorem fenv_pragma_words :
     (isFenvAccess "STDC\tFENV_ACCESS ON", isFenvAccess "  STDC   FENV_ACCESS ON", isFenvAccess "STDC FENV_ACCESS",
-      isFenvAccess "STDC FP_CONTRACT ON", isFenvAccess "STDCFENV_ACCESS ON") = (true, true, true, false, false) := by
+      isFenvAccess "STDC FP_CONTRACT ON", isFenvAccess "STDCFENV_ACCESS ON", isFenvAccess "STDC FENV_ACCESSORY ON") =
+      (true, true, true, false, false, false) := by
   decide +kernel

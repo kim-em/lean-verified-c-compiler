@@ -3599,9 +3599,11 @@ review added `fl3b-fenv-words` (the pragma is recognised by the
 frontend's words, whatever white space separates them;
 `fl3b-fenv-pragma` got its new hunk) and `fl3b-typed-pin` (the typing
 facts' pin, beside the intake's), run once with `fl3b-fenv-pragma`: all
-killed.
+killed. Its third added `fl3b-fenv-whole` (the second word whole) and
+gave `fl3b-fenv-words` a new hunk; both run once and killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `fl3b-fenv-words` | Frontend/Slice | isFenvAccess: the words must be separated by one space, so a tab passes | tests/lean/IntakeTests `fenv_pragma_words` | the tab `#guard` |
+| `fl3b-fenv-words` | Frontend/Slice | isFenvAccess: the separators between the words are not skipped, so runs of spaces pass | tests/lean/IntakeTests `fenv_pragma_words` | |
+| `fl3b-fenv-whole` | Frontend/Slice | isFenvAccess: a second word that only begins with `FENV_ACCESS` is taken for it | tests/lean/IntakeTests `fenv_pragma_words` | |
 | `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |

@@ -1758,12 +1758,16 @@ def dropSeps : List Char → List Char
   | [] => []
 
 /-- The pragma's text is `STDC FENV_ACCESS …` in the frontend's words
-(`Pragma.words`: any separators before and between the two words). A
-second word that only begins with `FENV_ACCESS` is taken for it too. -/
+(`Pragma.words`: any separators before and between the two words, and
+the second word whole, not `FENV_ACCESSORY`). -/
 def isFenvAccess (text : String) : Bool :=
   match dropSeps text.toList with
   | 'S' :: 'T' :: 'D' :: 'C' :: c :: rest =>
-    pragmaSep c && (dropSeps rest).take 11 == "FENV_ACCESS".toList
+    let r := dropSeps rest
+    pragmaSep c && "FENV_ACCESS".toList.isPrefixOf r &&
+      match r.drop 11 with
+      | [] => true
+      | d :: _ => pragmaSep d
   | _ => false
 
 /-- With `floats`, the file-scope `#pragma STDC FENV_ACCESS` directives

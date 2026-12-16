@@ -8722,10 +8722,15 @@ MUTATIONS += [
          test=(INTAKE_TESTS, "fenv_pragma_floats_rejected")),
     # Codex round 2 on PR #200.
     dict(id="fl3b-fenv-words",
-         what="Slice.isFenvAccess: the words must be separated by one space, so a tab passes",
+         what="Slice.isFenvAccess: the separators between the words are not skipped, so runs of spaces pass",
          file=SLICE,
-         hunks=[("    pragmaSep c && (dropSeps rest).take 11 == \"FENV_ACCESS\".toList",
-                 "    c == ' ' && rest.take 11 == \"FENV_ACCESS\".toList")],
+         hunks=[("    let r := dropSeps rest\n", "    let r := rest\n")],
+         test=(INTAKE_TESTS, "fenv_pragma_words")),
+    # Codex round 3 on PR #200.
+    dict(id="fl3b-fenv-whole",
+         what="Slice.isFenvAccess: a second word that only begins with FENV_ACCESS is taken for it",
+         file=SLICE,
+         hunks=[("      | d :: _ => pragmaSep d\n", "      | d :: _ => true\n")],
          test=(INTAKE_TESTS, "fenv_pragma_words")),
     dict(id="fl3b-typed-pin",
          what="Typed.check: the typing facts admit the floats slice (checkAt true), so a double result is accepted",

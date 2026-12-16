@@ -1507,6 +1507,32 @@ right operand first and the result back to the object's type; postfix
   ["scope []", "set itof", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "fconv", "farith VerifiedCC.IR.FBin.add",
    "fconv", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
    "farith VerifiedCC.IR.FBin.add", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ret value", "end"]
+/- A `float` lvalue computed in `double`: widened, added in binary64,
+narrowed, and the narrowed value both stored and the result
+(C17 6.3.1.8, 6.5.16.2p3). -/
+#guard bodyFlowF "float f(float x, double y) { return x += y; }" "f" =
+  ["t0 := load", "t1 := load", "t2 := fconv t1", "t3 := farith t2 t0", "t4 := fconv t3", "store t4", "ret t4"]
+
+/- The controlling expression of each loop is `ftruth` of a floating
+operand (`loopTest`). -/
+#guard (bodyShapesF "int f(double x) { while (x) x = x - 1.0; return 0; }" "f").contains "ite ftruth(t)"
+#guard (bodyShapesF "int f(double x) { do x = x - 1.0; while (x); return 0; }" "f").contains "ite ftruth(t)"
+#guard (bodyShapesF "int f(double x) { for (; x; x = x - 1.0) ; return 0; }" "f").contains "ite ftruth(t)"
+
+/-- The initial data of global `g` of a source of the floats slice,
+lowered at `floats`. -/
+def globalInitF (src : String) (g : String) : Option (Array Ast.DataItem) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => (u.globals.find? (·.name.name == g)).bind (·.init)
+    | .error _ => none
+
+/- A global's floating initialiser keeps its bits: `-0.0` in binary64 and
+the least binary32 subnormal. -/
+#guard (globalInitF "double g = -0.0;" "g").map (·.toList) = some [.float64 0x8000000000000000]
+#guard (globalInitF "float g = 0x1p-149f;" "g").map (·.toList) = some [.float32 0x00000001]
+
 /- Postfix `++` returns the value loaded, prefix `++` the sum stored
 (C17 6.5.2.4p2, 6.5.3.1p2); `x += g()` loads `x` after the call, as the
 integer compound assignment does (the call may store to `x`). -/

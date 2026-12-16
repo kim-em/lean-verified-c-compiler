@@ -263,9 +263,13 @@ admit floating scalars (docs/design/FLOATS.md, *Status (floats PR
 the `false` instances: the pin lives in the two definitions
 `Slice.check := checkAt false` and `Typed.check := checkAt false`, which
 are what to read to know whether floats are in the accepted language
-(they are not). Both flip to `true` when floats join it; either alone
-leaves floating units refused, by the other (`Compile.sourceCheck` runs
-both). The mutation `fl3b-slice-pin` flips `Slice.check`, killed by
+(they are not). Both flip to `true` when floats join it. They are not
+redundant: flipping `Typed.check` alone leaves every floating unit
+refused by `Slice.check`, but flipping `Slice.check` alone admits
+floating objects that no typing fact sees, such as an unused
+`float g = 1.0f;` (`Typed` checks a global's size, not its type, and
+`Lower.unit` copies its flattened bytes); `Compile.sourceCheck` runs
+both. The mutation `fl3b-slice-pin` flips `Slice.check`, killed by
 `IntakeTests.float_unit_rejected`, and `fl3b-typed-pin` flips
 `Typed.check`, killed by `LowerTests.typed_check_pin`. The `true` arms are in the statements'
 dependencies (through `checkAt`), but `checkAt false` never takes them;
