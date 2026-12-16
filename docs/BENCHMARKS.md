@@ -369,7 +369,7 @@ compiled).
 
 The workloads above are outside the slices `lean-cc` compiles today, so
 milestone 7 (docs/design/SSA.md) tracks its passes on the test corpus
-instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--cc PATH]
+instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
 [--corpus DIR] [--out FILE]` (build the compiler first with `lake build
 lean-cc`; the script measures whatever binary is there) compiles every C
 source under `tests/` (except `tests/out`, `tests/intake/reject` and the
@@ -404,8 +404,11 @@ follows it; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
 its end, or that `ld -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
-reading; timing medians that cannot be computed; repetitions that
-disagree). An object must also have the ELF64 header size, 64. The compiler runs with an empty
+reading; timing medians that cannot be computed; a compilation still
+running after `--timeout` seconds (default 600; the compiler's process
+group is killed and the run goes on); repetitions that disagree). A
+missing include fails a file whatever the exit status. A corpus whose
+`tests/` is a symbolic link is refused (exit 2). An object must also have the ELF64 header size, 64. The compiler runs with an empty
 standard input, so a compiler wrapper that reads it cannot consume the
 corpus list. A
 run with a failed file prints its diagnostics and exits 1, so a crash

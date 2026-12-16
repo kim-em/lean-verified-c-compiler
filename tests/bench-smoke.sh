@@ -657,6 +657,21 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/badsort.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'timing medians' < "$cb/badsort.err" \
     && pass "codegen-baseline: a failed median computation fails the file and the run" \
     || fail "codegen-baseline with a failing sort (rc=$rc)"
+  # A missing include is a failure even when the compiler exits 0.
+  stub incl0 "echo 'x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun incl0 --seeds 0 --reps 1 --out "$cb/incl0.tsv" 2> "$cb/incl0.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/incl0.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'missing include' < "$cb/incl0.err" \
+    && pass "codegen-baseline: a missing include fails the file even when the compiler exits 0" \
+    || fail "codegen-baseline accepted a missing include with exit 0 (rc=$rc)"
+  # A compiler that hangs on one source is killed, with its process group,
+  # and the run goes on to the others.
+  stub hang "case \$PWD in */sub) sleep 60 ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; start=$SECONDS
+  cbrun hang --seeds 0 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
+  [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 30 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
+    && grep -q $'^tests/sub/b.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/a.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
+    && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
+    || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
   # A compiler that reads its standard input must not consume the corpus list.
   stub stdin "cat > /dev/null; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun stdin --seeds 1 --reps 1 --out "$cb/stdin.tsv" 2> /dev/null || rc=$?
@@ -827,7 +842,13 @@ tx="$cb/tabcorpus"; mkdir -p "$tx/tests"; echo 'int main(void) { return 0; }' > 
 rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$tx" --seeds 0 --reps 1 --out "$cb/tab.tsv" 2> "$cb/tab.err" || rc=$?
 [ $rc -eq 2 ] && has 'contains a tab' < "$cb/tab.err" \
   && pass "codegen-baseline: a corpus path with a tab is refused" || fail "codegen-baseline with a tab in a path (rc=$rc)"
-for a in "--seeds x" "--seeds -1" "--seeds 9223372036854775808" "--seeds 100001" "--reps 0" "--reps 1001" "--reps" "--bogus 1"; do
+# A corpus whose tests/ is a symbolic link (find would not follow it): refused.
+lx="$cb/linkcorpus"; mkdir -p "$lx" "$cb/linktarget/tests"; echo 'int main(void) { return 0; }' > "$cb/linktarget/tests/a.c"
+ln -sfn "$cb/linktarget/tests" "$lx/tests"
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$lx" --seeds 0 --reps 1 --out "$cb/link.tsv" 2> "$cb/link.err" || rc=$?
+[ $rc -eq 2 ] && has 'symbolic link' < "$cb/link.err" \
+  && pass "codegen-baseline: a corpus whose tests/ is a symbolic link is refused" || fail "codegen-baseline with a linked tests/ (rc=$rc)"
+for a in "--seeds x" "--seeds -1" "--seeds 9223372036854775808" "--seeds 100001" "--reps 0" "--reps 1001" "--reps" "--timeout 0" "--timeout x" "--timeout 86401" "--timeout" "--bogus 1"; do
   rc=0; cbrun reject $a --out "$cb/bad.tsv" > /dev/null 2>&1 || rc=$?
   [ $rc -eq 2 ] && pass "codegen-baseline: '$a' is refused" || fail "codegen-baseline accepted '$a' (rc=$rc)"
 done

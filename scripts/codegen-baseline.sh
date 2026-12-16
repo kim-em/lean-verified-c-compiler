@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
-# codegen-baseline.sh [--reps N] [--seeds N] [--cc PATH] [--corpus DIR] [--out FILE]:
+# codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--out FILE]:
 # code size and compile time of lean-cc on the test corpus
 # (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*;
 # docs/design/SSA.md, *The baseline*). Build the compiler first with
@@ -62,15 +62,17 @@ corpus=$root
 cc="$root/.lake/build/bin/lean-cc"
 reps=3
 seeds=50
+timeout=600
 out=
-usage() { echo "usage: $0 [--reps N] [--seeds N] [--cc PATH] [--corpus DIR] [--out FILE]" >&2; exit 2; }
+usage() { echo "usage: $0 [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--out FILE]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --reps|--seeds|--cc|--corpus|--out) [ $# -ge 2 ] || usage ;;
+    --reps|--seeds|--timeout|--cc|--corpus|--out) [ $# -ge 2 ] || usage ;;
   esac
   case "$1" in
     --reps) reps=$2; shift 2 ;;
     --seeds) seeds=$2; shift 2 ;;
+    --timeout) timeout=$2; shift 2 ;;
     --cc) cc=$2; shift 2 ;;
     --corpus) corpus=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
@@ -82,11 +84,16 @@ case "$reps" in ''|*[!0-9]*|???????*) echo "--reps: not a number from 1 to 1000:
 case "$seeds" in ''|*[!0-9]*|???????*) echo "--seeds: not a number from 0 to 100000: $seeds" >&2; exit 2 ;; esac
 [ "$((10#$reps))" -ge 1 ] && [ "$((10#$reps))" -le 1000 ] || { echo "--reps: not a number from 1 to 1000: $reps" >&2; exit 2; }
 [ "$((10#$seeds))" -le 100000 ] || { echo "--seeds: not a number from 0 to 100000: $seeds" >&2; exit 2; }
-reps=$((10#$reps)); seeds=$((10#$seeds))
+case "$timeout" in ''|*[!0-9]*|??????*) echo "--timeout: not a number of seconds from 1 to 86400: $timeout" >&2; exit 2 ;; esac
+[ "$((10#$timeout))" -ge 1 ] && [ "$((10#$timeout))" -le 86400 ] || { echo "--timeout: not a number of seconds from 1 to 86400: $timeout" >&2; exit 2; }
+reps=$((10#$reps)); seeds=$((10#$seeds)); timeout=$((10#$timeout))
 case "$cc" in /*) ;; *) cc="$PWD/$cc" ;; esac
 [ -x "$cc" ] || { echo "$cc: not built; run lake build lean-cc" >&2; exit 1; }
 command -v ld > /dev/null || { echo "ld: not found (each object is checked with ld -r)" >&2; exit 2; }
 [ -d "$corpus/tests" ] || { echo "$corpus/tests: no such directory" >&2; exit 2; }
+# find does not follow a starting point that is a symbolic link, so a
+# linked tests/ would give an empty corpus: refused.
+[ ! -L "$corpus/tests" ] || { echo "$corpus/tests: a symbolic link (not followed; give its target as --corpus's tests/)" >&2; exit 2; }
 corpus=$(cd "$corpus" && pwd)   # absolute: each compilation runs in its source's directory
 
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/codegen-baseline.XXXXXX")
@@ -122,16 +129,31 @@ while [ "$s" -le "$seeds" ]; do
   s=$((s + 1))
 done
 
-# run.py DIR ERR CMD...: runs CMD in DIR with stdin empty (not the corpus
-# list the loop reads), stdout discarded and stderr
-# to ERR, prints its wall time in ns on a monotonic clock, exits with its
-# status (128 + the signal if killed).
+# run.py DIR ERR SECS CMD...: runs CMD in DIR with stdin empty (not the
+# corpus list the loop reads), stdout discarded and stderr to ERR, prints
+# its wall time in ns on a monotonic clock, exits with its status (128 +
+# the signal if killed). After SECS seconds it kills CMD's process group
+# (CMD and the assembler or preprocessor it started), appends a line
+# `codegen-baseline: timed out after SECS s` to ERR and exits 124.
 cat > "$work/run.py" <<'PY'
-import subprocess, sys, time
-d, err, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
+import os, signal, subprocess, sys, time
+d, err, secs, cmd = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4:]
 with open(err, "w") as e:
     t = time.perf_counter_ns()
-    r = subprocess.call(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e)
+    p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
+                         start_new_session=True)
+    try:
+        r = p.wait(timeout=secs)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.wait()
+        e.flush()
+        e.write("codegen-baseline: timed out after %d s\n" % secs)
+        print(time.perf_counter_ns() - t)
+        sys.exit(124)
     print(time.perf_counter_ns() - t)
 sys.exit(r if r >= 0 else 128 - r)
 PY
@@ -243,7 +265,7 @@ while IFS= read -r f; do
     r=$((r + 1))
     rm -f "$obj" "$rep"
     rc=0
-    python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
+    python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$timeout" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" || rc=$?
     D="$diagline" awk '/^((INTERNAL )?PANIC at |uncaught exception)/ && $0 !~ ENVIRON["D"] && n < 5 { print; n++ }' \
       "$work/err" > "$work/panics"
@@ -256,12 +278,18 @@ while IFS= read -r f; do
       # reports a rejection.
       fail "lean-cc reported a bug or an infrastructure failure (exit $rc)"; grep -E -m 5 "$bug" "$work/err" >> "$work/failures"; break
     fi
+    if grep -q '^codegen-baseline: timed out after ' "$work/err"; then
+      fail "lean-cc timed out (--timeout $timeout)"; tail -n 20 "$work/err" >> "$work/failures"; break
+    fi
+    if grep -Eq ': error: .*\[cpp\.include-not-found\]$' "$work/err"; then
+      # A missing include is an error identified as such (the line's last
+      # bracket), not a warning's text that mentions it; a failure even
+      # if the compiler then exits 0.
+      fail "a missing include (exit $rc)"; grep -E -m 5 ': error: .*\[cpp\.include-not-found\]$' "$work/err" >> "$work/failures"; break
+    fi
     if [ "$rc" -ne 0 ]; then
       last=$(tail -n 1 "$work/err")
-      # A missing include is an error identified as such (the line's last
-      # bracket), not a warning's text that mentions it.
-      if [ "$rc" -eq 1 ] && ! grep -Eq ': error: .*\[cpp\.include-not-found\]$' "$work/err" \
-         && grep -Eq "$rejected" <<< "$last"; then
+      if [ "$rc" -eq 1 ] && grep -Eq "$rejected" <<< "$last"; then
         this=rejected
       else
         fail "lean-cc exited $rc"; tail -n 20 "$work/err" >> "$work/failures"; break

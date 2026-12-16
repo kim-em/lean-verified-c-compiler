@@ -486,15 +486,18 @@ has saved a value into `t` the relation fixes it, and in `t ← a;
 a ← b; b ← t` the last move must reproduce the swap. Halfway through a swap
 the output's registers match neither the source's before the edge nor
 its after, which is why the relation names the prefix. The index is the
-number of moves left, plus one if the output has still to take a split
-edge's `jmp` out of the copy block, plus one more if it has still to
-enter the copy block, so the index at the source's branch, before the
-output's branch to a split edge's block, is `|ms| + 2`. Each output
-step inside an edge lowers it by one, with no source step: the branch
-into the copy block (`|ms| + 2` to `|ms| + 1`, no move run yet), each
-move, and the copy block's `jmp`. An edge that is not split (its
-moves at the end of the predecessor) has neither extra step. When the moves are done, the source takes its edge, and
-the sequentialisation lemma closes the case: the whole of `ms`, run on
+number of moves left, plus one if the output has still to enter a
+split edge's copy block, so the index at the source's branch, before
+the output's branch to a split edge's block, is `|ms| + 1`. The output's
+branch into the copy block (`|ms| + 1` to `|ms|`, no move run yet) and
+each move lower it by one, with no source step. The output's **last
+step of the edge**, the copy block's `jmp` for a split edge, the
+predecessor's own `jmp` for an edge that is not split (its moves at
+the end of the predecessor), is matched with the source's edge
+transfer: both arrive at the successor in the same step, so the pair
+after it is at corresponding ordinary program points, and no state
+has the output at the successor while the source is still at the
+branch. At that step the sequentialisation lemma closes the case: the whole of `ms`, run on
 `ρ'`, gives `ρ'` updated by the parallel assignment except at `t` (by
 induction on the algorithm's steps, with the invariant "every pending
 copy's source holds its original value, or `t` holds it"). Emission's edge buffer (`SCtx.edgeMoves`) then only ever
@@ -798,7 +801,13 @@ state by `Select.correct`'s simulation relation (`Proof/Select/Rel.lean`:
 the same memory, the activation's and the suspended frames'
 reservations equal (`ARel.reserved`, `StkRel.reserved`, so a load or a
 store that the flat semantics allows is not refused by `Mx.exec` as
-touching a reserved address, nor the reverse), the same layout) and
+touching a reserved address, nor the reverse), the same layout, the
+same heap (`ARel.heap`) and the same write permissions: `Mx.exec`
+refuses a store by the machine unit's symbol metadata and heap
+(`Mx.writable`), the flat semantics by `Cfg.writableB`, and
+`writable_select` (`Proof/Select/Syms.lean`) equates them on selected
+units, so a store or a copy that the flat semantics allows is allowed
+by `Mx.exec` and the rule's memory effect is the flat one) and
 in which each hole's bound **operand** evaluates to the hole's flat
 value at its IR width: a hole's operand is what its own tiling
 returned (`Res`), an immediate (`Opnd.imm`, which evaluates to its bit
