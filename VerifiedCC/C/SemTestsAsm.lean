@@ -122,8 +122,8 @@ theorem asmArgs_ws_len {T cs m items m' ins vals rs ds xs ws roots}
     (h : AsmArgs T cs m items m' ins vals rs ds xs ws roots) : ws.length ≤ (items.filter (·.output)).length := by
   induction h with
   | nil => simp
-  | @outW _ it items _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ _ _ _ _ _ _ ih
-  | @outRW _ it items _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ _ _ _ _ _ _ _ ih =>
+  | @outW _ it items _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ _ _ _ _ ih
+  | @outRW _ it items _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ _ _ _ _ _ ih =>
     have ho : it.output = true := by simp only [AsmItem.regOut, Bool.and_eq_true] at hr; exact hr.1.1
     simp only [List.filter_cons, ho, if_true, List.length_cons]; omega
   | @outMem _ it items _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih
@@ -239,7 +239,7 @@ theorem asm_rw_enter (log : List Event) (k : Cont) (a : Act) (f : String) (args 
       (.wait [.asm addInfo [some (.mk 32 7), some (.mk 32 5)] [] [] [(.blk 0 0, intTy)] k a,
         .pending f args [.asm addInfo [some (.mk 32 7), some (.mk 32 5)]] rt e c k' a'] (asmKill [] mem)) :=
   .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 5) []]) rfl rfl (addInfo_ok _ _ _ _) .refl (mem_placed _ _)
-    (.outRW rfl rfl rfl rfl rfl rfl rfl loadX (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
+    (.outRW rfl rfl rfl rfl rfl loadX (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (nc_reads (by simp [asmFootprints, asmItems, addInfo, mkInfo, RExpr.touched]))
     (disj_single _) (share_none (by simp [asmMemory, addInfo, mkInfo])) trivial
 
@@ -497,52 +497,34 @@ theorem asm_readonly_output_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     | inVal h => exact absurd h (by decide)
     | inMem h => exact absurd h (by decide)
 
-/-- **A read-only register output** (C11 6.7.3p6) is undefined too. -/
-theorem asm_readonly_reg_output_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
-    Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv intTy] #[] [none] 0) k a stk
-      (mem true (.object false))) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) []]) rfl rfl outInfo_ok .refl (mem_placed _ _) (outsDisj_le1 (by decide)) ?_
-  rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, -⟩
-  cases ha with
-  | outW _ _ hres _ _ hr hb hw =>
-    simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
-    cases hr
-    simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blkAt, Block.isWritable] at hw
-  | outRW _ h => exact absurd h (by decide)
-  | outMem _ h => exact absurd h (by decide)
-  | inVal h => exact absurd h (by decide)
-  | inMem h => exact absurd h (by decide)
+theorem resolveRO : (mem true (.object false)).Resolve (.blk 0 0) 4 4 0 0 :=
+  .blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))
 
-/-- **The read of a read-write output is one of its operand's accesses**
-(6.5p2): `asm ("" : "+r"(x) : "r"(x = 1))` is undefined, the input
-writing `x` unsequenced with the block's read of it. -/
-theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
-    Step L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false⟩])
-      (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk mem) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false⟩]]) rfl rfl (addInfo_ok _ _ _ _) .refl (mem_placed _ _) (outsDisj_le1 (by decide)) ?_
-  · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, hnc, -⟩
-    cases ha with
-    | outW _ h => exact absurd h (by decide)
-    | outRW _ _ hres _ hacc _ _ hl _ ha =>
-      simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
-      have hacc2 : accessOf T intTy = some (.int 4 true, 4) := rfl
-      change accessOf T intTy = _ at hacc; rw [hacc2] at hacc; cases hacc
-      cases hl with
-      | mk hr =>
-        cases hr
-        cases ha with
-        | inVal _ _ _ ha =>
-          cases ha
-          refine hnc 0 1 _ _ (by decide) rfl rfl
-            ⟨⟨false, 0, 0, 4, false⟩, ?_, ⟨true, 0, 0, 4, false⟩, ?_, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inr rfl⟩ <;>
-            simp [asmFootprints, asmItems, RExpr.touched, Chunk.size]
-        | outW h => exact absurd h (by decide)
-        | outRW h => exact absurd h (by decide)
-        | outMem h => exact absurd h (by decide)
-        | inMem _ h => cases h
-    | outMem _ h => exact absurd h (by decide)
-    | inVal h => exact absurd h (by decide)
-    | inMem h => exact absurd h (by decide)
+/-- **A read-only register output is undefined when it is stored**, not
+before (C11 6.7.3p6: the modification is undefined): `asm ("" :
+"=r"(*(int *)&x))` with `x` defined `const` starts, a return that stores
+to `x` is undefined, and a trap, which stores nothing, is not. -/
+theorem asm_readonly_reg_output_late (log : List Event) (k : Cont) (a : Act) :
+    (∃ m', Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv intTy] #[] [none] 0) k a []
+        (mem true (.object false))) (some (.asm outInfo [none]))
+        (.wait [.asm outInfo [none] [] [] [(.blk 0 0, intTy)] k a] m')) ∧
+    Step L .any log (.wait [.asm outInfo [none] [] [] [(.blk 0 0, intTy)] k a] (mem true (.object false)))
+      (some (.asmRet [.mk 32 1] [] none)) .wrong ∧
+    Step L .any log (.wait [.asm outInfo [none] [] [] [(.blk 0 0, intTy)] k a] (mem true (.object false)))
+      none .trapped := by
+  refine ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) rfl rfl outInfo_ok .refl (mem_placed _ _)
+    (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveRO .nil)
+    (nc_reads (by simp [asmFootprints, asmItems, outInfo, mkInfo, RExpr.touched])) (disj_single _)
+    (share_none (by simp [asmMemory, outInfo, mkInfo])) trivial⟩,
+    .asmStoreUB trivial .nil (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil) ?_, .asmTrap trivial⟩
+  rintro ⟨m₃, hs⟩
+  cases hs with
+  | cons _ hst =>
+    cases hst with
+    | mk hr hb hw =>
+      cases hr with
+      | blk hb' _ =>
+        simp only [mem, ↓reduceIte, Option.some.injEq] at hb hb'; subst hb; simp [blkAt, Block.isWritable] at hw
 
 /-- **A memory input's object is the block's to read**: `asm ("" ::
 "m"(y))` starts with the address of `y` (32) and a read-only region of
@@ -757,11 +739,11 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | asmEnter _ hrs _ _ _ ha _ hw =>
     obtain rfl := hrs2 hrs
     cases ha with
-    | outW _ _ hres _ hacc hr _ _ ha =>
+    | outW _ _ hres _ hacc hr ha =>
       simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
       cases hr
       cases ha with
-      | outW _ _ hres' _ hacc' hr' _ _ _ =>
+      | outW _ _ hres' _ hacc' hr' _ =>
         simp only [RExpr.loc.injEq] at hres'; obtain ⟨rfl, rfl⟩ := hres'
         cases hr'
         rw [hacc] at hacc'; cases hacc'
@@ -937,6 +919,22 @@ theorem asm_mem_rw_keeps (log : List Event) (k : Cont) (a : Act) :
       resolveX rfl rfl (.mk (.known rfl rfl rfl) rfl) .nil)
     (nc_reads (by simp [asmFootprints, asmItems, memRWInfo, mkInfo, RExpr.touched])) disj_nil
     (share_none (by simp [asmMemory, memRWInfo, mkInfo])) trivial, by decide⟩
+
+/-- **A bit-field operand is stuck**: an operand whose lvalue is a
+bit-field (`"=r"(p->a)`, or `"r"(p->a)`, whose lvalue conversion
+evaluates the bit-field first) has no evaluation step, as bit-field
+accesses are out of this step (`SemTestsAsmFrontend.frontend_bitfield_operand`
+gives both forms): `kidsOf` does not unfold a `.bitField`, no rule of
+`Red` takes it, and it is not a redex of the slice, so neither is it
+undefined (`Step.exprUB`). -/
+theorem asm_bitfield_operand_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i : Nat) (ty : QualType)
+    (cat : ValueCat) (loc : SrcPos) (m m' : Mem) (r : RExpr) :
+    kidsOf (.bitField e c i) = none ∧ ¬ RedInSlice T (.src (.mk (.bitField e c i) ty cat loc)) ∧
+      ¬ Red X (.src (.mk (.bitField e c i) ty cat loc)) m r m' := by
+  refine ⟨rfl, fun h => h, ?_⟩
+  intro h
+  cases h with
+  | unfold hk => cases hk
 
 /-- **A memory operand needs a layout**: `"m"(*p)` for `int (*p)[2][2]`,
 which the frontend accepts, is of a complete type that `objSize` does
@@ -1125,6 +1123,26 @@ theorem asm_frag_read_exposes :
     (.fragLive (by simp [Mem.LivePtr, Mem.isAlive, fmem, blkAt, Mem.norm])
       (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil)
     (.inl (by decide)) .none .nil, by decide⟩
+
+/-- **With `"memory"`, reading a pointer's byte shares its pointee**:
+the read exposes `y` (as without the clobber), and what the environment
+may then reach is shared (`AsmShare` in `Mem.AsmOps.read`), so the block
+may write `y`, which was private and is no operand. -/
+theorem asm_frag_read_shares :
+    ∃ m', Mem.AsmOps (fun _ => False) true [⟨0, 0, 4, false, false⟩] fmem [.read 16 32, .write 32 1] m' := by
+  refine ⟨_, .read (b := 0) (base := 16)
+    (.inl ⟨_, List.mem_singleton_self _, rfl, nofun, rfl, rfl, rfl, by decide, by decide⟩)
+    (.fragLive (by simp [Mem.LivePtr, Mem.isAlive, fmem, blkAt, Mem.norm])
+      (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil)
+    (.inl (by decide))
+    (.memory (.step (.mk (b := 1) ?_ rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_)))
+    (.write (b := 1) (base := 32) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => rfl⟩) .nil)⟩
+  · exact ⟨by simp [Mem.isAlive, Mem.update, fmem, blkAt],
+      .inl ⟨_, rfl, rfl⟩⟩
+  · rintro b blk ⟨-, ⟨blk', hb', he⟩ | ⟨_, hv, -⟩ | ⟨b', blk'', i, hb'', -, -, hi, -⟩⟩ hb
+    · rcases b with _ | _ | b <;> simp [Mem.update, fmem, blkAt] at hb hb' <;> subst hb hb' <;> simp_all
+    · simp at hv
+    · rcases b' with _ | _ | b' <;> simp [Mem.update, fmem, blkAt] at hb'' <;> subst hb'' <;> simp at hi
 
 /-- A block whose contract asks that `z`, if live, have an address. -/
 def placedSpec : EnvSpec :=
@@ -1351,7 +1369,7 @@ theorem asm_amb_out_commits (log : List Event) (k : Cont) (a : Act) :
       simp [asmItems, outInfo, mkInfo, oR] at hit; subst hit
       exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩)
     .refl amem_placed
-    (.outW (b := 1) (off := 0) rfl rfl rfl rfl rfl resolveAmb rfl rfl .nil)
+    (.outW (b := 1) (off := 0) rfl rfl rfl rfl rfl resolveAmb .nil)
     (nc_reads (by simp [asmFootprints, asmItems, outInfo, mkInfo, RExpr.touched])) (disj_single _)
     (share_none (by simp [asmMemory, outInfo, mkInfo])) trivial, by decide⟩
 

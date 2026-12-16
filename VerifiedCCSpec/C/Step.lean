@@ -1274,8 +1274,9 @@ inductive Step : State → Option Event → State → Prop
   | asmConflictUB {e info outs ins res i k a stk m} {j : Nat} {r' : RExpr} : res[j]? = some (some r') →
       Conflict e.touched r'.touched → Step (.expr e (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- Every operand evaluated, and the block cannot start: an operand's
-  lvalue designates no object of its type, or a read-only one (C11
-  6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6), an input has no ABI value
+  lvalue designates no object of its type, or a memory output's a
+  read-only one (C11 6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6; a register
+  output's is checked by its store, `asmStoreUB`), an input has no ABI value
   (restriction 2), the operands' accesses conflict (6.5p2), or the
   contract's precondition fails. Only for operands with a meaning
   (`AsmItemsOK`) whose register outputs do not overlap (`AsmOutsDisjoint`, on
@@ -1313,8 +1314,9 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none))
         (.stmt .null k a (recordEv stk (.asmRet outs ops none)) m₃)
   /-- A register output cannot be stored after the block (its object
-  died during it: a `"memory"` block freed it, C11 6.2.4p2): undefined,
-  after the block's end. -/
+  died during it: a `"memory"` block freed it, C11 6.2.4p2; or it may not
+  be modified: a `const` object, 6.7.3p6): undefined, after the block's
+  end. -/
   | asmStoreUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs} :
       (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
       OfAbiList L.target m₁ (ds.map (·.2.ty)) outs m₂ vs → (¬ ∃ m₃, AsmStores L.target m₂ ds vs m₃) →

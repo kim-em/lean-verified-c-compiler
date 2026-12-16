@@ -148,18 +148,25 @@ theorem frontend_basic_empty : True := by
     | .ok (info, _, _) => check (info.basic && asmMemory info) "space"
   trivial
 
-/-- **A bit-field register output** (`"=r"(p->a)`, which GCC accepts) is
-a `.bitField` lvalue, which the semantics does not evaluate as an
-operand: the block is stuck (docs/C-SEMANTICS.md, *Inline assembly*). As
-an input, the bit-field's value is an ordinary rvalue. -/
+/-- **A bit-field operand** (`"=r"(p->a)` or `"r"(p->a)`, which GCC
+accepts) is a `.bitField` lvalue: the output itself, and the input as
+the operand of its lvalue conversion. The semantics does not evaluate a
+`.bitField` (`SemTestsAsm.asm_bitfield_operand_stuck`), so either block
+is stuck (docs/C-SEMANTICS.md, *Inline assembly*). -/
 theorem frontend_bitfield_operand : True := by
   run_tac do
-    let src := "struct S { unsigned a : 3; unsigned b; } *p; void f(void) { asm(\"\" : \"=r\"(p->a) : \"r\"(p->a)); }"
+    let src := "struct S { unsigned a : 3; unsigned b; } *p; void f(void) { asm(\"\" : \"=r\"(p->a)); }"
     match asmOf src with
     | .error e => throwError m!"{e}"
     | .ok (_, outs, ins) =>
-      check (outs.size == 1 && (match outs[0]! with | .mk (.bitField ..) _ _ _ => true | _ => false)) "output"
-      check (ins.size == 1 && ins[0]!.cat == .rvalue) "input"
+      check (outs.size == 1 && ins.size == 0 &&
+        (match outs[0]! with | .mk (.bitField ..) _ _ _ => true | _ => false)) "output"
+    let src := "struct S { unsigned a : 3; unsigned b; } *p; void f(void) { asm(\"\" :: \"r\"(p->a)); }"
+    match asmOf src with
+    | .error e => throwError m!"{e}"
+    | .ok (_, outs, ins) =>
+      check (outs.size == 0 && ins.size == 1 && ins[0]!.cat == .rvalue &&
+        (match ins[0]! with | .mk (.conv _ (.mk (.bitField ..) _ _ _) _ _) _ _ _ => true | _ => false)) "input"
   trivial
 
 /-- **`asm goto` is refused** by the frontend (`unsupported.asm-goto`):

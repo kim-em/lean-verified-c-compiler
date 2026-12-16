@@ -259,11 +259,14 @@ objects its register outputs will be stored to (`writes`); and the
 values that cross to the environment (`roots`, shared with it by a
 `"memory"` clobber, `AsmShare`). Per operand:
 
-* `outW`: a write-only register output designates a live, writable
-  object, aligned for its type (`Mem.Resolve`, `Block.isWritable`: C11
-  6.7.3p6), stored to after the block (an ambiguous pointer is resolved
-  now, `Mem.commit`, so the store goes to the object chosen here); it
-  receives nothing;
+* `outW`: a write-only register output designates a live object,
+  aligned for its type (`Mem.Resolve`), stored to after the block (an
+  ambiguous pointer is resolved now, `Mem.commit`, so the store goes to
+  the object chosen here); it receives nothing. Whether the object may
+  be modified is checked by the store itself, when the block returns
+  (`AsmStores`, `Mem.Store`: C11 6.7.3p6 makes the modification of a
+  `const` object undefined, and a block that traps or ends the process
+  modifies nothing);
 * `outRW`: a read-write register output is also read first, as an
   lvalue conversion (`Mem.Load`), and the block receives its value as
   an ABI value (`ToAbi`: an indeterminate value has none, restriction 2;
@@ -288,15 +291,15 @@ values that cross to the environment (`roots`, shared with it by a
 inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem → Mem → List (Option AbiVal) →
     List (Option Val) → List AsmRegion → List (Ptr × QualType) → List Footprint → List Touch → List Val → Prop
   | nil {m} : AsmArgs T cs m [] m [] [] [] [] [] [] []
-  | outW {m it items p fp c al b off blk m' ins vals rs ds xs ws roots} : it.regOut T = true → it.rw = false →
+  | outW {m it items p fp c al b off m' ins vals rs ds xs ws roots} : it.regOut T = true → it.rw = false →
       it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
-      m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk → blk.isWritable = true →
+      m.Resolve (m.norm p) c.size al b off →
       AsmArgs T cs (m.commit p true) items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
         (⟨true, b, off, c.size, false⟩ :: ws) roots
-  | outRW {m it items p fp c al b off blk m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
+  | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
       it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
-      m.blocks b = some blk → blk.isWritable = true → m.Load c al p b off m₁ v → ToAbi T m₁ it.ty.ty v m₂ av →
+      m.Load c al p b off m₁ v → ToAbi T m₁ it.ty.ty v m₂ av →
       AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
         ([⟨false, b, off, c.size, false⟩] :: xs) (⟨true, b, off, c.size, false⟩ :: ws) (v :: roots)

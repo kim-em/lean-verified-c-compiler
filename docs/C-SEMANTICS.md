@@ -2163,6 +2163,21 @@ include, at the same position in both (a `static inline` helper), is one
 block with one contract, and its events in the two units are alike. It
 is the same code, so one contract describes both; a contract that needs
 to tell them apart can look at the trace (`log`) or the operands.
+*Restriction* (precision, not soundness): the same text at the same
+position need not assemble to the same code in two units. A header
+block whose template names an assembler symbol that each unit's
+file-scope `asm` defines differently (`.set K, 1` in one, `.set K, 2` in
+the other, with `movl $K, %0`) is two blocks to the assembler and one to
+the semantics. Its contract is a premise about both (*Admissibility*),
+so it must allow what either does (here, both results), and when their
+traces and operands agree, as here, it cannot give each unit only its
+own. A program whose correctness needs the units' results told apart is
+not covered by the guarantee: an execution is covered, but only with
+what that one contract allows. Keying the contract by unit as well
+would fix this, but a unit's index in `Linked` changes when units are
+linked (`Linked.link`), so the key would need a link-stable identity
+for a unit, which the frontend's `Program` does not have. TODO: a unit
+identity for contracts, if a program needs it.
 `AsmContract.any`, the default, allows every response within the
 block's permissions.
 
@@ -2226,7 +2241,14 @@ by template operand number.
   register, and a scalar type), which the semantics stores after the
   block:
   * a write-only (`=`) one receives nothing (`none`). Its lvalue must
-    designate a live, writable object, aligned for its type. An
+    designate a live object, aligned for its type. Whether the object
+    may be modified is the store's to check, after the block
+    (`AsmStores`, `Mem.Store`, `Step.asmStoreUB`): 6.7.3p6 makes the
+    modification of a `const` object undefined, not its designation, so
+    a register output of a `const` object (through a cast) is undefined
+    when the block returns, and a block that traps or ends the process
+    modifies nothing (`asm_readonly_reg_output_late`). This holds for a
+    read-write (`+`) one too. An
     ambiguous pointer (TS 6010) is resolved as the store after the block
     resolves it (`Mem.commit`), when the block starts, so the operands
     after it see the same object;
@@ -2296,8 +2318,9 @@ C state.
 Undefined behaviour at the start, `Step.asmUB`:
 
 * an output's lvalue designates no live object, or one that is not
-  writable or not aligned (6.3.2.1p1, 6.2.4p2, 6.7.3p6;
-  `asm_dead_output_ub`, `asm_readonly_output_ub`);
+  aligned (6.3.2.1p1, 6.2.4p2; `asm_dead_output_ub`), or a memory
+  output's designates one that is not writable (6.7.3p6, restriction 14;
+  `asm_readonly_output_ub`);
 * a memory input designates no live, aligned object of its type
   (6.5.3.2p4). It need not be writable (a `const` object is a valid
   `"m"` input), and its value is not read at the start: indeterminate
@@ -2326,13 +2349,15 @@ These kinds of block are refused, that is, stuck rather than undefined
   `__typeof__((0, s.a))` for a 40-bit field `a`) is refused too
   (`asmOutType`, `asm_bits_out_refused`): `OfAbi` reads no `bits` type,
   so every end of the block would be a violation;
-* a register output that is a bit-field (`"=r"(p->a)` or `"+r"(p->a)`
-  for `unsigned a : 3`, which GCC accepts): the frontend's lvalue is a
-  `.bitField`, which has no address, and the semantics has no rule that
-  evaluates it as an operand, so the block is stuck before its operands
-  are prepared (`SemTestsAsmFrontend.frontend_bitfield_operand`; GCC refuses a bit-field
-  memory operand). A bit-field as a register input is its value, an
-  ordinary rvalue, and is not refused;
+* an operand that is a bit-field, as a register output (`"=r"(p->a)`
+  or `"+r"(p->a)` for `unsigned a : 3`) or a register input
+  (`"r"(p->a)`), which GCC accepts (it refuses a bit-field memory
+  operand): the frontend gives a `.bitField` lvalue, the output itself
+  and the input as the operand of its lvalue conversion
+  (`SemTestsAsmFrontend.frontend_bitfield_operand`). Bit-field accesses
+  are out of this step (*Out of this step*): no rule evaluates a
+  `.bitField`, so the block is stuck before its operands are prepared
+  (`asm_bitfield_operand_stuck`);
 * a memory operand of a type without a layout in the semantics
   (`objSize`, `objAlign`): an incomplete type, which has no extent the
   block may access, and also complete types the layout functions do not
@@ -2448,7 +2473,7 @@ allocate and free as the environment does (`EnvOps`). A read through a
 pointer fragment exposes the block it points to, as the environment's
 reads do, but only a `"memory"` block shares what is then reachable
 (`AsmShare` in `Mem.AsmOps.read`): without the clobber, reads share
-nothing (`asm_frag_read_exposes`). What its values
+nothing (`asm_frag_read_exposes`; with it, `asm_frag_read_shares`). What its values
 reach is shared first, as an external call's arguments are (`AsmShare`,
 `asm_memory_write_shared_ok`, `asm_s0_memory`, `asm_memory_shares_input`:
 a pointer to a private object passed in a register makes the object
@@ -3349,6 +3374,13 @@ justified*):
      external function's precondition, whose library clause the
      contract cites; an `asm` contract cites the block's specification
      instead;
+   * a memory output of an object that may not be modified (a `const`
+     object, through a cast), even when the block does not write it
+     (`AsmArgs.outMem`, `asm_readonly_output_ub`). A memory output says
+     the block writes the object, and it may do so at any point while it
+     runs, so the semantics asks for writability when the block starts.
+     A register output is different: it is stored only when the block
+     returns, and is checked then;
    * a memory operand that names a member misaligned for its type (a
      packed structure's): GCC passes its address, and x86 accesses it
      unaligned, but the semantics asks a memory operand's object to be
