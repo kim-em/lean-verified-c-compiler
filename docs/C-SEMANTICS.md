@@ -3470,15 +3470,23 @@ activation has none.
   compatible type (6.7.2.2p4, 7.16.1.1p2), is stuck (outside the slice,
   not undefined) even if its result is discarded, as enumerated objects
   have no rules yet (*Small constructs*).
-  A pointer type whose type name has a runtime bound (`typedef int
-  (*P)[n]; va_arg(ap, P)`, as C17's `va_arg` asks a type name to which
-  `*` appends to give a pointer type, 7.16.1.1p2; or the frontend's
-  `__builtin_va_arg(ap, int (*)[n])`): the frontend elaborates the type name's evaluation of `n`
-  as the left operand of a comma, a synthesised statement expression,
-  which the source semantics runs (*Compound literals and statement
+  A pointer type with a runtime bound comes in two forms, which evaluate
+  the bound at different points (`frontend_va_arg_bounds`). Through a
+  typedef (`typedef int (*P)[n]; va_arg(ap, P)`, as C17's `va_arg` asks
+  a type name to which `*` appends to give a pointer type, 7.16.1.1p2),
+  the bound is evaluated and saved when the typedef's declaration is
+  reached (6.7.8p3, a `vlaBound` statement there), and the `va_arg`
+  evaluates nothing: its type reads the saved bound, so a later `n = 7;`
+  does not change it, and a side effect in the bound happens once, at
+  the typedef. Inline, in the frontend's `__builtin_va_arg(ap, int
+  (*)[n])`, the frontend elaborates the type name's evaluation of `n`
+  into a fresh bound, set in a synthesised statement expression that is
+  the left operand of a comma whose right operand is the `va_arg`; the
+  source semantics runs it (*Compound literals and statement
   expressions*, *Variable length arrays and `alloca`*) before `va_arg`'s
-  rules apply, `VaShape` comparing the saved length with the argument's;
-  the compiler's intake refuses both statement expressions and VLAs. A
+  rules apply. Either way `VaShape` compares the saved length with the
+  argument's. The compiler's intake refuses both statement expressions
+  and VLAs. A
   `[*]` bound in a prototype (`int (*)(int, int (*)[*])`, the
   compatibility example below) evaluates nothing and is covered.
 * `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a structure that a
@@ -6313,12 +6321,17 @@ checked for compatibility (*Type compatibility*).
   of incomplete array type, which the decay cannot tell from `*p` for
   `int (*p)[] = &a + 1`, one past an object (which designates no array,
   6.5.6p8), so it asks one element (`arrayExtent`) and has no step when
-  the member is empty. Less defined than C; the intake refuses every
+  the member is empty. So does `*(&s.data)` for `struct S { int tag;
+  int data[]; } s;`: the frontend gives it as a `deref` of `&s.data`,
+  not as the member, so `int *q = *(&s.data);` asks one `int` past the
+  end of `s` where `int *p = s.data;` asks nothing (C17 6.5.3.2p3 makes
+  `*&E` equivalent to `E`). Less defined than C; the intake refuses every
   structure with a flexible array member (`Slice.compShallowOk`;
   tests/lean/StructsTests: `struct s { int n; int a[]; } g;`, `struct S
   { long n; char c; int rows[][3]; } s;`, and the pointer decay itself,
   `struct S { int tag; int data[]; } s; int f(void) { int (*p)[] =
-  &s.data; return *p != 0; }`, are `slice.type`), so the spurious
+  &s.data; return *p != 0; }`, and `int *q = *(&s.data);` in such a
+  function, are `slice.type`), so the spurious
   undefined behaviour is unreachable from accepted programs. The fix
   needs a pointer value to remember that it points to a flexible array
   member (its provenance), which no pointer value has; it is queued.

@@ -43,7 +43,11 @@ source and check that it gives them:
 * a variably modified parameter is `[*]` in the function's type and has a
   variable bound in its body, whose first statement sets the bound; the
   two types are compatible (`qtCompat`, C17 6.7.6.2p6), and indexing it is
-  a `vmPtrAdd` (`frontend_vm_param`).
+  a `vmPtrAdd` (`frontend_vm_param`);
+* `va_arg(ap, P)` for `typedef int (*P)[n]` reads the bound the typedef
+  set and evaluates none, while `__builtin_va_arg(ap, int (*)[n])` sets a
+  fresh bound in a synthesised statement expression first
+  (`frontend_va_arg_bounds`).
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -419,6 +423,47 @@ theorem frontend_vm_param : True := by
     check (b.params.size == 2 && (b.params.toList.zip args.toList).all fun (q, x) => tyCompat x.ty.ty q.incoming.ty)
       "an argument's type is not compatible with the definition's incoming parameter type"
     check (args.toList.any fun x => x.ty == pt) "the argument is not converted to the prototype's int (*)[*]"
+  trivial
+
+/-- The `va_arg` of an expression: its type, and whether a synthesised
+statement expression setting a bound comes first (`(({ bound; }), va_arg)`). -/
+partial def findVaArg (e : Ast.Expr) : Option (QualType × Option String) :=
+  match e.node with
+  | .vaArg _ => some (e.ty, none)
+  | .comma (.mk (.stmtExpr #[] #[.vlaBound bnd _] none) _ _ _) x =>
+    (findVaArg x).map fun (t, _) => (t, some bnd)
+  | .conv _ x _ _ => findVaArg x
+  | _ => none
+
+/-- The two ways to name a pointer-to-VLA type in `va_arg` evaluate its
+bound at different points (docs/C-SEMANTICS.md, *Variadic functions*).
+`typedef int (*P)[n]; ... va_arg(ap, P)` sets the typedef's bound at the
+typedef (C17 6.7.8p3), so `n = 7;` after it does not change `P`, and the
+`va_arg` evaluates no bound: its type reads the typedef's saved bound.
+`__builtin_va_arg(ap, int (*)[n])` sets a fresh bound in a synthesised
+statement expression, the left operand of a comma whose right operand is
+the `va_arg`, whose type reads that bound. -/
+theorem frontend_va_arg_bounds : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" ("int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); " ++
+      "typedef int (*P)[n]; n = 7; P q = __builtin_va_arg(ap, P); __builtin_va_end(ap); return q == 0; }")
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.vlaBound bnd e) := ss[2]? | .error "typedef: the third statement is not a vlaBound"
+    check ((reprStr e).contains "VarRef.local \"n\"") "typedef: the bound is not read from n"
+    let some (Stmt.expr a) := ss[3]? | .error "typedef: n = 7 is not after the bound"
+    let .assign .. := a.node | .error "typedef: the fourth statement is not n = 7"
+    let some (Stmt.init "q" #[.store #[] x]) := ss[5]? | .error "typedef: no initialiser of q"
+    let some (t, none) := findVaArg x | .error "typedef: not a va_arg with no bound of its own"
+    let .pointer (.mk (.array _ (.variable bnd')) _ _) := t.ty | .error "typedef: the va_arg's type"
+    check (bnd == bnd') "typedef: the va_arg's type does not read the typedef's bound"
+    let (_, c) ← fnOf {} "f" ("int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); " ++
+      "int (*q)[n] = __builtin_va_arg(ap, int (*)[n]); __builtin_va_end(ap); return q == 0; }")
+    let cs : Array Stmt ← blockOf c.body
+    let some (Stmt.vlaBound qb _) := cs[2]? | .error "inline: q's bound"
+    let some (Stmt.init "q" #[.store #[] y]) := cs[4]? | .error "inline: no initialiser of q"
+    let some (t, some vb) := findVaArg y | .error "inline: no bound set before the va_arg"
+    let .pointer (.mk (.array _ (.variable vb')) _ _) := t.ty | .error "inline: the va_arg's type"
+    check (vb == vb' && vb != qb) "inline: the va_arg's type does not read its own bound"
   trivial
 
 end VerifiedCC.C.SemTestsVlaFrontend

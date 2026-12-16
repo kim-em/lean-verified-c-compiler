@@ -126,6 +126,8 @@ def accepted (src : String) : Bool :=
 -- program's other refusals).
 #guard (ids? "struct S { int tag; int data[]; } s; int f(void) { int (*p)[] = &s.data; return *p != 0; }").map
   (·.contains "slice.type") == some true
+#guard (ids? "struct S { int tag; int data[]; } s; int f(void) { int *q = *(&s.data); return q != 0; }").map
+  (·.contains "slice.type") == some true
 #guard ids? "struct __attribute__((packed)) s { char c; int a; } g;" == some ["slice.type"]
 #guard (ids? "struct s { int a; } _Alignas(32) g;").map (·.all (· == "slice.align")) == some true
 -- Arrays of arrays (semantics first, PR #173): an automatic initialiser
