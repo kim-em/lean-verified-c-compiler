@@ -619,6 +619,7 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
       | mk hr hb' hw' =>
         cases hr with
         | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; rw [hw] at hw'; cases hw'
+    | assignNullptr _ ht => cases ht
 
 /-! ### Automatic arrays initialised from a literal (`Step.initString`) -/
 

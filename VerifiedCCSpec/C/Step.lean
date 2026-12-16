@@ -249,6 +249,22 @@ def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectS
       else none
   | _, _ => none
 
+/-- The function `f` (of the activation) shall not return (C11 6.7.4p8):
+it is declared `_Noreturn`, with GCC's `noreturn` attribute or with C23's
+`[[noreturn]]` (`FunctionDecl.noreturn`, merged over its unit's
+declarations), or, with external linkage, so declared in another unit
+of the link (the same function, 6.2.2p2). -/
+def Linked.NoreturnFn (L : Linked) (f : FunctionDecl) : Prop :=
+  f.noreturn = true ∨ (f.linkage = .external ∧ ∃ d ∈ L.funDecls ⟨none, f.symbol⟩, d.2.noreturn = true)
+
+/-- The local `t` of the activation is a temporary of a GNU range
+designator (`isRangeTempVar`): the steps of an initialiser that name it
+are taken in list order (`Step.initStore`). -/
+def Act.rangeTemp (a : Act) (t : String) : Bool :=
+  match a.localVar t with
+  | some v => isRangeTempVar v
+  | none => false
+
 /-- Call-stack frames. -/
 inductive Frame where
   /-- A caller of the units, suspended in its full expression `e` (with a
@@ -801,10 +817,12 @@ inductive Step : State → Option Event → State → Prop
 
   A declaration without an initialiser is an `init` with no steps
   (lean-c-frontend `docs/AST.md`, `Stmt.init`), which C17 6.7.9p10 makes
-  indeterminate each time it is reached. This rule leaves the object as it
-  is: within the slice it is already indeterminate whenever the
-  declaration is reached, since entering its block allocates it so
-  (`AllocLocals`), no statement before the declaration names it (its
+  indeterminate each time it is reached: `initIndet` resets its bytes.
+  This rule may also leave the object as it is, which is one of the
+  values an indeterminate object may hold (`initIndet`). Within the
+  compiler's slice the two agree: the object is already indeterminate
+  whenever the declaration is reached, since entering its block allocates
+  it so (`AllocLocals`), no statement before the declaration names it (its
   scope begins there), and the intake refuses a jump back to before such
   a declaration in its block (`Slice.gotoProblems`, `[slice.goto-back]`)
   and a structure or union without an initialiser (`Slice.checkCompInit`;
@@ -835,10 +853,16 @@ inductive Step : State → Option Event → State → Prop
   that order. Each initialiser is evaluated just before its store, so
   this also orders the evaluations of those initialisers (a refinement
   of 6.7.9p23: their evaluation in list order is one of the orders it
-  allows); the others remain in any order. -/
+  allows); the others remain in any order. The steps that name one
+  temporary of a GNU range designator (`Act.rangeTemp`) are taken in
+  list order too: the first assigns the temporary and the later ones read
+  it (lean-c-frontend `docs/AST.md`, *Initialisers*), so none reads it
+  before it is set (GCC evaluates the range's value once, before any of
+  its stores; docs/C-SEMANTICS.md, *Small constructs*). -/
   | initStore {b ty steps i path e k a stk m off sty} : steps[i]? = some (.store path e) →
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
       (hasVolatile sty = true → ∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →
+      (∀ st ∈ steps.take i, stepsShareTemp a.rangeTemp (.store path e) st = false) →
       Step (.stmt .null (.initRest b ty steps k) a stk m) none
         (.expr (.src e) (.init b off sty) (.initRest b ty (steps.eraseIdx i) k) a stk m)
   /-- Zero initialisation of a subobject (C11 6.7.9p10): every byte
@@ -854,13 +878,14 @@ inductive Step : State → Option Event → State → Prop
   volatile array with fewer initialisers): a volatile write of zero, with
   its event, at the subobject's address (revealed). Like `initStore` of a
   volatile subobject, only once the steps before it in the list write
-  nothing volatile. -/
+  nothing volatile. A volatile `nullptr_t` subobject has no rule, as its
+  explicit initialisation has none (`initNullptr`; *Small constructs*). -/
   | initZeroVol {b ty steps i path k a stk m off sty n blk m₁ base w} : steps[i]? = some (.zero path) →
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
       (∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       (scalarSize L.target sty.ty).map (8 * ·) = some w →
-      (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base →
+      (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
       Step (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk w 0)))
         (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
   /-- Zero initialisation of an array with volatile parts (`volatile int
@@ -1211,6 +1236,74 @@ inductive Step : State → Option Event → State → Prop
   | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → Mem.RevealMore m m₁ →
       VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target r m₁ evs' r'' m') →
       Step (.expr e c k a stk m) none (.emit evs .wrong)
+  -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*).
+  /-- A declaration without an initialiser (`init x #[]`, lean-c-frontend
+  `docs/AST.md`, `Stmt.init`) makes its object's value indeterminate each
+  time it is reached (C17 6.8p3, 6.7.9p10), also when a backward `goto`
+  reaches it again without leaving the object's block (6.2.4p6: the object
+  keeps its storage and lifetime): every byte becomes indeterminate. The
+  alternative `initS` leaves the bytes as they are, which is one of the
+  values an indeterminate object may have (3.19.2, an unspecified value),
+  and for a structure or union `initAgg` zeroes them, another.
+  Both alternatives are executions of the program: where reading the
+  reset bytes is undefined, the execution through this rule is; where it
+  is not, the two may differ, e.g. the environment reading a byte of a
+  shared object may see any byte after the reset (`Mem.ReadOK`) and only
+  the old one without it. A
+  declaration of a scalar with an initialiser never resets its object
+  (6.8p3: only the initialiser is evaluated and stored; `int x = again ?
+  x + 1 : 10;` reads `x`'s current value). One of a structure or union is
+  zeroed before its stores (`initAgg`), so `struct S s = { again ? s.n +
+  1 : 10 };` reached again reads 0 (docs/C-SEMANTICS.md, *Known
+  imprecisions*). -/
+  | initIndet {x k a stk m b lv n blk} : a.locals x = some b → a.localVar x = some lv →
+      objSize L.target (L.comps a.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive → n ≤ blk.size →
+      Step (.stmt (.init x #[]) k a stk m) none
+        (.stmt .null k a stk (m.update b (Mem.setBytes blk 0 (List.replicate n .undef))))
+  /-- The initialisation of a non-volatile `nullptr_t` (subobject of an)
+  automatic object with `nullptr` (C23 6.7.10): it holds the
+  representation of a null pointer (C23 7.21.2), stored as `initV` stores
+  a pointer. (A `nullptr_t` object has no access chunk, so `initV` does
+  not apply; the subobject of an automatic object is always in bounds and
+  aligned, so this has a step.) -/
+  | initNullptr {v fp b off ty k a stk m m'} : ty.ty = .nullptr → ty.quals.volatile = false → NullVal v →
+      m.Initialise .ptr L.target.pointer.align (.blk b off) (.ptr (.addr 0)) b off m' →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) none (.stmt .null k a stk m')
+  /-- An initialiser of a `nullptr_t` (subobject of an) automatic object
+  whose value is not `nullptr`: the missing value of a call that reached
+  the `}` of a function returning `nullptr_t` (6.9.1p12), undefined. -/
+  | initNullptrUB {v fp b off ty k a stk m} : ty.ty = .nullptr → ty.quals.volatile = false → ¬ NullVal v →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
+  /-- A `#pragma` (or `_Pragma`) among the statements does nothing when
+  reached (C11 6.10.6: a pragma's effect is implementation-defined; the
+  frontend gives each pragma it gives a meaning to its effect in the
+  program already, lean-c-frontend `docs/AST.md`, `Stmt.pragma`; GCC's
+  loop pragmas are optimisation hints). The standard pragmas of the
+  floating-point environment are not among them (`pragmaNoop`): a body
+  reaching one is stuck, outside the semantics' domain. (`FENV_ACCESS`
+  has lexical scope, C11 7.6.1p2: the operations in it, which the
+  frontend flags, are evaluated in the default environment however they
+  are reached; docs/C-SEMANTICS.md, *Known imprecisions*.) -/
+  | pragmaS {d k a stk m} : pragmaNoop d = true → Step (.stmt (.pragma d) k a stk m) none (.stmt .null k a stk m)
+  /-- A function declared `_Noreturn` (or with GCC's `noreturn` attribute,
+  or C23's `[[noreturn]]`; `Linked.NoreturnFn`, any declaration of it in
+  the link) shall not return to its caller (C11 6.7.4p8), so a
+  return from it is undefined (C11 4p2: a "shall" outside a constraint).
+  The return rules (`retInternal`, `retOut`) also apply; an undefined
+  execution among them makes the return undefined. -/
+  | retNoreturnUB {v k a stk m} : L.NoreturnFn a.fn → Step (.ret v k a stk m) none .wrong
+  /-- An external function declared `_Noreturn` in a unit of the link
+  (C11 6.7.4p8, as for `retNoreturnUB`; the declaration names the
+  function the environment defines, 6.2.2p2) shall not return either: a
+  return that `extRet` would take (its contract allows it, its
+  operations are valid on memory and its result is an ABI value of the
+  result type; `extRet` also applies) is undefined after its event. A
+  return that is none of these is the environment's violation
+  (`envBad`), not the program's undefined behaviour. -/
+  | extRetNoreturnUB {f args hist rt e c k a stk m r ops m₁ m₂ v} :
+      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L m₁ rt.ty r m₂ v →
+      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →
+      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) .wrong
 
 end Semantics
 
