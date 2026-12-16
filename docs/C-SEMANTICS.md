@@ -1805,11 +1805,16 @@ undefined or indeterminate, as GCC does on x86-64):
   is), which may reveal or expose blocks as any pointer read does. A
   `va_copy` of such a list needs neither pointer to have provenance: one
   with no variadic argument may leave both unwritten
-  (`va_copy_env_empty`);
+  (`va_copy_env_empty`). That accepts any structure of the environment's,
+  also one never started (a refinement: the environment's objects are
+  its own business, as its areas are), and is by the owner, not by how
+  the list was started: one the environment started in the units'
+  storage with neither pointer written is refused (below);
 * `va_arg` at a pointer type of an argument of a pointer type, either
   naming an enumerated type, a complex type, a union, an atomic type, a
   variable length array or an aligned typedef's type at any depth
-  (also a member's own type, `ok_struct_aligned_member_ptr`),
+  (also a member's own type, `ok_struct_aligned_member_ptr`), or a
+  structure with a flexible array member (`ok_flexible_ptr`),
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
@@ -1827,12 +1832,12 @@ undefined or indeterminate, as GCC does on x86-64):
   (*)[2])` read as `int (*)(int, int (*)[*])`. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
-  from its eightbyte, as GCC's is. This is a stopgap: the six cases below make `tyCompatIn` stricter than 6.2.7p1
+  from its eightbyte, as GCC's is. This is a stopgap: the seven cases below make `tyCompatIn` stricter than 6.2.7p1
   everywhere it is used, so they
   are also spurious undefined behaviour at linking (`Linked.WF`) and at
   calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
   `tyCompatIn` is a follow-up of its own, which then removes
-  `VaInexact`. The six cases:
+  `VaInexact`. The seven cases:
   * enumerated types, compared by table index
     (`VerifiedCCSpec/C/Value.lean:195`, `| .enum a, .enum b => a == b`),
     not by definition or with their compatible integer type. This also
@@ -1860,9 +1865,22 @@ undefined or indeterminate, as GCC does on x86-64):
     for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:245`,
     `qtCompatIn R mm.1.type mm.2.type`), so two `struct S` whose member
     is spelled `AI` in one and `_Alignas(8) int` in the other are not
-    compatible.
+    compatible;
+  * the flexible-array flag of a structure (`compMatch`,
+    `VerifiedCCSpec/C/Value.lean:242`, `c.hasFlexibleArray ==
+    c'.hasFlexibleArray`), so `struct F { long n; char tag; char data[];
+    }` in one unit and the same with `char data[1]` in another are not
+    compatible, though their last members' types are (6.7.6.2p6).
 
 **Refused or limited** for now:
+
+* a `va_list` in the units' storage that an external variadic function
+  started (through a pointer, `va_start(*pap, n)`) with neither of its
+  pointers written: no environment step records it as initialised
+  (`Mem.vaLive` is the semantics'), and its bytes do not tell it from a
+  zero `va_list` never started, so `va_copy` and `va_end` of it are
+  undefined. GCC's `va_start` writes both pointers, so a list from it
+  has provenance in at least one (`VaStarted`);
 
 * `va_arg` at a structure, union, enumerated or floating type, and
   variadic arguments of those types (`vaWords`, `vaLayout`): the SSE

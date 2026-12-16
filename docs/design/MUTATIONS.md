@@ -2851,6 +2851,7 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-copy-started` | C/Expr | Red.vaCopy: a never-started list (two null pointers) may be copied | C/SemTestsVarargs `va_copy_null_no_step` | not measured |
 | `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
 | `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
+| `va-inexact-flexible` | C/Varargs | VaInexact: a structure with a flexible array member not covered | C/SemTestsVarargs `ok_flexible_ptr` | not measured |
 | `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
 | `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
 | `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |

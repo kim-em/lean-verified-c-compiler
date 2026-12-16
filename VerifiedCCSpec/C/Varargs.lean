@@ -257,8 +257,10 @@ read as an `unsigned int` (`Decode`), and `overflow_arg_area` and
 `reg_save_area`, read as pointers (`VaPtrField`). A `gp_offset` that is
 indeterminate, as before `va_start` and after `va_end`, has no value, so
 there is no reading. The pointers are checked where they are used:
-`va_arg` asks the one it reads through to name an area, and `va_end`
-and `va_copy` that one of them has provenance (`VaStarted`).
+`va_arg` asks the one it reads through to name an area, `va_end` that
+one of them has provenance (`VaStarted`), and `va_copy` that, or that
+the structure is the environment's or recorded as initialised
+(`Mem.vaLive`).
 `fp_offset` is not read: no argument of the SSE class has a layout yet. -/
 inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Ptr → Ptr → Prop
   | mk {b off blk m₁ gp m₂ ovf m₃ reg} : m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk →
@@ -309,9 +311,12 @@ even itself), or
 a variable length array (whose length `tyCompatIn` compares as written,
 though it is compatible with any length, 6.7.6.2p6: `int (*)[*]` in a
 prototype with `int (*)[2]`), or a pointed-to, element or member type
-with an alignment from an aligned typedef (which `qtCompatIn` compares with the
-qualifiers, though it is not one: `AI *` and `int *` for `typedef int AI
-__attribute__((aligned(8)))`). -/
+with an alignment from an aligned typedef (which `qtCompatIn` compares
+with the qualifiers, though it is not one: `AI *` and `int *` for
+`typedef int AI __attribute__((aligned(8)))`), or a structure with a
+flexible array member (whose flag `compMatch` compares, though `char
+data[]` and `char data[1]` as last members are compatible,
+6.7.6.2p6). -/
 inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | enum {e} : VaInexact L u (.enum e)
   | complex {k} : VaInexact L u (.complex k)
@@ -325,6 +330,7 @@ inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | param {f q} : q ∈ f.params → VaInexact L u q.ty → VaInexact L u (.function f)
   | member {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → VaInexact L u mem.type.ty →
       VaInexact L u (.composite c)
+  | flexible {c cs} : (L.comps u)[c]? = some cs → cs.hasFlexibleArray = true → VaInexact L u (.composite c)
   | memberAligned {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → mem.type.quals.align ≠ 0 →
       VaInexact L u (.composite c)
 

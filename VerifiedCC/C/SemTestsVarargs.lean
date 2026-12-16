@@ -474,6 +474,27 @@ theorem ok_struct_aligned_member_ptr (v : Val) :
     (mem := { name := some "x", type := .mk (.int .int) { align := 8 } (some "AI"), offset := 0 }) rfl
     (by simp [LA, Linked.comps, unitS, compA]) (by decide)))⟩)))
 
+/-- `struct F { long n; char tag; char data[]; }` (`flex`), or with
+`char data[1]` as the last member: compatible across units (C11 6.2.7p1,
+6.7.6.2p6), though `compMatch` compares the flexible-array flag. -/
+def compF (flex : Bool) : Composite :=
+  { tag := some "F", isUnion := false,
+    members := #[{ name := some "n", type := .mk (.int .long) {} none, offset := 0 },
+      { name := some "tag", type := .mk (.int .char) {} none, offset := 8 },
+      { name := some "data", type := .mk (.array (.mk (.int .char) {} none) (if flex then .incomplete else .fixed 1)) {} none,
+        offset := 9 }],
+    size := 16, align := 8, complete := true, hasFlexibleArray := flex, packed := false }
+
+def LF : Linked := { target := T, units := [{ unitS 0 with composites := #[compF true] }, { unitS 0 with composites := #[compF false] }] }
+
+/-- **And a structure with a flexible array member:** `struct F *` from
+the unit whose `struct F` ends in `char data[]`, read in the one whose
+ends in `char data[1]`. -/
+theorem ok_flexible_ptr (v : Val) :
+    VaArgOK LF 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.flexible (cs := compF true)
+    (by simp [LF, Linked.comps, unitS]) rfl))⟩)))
+
 /-- `union U { int a; long b; }` in one unit, `union U { long b; int a; }`
 in another (C11 6.2.7p1: compatible, the members in any order). -/
 def unionU (swap : Bool) : Composite :=

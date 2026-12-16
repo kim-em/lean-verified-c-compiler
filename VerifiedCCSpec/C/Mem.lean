@@ -216,7 +216,9 @@ structure Mem where
   applies `va_arg` to it, the caller's `ap` is indeterminate and is to be
   passed to `va_end` (C11 7.16p3), whatever its bytes then hold. So
   `va_end` asks this record, or a structure that reads as a `va_list`
-  (`Red.vaEnd`); nothing else reads it. -/
+  (`Red.vaEnd`), and `va_copy` accepts a source in it whose pointers are
+  both unwritten (`Red.vaCopy`, the copy of an environment's empty
+  list); nothing else reads it. -/
   vaLive : BlockId → Nat → Bool
 
 namespace Mem
