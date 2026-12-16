@@ -2222,15 +2222,19 @@ machine detects every race of the execution it produces (PR C4e).
 **Channels are in scope only where they implement a C17 edge.** An
 arbitrary contract can perform `syncRel` and `syncAcq` on any key, and
 so order a plain write and read that no C17 synchronisation orders.
-The theorem is therefore stated for executions in which **every
-channel edge that matters carries a witness**: the proof may discard
-an unwitnessed edge that is redundant, one whose removal changes no
-read's eligible entries and no race verdict (two stream operations of
-one thread, whose second acquires the first's release, add nothing to
-sequenced-before), and an execution is outside the corollary exactly
-when some unwitnessed edge is not redundant, which is what "relies on"
-means below. A test puts two stream operations on one thread in scope
-and a cross-thread stream hand-off of a payload out of it. A witnessed
+The theorem is therefore stated for executions in which **the
+unwitnessed channel edges, taken together, are redundant**: with every
+unwitnessed edge removed at once, and happens-before recomputed from
+the witnessed edges only, every read has the same eligible entries
+and every race verdict is the same. That is what "relies on" means
+below: an execution is outside the corollary exactly when removing
+all its unwitnessed edges together changes a read's eligible entries
+or a race verdict. Testing edges one at a time would not do: two
+unwitnessed stream hand-offs that both order one payload write before
+one read are each redundant alone, but removing both exposes the
+race. Tests put two stream operations on one thread in scope, a
+cross-thread stream hand-off of a payload out of it, and the two
+redundant hand-offs out of it too. A witnessed
 edge is one where the release and the acquire are performed
 by contracts of C4c for C17 library functions, and the pair is one of
 the edges C17 gives (7.26.5.1p2, 7.26.5.6p2, 7.26.4.3p2–7.26.4.5p2,
@@ -3888,7 +3892,22 @@ Their contracts follow C17's operation, not the instruction: the
 test-and-set functions are an `armw` of the flag byte with the given
 order (`seq_cst` for the non-explicit ones), and **the clear functions
 are an `astore` of `0`** with the given order (7.17.8.2: a clear is a
-store), preceded by a `drain`, since the pinned `xchg` is locked. As
+store), **marked locked** (`astore … (locked := true)`, C2e): on the
+source it is a store in the modification order, with the given order's
+release if any; on the target it is the pinned `xchg`, which needs an
+empty buffer and writes `mem` directly, as a locked instruction does
+(5.2), so the clear is not left buffered. A `drain` followed by an
+ordinary buffered store would allow, with the flag set and `x` zero,
+A clearing the flag and then reading `x == 0` while B stores `x = 1`
+and then test-and-sets the flag and finds it still set, which the
+pinned runtime forbids; a target litmus checks that outcome is
+forbidden. **The clears check their own order rule**: 7.17.8.2p2
+forbids `memory_order_acquire` and `memory_order_acq_rel` for a clear
+and allows `consume`, unlike the generic store check of 2.6 that
+rejects `consume`, so the contract rejects the two forbidden orders
+(`wrong`) and takes `consume` as `relaxed` (a store has no acquire
+part); driver tests call `(atomic_flag_clear_explicit)(&f, o)` with
+`consume` (defined) and with `acquire` (`wrong`). As
 an RMW the clear would continue another thread's release sequence,
 which a store does not (5.1.2.4p10). So a release clear keeps its edge
 rather than falling to `Contract.any`, and invents none: a negative
@@ -3929,7 +3948,10 @@ query is address-sensitive, and alignment does not settle it: a type's
 alignment is only a minimum, so a 3-byte `_Atomic` structure can sit at
 offset 0 of an aligned word (word path, lock-free) or at offset 15
 (lock path, not lock-free), and the pinned runtime answers true and
-false for elements 0 and 5 of a 16-byte-aligned array of them. **For
+false for two separately placed objects of that type at offsets 0 and
+15 of a 16-byte-aligned buffer (not an array of them, whose stride 3
+puts element 2 at offset 6, across an 8-byte boundary inside the
+aligned 16-byte word, which 1.2.13's placement check refuses). **For
 sizes up to 8 other than 1, 2, 4 and 8 the runtime does not meet
 7.17.5.1p3** (for sizes above 8 the pinned query returns false
 unconditionally, the branch at `0x2f18`, so a 9-, 16- or 24-byte type
@@ -4204,8 +4226,11 @@ once, which the per-thread proofs plug into:
    the memory bridge, extend to it. The other threads are the "rely" at
    sync events.
 2. **Per-pass obligation: footprint preservation.** Each pass's
-   per-thread simulation must also show that, between two consecutive
-   sync events, the target's accesses to shared memory are covered by
+   per-thread simulation must also show that, in every interval
+   between two consecutive sync events, **and in the open-ended
+   interval after the last one** (every finite prefix of it, so a
+   synchronisation-free loop that never reaches another sync event is
+   covered too), the target's accesses to shared memory are covered by
    the source's: target writes ⊆ source writes, target reads ⊆ source
    reads ∪ source writes. **One narrow exception: a failed locked
    compare-exchange's write-back.** A failed `lock cmpxchg` writes its
@@ -4222,7 +4247,10 @@ once, which the per-thread proofs plug into:
    `*expected` is a separate, ordinary source write and is not part of
    the exception. The simulation tests of a failed compare-exchange and
    of an RMW loop with a failed attempt exercise it, and a negative
-   test checks that a write of a different value is not covered. Accesses to memory **no other thread can reach**
+   test checks that a write of a different value is not covered, and
+   another that a pass that invents a transient write to a shared
+   object inside a synchronisation-free spin loop after a `callIn` is
+   rejected. Accesses to memory **no other thread can reach**
    are not counted: spills, and stack slots whose address no other
    thread can obtain. Reachability here is cross-thread, not exposure
    to foreign code: a thread that release-stores `&local` into an atomic
@@ -4475,7 +4503,7 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`: `TlsMap`, `resolveIn`, `mainTls`, 4.3) | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `astore`, `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
