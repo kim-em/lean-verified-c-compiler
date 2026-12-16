@@ -591,8 +591,33 @@ its boundary assumes of the other code in the process:
   non-`.text` piece, disjoint from the other declared objects; every
   declared foreign function (`F.ext`) and every external lies inside a
   foreign `.text` piece (`declsFit`). Both are
-  decidable checks of the linked program; an image failing them is
-  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  decidable checks of the linked program (as is `LinkLoaded.volsFit`,
+  milestone 4: every volatile object of no C size has an object symbol
+  whose size is a positive whole number of elements, and at an address
+  lies inside one foreign non-`.text` piece, disjoint from the other
+  declared objects, those of no size included; a volatile object with a
+  C size is disjoint from those of no size; a declaration of no size
+  whose symbol's size is zero or not a whole number of its elements
+  fails it beside any volatile object; it
+  holds when the units have no volatile object, as every unit the
+  compiler accepts until volatile part (c), and the linked-image check
+  does not check it). An image whose foreign definitions are
+  incompatible with the units' declarations (of the other kind, smaller
+  than declared, less aligned, or overlapping another declared object)
+  is undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  placement `declsFit` also asks (a declared object in a foreign piece
+  that is not `.text`, a declared function in a foreign `.text` piece)
+  is not C17's: it is a restriction of the loader model, so an image
+  that places a compatible object elsewhere (a read-only object in an
+  executable section by a linker script, say) is rejected though its C
+  is defined, which is sound but incomplete (Codex's seventh review of
+  PR #142). Neither
+  `objsFit` nor `volsFit` distinguishes a symbol whose size is missing
+  (an ELF symbol with no recorded size, as for a hand-written
+  definition) from one that is too small, so a failure of either is a
+  failure to establish an object's extent from the symbol table, not
+  evidence of undefined C: the loader rejects such an image, which is
+  sound but incomplete (Codex's sixth review of PR #142). The
   linked-image check establishes both for C units (`lean-cc --check-image
   --c-unit`, which carries their source interface, `CUnit.ifaceOfTagged`
   with the driver's unit tags replayed (`CUnit.uniqueTag`), to
@@ -644,6 +669,20 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Volatile accesses at the target** (milestone 4, volatile part (b);
+  docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
+  table of volatile accesses says which instructions make them, and the
+  target semantics makes each such access its event, from the access
+  Kraken's step asks for (`Target.OutA`). The trust is that the hardware
+  makes exactly the data accesses Kraken's semantics asks for, each once
+  and as one access (an event does not say whether the bus splits a
+  misaligned access); the ranges of the objects with a volatile part come from the
+  source and the link, and an instruction outside the table that would
+  access them, or any instruction that faults after accessing them, has
+  no step, so no unlisted access to volatile storage is allowed. The
+  table is carried by the model link only; the linked-image check does
+  not check it (the compiler lists no access until volatile part (c)).
+  Automatic volatile objects have no range (*Known gaps* there).
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the

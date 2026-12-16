@@ -528,6 +528,14 @@ theorem bounds_init_rejected :
     boundsOf (unitG #[mkGlob "a" intQ .definition (some { typed := .zero, flat := #[.zeros (2 ^ 62)] })] #[]) =
       ["bounds.size"] := by
   decide +kernel
+-- An object with a volatile part, an element's or the object's own
+-- (milestone 4: the compiler lowers none yet), but not an unused declaration.
+theorem bounds_volatile_rejected :
+    (boundsOf (unitG #[mkGlob "a" (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) {} none)] #[]),
+      boundsOf (unitG #[mkGlob "b" (.mk (.int .int) { volatile := true } none)] #[]),
+      boundsOf (unitG #[mkGlob "c" (.mk (.int .int) { volatile := true } none) .declaration] #[])) =
+      (["bounds.volatile"], ["bounds.volatile"], []) := by
+  decide +kernel
 -- An unused declaration is no object of the unit: its size is not checked.
 theorem bounds_unused_decl_accepted :
     boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by

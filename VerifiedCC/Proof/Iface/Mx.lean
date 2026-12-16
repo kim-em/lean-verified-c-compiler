@@ -557,6 +557,24 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   · rw [h] at h1; cases h1
   · rw [h] at h2; cases h2
 
+/-- The lowered units' interface has no object with a volatile part
+(`Open.volsOf`; `Lower.global` refuses one, `global_noVol`). -/
+theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
+    (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols = [] := by
+  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.flatMap_eq_nil_iff,
+    List.filterMap_eq_nil_iff]
+  intro x hx g hg
+  have hP : x.1 ∈ ps := (List.of_mem_zip hx).1
+  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hP
+  obtain ⟨U, -, hlow⟩ := lower_get_left hl hu
+  split
+  · next hc =>
+    rw [Bool.and_eq_true] at hc
+    obtain ⟨y, -, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
+    rw [global_noVol hgy] at hc
+    exact absurd hc.1 (by simp)
+  · rfl
+
 /-- **`IfaceMx` of the lowered, linearised and selected units**, with the
 C units' interface (`Open.ifaceOf`, with the options' unit tags). -/
 theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
@@ -573,5 +591,6 @@ theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
   sameSize := sameSize_of hl hwf
   alignDiv := alignDiv_of hl hwf he hlen
   oneKind := oneKind_of hl hwf
+  noVol := vols_of hl _
 
 end VerifiedCC.Proof.Iface

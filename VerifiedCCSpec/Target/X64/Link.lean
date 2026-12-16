@@ -144,6 +144,14 @@ structure SymDef where
   arity : Option Nat := none
   deriving DecidableEq, Repr
 
+/-- A volatile access one of our instructions makes (milestone 4,
+docs/TARGET-SEMANTICS.md, *Volatile accesses*): whether it writes, and its
+width in bytes. -/
+structure VolAcc where
+  write : Bool
+  bytes : Nat
+  deriving DecidableEq, Repr
+
 /-- A component of the link: one of our compiled units (`foreign =
 false`), or a foreign object. -/
 structure Component where
@@ -154,6 +162,13 @@ structure Component where
   code may modify (C17 6.7.3p6: not `const`), by label, with their sizes.
   Each must lie outside the read-only data (`LinkError.readOnlyObject`). -/
   writable : List (Label × Nat) := []
+  /-- For one of our units, its table of volatile accesses: for each
+  instruction of its code that makes a volatile access, a label of the
+  unit at the instruction's address (a zero-size label directive just
+  before it), with the access's kind and width. The labels are resolved by
+  the layout like every other, so the table follows the code through
+  relocation. Ignored for a foreign component. -/
+  vols : List (Label × VolAcc) := []
 
 namespace Component
 
@@ -169,6 +184,30 @@ def mentions (c : Component) : List Label :=
 
 /-- The names `c` refers to and does not define: its undefined symbols. -/
 def refs (c : Component) : List Label := c.mentions.filter (· ∉ c.labels)
+
+/-- The labels of `c`'s pieces each directly followed by an instruction
+of the same piece, at its address: the label directive has size zero (a
+sized label would put the instruction after it; Codex's fourth review of
+PR #142). -/
+def instrLabels (c : Component) : List Label :=
+  c.pieces.flatMap fun p => (p.dirs.zip p.dirs.tail).filterMap fun (d, e) =>
+    match d.directive, e.directive with
+    | .label l, .instr _ => if d.size = 0 then some l else none
+    | _, _ => none
+
+/-- The entries of `c`'s table that stay at their instruction through
+resolution: those at a label of `c` directly followed by an instruction
+of the same piece (`instrLabels`: a label at the end of a piece would be
+the address of whatever follows, another component's instruction say;
+Codex's second review of PR #142) that is no symbol `c` defines (a
+symbol's label is erased when its definition is preempted, `erase`, and
+the name would then resolve to the winner's address; Codex's first
+review). Any other label of the link is distinct
+(`LinkError.duplicateLabel`). The other entries are dropped, so their
+instructions are no volatile accesses, and one of theirs that touches a
+volatile range has no step. -/
+def ownVols (c : Component) : List (Label × VolAcc) :=
+  c.vols.filter fun e => c.instrLabels.contains e.1 && !c.defs.any (·.name == e.1)
 
 end Component
 
@@ -243,6 +282,9 @@ structure Linked where
   /-- The symbols of the symbol table (the winning global and weak
   definitions), checked against the produced image. -/
   symbols : List SymDef := []
+  /-- The table of our units' volatile accesses (`Component.ownVols`, in
+  link order): the open process's `Open.Image.vol`. -/
+  vols : List (Label × VolAcc) := []
 
 /-! ## Symbol resolution -/
 
@@ -608,7 +650,8 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       externs := wins.filterMap fun (f, d) => if f && d.func then d.arity.map (d.name, ·) else none
       exported := wins.filterMap fun (f, d) => if !f && d.func then some d.name else none
       envRet
-      symbols := wins.map (·.2) }
+      symbols := wins.map (·.2)
+      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols }
   let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>

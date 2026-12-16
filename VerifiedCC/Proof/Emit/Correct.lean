@@ -815,6 +815,10 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
     Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
+  /-- No object has a volatile part (`Open.volsOf`; milestone 4: the
+  lowering refuses one until volatile part (c)), so the open process has
+  no volatile range. -/
+  noVol : F.vols = []
 
 /-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
 `WF` conjunct, for the selected units `ms` with options `os`): the units

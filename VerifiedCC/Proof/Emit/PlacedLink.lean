@@ -920,6 +920,10 @@ structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases
     ∀ x, b ≤ x → x < b + n →
       ((L.toImage st).codeLo ≤ x ∧ x < (L.toImage st).codeHi) ∨ Open.InRanges (Open.image L st F).visible x ∨
         ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top)
+  /-- The open process has no volatile access (milestone 4): no unit
+lists one (`Link.Component.vols`), and no object has a volatile part
+(`IfaceMx.noVol`). -/
+  noVol : NoVol (Open.image L st F)
 
 theorem mem_layoutFrom : ∀ (ps : List Link.Piece) (pos : Nat) (c : Link.SDir), c ∈ Link.Linked.layoutFrom pos ps →
     (∃ p ∈ ps, c ∈ p.dirs) ∨ 0 < c.size ∧ ∃ n, c = Link.blank n
@@ -1041,6 +1045,7 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     Placed (ctxOf os ms objs L st F (placementOf L os ms)) where
   good := exeGood hld.link hS
+  noVol := hg.noVol
   func u un fi f hu hf :=
     placedAt_of_funcAt (st := st) (entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu hf)) hu hf
   plain := placedPlain he hl hb hL hld hg hcov hS
@@ -1158,7 +1163,7 @@ theorem placed_sub {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : M
     rcases hP.kinds u un fi f hu hf _ c hc' with ⟨i, hdc⟩ | hz
     · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf _ c hc' i hdc
       rw [← Nat.add_assoc] at hat hext hfor
-      refine .inl ⟨i, hdc, hat, ?_⟩
+      refine .inl ⟨i, hdc, hat, ?_, hP.noVol⟩
       rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
       · exact hext g sig hg ha
       · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
