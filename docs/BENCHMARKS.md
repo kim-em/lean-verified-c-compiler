@@ -365,6 +365,97 @@ response files, and, on a fresh `--tag`, a modified cached file named
 relative to the compile's directory, plainly and as `--src=`, never
 compiled).
 
+## Code size and compile time on the test corpus
+
+The workloads above are outside the slices `lean-cc` compiles today, so
+milestone 7 (docs/design/SSA.md) tracks its passes on the test corpus
+instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
+[--corpus DIR] [--out FILE]` (build the compiler first with `lake build
+lean-cc`; the script measures whatever binary is there) compiles every C
+source under `tests/` (except `tests/out`, `tests/intake/reject` and the
+build-system fixtures `tests/build-systems`, whose `config.h` the build
+systems generate) and the difftest generator's programs at seeds 1 to 50
+(`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
+`lean-cc -c`, three times each, and writes one row per file: its status,
+the object's `.text` bytes (every section of that name, summed), and the medians of the `compileUnit` pass
+(`--time-report`: the verified pipeline from the elaborated program to
+the emitted object **including the rendering of its assembly text**,
+which `CUnit.emitText` does inside the timed interval, so a pass that
+changes code size changes rendering time too; the frontend and the
+external assembler are outside it) and of the whole invocation's wall time on a monotonic
+clock (the mean of the two middle readings for an even `--reps`). The
+status is `ok`, `rejected` (every repetition exits 1 with the driver's
+rejection, *outside the slice*, *rejected by lean-c-frontend*, a
+deliberate refusal *outside the verified subset* or a constraint
+violation *violates a constraint (C17 ...)*, as its last diagnostic,
+matched by how the driver's message ends, so that a source path
+containing that wording cannot make another failure a rejection, no
+missing include and no bug or infrastructure diagnostic), or `failed`
+(anything else: a crash; a Lean panic (`PANIC at`) or uncaught
+exception, but not a rendered diagnostic whose file name, set by
+`#line`, merely begins that way; a bug or infrastructure diagnostic
+(an error whose identifier is `[cpp.failed]`, `[internal....]` and the
+like, or a `lean-cc:` line reporting a bug) or a preprocessor resource
+limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
+`[cpp.include-depth]`, `[cpp.if-depth]`, `[cpp.output-limit]`: a
+translation limit, not the slice) or an unreadable source
+(`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
+follows it; a missing include; an object that is not a single ELF64
+relocatable object or whose section table or sections extend past
+its end, or that `ld -r` refuses (a malformed symbol or relocation
+table, say); a time report without a positive integer `compileUnit:`
+reading; timing medians that cannot be computed; a compilation still
+running after `--timeout` seconds (default 600; the compiler's process
+group is killed and the run goes on; an interrupted run, by Ctrl-C or a
+signal to the script alone, kills it too); repetitions that disagree). A
+missing include fails a file whatever the exit status. A corpus whose
+`tests/` is a symbolic link is refused (exit 2). An object must also have the ELF64 header size, 64. The compiler runs with an empty
+standard input, so a compiler wrapper that reads it cannot consume the
+corpus list. A
+run with a failed file prints its diagnostics and exits 1, so a crash
+cannot pass for a smaller, faster table. Without `--out` the table goes
+to the inherited standard output. `tests/bench-smoke.sh` tests these
+cases with stub compilers and a small corpus (`--corpus`). This is a
+development measurement, not protocol-grade: it runs on whatever host it
+is run on, with no pinning and no idle rule, so its code sizes are exact
+and its times are indicative only.
+
+The status classification has a deliberate scope. The script is
+untrusted and outside every proof, and its table is a baseline for
+later optimisation PRs, not a check of the compiler. It assumes the
+lean-cc built from this tree (or a wrapper that only adds options),
+run on the checked-in corpus and the generator's programs, whose paths
+and `#line` names do not imitate the driver's messages. It does not try
+to classify correctly a compiler or wrapper that misreports its own
+outcome, a source crafted so that a diagnostic's text or file name
+reads like one of the driver's bug, panic or rejection lines, or a
+malformed object that `ld -r` accepts. The cases listed above that go
+beyond that assumption are kept, but no more are sought. Signal and
+interrupt robustness covers SIGINT and SIGTERM (and SIGHUP) to the
+script's process group or to the script alone; other ways of stopping
+the run are out of scope.
+
+The baseline, at the base of the milestone-7 series (origin/main
+`8460710b`), is `bench/results/codegen-baseline.tsv`, measured on the
+shared development host (192 CPUs, load average about 100 during the
+run):
+
+| Corpus | Files accepted | `.text` bytes | `compileUnit` (sum of medians) |
+|---|---|---|---|
+| `tests/` sources | 82 (28 rejected) | 339 352 | 0.31 s |
+| generated, seeds 1 to 50, two feature sets | 100 | 8 869 999 | 8.14 s |
+| total | 182 | 9 209 351 | 8.45 s |
+
+Every PR of the series records its change **on the same inputs**: it
+runs the script with `--corpus` pointing at a checkout of this table's
+commit (`8460710b`), whose sources and generator are the table's, with
+the PR's compiler (`--cc`), and compares file by file; the corpus
+itself moves with every PR that adds tests (`tests/fixtures/addr-data`,
+say, came after the table), so comparing a later checkout's totals with
+this table would attribute new or changed test files to the compiler.
+Changes in the corpus or in which files are accepted are reported
+separately, as rows that appear, disappear or change status.
+
 ## CoreMark and its run rules
 
 CoreMark is built unmodified, from the pinned sources, exactly as its
