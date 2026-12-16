@@ -34,14 +34,19 @@ that map once for the three, need not run the specifications.
 
 Only these checks, the relocation check (`relocProblemsFast`) and our
 branches' targets (`callTargetProblemsFast`) are in one pass. What is
-done once is the layout and the indexes: the program is laid out once
-(`addressed`), its labels and the image's symbols and external
-functions are each put in a hash map once, and the directives of each
-piece are numbered once. The scans that use them are not all
-constant-time per item (issue #117): `relocProblemsFast` computes our
-pieces' intervals once but scans them for each relocation, and
-`callTargetProblemsWith` searches the external functions' addresses
-(`extAddrs`, a list) for each branch target. The link
+shared is the labels' map: `checkFile` builds `labelMap` once, from one
+layout (`addressed`), for the content check, the read-back and the
+boundary's, the exports' and the loader's checks. The other work is per
+check (issue #117). `checkFast` and each of the two read-back checks
+number every piece's directives on their own (`addrsOf`).
+`callTargetProblemsFast`, when there are direct branches, lays the
+program out again and indexes its labels and instruction starts on its
+own. The exports' check (`exportProblemsWith`) lays it out again for
+each export it resolves (`fetchOk`). Neither scan is constant-time per
+item: `relocProblemsFast` computes our pieces' intervals once but scans
+them for each relocation, and `callTargetProblemsWith` searches the
+external functions' addresses (`extAddrs`, a list) for each branch
+target. The link
 model sorts the foreign labels (`Link.sortBy`, by insertion); `checkFile`
 runs it with a merge sort proved equal (`sortByFast_eq`; issue #116), and
 the boundary's, the exports' and the dynamic loader's checks with

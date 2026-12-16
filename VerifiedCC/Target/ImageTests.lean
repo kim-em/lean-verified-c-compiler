@@ -909,6 +909,14 @@ theorem check_fast : True := by
     let some v := (← Lean.getConstInfo ``readBackProblemsFast).value? | Lean.throwError "no value"
     expectEq ([``decodeErrorsFast, ``disasmErrorsFast, ``decodeErrors, ``disasmErrors, ``labelMap].map
       v.getUsedConstants.contains) [true, true, false, false, false]
+  -- Issue #117: both read-back checks use the map they are given: with
+  -- `helper` moved in it, the decoder and the disassembler both report
+  -- the call to it.
+  run_tac do
+    let m := (labelMap fixtureL).insert "helper" (((labelMap fixtureL)["helper"]?.getD 0) + 16)
+    let ps := readBackProblemsFast m fixtureL image okListing
+    expectEq (ps.any (fun | .decode .. => true | _ => false), ps.any (fun | .disasm .. => true | _ => false)) (true, true)
+    expectEq (readBackProblemsFast (labelMap fixtureL) fixtureL image okListing) []
   run_tac expectEq (checkF fixtureL image) (check fixtureL image)
   run_tac expectEq (checkF fixtureL (withText 7 0x0d)) (check fixtureL (withText 7 0x0d))
   run_tac expectEq (checkF fixtureL (withText 7 0x0d)).isEmpty false
@@ -956,8 +964,9 @@ theorem layout_tail : True := by
     for L in [fixtureL, noBranch 3, aliased 5, manyCalls 4, manyPieces 5, { fixtureL with pieces := [] }] do
       expectEq ((addressed L).map fun x => (x.addr, x.size)) (L.exe.withAddresses.map fun x => (x.addr, x.size))
   run_tac expectEq (labelMap (noBranch 200000)).size 200001
-  run_tac expectEq (labelMap (manyPieces 200000)).size 200000
-  run_tac expectEq ((labelMap (manyPieces 200000))["p199999"]?) (some (Int64.ofNat (0x401000 + 2 * 199999)))
+  run_tac do
+    let m := labelMap (manyPieces 200000)
+    expectEq (m.size, m["p199999"]?) (200000, some (Int64.ofNat (0x401000 + 2 * 199999)))
   run_tac expectEq (callTargetProblemsFast (aliased 200000)) []
   run_tac do
     let noSyms : RawImage := { image with symbols := [] }
