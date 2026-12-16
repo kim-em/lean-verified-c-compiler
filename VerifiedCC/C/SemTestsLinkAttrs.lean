@@ -403,7 +403,7 @@ theorem null_decls_refused : ¬ ∃ ch, LNullDecls.ResolveOK (undefEnv "w") ch :
   have hd : LNullDecls.objDecls ⟨none, "w"⟩ = [(0, wDecl), (1, wLong)] := rfl
   have := (h.goneDecls "w" (by decide) (of_decide_eq_true rfl)).1 (0, wDecl) (by rw [hd]; simp) (1, wLong) (by rw [hd]; simp)
   obtain ⟨R, -, -, h⟩ := this.2
-  change tyCompatIn R (.int .int) (.int .long) = true at h
+  change tyCompatIn R _ (.int .int) (.int .long) = true at h
   simp only [tyCompatIn] at h
   exact absurd h (by decide)
 
@@ -756,7 +756,7 @@ theorem alias_gone_decls_refused : ¬ ∃ ch, LAliasGone.ResolveOK (overEnv "h")
   have := (h.goneDecls "h" (.inr (by decide)) (of_decide_eq_true rfl)).2 (0, hAliasW) (by rw [hd]; simp)
     (1, hDeclInt) (by rw [hd]; simp)
   obtain ⟨R, -, -, h⟩ := this
-  change tyCompatIn R (.function mainTy) (.function (.mk intTy [intTy] false true)) = true at h
+  change tyCompatIn R _ (.function mainTy) (.function (.mk intTy [intTy] false true)) = true at h
   simp [tyCompatIn, funCompatIn, paramsCompatIn, mainTy, intTy] at h
 
 /-- A weak alias `h` of `g` that the environment overrides, and that no
@@ -1108,7 +1108,8 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
   · have : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, ∀ d ∈ (LMix.resolveWith LinkEnv.plain ch).funDecls s,
         ∀ d' ∈ (LMix.resolveWith LinkEnv.plain ch).funDecls s,
-        tyCompatIn (fun _ _ => false) (.function d.2.type) (.function d'.2.type) = true := by
+        tyCompatIn (fun _ _ => false) ((LMix.resolveWith LinkEnv.plain ch).enumRel d.1 d'.1) (.function d.2.type)
+          (.function d'.2.type) = true := by
       rcases hch with rfl | rfl <;> decide
     exact fun s hs d hd d' hd' => Linked.compatTy_none (this s hs d hd d' hd')
   · have : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, ∀ d ∈ (LMix.resolveWith LinkEnv.plain ch).funDefs s,
@@ -1688,7 +1689,7 @@ theorem lp'_wf : LP'.WF := by
     | (intro d hd; simp [List.isEmpty_iff.1 hfd] at hd; done)
     | (intro d hd; simp [List.isEmpty_iff.1 hfD] at hd; done)
     | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
-          d.2.type.quals = d'.2.type.quals ∧ tyCompatIn (fun _ _ => false) d.2.type.ty d'.2.type.ty = true := by
+          d.2.type.quals = d'.2.type.quals ∧ tyCompatIn (fun _ _ => false) (LP'.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true := by
         decide
        intro d hd d' hd'; exact ⟨(key d hd d' hd').1, Linked.compatTy_none (key d hd d' hd').2⟩)
     | (intro d hd _
