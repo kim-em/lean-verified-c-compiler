@@ -147,9 +147,9 @@ theorem zeroRun_offInit {mL m m' : C.Mem} (hw : MInv m) {s : SlotId} {off n : Na
     have hsm := off_small hw hI
     have hpa' : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
       simpa [C.Mem.norm] using ptrAdd_of_initialise (initialise_memEq hm hI).1
-    refine .step rfl ⟨_, _, .ptrAdd hs (eval_constOf_off hsm) hpa'⟩ fun ρ' mL' hst => ?_
+    refine .step rfl ⟨_, _, .ptrAdd hs (eval_constOf_off hsm) (fun _ h => by cases h) hpa'⟩ fun ρ' mL' hst => ?_
     cases hst with
-    | ptrAdd hs' hk' hpa'' =>
+    | ptrAdd hs' hk' _ hpa'' =>
       rw [hs] at hs'; cases hs'
       rw [eval_constOf_off hsm] at hk'; cases hk'
       cases ptrAdd_det hpa' hpa''

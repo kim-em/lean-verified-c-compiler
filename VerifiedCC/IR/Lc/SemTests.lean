@@ -16,7 +16,9 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
 * expressions: `lc_add_overflow_ub`, `lc_unsigned_wraps`,
   `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
-* instructions: `lc_ptrAdd_scaled` (`InstrStep.ptrAdd`),
+* instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
+  `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
+  `lc_ptrAdd_member_zero_size`, `lc_ptrAdd_member_committed_lo` (`InstrStep.ptrAdd`),
   `lc_store_load` (`InstrStep.store`, `InstrStep.load`),
   `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_init_not_slot` (`InstrStep.init`), `lc_slot_readonly` (`AllocSlots`),
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
@@ -105,11 +107,145 @@ def off (v : Int) : Expr .offset := .const (BitVec.ofInt 64 v)
 /-- `&a[0] + 2` on `int a[4]` is `a + 8` (C11 6.5.6p8: scaled by the
 element size). -/
 theorem lc_ptrAdd_scaled :
-    InstrStep ctxArr ρ₀ (.ptrAdd ⟨1⟩ (.slot 0) (off 2) 4) memArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) memArr := by
-  have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρ₀) (x := ⟨1⟩) (p := .slot 0) (k := off 2) (scale := 4)
-    (m := memArr) (q := .blk 0 0) (n := 2) (q' := .blk 0 8) (by decide) (by decide)
+    InstrStep ctxArr ρ₀ (.ptrAdd ⟨1⟩ (.slot 0) (off 2) 4 none) memArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) memArr := by
+  have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρ₀) (x := ⟨1⟩) (p := .slot 0) (k := off 2) (scale := 4) (whole := none)
+    (m := memArr) (q := .blk 0 0) (n := 2) (q' := .blk 0 8) (by decide) (by decide) (fun _ h => by cases h)
     (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
   exact h
+
+/-- Block 0 of 16 bytes and block 1 of 4 just after it, and temporary 1
+holding a pointer ambiguous between them (one past block 0, or the start
+of block 1). -/
+def memAmb : Mem :=
+  { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
+    next := 2, clock := 1 }
+
+abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
+
+/-- The `ptrAdd` of a member at offset 0 of a 16-byte structure
+(`whole = some 16`) through the ambiguous pointer has no step, as
+`Red.member` has none: no whole structure fits from it in either block,
+although the offset 0 itself does. -/
+theorem lc_ptrAdd_member_small :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 (some 16)) memAmb ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | ptrAdd hp _ hw _ =>
+    have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
+    rw [e] at hp; cases hp
+    obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
+    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, memAmb, Mem.aliveB, arr]
+    rw [hn] at hq
+    cases hq with
+    | ambUp hb _ _ h₂ => simp [memAmb] at hb; subst hb; simp at h₂
+    | ambDown _ _ h₁ => simp at h₁
+
+/-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
+them. -/
+def memAmb2 : Mem :=
+  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1 }
+
+/-- A member `ptrAdd` with a negative offset has no step, even where the
+whole object fits after the pointer and the offset fits before it: the
+result and the commitment would be in different blocks. -/
+theorem lc_ptrAdd_member_negative :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off (-1)) 1 (some 16)) memAmb2 ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | ptrAdd _ hk hw _ =>
+    have e : (off (-1)).eval ctxArr ρAmb = some (.int (-1)) := by decide
+    rw [e] at hk; cases hk
+    exact absurd (hw 16 rfl).2.2.1 (by decide)
+
+/-- Through the ambiguous pointer between two 16-byte blocks, the member
+`ptrAdd` at offset 0 of a 16-byte structure commits it to the block after
+it, as `Red.member` does; a plain `+ 0` leaves it unresolved. -/
+theorem lc_ptrAdd_member_commits :
+    InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 (some 16)) memAmb2
+      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0))) (memAmb2.commitAdd (.amb 0 1 0) 16) ∧
+    (memAmb2.commitAdd (.amb 0 1 0) 16).ambChoice 0 = some true ∧
+    InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 none) memAmb2
+      (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0))) memAmb2 := by
+  have hn : memAmb2.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, memAmb2, Mem.aliveB, arr]
+  have hz : memAmb2.PtrAdd (memAmb2.norm (.amb 0 1 0)) (0 * (1 : Nat)) (.amb 0 1 0) := by
+    rw [hn]; exact .ambZero ⟨arr, by simp [memAmb2], rfl⟩
+  have hp : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
+  have hk : (off 0).eval ctxArr ρAmb = some (.int 0) := by decide
+  refine ⟨?_, by simp [Mem.commitAdd, Mem.commit, memAmb2], ?_⟩
+  · have h := InstrStep.ptrAdd (x := ⟨2⟩) (whole := some 16) hp hk
+      (fun sz h => by
+        cases h
+        exact ⟨by decide, ⟨_, by rw [hn]; exact .ambUp (blk := arr) (by simp [memAmb2]) rfl (by decide) (by decide)⟩,
+          by decide, by decide⟩) hz
+    exact h
+  · have h := InstrStep.ptrAdd (x := ⟨2⟩) (whole := none) hp hk (fun _ h => by cases h) hz
+    simpa [ptrAddCommit, Mem.commitAdd] using h
+
+/-- A member `ptrAdd` with an offset beyond the structure has no step,
+although the block it is in is large enough: the member is in the
+structure (`Red.member`). -/
+theorem lc_ptrAdd_member_beyond :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 8) 1 (some 4)) memArr ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | ptrAdd _ hk hw _ =>
+    have e : (off 8).eval ctxArr ρ₁ = some (.int 8) := by decide
+    rw [e] at hk; cases hk
+    exact absurd (hw 4 rfl).2.2.2 (by decide)
+
+/-- A pointer one past the end of block 0 (temporary 1): plus 0 has a
+step as plain arithmetic, but none as the address of a member of a
+16-byte structure, which does not fit there. -/
+abbrev ρPast : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16))
+
+theorem lc_ptrAdd_member_one_past :
+    InstrStep ctxArr ρPast (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 none) memArr
+      (ρPast.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16))) memArr ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρPast (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 (some 16)) memArr ρ' m' := by
+  refine ⟨?_, ?_⟩
+  · have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρPast) (x := ⟨2⟩) (p := .temp ⟨1⟩) (k := off 0) (scale := 1)
+      (whole := none) (m := memArr) (q := .blk 0 16) (n := 0) (q' := .blk 0 16) (by decide) (by decide)
+      (fun _ h => by cases h) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
+    exact h
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | ptrAdd hp _ hw _ =>
+      have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρPast = some (.ptr (.blk 0 16)) := by decide
+      rw [e] at hp; cases hp
+      obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
+      cases hq with
+      | blk hb _ _ _ _ h₂ => simp [memArr] at hb; subst hb; simp [arr] at h₂
+
+/-- A member hint of size 0 has no step (the lowering gives none for a
+structure of size 0, `memberWhole`). -/
+theorem lc_ptrAdd_member_zero_size :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρPast (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 (some 0)) memArr ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | ptrAdd _ _ hw _ => exact absurd (hw 0 rfl).1 (by decide)
+
+/-- The ambiguous pointer of `memAmb2` already committed to the block
+before it (one past its end). -/
+def memAmb2Lo : Mem := memAmb2.commit (.amb 0 1 0) false
+
+/-- Once committed to the earlier block, the ambiguous pointer is one
+past its end, and a member `ptrAdd` at offset 0 has no step, although a
+whole structure would fit in the later block: the check is of the
+pointer as memory resolves it (`Mem.norm`), and does not reopen the
+choice. -/
+theorem lc_ptrAdd_member_committed_lo :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 (some 16)) memAmb2Lo ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | ptrAdd hp _ hw _ =>
+    have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
+    rw [e] at hp; cases hp
+    obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
+    have hn : memAmb2Lo.norm (.amb 0 1 0) = .blk 0 16 := by
+      simp [Mem.norm, memAmb2Lo, Mem.commit, memAmb2, Mem.blockSize, arr]
+    rw [hn] at hq
+    cases hq with
+    | blk hb _ _ _ _ h₂ => simp [memAmb2Lo, Mem.commit, memAmb2] at hb; subst hb; simp [arr] at h₂
 
 /-- Every consistent placement puts block 0 of `memArr` at a multiple of
 4. -/

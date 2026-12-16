@@ -2947,3 +2947,15 @@ literals into the intake, so it has no mutations here.
 Removing the refusal outright is rejected first by the proof
 `InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
 the mutation renames the rejection instead.
+
+## Member access commits an ambiguous pointer
+
+`Red.member` (`C/Expr.lean`) commits an ambiguous base pointer by the
+size of the structure or union, as the member's object is the one after
+it (C17 6.5.2.3p4), checked by `C/SemTestsStructs.lean`. The compiler's
+member `ptrAdd` commits the same way (`Instr.ptrAdd`'s `whole`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mc-red-member-commit` | C/Expr | Red.member: an ambiguous base committed by the member's offset (nothing at offset 0) | C/SemTestsStructs `member_amb_sub_ub` | the Lower proofs (not measured) |
+| `mc-red-member-within` | C/Expr | Red.member: a member need not lie within its structure | C/SemTestsStructs `member_outside_struct_ub` | not measured |

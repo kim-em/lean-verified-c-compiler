@@ -127,7 +127,7 @@ variable (G : Cfg.Ctx) (ρ : Cfg.Temps) (n : Nat) (a : Expr .ptr) (al sz : Nat) 
 
 /-- The `ptrAdd` and the `store` that end the lowered code. -/
 def ptrTail (k : Expr .offset) (xt : Nat) : List St :=
-  [.instr (.ptrAdd ⟨xt⟩ (.temp ⟨n⟩) k sz), .instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)]
+  [.instr (.ptrAdd ⟨xt⟩ (.temp ⟨n⟩) k sz none), .instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)]
 
 /-- The temporaries once the load has given `x`. -/
 def ptrT₁ : Cfg.Temps := ρ.set ⟨.ptr, ⟨n⟩⟩ x
@@ -241,7 +241,7 @@ theorem ptrStage_step {cs cs' : List St} {i : Instr} {ρ' ρ'' : Cfg.Temps} {m' 
     simp only [ptrTail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     cases hs with
-    | @ptrAdd _ _ _ _ q n' q' _ hp hk' hpa =>
+    | @ptrAdd _ _ _ _ q n' q' _ _ hp hk' _ hpa =>
       rw [hld] at hp; cases hp
       rw [hk] at hk'; cases hk'
       exact .stored (hag.trans (agree_set (by omega) _)) eval_temp_set rfl hpa
@@ -277,7 +277,7 @@ theorem ptrStage_stuck {cs cs' : List St} {i : Instr} {ρ' : Cfg.Temps} {m' : C.
   | ready _ _ hk =>
     simp only [ptrTail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact ⟨_, _, .ptrAdd hld hk hpa⟩
+    exact ⟨_, _, .ptrAdd hld hk (fun _ h => by cases h) hpa⟩
   | stored _ hx hq =>
     cases hq
     simp only [List.cons.injEq, Lc.Stmt.instr.injEq] at hc
@@ -321,7 +321,7 @@ theorem ptrCompound_start {sub : Bool} {vi : AExpr} {cx : List St} {xr : Expr .p
 load. -/
 theorem ptrIncDec_start (inc : Bool) :
     PtrStage G ρ n a al sz x m₁ (if inc then 1 else -1)
-      [.instr (.ptrAdd ⟨n + 1⟩ (.temp ⟨n⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+      [.instr (.ptrAdd ⟨n + 1⟩ (.temp ⟨n⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
         .instr (.store a (.temp (⟨n + 1⟩ : Temp .ptr)) al)] (ptrT₁ ρ n x) m₁ :=
   .ready (G := G) (k := constOf .b64 true (if inc then 1 else -1)) (AgreeBelow.refl _) (Nat.lt_succ_self n)
     (constOf_pm1 inc)

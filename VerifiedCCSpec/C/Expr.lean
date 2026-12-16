@@ -473,13 +473,23 @@ format has no rule). -/
   object (`Mem.PtrAdd` by the size), so that a pointer one past the end of
   an array of structures designates none, even for the member at offset
   0 (`&p->x`; `&*p` cancels, 6.5.3.2p3, but a member access does not).
-  Whether the member may be accessed is decided by the access. A member
-  the table does not have (which the frontend never gives) is undefined
-  too. -/
+  So an ambiguous `p` (one past the end of one object and the start of
+  the next) is committed to the object after it, the only one that holds
+  a whole structure or union from `p` (`Mem.commitAdd` by the size, as
+  arithmetic of that size would): the member is one of that object, also
+  at offset 0, so `&p->x - 1` cannot reach back into the object before
+  it (6.5.6p8). The member starts within its structure or union, or
+  at its end for a flexible array member (its offset is at most the
+  size, 6.7.2.1p15, p16, p18, as every table the frontend gives has it).
+  Only the start is checked: that the rest of the member lies in the
+  structure is the frontend's layout invariant, and an access of it is
+  bounded by the object (`Mem.Load`, `Mem.Store`). Whether the member may be accessed is decided by the
+  access. A member the table does not have (which the frontend never
+  gives) is undefined too. -/
   | member {e c i ty p fp m mb p' sz q} : memberOf (X.L.comps X.act.unit) c i = some mb →
-      compSize (X.L.comps X.act.unit) c = some sz → m.PtrAdd (m.norm p) sz q →
+      compSize (X.L.comps X.act.unit) c = some sz → m.PtrAdd (m.norm p) sz q → mb.offset ≤ sz →
       m.PtrAdd (m.norm p) mb.offset p' →
-      Red X (.op (.member e c i) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p mb.offset)
+      Red X (.op (.member e c i) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p sz)
   /-- Simple assignment (C11 6.5.16.1p2): store the converted right
   operand; the value is the stored value. Undefined if the store is
   (`Mem.Store`: dead, out of bounds, misaligned, read-only), or

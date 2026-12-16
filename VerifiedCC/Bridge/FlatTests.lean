@@ -123,7 +123,7 @@ def gFun : Func where
   slots := [slot0]
   params := []
   entry := 0
-  blocks := [(0, { params := [], body := [.alloc [0], .op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1),
+  blocks := [(0, { params := [], body := [.alloc [0], .op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1 none),
     .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]], term := .ret none })]
 
 def eSig : Sig := ⟨[.cint], some .cint⟩
@@ -193,14 +193,14 @@ def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
 /-- The byte after `g`'s slot is its return address: storing to it is
 undefined. -/
 theorem store_retaddr_wrong : Star (flatLTS [unit1] FL1)
-    (.run gAct [.op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1),
+    (.run gAct [.op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1 none),
       .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]] (.ret none) [] m1) [] .wrong := by
   refine Star.silent (.instr rfl) ?_
   exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
 
 /-- A load from an unmapped address is undefined. -/
 theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
-    (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1), .op (.load (ti 2) (.temp ⟨1⟩) 4)] (.ret none) [] m1)
+    (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1 none), .op (.load (ti 2) (.temp ⟨1⟩) 4)] (.ret none) [] m1)
     [] .wrong := by
   refine Star.silent (.instr rfl) ?_
   exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
