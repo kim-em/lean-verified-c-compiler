@@ -61,25 +61,45 @@ open VerifiedCC.IR
 
 namespace Select
 
-/-- A code for each scalar type (`Temp`s of different types are different
-temporaries). -/
+/-- A code for each integer and pointer type (`Temp`s of different types
+are different temporaries). -/
 def styCode : Sty → Nat
   | .int .b8 s => cond s 1 0
   | .int .b16 s => cond s 3 2
   | .int .b32 s => cond s 5 4
   | .int .b64 s => cond s 7 6
-  | .ptr => 8
-  | .flt .f32 => 9
-  | .flt .f64 => 10
+  | .ptr | .flt _ => 8
+
+/-- The register number of temporary `i` of type `t`. Integer and pointer
+temporaries take the multiples of 3, scratch registers the numbers 1
+modulo 3 (`tmpReg`), and the arguments and floating temporaries share
+the numbers 2 modulo 3, alternately (`paramReg`). So a function with no
+floating temporary has the same numbering as without the floating types:
+the spill area of `spillAll`, which reserves a slot for every number up
+to the highest one used, does not grow; only the argument registers'
+numbers double, and a function has few arguments. -/
+def tempId : Sty → Nat → Nat
+  | .int w s, i => 3 * (9 * i + styCode (.int w s))
+  | .ptr, i => 3 * (9 * i + 8)
+  | .flt .f32, i => 12 * i + 5
+  | .flt .f64, i => 12 * i + 11
+
+/-- A temporary's register number is a multiple of 3 (an integer or a
+pointer) or 5 modulo 6 (a floating one). -/
+theorem tempId_mod (t : Sty) (i : Nat) : tempId t i % 3 = 0 ∨ tempId t i % 6 = 5 := by
+  rcases t with ⟨w, s⟩ | _ | f
+  · left; simp only [tempId]; omega
+  · left; simp only [tempId]; omega
+  · right; cases f <;> simp only [tempId] <;> omega
 
 /-- The register of temporary `x` of type `t`. -/
-def tempReg {t : Sty} (x : Temp t) : Mx.VReg := ⟨3 * (11 * x.idx + styCode t)⟩
+def tempReg {t : Sty} (x : Temp t) : Mx.VReg := ⟨tempId t x.idx⟩
 
 /-- The `k`-th scratch register of a tile. -/
 def tmpReg (k : Nat) : Mx.VReg := ⟨3 * k + 1⟩
 
 /-- The register of the `i`-th argument. -/
-def paramReg (i : Nat) : Mx.VReg := ⟨3 * i + 2⟩
+def paramReg (i : Nat) : Mx.VReg := ⟨6 * i + 2⟩
 
 /-- Code, its result operand, and the next free scratch index. -/
 abbrev Tile := List Mx.Instr × Mx.Opnd × Nat

@@ -139,7 +139,8 @@ theorem argsIn_exists : ∀ (ps : List (SlotId × Sty)) (k : Nat) {vs : List FVa
 /-! ### Zeroing the temporaries -/
 
 theorem tempReg_ne_paramReg {t : Sty} (x : Temp t) (i : Nat) : tempReg x ≠ paramReg i := by
-  intro h; have := congrArg VReg.id h; simp only [tempReg, paramReg] at this; omega
+  intro h; have := congrArg VReg.id h; simp only [tempReg, paramReg] at this
+  have := tempId_mod t x.idx; omega
 
 theorem setW_zero (ρ : Regs) (w : Bits) (r : VReg) : ρ.setW w r (low w 0) = ρ.set r 0 := by
   simp [Regs.setW, low]

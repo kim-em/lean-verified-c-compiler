@@ -86,6 +86,7 @@ structure FuncShape (f : Cfg.Func) : Prop where
   slots : (f.slots.map (·.id)).Nodup
   paramSlots : ∀ p ∈ f.params, p.1 ∈ f.slots.map (·.id)
   slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)
+  sigNoFlt : sigFltFree f.sig = true
 
 structure Shape (g : Cfg.Unit) : Prop where
   funcs : ∀ f ∈ g.funcs, FuncShape f
@@ -93,31 +94,23 @@ structure Shape (g : Cfg.Unit) : Prop where
 
 /-! ### Registers -/
 
-theorem styCode_lt (t : Sty) : styCode t < 11 := by
-  cases t with
-  | int w s => cases w <;> cases s <;> decide
-  | ptr => decide
-  | flt f => cases f <;> decide
-
 theorem nodup_map_of_inj {α β : Type} {f : α → β} {l : List α} (hf : ∀ a b, f a = f b → a = b) (h : l.Nodup) :
     (l.map f).Nodup :=
   h.map f fun a b hab he => hab (hf a b he)
 
-theorem styCode_inj {t t' : Sty} (h : styCode t = styCode t') : t = t' := by
-  rcases t with ⟨w, s⟩ | _ | f <;> rcases t' with ⟨w', s'⟩ | _ | f' <;>
-    (try cases w) <;> (try cases s) <;> (try cases w') <;> (try cases s') <;> (try cases f) <;> (try cases f') <;>
-    simp_all [styCode]
-
 /-- Temporaries have distinct registers. -/
 theorem tempReg_inj {t t' : Sty} {x : Temp t} {y : Temp t'} (h : tempReg x = tempReg y) :
     (⟨t, x⟩ : ATemp) = ⟨t', y⟩ := by
-  have h' : 3 * (11 * x.idx + styCode t) = 3 * (11 * y.idx + styCode t') := congrArg Mx.VReg.id h
-  have h1 := styCode_lt t
-  have h2 := styCode_lt t'
-  have hi : x.idx = y.idx := by omega
-  have hc : styCode t = styCode t' := by omega
-  obtain rfl := styCode_inj hc
-  cases x; cases y; simp_all
+  have h' : tempId t x.idx = tempId t' y.idx := congrArg Mx.VReg.id h
+  obtain ⟨i⟩ := x
+  obtain ⟨j⟩ := y
+  have hij : i = j ∧ t = t' := by
+    rcases t with ⟨w, s⟩ | _ | f <;> rcases t' with ⟨w', s'⟩ | _ | f' <;>
+      (try cases w) <;> (try cases s) <;> (try cases w') <;> (try cases s') <;> (try cases f) <;>
+      (try cases f') <;> simp only [tempId, styCode, cond_true, cond_false] at h' <;>
+      first | (exact ⟨by omega, rfl⟩) | (exfalso; omega)
+  obtain ⟨rfl, rfl⟩ := hij
+  rfl
 
 /-! ### Selected syntax -/
 
@@ -435,6 +428,7 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc f).Ok where
       subst hs
       exact h.paramSlots _ (List.fst_mem_of_mem_zipIdx hi)
     · exact h.slotRefs _ hb s (selBlock_slots b s hs)
+  sigNoFlt := by simpa [selFunc, sigFltFree] using h.sigNoFlt
 
 /-- Selection keeps every function's name, signature and slots, and the
 unit's target, globals and declarations. -/
@@ -595,7 +589,11 @@ theorem Shape.of_ok {g : Cfg.Unit} (h : Cfg.Ok g) (hx : ShapeExtra g) : Shape g 
       sig := ok.sig
       slots := ok.slotIds
       paramSlots := ok.params
-      slotRefs := hx.slotRefs f hf }
+      slotRefs := hx.slotRefs f hf
+      sigNoFlt := by
+        have := (hx.funcs f hf).fltFree
+        simp only [funcFltFree, Bool.and_eq_true] at this
+        exact this.1.1 }
   names := hx.names
 
 /-- `Cfg.Ok`, with `ShapeExtra`, gives well-formed `Mx`. -/

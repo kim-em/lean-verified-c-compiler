@@ -13,8 +13,10 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 (docs/design/MUTATIONS.md). They test that:
 
 * floating arithmetic keeps its operands' order (`farith_noncommutative`),
+  a conversion to the same format copies every bit (`fconv_same_bits`),
   and a floating value crosses the ABI as SSE bits of its width
-  (`flt_abi_bits`);
+  (`flt_abi_bits`), also through a call in, its parameter slot and its
+  return (`flt_param_roundtrip`);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -102,6 +104,13 @@ theorem farith_noncommutative :
     farithBits .sub .f64 0x3FF0000000000000 0x4000000000000000 = 0xBFF0000000000000 ∧
     farithBits .div .f64 0x3FF0000000000000 0x4010000000000000 = 0x3FD0000000000000 := by
   decide +kernel
+
+/-- A conversion to the same format is the identity on the bits, a
+signalling NaN's payload kept (`fconvBits`; FLOATS.md: the dialect's
+exact copy). -/
+theorem fconv_same_bits :
+    fconvBits .f64 .f64 0x7FF4000000000001 = 0x7FF4000000000001 ∧
+    fconvBits .f32 .f32 0x7FA00001 = 0x7FA00001 := ⟨rfl, rfl⟩
 
 /-- A `double` crosses the ABI as an SSE value of its bits, a
 noncanonical NaN's payload kept (`FVal.abi`, `ofAbi`); inbound, an
@@ -206,6 +215,46 @@ theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
   refine Star.silent (.instr rfl) ?_
   refine Star.silent .free ?_
   exact Star.event (.retOut (r := some ⟨.cint, 42⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)) (.refl _)
+
+/-- A signalling `float` NaN with a payload: not the canonical NaN. -/
+def sNaN32 : BitVec 32 := 0x7FA00001
+
+def kx : Temp (.flt .f32) := ⟨0⟩
+
+def kBlock : Block := { params := [], body := [.op (.load kx (.slot 0) 4)], term := .ret (some ⟨_, .temp kx⟩) }
+
+/-- `float k(float x) { return x; }`, with `x` in slot 0. -/
+def kFun : Func where
+  name := { name := "k" }
+  sig := { params := [.flt .f32], ret := some (.flt .f32) }
+  slots := [slot0]
+  params := [(0, .flt .f32)]
+  entry := 0
+  blocks := [(0, kBlock)]
+
+def unitK : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := []
+  decls := []
+  funcs := [kFun]
+
+def FLK : FlatLayout where
+  symAddr s := if s = ⟨none, "k"⟩ then some 0x1000 else none
+  frame s := if s = ⟨none, "k"⟩ then some frame32 else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- The environment calls `k` with a noncanonical NaN of class SSE; `k`
+binds it to its parameter slot, loads it back and returns it: the same
+SSE bits come out (`ofAbi`, `bindParams`, the load, `FVal.abi`). -/
+theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1)
+    [.callIn 0x1000 [.sse 32 sNaN32] [], .retOut (some (.sse 32 sNaN32))] (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+    ⟨m1, m1, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  refine Star.silent (.instr rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.flt .f32, sNaN32⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)) (.refl _)
 
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩

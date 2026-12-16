@@ -17,7 +17,10 @@ floating part:
 * `ret_nested_flt_refused`: an `int` return whose value contains a
   floating operation nested inside an integer one;
 * `flt_load_store_accepted`: a `double` copied by a load and a store,
-  which select at its width, as an integer of that width, passes.
+  which select at its width, as an integer of that width, passes;
+* `mx_flt_sig_refused`: at the `Mx` boundary, `Mx.Func.check` refuses a
+  `double(double)` function, whose arguments and result emission would
+  pass in the INTEGER registers, and accepts `long(long)`.
 
 Ordinary regression tests: the compiler is outside the mutation scope
 (docs/design/MUTATIONS.md).
@@ -25,7 +28,7 @@ Ordinary regression tests: the compiler is outside the mutation scope
 
 namespace VerifiedCC.Proof.Select.OkTests
 
-open VerifiedCC.IR VerifiedCC.Backend.X64.Select
+open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select
 
 def intSig : Sig := { params := [], ret := some .cint }
 def dblSig : Sig := { params := [], ret := some (.flt .f64) }
@@ -55,5 +58,13 @@ theorem ret_nested_flt_refused :
 theorem flt_load_store_accepted :
     FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8),
       .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
+
+/-- `t f(t x) { return x; }` in `Mx`. -/
+def mxId (t : Sty) : Mx.Func :=
+  { name := ⟨"f", false⟩, sig := { params := [t], ret := some t }, slots := [], params := [(.b64, ⟨0⟩)],
+    entry := 0, blocks := [(0, { params := [], body := [], term := .ret (some (.b64, ⟨0⟩)) })] }
+
+theorem mx_flt_sig_refused :
+    (mxId (.int .b64 true)).check = true ∧ (mxId (.flt .f64)).check = false := by decide
 
 end VerifiedCC.Proof.Select.OkTests

@@ -18,7 +18,8 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
 * floating: `lc_ftoi_truncates`, `lc_ftoi_range`, `lc_fcmp_nan`, `lc_fneg_ftruth`,
   `lc_itof`, `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`,
-  `lc_farith_sub` (`InstrStep.farith`), `lc_fconv_demote` (`InstrStep.fconv`);
+  `lc_farith_sub` (`InstrStep.farith`), `lc_fconv_demote`, `lc_fconv_same_exact`
+  (`InstrStep.fconv`);
 * instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
   `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
   `lc_ptrAdd_member_zero_size`, `lc_ptrAdd_member_committed_lo`,
@@ -179,6 +180,22 @@ theorem lc_fconv_demote (m : Mem) :
     InstrStep ctx ρ₀ (.fconv (f' := .f32) ⟨0⟩ (cd 0x3FB999999999999A)) m
       (ρ₀.set ⟨.flt .f32, ⟨0⟩⟩ (.f32 0x3DCCCCCD)) m :=
   .fconv rfl (.f64f32 (by decide +kernel))
+
+/-- A conversion to the same format copies every bit, a signalling NaN's
+payload included (C11 6.5.4p6: a cast to the same type is the identity;
+FLOATS.md F3, F9): `(double)x` of a signalling NaN is that NaN, not a
+quieted one (`InstrStep.fconv`, as `C.FltConv`). -/
+theorem lc_fconv_same_exact (m : Mem) :
+    InstrStep ctx ρ₀ (.fconv (f' := .f64) ⟨0⟩ (cd 0x7FF4000000000001)) m
+      (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x7FF4000000000001)) m ∧
+    ¬ C.FltConv .f64 .f64 (.f64 0x7FF4000000000001) (.f64 0x7FFC000000000001) :=
+  ⟨.fconv rfl (.f64f64 (by
+      unfold IEEEFloat.C.ConvertPermitted IEEEFloat.C.ConvertPermittedBy; simp only [↓reduceDIte]; rfl)),
+    fun h => by
+      cases h with
+      | f64f64 h =>
+        unfold IEEEFloat.C.ConvertPermitted IEEEFloat.C.ConvertPermittedBy at h; simp only [↓reduceDIte] at h
+        exact absurd (congrArg BitVec.toNat h) (by decide)⟩
 
 /-! ### Instructions -/
 

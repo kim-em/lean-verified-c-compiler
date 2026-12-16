@@ -867,6 +867,13 @@ Not yet:
   type that only moves between memory and temporaries is allowed, since
   it selects at its width. Lowered code passes the check
   (`LinChecks.lin_fltFree`).
+  Floating temporaries get the register numbers 5 modulo 6
+  (`Select.tempId`). The other temporaries keep their numbers, so the
+  spill area of integer-only code does not grow. `Mx.Func.Ok`'s
+  `sigNoFlt` refuses a floating signature at the `Mx` boundary, since
+  emission passes everything in the INTEGER registers;
+- conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
+  (6.3.1.2p1). Lowering must choose it from the C type.
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on

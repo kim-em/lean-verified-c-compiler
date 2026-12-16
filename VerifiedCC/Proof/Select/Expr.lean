@@ -117,7 +117,8 @@ def opVal (ρ : Regs) : Opnd → BitVec 64
   | .mem _ => 0
 
 theorem tempReg_ne_tmpReg {t : Sty} (x : Temp t) (j : Nat) : tempReg x ≠ tmpReg j := by
-  intro h; have := congrArg VReg.id h; simp only [tempReg, tmpReg] at this; omega
+  intro h; have := congrArg VReg.id h; simp only [tempReg, tmpReg] at this
+  have := tempId_mod t x.idx; omega
 
 theorem tmpReg_inj {i j : Nat} (h : tmpReg i = tmpReg j) : i = j := by
   have := congrArg VReg.id h; simp only [tmpReg] at this; omega
