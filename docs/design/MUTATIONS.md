@@ -3418,3 +3418,20 @@ mutation), and `link_align_specifiers` tests the GNU link.
 | `i91-enum-per-decl` | Driver/CLinkCheck | enumWalks: one walk per root, not per unit | tests/lean/DriverTests `enum_units_once` | not measured |
 | `i91-align-brace-reason` | Driver/Frontend | alignGroupHit: a brace reported as a member's specifier | tests/lean/DriverTests `aligned_brace_reason` | not measured |
 | `i91-align-brace-std` | Driver/Frontend | alignedScan: no brace refusal on the `[[...]]` branch | tests/lean/DriverTests `aligned_brace_reason` | not measured |
+
+## Issue 79 (volatile follow-ups of PR #71's third review)
+
+The pinned frontend emits the initialisation steps of a designated
+initialiser in layout order, not the list's (C17 6.7.9p19), so the
+driver refuses a designator in the initialiser of an automatic object
+with a volatile part (`Driver/VolInit.lean`, `[slice.volatile-designator]`;
+`tests/intake/reject/volatile-designator.c`). `vol_store_not_silent`
+shows that no redex rule stores to a volatile lvalue without its event.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i79-voldesig-any-type` | Driver/VolInit | volDesignators: objects with no volatile part checked too | tests/lean/DriverTests `vol_designators` | not measured |
+| `i79-voldesig-none` | Driver/VolInit | volDesignators: a found initialiser never refused | tests/lean/DriverTests `vol_designators` | not measured |
+| `i79-voldesig-after-comma` | Driver/VolInit | designatorAt: only a designator after `{` | tests/lean/DriverTests `vol_designators` | not measured |
+| `i79-voldesig-compound` | Driver/VolInit | volDesignators: a compound literal's list looked for after `=` | tests/lean/DriverTests `vol_designators` | not measured |
+| `i79-store-silent` | C/Expr | Red.assign: no non-volatile premise | VerifiedCC/C/SemTestsVolatile `vol_store_not_silent` | not measured |

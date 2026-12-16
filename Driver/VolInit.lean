@@ -1,0 +1,106 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Driver.BoolInit
+import VerifiedCCSpec.Frontend.Slice
+
+/-!
+# Designated initialisers of objects with a volatile part
+
+The initialisation of an automatic object with a volatile part writes its
+volatile subobjects in initialiser list order (C17 6.7.9p19; `C.Step`'s
+`initStore` and `initZeroVol`, through `volStep`), and those writes are
+observable events. The pinned lean-c-frontend resolves designators and
+brace elision into a tree of the object's subobjects and emits the
+initialisation steps in layout order (`Elab.Body.initList`,
+`autoSteps`): for `volatile int a[2] = { [1] = 2, [0] = 1 };` its steps
+write `a[0]` first, the reverse of the list's order, and the source order
+is not in the elaborated program (Codex's third review of PR #71, issue
+#79).
+
+Until the frontend keeps the list's order, the driver refuses a
+designator in the initialiser of every automatic object (a block-scope
+object or compound literal) whose type has a volatile part
+(`Slice.QualType.volatileHeld`: a volatile-qualified type, or an array
+of one), designators in order included: a restriction, not a semantic
+rule (docs/C-SEMANTICS.md, *Restrictions of the supported domain*). A
+designator is a `[` or `.` that starts an element of a braced list (after
+its `{` or a `,`), or GNU's `name:` there; an expression starts with
+neither, so nothing else is taken for one (a designator of a compound
+literal inside the initialiser is refused too). The initialiser is found
+from the object's position in the unit's tokens: after the `=` of a
+declarator, or after the type name of a compound literal; an object whose
+initialiser is not found so is refused, unless its declarator has none.
+-/
+
+namespace Driver.VolInit
+
+open CFrontend CFrontend.Ast CFrontend.Syntax Driver.BoolInit
+
+/-- The index of the first designator among the tokens `ts` (starting
+after a `{`, `,` or other token `prev`): a `[` or `.` after a `{` or a
+`,`, or an identifier followed by `:` there. One pass. -/
+def designatorAt : List Token → TokKind → Option SrcPos
+  | [], _ => none
+  | t :: ts, prev =>
+    let start := prev == .punct .lbrace || prev == .punct .comma
+    if start && (t.kind == .punct .lbracket || t.kind == .punct .dot) then some t.pos
+    else if start && (t.kind matches .ident _) && (ts.head?.map (·.kind)) == some (.punct .colon) then some t.pos
+    else designatorAt ts t.kind
+
+/-- The index after the bracket closing the one at index `i` of `toks`
+(at depth `d` inside it), or `none` at the end. -/
+def afterClose (toks : Array Token) (i d : Nat) : Option Nat :=
+  if h : i < toks.size then
+    let k := toks[i].kind
+    if opens k then afterClose toks (i + 1) (d + 1)
+    else if closes k then (if d == 1 then some (i + 1) else afterClose toks (i + 1) (d - 1))
+    else if k == .eof then none
+    else afterClose toks (i + 1) d
+  else none
+termination_by toks.size - i
+
+/-- The tokens of the initialiser of the automatic object at token index
+`i`: after the `=` of its declarator, or, for a compound literal (at its
+`(`), its braced list after the type name. `some none` when the
+declarator has no initialiser, `none` when it is not found. -/
+def initTokens (toks : Array Token) (i : Nat) (compound : Bool) : Option (Option (List Token)) :=
+  if compound then
+    if (toks[i]?.map (·.kind)) != some (.punct .lparen) then none else
+    match afterClose toks i 0 with
+    | none => none
+    | some j =>
+      if (toks[j]?.map (·.kind)) != some (.punct .lbrace) then none else
+      match afterClose toks j 0 with
+      | none => none
+      | some e => some (some (toks.extract j e).toList)
+  else match afterEq toks (i + 1) 0 with
+    | none => some none
+    | some j => some (some (toks.extract j (initEnd toks j 0 0)).toList)
+
+/-- For each automatic object of `p` whose type has a volatile part and
+whose initialiser (in `toks`) has a designator: the designator's
+position, or the object's if its initialiser is not found. The tokens
+are indexed by position once, and each initialiser is scanned once. -/
+def volDesignators (toks : Array Token) (p : Program) : List SrcPos :=
+  let idx : Std.HashMap SrcPos Nat :=
+    (toks.foldl (init := (({} : Std.HashMap SrcPos Nat), 0)) fun (m, i) t =>
+      (m.insertIfNew t.pos i, i + 1)).1
+  p.functions.toList.flatMap fun f => match f.body with
+    | none => []
+    | some b => b.locals.toList.filterMap fun v =>
+      if !VerifiedCC.Frontend.Slice.QualType.volatileHeld v.type then none else
+      match idx[v.loc]? with
+      | none => some v.loc
+      | some i => match initTokens toks i v.source.isEmpty with
+        | none => some v.loc
+        | some none => none
+        | some (some ts) => designatorAt ts (.punct .semi)
+
+/-- `volDesignators` of the tokens of the preprocessed `text` of `file`
+(as the frontend lexes it), elaborated as `p`. -/
+def volDesignatorsIn (d : Dialect) (file text : String) (p : Program) : List SrcPos :=
+  volDesignators (Syntax.lex d file text).1 p
+
+end Driver.VolInit

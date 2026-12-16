@@ -6884,6 +6884,41 @@ MUTATIONS += [
          test=(IMGTESTS, "check_fast")),
 ]
 
+# --- Issue #79: a designator in the initialiser of an automatic object
+# with a volatile part is refused (Driver/VolInit.lean;
+# docs/design/MUTATIONS.md, *Issue 79*).
+VOLINIT = "Driver/VolInit.lean"
+MUTATIONS += [
+    dict(id="i79-voldesig-any-type",
+         what="VolInit.volDesignators: every automatic object is checked, so a designator in one with no volatile part is refused",
+         file=VOLINIT,
+         hunks=[("      if !VerifiedCC.Frontend.Slice.QualType.volatileHeld v.type then none else\n",
+                 "      if false then none else\n")],
+         test=("tests/lean/DriverTests.lean", "vol_designators")),
+    dict(id="i79-voldesig-none",
+         what="VolInit.volDesignators: an initialiser found is never refused",
+         file=VOLINIT,
+         hunks=[("        | some (some ts) => designatorAt ts (.punct .semi)", "        | some (some _) => none")],
+         test=("tests/lean/DriverTests.lean", "vol_designators")),
+    dict(id="i79-voldesig-after-comma",
+         what="VolInit.designatorAt: only a designator right after a '{' is found, not one after a ','",
+         file=VOLINIT,
+         hunks=[("    let start := prev == .punct .lbrace || prev == .punct .comma\n",
+                 "    let start := prev == .punct .lbrace\n")],
+         test=("tests/lean/DriverTests.lean", "vol_designators")),
+    dict(id="i79-voldesig-compound",
+         what="VolInit.volDesignators: a compound literal's initialiser is looked for after an '='",
+         file=VOLINIT,
+         hunks=[("initTokens toks i v.source.isEmpty", "initTokens toks i false")],
+         test=("tests/lean/DriverTests.lean", "vol_designators")),
+    dict(id="i79-store-silent",
+         what="Red.assign: a volatile left operand is assigned silently, with no event",
+         file=C_EXPR,
+         hunks=[("  | assign {l r ty p v f₁ f₂ m c al b off m'} : l.ty.quals.volatile = false →\n",
+                 "  | assign {l r ty p v f₁ f₂ m c al b off m'} : True →\n")],
+         test=("VerifiedCC/C/SemTestsVolatile.lean", "vol_store_not_silent")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

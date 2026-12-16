@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Args
 import Driver.FoldedRem
 import Driver.BoolInit
+import Driver.VolInit
 import Driver.CaseRange
 import Driver.Overflow
 import CFrontend.Frontend
@@ -526,6 +527,11 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error s!"lean-cc: {pos}: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier, _Bool or typeof outside sizeof, a structure or union's no _Bool, typeof or typedef name of _Bool)"
+  -- A designator in the initialiser of an automatic object with a volatile
+  -- part: the frontend emits its steps in layout order, not the list's
+  -- (`Driver.VolInit`).
+  if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
+    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the frontend orders the initialisation by the object's layout, not by the initialiser list (C17 6.7.9p19), so its volatile writes could be made out of order [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

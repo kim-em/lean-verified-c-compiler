@@ -1148,7 +1148,8 @@ callback, or in a function a callback calls, happens during the
 external call: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
 only the nearest pending call records it, `vol_step_event_nearest`).
 `Red` has no rule for them (`Red.load` and `Red.assign` ask a
-non-volatile lvalue), so no access is silent (`vol_read_not_silent`).
+non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
+`vol_store_not_silent`).
 
 * **Reads** (`VolStep.load`). The read is `Red.load`'s (`Mem.Load`):
   the value stored, decoded as an ordinary load decodes it, so a pointer
@@ -1169,8 +1170,10 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`).
   `private_ext_no_write`). The access joins the footprint as a read, for
   the unsequenced-access checks. A read sees the object's bytes in the
   modelled memory: the last value stored by the units or by the
-  environment's modelled writes (`EnvOp.write` to a shared object, during
-  an external call). Changes outside the modelled steps (6.7.3p7: a
+  environment's modelled writes (`EnvOp.write` to a shared object, in
+  its responses during an external call or in the operations of the
+  event that ends its turn at the top level: a call in, `callIn fa args
+  ops`, `exit` or `abort`). Changes outside the modelled steps (6.7.3p7: a
   device register updated asynchronously, another thread, a signal
   handler) are outside the model for now (docs/PROFILE.md, *Volatile*;
   docs/TRUST.md): a program that relies on them has no guarantee about
@@ -1193,8 +1196,10 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`).
   `vol_init_not_silent`). Zero initialisation of an element of a
   volatile array is a volatile write of zero (`vol_zero_event`,
   `vol_zero_not_silent`). A zero step over an array with volatile parts
-  (`hasVolatile`; `volatile int a[2] = {};` is one zero step over the
-  whole array, `frontend_zero_all`) is split, silently, into the zero
+  (`hasVolatile`; `volatile int a[2] = {};`, an empty list, a GNU
+  extension in C17 (C23's, 6.7.10) that strict C17 rejects
+  (`frontend_strict_partial`), is one zero step over the whole array,
+  `frontend_zero_all`) is split, silently, into the zero
   steps of its elements, in their place (`initZeroSplit`,
   `vol_zero_all_split`), each then its own volatile write
   (`vol_zero_all_events`). The initialisation occurs in initialiser list
@@ -1203,7 +1208,12 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`).
   `initZeroVol`) whose subobject has a volatile part is taken only once
   the steps before it in the list write nothing volatile (`volStep`;
   `volatile int a[2] = {1, 2};` writes `a[0]`, then `a[1]`,
-  `vol_init_list_order`, `frontend_init_list`; `vol_zero_all_in_order`).
+  `vol_init_list_order`, `frontend_init_list`; `vol_zero_all_in_order`;
+  in strict C17, `volatile int a[2] = {1};` stores `a[0]`, then zeroes
+  `a[1]`, `frontend_strict_partial`). The list's order is the steps'
+  order, which for a designated initialiser is the layout's, not the
+  list's: `lean-cc` refuses designators there (*Restrictions of the
+  supported domain*, `Driver/VolInit.lean`).
   The semantics evaluates each initialiser just before its store, so
   this also evaluates the initialisers of volatile subobjects in list
   order: a refinement of 6.7.9p23, which leaves the order of the
@@ -1424,8 +1434,11 @@ Each external function is specified by a `Contract`:
   execution so far (`log`: the earlier calls and their responses, so
   the environment's state: the handlers `atexit` registered, and in
   which order), the arguments and everything that has happened during
-  the call (`hist`: its earlier responses, and the units' returns from
-  its callbacks). A response that is not allowed is a contract violation.
+  the call (`hist`: its earlier responses, the units' returns from its
+  callbacks, and the volatile accesses the units make in the callbacks
+  and the functions they call, each recorded in the nearest pending
+  external call's `hist` only: `recordEv`, `vol_step_event_nearest`). A
+  response that is not allowed is a contract violation.
 * `diverge : List Event → List AbiVal → List Event → Prop`, whether, after `log` and `hist`, the
   environment may compute silently for ever instead of responding: the
   environment's obligation (a contract can so tell a function that never
@@ -1953,7 +1966,16 @@ endpoints as written, before converting them to the controlling type
 conversion) would be lost; `lean-cc` refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` before the `:`
 that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69;
-TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a function declared
+TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a
+designator in the initialiser of an automatic object (a block-scope
+object or compound literal) with a volatile part (`Driver/VolInit.lean`,
+issue #79): the frontend resolves designators into the object's
+subobjects and emits the initialisation steps in layout order, so for
+`volatile int a[2] = { [1] = 2, [0] = 1 };` the semantics would write
+`a[0]` first, against the list's order of 6.7.9p19
+(`frontend_designators_layout_order`); `lean-cc` refuses every designator
+there, in order or not (TODO: the frontend keeps the list's order, then a
+repin, lifts it); a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
 frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
@@ -2116,4 +2138,4 @@ array by `= {}`), the trace of parameter entry, and events in callbacks
 and the functions they call (the nearest pending call only);
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
-volatile arrays.
+volatile arrays (in strict C17 too, and in layout order for designators).

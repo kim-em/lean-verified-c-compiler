@@ -127,6 +127,15 @@ theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a�
   cases h with
   | load hv => revert hv; decide
 
+/-- **Nor is a volatile store** (issue #79): no redex rule has a step for
+`v = 5` (`Red.assign` asks a non-volatile left operand), so it cannot
+store without its event (`VolStep.store`, `vol_store_event`). -/
+theorem vol_store_not_silent (a : Act) (v : Val) (fp : Footprint) (r' : RExpr) (m' : Mem) :
+    ¬ Red ⟨L, a⟩ (vstore v fp) (mem) r' m' := by
+  intro h
+  cases h with
+  | assign hv => revert hv; decide
+
 /-! `int *volatile p = &x; *p`, with `x` private: block 0 is `p` (8
 bytes, revealed at 16), holding the pointer to block 1, `x` (revealed at
 32, not exposed). -/
