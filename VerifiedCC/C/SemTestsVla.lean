@@ -928,9 +928,11 @@ theorem vm_ptr_diff_bounds_mismatch_ub :
   cases h with
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 2 3 rfl rfl) (by decide)
 
-/-- `p - &a` for `int (*p)[n][4]` with `n = 3` and `int a[2][6]`: both
-pointee types are 48 bytes, but their outer lengths (3 and 2) differ, so
-there is no step (C17 6.7.6.2p6), even at the same address. -/
+/-- The rule on its own: `p - &a` for `int (*p)[n][4]` with `n = 3` and
+`int a[2][6]`: both pointee types are 48 bytes, but their outer lengths
+(3 and 2) differ, so there is no step (C17 6.7.6.2p6), even at the same
+address. The frontend refuses this pair already (4 and 6 differ as
+written); `vm_ptr_diff_same_size_shape_ub` has a pair it accepts. -/
 def ptrN4E : Ast.Expr :=
   .mk (.intConst 0) (.mk (.pointer (.mk (.array (.mk (.array intTy (.fixed 4)) {} none) (.variable bnd)) {} none)) {} none)
     .rvalue default
@@ -945,6 +947,49 @@ theorem vm_ptr_diff_shape_mismatch_ub :
   rintro ⟨r, m', h⟩
   cases h with
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 3 2 rfl rfl) (by decide)
+
+/-- Two more bounds, `m` (block 2) and `k` (block 3), both holding 4,
+after the 48-byte object `a` (block 1), with `n` (block 0) holding 3. -/
+def setBound (m : Mem) (b : BlockId) (v : Int) : Mem :=
+  match m.blocks b with
+  | some blk => (m.commit (.blk b 0) true).update b (Mem.setBytes blk 0 ((bytesOfInt 8 v).map .int))
+  | none => m
+def mD : Mem := setBound (setBound ((mDiff3.alloc 8 8).1.alloc 8 8).1 2 4) 3 4
+def actD : Act := (actA.bind "m" 2).bind "k" 3
+def ctxD : Ctx := ⟨LV, actD⟩
+
+/-- `p - &a` for `int (*p)[n][m]` with `n = 3`, `m = 4`, and `int
+a[2][6]` (which the frontend accepts, the types being compatible as
+written): both pointee types are 48 bytes, but the outer lengths (3 and
+2) differ, so there is no step (C17 6.7.6.2p6). -/
+def ptrNME : Ast.Expr :=
+  .mk (.intConst 0) (.mk (.pointer (.mk (.array (.mk (.array intTy (.variable "m")) {} none) (.variable bnd)) {} none)) {} none)
+    .rvalue default
+
+theorem vm_ptr_diff_same_size_shape_ub :
+    ¬ ∃ r m', Red ctxD (.op (.vmPtrDiff ptrNME ptr26E sizeE) longTy [.val (.ptr (.blk 1 0)) [],
+        .val (.ptr (.blk 1 0)) [], .val (.int 48) []]) mD r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 3 2 rfl rfl) (by decide)
+
+/-- `q - p` for `int (*q)[m]` and `int (*p)[k]`, distinct saved bounds
+that both hold 4, 32 bytes apart in `a`: the shapes agree, and the
+difference is 2 rows of 16 bytes. -/
+def ptrME : Ast.Expr := .mk (.intConst 0) (.mk (.pointer (.mk (.array intTy (.variable "m")) {} none)) {} none) .rvalue default
+def ptrKE : Ast.Expr := .mk (.intConst 0) (.mk (.pointer (.mk (.array intTy (.variable "k")) {} none)) {} none) .rvalue default
+
+theorem vm_ptr_diff_equal_bounds :
+    Red ctxD (.op (.vmPtrDiff ptrME ptrKE sizeE) longTy [.val (.ptr (.blk 1 32)) [], .val (.ptr (.blk 1 0)) [],
+      .val (.int 16) []]) mD (.val (.int 2) []) mD :=
+  .vmPtrDiff (o₁ := 32) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
+    (by decide) rfl (by decide)
+    (fun _ _ ha hb => by
+      cases ha; cases hb
+      refine ⟨fun x y hx hy => ?_, trivial⟩
+      have h1 : lenVal ctxD.act mD (.variable "m") = some 4 := rfl
+      have h2 : lenVal ctxD.act mD (.variable "k") = some 4 := rfl
+      rw [h1] at hx; rw [h2] at hy; cases hx; cases hy; rfl)
 
 /-- The lengths are compared at every depth: `int[2][n]` with `n = 3`
 and `int[2][4]` agree on the outer length and differ on the inner. -/
@@ -1180,6 +1225,21 @@ theorem member_decay_layout_align :
       (.mk (.array intTy (.fixed 4)) { align := 32 } none) .lvalue default) = (16, 4) ∧
     decayExtent LV actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
       (.mk (.array elemA (.fixed 1)) {} none) .lvalue default) = (32, 4) := ⟨rfl, rfl⟩
+
+/-- A member's decay asks the alignment the structure's layout gives it
+(the member's `align`): `int a[1]` in `struct __attribute__((packed)) S
+{ char c; int a[1]; }` is at offset 1, alignment 1 (GCC), so its decay
+asks 1, not `int`'s 4, and `s.a != 0` is defined. -/
+def packedComp : Composite :=
+  { tag := none, isUnion := false, size := 5, align := 1, complete := true,
+    hasFlexibleArray := false, packed := true,
+    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
+      { name := some "a", type := .mk (.array intTy (.fixed 1)) {} none, offset := 1, align := 1 }] }
+def LVp : Linked := { target := T, units := [{ unitV #[allocaDecl] with composites := #[packedComp] }] }
+
+theorem member_decay_packed_layout :
+    decayExtent LVp actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
+      (.mk (.array intTy (.fixed 1)) {} none) .lvalue default) = (4, 1) := rfl
 
 /-- `(Row *)(b + 1)` for `typedef int Row[n]` and a character pointer `b`
 to an object aligned to 16 is undefined at the conversion (6.3.2.3p7). -/

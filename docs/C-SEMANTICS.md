@@ -2707,63 +2707,62 @@ undefined or indeterminate, as GCC does on x86-64):
   bytes. A `va_arg` from the copy still has no step (no area to read
   through);
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type, a complex type, a union, an atomic type, a
-  variable length array or an aligned typedef's type at any depth
+  naming an enumerated type, a complex type, a union, an atomic type
+  or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`),
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
+  `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
   never relates an enumerated type to its compatible integer type
   (`tyCompatIn`; 6.7.2.2p4 makes them compatible), and it compares union
   members in order, though 6.2.7p1
   lets two units declare them in any order, and it relates a complex or
-  an atomic type to nothing, not even itself, and the lengths of variable length
-  arrays as written, though such an array is compatible with one of any
-  length (6.7.6.2p6); so the check would make undefined a
+  an atomic type to nothing, not even itself; so the check would make undefined a
   read that C defines, such as `enum E *` read as `unsigned *` (for an
   `enum E` whose compatible type is `unsigned int`), `union U *`, or
   `struct S *` for a `struct S` with such a member, passed from one unit
-  and read in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
-  (*)[2])` read as `int (*)(int, int (*)[*])`. So
+  and read in another, or `_Atomic int *` or `double _Complex *` read as itself. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
-  from its eightbyte, as GCC's is. This is a stopgap: the seven cases below make `tyCompatIn` stricter than 6.2.7p1
+  from its eightbyte, as GCC's is. This is a stopgap: the six cases below make `tyCompatIn` stricter than 6.2.7p1
   everywhere it is used, so they
   are also spurious undefined behaviour at linking (`Linked.WF`) and at
   calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
   `tyCompatIn` is a follow-up of its own, which then removes
-  `VaInexact`. The seven cases:
+  `VaInexact`. A variable length array needs no such exception:
+  `tyCompatIn` relates a run-time or `[*]` length to any length
+  (6.7.6.2p6, *Variable length arrays and `alloca`*) and still asks compatible element
+  types, so `int (*)(int, int (*)[2])` read as `int (*)(int, int
+  (*)[*])`, and `int (*)[n]` read as `int (*)[2]`, are compatible
+  (`ok_vla_fn_ptr`), and `int (*)[n]` read as `char (*)[2]` is undefined
+  (`not_ok_vla_elem`). The six cases:
   * enumerated types, compared only with enumerated types
-    (`VerifiedCCSpec/C/Value.lean:204`, `| .enum a, .enum b => E a b`,
+    (`VerifiedCCSpec/C/Value.lean:210`, `| .enum a, .enum b => E a b`,
     by their constants across units, `Linked.enumRel`), never with their
     compatible integer type (6.7.2.2p4; the restriction of *Small
     constructs*, as enumerated types have no values yet);
   * union members, compared in order (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:252`, the `zip` of the members), though
+    `VerifiedCCSpec/C/Value.lean:259`, the `zip` of the members), though
     a union's may be declared in any order;
-  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:211`,
+  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:218`,
     the fallthrough `| _, _ => false`), so `_Atomic int` is not
     compatible even with itself;
   * complex types, likewise with no case (the same fallthrough), so
     `double _Complex` is not compatible with itself; only pointers to
     them reach `va_arg`, as complex values are outside the slice;
-  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:207`,
-    `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
-    `[*]` length is compatible only with itself, not with any length
-    (6.7.6.2p6);
   * the alignment of an aligned typedef (`typedef int AI
     __attribute__((aligned(8)))`), compared as part of the qualifiers
-    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:216`, `q == q'` on
+    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:223`, `q == q'` on
     `Quals`, whose `align` is not a C qualifier), so `AI *` and `int *`
     are not compatible though the frontend treats them as such; also
-    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:254`,
+    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:261`,
     `qtCompatIn R E mm.1.type mm.2.type`), so two `struct S` whose member
     is spelled `AI` in one and `_Alignas(8) int` in the other are not
     compatible;
   * the flexible-array flag of a structure (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:251`, `c.hasFlexibleArray ==
+    `VerifiedCCSpec/C/Value.lean:258`, `c.hasFlexibleArray ==
     c'.hasFlexibleArray`), so `struct F { long n; char tag; char data[];
     }` in one unit and the same with `char data[1]` in another are not
     compatible, though their last members' types are (6.7.6.2p6).
@@ -5496,13 +5495,18 @@ checked for compatibility (*Type compatibility*).
   assignment between `int (*)[n]` and `int (*)[2]` with `n = 3` is not
   checked, nor between two variable lengths, nor a pointer comparison
   (`p == &a` for `int (*p)[n]` with `n = 2` and `int a[3]`: the frontend
-  converts `&a` to the type of `p`, so `Red.ptrEq` sees one pointee type
-  and gives equal, where 6.5.9p2 and 6.7.6.2p6 make the comparison
-  undefined; checking it needs the frontend to keep both operands'
-  types). A subtraction is checked (`SameVmSize`, `SameShape`:
+  converts `&a` to the type of `p`, a `.pointerToPointer` conversion
+  whose operand keeps `&a` and its type `int (*)[3]`, and `Red.ptrEq`
+  compares the converted values without asking the operand's type, so
+  it gives equal, where 6.5.9p2 and 6.7.6.2p6 make the comparison
+  undefined; the check needs no frontend change, only a rule that asks
+  the conversion's operand type, which the semantics does not have yet). A subtraction is checked (`SameVmSize`, `SameShape`:
   `vmPtrDiff` asks the two pointee types' evaluated lengths to agree in
-  every dimension where both are known, so `int (*)[n][4]` with `n = 3`
-  and `int (*)[2][6]`, of one size, differ too, and so do lengths
+  every dimension where both are known, so `int (*)[n][m]` with `n = 3`
+  and `m = 4` and `int (*)[2][6]`, of one size, differ too
+  (`vm_ptr_diff_same_size_shape_ub`), while `int (*)[m]` and `int
+  (*)[k]` with distinct bounds both holding 4 agree
+  (`vm_ptr_diff_equal_bounds`), and so do lengths
   behind pointers in the pointee, as in `int (*(*)[m])[n]` with `n = 3`
   and `int (*(*)[m])[4]`, pointers to arrays of `m` pointers to rows,
   and lengths behind `_Atomic` types and function return types;
@@ -5591,10 +5595,13 @@ checked for compatibility (*Type compatibility*).
   `frontend_aligned_row`), and the VLA checks ask it at every depth: at a
   conversion to `Row *` (`ptrAlign`, `innerAlign`) and at a decay
   (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), except that a
-  member's decay asks the alignment of its innermost element type only,
-  without any kept `Quals.align` (`baseAlign`): its own placement, and
-  so its elements', is the structure layout's, which a packed structure
-  may place below the types' (`A a` and `A a[1]` for an aligned `A`;
+  member's decay asks the alignment the structure's layout gives the
+  member (its `align` in the composite table, GNU `__alignof__` of the
+  member), which a packed structure may place below its type's or its
+  elements' (`int a[1]` after a `char` in a packed structure asks 1,
+  `member_decay_packed_layout`; for a member the table lacks, the
+  innermost element type's own alignment, `baseAlign`, without kept
+  `Quals.align`: `A a` and `A a[1]` for an aligned `A`,
   `member_decay_layout_align`). The rows of such a member are not
   members: `s.a[0]` for `A a[1]` in a packed structure decays through
   `*`, and that decay asks `A`'s kept 32 though GCC places the row at

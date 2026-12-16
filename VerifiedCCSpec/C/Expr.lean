@@ -480,15 +480,17 @@ an array has a byte, `vlaBytes`). Otherwise `arrayExtent`. The
 alignment is `arrayExtent`'s, and at least the one the frontend keeps on
 the designator's type (`Quals.align`, an `aligned` typedef), in every
 case, except for a member: its alignment is the one the structure's
-layout gives it (a packed structure may place it, or its elements, below
-their types' kept alignments, GCC), which `Red.member` reached at its
-offset, so it asks only the innermost element type's own alignment
+layout gives it, the member's `align` in the composite table (GNU
+`__alignof__` of the member: a packed structure places it at its
+explicit alignment alone, 1 when it has none, GCC), which `Red.member`
+reached at its offset; for a member the table does not have, which
+`Red.member` never reaches, the innermost element type's own alignment
 (`baseAlign`, without any `Quals.align`). -/
 def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
   let P := L.prog a.unit
   let t := e.ty.ty
   let al := match e.node with
-    | .member .. => baseAlign L.target P t
+    | .member _ c i => ((memberOf P.composites c i).map (·.align)).getD (baseAlign L.target P t)
     | _ => max e.ty.quals.align (arrayExtent L.target P t).2
   match e.node, t with
   | .member .., .array _ .incomplete => (0, al)

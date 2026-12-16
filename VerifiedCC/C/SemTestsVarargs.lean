@@ -525,13 +525,37 @@ theorem ok_atomic_ptr (v : Val) :
 def fnPtrArr (k : ArrayLen) : CType :=
   .pointer (.mk (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array intTy k) {} none)) {} none] false true)) {} none)
 
-/-- **And pointers naming a variable length array:** `int (*)(int, int
-(*)[2])` read as `int (*)(int, int (*)[*])`, compatible (C11 6.7.6.2p6,
-6.7.6.3p15), which `tyCompatIn`'s comparison of lengths does not
-relate. -/
-theorem ok_vla_fn_ptr (v : Val) : VaArgOK L 0 (fnPtrArr (.fixed 2)) 0 (fnPtrArr .unspecified) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inr (.pointer (.param (q := .mk (.pointer (.mk (.array intTy .unspecified) {} none)) {} none)
-    (by simp [FunType.params]) (.pointer (.vla (.inl rfl)))))⟩)))
+/-- **Pointers naming a variable length array are compatible by their
+types:** `int (*)(int, int (*)[2])` read as `int (*)(int, int (*)[*])`
+(C11 6.7.6.2p6, 6.7.6.3p15), and `int (*)[n]`, the decayed `int a[2][n]`,
+read as `int (*)[2]`, whatever `n` holds: `tyCompatIn` relates a run-time
+or `[*]` length to any length. -/
+theorem ok_vla_fn_ptr (v : Val) :
+    VaArgOK L 0 (fnPtrArr (.fixed 2)) 0 (fnPtrArr .unspecified) v ∧
+    VaArgOK L 0 (.pointer (.mk (.array intTy (.variable "n")) {} none)) 0
+      (.pointer (.mk (.array intTy (.fixed 2)) {} none)) v :=
+  ⟨.inl (Linked.compatTy_none rfl), .inl (Linked.compatTy_none rfl)⟩
+
+theorem noInexact_arr {t : CType} {q : Quals} {n : ArrayLen} {u : Nat} (ht : ¬ VaInexact L u t) (hq : q.align = 0) :
+    ¬ VaInexact L u (.array (.mk t q none) n) := by
+  intro h; cases h with
+  | array h => exact ht h
+  | aligned ht' ha => rcases ht' with ht' | ⟨_, ht'⟩ <;> cases ht'; exact ha hq
+
+/-- **But not with incompatible elements:** `int (*)[n]` read as
+`char (*)[2]` is undefined whatever `n` holds (7.16.1.1p2: the element
+types `int` and `char` are not compatible). -/
+theorem not_ok_vla_elem (v : Val) :
+    ¬ VaArgOK L 0 (.pointer (.mk (.array intTy (.variable "n")) {} none)) 0
+      (.pointer (.mk (.array (.mk (.int .char) {} none) (.fixed 2)) {} none)) v := by
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+  · rcases he with h | h
+    · exact noInexact_ptr (noInexact_arr noInexact_int rfl) rfl h
+    · exact noInexact_ptr (noInexact_arr noInexact_int rfl) rfl h
 
 /-- **And pointers to an aligned typedef's type:** `&x` for `AI x`, with
 `typedef int AI __attribute__((aligned(8)))`, read as `int *`, which

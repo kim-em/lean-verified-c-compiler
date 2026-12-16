@@ -314,10 +314,7 @@ enumerated type (never related to its compatible integer type, though
 6.7.2.2p4 makes them compatible: `enum E *` and `unsigned *`), a union (whose members are
 compared in order, though two units may declare them in any order), a
 complex or an atomic type (which `tyCompatIn` relates to nothing, not
-even itself), or
-a variable length array (whose length `tyCompatIn` compares as written,
-though it is compatible with any length, 6.7.6.2p6: `int (*)[*]` in a
-prototype with `int (*)[2]`), or a pointed-to, element or member type
+even itself), or a pointed-to, element or member type
 with an alignment from an aligned typedef (which `qtCompatIn` compares
 with the qualifiers, though it is not one: `AI *` and `int *` for
 `typedef int AI __attribute__((aligned(8)))`), or a structure with a
@@ -329,7 +326,6 @@ inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | complex {k} : VaInexact L u (.complex k)
   | union {c cs} : (L.comps u)[c]? = some cs → cs.isUnion = true → VaInexact L u (.composite c)
   | atomic {t s a} : VaInexact L u (.atomic t s a)
-  | vla {q n} : (n = .unspecified ∨ ∃ x, n = .variable x) → VaInexact L u (.array q n)
   | aligned {t q} : (t = .pointer q ∨ ∃ n, t = .array q n) → q.quals.align ≠ 0 → VaInexact L u t
   | pointer {q} : VaInexact L u q.ty → VaInexact L u (.pointer q)
   | array {q n} : VaInexact L u q.ty → VaInexact L u (.array q n)
@@ -355,16 +351,17 @@ qualifiers and `_Atomic` (the frontend's `unqualNonAtomic`), so a
 is defined here: a deviation the frontend induces (docs/C-SEMANTICS.md).
 
 A model choice: two pointer types either of which names an enumerated
-type, a complex type, a union, an atomic type, a variable length array
-or an aligned typedef, also through the members of a structure or union (`VaInexact`),
+type, a complex type, a union, an atomic type or an aligned typedef, also through the members of a structure or union (`VaInexact`),
 always agree. `tyCompatIn` decides their
 compatibility more strictly than C11 6.2.7p1 (enumerated types never with
 their compatible integer types, union members in order, complex and atomic types never), so it would make
 undefined a read that C defines (`enum E *` read as `unsigned *`, `union U *` with the
 members declared in another order, or `struct S *` for a `struct S`
 with such a member, passed from one unit and read in another; `_Atomic
-int *` or `double _Complex *` read as itself; `int (*)(int, int (*)[2])` read as `int (*)(int,
-int (*)[*])`). Such a read is defined here instead,
+int *` or `double _Complex *` read as itself). A variable length array
+needs no exception: `tyCompatIn` relates a run-time or `[*]` length to
+any length (6.7.6.2p6), and still asks the element types to be
+compatible. Such a read is defined here instead,
 also when the pointed-to types are not compatible (a refinement), as
 GCC's is: a pointer loaded from its eightbyte. -/
 def VaArgOK (L : Linked) (u : Nat) (t : CType) (u' : Nat) (T : CType) (v : Val) : Prop :=
