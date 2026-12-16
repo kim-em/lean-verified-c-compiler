@@ -63,7 +63,7 @@ theorem sr_call {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term
   refine .run ⟨Same.ofFn rfl rfl (by simp [enter, hrun.same.sp]) rfl rfl (by simp [enter, hrun.same.heap]), rfl,
     ⟨fn.entry, b, [], hb, rfl, rfl⟩, rfl, rfl, fun v _ => rfl⟩ (.cons (.internal (susp_call hrun hdefs hcopy)) hstk)
 
-/-- The related states at an external call. -/
+/-- The related states at a call to a function outside the units. -/
 theorem sr_ext {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {code' : List Mx.Instr}
     {term' : Mx.Term} {ret : Option (Bits × VReg)} {stk' stk : List Frame} {m : FMem}
     (hrun : RunRel S a' code' term' a (i :: is) term) (hstk : StkRel S stk' stk)

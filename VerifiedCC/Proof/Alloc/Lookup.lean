@@ -58,7 +58,7 @@ theorem symsOf_renU : symsOf (P.map (renU S)) = symsOf P := by
   unfold symsOf
   rw [zipIdx_renU, List.flatMap_map]
   congr 1; funext x
-  simp [renU, List.map_map, Function.comp_def, renF, Func.rename_name]
+  simp [renU, List.map_map, Function.comp_def, Func.rename_name]
 
 theorem isFuncSym_renU : isFuncSym (P.map (renU S)) = isFuncSym P := by
   funext s

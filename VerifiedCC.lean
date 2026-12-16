@@ -329,3 +329,10 @@ import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
+import VerifiedCC.Proof.Alloc.Lookup
+import VerifiedCC.Proof.Alloc.Exec
+import VerifiedCC.Proof.Alloc.Rel
+import VerifiedCC.Proof.Alloc.Steps
+import VerifiedCC.Proof.Alloc.Back
+import VerifiedCC.Proof.Alloc.Fwd
+import VerifiedCC.Proof.Alloc.Correct
