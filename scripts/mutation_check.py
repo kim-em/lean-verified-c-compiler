@@ -9118,6 +9118,16 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("  h < L.units.length ∧ t.prototyped = true ∧", "  True ∧ t.prototyped = true ∧")],
          test=(C_TESTS_EXTDEF, "ext_def_home_in_units")),
+    dict(id="extdef-contract-home",
+         what="ExtDefOK: a contract's type may be read in any unit's table, not its home's",
+         file=C_STEP,
+         hunks=[("→ h = h' ∧ t = t' ∧ knr = (E.contract sym).knr)", "→ t = t' ∧ knr = (E.contract sym).knr)")],
+         test=(C_TESTS_EXTDEF, "ext_contract_home")),
+    dict(id="extdef-byval-complete",
+         what="ExtDefOK: a definition's by-value parameters need not be complete in its home's table",
+         file=C_STEP,
+         hunks=[("    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) q.ty) ∧\n", "    True ∧\n")],
+         test=(C_TESTS_EXTDEF, "ext_def_incomplete_param")),
 ]
 
 if __name__ == "__main__":

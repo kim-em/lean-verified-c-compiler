@@ -242,8 +242,10 @@ structure Contract where
   prototype (a definition has a definite parameter list; for a K&R
   definition, give the prototype of its promoted parameter types,
   6.7.6.3p15, and set `knr`); a type without one makes every call
-  undefined. -/
-  type : Option CFrontend.Ast.FunType := none
+  undefined. With the type, the unit of the linked program in whose
+  composite and enumeration tables it is read (the definition's home,
+  `ExtDefOK`): the environment's definition belongs to no unit. -/
+  type : Option (Nat × CFrontend.Ast.FunType) := none
   /-- The definition is old-style (K&R), and `type` is the prototype of
   its promoted parameter types: a call through a type without a
   prototype may then pass an argument of the corresponding signed or

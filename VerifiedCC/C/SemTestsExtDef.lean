@@ -29,19 +29,24 @@ tables (`Linked.CompatTy d.1 h`), and so is each call
   unit 0 and then as `f(v)` with a `union u` from unit 1, both entry 0
   of their units' tables. The first call is defined and fixes the
   definition `int f(struct pt)` with home 0 (`ext_bind_first`; the home
-  is a unit of the program, `ext_def_home_in_units`). The
-  second call is checked against that definition across the two tables,
-  so it matches no definition and is undefined (C17 6.5.2.2p6,
-  `ext_bind_second_ub`). Against unit 1's own table, which is what a
-  definition without a home would have been compared in, it would match
-  (`ext_bind_second_own_table`).
+  is a unit of the program, `ext_def_home_in_units`), and the step
+  records it (`ext_call_records`). The second call is checked against
+  that definition across the two tables, so it matches no definition
+  and is undefined (C17 6.5.2.2p6, `ext_bind_second_ub`). Against unit
+  1's own table, which is what a definition without a home would have
+  been compared in, it would match (`ext_bind_second_own_table`).
+* A contract that gives the type `int f(struct pt)` gives its home,
+  unit 0, too: the same call from unit 1 cannot read it in its own table
+  (`ext_contract_home`).
+* `int f(struct fwd)` with a home that only declares `struct fwd` is no
+  definition (C17 6.7.6.3p4, `ext_def_incomplete_param`).
 -/
 
 namespace VerifiedCC.C.SemTestsExtDef
 
 open CFrontend CFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy fd)
-open VerifiedCC.C.SemTestsStructs (ptComp uComp)
+open VerifiedCC.C.SemTestsStructs (ptComp uComp fwdComp)
 open VerifiedCC.C.SemTestsSmallGaps (enumAB enumD)
 
 def voidTy : QualType := .mk .void {} none
@@ -85,7 +90,7 @@ unit 0's table (home 0), and the call `send(s)` from unit 1, whose
 `struct pt` is its entry 1. -/
 theorem ext_def_struct_two_units (bs : List AByte) :
     ExtCallOK LS EnvSpec.any Mem.empty 1 "send" (sendTy 1) [.composite 1] [.agg bs] 0 (sendTy 0) false := by
-  refine ⟨⟨by decide, rfl, fun t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
+  refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
     fun d hd => by simp [Mem.empty] at hd, ls_compat (a := 0) (b := 1) rfl rfl (by omega) (by decide) _ _ (by decide),
     fun _ => .cons (.inl (ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide))) .nil⟩
   rw [ls_decls] at hd
@@ -140,7 +145,7 @@ units by tag and constants): `int f(enum e *)` read in unit 0's table,
 the declarations of both units, and the call `f(p)` from unit 1. -/
 theorem ext_def_enum_two_units (p : Ptr) :
     ExtCallOK LE EnvSpec.any Mem.empty 1 "f" (fETy 1) [(enumPtr 1).ty] [.ptr p] 0 (fETy 0) false := by
-  refine ⟨⟨by decide, rfl, fun t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
+  refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
     fun d hd => by simp [Mem.empty] at hd, Linked.compatTy_none (by decide +kernel),
     fun _ => .cons (.inl (Linked.compatTy_none (by decide +kernel))) .nil⟩
   have : LE.funDecls ⟨none, "f"⟩ =
@@ -195,7 +200,7 @@ theorem lb_decls : LB.funDecls ⟨none, "f"⟩ =
 `struct pt`, matches the definition `int f(struct pt)` with home 0. -/
 theorem ext_bind_first (bs : List AByte) :
     ExtCallOK LB EnvSpec.any Mem.empty 0 "f" noProto [.composite 0] [.agg bs] 0 fPt false := by
-  refine ⟨⟨by decide, rfl, fun t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
+  refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
     fun d hd => by simp [Mem.empty] at hd, Linked.compatTy_none (by decide), fun _ => .cons (.inl ?_) .nil⟩
   · rw [lb_decls] at hd
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
@@ -210,20 +215,21 @@ no home 2, whose table would be empty. -/
 theorem ext_def_home_in_units (t : FunType) (knr : Bool) : ¬ ExtDefOK LB EnvSpec.any "f" 2 t knr :=
   fun ⟨h, _⟩ => by simp [LB] at h
 
-/-- The memory after the first call: `f`'s definition fixed. -/
-def mB : Mem := Mem.empty.bindExt "f" 0 fPt false
+/-- A call to the environment records the definition, with its home, that
+it was checked against (`CallStep.external`, `Mem.bindExt`), so a later
+call is checked against the same one. -/
+theorem ext_call_records (L : Linked) (log : List Event) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
+    (stk : List Frame) (m : Mem) (sym : String) (abis : List AbiVal) (stk' : List Frame) (m' : Mem)
+    (hs : CallStep L E log e c k a stk m (some (.extCall sym abis)) (.wait stk' m')) :
+    ∃ fty argTys vs h t knr, ExtCallOK L E m a.unit sym fty argTys vs h t knr ∧ m'.extDefs sym = some (h, t, knr) := by
+  cases hs with
+  | external _ _ _ _ _ _ _ hok => exact ⟨_, _, _, _, _, _, hok, by simp [Mem.bindExt]⟩
 
-/-- **The second call is undefined**: `f(v)` from unit 1, with `v` a
-`union u` (unit 1's entry 0), is checked against the definition the
-first call fixed, `int f(struct pt)` read in unit 0's table, and `union
-u` is not compatible with `struct pt` (C17 6.5.2.2p6): no definition
-matches it, though both types are entry 0 of their units' tables. -/
-theorem ext_bind_second_ub (bs : List AByte) (h : Nat) (t : FunType) (knr : Bool) :
-    ¬ ExtCallOK LB EnvSpec.any mB 1 "f" noProto [.composite 0] [.agg bs] h t knr := by
-  rintro ⟨-, hag, -, hargs⟩
-  have e := hag (0, fPt, false) (by simp [mB, Mem.bindExt])
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, rfl⟩ := e
+/-- In unit 1's call, the argument `union u` (unit 1's entry 0) is not
+compatible with `int f(struct pt)` read in unit 0's table (C17 6.5.2.2p6),
+though both types are entry 0 of their units' tables. -/
+theorem union_not_pt (bs : List AByte) : ¬ ExtTypeOK LB 1 0 noProto [.composite 0] [.agg bs] fPt false := by
+  rintro ⟨-, hargs⟩
   cases hargs rfl with
   | cons hc _ =>
     rcases hc with ⟨R, hR, -, hr⟩ | ⟨hx, -⟩
@@ -235,6 +241,52 @@ theorem ext_bind_second_ub (bs : List AByte) (h : Nat) (t : FunType) (knr : Bool
       cases hc; cases hc'
       simp [compMatch, uComp, ptComp] at hm
     · cases hx
+
+/-- The memory after the first call: `f`'s definition fixed. -/
+def mB : Mem := Mem.empty.bindExt "f" 0 fPt false
+
+/-- **The second call is undefined**: once a call has fixed `int f(struct
+pt)` with home 0 (`ext_bind_first`, `ext_call_records`), `f(v)` from
+unit 1, with `v` a `union u`, is checked against that definition read in
+unit 0's table (`union_not_pt`): no definition matches it. -/
+theorem ext_bind_second_ub (m : Mem) (hm : m.extDefs "f" = some (0, fPt, false)) (bs : List AByte) (h : Nat)
+    (t : FunType) (knr : Bool) : ¬ ExtCallOK LB EnvSpec.any m 1 "f" noProto [.composite 0] [.agg bs] h t knr := by
+  rintro ⟨-, hag, hty⟩
+  have e := hag (0, fPt, false) hm
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl⟩ := e
+  exact union_not_pt bs hty
+
+/-- `mB` is such a memory. -/
+example (bs : List AByte) (h : Nat) (t : FunType) (knr : Bool) :
+    ¬ ExtCallOK LB EnvSpec.any mB 1 "f" noProto [.composite 0] [.agg bs] h t knr :=
+  ext_bind_second_ub mB (by simp [mB, Mem.bindExt]) bs h t knr
+
+/-- **A contract's type is read in its home's table**: the environment
+defines `int f(struct pt)`, with unit 0 as the type's home. A call `f(v)`
+from unit 1, with `v` a `union u`, unit 1's entry 0, cannot read the type
+in unit 1's table instead (where entry 0 is `union u`): it is undefined. -/
+def ptSpec : EnvSpec :=
+  { contract := fun g => if g = "f" then { type := some (0, fPt) } else Contract.any }
+
+theorem ext_contract_home (bs : List AByte) (h : Nat) (t : FunType) (knr : Bool) :
+    ¬ ExtCallOK LB ptSpec Mem.empty 1 "f" noProto [.composite 0] [.agg bs] h t knr := by
+  rintro ⟨⟨-, -, -, hc, -⟩, -, hty⟩
+  obtain ⟨rfl, rfl, rfl⟩ := hc 0 fPt (by simp [ptSpec])
+  exact union_not_pt bs (by simpa [ptSpec] using hty)
+
+/-- `int f();` in a unit that only declares `struct fwd`. -/
+def unitI : Program := { unitB0 with composites := #[fwdComp] }
+
+def LI : Linked := { target := T, units := [unitI] }
+
+/-- **A definition's by-value parameter is complete in its home's table**
+(C17 6.7.6.3p4): `int f(struct fwd)`, with home the unit that only
+declares `struct fwd`, is no definition, though `int f();` is compatible
+with it. -/
+theorem ext_def_incomplete_param (knr : Bool) :
+    ¬ ExtDefOK LI EnvSpec.any "f" 0 (.mk intTy [.mk (.composite 0) {} none] false true) knr :=
+  fun ⟨_, _, hc, _⟩ => absurd hc (by decide)
 
 /-- Compared in unit 1's own table instead, the same definition would
 match the second call: its entry 0 is `union u` there, the argument's

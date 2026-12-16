@@ -2749,9 +2749,14 @@ A call node whose operands are all evaluated is either:
   structure, union and enumerated types are indices into a unit's
   tables, is read in the tables of a unit `h` of the linked program,
   the definition's home (`ExtDefOK`: `h < L.units.length`). The first
-  call chooses it with `t` (a model choice; a contract's type is read
-  in the home's tables too), and `Mem.extDefs` records it with `t`, so
-  later calls read `t` in the same tables. Each declaration is compared
+  call chooses it with `t` (a model choice; a contract that gives `t`
+  gives its home too, `Contract.type`, so a call cannot read a known
+  type in another table: `ext_contract_home`), and `Mem.extDefs`
+  records it with `t`, so later calls read `t` in the same tables
+  (`ext_call_records`). The return type and by-value parameter types
+  of `t` are complete in the home's tables (`byValComplete`; C17
+  6.9.1p3, 6.7.6.3p4): with a home that only declares `struct fwd`,
+  `int f(struct fwd)` is no definition (`ext_def_incomplete_param`). Each declaration is compared
   with `t` across its unit's tables and the home's
   (`Linked.CompatTy d.1 h`), as the declarations of two units are
   (6.2.7p1), and the call is checked against `t` across the caller's
@@ -2761,11 +2766,11 @@ A call node whose operands are all evaluated is either:
   `ext_def_enum_two_units`), where a type read in each unit's own tables
   matches neither both declarations
   (`ext_def_struct_own_tables`, `ext_def_enum_own_tables`). And with
-  only `int f();` declared in two units whose composite 0 are different
-  structures, `f(s)` with unit 0's `struct pt s` and then `f(v)` with
-  unit 1's composite 0 cannot both be defined, though each would be
+  only `int f();` declared in two units whose composite 0 are `struct
+  pt` and `union u`, `f(s)` with unit 0's `struct pt s` and then `f(v)`
+  with unit 1's `union u v` cannot both be defined, though each would be
   alone: the first call fixes home 0 (`ext_bind_first`), and the second's
-  argument is not compatible with unit 0's `struct pt`
+  argument, a union, is not compatible with unit 0's `struct pt`
   (`ext_bind_second_ub`, `ext_bind_second_own_table`; 6.5.2.2p6). Tests
   in `VerifiedCC/C/SemTestsExtDef.lean`.
   The contract's precondition, given the trace so far and the memory as
@@ -3706,12 +3711,14 @@ counted against safety (`Sem.Safe`), as in the spike.
 
 Each external function is specified by a `Contract`:
 
-* `type : Option FunType`, the function's type as the environment
-  defines it, if known: a call through an incompatible type is undefined
-  (6.5.2.2p9), and so is a declaration in the units incompatible with it
-  (6.2.7p2; `ExtCallOK`). It has a prototype; for a K&R definition, give
-  the prototype of its promoted parameter types. A type without a
-  prototype makes every call undefined.
+* `type : Option (Nat × FunType)`, the function's type as the
+  environment defines it, if known, with the unit in whose tables its
+  structure, union and enumerated types are read (its home, *Calls*): a
+  call through an incompatible type is undefined (6.5.2.2p9), and so is
+  a declaration in the units incompatible with it (6.2.7p2;
+  `ExtCallOK`). It has a prototype; for a K&R definition, give the
+  prototype of its promoted parameter types. A type without a prototype
+  makes every call undefined.
 
 * `pre : List Event → List Val → Mem → Prop`, the units' obligation, on
   the trace of the execution before the call (as for `allowed`), the
@@ -5723,6 +5730,17 @@ checked for compatibility (*Type compatibility*).
   is to zero only the bytes no store step covers, in the semantics and
   the lowering. (A single expression for the whole object, `wholeInit`,
   is not zeroed first.)
+* The home of an external definition is a unit of the program
+  (`ExtDefOK`), so the definition's type can only name the structures,
+  unions and enumerations some unit's tables have. If two units declare
+  `int f();`, each completes `struct S` with different members, and each
+  calls `f` with a `struct S *`, the environment may define `f` with a
+  pointer to a `struct S` it only declares, which is compatible with
+  both (C17 6.2.7p1). Without a unit that only declares `struct S`, no
+  home has that type, and the second call is undefined (`Step.callUB`)
+  where C defines it. The fix would give the environment a table of its
+  own; it is refused as an obscure corner (two incompatible complete
+  `struct S` in one program, passed to one external function).
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`

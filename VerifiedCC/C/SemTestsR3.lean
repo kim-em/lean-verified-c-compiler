@@ -168,7 +168,7 @@ def LNP : Linked := { target := T, units := [unitNP] }
 
 /-- The environment defines `int f(x) int x; { return x; }`. -/
 def knrSpec : EnvSpec :=
-  { contract := fun f => if f = "f" then { type := some (.mk intTy [intTy] false true), knr := true }
+  { contract := fun f => if f = "f" then { type := some (0, .mk intTy [intTy] false true), knr := true }
     else Contract.any }
 
 /-- `1u` for the `int` parameter of the old-style definition, through a
@@ -176,12 +176,12 @@ type without a prototype: both types represent 1 (C11 6.5.2.2p6), so the
 call matches. -/
 theorem ext_knr_arg_exception :
     ExtCallOK LNP knrSpec Mem.empty 0 "f" noProtoTy [uintTy.ty] [.int 1] 0 (.mk intTy [intTy] false true) true := by
-  refine ⟨⟨by decide, rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
+  refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
     fun _ => ?_⟩
   rotate_left 2
   · exact Linked.compatTy_none (by decide)
   · exact .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inr ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil
-  · simp [knrSpec] at ht; exact ⟨ht, by simp [knrSpec]⟩
+  · simp [knrSpec] at ht; exact ⟨ht.1, ht.2, by simp [knrSpec]⟩
   · have : LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] := rfl
     rw [this, List.mem_singleton] at hd; subst hd; exact Linked.compatTy_none (by decide)
 

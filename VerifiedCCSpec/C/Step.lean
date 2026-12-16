@@ -675,6 +675,13 @@ def ExtTypeOK (L : Linked) (u u' : Nat) (fty : FunType) (argTys : List CType) (v
     (t.prototyped = true →
       ArgsOK L.target (L.CompatTy u u') (!fty.prototyped && knr) t.variadic argTys (t.params.map (·.ty)) vs)
 
+/-- A return or parameter type `t` of a function definition, read in
+the table `cs`, is complete if it is a structure or union (C17 6.9.1p3,
+6.7.6.3p4; a pointer to an incomplete one is complete). -/
+def byValComplete (cs : Array Composite) : CType → Bool
+  | .composite c => (compSize cs c).isSome
+  | _ => true
+
 /-- The call from unit `u` through `fty` of the environment's function
 `sym` matches the function's definition: its type `t`, and whether it is
 old-style (`knr`), are the ones its contract gives, if any (otherwise
@@ -687,7 +694,11 @@ unit `h` of the linked program, its home, which the first call also
 chooses (a model choice). Each unit's declaration is compared with `t`
 across the two tables (`Linked.CompatTy d.1 h`), as two units'
 declarations are (6.2.7p1): `struct S` may have different entries in
-different units. A contract's type is read in the home's table too.
+different units. A contract that gives the type gives its home too, so
+the call cannot read it in another table. A definition's return and
+by-value parameter types are complete in its home's table (C17 6.9.1p3,
+6.7.6.3p4): with a home that only declares `struct S`, `int f(struct S)`
+is no definition.
 Compatibility is not transitive, so the call is not checked against the declarations: `int f(int (*)[]) { ... }` declared as
 `int f(int (*)[2]);` may be called through `int (*)(int (*)[3])`. A
 definition has a definite parameter list, so `t` has a prototype: for a
@@ -701,7 +712,8 @@ of `sym` is checked against the same one (`ExtDefAgrees`, `Mem.extDefs`,
 recorded by `CallStep.external`). -/
 def ExtDefOK (L : Linked) (E : EnvSpec) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
   h < L.units.length ∧ t.prototyped = true ∧
-    (∀ t', (E.contract sym).type = some t' → t = t' ∧ knr = (E.contract sym).knr) ∧
+    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) q.ty) ∧
+    (∀ h' t', (E.contract sym).type = some (h', t') → h = h' ∧ t = t' ∧ knr = (E.contract sym).knr) ∧
     (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 h (.function d.2.type) (.function t))
 
 /-- The definition `(h, t, knr)` of `sym` (home unit, type, old-style)

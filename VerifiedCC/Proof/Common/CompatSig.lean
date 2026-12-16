@@ -124,7 +124,7 @@ theorem extSigOK_of_extCallOK {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Na
     Lc.ExtSigOK decls sym sig := by
   intro ds hds d hdm hname
   obtain ⟨x, hx, hxp, hxs⟩ := hd ds hds d hdm hname
-  obtain ⟨⟨-, htp, -, hdecl⟩, -, ⟨hcall, -⟩⟩ := h
+  obtain ⟨⟨-, htp, -, -, hdecl⟩, -, ⟨hcall, -⟩⟩ := h
   obtain ⟨R₁, -, -, h1⟩ := hdecl x hx
   obtain ⟨R₂, -, -, h2⟩ := hcall
   simp only [C.tyCompatIn] at h1 h2
