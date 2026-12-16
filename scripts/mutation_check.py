@@ -5888,25 +5888,33 @@ def package_root(file):
     return "/".join(parts[:3]) if len(parts) > 3 and parts[1] == "packages" else None
 
 
-def hunk_errors(base, muts):
+def read_file(base, file):
+    """The text of FILE in the tree BASE, or None if it has none."""
+    path = os.path.join(base, file)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def hunk_errors(base, muts, require_packages=False, source=read_file):
     """The mutations (in the tree BASE) whose hunks do not apply: as
     `apply` does, each hunk in turn, its text occurring exactly once in
     the file after the earlier hunks. A hunk the code has drifted from
     (matching nowhere, or in several places) would otherwise surface
     only as NOPATCH in the weekly run. A missing file is an error, except
-    in a package the tree has not installed (no .lake/packages/P, as in a
-    checkout that was never built). A package's hunks are meaningful only
-    once Lake has checked it out at the manifest's pin, so `main` checks
-    them after the baseline build (`in_package`), the others before."""
+    (without `require_packages`) in a package the tree has not installed
+    (no .lake/packages/P, as in a checkout that was never built).
+    `source(base, file)` gives a file's text, or None if it is missing."""
     bad = []
     for m in muts:
-        path = os.path.join(base, m["file"])
-        if not os.path.exists(path):
+        s = source(base, m["file"])
+        if s is None:
             pkg = package_root(m["file"])
-            if not (in_package(m["file"]) and (pkg is None or not os.path.isdir(os.path.join(base, pkg)))):
+            uninstalled = in_package(m["file"]) and (pkg is None or not os.path.isdir(os.path.join(base, pkg)))
+            if require_packages or not uninstalled:
                 bad.append(f"{m['id']}: no file {m['file']}")
             continue
-        s = open(path, encoding="utf-8").read()
         for old, new in m["hunks"]:
             n = s.count(old)
             if n != 1:
@@ -5920,9 +5928,9 @@ def setup_errors(base, muts, built):
     """The setup errors before the baseline build (`built` false: the
     hunks outside packages, and the named tests' spans) or after it
     (`built` true: the packages' hunks, at the pin the build checked
-    out)."""
+    out, every target required: `check` opens it)."""
     if built:
-        return hunk_errors(base, [m for m in muts if in_package(m["file"])])
+        return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
     return hunk_errors(base, [m for m in muts if not in_package(m["file"])]) + test_span_errors(base, muts)
 
 

@@ -53,8 +53,9 @@ replaces a short distinctive piece of text in one definition, runs
   error, `hunk_errors`: before the baseline build for the repository's
   files, after it for a package's, which the build checks out at the
   manifest's pin; and caught on the merge path by
-  `tests/mutation_check_test.py`, which checks every mutation's hunks
-  against the checkout);
+  `tests/mutation_check_test.py`, which checks every mutation's hunks,
+  the repository's against the checkout and a package's against its
+  Git blob at the manifest's pin, so without a build);
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;

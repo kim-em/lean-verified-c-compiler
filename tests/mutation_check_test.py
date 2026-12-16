@@ -560,10 +560,40 @@ try:
           any(e.startswith("stale:") for e in pre) and not any(e.startswith("pinned:") for e in pre))
     check("setup_errors: a package's hunk is checked after the build, only it",
           any(e.startswith("pinned:") for e in post) and not any(e.startswith("stale:") for e in post))
-    drift = mc.hunk_errors(ROOT, mc.MUTATIONS)
+    shutil.rmtree(os.path.join(hdir, ".lake", "packages", "Q"))
+    post = mc.setup_errors(hdir, [pinned], built=True)
+    check("setup_errors: after the build, a package's missing target is reported though the package is absent",
+          any(e.startswith("pinned:") and "no file" in e for e in post))
+
+    # --- Every mutation's hunks apply: the repository's files as checked
+    #     out, a package's at the manifest's pin (its Git blob, whatever
+    #     revision the package's checkout is at now), so that the check
+    #     needs no Lean build; a package whose pinned blob is unavailable
+    #     (never fetched) is skipped, and said so.
+    import json  # noqa: E402
+    import subprocess  # noqa: E402
+    with open(os.path.join(ROOT, "lake-manifest.json"), encoding="utf-8") as f:
+        pins = {p["name"]: p.get("rev") for p in json.load(f)["packages"]}
+    skipped = set()
+
+    def pinned_source(base, file):
+        if not mc.in_package(file):
+            return mc.read_file(base, file)
+        parts = file.split("/")
+        name, rest = parts[2], "/".join(parts[3:])
+        r = subprocess.run(["git", "-C", os.path.join(base, ".lake", "packages", name), "show",
+                            f"{pins.get(name)}:{rest}"], capture_output=True, text=True)
+        if r.returncode != 0:
+            skipped.add(name)
+            return ""
+        return r.stdout
+    drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=pinned_source)
+    drift = [e for e in drift if not any(f".lake/packages/{n}/" in e for n in skipped)]
     for e in drift:
-        print("  " + e)
-    check("hunk_errors: every mutation's hunks apply to this checkout", drift == [])
+        check("hunk_errors: a hunk does not apply: " + e, False)
+    npkg = sum(1 for m in mc.MUTATIONS if mc.in_package(m["file"]))
+    check(f"hunk_errors: every mutation's hunks apply ({len(mc.MUTATIONS)} mutations, {npkg} in packages at their "
+          f"pins; packages skipped, pinned source unavailable: {sorted(skipped) or 'none'})", drift == [])
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
