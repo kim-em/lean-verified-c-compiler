@@ -5741,9 +5741,12 @@ checked for compatibility (*Type compatibility*).
   both (C17 6.2.7p1). Without a unit that only declares `struct S`, no
   home has that type, and the second call is undefined (`Step.callUB`)
   where C defines it. The converse holds too: the definitions the
-  environment may choose depend on the units' tables, so adding a unit
-  that completes `struct S` with other members adds a definition (one C
-  allows as well) under which a later call is undefined. The fix would
+  environment may choose depend on the units' tables. If the first call
+  passes a pointer to a `struct S` its unit only declares, and a later
+  one a pointer to a complete `struct S`, adding a unit that completes
+  `struct S` with other members adds a definition (one C allows as
+  well) that the first call may fix and under which the later call is
+  undefined. The fix would
   give the environment a table of its own; it is refused as an obscure
   corner (two incompatible complete
   `struct S` in one program, passed to one external function).
@@ -5797,7 +5800,12 @@ checked for compatibility (*Type compatibility*).
   (*Type compatibility*), but a union's members must be listed in the
   same order in both units (6.2.7p1 allows any order), and enumerated
   types must have the same compatible integer type, so some valid
-  multi-unit programs do not link.
+  multi-unit programs do not link. The same comparison checks calls to
+  the environment across the caller's and the definition's home tables
+  (`ExtTypeOK`): if two units declare `int f();` and pass pointers to a
+  `union U` whose members they list in different orders, one of the
+  two calls is undefined (`Step.callUB`), since the definition's home is
+  one of the two units.
 * A call whose callee has a parameter of an enumerated type or of type
   `nullptr_t`, and a call to the environment with a `nullptr_t`
   argument, is undefined (`Step.callUB`: neither type has a parameter

@@ -19,7 +19,8 @@ tables (`Linked.CompatTy d.1 h`), and so is each call
 * `void send(struct pt)` declared in two units whose tables give
   `struct pt` different entries: one definition matches both
   declarations, and the call from the second unit
-  (`ext_def_struct_two_units`). No single type does when each
+  (`ext_def_struct_two_units`), also after a call has bound it
+  (`ext_def_struct_after_bind`). No single type does when each
   declaration is compared within its own unit's table
   (`ext_def_struct_own_tables`).
 * `int f(enum e *)` declared in two units whose tables give `enum e`
@@ -93,6 +94,20 @@ theorem ext_def_struct_two_units (bs : List AByte) :
     ExtCallOK LS EnvSpec.any Mem.empty 1 "send" (sendTy 1) [.composite 1] [.agg bs] 0 (sendTy 0) false := by
   refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
     fun d hd => by simp [Mem.empty] at hd, ls_compat (a := 0) (b := 1) rfl rfl (by omega) (by decide) _ _ (by decide),
+    fun _ => .cons (.inl (ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide))) .nil⟩
+  rw [ls_decls] at hd
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+  rcases hd with rfl | rfl
+  · exact ls_compat (a := 0) (b := 0) rfl rfl (fun _ => rfl) (by decide) _ _ (by decide)
+  · exact ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide)
+
+/-- **The bound definition serves every unit**: after a call from unit 0
+fixed `void send(struct pt)` with home 0, the same call from unit 1 is
+still defined (`ExtDefAgrees`: the record is not tied to the caller). -/
+theorem ext_def_struct_after_bind (bs : List AByte) :
+    ExtCallOK LS EnvSpec.any (Mem.empty.bindExt "send" 0 (sendTy 0) false) 1 "send" (sendTy 1) [.composite 1] [.agg bs] 0 (sendTy 0) false := by
+  refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
+    fun d hd => by simp [Mem.bindExt] at hd; exact hd.symm, ls_compat (a := 0) (b := 1) rfl rfl (by omega) (by decide) _ _ (by decide),
     fun _ => .cons (.inl (ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide))) .nil⟩
   rw [ls_decls] at hd
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
