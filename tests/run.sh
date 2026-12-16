@@ -1577,6 +1577,13 @@ done
 # system header itself is not).
 printf '#pragma GCC system_header\n#define FREM_N (1 + (7 %% 3))\n' > "$out/fremh.h"
 printf '#include "fremh.h"\nint a[FREM_N];\nint main(void) { return 0; }\n' > "$out/frem5.c"
+# The pragma makes GCC flag the expansion's tokens as a system header's
+# (flag 3), which is what this test is about. Since the repin (#147) the
+# frontend no longer counts the header as a system file from the pragma's
+# same-file "3" marker (kim-em/lean-c-frontend#139), which this test does
+# not need.
+gcc -E "$out/frem5.c" | has -Fx "# 2 \"$out/frem5.c\" 3" && pass "intake: frem5.c's macro expansion is flagged as a system header's" \
+  || fail "intake: frem5.c: gcc no longer flags the system-header macro's expansion (test setup)"
 if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "intake: a folded remainder from a system-header macro (frem5.c) must be refused"
 else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
   && pass "intake: a folded remainder from a system-header macro, expanded in user code, refused" || fail "intake: frem5.c: $(head -3 "$out/s1.err")"; fi
@@ -1587,6 +1594,8 @@ else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program 
 : > "$out/frem-empty.h"
 printf '#pragma GCC system_header\n#include "frem-empty.h"\nint fa[1 + (7 %% 3)];\n' > "$out/fremh2.h"
 printf '#include "fremh2.h"\nint main(void) { return 0; }\n' > "$out/frem6.c"
+gcc -E "$out/frem6.c" | has -Fx "# 3 \"$out/fremh2.h\" 2 3" && pass "intake: frem6.c returns into fremh2.h with flags 2 3" \
+  || fail "intake: frem6.c: gcc no longer returns into fremh2.h with flags 2 3 (test setup)"
 if "$cc" -fsyntax-only "$out/frem6.c" 2>"$out/s1.err"; then fail "intake: a folded remainder after a nested include (frem6.c) must be refused"
 else grep -q "^lean-cc: $out/fremh2.h:3:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
   && pass "intake: a folded remainder in a system-marked user header after a nested include refused" || fail "intake: frem6.c: $(head -3 "$out/s1.err")"; fi
@@ -1608,14 +1617,18 @@ for f in ovfline ovfmark; do
 done
 # PR #53, review 4: the overflow check fails closed if its second pass
 # stops at an error the first did not report (tests/lean/DriverTests
-# overflow_fail_closed). The pinned frontend has no system-header leniency
-# under strict C17 that could cause that: sizeof (void) in a header marked
-# as a system header is refused by its first pass.
-printf '#pragma GCC system_header\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n' > "$out/sysvoid.h"
-printf '#include "sysvoid.h"\nint main(void) { return flags[0]; }\n' > "$out/sysvoid.c"
+# overflow_fail_closed). In a system file the frontend accepts sizeof
+# (void) as a GNU extension, also under -std=c17, and the second pass,
+# without that leniency, rejects it. The header is entered by a line
+# marker with flags "1 3 4", and left by one naming the file as gcc is
+# given it. Since the repin (#147) the frontend counts a file as a system
+# file only from an entering or returning marker with flag 3 ("1 3",
+# "2 3"), not from the same-file "3" marker '#pragma GCC system_header'
+# makes at the pragma (kim-em/lean-c-frontend#139).
+printf '# 1 "sysvoid.h" 1 3 4\n_Bool flags[sizeof(void)] = {1};\n# 2 "%s" 2\nint main(void) { return flags[0]; }\n' "$out/sysvoid.c" > "$out/sysvoid.c"
 if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "intake: sizeof (void) in a system header (sysvoid.c, -std=c17) must be refused"
-else grep -q "rejected by lean-c-frontend" "$out/s1.err" \
-  && pass "intake: sizeof (void) in a system header is refused by the frontend (sysvoid.c, -std=c17)" || fail "intake: sysvoid.c: $(head -3 "$out/s1.err")"; fi
+else grep -q "the check for overflowing constant expressions (C11 6.6p4) could not be completed" "$out/s1.err" \
+  && pass "intake: sizeof (void) in a system header fails the overflow check closed (sysvoid.c, -std=c17)" || fail "intake: sysvoid.c: $(head -3 "$out/s1.err")"; fi
 { for h in stdio.h stdlib.h string.h limits.h stdint.h stddef.h stdbool.h inttypes.h ctype.h errno.h assert.h; do printf '#include <%s>\n' "$h"; done
   printf 'int main(void) { return 0; }\n'; } > "$out/allhdr.c"
 for std in "" "-std=c17"; do
