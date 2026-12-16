@@ -561,21 +561,28 @@ indeterminate, and nothing is exposed (`memcpy_copies`). Its value is
 Both pointers must reach `n` bytes of a live object (`Mem.Resolve`, at
 alignment 1; `memcpy_oob_ub`, `memcpy_src_oob_ub`). The destination must
 be writable (6.7.3p6), and the ranges must not overlap (7.24.2.1p2;
-`memcpy_overlap_ub`, `memcpy_adjacent_ok`). A copy picks the block of an
+`memcpy_overlap_ub`; `memcpy_adjacent_ok`, the destination just above
+the source and just below it). A copy picks the block of an
 ambiguous pointer, as an access does (`Mem.commit`). **A copy of 0
 bytes** (`Red.memcpyZero`) accesses nothing: C17 7.24.1p2 still requires
-valid pointers, so a null or dangling pointer is undefined and a pointer
-just past an object is not (`memcpy_zero_null_ub`,
+valid pointers (`Mem.ZeroArg`), so a null or dangling pointer, or one
+beyond just past an object, is undefined and a pointer just past an
+object is not (`memcpy_zero_null_ub`, `memcpy_zero_beyond_ub`,
 `memcpy_zero_past_ok`), but the memory is unchanged. An ambiguous
-pointer keeps both of its blocks, by the first-use rule
-(`docs/design/MEMORY-SPIKE.md`), so a later `p - 1` stays defined
-(`memcpy_zero_keeps_amb`), and the value is `d` with the operands
+pointer is valid if either of its blocks makes it so, just past the
+lower one or at the start of the upper one, and keeps both, by the
+first-use rule (`docs/design/MEMORY-SPIKE.md`): it may be a destination
+just past a writable object although the next object is read-only
+(`memcpy_zero_amb_lo_ok`), and a later `p - 1` stays defined
+(`memcpy_zero_keeps_amb`). The value is `d` with the operands
 settled (`memcpy_zero_result`). The source must be valid too
 (`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
 storage that cannot be modified is an invalid argument for the builtin's
 `void *` destination (7.1.4p1), even when nothing is written
 (`memcpy_zero_readonly_ub`). A nonempty copy picks the upper block of
-each ambiguous operand (`memcpy_commits_amb`). Any
+each ambiguous operand (`memcpy_commits_amb`, with the two operands the
+casts of two boundaries of three adjacent exposed objects,
+`chain_casts`). Any
 other copy is undefined, as the builtin is in the slice of the semantics
 (`NodeInSlice`, `RedUB.placed`). The operands are unsequenced with each
 other and settled when it returns (`memcpy_count_settled`; a count
@@ -586,8 +593,9 @@ footprint. **A choice of the model, a strengthening:** an object defined
 `volatile`, passed through a cast to `void *`, is copied as ordinary
 bytes (`memcpy_volatile_ok`). C17 6.7.3p6 makes that undefined, since
 the copy refers to the object through non-volatile lvalues, and GCC's
-manual gives the builtin the library function's meaning and promises
-nothing more; this semantics gives it the defined behaviour of a plain
+manual (*Library Builtins*) gives the builtin the library function's
+meaning and promises nothing more, so this is not a GCC guarantee; this
+semantics gives it the defined behaviour of a plain
 copy instead, which a refinement allows (every behaviour of the
 undefined program is permitted). The memory model does not record which
 objects are defined `volatile`, so it could not tell them apart anyway.

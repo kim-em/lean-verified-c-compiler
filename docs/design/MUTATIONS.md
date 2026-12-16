@@ -2304,7 +2304,7 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 
 ## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
 
-`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `builtinKids` and `NodeInSlice`, checked
+`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
 by `C/SemTestsMemcpy.lean`. The compiler's slice does not accept the
 builtin yet.
 
@@ -2330,6 +2330,10 @@ builtin yet.
 | `m4-mc-zero-null-src` | C/Expr | Red.memcpyZero: the source need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_src_ub` | not measured |
 | `m4-mc-zero-value` | C/Expr | Red.memcpyZero: the value is the source pointer | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
 | `m4-mc-zero-settle` | C/Expr | Red.memcpyZero: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
+| `m4-mc-zero-amb-lo` | C/Mem | Mem.ZeroArg: an ambiguous pointer cannot be taken as just past its lower block | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `m4-mc-zero-bound` | C/Mem | Mem.ZeroArg: a pointer beyond just past its object is valid | C/SemTestsMemcpy `memcpy_zero_beyond_ub` | not measured |
+| `m4-mc-adjacent-up` | C/Expr | Red.memcpy: a destination just below the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
+| `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 | `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 

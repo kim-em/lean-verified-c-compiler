@@ -16,18 +16,23 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
   copy's accesses are not in the value's footprint), `memcpy_partial`
   (a part of the source at one offset to another offset of the
   destination, the destination's other bytes unchanged),
-  `memcpy_adjacent_ok` (ranges that touch but do not overlap),
+  `memcpy_adjacent_ok` (ranges that touch but do not overlap, the
+  destination above the source and below it),
   `memcpy_count_settled` (the count's side effect is settled on return);
 * the empty copy: `memcpy_zero_past_ok` (a pointer just past an object),
+  `memcpy_zero_beyond_ub` (a pointer further on is undefined),
   `memcpy_zero_null_ub` (a null pointer is undefined also for 0 bytes,
   7.24.1p2), `memcpy_zero_null_src_ub` (the same for the source),
   `memcpy_zero_keeps_amb` (an ambiguous pointer keeps both of its
-  blocks, so a later `p - 1` is defined), `memcpy_zero_result` (the value
+  blocks, so a later `p - 1` is defined), `memcpy_zero_amb_lo_ok` (an
+  ambiguous pointer just past a writable object and at the start of a
+  read-only one is a valid destination), `memcpy_zero_result` (the value
   is `d`, the operands settled, the memory unchanged),
   `memcpy_zero_readonly_ub` (a `const` destination is an invalid
   argument, 7.1.4p1);
-* ambiguous pointers: `memcpy_commits_amb` (a copy picks the upper block
-  of each of two ambiguous operands);
+* ambiguous pointers: `chain_casts` (the integer-to-pointer casts that
+  give two ambiguous pointers along three adjacent objects) and
+  `memcpy_commits_amb` (a copy picks the upper block of each);
 * undefined copies: `memcpy_overlap_ub`, `memcpy_oob_ub` (the
   destination's range), `memcpy_src_oob_ub` (the source's range),
   `memcpy_readonly_ub`, `memcpy_dead_ub`, `memcpy_conflict_ub` and
@@ -69,12 +74,12 @@ def obj16 (bytes : Nat → AByte) (w : Bool := true) : Block :=
     died := none, kind := .object w }
 
 /-- Block 0 the source, block 1 the destination (zeros), block 2 the
-object the copied pointer points to. -/
-def mcMem (dstW : Bool := true) (dstAlive : Bool := true) : Mem :=
+object the copied pointer points to (writable when `upW`). -/
+def mcMem (dstW : Bool := true) (dstAlive : Bool := true) (upW : Bool := true) : Mem :=
   { blocks := fun b =>
       if b = 0 then some (obj16 srcBytes)
       else if b = 1 then some { obj16 (fun _ => .int 0) dstW with alive := dstAlive }
-      else if b = 2 then some (obj16 (fun _ => .int 0))
+      else if b = 2 then some (obj16 (fun _ => .int 0) upW)
       else none,
     next := 3, clock := 3 }
 
@@ -117,12 +122,16 @@ theorem memcpy_partial :
       (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
   · simp [copied, mcMem, Mem.update, Mem.setBytes, Mem.getBytes, obj16, srcBytes, List.range, List.range.loop]
 
-/-- Ranges of one object that touch but do not overlap are defined:
-`memcpy(p + 8, p, 8)`. -/
+/-- Ranges of one object that touch but do not overlap are defined, the
+destination above the source, `memcpy(p + 8, p, 8)`, and below it,
+`memcpy(p, p + 8, 8)`. -/
 theorem memcpy_adjacent_ok :
-    ∃ r m', Red ctxA (mcR (.blk 0 8) (.blk 0 0) 8) mcMem r m' :=
-  ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inr (.inr (by decide)))⟩
+    (∃ r m', Red ctxA (mcR (.blk 0 8) (.blk 0 0) 8) mcMem r m') ∧
+      ∃ r m', Red ctxA (mcR (.blk 0 0) (.blk 0 8) 8) mcMem r m' :=
+  ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inr (.inr (by decide)))⟩,
+   ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inr (.inl (by decide)))⟩⟩
 
 /-- A write in the count, `memcpy(d, s, i++)` (`i` in block 3), does not
 conflict with the pointers, and is settled when the builtin returns. -/
@@ -138,8 +147,20 @@ theorem memcpy_count_settled :
 /-- Copying 0 bytes to just past an object is defined. -/
 theorem memcpy_zero_past_ok :
     ∃ r m', Red ctxA (mcR (.blk 1 16) (.blk 0 0) 0) mcMem r m' :=
-  ⟨_, _, .memcpyZero noConflict_nil3 rfl (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl⟩
+  ⟨_, _, .memcpyZero noConflict_nil3 rfl (.blk rfl rfl rfl (by decide)) (.blk rfl rfl rfl (by decide)) rfl rfl⟩
+
+/-- Copying 0 bytes to a pointer beyond just past an object is undefined
+(7.24.1p2). -/
+theorem memcpy_zero_beyond_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 17) (.blk 0 0) 0) mcMem r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd =>
+    cases hd with
+    | blk hb _ _ hs =>
+      simp only [mcMem] at hb
+      simp at hb; subst hb
+      simp [obj16] at hs
 
 /-- Copying 0 bytes to a null pointer is undefined (C17 7.24.1p2): the
 redex is in the slice and has no step. -/
@@ -165,8 +186,8 @@ theorem memcpy_zero_result :
     (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false⟩]) mcMem r m') ∧
       ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false⟩]) mcMem r m' →
         r = .val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true⟩] ∧ m' = mcMem := by
-  refine ⟨⟨_, _, .memcpyZero ?_ rfl (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl⟩, fun r m' h => ?_⟩
+  refine ⟨⟨_, _, .memcpyZero ?_ rfl (.blk rfl rfl rfl (by decide)) (.blk rfl rfl rfl (by decide)) rfl rfl⟩,
+    fun r m' h => ?_⟩
   · rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
   · cases h with
     | memcpy _ hn => simp at hn
@@ -181,13 +202,21 @@ theorem memcpy_zero_keeps_amb :
     (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcMem r m') ∧
       ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcMem r m' →
         Mem.PtrAdd m' (m'.norm (.amb 1 2 0)) (-1) (.blk 1 15) := by
-  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (.amb rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl⟩, fun r m' h => ?_⟩
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (.ambHi rfl rfl rfl) (.blk rfl rfl rfl (by decide)) rfl rfl⟩,
+    fun r m' h => ?_⟩
   cases h with
   | memcpy _ hn => simp at hn
   | memcpyZero =>
     show Mem.PtrAdd mcMem (.amb 1 2 0) (-1) (.blk 1 15)
     exact .ambDown (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl (by decide) (by decide)
+
+/-- **An empty copy may take an ambiguous destination as just past its
+lower object.** `p`, ambiguous between the end of block 1 (writable) and
+the start of block 2 (read-only), is a valid destination for
+`memcpy(p, s, 0)` (just past block 1); no byte is accessed, so the
+read-only block 2 is never picked. -/
+theorem memcpy_zero_amb_lo_ok : ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcMem true true false) r m' :=
+  ⟨_, _, .memcpyZero noConflict_nil3 rfl (.ambLo rfl rfl rfl) (.blk rfl rfl rfl (by decide)) rfl rfl⟩
 
 /-- Copying 0 bytes into an object defined `const` is undefined: a
 pointer to storage that cannot be modified is an invalid argument for the
@@ -204,14 +233,33 @@ theorem memcpy_zero_readonly_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 
 
 /-! ### Ambiguous pointers -/
 
-/-- **A copy picks the upper blocks.** `d`, ambiguous between blocks 2
-and 1 (identifier 0), and `s`, ambiguous between blocks 2 and 0
-(identifier 1): a copy of 16 bytes accesses the upper block of each, and
-afterwards both resolve to it (`Mem.commit`, the first-use rule). -/
+/-- `mcMem` with its blocks exposed and placed one after another: block
+2 at 0x1000, block 1 at 0x1010, block 0 at 0x1020; two
+integer-to-pointer casts have been made (`ambNext`). -/
+def chainMem (next : Nat := 2) : Mem :=
+  { mcMem with
+    blocks := fun b => (mcMem.blocks b).map fun blk =>
+      { blk with addr := some (0x1000 + 16 * (2 - b)), exposed := true }
+    ambNext := next }
+
+/-- The layout of `chainMem` is reachable: the cast of 0x1010, the first,
+gives `.amb 2 1 0` (just past block 2, the start of block 1), and the cast
+of 0x1020, the second, gives `.amb 1 0 1` (`Mem.IntToPtr.two`). -/
+theorem chain_casts :
+    Mem.IntToPtr (chainMem 0) 0x1010 (.amb 2 1 0) ∧ Mem.IntToPtr (chainMem 1) 0x1020 (.amb 1 0 1) :=
+  ⟨.two (by decide) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+      ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl rfl,
+   .two (by decide) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+      ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl rfl⟩
+
+/-- **A copy picks the upper blocks.** In `chainMem`, `d` is `.amb 2 1 0`
+and `s` is `.amb 1 0 1` (`chain_casts`): a copy of 16 bytes accesses the
+upper block of each, block 1 from block 0, and afterwards both resolve to
+it (`Mem.commit`, the first-use rule). -/
 theorem memcpy_commits_amb :
-    (∃ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 2 0 1) 16) mcMem r m') ∧
-      ∀ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 2 0 1) 16) mcMem r m' →
-        m'.norm (.amb 2 1 0) = .blk 1 0 ∧ m'.norm (.amb 2 0 1) = .blk 0 0 := by
+    (∃ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 1 0 1) 16) chainMem r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 1 0 1) 16) chainMem r m' →
+        m'.norm (.amb 2 1 0) = .blk 1 0 ∧ m'.norm (.amb 1 0 1) = .blk 0 0 := by
   refine ⟨⟨_, _, .memcpy noConflict_nil3 (by decide) (.amb rfl rfl rfl (by decide) (aligned_one _ _))
     (.amb rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩, fun r m' h => ?_⟩
   cases h with
