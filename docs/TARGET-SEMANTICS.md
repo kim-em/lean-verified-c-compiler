@@ -844,8 +844,9 @@ for event (docs/design/COMPILER-ARCH.md, decision D7). The milestone-2
 lifting and its theorems are unchanged, as the spike's evidence.
 
 **The interface** (`Iface`, `Image`). `ext`: the foreign functions our
-units call, by label, each with a signature (`AbiSig`: the width in bits
-of each argument and of the result, `none` for `void`); `entries`: the
+units call, by label, each with a signature (`AbiSig`: the slot of each
+argument and of the result, `none` for `void`; a slot is a register
+class and a width in bits, *Register classes* below); `entries`: the
 functions of our units the environment may call, each with the label of
 its entry, its C name (which relates it to its source function; the
 `callIn` event carries the entry's address), and its signature; `objs`:
@@ -853,8 +854,10 @@ the objects our units declare and no unit defines, with their declared
 sizes. For
 linked C units with unit tags `tags` the interface is `ifaceOf S tags`:
 the foreign functions are those declared with external linkage that no
-unit defines, declared in a unit that uses them (`C.usedSyms`), with at
-most six parameters (an unused header declaration, or one slice 1 cannot
+unit defines, declared in a unit that uses them (`C.usedSyms`), not
+variadic (the arguments past the fixed ones and the `%al` count of SSE
+registers are not modelled), whose signature fits the argument registers (`AbiSig.fitsRegs`: at most six
+INTEGER and eight SSE parameters; an unused header declaration, or one the slice cannot
 call, is not intercepted, so the loader assumption `Boundary.arity` asks
 nothing of it; function pointers are outside the slice, so a used
 declaration is called, and `Bounds` bounds the call), with the signature of their
@@ -862,11 +865,15 @@ prototyped declarations (an old-style `int f();` gives no widths; for
 well-formed units every prototype gives the same signature,
 `Open.extOf_lookup` in `Target/OpenIface.lean`); the objects are those
 declared with external linkage that no unit defines (as
-`C.InitBlock.objEnv`), with the size of each complete declaration; the entries are every function a unit defines, at its name
+`C.InitBlock.objEnv`), with the size of each complete declaration; the entries are every function a unit defines that is not variadic and
+whose signature fits the argument registers (`Step.callIn` calls no
+other, and `Boundary.entryArity` asks every entry to fit), at its name
 for external linkage and at `localLabel tag name` (`tag.name`; a C
 identifier has no `.`) for internal linkage, with the widths of
 `Param.incoming` (as `C.Step.callIn` reads the arguments) and of the
-result. Widths are `C.abiWidth` (8 times the type's size). The open
+result. Slots are `abiSlot`: an integer or a pointer is INTEGER at
+`C.abiWidth` (8 times the type's size); a `float` or a `double` is SSE at
+its format's width (32 or 64 bits). The open
 process `image L st F` adds the foreign code (the foreign `.text`
 pieces) and the bytes the units' objects may occupy (`visible`: our
 units' pieces, `ourRanges`, and the extent `[addr, addr + size)` of every
@@ -878,9 +885,73 @@ changes unlisted (PR 21's sixth review; test
 `Target/ForeignPrivateTests.lean`).
 
 **ABI values.** An argument or result of width `w` is the low `w` bits
-of its register (`abiOf`, `argVals`, `retVal`); the upper bits are not
-part of it, as the psABI leaves them unspecified (§3.2.3), and the
-machine leaves them arbitrary.
+of its register (`abiOf`, `sseOf`, `argVals`, `retVal`); the upper bits
+are not part of it, as the psABI leaves them unspecified (§3.2.3), and
+the machine leaves them arbitrary.
+
+**Register classes** (the floats slice, the ABI; psABI §3.2.1, §3.2.3).
+A slot (`AbiSlot`) is `int w` or `sse w`. The two classes are counted
+separately: the k-th INTEGER argument is the low bits of the k-th of
+`%rdi, %rsi, %rdx, %rcx, %r8, %r9`, an `AbiVal.mk w`; the k-th SSE
+argument is the low bits of `%xmmk` (Kraken's `zmmk`), an `AbiVal.sse w`,
+whatever their order in the parameter list (`argValsIn`). So
+`double f(int a, double b, long c)` reads `a` from `%edi`, `b` from
+`%xmm0` and `c` from `%rsi`. A result is the low bits of `%rax`, or of
+`%xmm0` for an SSE result. The event records the class (`AbiVal.sse`), so
+a target that passes a `float` where the source passes an `int` of the
+same width has a different trace. The rules that make a crossing,
+`Step.extCall` and `Step.callIn`, ask the signature to fit the registers
+(`AbiSig.fitsRegs`: at most six INTEGER and eight
+SSE arguments, each argument and the result an INTEGER slot of at most
+64 bits or an SSE slot of 32 or 64 bits, `AbiSlot.ok`); `Step.extRet` and
+`Step.retOut` read the result slot of the crossing those made and do not
+check it again. Stack
+arguments, aggregates, `_Complex`, `__int128` and `long double` (class
+X87) are outside the slice, and so are variadic and unprototyped calls,
+which would need `%al`. Every `%xmm` register is caller-saved
+(§3.2.1): `Saved` has none, so after `extRet`, and at a call in, every
+`%xmm` register holds any value. The lifting states this rule itself, so the classifier is not trusted.
+`VerifiedCC/Target/ClassifyAgree.lean` proves that the rule agrees with
+`lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`) on the
+slice's signatures (`classify_scalar_agrees`, `argVals_agree`). The
+compiler's emitter does not use the shared classifier yet: it places
+arguments with its own register list (`Backend/X64/Frame.lean`), and
+moves to the classifier with the compiler's floating calls
+(docs/design/FLOATS.md, section 8).
+
+No successful step of the C semantics produces an `AbiVal.sse` yet (an
+environment event the units reject, `Step.envBad`, may carry one, as may
+the event recorded before the undefined behaviour of a callback
+`Step.callInFltUB` rejects, whose floating arguments are not decoded), so
+the C semantics has no call event with a floating argument or result yet
+(`C.abiWidth` is `none` for a floating type; docs/C-SEMANTICS.md,
+*Floating point*). The intake refuses floating point, so no compiled
+program reaches such a step. Two checks outside the open semantics still
+count arguments rather than slots, until the compiler passes floating
+values (docs/design/FLOATS.md, section 8): the linked-image check's
+foreign functions (`ImageCheck.ForeignFn`, `--foreign=NAME:ARITY`,
+`LinkError.arity` above six) and emission's argument caps
+(`Emit.callArgsOk`, `unitChecks`). Both are about INTEGER-only units
+today, for which the count and the slots agree.
+
+**The floating-point environment at the boundary** (docs/TRUST.md,
+*The floating-point environment*). Kraken has no MXCSR: its SSE
+operations compute in the default environment (round to nearest, ties
+to even; all exceptions masked; no FTZ or DAZ). That the hardware's
+control bits are at those defaults whenever compiled code has control
+is a premise on concrete executions, not a rule of this semantics. The
+psABI gives the premise at process entry (§3.4.1: MXCSR `0x1F80`, x87
+control word `0x037F`) and at a return from foreign code, because the
+control bits are callee-saved (§3.2.1): foreign code may change them
+while it has control if it restores them before it returns. At a call
+in the psABI gives nothing (foreign code may call back with another
+rounding mode in force), so the defaults there are a further premise of
+the theorems: foreign code that changed the control bits restores them
+before it calls in. The status
+flags are not modelled: no foreign component's observable behaviour may
+depend on the status flags as they were when compiled code last
+transferred control to it (it may clear them and test the exceptions of
+its own computation).
 
 **States.** `run s ctl heap`, `wait s ctl heap`, `fault`, `failHw`,
 `unsupported`, `trap` (a `ud2` ended the process), and `halted` (the environment ended the process). `ctl`
@@ -898,15 +969,17 @@ theorems compare the traces (`Sem.Refines`).
 **Steps at the boundary.**
 
 - **extCall.** At the label of `g` with `ext g = some sig`, under exactly
-  the conditions of `X64.Step.extCall` (at most six arguments, `rsp + 8`
+  the conditions of `X64.Step.extCall` (a signature that fits the
+  argument registers, `AbiSig.fitsRegs`; `rsp + 8`
   a multiple of 16, the direction flag clear, the return slot mapped and
-  inside the stack), emit `extCall g (argVals sig.args regs)` and wait,
+  inside the stack), emit `extCall g (argVals sig.args data)` and wait,
   saving the return address and `sig.ret`.
 - **extRet.** As `X64.Step.extRet` (resume at the saved return address,
   `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
-  flag clear, every other register any value), with the memory of
-  `EnvMem` below, and the event `extRet (retVal w rax) ops`: `none` for a
-  `void` function, whatever `rax` holds.
+  flag clear, every other register, every `%xmm` one included, any value), with the memory of
+  `EnvMem` below, and the event `extRet (retVal w data) ops` (`rax` or
+  `%xmm0` by the result's class): `none` for a `void` function, whatever
+  the registers hold.
 - **callIn, by address.** For an entry `e` (`e ∈ entries`, its label at
   `pc`): memory as `EnvMem` with the free stack below `bound ctl` (the
   end of the pending call's return slot, or `top`); an `rsp` of the
@@ -917,9 +990,10 @@ theorems compare the traces (`Sem.Refines`).
   linked program, the environment's code outside the image, `EnvCode`:
   canonical, outside the code range, the guard, the stack and the units'
   objects, where the shared libraries are; lane D);
-  the arguments in the argument registers;
+  a signature that fits the argument registers (`AbiSig.fitsRegs`), the
+  arguments in the argument registers of their classes;
   the direction flag clear; every other register any value. Emit
-  `callIn pc (argVals e.sig.args regs) ops` (the entry's address, as
+  `callIn pc (argVals e.sig.args data) ops` (the entry's address, as
   `C.Event.callIn`: the ABI calls an address, so two units' static
   functions of one name are two callees), run from `pc`, and
   record `env sv ra e.sig.ret`. The return address is the environment's
@@ -929,7 +1003,7 @@ theorems compare the traces (`Sem.Refines`).
   every call in).
 - **retOut.** When `pc` is the `ra` of the innermost call in, with the
   callee-saved registers and `rsp` as the environment left them and the
-  direction flag clear: emit `retOut (retVal w rax)` and wait. At that
+  direction flag clear: emit `retOut (retVal w data)` and wait. At that
   address no instruction of ours executes (`Intercepted` covers the
   externals' addresses and the innermost `ra`).
 - **exit, abort.** While it has control, the environment may end the
@@ -984,8 +1058,10 @@ listed operations in order, then unlisted changes again:
 **The loader assumption** (`Open.LinkLoaded L st F s₀`): the linked
 program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: every foreign
 function in `ext` has an address, holding no instruction, in foreign
-code, and no other such function's; every signature takes at most six
-arguments of at most 64 bits, and returns at most 64 bits; every entry's
+code, and no other such function's; every signature fits the argument
+registers (`AbiSig.fitsRegs`: at most six INTEGER and eight SSE
+arguments, each argument and the result an INTEGER slot of at most 64
+bits or an SSE slot of 32 or 64 bits, `AbiSlot.ok`); every entry's
 label is at an address whose directives may be fetched; the foreign
 code lies inside the code range; and the guard below the stack is at
 least `guardMin` (4096) bytes, a page, the stride of the compiled code's

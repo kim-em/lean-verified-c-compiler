@@ -644,8 +644,9 @@ def usedDeclsOk (p : Program) : Bool :=
 and so do all its functions (one entry per function, so that the C
 semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
-declaration the unit uses is prototyped (as `Slice` checks; the
-lowering's `decls`, `Lower.unit`, are those declarations), with a
+declaration the unit uses is prototyped and not variadic (as `Slice`
+checks; the lowering's `decls`, `Lower.unit`, are those declarations;
+`Target.Open.extOf` intercepts only those), with a
 signature of the slice (`usedDeclsOk`), every
 global object the unit defines, or declares and uses (`C.usedSyms`, as
 `Lower.unit` keeps them: the objects that get a startup block or reach
@@ -663,7 +664,7 @@ def check (p : Program) : Bool :=
     (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b
-    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
+    | none => !(C.usedSyms p).contains f.symbol || (f.type.prototyped && !f.type.variadic)) &&
   usedDeclsOk p
 
 end VerifiedCC.Frontend.Typed

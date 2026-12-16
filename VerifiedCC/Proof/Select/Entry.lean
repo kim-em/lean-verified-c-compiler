@@ -38,11 +38,13 @@ theorem argsIn_head {t : Sty} {r : VReg} {ρ : Regs} {x : BitVec t.width} :
 
 theorem ofAbi_eq {t : Sty} {a : C.AbiVal} {v : BitVec t.width} (h : Cfg.ofAbi t a = some v) :
     a = Cfg.FVal.abi ⟨t, v⟩ := by
-  obtain ⟨w, x⟩ := a
-  simp only [Cfg.ofAbi] at h
-  by_cases hw : w = t.width
-  · subst hw; simp only [↓reduceDIte, Option.some.injEq] at h; subst h; rfl
-  · simp [hw] at h
+  cases a with
+  | sse => cases h
+  | mk w x =>
+    simp only [Cfg.ofAbi] at h
+    by_cases hw : w = t.width
+    · subst hw; simp only [↓reduceDIte, Option.some.injEq] at h; subst h; rfl
+    · simp [hw] at h
 
 theorem ofAbiList_fit : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C.AbiVal} {vs : List FVal},
     Cfg.ofAbiList (ps.map (·.2)) args = some vs →
@@ -77,7 +79,8 @@ theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : Li
   | [], _, [], _ => ⟨[], rfl⟩
   | [], _, _ :: _, h => by simp [pparams, argsFit] at h
   | _ :: _, _, [], h => by simp [pparams, argsFit] at h
-  | (s, t) :: ps, k, ⟨n, x⟩ :: args, h => by
+  | _ :: _, _, .sse .. :: _, h => by simp [pparams, argsFit] at h
+  | (s, t) :: ps, k, .mk n x :: args, h => by
       simp only [pparams, List.zipIdx_cons, List.map_cons, argsFit, Bool.and_eq_true, beq_iff_eq] at h
       obtain ⟨hn, h⟩ := h
       obtain ⟨vs, hvs⟩ := argsFit_ofAbiList ps (k + 1) h
@@ -88,7 +91,8 @@ theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : Li
 theorem ArgsIn.congr : ∀ {ps : List (Bits × VReg)} {vs : List C.AbiVal} {ρ ρ' : Regs},
     (∀ p ∈ ps, ρ' p.2 = ρ p.2) → ArgsIn ps vs ρ → ArgsIn ps vs ρ'
   | [], [], _, _, _, h => h
-  | (w, r) :: ps, ⟨n, x⟩ :: vs, ρ, ρ', he, ⟨h1, h2, h3⟩ => by
+  | _ :: _, .sse .. :: _, _, _, _, h => h.elim
+  | (w, r) :: ps, .mk n x :: vs, ρ, ρ', he, ⟨h1, h2, h3⟩ => by
       refine ⟨h1, ?_, ArgsIn.congr (fun p hp => he p (List.mem_cons_of_mem _ hp)) h3⟩
       rw [he (w, r) (List.mem_cons_self ..)]; exact h2
   | [], _ :: _, _, _, _, h | _ :: _, [], _, _, _, h => h.elim

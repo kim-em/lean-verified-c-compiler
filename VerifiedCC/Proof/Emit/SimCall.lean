@@ -361,16 +361,19 @@ compatible prototyped types lower to one signature
 interface's declared foreign functions (`ExtDecl`, `extIndirect_of`). -/
 structure ExtIntercepted (E : ECtx) : Prop where
   direct : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
-    E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+    E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧ args.length ≤ 6 ∧
       ∃ pc, E.I.base.addr f.name = some pc
   indirect : ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
     Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
     Mx.declFits E.P sym.name args ret = true →
-    ∃ r, E.I.ext sym.name = some ⟨args.map (·.w.n), r⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧ args.length ≤ 6 ∧
-      E.I.base.addr sym.name = some (Int64.ofBitVec x)
+    ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧
+      args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x)
   /-- No two foreign functions share an address (`Open.Boundary.extInj`). -/
   extInj : ∀ g g' sig sig' pc, E.I.ext g = some sig → E.I.ext g' = some sig' →
     E.I.base.addr g = some pc → E.I.base.addr g' = some pc → g = g'
+  /-- Every foreign function's signature fits the argument registers
+  (`Open.Boundary.arity`). -/
+  fits : ∀ g sig, E.I.ext g = some sig → sig.fitsRegs = true
 
 /-- **What the call obligations assume of the link and of `Mx.Ok`** (owed
 by `placed_ctxOf`). -/
@@ -597,7 +600,7 @@ theorem pend_match {E : ECtx} {d : MachineData}
     (hhomes : ActHomes a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a d.regs.get64 stk ctl)
     (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) {w : Option Nat}
     (hw : ∀ p ∈ ret, w = some p.1.n) :
-    Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA w :: ctl) h)
+    Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA (w.map .int) :: ctl) h)
       (.wait (.pending a ret is t :: stk) m a.sp a.heap) := by
   have hok := hrest.frameOK
   have hin := hok.frameIn
@@ -696,12 +699,12 @@ source's foreign call. -/
 theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) (hRX : RetNotExt E) {t : MachineState}
     {ctl : List Open.Ctl} {h : Open.Heap} {g : _root_.Label} {sig : Open.AbiSig} {ra : BitVec 64}
     {s₀ s' : Mx.State}
-    (hg : E.I.ext g = some sig) (hlen : sig.args.length ≤ 6) (haddr : E.I.base.addr g = some t.pc)
+    (hg : E.I.ext g = some sig) (hlen : sig.fitsRegs = true) (haddr : E.I.base.addr g = some t.pc)
     (halign : (t.data.regs.rsp.toNat + 8) % 16 = 0) (hdf : t.data.df = false)
     (hra : load64 t.data.dmem t.data.regs.rsp.toNat = some ra)
     (hlo : E.I.base.stackLo ≤ t.data.regs.rsp.toNat) (hhi : t.data.regs.rsp.toNat + 8 ≤ E.I.base.top)
     (henv : EnvForeign E.I ctl)
-    (hsrc : Plus E.src s₀ [.extCall g (Open.argVals sig.args t.data.regs)] s')
+    (hsrc : Plus E.src s₀ [.extCall g (Open.argVals sig.args t.data)] s')
     (hm : Match E (.wait t (.ext g (Saved.of t.data.regs) ra sig.ret :: ctl) h) s') :
     Ev (Open.lts E.I) E.src (Match E) s₀ 1 (.run t ctl h) := by
   have hint : Open.Intercepted E.I ctl t.pc := .inl ⟨g, sig, hg, haddr⟩
@@ -741,10 +744,12 @@ theorem abi_zip (ρ : Mx.Regs) (r : Reg64s) : ∀ (args : List Mx.Arg) (rs : Lis
     exact congrArg _ this
 
 /-- The arguments the boundary reads are the source's. -/
-theorem argVals_eq (ρ : Mx.Regs) (r : Reg64s) (args : List Mx.Arg) (hl : args.length ≤ 6)
-    (hq : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (r.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) :
-    Open.argVals (args.map (·.w.n)) r = Mx.abiArgs ρ args :=
-  abi_zip ρ r args Backend.X64.argRegs hl hq
+theorem argVals_eq (ρ : Mx.Regs) (d : MachineData) (args : List Mx.Arg) (hl : args.length ≤ 6)
+    (hq : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) :
+    Open.argVals (args.map (fun a => .int a.w.n)) d = Mx.abiArgs ρ args := by
+  rw [show args.map (fun a => Open.AbiSlot.int a.w.n) = (args.map (·.w.n)).map .int by rw [List.map_map]; rfl,
+    Open.argVals_int]
+  exact abi_zip ρ d.regs args Backend.X64.argRegs hl hq
 
 /-- **Straight-line code, then a call instruction**: if every state at the
 call instruction (after `pre`, in `Q`) runs the source step in two more
@@ -845,9 +850,10 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     have hlab : @Kraken.label! E.I.base.exe.labels f.name = pc0 := Kraken.Labels.label!_of_label? haddr
     rw [hlab]
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
-    refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩) (sig := ⟨args.map (·.w.n), ret.map (·.1.n)⟩) (ra := RA)
+    refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩)
+      (sig := ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
-      hX hRX hext (by simpa using hlen) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
+      hX hRX hext (hX.fits _ _ hext) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
       ?_ ?_ ?_ henv ?_ ?_)
     · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
       rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
@@ -858,7 +864,11 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     · rw [argVals_eq a.regs _ args hlen fun q hq => by
         rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq]
       exact plus_one (L := E.src) (l := some _) (Mx.Step.callExt hint hfd)
-    · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA fun p hp => by rw [Option.mem_def.mp hp]; rfl
+    · have hret : ret.map (fun p => Open.AbiSlot.int p.1.n) = (ret.map (·.1.n)).map .int := by
+        rw [Option.map_map]; rfl
+      show Match E (.wait _ (.ext _ _ RA (ret.map (fun p => Open.AbiSlot.int p.1.n)) :: ctl) h) _
+      rw [hret]
+      exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA fun p hp => by rw [Option.mem_def.mp hp]; rfl
   · -- internal
     have hargs := hfit u fn hfd
     obtain ⟨un, hu, hfn, hlab⟩ := hC.direct _ _ _ _ hfd
@@ -1042,9 +1052,9 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     obtain ⟨r, hext, hr, hlen, haddr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun hdf
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
     refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩)
-      (sig := ⟨args.map (·.w.n), r⟩) (ra := RA)
+      (sig := ⟨args.map (fun a => .int a.w.n), r.map .int⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
-      hX hRX hext (by simpa using hlen) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
+      hX hRX hext (hX.fits _ _ hext) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
       ?_ ?_ ?_ henv ?_ ?_)
     · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
       rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
