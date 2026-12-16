@@ -260,11 +260,14 @@ Bool)`, with `Slice.InSliceAt` and `Frontend.TypedAt` (beside `Frontend.Typed`).
 admit floating scalars (docs/design/FLOATS.md, *Status (floats PR
 3b-1)*). The names every statement uses, `Slice.check`, `Typed.check`,
 `InSlice` and `Typed`, are the language the compiler accepts, defined as
-the `false` instance: that definition is the one place the pin lives,
-and what to read to know whether floats are in the accepted language
-(they are not). It flips to `true` when floats join it. The mutation
-`fl3b-slice-pin` flips `Slice.check`, killed by
-`IntakeTests.float_unit_rejected`. The `true` arms are in the statements'
+the `false` instances: the pin lives in the two definitions
+`Slice.check := checkAt false` and `Typed.check := checkAt false`, which
+are what to read to know whether floats are in the accepted language
+(they are not). Both flip to `true` when floats join it; either alone
+leaves floating units refused, by the other (`Compile.sourceCheck` runs
+both). The mutation `fl3b-slice-pin` flips `Slice.check`, killed by
+`IntakeTests.float_unit_rejected`, and `fl3b-typed-pin` flips
+`Typed.check`, killed by `LowerTests.typed_check_pin`. The `true` arms are in the statements'
 dependencies (through `checkAt`), but `checkAt false` never takes them;
 floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
 `TypedAt true`.

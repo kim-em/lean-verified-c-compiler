@@ -959,6 +959,8 @@ private def floatsOnly (src : String) : Bool :=
 #guard (idsAt? true "#pragma STDC FENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
   (·.contains "slice.fenv") == some true
 #guard idsAt? true "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return x > 1.0; }" == some ["slice.fenv"]
+#guard (idsAt? true "#pragma STDC\tFENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
+  (·.contains "slice.fenv") == some true
 #guard idsAt? false "#pragma STDC FENV_ACCESS OFF\nint f(int x) { return x + 1; }" == some []
 -- An array member of a structure may be of a floating type, and its
 -- elements initialised (stores at their offsets); an expression on
@@ -983,4 +985,11 @@ theorem fenv_pragma_floats_rejected :
     (idsOf (checkAt true { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] }),
       idsOf (check { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] })) =
       (["slice.fenv"], []) := by
+  decide +kernel
+
+/-- The pragma is recognised by its words, as the frontend reads them
+(`Pragma.words`): any white space between them. -/
+theorem fenv_pragma_words :
+    (isFenvAccess "STDC\tFENV_ACCESS ON", isFenvAccess "  STDC   FENV_ACCESS ON", isFenvAccess "STDC FENV_ACCESS",
+      isFenvAccess "STDC FP_CONTRACT ON", isFenvAccess "STDCFENV_ACCESS ON") = (true, true, true, false, false) := by
   decide +kernel

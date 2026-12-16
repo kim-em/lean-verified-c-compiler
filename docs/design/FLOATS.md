@@ -889,11 +889,12 @@ The names of section 9 are now those of the IR: `ftrue` is `ftruth`,
   `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats : Bool)`,
   with the predicates `Slice.InSliceAt floats` and `Frontend.TypedAt floats`.
   `Slice.check`, `Typed.check`, `InSlice` and `Typed` name the language
-  the compiler accepts, the `false` instance; that is the one place the
-  pin lives, and `Correctness.lean`'s statements are unchanged. The pin
+  the compiler accepts, the `false` instances; `Slice.check` and
+  `Typed.check` are the two places the pin lives, and `Correctness.lean`'s statements are unchanged. The pin
   flips to `true` when floats join the compiled language (after 3b-2 and
-  selection). The mutation `fl3b-slice-pin` flips it, and
-  `IntakeTests.float_unit_rejected` kills it;
+  selection). The mutations `fl3b-slice-pin` and `fl3b-typed-pin` flip
+  the two definitions, and `IntakeTests.float_unit_rejected` and
+  `LowerTests.typed_check_pin` kill them;
 - with the flag, the floats slice is the floating *scalars*: unqualified
   `float` and `double` objects (locals, globals and their initialisers),
   parameters and results; floating constants, `-`, `!`, the truth value

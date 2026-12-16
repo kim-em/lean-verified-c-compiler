@@ -160,6 +160,39 @@ def shapes : Lc.Stmt → List String
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => shapes b
   | _ => []
 
+/-- An expression with its temporaries (`t0`, `t1`, …; `k` a constant). -/
+def eNum {t : Sty} : Expr t → String
+  | .temp x => s!"t{x.idx}"
+  | .const _ | .fconst _ => "k"
+  | .itof a => s!"itof({eNum a})"
+  | .ftoi a => s!"ftoi({eNum a})"
+  | _ => "e"
+
+/-- The flow of values through the instructions: what each defines from
+what, and what is stored and returned. -/
+def flow : Lc.Stmt → List String
+  | .instr (.set x e) => [s!"t{x.idx} := {eNum e}"]
+  | .instr (.load x _ _) => [s!"t{x.idx} := load"]
+  | .instr (.store _ v _) => [s!"store {eNum v}"]
+  | .instr (.farith x _ a b) => [s!"t{x.idx} := farith {eNum a} {eNum b}"]
+  | .instr (.fconv x a) => [s!"t{x.idx} := fconv {eNum a}"]
+  | .instr (.call (some ⟨_, x⟩) (.direct g) _ _) => [s!"t{x.idx} := call {g.name}"]
+  | .ret (some ⟨_, e⟩) => [s!"ret {eNum e}"]
+  | .seq a b => flow a ++ flow b
+  | .block b | .scope _ b => flow b
+  | _ => []
+
+/-- The same, for function `f` of a source of the floats slice, lowered
+at `floats`. -/
+def bodyFlowF (src : String) (f : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => flow fn.body
+      | none => ["no function"]
+    | .error e => [reprStr e]
+
 /-- The same, for function `f` of a source of the floats slice, lowered
 at `floats`. -/
 def bodyShapesF (src : String) (f : String) : List String :=
@@ -1474,6 +1507,14 @@ right operand first and the result back to the object's type; postfix
   ["scope []", "set itof", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "fconv", "farith VerifiedCC.IR.FBin.add",
    "fconv", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
    "farith VerifiedCC.IR.FBin.add", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ret value", "end"]
+/- Postfix `++` returns the value loaded, prefix `++` the sum stored
+(C17 6.5.2.4p2, 6.5.3.1p2); `x += g()` loads `x` after the call, as the
+integer compound assignment does (the call may store to `x`). -/
+#guard bodyFlowF "double f(double d) { return d++; }" "f" = ["t0 := load", "t1 := farith t0 k", "store t1", "ret t0"]
+#guard bodyFlowF "double f(double d) { return ++d; }" "f" = ["t0 := load", "t1 := farith t0 k", "store t1", "ret t1"]
+#guard bodyFlowF "double x; double g(void) { x = 2.0; return 1.0; } double f(void) { x += g(); return x; }" "f" =
+  ["t0 := call g", "t1 := load", "t2 := fconv t1", "t3 := farith t2 t0", "t4 := fconv t3", "store t4", "t5 := load",
+   "ret t5"]
 #guard bodyTagsF "int f(int i) { i *= 2.5; return i; }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set itof", "farith VerifiedCC.IR.FBin.mul",
    "set ftoi", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
@@ -1511,6 +1552,18 @@ theorem typed_flt_nodes :
     (Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) true = true ∧
       Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) = false) ∧
     Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false) voidTy .rvalue pos0) true = true := by
+  decide
+
+/-- `double f(void) { return 1.0; }`, alone in a unit. -/
+def dblFn : Ast.FunctionDecl :=
+  { constFn with type := Ast.FunType.mk dblTy [] false true, body := some (jumpBody (.block #[] #[.ret (some oneD)])) }
+
+def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn] }
+
+/-- **The typing facts' pin** (`Typed.check` is `checkAt false`): a
+floating result is refused by the typing facts of the language the
+compiler accepts, and accepted by the floats slice's. -/
+theorem typed_check_pin : (Frontend.Typed.check dblUnit, Frontend.Typed.checkAt true dblUnit) = (false, true) := by
   decide
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating

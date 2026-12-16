@@ -3594,4 +3594,14 @@ The last three come from Codex's first review of PR #200: the file-scope
 `FENV_ACCESS` pragmas with floats (an implicit truth test in their scope
 has no `fenvAccess` flag), and `Typed.expr`'s choice between `nodeF` and
 `node'` by the node (`fltNode`), which checks each operand once instead
-of twice. Run once: all killed in their named tests.
+of twice. Run once: all killed in their named tests. Codex's second
+review added `fl3b-fenv-words` (the pragma is recognised by the
+frontend's words, whatever white space separates them;
+`fl3b-fenv-pragma` got its new hunk) and `fl3b-typed-pin` (the typing
+facts' pin, beside the intake's), run once with `fl3b-fenv-pragma`: all
+killed.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl3b-fenv-words` | Frontend/Slice | isFenvAccess: the words must be separated by one space, so a tab passes | tests/lean/IntakeTests `fenv_pragma_words` | the tab `#guard` |
+| `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |

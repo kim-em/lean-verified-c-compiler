@@ -1748,6 +1748,24 @@ def checkComps (p : Program) (used : String → Bool) (floats : Bool := false) :
 /-- The target the slice is compiled for, by the frontend's name. -/
 def targetName : String := "x86_64-linux"
 
+/-- The separators of a pragma's words as the frontend reads them
+(`Pragma.words`): white space and `(`. -/
+def pragmaSep (c : Char) : Bool := c.isWhitespace || c == '('
+
+/-- The characters after the leading separators. -/
+def dropSeps : List Char → List Char
+  | c :: cs => if pragmaSep c then dropSeps cs else c :: cs
+  | [] => []
+
+/-- The pragma's text is `STDC FENV_ACCESS …` in the frontend's words
+(`Pragma.words`: any separators before and between the two words). A
+second word that only begins with `FENV_ACCESS` is taken for it too. -/
+def isFenvAccess (text : String) : Bool :=
+  match dropSeps text.toList with
+  | 'S' :: 'T' :: 'D' :: 'C' :: c :: rest =>
+    pragmaSep c && (dropSeps rest).take 11 == "FENV_ACCESS".toList
+  | _ => false
+
 /-- With `floats`, the file-scope `#pragma STDC FENV_ACCESS` directives
 (in any state) are refused: the frontend flags the floating operations
 in the scope of `FENV_ACCESS ON` (`ExprNode.fenvAccess`), but not the
@@ -1758,10 +1776,8 @@ exception for a signalling NaN in the dynamic environment. Without
 a function body is refused anyway, `slice.pragma`.) -/
 def fenvPragmas : Bool → Program → Result
   | false, _ => ok
-  -- The text's pp-tokens are separated by single spaces (`Pragma.text`);
-  -- any pragma it begins (`FENV_ACCESS_X`, say) is refused too.
   | true, p => p.pragmas.foldl (fun acc d =>
-      if d.text.startsWith "STDC FENV_ACCESS" then acc ++ reject "slice.fenv" d.loc
+      if isFenvAccess d.text then acc ++ reject "slice.fenv" d.loc
           "#pragma STDC FENV_ACCESS with floating types is outside the slice"
       else acc) ok
 
