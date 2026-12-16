@@ -215,7 +215,10 @@ measures.
    is never a join: it gets no new parameter, and a temporary live at
    its start reads version 0, the indeterminate value (C5); a test
    covers a function whose first block returns an otherwise undefined
-   temporary. Every other join `l` gets one new parameter for
+   temporary. Another covers the added entry: a `Cfg` function whose
+   original entry has a live-in temporary updated on a back edge to it.
+   The new entry stays parameterless and passes version 0, and the
+   back edge passes the updated version. Every other join `l` gets one new parameter for
    every temporary in `liveIn l` that is not one of `l`'s own original
    parameters (an original parameter is already defined at the start of
    `l`, by its incoming arguments, and is renamed in step 3 like any
@@ -787,7 +790,14 @@ greedy colouring is merely a heuristic; correctness does not change.
 spill slot. Applied to the allocator's output, that is "every colour in
 its own spill slot", already a valid use of the allocator: frames shrink
 from one slot per virtual register to one per colour, and the theorem
-needs no change. Putting colours in callee-saved registers needs
+needs no change. The spill area is sized by the largest spill index plus
+one (`Frame.spillCount`), and `spillAll` uses the register's id, so
+today's frames are sized by the largest virtual-register id, not by the
+number of registers. Selection's ids are sparse, so many slots go
+unused. The allocator's colours are dense, from 0, so the first saving
+is the compact renumbering, and coalescing adds to it. The baseline
+comparisons report the two separately: colours against the maximum id,
+and colours against distinct registers. Putting colours in callee-saved registers needs
 emission's proof generalised from `spillAll` to every `Assignment.Valid`
 assignment *(to prove, PR 3)*: `FCtx.ldV`/`stV` already emit register
 moves for `Loc.reg`, and the prologue already saves the registers of
@@ -817,16 +827,42 @@ structure Rule where
   result operand (`Res.opnd`), an instruction rule's write to its
   destination (`Res.dest d`, given), or none (`Res.none`, an
   effect-only rule). -/
-  code : Match → Operands → Dest → Nat → List Mx.Instr × Res × Nat
+  code : Match → Operands → Dest → Nat → List Mx.Straight × Res × Nat
   /-- The rule's proof against `Mx`'s semantics. -/
   sound : RuleSound pat side code
   /-- An instruction rule's code is never empty (below). -/
   code_ne_nil : pat.isInstr → ∀ m o d k, (code m o d k).1 ≠ []
-  /-- The code names only the slots and symbols of the match (below). -/
+  /-- The code names only the slots and symbols of the match (below),
+  for operands of the tiler's shape. -/
   refs_ok : RefsOk pat code
   /-- Each scratch register is written once and read after (below). -/
   scratch_ssa : Rule.ScratchSsa pat code
 ```
+
+**Straight-line code.** `Mx.Straight` is the subtype of `Mx.Instr`
+without `call` and `callInd` (terminators are not instructions). So a
+tile, optional or baseline, contains no call, even for a source whose
+evaluation is undefined. Emission's checks on calls (argument counts)
+can then never refuse a tile, and an optional rule cannot introduce a
+compile-time failure (PLAN.md's totality requirement). Calls are
+`FixedRule`s (6.2).
+
+**The operands' shape** (`Operands.Shaped m k o`) is what the tiler
+produces, whether or not the source evaluates:
+* a `?x` hole's operand is exactly `.reg (tempReg x)`;
+* a `?c` hole's operand is exactly the immediate of its bit pattern;
+* an `?a` hole's operand has base `.slot s` or `.sym g` only when the
+  match's IR pointer is that `.slot s` or `.sym g`, and otherwise `.reg`;
+* every register operand is a temporary's register or a scratch
+  register below `k`.
+
+`RuleSound`, `RefsOk` and `ScratchSsa` all assume it, so an arithmetic
+rule is never given `tmpReg k` as an input (its fresh destination, read
+before it is written), and a load matched against a pointer temporary is
+never given a `.slot` address that the match does not name. The tiler
+proves `Shaped` by construction: it tiles the holes from `k`, threading
+the index past each, and each child's result satisfies `ScratchSsa`'s
+result invariant. That proof does not mention evaluation.
 
 **Two bindings.** A match (`Match`) is syntactic: what the pattern's
 holes bound in the IR, that is the subexpressions, the constants' bit
@@ -932,8 +968,8 @@ as the matched instruction does, and leaves the flags dead (D4).
 The **register discipline** is not part of `RuleSound`. `RuleSound`
 assumes every hole has a defined flat value, so for a hole such as
 `1 / 0` it says nothing. The discipline is part of `Rule.ScratchSsa`
-(below), a property of the code for every match, operands and `k`,
-whatever the values. The code returns an index `k' ≥ k` and writes only
+(below), a property of the code for every match, every `k` and every
+operands of the tiler's shape (`Shaped`), whatever the values. The code returns an index `k' ≥ k` and writes only
 the destination (if any) and the scratch registers in `[k, k')`, the
 destination not among them, so a sibling tiled from `k'` cannot
 overwrite it, and no tile redefines a register of an earlier tile. An
@@ -1354,6 +1390,10 @@ generalisation is the largest proof, so the order is:
 5. **SSA construction**: `Cfg` liveness on the shared solver, `ssa`,
    `Ssa.Consistent`, `Ssa.correct`, the consistency theorem, the bridge's
    premises on `gs'`; `Cfg.Ssa` and `Ssa.check` with its soundness proof.
+   Its end-to-end tests include `d ? 100 / d : 42` at `d = 0` and
+   `d = 5`. Only the selected arm may be evaluated (C17 6.5.15p4), so an
+   arm's computation must not move into the eagerly evaluated edge
+   arguments.
 6. **Selection from rules**: `Rule`, `Pat`, `RuleSound`, the baseline
    rules, `Sigs.all`, `sigs_complete` and `coverage`, the tiler,
    `Select.correct` over rules, per-function scratch registers, entry
