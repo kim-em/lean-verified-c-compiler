@@ -549,10 +549,13 @@ theorem va_arg_overflow_int128 :
 theorem commitAdd_blk (M : Mem) (b : BlockId) (o : Nat) (k : Int) : M.commitAdd (.blk b o) k = M := by
   unfold Mem.commitAdd Mem.commit; split <;> rfl
 
-/-- A `va_arg` step reads from the register save area at `gp_offset`, or
-from the overflow area at `overflow_arg_area` (rounded for a 16-byte
-type), a slot of a type that `VaArgOK` allows. -/
-theorem vaArg_inv {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o : Nat)
+/-- **Every `va_arg` step reads an argument of an agreeing type**: from
+the register save area at `gp_offset` while the registers last, or from
+the overflow area at `overflow_arg_area` (rounded up to 16 for a 16-byte
+type), a slot that holds an argument (`Mem.vaSlots`) whose type `VaArgOK`
+allows (C11 7.16.1.1p2). The tests below use it to show the undefined
+cases have no step. -/
+theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o : Nat)
     (hget : ∀ {b off m₁ g ovf reg}, VaListGet M ap b off m₁ g ovf reg →
       b = 0 ∧ off = 0 ∧ m₁ = M ∧ g = gp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0)
     (h : Red X (argR t ap) M r' m') :
@@ -587,7 +590,7 @@ macro "ap_inv" : term =>
 `va_arg(ap, long)` of the `int` 5 has no step. -/
 theorem va_arg_int_as_long_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR longTy ap) (apAt 8 0) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := vaArg_inv 8 0 (ap_inv) h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 8 0 (ap_inv) h
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -600,7 +603,7 @@ represent:** `va_arg(ap, unsigned)` of the `int` -1 reads 4294967295, and
 has no step. -/
 theorem va_arg_neg_as_uint_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR uintTy ap) (apAt 24 0) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := vaArg_inv 24 0 (ap_inv) h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 24 0 (ap_inv) h
   · cases hw; cases hc
     obtain ⟨rfl, rfl, hsl, hv⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -613,7 +616,7 @@ theorem va_arg_neg_as_uint_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR uint
 types, and no exception), so this `va_arg` has no step. -/
 theorem va_arg_char_as_uchar_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR ucharPtrTy ap) (apAt 32 0) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := vaArg_inv 32 0 (ap_inv) h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 32 0 (ap_inv) h
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -631,7 +634,7 @@ def mVa1 : Mem := base.vaInstall 1 2 (match vaLayout T 8 0 [arg intTy 5] with | 
 step. -/
 theorem va_arg_past_last_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR intTy ap) (apAt 16 0 mVa1) r' m' := by
   intro h
-  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := vaArg_inv 16 0 (ap_inv) h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 16 0 (ap_inv) h
   · cases hw
     obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
     rw [hsl] at hs
@@ -648,8 +651,8 @@ theorem va_arg_ovf_past_last_no_step (r' : RExpr) (m' : Mem) :
   all_goals
     intro h
     first
-    | obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := vaArg_inv 48 0 (ap_inv) h
-    | obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := vaArg_inv 48 8 (ap_inv) h
+    | obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 48 0 (ap_inv) h
+    | obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 48 8 (ap_inv) h
     · cases hw; exact absurd hl.1 (by decide)
     · cases hw
       obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2

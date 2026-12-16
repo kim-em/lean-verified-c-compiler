@@ -5345,6 +5345,144 @@ MUTATIONS += [
 ]
 
 
+# Varargs in the C semantics (docs/C-SEMANTICS.md, *Variadic functions*).
+C_VARARGS = "VerifiedCCSpec/C/Varargs.lean"
+VA_TESTS = "VerifiedCC/C/SemTestsVarargs.lean"
+MUTATIONS += [
+    dict(id="va-words-int128",
+         what="vaWords: a 16-byte integer takes one eightbyte, not two",
+         file=C_VARARGS,
+         hunks=[("else if n = 16 then some 2 else none", "else if n = 16 then some 1 else none")],
+         test=(VA_TESTS, "layout_int128_regs")),
+    dict(id="va-next-regs-left",
+         what="vaNext: an argument passed in memory uses up the registers, so a later long is in memory too",
+         file=C_VARARGS,
+         hunks=[("    (.ovf o', gp, o' + 8 * w)", "    (.ovf o', vaGpEnd, o' + 8 * w)")],
+         test=(VA_TESTS, "layout_int128_then_long")),
+    dict(id="va-next-round",
+         what="vaNext: a 16-byte argument in the overflow area is not aligned to 16",
+         file=C_VARARGS,
+         hunks=[("    let o' := if w = 2 then roundUp16 o else o\n", "    let o' := o\n")],
+         test=(VA_TESTS, "layout_int128_rounded")),
+    dict(id="va-install-slots",
+         what="Mem.vaInstall: the slots' units and types are not recorded",
+         file=C_VARARGS,
+         hunks=[("vaSlots := fun b' o' => if b' = b ∧ o' = off then some (x.unit, x.ty) else m'.vaSlots b' o' }",
+                 "vaSlots := fun b' o' => m'.vaSlots b' o' }")],
+         test=(VA_TESTS, "install_slots")),
+    dict(id="va-start-gp",
+         what="vaListBytes: va_start sets gp_offset to 0, not past the named parameters",
+         file=C_VARARGS,
+         hunks=[("  (bytesOfInt 4 vf.gp).map .int ++", "  (bytesOfInt 4 0).map .int ++")],
+         test=(VA_TESTS, "vaListBytes_frame")),
+    dict(id="va-exc-range",
+         what="VaArgOK: the signed/unsigned exception does not ask the value to be representable in the signed type",
+         file=C_VARARGS,
+         hunks=[("v = .int x ∧ InRange L.target k x ∧ InRange L.target k' x", "v = .int x ∧ InRange L.target k' x")],
+         test=(VA_TESTS, "not_ok_neg_as_uint")),
+    dict(id="va-exc-qual",
+         what="isCharPtr: a pointer to a qualified character type counts (C23's exception, not C17's)",
+         file=C_VARARGS,
+         hunks=[("| .pointer (.mk (.int .uchar) q _) =>\n      q == {}", "| .pointer (.mk (.int .uchar) q _) =>\n      true")],
+         test=(VA_TESTS, "not_ok_cchar_void")),
+    dict(id="va-start-frame",
+         what="Red.vaStart: va_start steps outside a variadic function",
+         file=C_EXPR,
+         hunks=[("  | vaStart {args nm fe ty p fp m vf b off blk} : X.act.va = some vf →",
+                 "  | vaStart {args nm fe ty p fp m vf b off blk} : (X.act.va = some vf ∨ True) →")],
+         test=(VA_TESTS, "va_start_nonvariadic_no_step")),
+    dict(id="va-end-noop",
+         what="Red.vaEnd: va_end leaves the va_list usable",
+         file=C_EXPR,
+         hunks=[("        (m₁.setAt b off (List.replicate vaListSize .undef))", "        m₁")],
+         test=(VA_TESTS, "va_arg_after_end_no_step")),
+    dict(id="va-copy-bytes",
+         what="Red.vaCopy: va_copy makes dest indeterminate instead of copying src",
+         file=C_EXPR,
+         hunks=[("((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize))",
+                 "((m₁.commit d true).setAt bd od (List.replicate vaListSize .undef))")],
+         test=(VA_TESTS, "va_copy_same")),
+    dict(id="va-arg-reg-slot",
+         what="Red.vaArgReg: a register slot that holds no argument may be read (past the last argument)",
+         file=C_EXPR,
+         hunks=[("(m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →\n      m₂.vaSlots bq oq = some (u, t) →",
+                 "(m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →\n      (m₂.vaSlots bq oq = some (u, t) ∨ True) →")],
+         test=(VA_TESTS, "va_arg_reads_slot")),
+    dict(id="va-arg-reg-type",
+         what="Red.vaArgReg: the type read need not agree with the argument's",
+         file=C_EXPR,
+         hunks=[("(m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →\n      m₂.vaSlots bq oq = some (u, t) → VaArgOK X.L u t X.act.unit ty.ty v →",
+                 "(m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →\n      m₂.vaSlots bq oq = some (u, t) → True →")],
+         test=(VA_TESTS, "va_arg_reads_slot")),
+    dict(id="va-arg-reg-advance",
+         what="Red.vaArgReg: gp_offset does not advance",
+         file=C_EXPR,
+         hunks=[("(m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))", "(m₂.setAt b off ((bytesOfInt 4 gp).map .int))")],
+         test=(VA_TESTS, "va_arg_first")),
+    dict(id="va-arg-ovf-slot",
+         what="Red.vaArgOvf: an overflow-area slot that holds no argument may be read",
+         file=C_EXPR,
+         hunks=[("m₁.Load c 8 (.blk bo o') bq oq m₂ v →\n      m₂.vaSlots bq oq = some (u, t) →",
+                 "m₁.Load c 8 (.blk bo o') bq oq m₂ v →\n      (m₂.vaSlots bq oq = some (u, t) ∨ True) →")],
+         test=(VA_TESTS, "va_arg_reads_slot")),
+    dict(id="va-arg-ovf-round",
+         what="Red.vaArgOvf: a 16-byte va_arg reads at overflow_arg_area unrounded",
+         file=C_EXPR,
+         hunks=[("      o' = (if w = 2 then roundUp16 oo else oo) →", "      o' = oo →")],
+         test=(VA_TESTS, "va_arg_overflow_int128")),
+    dict(id="va-arg-ovf-advance",
+         what="Red.vaArgOvf: overflow_arg_area does not advance",
+         file=C_EXPR,
+         hunks=[("(ptrFrags (.blk bo (o' + 8 * w)))", "(ptrFrags (.blk bo o'))")],
+         test=(VA_TESTS, "va_arg_overflow")),
+    dict(id="va-inslice",
+         what="NodeInSlice: va_arg is not of the slice, so a va_arg with no step is stuck, not undefined",
+         file=C_EXPR,
+         hunks=[("  | .vaArg _, ty => (vaWords T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome", "  | .vaArg _, _ => False")],
+         test=(VA_TESTS, "va_inSlice")),
+    dict(id="va-internal-variadic",
+         what="CallStep.internal: a variadic definition may be entered without its frame",
+         file=C_STEP,
+         hunks=[("      L.funDefIn u sym = some (d, body) → d.type.variadic = false →\n"
+                 "      L.CompatTy u a.unit (.function d.type) (.function fty) →\n"
+                 "      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))\n"
+                 "        (body.params.toList.map (·.incoming.ty)) vs →\n"
+                 "      (∀ v ∈ vs, Passable m v) → hasVolParam body = false →",
+                 "      L.funDefIn u sym = some (d, body) → (d.type.variadic = false ∨ True) →\n"
+                 "      L.CompatTy u a.unit (.function d.type) (.function fty) →\n"
+                 "      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))\n"
+                 "        (body.params.toList.map (·.incoming.ty)) vs →\n"
+                 "      (∀ v ∈ vs, Passable m v) → hasVolParam body = false →")],
+         test=(VA_TESTS, "call_va_frame")),
+    dict(id="va-internalvol-variadic",
+         what="CallStep.internalVol: a variadic definition may be entered without its frame",
+         file=C_STEP,
+         hunks=[("      L.funDefIn u sym = some (d, body) → d.type.variadic = false →\n"
+                 "      L.CompatTy u a.unit (.function d.type) (.function fty) →\n"
+                 "      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))\n"
+                 "        (body.params.toList.map (·.incoming.ty)) vs →\n"
+                 "      (∀ v ∈ vs, Passable m v) → hasVolParam body = true →",
+                 "      L.funDefIn u sym = some (d, body) → (d.type.variadic = false ∨ True) →\n"
+                 "      L.CompatTy u a.unit (.function d.type) (.function fty) →\n"
+                 "      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))\n"
+                 "        (body.params.toList.map (·.incoming.ty)) vs →\n"
+                 "      (∀ v ∈ vs, Passable m v) → hasVolParam body = true →")],
+         test=(VA_TESTS, "call_va_frame")),
+    dict(id="va-entry-gp",
+         what="CallStep.internalVa: gp_offset starts at 0, not past the named parameters' registers",
+         file=C_STEP,
+         hunks=[("      vaFixedGp L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some gp →",
+                 "      vaFixedGp L.target 0 0 [] = some gp →")],
+         test=(VA_TESTS, "call_va_frame")),
+    dict(id="va-entry-areas",
+         what="CallStep.internalVa: the areas do not end when the function returns",
+         file=C_STEP,
+         hunks=[("(.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc osz 16).2]) .stop)",
+                 "(.endBlock bs .stop)")],
+         test=(VA_TESTS, "call_va_frame")),
+]
+
+
 def parse_shard(arg):
     """`I/N` (1 <= I <= N) as (I, N); None if malformed."""
     m = re.fullmatch(r"([0-9]+)/([0-9]+)", arg)

@@ -2695,3 +2695,36 @@ selection and one inside an inner list, which are.
 |---|---|---|---|---|
 | `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
 | `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
+
+## Varargs in the C semantics
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Variadic functions*
+(and for the `variadic = false` premise the rule adds to
+`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test
+that every `va_arg` step reads a slot holding an argument of an agreeing
+type; the tests of the undefined cases (`va_arg_past_last_no_step`,
+`va_arg_int_as_long_no_step`, ...) are built on it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `va-words-int128` | C/Varargs | vaWords: a 16-byte integer takes one eightbyte | C/SemTestsVarargs `layout_int128_regs` | not measured |
+| `va-next-regs-left` | C/Varargs | vaNext: an argument passed in memory uses up the registers | C/SemTestsVarargs `layout_int128_then_long` | not measured |
+| `va-next-round` | C/Varargs | vaNext: a 16-byte argument in the overflow area is not aligned to 16 | C/SemTestsVarargs `layout_int128_rounded` | not measured |
+| `va-install-slots` | C/Varargs | Mem.vaInstall: the slots are not recorded | C/SemTestsVarargs `install_slots` | not measured |
+| `va-start-gp` | C/Varargs | vaListBytes: `gp_offset` starts at 0 | C/SemTestsVarargs `vaListBytes_frame` | not measured |
+| `va-exc-range` | C/Varargs | VaArgOK: the signed/unsigned exception does not ask the value representable in the signed type | C/SemTestsVarargs `not_ok_neg_as_uint` | not measured |
+| `va-exc-qual` | C/Varargs | isCharPtr: a pointer to a qualified character type counts (C23) | C/SemTestsVarargs `not_ok_cchar_void` | not measured |
+| `va-start-frame` | C/Expr | Red.vaStart: steps outside a variadic function | C/SemTestsVarargs `va_start_nonvariadic_no_step` | not measured |
+| `va-end-noop` | C/Expr | Red.vaEnd: the `va_list` stays usable | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-copy-bytes` | C/Expr | Red.vaCopy: `dest` becomes indeterminate instead of a copy | C/SemTestsVarargs `va_copy_same` | not measured |
+| `va-arg-reg-slot` | C/Expr | Red.vaArgReg: a register slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-reg-type` | C/Expr | Red.vaArgReg: no type check | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-reg-advance` | C/Expr | Red.vaArgReg: `gp_offset` does not advance | C/SemTestsVarargs `va_arg_first` | not measured |
+| `va-arg-ovf-slot` | C/Expr | Red.vaArgOvf: an overflow slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-ovf-round` | C/Expr | Red.vaArgOvf: a 16-byte read is not rounded up to 16 | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
+| `va-arg-ovf-advance` | C/Expr | Red.vaArgOvf: `overflow_arg_area` does not advance | C/SemTestsVarargs `va_arg_overflow` | not measured |
+| `va-inslice` | C/Expr | NodeInSlice: `va_arg` is not of the slice (stuck, not undefined) | C/SemTestsVarargs `va_inSlice` | not measured |
+| `va-internal-variadic` | C/Step | CallStep.internal: may enter a variadic definition, without its frame | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-internalvol-variadic` | C/Step | CallStep.internalVol: the same | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-entry-gp` | C/Step | CallStep.internalVa: `gp_offset` ignores the named parameters | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-entry-areas` | C/Step | CallStep.internalVa: the areas do not end when the function returns | C/SemTestsVarargs `call_va_frame` | not measured |
