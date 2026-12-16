@@ -2291,15 +2291,16 @@ chunk's width anyway, so a test cannot tell it apart.
 | `m4-ovf-nis-volatile` | C/Expr | NodeInSlice: an overflow builtin storing to a volatile object is in the slice | C/SemTestsOverflow `ovf_volatile_stuck` | not measured |
 | `m4-ovf-kids` | C/Expr | builtinKids: the overflow builtins do not unfold | C/SemTestsOverflow `ovf_unfolds` | not measured |
 
-## Milestone 4, the overflow-checking builtins: add and sub, lowered
+## Milestone 4, the overflow-checking builtins, lowered: the intake
 
-The intake of `__builtin_add_overflow` and `__builtin_sub_overflow`
-(`Slice` refuses only `__builtin_mul_overflow`; `Typed`).
+The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
+`__builtin_mul_overflow` (`Slice`, `Typed`). The lowering
+(`Compile.Overflow`) is untrusted and has no mutations (*Scope*).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4-ovf-slice-mul` | Frontend/Slice | `__builtin_mul_overflow` is accepted | tests/lean/IntakeTests `overflow_builtins` | not measured |
-| `m4-ovf-typed-mul` | Frontend/Typed | an overflow-checking multiplication is typed | IR/Lc/LowerTests `typed_overflow_builtins` | not measured |
+| `m4-ovf-slice-mul-refused` | Frontend/Slice | `__builtin_mul_overflow` is refused | tests/lean/IntakeTests `overflow_builtins` | not measured |
+| `m4-ovf-typed-mul-untyped` | Frontend/Typed | an overflow-checking multiplication is not typed | IR/Lc/LowerTests `typed_overflow_builtins` | not measured |
 | `m4-ovf-typed-target` | Frontend/Typed | the object need not be of a slice type | Proof/Lower/Rvalue `node_overflow` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
@@ -2612,3 +2613,24 @@ mutations cover them).
 | `flt-fneg-kind` | C/Expr | Red.fneg: negates in the operand's format, not the node's | C/SemTestsFloat `fneg_mismatch` | not measured |
 | `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
 | `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |
+
+## Issue 132 (the volatile-designator check: pruning and `_Generic`)
+
+`vol_designators_pruned` (tests/lean/DriverTests) runs the intake on a
+unit including a header marked as a system header whose `static inline`
+helper has a designated volatile initialiser: unused, the unit is
+accepted (the check is made of the pruned unit); called, it is refused;
+unused with `__attribute__((used))`, which GCC emits, or with a
+`section`, through which it may be reached, it is kept by `Slice.prune`
+(a definition with any symbol attribute is: `used_attr_helper_kept`,
+`used_attr_object_kept` in IntakeTests) and refused; so is an unused
+`used` object of a system header (`vol_header_used_object`). `vol_designators` has a `_Generic` association `T: 1` and a
+conditional whose middle operand is a comma expression ending in `x :`,
+which are not designators (the pinned frontend does not accept GNU's
+`name:` form, `frontend_gnu_colon_designator`), a designator after the
+selection and one inside an inner list, which are.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
+| `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |

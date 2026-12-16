@@ -209,13 +209,13 @@ theorem bit_builtin_operand_checked :
     idsOf (check (inBody #[.expr (bi (.popcount 32) #[d0] intQ)])) = ["slice.type"] := by
   decide +kernel
 
-/-- `__builtin_add_overflow` and `__builtin_sub_overflow` are in the slice
-since milestone 4 (`C.Red.overflow`); `__builtin_mul_overflow` is not
-yet. -/
+/-- `__builtin_add_overflow`, `__builtin_sub_overflow` and
+`__builtin_mul_overflow` are in the slice since milestone 4
+(`C.Red.overflow`). -/
 theorem overflow_builtins :
     (idsOf (check (inBody #[.expr (bi (.overflow .add) #[u0, u0, u0] boolQ),
         .expr (bi (.overflow .sub) #[u0, u0, u0] boolQ)])),
-      idsOf (check (inBody #[.expr (bi (.overflow .mul) #[u0, u0, u0] boolQ)]))) = ([], ["slice.expr"]) := by
+      idsOf (check (inBody #[.expr (bi (.overflow .mul) #[u0, u0, u0] boolQ)]))) = ([], []) := by
   decide +kernel
 
 theorem other_builtins_rejected :
@@ -394,6 +394,28 @@ theorem helper_via_helper_kept :
 theorem user_static_checked :
     idsOf (intake sysM (unit #[{ helper with loc := at_ "t.c" }, mkFn "f" "t.c" .external [] #[] ret0])).2 =
     ["slice.type"] := by
+  decide +kernel
+
+/-- An unused helper and an unused static object of a system header with
+`__attribute__((used))` (issue #132's follow-up), or the object in a
+`section`: GCC emits them, and a section may reach them, so `prune` keeps
+them, and the slice checks them (their types and their
+attribute are outside it) rather than the object leaving them out. -/
+theorem used_attr_helper_kept :
+    idsOf (intake sysM (unit #[{ helper with attrs := { used := true } }, mkFn "f" "t.c" .external [] #[] ret0])).2 =
+    ["slice.type", "slice.attribute"] := by
+  decide +kernel
+
+private def usedObj : GlobalVar :=
+  { name := "o", symbol := "o", type := dblQ, linkage := .internal, status := .tentative, threadLocal := false,
+    align := 8, attrs := { used := true }, loc := at_ "/usr/include/m.h" }
+
+theorem used_attr_object_kept :
+    (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with globals := #[usedObj] }).1.globals.size = 1 ∧
+    (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
+      globals := #[{ usedObj with attrs := { sectionName := some ".init_array" } }] }).1.globals.size = 1 ∧
+    (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
+      globals := #[{ usedObj with attrs := {} }] }).1.globals.size = 0 := by
   decide +kernel
 
 theorem external_header_def_checked :

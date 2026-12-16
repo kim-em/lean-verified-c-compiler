@@ -25,9 +25,16 @@ object or compound literal) whose type has a volatile part
 (`Slice.QualType.volatileHeld`: a volatile-qualified type, or an array
 of one), designators in order included: a restriction, not a semantic
 rule (docs/C-SEMANTICS.md, *Restrictions of the supported domain*). A
-designator is a `[` or `.` that starts an element of a braced list (after
-its `{` or a `,`), or GNU's `name:` there; an expression starts with
-neither, so nothing else is taken for one (a designator of a compound
+designator is taken to be a `[` or `.` after a `{` or a `,`: a
+conservative token scan, not exact designator recognition. No C17
+expression starts so, but the scan keeps no bracket depth, so such a
+token anywhere in the initialiser is taken for one (a C23 `[[deprecated]]`
+after the `{` of a structure declared in a `sizeof` there, say), and the
+object is refused. GNU's
+obsolete `name:` designator is not looked for: the pinned frontend does not
+accept it (`frontend_gnu_colon_designator`, DriverTests), and an
+identifier followed by `:` after a `,` can be the end of a conditional's
+middle operand, a comma expression (`{ 1 ? 4, x : 5, 6 }`) (a designator of a compound
 literal inside the initialiser is refused too). The initialiser is found
 from the object's position in the unit's tokens: after the `=` of a
 declarator, or after the type name of a compound literal; an object whose
@@ -38,15 +45,18 @@ namespace Driver.VolInit
 
 open CFrontend CFrontend.Ast CFrontend.Syntax Driver.BoolInit
 
-/-- The index of the first designator among the tokens `ts` (starting
+/-- The position of the first designator among the tokens `ts` (starting
 after a `{`, `,` or other token `prev`): a `[` or `.` after a `{` or a
-`,`, or an identifier followed by `:` there. One pass. -/
+`,`. This is a conservative token scan, not exact designator
+recognition: in C17 no expression starts so, but any such token is
+taken for one, so a C23 attribute in a member declaration inside the
+initialiser (`sizeof(struct { [[deprecated]] int x; })`) is refused
+too. No bracket depth is kept. One pass. -/
 def designatorAt : List Token → TokKind → Option SrcPos
   | [], _ => none
   | t :: ts, prev =>
     let start := prev == .punct .lbrace || prev == .punct .comma
     if start && (t.kind == .punct .lbracket || t.kind == .punct .dot) then some t.pos
-    else if start && (t.kind matches .ident _) && (ts.head?.map (·.kind)) == some (.punct .colon) then some t.pos
     else designatorAt ts t.kind
 
 /-- The index after the bracket closing the one at index `i` of `toks`

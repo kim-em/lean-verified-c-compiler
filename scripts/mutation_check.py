@@ -4713,18 +4713,21 @@ MUTATIONS += [
          test=(C_TESTS_OVF, "ovf_unfolds")),
 ]
 
-# Milestone 4, the overflow-checking builtins, lowered (B-3, add and sub):
-# the two-word sets (Compile/Overflow), the intake (Slice, Typed).
+# Milestone 4, the overflow-checking builtins, lowered (B-3): the intake
+# (Slice, Typed).
 MUTATIONS += [
-    dict(id="m4-ovf-slice-mul",
-         what="Slice: __builtin_mul_overflow is accepted",
+    dict(id="m4-ovf-slice-mul-refused",
+         what="Slice: __builtin_mul_overflow is refused",
          file=SLICE,
-         hunks=[("  | .builtin (.overflow .mul) _ => some \"__builtin_mul_overflow is outside the slice\"\n", "")],
+         hunks=[("  | .builtin .memcpy _ => some \"__builtin_memcpy is outside the slice\"\n",
+                 "  | .builtin .memcpy _ => some \"__builtin_memcpy is outside the slice\"\n"
+                 "  | .builtin (.overflow .mul) _ => some \"__builtin_mul_overflow is outside the slice\"\n")],
          test=(INTAKE_TESTS, "overflow_builtins")),
-    dict(id="m4-ovf-typed-mul",
-         what="Typed: an overflow-checking multiplication is typed",
+    dict(id="m4-ovf-typed-mul-untyped",
+         what="Typed: an overflow-checking multiplication is not typed",
          file=TYPED,
-         hunks=[("=> o != .mul && expr X a", "=> expr X a")],
+         hunks=[("  | .builtin (.overflow _) ⟨[a, b, p]⟩ => expr X a",
+                 "  | .builtin (.overflow o) ⟨[a, b, p]⟩ => o != .mul && expr X a")],
          test=(LOWER_TESTS, "typed_overflow_builtins")),
     dict(id="m4-ovf-typed-target",
          what="Typed: the object of an overflow-checking builtin need not be of a slice type",
@@ -4775,6 +4778,21 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("      (∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →\n", "")],
          test=(VOL_TESTS, "vol_mixed_first")),
+]
+
+# --- Issue #132: Slice.prune keeps the definitions with symbol attributes
+# (docs/design/MUTATIONS.md, *Issue 132*).
+MUTATIONS += [
+    dict(id="i132-prune-used-fun",
+         what="Slice.funPrunable: an unreferenced header function with __attribute__((used)), which GCC emits, is removed",
+         file=SLICE,
+         hunks=[(" && sys f.loc.file && f.attrs == {}\n", " && sys f.loc.file\n")],
+         test=(INTAKE_TESTS, "used_attr_helper_kept")),
+    dict(id="i132-prune-used-object",
+         what="Slice.globalPrunable: an unreferenced header object with __attribute__((used)), which GCC emits, is removed",
+         file=SLICE,
+         hunks=[(" && sys g.loc.file && g.attrs == {}\n", " && sys g.loc.file\n")],
+         test=(INTAKE_TESTS, "used_attr_object_kept")),
 ]
 
 def module_of(path):

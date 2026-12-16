@@ -95,8 +95,9 @@ docs/design/SLICES.md).
   bit-field (`checkMember`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares);
   the byte swap and bit-count builtins, `__builtin_unreachable`,
-  `__builtin_trap`, and `__builtin_add_overflow` and
-  `__builtin_sub_overflow`.
+  `__builtin_trap`, and the overflow-checking builtins
+  `__builtin_add_overflow`, `__builtin_sub_overflow` and
+  `__builtin_mul_overflow`.
   Not: an assignment or lvalue conversion of a structure or union (a
   copy), floating, string or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
@@ -395,7 +396,6 @@ def ExprNode.forbidden? : ExprNode → Option String
     some "the varargs builtins are outside the slice"
   | .builtin .fabs _ | .builtin .sqrt _ => some "the floating builtins are outside the slice"
   | .builtin .memcpy _ => some "__builtin_memcpy is outside the slice"
-  | .builtin (.overflow .mul) _ => some "__builtin_mul_overflow is outside the slice"
   | .vaArg _ => some "va_arg is outside the slice"
   | .compoundLit _ _ => some "compound literals are outside the slice"
   | .stmtExpr _ _ _ => some "statement expressions are outside the slice"
@@ -455,7 +455,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .ptrIncDec _ _ a _ => checkExpr a
   | .call fn args fty => checkCallee loc fn fty ++ checkArgs args
   -- The byte swap, the bit counts, `__builtin_unreachable`,
-  -- `__builtin_trap` and the overflow-checking addition and subtraction
+  -- `__builtin_trap` and the overflow-checking builtins
   -- (the others
   -- are rejected by `checkExpr`, `ExprNode.forbidden?`); `Typed` checks
   -- their operand and result types.
@@ -1353,12 +1353,26 @@ def globalRefs (g : GlobalVar) : List String :=
     | none => []
 
 /-- The candidates of `prune`: definitions without external linkage from
-a system header (`sys` holds of its file). -/
+a system header (`sys` holds of its file), without symbol attributes.
+An attribute can make an unreferenced definition part of the program:
+GCC emits a `used` one whether or not the unit refers to it (code outside
+C, an `asm` statement say, may), and one in a `section` (`.init_array`,
+say) is reached through the section, not a symbol. So a definition with
+any symbol attribute is kept, and the slice then checks it (it refuses
+the attribute, `checkAttrs`) rather than leaving it out of the object
+silently (issue #132's follow-up, Codex's first and second reviews of
+PR #135). The frontend refuses `constructor` and `destructor` itself,
+and drops the attributes it does not keep (`retain`, `noinline`, `cold`,
+...): none of them makes an unreferenced definition reachable (GCC at
+`-O2` leaves such a `static inline` helper out too; `retain` only shields
+a section from the linker's garbage collection, and with no `section`
+the definition is reached through no name), so leaving it out is not
+observable. -/
 def funPrunable (sys : String → Bool) (f : FunctionDecl) : Bool :=
-  f.body.isSome && f.linkage != .external && sys f.loc.file
+  f.body.isSome && f.linkage != .external && sys f.loc.file && f.attrs == {}
 
 def globalPrunable (sys : String → Bool) (g : GlobalVar) : Bool :=
-  g.status != .declaration && g.linkage != .external && sys g.loc.file
+  g.status != .declaration && g.linkage != .external && sys g.loc.file && g.attrs == {}
 
 /-- The symbols of the candidates `cs` (symbol and references) reachable
 from the references `refs`. -/
@@ -1376,8 +1390,9 @@ termination_by cs.length
 decreasing_by exact this
 
 /-- `p` without the definitions from system headers with internal (or no)
-linkage that no definition it keeps refers to, directly or through other
-such definitions. -/
+linkage and no symbol attribute (empty `SymbolAttrs`: `funPrunable`,
+`globalPrunable`), that no definition it keeps refers to, directly or
+through other such definitions. -/
 def prune (sys : String → Bool) (p : Program) : Program :=
   let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap funRefs ++
     (p.globals.toList.filter (!globalPrunable sys ·)).flatMap globalRefs

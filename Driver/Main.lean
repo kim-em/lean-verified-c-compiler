@@ -233,7 +233,13 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- A freestanding link of them is static from the start
   -- (`freestandingLink`), which decides the libraries `-l` finds.
   let finalLink := o.mode == .link && !isPartialLink o
-  let pre ← if finalLink && !o.dryRun then UnitRecord.prescan o (isFreestanding o) else pure {}
+  -- The files the pre-scan read are reads of the build from here on, so
+  -- a time report naming one is not written though the link is refused
+  -- next (Codex round 6 on PR 61: `-pie` under
+  -- `-fvcc-require-image-check`), and none is written if the scan itself
+  -- fails (`recordScan`; Codex round 1 on PR #128).
+  let pre ← if finalLink && !o.dryRun then recordScan ref (fun p : UnitRecord.Prescan => p.files) (UnitRecord.prescan o (isFreestanding o))
+    else pure {}
   let scanned := pre.found
   if o.dryRun && uncheckedFinalLink o then
     -- `-###` reads no input, so whether the link has records is not
@@ -305,6 +311,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- query such as `-Wl,--version` writes nothing, and an existing output
   -- is not this link's).
   let before ← if finalLink && !staged && !o.dryRun then fileStamp (o.output.getD "a.out") else pure none
+  -- A link to `/dev/null` in place changes no stamp (`linkProduced`).
+  let discard ← if finalLink && !staged && !o.dryRun then discardsOutput (o.output.getD "a.out") else pure false
   -- Why the link, checked in scope, checked nothing (it included none of
   -- the recorded units, or none of its units has code or data).
   let notChecked ← IO.mkRef (none : Option String)
@@ -336,7 +344,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- found, a thin archive's member; PR 61's fifth review), compared by
     -- file identity as the others are (`refuseOverwrites`).
     let replayReads : IO (List String) := do
-      ref.modify fun t => { t with reads := t.reads ++ pre.files.toArray }
       if unchecked.isSome then return pre.files
       let mut fs : List String := pre.files
       for f in scanned.eraseDups do
@@ -373,9 +380,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           IO.FS.writeBinFile dest (← IO.FS.readBinFile mf))
       (postLink := fun path out checkReads => do
         -- A linker query (`-Wl,--version`) writes no output.
-        let produced ← if staged then System.FilePath.pathExists path else do
-          let after ← fileStamp path
-          pure (after.isSome && after != before)
+        let produced := linkProduced staged discard (linkerNoOutput o) (← System.FilePath.pathExists path) before
+          (← if staged || discard then pure none else fileStamp path)
         if exe && !produced then
           die s!"lean-cc: {out}: the linker wrote no output (a query such as -Wl,--version?), so there is nothing to check or publish"
         -- The records the link put in the output: each must be a unit
@@ -551,7 +557,11 @@ def main (args : List String) : IO UInt32 := do
           unless o.dryRun do
             if (← ref.get).readsKnown then
               unless ← isOneOf f (← ref.get).reads.toList do
-                if ← timeReportAllowed f (← ref.get) then writeTiming f args (← ref.get)
+                if ← timeReportAllowed f (← ref.get) then
+                  -- Checked again on the file opened (issue #82).
+                  let t ← ref.get
+                  if let some why ← writeTiming f args t (forbidden := t.output.toList ++ t.reads.toList) then
+                    IO.eprintln s!"lean-cc: {f}: the time report is not written: {why}"
                 else IO.eprintln s!"lean-cc: {f}: the time report is not written: it names the output"
       return 0
   catch e =>

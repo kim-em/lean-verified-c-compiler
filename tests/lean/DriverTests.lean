@@ -780,9 +780,10 @@ the execute bits the umask allows), not the staged file's (issue #65);
 (8) when setting the mode fails (here: throws, as a `chmod` that cannot
 be started does), the copy and its private directory are removed and
 nothing is published (issue #65); (9) when `stat` cannot be run after
-the copy is written (`info` throws from then on), the copy and its
-private directory are still removed, identified in the process (PR #74's
-first review). Every published mode is the linker's (`linkerMode`) for
+the copy is written (`info` throws from then on), nothing is published
+and the private directory is left, with the copy in it: it cannot be
+identified, so it is not removed (issue #82; PR #74's first review
+removed it on its type alone). Every published mode is the linker's (`linkerMode`) for
 a file created in the output's directory, as a probe file created there
 shows (so under the umask, or a default access control list `TMPDIR`
 passes on; PR #74's first review), unless stated. -/
@@ -880,7 +881,9 @@ def stagingPublish : IO (List Bool) := do
       entryInfo p
     let failed ← try g.publish (info := info); pure false catch _ => pure true
     g.cleanup
-    let nine := failed && (← broken.get) && (← ls (d ++ "/st")) == []
+    let left ← ls (d ++ "/st")
+    let nine := failed && (← broken.get) && left.length == 1 && left.all (·.startsWith ".lean-cc-") &&
+      (← ls (d ++ "/st/" ++ left.headD "")) == [stagedName]
     return [one, two, three, four, five, six, seven, eight, nine]
   finally
     chmod "0700" (d ++ "/w")
@@ -1936,9 +1939,11 @@ def volCols (src : String) : Option (List (Nat × Nat)) :=
   | .error _ => none
 
 /-- Refused: designators out of order and in order, through a typedef,
-in a later declarator, in a compound literal and in a nested list of a
-volatile automatic array. Passed: no designator (a `?:` element too), no
-initialiser, an object without a volatile part, a block-scope static
+in a later declarator, in a compound literal, in a nested list of a
+volatile automatic array (after the inner list, and inside it) and after
+a `_Generic` selection. Passed: no designator (a `?:` element too, one
+whose middle operand is a comma expression ending in `x :`, and a
+`_Generic` association `T: 1`, issue #132), no initialiser, an object without a volatile part, a block-scope static
 (its initialisation is not an event). -/
 theorem vol_designators : True := by
   run_tac expectEq (volCols "void f(void) { volatile int a[2] = { [1] = 2, [0] = 1 }; }") (some [(1, 38)])
@@ -1950,4 +1955,442 @@ theorem vol_designators : True := by
   run_tac expectEq (volCols "void f(volatile int p) { volatile int a[2] = { p ? 1 : 2, 3 }; volatile int b; }") (some [])
   run_tac expectEq (volCols "void f(void) { (volatile int[2]){ 1, 2 }; (int[2]){ [1] = 1 }; int a[2] = { [1] = 2, [0] = 1 }; }") (some [])
   run_tac expectEq (volCols "void f(void) { static volatile int a[2] = { [1] = 2 }; }") (some [])
+  run_tac expectEq (volCols "typedef int T;\nvoid f(int x) { volatile int a[2] = { _Generic(x, T: 1, default: 2), 3 }; }") (some [])
+  run_tac expectEq (volCols "typedef int T;\nvoid f(int x) { volatile int a[2] = { _Generic(x, T: 1, default: 2), [1] = 3 }; }") (some [(2, 70)])
+  run_tac expectEq (volCols "void f(void) { volatile int a[2][2] = { { [1] = 2, [0] = 1 }, { 3, 4 } }; }") (some [(1, 43)])
+  run_tac expectEq (volCols "void f(int x) { volatile int a[2] = { 1 ? 4, x : 5, 6 }; }") (some [])
+  trivial
+
+/-- The pinned frontend does not accept GNU's obsolete `name:` designator,
+so `VolInit.designatorAt` does not look for one (Codex's first review of
+PR #135). -/
+theorem frontend_gnu_colon_designator : True := by
+  run_tac expectEq (volCols "struct S { int x; };\nvoid f(void) { volatile struct S s = { x: 1 }; }") none
+  trivial
+
+/-- The intake's result for a unit that includes a header marked as a
+system header (`#pragma GCC system_header`) defining a `static inline`
+helper with a designated volatile initialiser: `ok`, refused for the
+designator (`slice.volatile-designator`), or another refusal. -/
+def volHeaderIntake (usesHelper : Bool) (attr : String := "") : IO String := do
+  let d ← scratchDir "volh"
+  try
+    IO.FS.writeFile (d ++ "/volh.h")
+      s!"#pragma GCC system_header\nstatic inline {attr}int vh(void) \{ volatile int a[2] = \{ [1] = 2, [0] = 1 }; return a[0]; }\n"
+    IO.FS.writeFile (d ++ "/vol.c")
+      s!"#include \"volh.h\"\nint main(void) \{ return {if usesHelper then "vh() - 1" else "0"}; }\n"
+    match ← frontendSlice {} (d ++ "/vol.c") (fun _ => pure none) with
+    | .ok _ => return "ok"
+    | .error e => return if e.contains "[slice.volatile-designator]" then "designator" else s!"other: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- The intake's result for a unit that includes a header marked as a
+system header with the text `hdr` and whose `main` returns 0: `ok` and the
+names of the objects of the unit returned, or `refused` and the refusal
+ids among `slice.attribute` and `slice.type`. -/
+def headerIntake (hdr : String) : IO String := do
+  let d ← scratchDir "hdri"
+  try
+    IO.FS.writeFile (d ++ "/h.h") s!"#pragma GCC system_header\n{hdr}\n"
+    IO.FS.writeFile (d ++ "/m.c") "#include \"h.h\"\nint main(void) { return 0; }\n"
+    match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
+    | .ok q => return s!"ok {q.globals.toList.map (·.name)}"
+    | .error e => return s!"refused {["slice.attribute", "slice.type"].filter fun i => e.contains s!"[{i}]"}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- An unused static object of a system header, from C source (Codex's
+second review of PR #135): with `__attribute__((used))` it is kept by
+`Slice.prune` and refused for its attribute; without, the unit is
+accepted and the object is not in the unit returned (Codex's third
+review). -/
+theorem vol_header_used_object : True := by
+  run_tac do expectEq (← headerIntake "static int vo __attribute__((used));") "refused [slice.attribute]"
+  run_tac do expectEq (← headerIntake "static int vo;") "ok []"
+  -- The control: referenced, the same object is kept.
+  run_tac do expectEq (← headerIntake "static int vo;\nint vget(void) { return vo; }") "ok [vo]"
+  trivial
+
+/-- Issue #132 (Codex's first review of PR #131): the designator check
+is made of the unit without the unused definitions of system headers
+(`Slice.prune`), so an unused helper in a system header does not refuse
+the unit, and a helper the unit calls still does, as does an unused one
+with `__attribute__((used))`, which GCC emits. -/
+theorem vol_designators_pruned : True := by
+  run_tac do expectEq (← volHeaderIntake false) "ok"
+  run_tac do expectEq (← volHeaderIntake true) "designator"
+  -- `used`: GCC emits the helper unreferenced, so `Slice.prune` keeps it
+  -- and it is checked (Codex's first review of PR #135).
+  run_tac do expectEq (← volHeaderIntake false "__attribute__((used)) ") "designator"
+  -- `section`: the helper may be reached through its section (Codex's
+  -- second review of PR #135), so it is kept and checked too.
+  run_tac do expectEq (← volHeaderIntake false "__attribute__((section(\".text.vh\"))) ") "designator"
+  trivial
+
+/-- Whether a link wrote its output (`linkProduced`; Codex round 6 on PR
+61): a staged link by its staged file; one in place by its output's
+stamp, except at `/dev/null`, whose stamp does not change, where it is
+written unless the linker was asked a query (Codex round 1 on PR #128:
+`-pie -Wl,--version -o /dev/null`), or another option after which ld
+writes nothing (`linkerNoOutput`; round 2: `--print-sysroot`,
+`--target-help`, not `-v`). -/
+theorem link_produced : True := by
+  run_tac expectEq (linkProduced true false false true none none) true
+  run_tac expectEq (linkProduced true false false false none none) false
+  run_tac expectEq (linkProduced false true false true (some "s") none) true
+  run_tac expectEq (linkProduced false true true true (some "s") none) false
+  run_tac expectEq (linkProduced false false false true (some "s") (some "s")) false
+  run_tac expectEq (linkProduced false false false true (some "s") (some "t")) true
+  run_tac expectEq (linkProduced false false false true none (some "t")) true
+  run_tac expectEq (linkProduced false false false false none none) false
+  run_tac expectEq ((ok ["-pie", "m.o", "-Wl,--version", "-o", "/dev/null"]).map linkerQuery) (some true)
+  run_tac expectEq ((ok ["-pie", "m.o", "-o", "/dev/null"]).map linkerQuery) (some false)
+  run_tac (expectEq ([["-Wl,--version"], ["-Wl,--help"], ["-Wl,--target-help"], ["-Wl,--print-sysroot"],
+      ["-Wl,-print-sysroot"], ["-Wl,-v"], ["-Wl,--verbose"], ["-Wl,--print-map"], []].map fun ws =>
+      (ok (["-pie", "m.o"] ++ ws ++ ["-o", "/dev/null"])).map linkerNoOutput)
+    [some true, some true, some true, some true, some true, some false, some false, some false, some false])
+  trivial
+
+/-- A linker script's tokens and `OUTPUT_FORMAT` directives
+(`UnitRecord.scriptTokens`, `scriptFormats`; Codex round 6 on PR 61 and
+round 1 on PR #128): `/* … */` and `#` comments and quoted names are no
+directive, and every directive counts; whether ld links the script into
+an x86-64 link (`scriptFormatsCompat`: only if every directive's first
+argument is `elf64-x86-64`; under `-EL` a directive of three arguments
+cannot be told, Codex round 3 on PR #128: not modelled). -/
+theorem script_format : True := by
+  run_tac expectEq (UnitRecord.scriptFormats "/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( /l/a.so )") [["elf32-i386"]]
+  run_tac expectEq (UnitRecord.scriptFormats "OUTPUT_FORMAT ( \"elf64-x86-64\" , \"elf32-i386\", x )") [["elf64-x86-64", "elf32-i386", "x"]]
+  run_tac expectEq (UnitRecord.scriptFormats "/* OUTPUT_FORMAT(elf32-i386) */ GROUP ( a.so )") []
+  run_tac expectEq (UnitRecord.scriptFormats "# OUTPUT_FORMAT(elf32-i386)\nGROUP ( a.so )") []
+  run_tac expectEq (UnitRecord.scriptFormats "GROUP ( \"OUTPUT_FORMAT(elf32-i386).so\" )") []
+  run_tac expectEq (UnitRecord.scriptFormats "GROUP ( \"OUTPUT_FORMAT\" ( elf32-i386 ) )") []
+  run_tac expectEq (UnitRecord.scriptFormats "OUTPUT_FORMAT(elf64-x86-64) GROUP(a) OUTPUT_FORMAT(elf32-i386)") [["elf64-x86-64"], ["elf32-i386"]]
+  run_tac expectEq (UnitRecord.scriptFormats "GROUP ( a.so )") []
+  run_tac (expectEq (["elf64-x86-64", "elf32-i386", "elf32-x86-64", "elf64-littleaarch64", "binary"].map
+    fun f => UnitRecord.scriptFormatsCompat [[f]] false) [some true, some false, some false, some false, some false])
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [] false) (some true)
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64"], ["elf32-i386"]] false) (some false)
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf32-i386", "elf32-i386", "elf64-x86-64"]] false) (some false)
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf32-i386", "elf32-i386", "elf64-x86-64"]] true) none
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64", "elf32-i386"]] true) (some true)
+  trivial
+
+/-- The options the pre-scan reads off a link (Codex round 1 on PR
+#128): the tools' selectors passed to its queries of gcc, `-fuse-ld=`
+among them (`scanTools`); the linker's own sysroot, the last forwarded
+`--sysroot=DIR`, the only spelling GNU ld honours (`linkSysroot`); and
+whether ld is given a script of the link's own or `-nostdlib`, after
+which it does not search its default directories (`ownLinkScript`; not
+`-dT`, which `ldUnmodelled` refuses: Codex round 4). -/
+theorem scan_options : True := by
+  run_tac (expectEq ((ok ["m.o", "-B/b", "-fuse-ld=bfd", "--sysroot=/s", "-o", "a"]).map UnitRecord.scanTools)
+    (some #["-B/b", "-fuse-ld=bfd", "--sysroot=/s"]))
+  run_tac (expectEq ((ok ["m.o", "--sysroot=/s", "-Wl,--sysroot=/a", "-Wl,--sysroot=/f", "-o", "a"]).map
+    fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some (some "/f")))
+  run_tac expectEq ((ok ["m.o", "--sysroot=/s", "-o", "a"]).map fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some none)
+  run_tac (expectEq ((ok ["m.o", "-Wl,--sysroot=/a", "-Wl,--sysroot,/o", "-Wl,-sysroot=/p", "-o", "a"]).map
+    fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some (some "/a")))
+  run_tac (expectEq ([["-T", "s.ld"], ["-Wl,-T,s.ld"], ["-Wl,--script=s.ld"], ["-Wl,-dT,s.ld"], ["-Wl,-nostdlib"],
+      ["-nostdlib"], ["-Wl,-Map,-T"], []].map fun ws => (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map (UnitRecord.ownLinkScript ·.items))
+    [some true, some true, some true, some false, some true, some false, some false, some false])
+  trivial
+
+/-- The pre-scan run by `recordScan` (Codex round 1 on PR #128): while it
+runs, and after it fails, the reads are not known, so no time report is
+written; after it returns, its files are reads and the reads are known
+again (as they were before). -/
+def recordScanCases : IO (List Bool) := do
+  let ref ← IO.mkRef ({} : Timing)
+  let scanFails : IO (List String) := throw (IO.userError "refused")
+  let failed ← try
+      discard <| recordScan ref (fun (fs : List String) => fs) scanFails
+      pure false
+    catch _ => pure true
+  let afterFail := (← ref.get).readsKnown
+  let ref2 ← IO.mkRef ({} : Timing)
+  let fs ← recordScan ref2 (fun (fs : List String) => fs) (pure ["m.o", "libf.a"])
+  let t2 ← ref2.get
+  let ref3 ← IO.mkRef ({ readsKnown := false } : Timing)
+  discard <| recordScan ref3 (fun (fs : List String) => fs) (pure ["m.o"])
+  return [failed && !afterFail, fs == ["m.o", "libf.a"] && t2.readsKnown && t2.reads.toList == ["m.o", "libf.a"],
+    !(← ref3.get).readsKnown]
+
+theorem record_scan : True := by
+  run_tac do expectEq (← recordScanCases) [true, true, true]
+  trivial
+
+/-- GNU ld's default search directories (`UnitRecord.ldSearchDirs`):
+each `SEARCH_DIR` of its default script in order, `=DIR` read against
+the sysroot (Codex round 6 on PR 61). -/
+theorem ld_search_dirs : True := by
+  run_tac (expectEq (UnitRecord.ldSearchDirs "SEARCH_DIR(\"=/usr/lib64\"); SEARCH_DIR(\"=/usr/local/lib64\"); SEARCH_DIR(\"/opt/l\");" "")
+    ["/usr/lib64", "/usr/local/lib64", "/opt/l"])
+  run_tac (expectEq (UnitRecord.ldSearchDirs "x SEARCH_DIR(\"=/usr/local/lib64\"); y" "/sr") ["/sr/usr/local/lib64"])
+  run_tac expectEq (UnitRecord.ldSearchDirs "no script here" "/sr") []
+  trivial
+
+/-- Whether a link in place discards its output (`discardsOutput`; Codex
+round 6 on PR 61): at `/dev/null`, also through a symbolic link to it,
+and not at a regular file or a name with no entry. -/
+def discardsCases : IO (List Bool) := do
+  let d ← scratchDir "discard"
+  try
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/null"] }
+    IO.FS.writeFile (d ++ "/f") "x"
+    return [← discardsOutput "/dev/null", ← discardsOutput (d ++ "/null"),
+      ← discardsOutput (d ++ "/f"), ← discardsOutput (d ++ "/none")]
+  finally IO.FS.removeDirAll d
+
+theorem discards_output : True := by
+  run_tac do expectEq (← discardsCases) [true, true, false, false]
+  trivial
+
+/-- The ELF header of an x86-64 relocatable object (`elfForTarget`). -/
+def x64ElfHeader : ByteArray := Id.run do
+  let mut b := ByteArray.mk (Array.replicate 64 0)
+  for (i, v) in [(0, 0x7f), (1, 0x45), (2, 0x4c), (3, 0x46), (4, 2), (5, 1), (6, 1), (16, 1), (18, 62)] do
+    b := b.set! i v
+  return b
+
+/-- Which `-l` candidates ld can link (`UnitRecord.compatible`; Codex
+round 6 on PR 61 and round 1 on PR #128): a linker script by its
+`OUTPUT_FORMAT` (32-bit x86 not, x86-64 and none yes; one in a `#`
+comment does not count; another target's, AArch64's, not; the
+little-endian alternative of three under `-EL`); a thin archive whose
+x86-64 first member is there and whose other member is gone, which is
+passed over (it is an error only if the link includes it); one whose
+first member is gone, which ld probes, cannot be judged. -/
+def compatibleCases : IO (List (Option Bool)) := do
+  let d ← scratchDir "compat"
+  try
+    IO.FS.writeFile (d ++ "/s32.so") "/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/s64.so") "OUTPUT_FORMAT(\"elf64-x86-64\")\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/s.so") "GROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/hash.so") "# OUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/a64.so") "OUTPUT_FORMAT(elf64-littleaarch64)\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/el.so") "OUTPUT_FORMAT(\"elf32-i386\", \"elf32-i386\", \"elf64-x86-64\")\nGROUP ( libnone.so )\n"
+    IO.FS.writeBinFile (d ++ "/a.o") x64ElfHeader
+    IO.FS.writeBinFile (d ++ "/b.o") x64ElfHeader
+    let ar ← IO.Process.output { cmd := "ar", args := #["rcST", "thin.a", "a.o", "b.o"], cwd := d }
+    if ar.exitCode != 0 then throw (IO.userError s!"ar: {ar.stderr}")
+    -- thin1.a: its first member (c.o) gone, then the x86-64 a.o.
+    IO.FS.writeBinFile (d ++ "/c.o") x64ElfHeader
+    let ar2 ← IO.Process.output { cmd := "ar", args := #["rcST", "thin1.a", "c.o", "a.o"], cwd := d }
+    if ar2.exitCode != 0 then throw (IO.userError s!"ar: {ar2.stderr}")
+    IO.FS.removeFile (d ++ "/b.o"); IO.FS.removeFile (d ++ "/c.o")
+    return [← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s32.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s64.so"),
+      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin.a"),
+      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/hash.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/a64.so"),
+      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so") (littleEndian := true),
+      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin1.a")]
+  finally IO.FS.removeDirAll d
+
+theorem compatible_cases : True := by
+  run_tac do expectEq (← compatibleCases) [some false, some true, some true, some true,
+    some true, some false, some false, none, none]
+  trivial
+
+/-- GCC's temporary directory (`UnitRecord.gccTempDirWith`; Codex round 6
+on PR 61 and round 1 on PR #128): the first of `TMPDIR`, `TMP` and `TEMP`
+that is usable, else the first usable of `/tmp`, `/var/tmp` and
+`/usr/tmp`, else `.`; decided with the usable directories given (so not
+on the runner's privileges). And which are usable (`tempDirUsable`): a
+directory this process may write, not a regular file it may write (GCC
+12's `S_ISDIR`) nor a missing name. -/
+def gccTempCases : IO (List Bool) := do
+  let env (m : List (String × String)) (v : String) : IO (Option String) := pure (m.lookup v)
+  let only (ds : List String) (d : String) : IO Bool := pure (ds.contains d)
+  let all := [("TMPDIR", "/e/none"), ("TMP", "/e/ro"), ("TEMP", "/e/rw")]
+  let pick ← UnitRecord.gccTempDirWith (env all) (only ["/e/rw", "/tmp"])
+  let fallback ← UnitRecord.gccTempDirWith (env [("TMP", "/e/ro"), ("TEMP", "")]) (only ["/var/tmp"])
+  let dot ← UnitRecord.gccTempDirWith (env all) (only [])
+  let first ← UnitRecord.gccTempDirWith (env all) (only ["/e/ro", "/e/rw"])
+  let d ← scratchDir "gcctmp"
+  let usable ← try
+      IO.FS.createDirAll (d ++ "/rw"); IO.FS.writeFile (d ++ "/f") ""
+      discard <| IO.Process.output { cmd := "chmod", args := #["0700", "--", d ++ "/f"] }
+      pure [← UnitRecord.tempDirUsable (d ++ "/rw"), !(← UnitRecord.tempDirUsable (d ++ "/f")),
+        !(← UnitRecord.tempDirUsable (d ++ "/none"))]
+    finally IO.FS.removeDirAll d
+  return [pick == "/e/rw", fallback == "/var/tmp", dot == ".", first == "/e/ro"] ++ usable
+
+theorem gcc_temp_dir : True := by
+  run_tac do expectEq (← gccTempCases) [true, true, true, true, true, true, true]
+  trivial
+
+/-- Every file the pre-scan reads is one of its `files`, selected or
+skipped (Codex round 2 on PR #128): for `-L sa -L sb -lf`, `sa/libf.so`,
+a linker script of a 32-bit `OUTPUT_FORMAT` that the search reads and
+skips, as well as `sb/libf.so`, which it selects. -/
+def prescanReadsCases : IO (List Bool) := do
+  let d ← scratchDir "prescan"
+  try
+    IO.FS.createDirAll (d ++ "/sa"); IO.FS.createDirAll (d ++ "/sb")
+    IO.FS.writeFile (d ++ "/sa/libf.so") "OUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/sb/libf.so") "GROUP ( libnone.so )\n"
+    let some o := ok ["-L" ++ d ++ "/sa", "-L" ++ d ++ "/sb", "-lf", "-o", d ++ "/app"]
+      | throw (IO.userError "the options do not parse")
+    let pre ← UnitRecord.prescan o false
+    return [pre.files.contains (d ++ "/sa/libf.so"), pre.files.contains (d ++ "/sb/libf.so")]
+  finally IO.FS.removeDirAll d
+
+theorem prescan_reads : True := by
+  run_tac do expectEq (← prescanReadsCases) [true, true]
+  trivial
+
+/-- What the pre-scan refuses rather than models, for a link with
+records (Codex rounds 2 to 4 on PR #128): the linker's `-Y` path, a
+sysroot spelled otherwise than `--sysroot=DIR` and a default script of
+the link's own, `-dT` (`ldUnmodelled`); a `-T` script with `INSERT AFTER`
+or `INCLUDE`, or not a file as named, which ld would look for in the
+`-L` directories (`scriptWhy`, of the scripts `linkScripts` finds; an
+`INSERT` that is a file name is not the command); a `-fuse-ld=X` for
+which gcc names a linker other than `ld.X` (`linkerSelectionProblem`:
+GCC 11's `-fuse-ld=lld`); an executable `real-ld` or `collect-ld` where
+collect2 looks for its linker (`linkerOverride`; a non-executable one
+is not run, and gcc's `programs:` prefixes include `-B`'s and
+`COMPILER_PATH`'s, not `PATH`'s: `linkerPrefixes`). Codex round 5: a
+`-T` script that is a FIFO is refused without being opened; `INCLUDE`
+and `INSERT AFTER` inside an `INPUT` or `GROUP` list are file names; a
+forwarded `-Wl,-fuse-ld=`, and a `--sysroot=` that is another option's
+operand (`-Wl,-u,--sysroot=DIR`), are refused. -/
+def refusalCases : IO (List Bool) := do
+  let un (ws : List String) : Option Bool :=
+    (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map fun o => (UnitRecord.ldUnmodelled (ldArgs o.items)).isSome
+  let d ← scratchDir "reallD"
+  let real ← try
+      for s in ["b", "c", "e", "s"] do IO.FS.createDirAll (d ++ "/" ++ s)
+      IO.FS.writeFile (d ++ "/b/real-ld") ""; IO.FS.writeFile (d ++ "/c/real-ld") ""
+      IO.FS.writeFile (d ++ "/e/collect-ld") ""
+      for f in ["/b/real-ld", "/e/collect-ld"] do
+        discard <| IO.Process.output { cmd := "chmod", args := #["+x", d ++ f] }
+      let w := fun (n t : String) => IO.FS.writeFile (d ++ "/s/" ++ n) t
+      w "plain.ld" "SECTIONS { .text : { *(.text) } }\n"; w "ins.ld" "SECTIONS { .x : { *(.x) } } INSERT AFTER .text;\n"
+      w "inc.ld" "INCLUDE other.ld\n"; w "file.ld" "INPUT ( INSERT )\n"
+      w "files.ld" "INPUT ( INCLUDE )\nGROUP ( INSERT AFTER )\n"
+      discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/s/fifo.ld"] }
+      let sw := fun (n : String) => do return (← UnitRecord.scriptWhy UnitRecord.plainRead (d ++ "/s/" ++ n)).isSome
+      let progs ← UnitRecord.linkerPrefixes #["-B" ++ d ++ "/c/"]
+      pure [(← UnitRecord.linkerOverride [d ++ "/b/"]) == some (d ++ "/b/real-ld"),
+        (← UnitRecord.linkerOverride [d ++ "/b"]) == some (d ++ "/b/real-ld"),
+        (← UnitRecord.linkerOverride [d ++ "/e/"]) == some (d ++ "/e/collect-ld"),
+        (← UnitRecord.linkerOverride [d ++ "/c/", d ++ "/s/"]) == none,
+        progs.contains (d ++ "/c/"),
+        !progs.contains "/usr/bin/",
+        !(← sw "plain.ld"), !(← sw "file.ld"), !(← sw "files.ld"), ← sw "ins.ld", ← sw "inc.ld", ← sw "missing.ld", ← sw "",
+        ← sw "fifo.ld"]
+    finally IO.FS.removeDirAll d
+  return [un ["-Wl,-Y,/y"] == some true, un ["-Wl,--sysroot,/o"] == some true, un ["-Wl,-sysroot=/p"] == some true,
+      un ["-Wl,-dT,/d.ld"] == some true, un ["-Wl,--default-script=/d.ld"] == some true,
+      un ["-Wl,-fuse-ld=bfd"] == some true, un ["-Wl,-u,--sysroot=/r"] == some true,
+      un ["-Wl,--sysroot=/a"] == some false, un [] == some false,
+      UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT AFTER .text;",
+      UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT BEFORE .data;",
+      !UnitRecord.scriptInserts "SECTIONS { .text : { *(.text) } } /* INSERT AFTER .text */",
+      !UnitRecord.scriptInserts "INPUT ( \"INSERT\" )",
+      !UnitRecord.scriptInserts "INPUT ( INSERT )",
+      (ok ["m.o", "-T", "a.ld", "-Wl,-T,b.ld", "-Wl,--script=c.ld", "-o", "x"]).map (UnitRecord.linkScripts ·.items) ==
+        some ["a.ld", "b.ld", "c.ld"],
+      (UnitRecord.linkerSelectionProblem (some "lld") "ld").isSome,
+      (UnitRecord.linkerSelectionProblem (some "bfd") "/b/ld.bfd").isNone,
+      (UnitRecord.linkerSelectionProblem none "ld").isNone] ++ real
+
+theorem prescan_refusals : True := by
+  run_tac do expectEq (← refusalCases) (List.replicate 32 true)
+  trivial
+
+/-- Issue #82: the output is pinned and classified before its directory
+must be stable, and only a published output needs one. In a directory
+other users can write (0777, not sticky), a link to `/dev/null` is
+discarded, not refused, and a new name there is refused; the pinned path
+is recorded before it is classified, so a FIFO, which `publishMode`
+refuses, is still recorded (for the time report's check). -/
+def outputTargetUnstable : IO (List Bool) := do
+  let d ← scratchDir "unstable"
+  try
+    IO.FS.createDirAll (d ++ "/open")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/open/app"] }
+    let (_, _, m) ← outputTarget (d ++ "/open/app")
+    let refused ← try discard <| outputTarget (d ++ "/open/new"); pure false catch _ => pure true
+    discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/fifo"] }
+    let rec_ ← IO.mkRef (none : Option String)
+    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo") (record := fun t => rec_.set (some t)); pure false
+      catch _ => pure true
+    let real := (← IO.FS.realPath d).toString
+    return [m == .discard, refused, fifoRefused && (← rec_.get) == some (real ++ "/fifo")]
+  finally
+    IO.FS.removeDirAll d
+
+theorem output_target_unstable : True := by
+  run_tac do expectEq (← outputTargetUnstable) [true, true, true]
+  trivial
+
+/-- Issue #82: the time report is appended through the file opened, and
+only if that file is none of the forbidden ones (`writeTiming`'s
+`forbidden`): through a link to the output it is not written and the
+output is unchanged; to its own file it is written; through a dangling
+link elsewhere it is written there (the target created, PR 21's eighth
+review); through a dangling link to a forbidden file that does not exist
+(the output of a failed build) it is not written, and that file is not
+created. Codex round 1 on PR #143: a line longer than an argument may be
+(128 KiB) is written, given on the script's input; and with a forbidden
+file whose identity cannot be read (in a directory this process may not
+search; not when this process may search it anyway, as root may), the
+report is not written. Round 2: forbidden names longer in all than a
+process's arguments may be (800 of 4000 bytes) are compared, given in a
+file; eight invocations appending at once to one report each write a
+whole line; a new report named as the output with a trailing newline is
+not taken for it. -/
+def timingThroughHandle : IO (List Bool) := do
+  let d ← scratchDir "timing"
+  try
+    IO.FS.writeFile (d ++ "/app") "image"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
+    let w1 ← writeTiming (d ++ "/r") ["x"] {} (forbidden := [d ++ "/app"])
+    let same := (← IO.FS.readFile (d ++ "/app")) == "image"
+    let w2 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/app"])
+    let written := (← IO.FS.readFile (d ++ "/t.json")).startsWith "{\"args\":[\"x\"]"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/later", d ++ "/dang"] }
+    let w3 ← writeTiming (d ++ "/dang") ["x"] {} (forbidden := [d ++ "/app"])
+    let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/gone", d ++ "/dang2"] }
+    let w4 ← writeTiming (d ++ "/dang2") ["x"] {} (forbidden := [d ++ "/gone"])
+    let big := "".pushn 'a' 200000
+    let w5 ← writeTiming (d ++ "/big.json") [big] {} (forbidden := [d ++ "/app"])
+    let bigWritten := (← IO.FS.readFile (d ++ "/big.json")).length > 200000
+    IO.FS.createDirAll (d ++ "/nox"); IO.FS.writeFile (d ++ "/nox/f") ""
+    discard <| IO.Process.output { cmd := "chmod", args := #["000", d ++ "/nox"] }
+    let denied := (← IO.Process.output { cmd := "stat", args := #[d ++ "/nox/f"] }).exitCode != 0
+    let before ← IO.FS.readFile (d ++ "/t.json")
+    let w6 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/nox/f"])
+    let after6 ← IO.FS.readFile (d ++ "/t.json")
+    discard <| IO.Process.output { cmd := "chmod", args := #["700", d ++ "/nox"] }
+    let comp := "".pushn 'c' 249
+    let long := (List.range 800).map fun i => d ++ "/gone" ++ toString i ++ String.join (List.replicate 16 ("/" ++ comp))
+    let w7 ← writeTiming (d ++ "/many.json") ["x"] {} (forbidden := long ++ [d ++ "/app"])
+    let manyWritten := (← IO.FS.readFile (d ++ "/many.json")).startsWith "{\"args\":[\"x\"]"
+    let tasks ← (List.range 8).mapM fun i =>
+      IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {} (forbidden := [d ++ "/app"]))
+    let mut allNone := true
+    for tk in tasks do
+      match ← IO.wait tk with
+      | .ok none => pure ()
+      | _ => allNone := false
+    let ls := ((← IO.FS.readFile (d ++ "/shared.json")).splitOn "\n").filter (· != "")
+    let whole := ls.length == 8 && ls.all fun l => l.startsWith "{\"args\":[\"" && l.endsWith "}" && l.length > 100000
+    let w8 ← writeTiming (d ++ "/app\n") ["x"] {} (forbidden := [d ++ "/app"])
+    let nl := w8.isNone && (← System.FilePath.pathExists (d ++ "/app\n")) && (← IO.FS.readFile (d ++ "/app")) == "image"
+    return [w1.isSome && same, w2.isNone && written, w3.isNone && created,
+      w4.isSome && !(← System.FilePath.pathExists (d ++ "/gone")), w5.isNone && bigWritten,
+      !denied || (w6 == some "whether the file opened is the output or one the build reads cannot be told" && after6 == before),
+      w7.isNone && manyWritten, allNone && whole, nl]
+  finally
+    discard <| IO.Process.output { cmd := "chmod", args := #["-R", "u+rwx", d] }
+    IO.FS.removeDirAll d
+
+theorem timing_through_handle : True := by
+  run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
   trivial

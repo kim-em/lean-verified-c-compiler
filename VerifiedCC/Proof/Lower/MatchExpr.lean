@@ -149,7 +149,7 @@ structure OvfTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (o : OverflowOp) (x y : Int) (q
     (ep : Expr .ptr) (wk : Bits) (sk : Bool) (es : List AExpr) (i : Nat) : Prop where
   sets : Overflow.sets o ea eb wk sk n₀ = some es
   le : n ≤ n₀
-  i_le : i ≤ 11
+  i_le : i ≤ ovfLen o
   ra : ReadsBelow n₀ ea
   rb : ReadsBelow n₀ eb
   rp : ReadsBelow n₀ ep
@@ -653,6 +653,7 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     have hw := setsFrom_writes (n₀ + i) (es.drop i)
     simp only [List.length_drop] at hw
     have := ht.i_le; have := ht.le
+    unfold ovfLen at *
     exact ⟨by omega, (hw.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst])), .some (.temp (by omega))⟩
 
 theorem ML.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :

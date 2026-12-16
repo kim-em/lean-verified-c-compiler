@@ -602,9 +602,9 @@ the read of `*p` may come before the store or after it, and neither
 order is undefined (`ovf_both_orders`). Semantics tests:
 `VerifiedCC/C/SemTestsOverflow.lean` (values at the 32- and 64-bit edges
 and with operands of mixed signs, `ovf_values`; the steps, `ovf_add_step`
-and `ovf_unsigned_step`). The addition and subtraction are in the
-compiler's slice; the multiplication is not yet (`Slice`, `slice.expr`;
-`docs/design/SLICES.md`, *The overflow-checking builtins*).
+and `ovf_unsigned_step`). All three are in the
+compiler's slice (`docs/design/SLICES.md`, *The overflow-checking
+builtins*).
 
 Semantics tests: `VerifiedCC/C/SemTests.lean`
 (*Byte swaps and bit counts*); end to end, `tests/intake/accept/builtins.c`
@@ -1397,7 +1397,13 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   `a[1]`, `frontend_strict_partial`; with explicit and implicit writes
   mixed, `volatile int a[3] = { [0] = 1, [2] = 2 };` stores `a[0]`, zeroes
   `a[1]` and stores `a[2]`, `vol_mixed_first`, `vol_mixed_zero_first`,
-  `frontend_mixed_designators`). The order the semantics takes is that of
+  `frontend_mixed_designators`). Here the layout's order agrees with the
+  list's only for the explicit stores (`a[0]` before `a[2]`): C17 does not
+  say when the implicit zeroing of a subobject with no initialiser is made
+  (6.7.9p19 says only that it is initialised implicitly, as an object with
+  static storage duration would be), so its place among the stores, `a[1]` between
+  them in layout, is the semantics' choice, one C17 allows (issue #132).
+  The order the semantics takes is that of
   the frontend's step list, which it treats as the initialiser list. For
   a designated initialiser that is the layout's order, not the list's:
   for `{ [2] = 3, [0] = 1 }` the semantics writes `a[0]`, then `a[1]`
@@ -2260,7 +2266,9 @@ checked for compatibility (*Type compatibility*).
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice.intake`): the elaborated unit without
   the definitions of system headers with internal linkage that nothing
-  else in the unit refers to (`Slice.prune`; lean-c-frontend's
+  else in the unit refers to and that have no symbol attribute (a `used`
+  one, which GCC emits all the same, or one in a `section`, which may be
+  reached through it, is kept, and refused: `Slice.prune`; lean-c-frontend's
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.

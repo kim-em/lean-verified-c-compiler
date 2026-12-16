@@ -256,7 +256,7 @@ theorem ovfSets_good {o : OverflowOp} {wa sa wb sb} {ea : IR.Expr (.int wa sa)} 
     {wk sk n es} (h : Overflow.sets o ea eb wk sk n = some es) (ha : ESyms (SymGood P S) ea)
     (hb : ESyms (SymGood P S) eb) : ∀ e ∈ es, ESyms (SymGood P S) e.2 := by
   cases o <;> simp only [Overflow.sets, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
-    simp_all [Overflow.fit, Overflow.lowOf, Overflow.highOf, ESyms, BitOps.c64]
+    simp_all [Overflow.fit, Overflow.lowOf, Overflow.highOf, Overflow.lo32, Overflow.hi32, ESyms, BitOps.c64]
 
 end
 
@@ -341,7 +341,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
   case overflow =>
     intro o a b p ty c l n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es _ hA _ _ hs iha ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true, and_assoc] at ht
-    have h2 := iha (by simp [ht.2.1, ht.2.2.1, ht.2.2.2.1])
+    have h2 := iha (by simp [ht.1, ht.2.1, ht.2.2.1])
       (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs] using hs))
     have g₁ := h2.2 ⟨_, ea⟩ (by simp)
     have g₂ := h2.2 ⟨_, eb⟩ (by simp)

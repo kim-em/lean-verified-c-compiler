@@ -117,9 +117,10 @@ theorem RB.mono {hi hi' r} (h : RB hi r) (h' : hi ≤ hi') : RB hi' r := fun v e
 theorem WritesIn.set {lo hi} {t : Sty} {x : Nat} {e : Expr t} (h₁ : lo ≤ x) (h₂ : x < hi) :
     WritesIn lo hi [.instr (.set (⟨x⟩ : Temp t) e)] := .instr (by simp [Instr.dst]; omega)
 
-/-- The two-word arithmetic of the overflow builtins sets 11 temporaries. -/
+/-- The two-word arithmetic of the overflow builtins sets `rkOff o + 4`
+temporaries: 11 for an addition or subtraction, 15 for a multiplication. -/
 theorem ovfSets_length {o : OverflowOp} {wa sa wb sb} {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)}
-    {wk sk n es} (h : Overflow.sets o ea eb wk sk n = some es) : es.length = 11 := by
+    {wk sk n es} (h : Overflow.sets o ea eb wk sk n = some es) : es.length = Overflow.rkOff o + 4 := by
   cases o <;> simp [Overflow.sets, Overflow.fit] at h <;> (subst h; rfl)
 
 theorem setsFrom_writes : ∀ (n : Nat) (es : List AExpr), WritesIn n (n + es.length) (Overflow.setsFrom n es)
