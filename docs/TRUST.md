@@ -8,9 +8,14 @@ This file lists what a reader must trust to believe the compiler's
 theorems (PLAN.md, *The correctness theorems*, *Finite stack*). The main
 theorems are milestone 3's, stated in `VerifiedCCSpec/Correctness.lean`
 and proved in `Main/Theorems.lean` for the compiler `Compile.compileObj`
-(`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`;
-`scripts/main-proved.txt`); `TotalStatement` and `TotalWTStatement` are
-stated and not proved yet (`scripts/main-unproved.txt`). The milestone-2
+(`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`,
+`compile_total_wt`; `scripts/main-proved.txt`). `TotalStatement` is the
+totality schema, a property of a compiler over an acceptance predicate
+`Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
+in the units outside the slice the compiler refuses): it is listed in
+`scripts/main-unproved.txt` so that its dependencies are tracked, and
+its instances `TotalIntakeStatement` and `TotalWTStatement` are what is
+proved. The milestone-2
 spike's end-to-end theorems (`spike_correct`, `spike_no_stuck`,
 `tiny_spike_correct`, `VerifiedCC/Spike/EndToEnd.lean`) are kept and
 checked too (`scripts/main-theorems.txt`), as the exceptions the older
@@ -116,10 +121,8 @@ C source, one trusts:
 - every external-function contract: foreign code keeps the boundary's
   conventions (the open semantics' assumptions).
 
-**Future work, not trusted yet because not done yet.** The totality
-statements `TotalStatement` and `TotalWTStatement` are not proved
-(`scripts/main-unproved.txt`); inline assembly and the slices after the
-first are not accepted, so they have no contracts yet; the data flow of
+**Future work, not trusted yet because not done yet.** Inline assembly
+and the slices after the first are not accepted, so they have no contracts yet; the data flow of
 the driver's IO and the native edges (#110) are trusted rather than
 checked.
 
@@ -254,15 +257,14 @@ calls too and which accepts exactly the units of
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
-for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
-**not proved yet** (`scripts/main-unproved.txt`). It owes `WellTyped ∧
-InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
-from `TotalIntakeStatement`; that implication is now proved, from
-`WellTyped` and `InSlice` alone (`Proof.WellTyped.typed_of`,
-`scoped_of_wt`, below), and what is left is the composition. The one conjunct of `Typed` the judgement
+for the pinned frontend's judgement (`CFrontend.Check.WellTyped`), and
+`Main.compile_total_wt` proves it (issue #28): it follows from
+`TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
+(`Proof.WellTyped.typed_of`, `scoped_of_wt`, below), which needs
+neither `Bounds` nor `Names`. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
-nothing of alignments), is now `Bounds`'s (`bounds.align`). Proved so
-far (issue #28): `WellTyped ∧ InSlice → Typed`
+nothing of alignments), is now `Bounds`'s (`bounds.align`). The parts
+(issue #28): `WellTyped ∧ InSlice → Typed`
 (`Proof.WellTyped.typed_of`). The conjuncts of `Typed` about the unit as
 a whole (`typed_of_funcs`: distinct symbols, positive sizes of the
 objects it defines or uses, the prototypes and slice signatures of the
@@ -291,8 +293,7 @@ depth (`initStep_of`). `Scoped` follows from `Typed` and `InSlice`
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),
-so none converts a pointer (`convOk_of`). What is left is assembling
-`TotalWTStatement` from these and `TotalIntakeStatement`. On the notion of "used" (part 2 of
+so none converts a pointer (`convOk_of`). On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
@@ -375,7 +376,7 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   the proved list is not empty, every proved row's statement is in
   `main-statements.txt` (so the statement proved is the one tracked), and
   every statement there is proved or listed in `scripts/main-unproved.txt`
-  (intentionally unproved: `TotalStatement` for now), and then not
+  (intentionally unproved: the schema `TotalStatement`), and then not
   proved; self-tested.
 - **What the statements mean.** Each main theorem's statement is
   committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of

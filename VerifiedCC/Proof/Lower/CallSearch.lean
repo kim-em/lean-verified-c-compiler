@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.CallCatchUp
 import VerifiedCC.Proof.Lower.CallUniq
+import VerifiedCC.Proof.Lower.MatchSeqEq
 
 /-!
 # The call-node search
@@ -200,9 +201,10 @@ theorem callSearch : CallSearch := by
     cases hP'
     exact hX
   · intro e' hp fp e'' v m'' hp2 hdok
-    obtain ⟨rfl, hp3⟩ := plug_hole hgood.1 hp hp2
+    obtain ⟨e₀, hp2', hse⟩ := hp2.plug
+    obtain ⟨rfl, hp3⟩ := plug_hole hgood.1 hp hp2'
     obtain ⟨-, rfl⟩ := hgood.2 _ _ _ _ _ hp3 (hK₁ h' _) hready hready
-    refine .inl ⟨n, rest, r, n', tail, ?_, hK, by rw [setDst_ctx, setDst_fn]; exact hf⟩
+    refine .inl ⟨n, rest, r, n', tail, MR.seqEq ?_ hse, hK, by rw [setDst_ctx, setDst_fn]; exact hf⟩
     rw [setDst_ctx]
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · have hv : v = .void := DstOK.none hdok
