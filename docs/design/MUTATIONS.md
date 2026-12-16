@@ -2829,6 +2829,8 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-align` | C/Value | scalarAlign: a complex type has twice its real type's alignment | C/SemTestsComplex `layout` | not measured |
 | `cx-chunkof` | C/Value | chunkOf: a complex type is accessed as one real part | C/SemTestsComplex `layout` | not measured |
 | `cx-compat` | C/Value | tyCompat: all complex types are compatible | C/SemTestsComplex `compat` | not measured |
+| `cx-compatin` | C/Value | tyCompatIn: all complex types are compatible across units | C/SemTestsVarargs `not_ok_complex_ptr_kind` | not measured |
+| `cx-builtin-settle` | C/Expr | Red.builtinComplex: the operands' accesses are not settled when the builtin returns | C/SemTestsComplex `builtinComplex_args_settled` | not measured |
 | `cx-truth` | C/Value | truth: a complex value has no truth value | C/SemTestsComplex `truth_values` | not measured |
 | `cx-int-imag` | C/Value | Conv.intToCplx: the imaginary part is the real part | C/SemTestsComplex `int_to_cplx` | not measured |
 | `cx-int-width` | C/Value | Conv.intToCplx: an __int128 converts through its low 64 bits | C/SemTestsComplex `int128_toCplx_not_low64` | not measured |
@@ -3051,7 +3053,6 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
 | `va-inexact-union` | C/Varargs | VaInexact: unions not covered | C/SemTestsVarargs `ok_union_ptr` | not measured |
 | `va-inexact-atomic` | C/Varargs | VaInexact: atomic types not covered | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
-| `va-inexact-complex` | C/Varargs | VaInexact: complex types not covered | C/SemTestsVarargs `ok_complex_ptr` | not measured |
 | `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
 | `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
 | `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |

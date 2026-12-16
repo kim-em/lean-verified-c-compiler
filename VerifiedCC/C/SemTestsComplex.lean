@@ -603,6 +603,19 @@ theorem builtinComplex_conflict_ub (X : Ctx) (args : Array Ast.Expr) (nm : Strin
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- The operands' accesses are settled when `__builtin_complex`
+returns, as a call's arguments' are (`Footprint.settleCall`, as for the
+other builtins): in `x += __real__ __builtin_complex(x = 3.0, 0.0)` the
+argument's write of `x` comes back settled by the call (`byCall`), so
+the compound assignment's read of `x` is after it. -/
+theorem builtinComplex_args_settled (X : Ctx) (args : Array Ast.Expr) (nm : String) (m : Mem) :
+    Red X (.op (.builtin .complex args nm false) cdTy
+        [.val (.f64 three64) [⟨true, 0, 0, 8, false, false, .plain⟩], .val (.f64 z64) []]) m
+      (.val (.c64 three64 z64) [⟨true, 0, 0, 8, true, true, .plain⟩]) m :=
+  .builtinComplex (fun i j f g hij hi hj hc => by
+    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+      simp [Conflict] at hc) rfl
+
 /-- `__builtin_complex` is sequenced as the other builtins are (GCC
 documents it as a built-in function; *Builtins*, `RExpr.isBuiltin`): in
 `(x = 3.0, __builtin_complex(1.0, NaN))`, after the comma's first

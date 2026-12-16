@@ -541,11 +541,27 @@ theorem ok_aligned_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.int .int) { align := 8 } (some "AI"))) 0 (.pointer (.mk (.int .int) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.aligned (.inl rfl) (by decide))⟩)))
 
-/-- **And pointers to complex types:** `(double _Complex *)0` passed and
-read as `double _Complex *`, which `tyCompatIn` relates to nothing. -/
+/-- **Pointers to complex types are compared as written:** `tyCompatIn`
+relates a complex type to itself, by its kind (C11 6.2.7p1), so
+`(double _Complex *)0` read as `double _Complex *` is compatible, and
+read as `float _Complex *` is undefined (C11 7.16.1.1p2), with no
+`VaInexact` fallback. -/
+theorem noInexact_cplx {k : FloatKind} {u : Nat} : ¬ VaInexact L u (.complex k) := by
+  intro h; cases h with
+  | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+
 theorem ok_complex_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.complex .double) {} none)) 0 (.pointer (.mk (.complex .double) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .complex)⟩)))
+  .inl (Linked.compatTy_none rfl)
+
+theorem not_ok_complex_ptr_kind (v : Val) :
+    ¬ VaArgOK L 0 (.pointer (.mk (.complex .double) {} none)) 0 (.pointer (.mk (.complex .float) {} none)) v := by
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
+  · exact not_compat (fun _ => rfl) hc
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+  · rcases he with h | h <;> exact noInexact_ptr noInexact_cplx rfl h
 
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 

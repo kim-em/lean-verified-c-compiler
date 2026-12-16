@@ -1576,7 +1576,13 @@ results are those of a GCC-compiled program in the profile's dialect.
   part at offset 0 and the imaginary part at the size of the real type
   (6.2.5p13: the second element; `Red.complexPartLoc`,
   `complexPart_lvalue`). As for a member, the operand must designate a
-  whole complex object (`Mem.PtrAdd` by its size, within the object):
+  whole complex object, as far as the model's bounds see one: a range of
+  the complex type's size and alignment within the allocated block
+  (`Mem.PtrAdd` by its size); the model does not check the extent of
+  the complex subobject itself, so for `struct { double _Complex z[1];
+  double pad[2]; } s`, `&__real__ *(s.z + 1)` gives the address of
+  `pad`, though `*` on the one-past pointer is undefined (6.5.6p8), as
+  pointer arithmetic within a block is in general here:
   `__real__ *p` with `p` pointing to an 8-byte object is undefined, as
   `(*p)` designates no `double _Complex` (6.5.3.2p4, 6.5.6p8;
   `complexPart_small_ub`), and so is `__real__ *p` with `p` not aligned
@@ -1730,7 +1736,13 @@ results are those of a GCC-compiled program in the profile's dialect.
   value passed and returned as any scalar is (`bind_complex_param`;
   bound, read back from the parameter and returned to an internal
   caller, `cplx_param_call`; its bytes read back as the value,
-  `cplx_round_trip`).
+  `cplx_round_trip`). This is for a non-variadic
+  definition (`CallStep.internal`, `cplx_call_enters`). A call to a
+  variadic definition of the units with a complex argument, named or
+  variadic, is outside the domain (stuck, `VaCallOut`: a complex type is
+  a floating one for it, `isFltTy`, and `vaWords` has no layout for it),
+  whether or not the function reads the argument, and so is `va_arg(ap,
+  double _Complex)` (outside the slice: no `vaWords`).
 * **Static initialisers**: the frontend gives a complex object's
   initialiser as its two parts' items, real first (`frontend_static`,
   `init_complex_bytes`).
@@ -2714,64 +2726,67 @@ undefined or indeterminate, as GCC does on x86-64):
   (`src` not initialised): a refinement, as GCC's `va_copy` copies the
   bytes. A `va_arg` from the copy still has no step (no area to read
   through);
+* `va_arg` at a pointer type of an argument of a pointer type is
+  decided by compatibility for pointers to complex types, which
+  `tyCompatIn` compares by their kind (*Complex types*):
+  `double _Complex *` read as itself is defined, and read as `float
+  _Complex *` undefined (C11 7.16.1.1p2; `ok_complex_ptr`,
+  `not_ok_complex_ptr_kind`);
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type, a complex type, a union, an atomic type, a
+  naming an enumerated type, a union, an atomic type, a
   variable length array or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`),
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
+  `ok_vla_fn_ptr`, `ok_aligned_ptr`): the semantics
   never relates an enumerated type to its compatible integer type
   (`tyCompatIn`; 6.7.2.2p4 makes them compatible), and it compares union
   members in order, though 6.2.7p1
-  lets two units declare them in any order, and it relates a complex or
-  an atomic type to nothing, not even itself, and the lengths of variable length
+  lets two units declare them in any order, and it relates an atomic
+  type to nothing, not even itself, and the lengths of variable length
   arrays as written, though such an array is compatible with one of any
   length (6.7.6.2p6); so the check would make undefined a
   read that C defines, such as `enum E *` read as `unsigned *` (for an
   `enum E` whose compatible type is `unsigned int`), `union U *`, or
   `struct S *` for a `struct S` with such a member, passed from one unit
-  and read in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
+  and read in another, `_Atomic int *` read as itself, or `int (*)(int, int
   (*)[2])` read as `int (*)(int, int (*)[*])`. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
-  from its eightbyte, as GCC's is. This is a stopgap: the seven cases below make `tyCompatIn` stricter than 6.2.7p1
+  from its eightbyte, as GCC's is. This is a stopgap: the six cases below make `tyCompatIn` stricter than 6.2.7p1
   everywhere it is used, so they
   are also spurious undefined behaviour at linking (`Linked.WF`) and at
   calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
   `tyCompatIn` is a follow-up of its own, which then removes
-  `VaInexact`. The seven cases:
+  `VaInexact`. The six cases:
   * enumerated types, compared only with enumerated types
-    (`VerifiedCCSpec/C/Value.lean:204`, `| .enum a, .enum b => E a b`,
+    (`VerifiedCCSpec/C/Value.lean:209`, `| .enum a, .enum b => E a b`,
     by their constants across units, `Linked.enumRel`), never with their
     compatible integer type (6.7.2.2p4; the restriction of *Small
     constructs*, as enumerated types have no values yet);
   * union members, compared in order (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:252`, the `zip` of the members), though
+    `VerifiedCCSpec/C/Value.lean:258`, the `zip` of the members), though
     a union's may be declared in any order;
-  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:211`,
+  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:217`,
     the fallthrough `| _, _ => false`), so `_Atomic int` is not
     compatible even with itself;
-  * complex types, likewise with no case (the same fallthrough), so
-    `double _Complex` is not compatible with itself; only pointers to
-    them reach `va_arg`, as complex values are outside the slice;
-  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:207`,
+  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:213`,
     `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
     `[*]` length is compatible only with itself, not with any length
     (6.7.6.2p6);
   * the alignment of an aligned typedef (`typedef int AI
     __attribute__((aligned(8)))`), compared as part of the qualifiers
-    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:216`, `q == q'` on
+    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:222`, `q == q'` on
     `Quals`, whose `align` is not a C qualifier), so `AI *` and `int *`
     are not compatible though the frontend treats them as such; also
-    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:254`,
+    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:260`,
     `qtCompatIn R E mm.1.type mm.2.type`), so two `struct S` whose member
     is spelled `AI` in one and `_Alignas(8) int` in the other are not
     compatible;
   * the flexible-array flag of a structure (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:251`, `c.hasFlexibleArray ==
+    `VerifiedCCSpec/C/Value.lean:257`, `c.hasFlexibleArray ==
     c'.hasFlexibleArray`), so `struct F { long n; char tag; char data[];
     }` in one unit and the same with `char data[1]` in another are not
     compatible, though their last members' types are (6.7.6.2p6).

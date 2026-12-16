@@ -759,10 +759,13 @@ format has no rule). -/
       Red X (.op (.complexPart imag e) ty [.val v fp]) m (.val r fp) m
   /-- `__builtin_complex(re, im)` (GCC's manual, *Other Builtins*): the
   complex value with these parts, without any arithmetic. The operands
-  are those of an operator: unsequenced, so a conflict between them is
-  undefined (C11 6.5p2). -/
+  are unsequenced, as a call's arguments are, so a conflict between them
+  is undefined (C11 6.5p2), and, as for the other builtins (sequenced as
+  calls, `RExpr.isBuiltin`), they are settled when the builtin returns
+  (`Footprint.settleCall`, as `Red.memcpy`): `x += __real__
+  __builtin_complex(x = 3.0, 0.0)` reads `x` after its write. -/
   | builtinComplex {args nm fe ty x y f₁ f₂ m r} : NoConflict [f₁, f₂] → cplxOfParts x y = some r →
-      Red X (.op (.builtin .complex args nm fe) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂)) m
+      Red X (.op (.builtin .complex args nm fe) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂).settleCall) m
   /-- Complex arithmetic (C11 6.5.5, 6.5.6, G.5.1, G.5.2, `CplxArith`): the
   result is chosen among those the C view permits for GCC's computation,
   and is then an ordinary value (PLAN.md, *Nondeterminism*). Never
