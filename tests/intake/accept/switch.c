@@ -158,6 +158,20 @@ static int types(unsigned char c, long l, unsigned u, short h) {
   return r;
 }
 
+/* Nested switches of different controlling types (C17 6.8.4.2p5): each
+   case value is converted to its own switch's promoted type, so the inner
+   `case -1` is UINT_MAX and is checked against the inner switch only. */
+static int mixed(int i, unsigned u) {
+  switch (i) {
+  case -1:
+    switch (u) {
+    case -1: return 10;
+    default: return 11;
+    }
+  default: return 12;
+  }
+}
+
 /* A switch whose body is a single statement. */
 static int single(int n) {
   switch (n)
@@ -180,5 +194,6 @@ int main(void) {
   if (types(255, -3000000000L, 4294967295u, -1) != 1111) return 9;
   if (types(0, 3000000000L, 0, 5) != 2222) return 10;
   if (single(7) != 1 || single(6) != 0) return 11;
+  if (mixed(-1, ~0u) != 10 || mixed(-1, 0u) != 11 || mixed(0, ~0u) != 12) return 12;
   return (r % 200) + 12;
 }
