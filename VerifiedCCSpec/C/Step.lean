@@ -617,12 +617,15 @@ and placed, `BindParams`, so that a placement failure stays undefined)
 but that returns a structure or union (which the psABI may return
 through a hidden pointer in the first register, `%rdi`, moving every
 argument along: not modelled, `CallStep.internalVa` asks another result
-type) or passes a floating argument, named or variadic, which has no
-layout yet (`vaLayout`, `vaFixed`): a `float` or `double` is of the SSE
-class (the vector registers' half of the register save area), a `long
-double` of the X87 class (passed in memory, psABI §3.2.3, and excluded
-by the slice's policy on every target, `FltCallOut`), so an SSE layout
-would not cover it. A variadic definition is prototyped, so its
+type), or passes a floating argument, named or variadic, which has no
+layout yet (`vaLayout`, `vaFixed`), or is made on a target whose
+`va_list` is not System V's (`Target.vaList`: AAPCS64's, which
+`CallStep.internalVa` does not lay out). A `float` or `double` is of
+the SSE class (the vector registers' half of the register save area);
+a `long double` is of the X87 class on the default target (passed in
+memory, psABI §3.2.3) and has `double`'s format, so the SSE class, on
+`x86_64_linux_ldbl64`, but the slice's policy excludes it on every
+target (`FltCallOut`), so an SSE layout alone would not bring it in. A variadic definition is prototyped, so its
 parameters receive their declared types. -/
 def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
   ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
@@ -633,7 +636,7 @@ def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids :
       (body.params.toList.map (·.incoming.ty)) vs ∧
     (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧
     ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ (∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true) ∨
-      ∃ c, d.type.ret.ty = .composite c)
+      (∃ c, d.type.ret.ty = .composite c) ∨ L.target.vaList ≠ .sysvX86_64)
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
@@ -690,7 +693,9 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   be passable, as a named one (`Passable`, restriction), and the areas
   must have a placement (restriction, as for the parameters). A function
   with volatile parameters first writes them (`volEntry`, as
-  `internalVol`). -/
+  `internalVol`). The layout is System V's, so the target must use it
+  (`Target.vaList`; a call on another target is outside the domain,
+  `VaCallOut`). -/
   | internalVa {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz} :
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
@@ -706,6 +711,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
         (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
         some (lay, osz) →
       (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1 pl) →
+      L.target.vaList = .sysvX86_64 →
       CallStep log e c k a stk m none
         (.stmt (if hasVolParam body then volEntry body else body.body)
           (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2]) .stop)

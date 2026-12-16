@@ -1767,6 +1767,19 @@ apart from its representation:
   cursor (`gp_offset`, and `overflow_arg_area` as the overflow area and
   an offset in it) at which it is the next argument (`VaSlot`).
 
+**The target.** The representation is System V's, so the macros' rules
+(`Red.vaStart` ... `Red.vaArgOvf`) and `CallStep.internalVa` apply only
+on a target whose `va_list` is the psABI's (`Target.vaList =
+.sysvX86_64`: `x86_64_linux` and `x86_64_linux_ldbl64`). On one whose
+`va_list` is AAPCS64's 32-byte structure (`aarch64_linux`), which the
+semantics does not lay out, the macros are outside the slice (no rule,
+not undefined: `NodeInSlice`, `va_out_of_slice_aapcs64`) and a call to
+a variadic definition of the units is outside the domain (`VaCallOut`,
+`call_va_aapcs64_out`), rather than given System V steps whose bytes an
+AAPCS64 `vprintf` would misread (model choice). Calls of the
+environment's variadic functions are by the abstract arguments
+(the trace event), on any target.
+
 Only the representation is observable to the program and to the
 environment's operations (`EnvOp`), and only through memory: the
 program may pass `ap` to an external function such as `vprintf`
@@ -2044,9 +2057,10 @@ undefined or indeterminate, as GCC does on x86-64):
   variadic arguments of those types (`vaWords`, `vaLayout`): the SSE
   class (`double`) needs the vector registers' half of the register save
   area and `fp_offset`, a follow-up now that floating values have ABI
-  values (external calls pass them), and would not cover `long double`,
-  of the X87 class (passed in memory, psABI §3.2.3), which the slice
-  excludes on every target (`FltCallOut`); the structures wait for their
+  values (external calls pass them), and would not bring in `long
+  double`, of the X87 class on the default target (passed in memory,
+  psABI §3.2.3) and of the SSE class on `x86_64_linux_ldbl64`, which the
+  slice's policy excludes on every target (`FltCallOut`); the structures wait for their
   arguments. A call to a variadic definition of
   the units with a floating argument, named or variadic, is outside the
   domain, not undefined (`VaCallOut`, excluded from `Step.callUB` as

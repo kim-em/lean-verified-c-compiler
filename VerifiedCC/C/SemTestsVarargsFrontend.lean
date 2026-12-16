@@ -24,8 +24,9 @@ check on C source run through the pinned frontend:
 * a call's variadic arguments have the default argument promotions
   applied (6.5.2.2p7), `ConvKind.defaultArgPromotion`, so the semantics
   takes their types as the promoted ones (`vaArgsOf`);
-* `va_start` outside a variadic function is rejected (7.16.1.4p1;
-  diagnostic `expr.va-start`), which is why `Red.vaStart` asks a frame.
+* `va_start` outside a variadic function is rejected (diagnostic
+  `expr.va-start`: the frontend's choice, as it is undefined, 7.16.1.4p4,
+  not a constraint violation), which is why `Red.vaStart` asks a frame.
 
 And the compiler's intake still refuses variadic definitions
 (`slice.function`): the semantics covers them before the compiler does.
@@ -146,8 +147,9 @@ theorem frontend_va_promotions : True := by
         (.float .double, true)])
   trivial
 
-/-- **`va_start` outside a variadic function is rejected** (C11
-7.16.1.4p1). -/
+/-- **`va_start` outside a variadic function is rejected**: the
+frontend's choice, since C11 makes it undefined (7.16.1.4p4: no
+rightmost parameter before a `, ...`), not a constraint violation. -/
 theorem frontend_va_start_nonvariadic : True := by
   run_tac do
     match parse "int f(int n) { __builtin_va_list ap; __builtin_va_start(ap, n); return 0; }" with

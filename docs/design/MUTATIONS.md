@@ -2866,6 +2866,14 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-env-area` | C/Varargs | VaEnvArea: no area is the environment's | C/SemTestsVarargs `va_arg_env_area` | not measured |
 | `va-entry-ret` | C/Step | CallStep.internalVa: a structure result's hidden pointer ignored | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
 | `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
+| `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
+| `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
+| `va-target-end` | C/Expr | Red.vaEnd: steps on any target's va_list | C/SemTestsVarargs `va_end_sysv` | not measured |
+| `va-target-copy` | C/Expr | Red.vaCopy: steps on any target's va_list | C/SemTestsVarargs `va_copy_sysv` | not measured |
+| `va-target-arg-reg` | C/Expr | Red.vaArgReg: the System V register save area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
+| `va-target-arg-ovf` | C/Expr | Red.vaArgOvf: the System V overflow area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
+| `va-target-slice` | C/Expr | NodeInSlice: the va builtins of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+| `va-target-slice-arg` | C/Expr | NodeInSlice: va_arg of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
 
 ### Milestone 4, the floats slice: the ABI at the target
 

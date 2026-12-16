@@ -688,6 +688,7 @@ format has no rule). -/
   | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → blk.isWritable →
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →
+      X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
         (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
   /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold a `va_list`
@@ -705,6 +706,7 @@ format has no rule). -/
       VaListGet m s bs os m₁ gp ovf reg → (VaStarted ovf reg ∨ VaEnvArea m₁ bs ∨ m.vaLive bs os = true) →
       m₁.blocks bs = some sblk →
       m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
+      X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
         (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
   /-- `va_arg(ap, T)` (C11 7.16.1.1) for `T` of the INTEGER class, from the
@@ -739,7 +741,7 @@ format has no rule). -/
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
-      m₂.blocks b = some blk → blk.isWritable →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
   /-- `va_arg(ap, T)` from the overflow area, once the registers are used
@@ -761,7 +763,7 @@ format has no rule). -/
       o' = vaOvfOff blo w oo →
       (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
       ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
-      m₂.blocks b = some blk → blk.isWritable →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
 
@@ -787,9 +789,10 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .builtin (.overflow _) args _ _, _ =>
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
-  -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`).
-  | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => True
-  | .vaArg _, ty => (vaWords T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
+  -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
+  -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
+  | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => T.vaList = .sysvX86_64
+  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaWords T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>

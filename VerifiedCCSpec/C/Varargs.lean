@@ -30,8 +30,13 @@ environment needs no special rule for it.
 Only arguments of the INTEGER class (psABI §3.2.3) are laid out: the
 integer types and pointers, in one or two eightbytes. The SSE class
 (`float` promoted to `double`, and `double`) comes with the floating-point
-slice; `long double` is of the X87 class (passed in memory), which the
-slice excludes on every target.
+slice; `long double` (of the X87 class on the default target, passed in
+memory, and of the SSE class with `double`'s format on
+`x86_64_linux_ldbl64`) is excluded by the slice's policy on every
+target. The layout is System V's, so the rules apply on a target whose
+`va_list` is (`Target.vaList = .sysvX86_64`); on another (AAPCS64) the
+macros are outside the slice and calls to variadic definitions outside
+the domain (`VaCallOut`).
 -/
 
 namespace VerifiedCC.C
