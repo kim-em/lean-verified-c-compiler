@@ -153,7 +153,10 @@ both arms of each of a chain of diamonds would otherwise appear
 exponentially often; and `dedup` tests membership in a hash set, so
 merging is linear in the sets' sizes). -/
 def liveOutIn (bk : Blocks) (L : IR.Label → List VReg) (t : Term) : List VReg :=
-  dedup (t.uses ++ t.edges.flatMap fun e => (L e.target).filter (· ∉ paramsIn bk e.target))
+  -- Each successor's parameters as a hash set, built once per edge.
+  dedup (t.uses ++ t.edges.flatMap fun e =>
+    let ps := Std.HashSet.ofList (paramsIn bk e.target)
+    (L e.target).filter fun v => !ps.contains v)
 
 /-- The registers live before `is` and then `t`: a backward fold (the
 compiled `List.foldr` runs over an array, so a block of any length
@@ -183,7 +186,7 @@ theorem Func.paramsOf_def {f : Func} {l : IR.Label} : f.paramsOf l = ((f.block l
 
 theorem mem_liveOut {f : Func} {L : IR.Label → List VReg} {t : Term} {v : VReg} :
     v ∈ liveOut f L t ↔ v ∈ t.uses ∨ v ∈ t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target) := by
-  unfold liveOut liveOutIn Func.paramsOf; simp [mem_dedup]
+  unfold liveOut liveOutIn Func.paramsOf; simp [mem_dedup, Std.HashSet.contains_ofList]
 
 theorem liveBefore_nil {f : Func} {L : IR.Label → List VReg} {t : Term} :
     liveBefore f L [] t = liveOut f L t := rfl

@@ -27,6 +27,8 @@ shared spill slots), and the allocated unit passes `Mx.Unit.check`. -/
 def regCount (f : Mx.Func) : Nat := (f.vregs.map (·.id)).eraseDups.length
 
 #guard (Regalloc.unit unit1).check
+-- The public emitter (its assembly checker and `unitChecks`) accepts it.
+#guard (emit opts1 (Regalloc.unit unit1) spillAll).toOption.isSome
 #guard ((Regalloc.unit unit1).funcs.map regCount).sum < (unit1.funcs.map regCount).sum
 
 def offsetsOf (e : Emitted) : List Nat :=

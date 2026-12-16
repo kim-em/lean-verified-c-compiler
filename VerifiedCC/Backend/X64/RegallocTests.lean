@@ -20,7 +20,7 @@ is.
   instruction and expression former) passes `Mx.Unit.check`, with fewer
   registers;
 * small functions: a dead write before a `ret` does not take the
-  returned register's colour (`retDead`); registers whose lives do not
+  returned register's colour (`retDead`, and across a jump, `retDeadJmp`); registers whose lives do not
   overlap share a colour
   (`disjoint_share`), interfering ones do not (`interfere_differ`); a
   64-bit copy's two sides share one (`copy_coalesced`), a 32-bit move's
@@ -42,17 +42,26 @@ is.
   driver's preprocessing and intake, selects to
   units whose allocation passes `Mx.Unit.check` and emits, uses no more
   registers than the selected code in every function, and fewer in at
-  least one (tests/regalloc/pp.c needs the preprocessor: a predefined
-  macro and a backslash, then a space, ending a `//` comment);
-* runs (by tests/regalloc-corpus.sh): tests/regalloc/call.c, whose
-  values are live across external and indirect calls, compiled with the
-  allocator (`allocAsm`), and `mxUnit` (`swapper`, whose allocated
-  back edge exchanges two registers, and `indy`, an indirect call),
-  behave as the host compiler's builds;
-* a jump chain in either storage order (`jumps`, `jumpsRev`), a block
-  of 200 000 instructions (`longBlock`) and a clique of 300 live
-  registers (`clique`), in time linear in the chain's and the block's
-  length and quadratic in the clique's size;
+  least one (tests/regalloc/pp-gnu.c and tests/regalloc/iso/pp-iso.c
+  need the preprocessor: a predefined macro, and a `//` comment spliced
+  to the next line, by the GNU backslash-space-newline extension and by
+  an ISO backslash-newline; the ISO one is also checked with
+  `-std=c17`);
+* runs (by tests/regalloc-corpus.sh), against the host compiler's
+  builds: tests/regalloc/call.c, whose values are live across external
+  calls, compiled with the allocator (`allocAsm`);
+  tests/regalloc/c17/trigraph.c, compiled with `-std=c17`, whose `??/`
+  trigraph splices a comment (in GNU mode it would not, and the source
+  would define `g` twice); and `mxUnit`: `swapper`, whose allocated
+  back edge exchanges two registers, `indy`, an indirect call (no C
+  program of the slice makes one), and `brArgs`, with values passed on
+  one edge of a branch only;
+* a jump chain in either storage order (`jumps`, `jumpsRev`) and
+  unreachable (`deadJumps`), a block of 200 000 instructions
+  (`longBlock`), a clique of 300 live registers (`clique`), one of 400
+  across 800 blocks (`cliqueBlocks`) and through joins with 300
+  parameters (`paramJoins`), in time linear in the chains' and the
+  block's length and quadratic in the cliques' size;
 -/
 
 namespace VerifiedCC.Backend.X64.RegallocTests
@@ -106,6 +115,21 @@ must not take `r1`'s colour (it would return 8). -/
 def retDead : Mx.Func := fn1 [.mov .b64 (r 1) (.imm 7), .mov .b64 (r 2) (.imm 8)] (r 1)
 
 #guard σ retDead (r 1) != σ retDead (r 2)
+
+/-- The same across a block boundary: `r1 := 7; dead := 8; jmp next`,
+`next: ret r1`. `r1` is live into `next` because `ret` reads it (the
+terminator's operands are part of `liveOut`), so it is live after
+`dead`'s definition in the first block. -/
+def retDeadJmp : Mx.Func where
+  name := { name := "c" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := [.mov .b64 (r 1) (.imm 7), .mov .b64 (r 2) (.imm 8)], term := .jmp ⟨1, []⟩ }),
+    (1, { params := [], body := [], term := .ret (some (.b32, r 1)) })]
+
+#guard σ retDeadJmp (r 1) != σ retDeadJmp (r 2)
 
 /-- `r1 := 1; r2 := 2; r3 := r1 + r2`: both live at once. -/
 def both : Mx.Func :=
@@ -295,6 +319,27 @@ def cliqueBlocks (n : Nat) : Mx.Func where
 
 #guard regCount (Regalloc.func (cliqueBlocks 400)) == 400
 
+def joinRegs (n b : Nat) : List VReg := (List.range n).map fun j => r (b * n + j)
+
+def joinBlock (n b : Nat) : IR.Label × Block :=
+  (b, { params := joinRegs n b, body := [], term := .jmp ⟨b + 1, joinRegs n b⟩ })
+
+/-- `n` registers passed through a chain of `k` joins, each block taking
+all of them as parameters and passing them on: the successor's
+parameters are subtracted from its live-in set through a hash set, not
+by scanning the parameter list for each register. -/
+def paramJoins (n k : Nat) : Mx.Func where
+  name := { name := "c" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := (0, { params := [], body := (List.range n).map (fun j => .mov .b64 (r j) (.imm 1)), term := .jmp ⟨1, joinRegs n 0⟩ }) ::
+    ((List.range k).map fun b => joinBlock n (b + 1)) ++
+    [(k + 1, { params := joinRegs n (k + 1), body := [], term := .ret (some (.b32, r ((k + 1) * n))) })]
+
+#guard (Regalloc.func (paramJoins 300 40)).check
+
 /-- `k` registers live while one scratch register is redefined `n`
 times: `n × k` pairs, `k` edges. -/
 def redefsBody (n k : Nat) : List Mx.Instr :=
@@ -375,11 +420,15 @@ result's. -/
     | _ => false
   | none => false
 
-/-- A branch whose true edge alone passes `x` (`r 3`), computed before
-two other values are: if the true edge's arguments did not count as
-uses, `x` would be dead after its definition and its colour free for
-`y` or `z`. `brArgs(c, a, b)` is `(a + 7) - 4b` if `c < 1`, else
-`4b + 100`. -/
+/-- A branch whose true edge alone passes `x` (`r 3`) and whose false
+edge alone passes `w` (`r 11`), both computed before two other values
+are: if either edge's arguments did not count as uses, `x` or `w` would
+be dead after its definition and its colour free for `y` or `z`.
+`brArgs(c, a, b)` is `(a + 7) - 4b` if `c < 1`, else `5a + 4b + 100`. -/
+def brArgsBody : List Mx.Instr :=
+  [.alu .add .b64 (r 3) (r 1) (.imm 7), .alu .imul .b64 (r 11) (r 1) (.imm 5),
+   .alu .imul .b64 (r 4) (r 2) (.imm 3), .alu .add .b64 (r 5) (r 4) (.reg (r 2))]
+
 def brArgs : Mx.Func where
   name := { name := "brArgs" }
   sig := { params := [.int .b64 true, .int .b64 true, .int .b64 true], ret := some (.int .b64 true) }
@@ -387,17 +436,17 @@ def brArgs : Mx.Func where
   params := [(.b64, r 0), (.b64, r 1), (.b64, r 2)]
   entry := 0
   blocks := [
-    (0, { params := [], body := [.alu .add .b64 (r 3) (r 1) (.imm 7), .alu .imul .b64 (r 4) (r 2) (.imm 3),
-            .alu .add .b64 (r 5) (r 4) (.reg (r 2))],
-          term := .br .b64 .l (r 0) (.imm 1) ⟨1, [r 3, r 5]⟩ ⟨2, [r 5]⟩ }),
+    (0, { params := [], body := brArgsBody, term := .br .b64 .l (r 0) (.imm 1) ⟨1, [r 3, r 5]⟩ ⟨2, [r 11, r 5]⟩ }),
     (1, { params := [r 6, r 7], body := [.alu .sub .b64 (r 8) (r 6) (.reg (r 7))], term := .ret (some (.b64, r 8)) }),
-    (2, { params := [r 9], body := [.alu .add .b64 (r 10) (r 9) (.imm 100)], term := .ret (some (.b64, r 10)) })]
+    (2, { params := [r 9, r 12], body := [.alu .add .b64 (r 13) (r 9) (.reg (r 12)), .alu .add .b64 (r 10) (r 13) (.imm 100)],
+          term := .ret (some (.b64, r 10)) })]
 
-/- `x` keeps a colour of its own until the branch. -/
+/- `x` and `w` keep colours of their own until the branch. -/
 #guard let g := Regalloc.func brArgs
   match g.block 0 with
   | some b => match b.body with
-    | [.alu _ _ x _ _, .alu _ _ y _ _, .alu _ _ z _ _] => x != y && x != z
+    | [.alu _ _ x _ _, .alu _ _ w _ _, .alu _ _ y _ _, .alu _ _ z _ _] =>
+      x != w && x != y && x != z && w != y && w != z
     | _ => false
   | none => false
 
