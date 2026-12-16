@@ -221,8 +221,8 @@ if fp -no-pie "$cc" -fpie -c "$out/fakepie/p1.c" -o "$app.o" 2>"$out/fakepie/err
   pass "code model: a unit compiled with -fpie is recorded at level 1 and replayed under either default (and --emit-c-unit -fpie)"
 else fail "code model: the -fpie unit's replay: $(head -3 "$out/fakepie/err")"; fi
 #     A -B prefix whose specs file flips gcc's default (#187's second
-#     review): the probe reads the invocation's tool selectors, so a link
-#     of a recorded object under -B is of the flipped kind, checked.
+#     review): a link of a recorded object under -B is of the flipped
+#     kind, gcc's own (the driver adds neither -pie nor -no-pie), checked.
 mkdir -p "$out/fakepie/B"
 gcc -dumpspecs > "$out/fakepie/B/specs"
 if [ "$host_pie" = 1 ]; then flip=EXEC; else flip=DYN; fi
@@ -264,7 +264,7 @@ if FAKE_LEVEL=-fpie fp -no-pie "$cc" -fvcc-require-image-check "$out/fakepie/p1.
    && LC_ALL=C readelf -r "$out/fakepie/abs.o" > "$app.r" 2>&1 && grep -q 'R_X86_64_32S' "$app.r" \
    && echo old > "$app.x" \
    && ! FAKE_LEVEL=-fno-PIE fp -pie "$cc" "$out/fakepie/absm.c" "$out/fakepie/abs.o" -o "$app.x" 2>"$app.err" \
-   && grep -q 'R_X86_64_32S' "$app.err" && [ "$(cat "$app.x")" = old ] && ! ls -a "$out/fakepie" | grep -q lean-cc; then
+   && grep -q 'R_X86_64_32S' "$app.err" && [ "$(cat "$app.x")" = old ] && ! ls -a "$out/fakepie" | has lean-cc; then
   pass "code model: the compile and link defaults apart (level 1 in an ET_EXEC; level 0 in a checked ET_DYN; a -fno-PIE R_X86_64_32S object fails the PIE link, the output unchanged)"
 else fail "code model: differing compile and link defaults: $(head -3 "$out/fakepie/err") $(head -3 "$app.err" 2>/dev/null)"; fi
 #     The compile-default probe only where its default is used (#187's
