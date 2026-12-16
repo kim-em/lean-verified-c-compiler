@@ -2533,7 +2533,12 @@ labels, which resolution erases when preempted, at labels of no
 instruction of its own, and at labels of nonzero size, are dropped (`Component.ownVols`). The tests are in VerifiedCC/Target/OpenVolTests.lean; each
 mutant was run once while writing its rule. `Bounds.checkGlobal` refuses
 an object with a volatile part, so that lowering, which lowers none yet
-(volatile part (c)), stays total.
+(volatile part (c)), stays total. `OutA` is `Out` with the accesses
+listed, so the mutations of `Out`'s permission premises and of its
+choice of `undefined` (`lift-read-unchecked`, `lift-write-unchecked`,
+`lift-exec-unchecked`, `lift-one-choice`, `tgt-shl-onechoice`) mutate
+`OutA` alike, keeping `Out.outA` and `OutA.out` elaborating (Codex's
+sixth review of PR #142).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2558,6 +2563,8 @@ an object with a volatile part, so that lowering, which lowers none yet
 | `m4vb-volsfit-piece` | Target/X64/Open | volsFit: an extent outside a foreign data piece allowed | OpenVolTests `vols_fit_placed` | not measured |
 | `m4vb-volsfit-disjoint` | Target/X64/Open | volsFit: an extent overlapping another object allowed | OpenVolTests `vols_fit_placed` | not measured |
 | `m4vb-volsfit-sizeless` | Target/X64/Open | volsFit: an extent overlapping a declared object of no size allowed | OpenVolTests `vols_fit_placed` | not measured |
+| `m4vb-volsfit-complete` | Target/X64/Open | volsFit: a volatile object with a C size not checked | OpenVolTests `vols_fit_complete` | not measured |
+| `m4vb-volsfit-zero` | Target/X64/Open | volsFit: a declaration of no size with a zero-size symbol counts as empty | OpenVolTests `vols_fit_complete` | not measured |
 | `m4vb-volsof-elemsize` | Target/X64/Open | volsOf: element size 1 for an array of unknown length | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-complete` | Target/X64/Open | volsOf: no completion by another declaration | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-volatile` | Target/X64/Open | volsOf: every object volatile | OpenVolTests `iface_vols` | not measured |

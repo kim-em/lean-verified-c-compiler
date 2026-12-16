@@ -263,7 +263,11 @@ MUTATIONS += [
          hunks=[("Out P (ret a) o → Out P (.undefined ret) o",
                  "Out P (ret (NondetSupportingType.from_hash 0)) o → Out P (.undefined ret) o"),
                 ("⟨o, .undefined ret _ h⟩", "⟨o, .undefined ret (NondetSupportingType.from_hash 0) h⟩"),
-                ("exact he a)", "exact he _)")],
+                ("exact he a)", "exact he _)"),
+                # OutA alike, so that Out.outA and OutA.out still elaborate
+                # (Codex round 6 on PR #142).
+                ("OutA P (ret a) o accs → OutA P (.undefined ret) o accs",
+                 "OutA P (ret (NondetSupportingType.from_hash 0)) o accs → OutA P (.undefined ret) o accs")],
          test=(TGTTESTS, "undefined_all_choices")),
 ]
 
@@ -330,7 +334,11 @@ MUTATIONS += [
          file=LIFT,
          hunks=[("| readOk {span ok o} : P.read span → Out P (ok ()) o →",
                  "| readOk {span ok o} : True → Out P (ok ()) o →"),
-                ("exact ⟨o, .readOk h ho⟩", "exact ⟨o, .readOk trivial ho⟩")],
+                ("exact ⟨o, .readOk h ho⟩", "exact ⟨o, .readOk trivial ho⟩"),
+                # OutA (milestone 4, volatile part (b)) is mutated alike, so that
+                # Out.outA and OutA.out still elaborate (Codex round 6 on PR #142).
+                ("| readOk {span ok o accs} : P.read span → OutA P (ok ()) o accs →",
+                 "| readOk {span ok o accs} : True → OutA P (ok ()) o accs →")],
          test=(TGTTESTS, "read_refused")),
     dict(id="lift-write-unchecked",
          what="Out.writeOk: the write permission premise becomes `True`, so a refused write may "
@@ -338,7 +346,11 @@ MUTATIONS += [
          file=LIFT,
          hunks=[("| writeOk {span ok o} : P.write span → Out P (ok ()) o →",
                  "| writeOk {span ok o} : True → Out P (ok ()) o →"),
-                ("exact ⟨o, .writeOk h ho⟩", "exact ⟨o, .writeOk trivial ho⟩")],
+                ("exact ⟨o, .writeOk h ho⟩", "exact ⟨o, .writeOk trivial ho⟩"),
+                # OutA (milestone 4, volatile part (b)) is mutated alike, so that
+                # Out.outA and OutA.out still elaborate (Codex round 6 on PR #142).
+                ("| writeOk {span ok o accs} : P.write span → OutA P (ok ()) o accs →",
+                 "| writeOk {span ok o accs} : True → OutA P (ok ()) o accs →")],
          test=(TGTTESTS, "write_refused")),
 ]
 
@@ -391,7 +403,11 @@ MUTATIONS += [
          file=LIFT,
          hunks=[("| execOk {span ok o} : P.exec span → Out P (ok ()) o →",
                  "| execOk {span ok o} : True → Out P (ok ()) o →"),
-                ("exact ⟨o, .execOk h ho⟩", "exact ⟨o, .execOk trivial ho⟩")],
+                ("exact ⟨o, .execOk h ho⟩", "exact ⟨o, .execOk trivial ho⟩"),
+                # OutA (milestone 4, volatile part (b)) is mutated alike, so that
+                # Out.outA and OutA.out still elaborate (Codex round 6 on PR #142).
+                ("| execOk {span ok o accs} : P.exec span → OutA P (ok ()) o accs →",
+                 "| execOk {span ok o accs} : True → OutA P (ok ()) o accs →")],
          test=(TGTTESTS, "exec_refused")),
 ]
 
@@ -511,7 +527,11 @@ MUTATIONS += [
          hunks=[("Out P (ret a) o → Out P (.undefined ret) o",
                  "Out P (ret (NondetSupportingType.from_hash 0)) o → Out P (.undefined ret) o"),
                 ("⟨o, .undefined ret _ h⟩", "⟨o, .undefined ret (NondetSupportingType.from_hash 0) h⟩"),
-                ("exact he a)", "exact he _)")],
+                ("exact he a)", "exact he _)"),
+                # OutA alike, so that Out.outA and OutA.out still elaborate
+                # (Codex round 6 on PR #142).
+                ("OutA P (ret a) o accs → OutA P (.undefined ret) o accs",
+                 "OutA P (ret (NondetSupportingType.from_hash 0)) o accs → OutA P (.undefined ret) o accs")],
          test=(TGTTESTS, "shl_af_both")),
 ]
 
@@ -2447,8 +2467,8 @@ MUTATIONS += [
     dict(id="decls-kind",
          what="declsFit: a declared object may lie in foreign code",
          file=OPEN,
-         hunks=[("L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a)",
-                 "L.pieces.any (fun p => p.foreign && decide (p.base ≤ a)")],
+         hunks=[("L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&",
+                 "L.pieces.any (fun p => p.foreign && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&")],
          test=(OPEN_TESTS, "decls_in_text")),
     dict(id="decls-func",
          what="declsFit: a declared object's symbol may be a function",
@@ -4895,14 +4915,26 @@ MUTATIONS += [
     dict(id="m4vb-volsfit-disjoint",
          what="Open.volsFit: the extent of a volatile object of no C size may overlap another object",
          file=OPEN,
-         hunks=[("              | some a' => decide (a + symSize L l ≤ a') || decide (a' + n' ≤ a)\n              | none => true\n        | none => true",
-                 "              | some _ => true\n              | none => true\n        | none => true")],
+         hunks=[("      | some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)\n      | none => true) &&",
+                 "      | some _ => true\n      | none => true) &&")],
          test=(OPEN_VOL_TESTS, "vols_fit_placed")),
     dict(id="m4vb-volsfit-sizeless",
          what="Open.volsFit: the extent of a volatile object of no C size may overlap a declared object of no size",
          file=OPEN,
-         hunks=[("++ sizeless ++ elemExts).all", "++ elemExts).all")],
+         hunks=[("    sizeless.all fun ((l', n') : Label × Nat) => l == l' ||", "    sizeless.all fun ((l', n') : Label × Nat) => l == l' || true ||")],
          test=(OPEN_VOL_TESTS, "vols_fit_placed")),
+    dict(id="m4vb-volsfit-complete",
+         what="Open.volsFit: a volatile object with a C size need not be clear of the declared objects of no size",
+         file=OPEN,
+         hunks=[("    | .size n => match addrNat L l with\n        | some a => apart l a n\n        | none => true\n",
+                 "    | .size _ => true\n")],
+         test=(OPEN_VOL_TESTS, "vols_fit_complete")),
+    dict(id="m4vb-volsfit-zero",
+         what="Open.volsFit: a declared object of no size with a symbol of size zero counts as empty",
+         file=OPEN,
+         hunks=[("      | some a' => decide (0 < n') && (decide (a + n ≤ a') || decide (a' + n' ≤ a))",
+                 "      | some a' => (decide (a + n ≤ a') || decide (a' + n' ≤ a))")],
+         test=(OPEN_VOL_TESTS, "vols_fit_complete")),
     dict(id="m4vb-volsof-elemsize",
          what="Open.volsOf: an array of unknown length has element size 1",
          file=OPEN,
