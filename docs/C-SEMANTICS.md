@@ -3300,8 +3300,10 @@ checked for compatibility (*Type compatibility*).
   its definition's, so `_Alignas(8) int g[2][3] = {{1}};` with `extern
   _Alignas(4) int g[2][3];` in another unit links, as `_Alignas(8) int
   x;` with `extern _Alignas(4) int x;` does, where C17 6.7.5p7 makes
-  different specifiers undefined. The frontend gives an object's
-  alignment, not its specifiers. More defined than C. The intake refuses
+  different specifiers undefined. The link check compares the
+  effective alignments (`GlobalVar.align`), not the specifiers that the
+  frontend also records per declaration (`GlobalVar.declLocs`:
+  `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. The intake refuses
   every array of arrays (`Slice.checkObjTy`), but not every such pair:
   `Slice.checkAlign` admits an alignment equal to the element type's or,
   for an array of at least 16 bytes, 16, so `_Alignas(16) int g[6] =
@@ -3369,9 +3371,9 @@ checked for compatibility (*Type compatibility*).
   an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
   resolves it to (`Resolve.amb`: the object after it), and to leave a
   pointer `Mem.norm` has already resolved (a candidate dead) as it is;
-  not to commit by the extent it checks, which can be 0 (an array of
-  fixed length of arrays: `arrayExtent` has no element size for an array
-  element; for an outer bound that is not fixed, it asks one byte), and
+  not to commit by the extent it checks, which can be 0 (an array whose
+  element type is outside the slice, `arrayExtent` with no `objSize`
+  for it: an array of length 0, or of arrays of an incomplete type), and
   committing by 0 commits nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
   ambiguous pointer.
