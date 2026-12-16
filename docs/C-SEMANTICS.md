@@ -4933,7 +4933,15 @@ as `int entry(void) __asm__("main")`; `closedInitA_plain`,
 declarations, *Known imprecisions*), and a unit defines `main`
 (`Linked.mainDefined`). The existing closed semantics checks neither
 (C17 6.7.4p4; without a unit's `main` its start state has no step), and
-`closedInitA` checks both; the steps are `closedLTS L`'s. The intake (`Slice.check`)
+`closedInitA` checks both; the steps are `closedLTS L`'s. That gap of
+`closedInit` is documented here, and a queued follow-up makes
+`closedInit` itself require a unit-defined `main`. The driver's
+freestanding link (`-nostdlib`), whose startup code calls `main`,
+already refuses one without an `int main(void)` defined by a unit that
+lean-cc compiles in the same invocation (`Driver.CLinkCheck.mainProblem`).
+Its image check also requires the startup code to call that compiled
+`main` (`Driver.CheckImage`, "the startup code's main is not in a unit
+compiled here"). A hosted link does not go through that check. The intake (`Slice.check`)
 refuses attributes on definitions and on declarations that something
 refers to, and does not look at the others. It does so unit by unit,
 while `Linked.plain` is a property of the link. Units it accepts are
