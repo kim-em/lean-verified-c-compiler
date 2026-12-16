@@ -517,13 +517,25 @@ call into the units at `start` with argument `arg`. So:
   1. the contract of `thrd_exit` (and of a start routine's return) lets
      the environment call in the TSS destructors on the thread, as
      ordinary `callIn`s, while its objects live. **The keys are contract
-     state**: `tss_create` adds a live key with its destructor,
-     `tss_set` sets the calling thread's value for a live key,
-     `tss_get` reads it, and `tss_delete` removes the key, after which
-     no destructor pass visits it, whatever its old value and
-     destructor (7.26.6.2p2); using a deleted key is undefined. A test
-     deletes a key with a non-null value and destructor before the
-     thread exits, and checks that its destructor is not called. For each key with a
+     state**: `tss_create` adds a live key with its destructor and, on
+     success, writes the key to `*key` (7.26.6.1p6), an ordinary write
+     with origin `prog`; `tss_set` sets the calling thread's value for a
+     live key, `tss_get` reads it, and `tss_delete` removes the key.
+     Using a deleted key is undefined. **Destructor-phase rules**: each
+     thread records when it began its destructor passes; `tss_create`
+     called from a destructor is undefined (7.26.6.1p5), and a key
+     passed to `tss_delete`, `tss_get` or `tss_set` must have been
+     created before the calling thread began its destructors
+     (7.26.6.2–4), else undefined. A deletion before a thread's passes
+     begin means no pass visits that key; **a deletion concurrent with
+     another thread's active pass** may or may not prevent an invocation
+     that pass has already selected (7.26.6.2p2 leaves the number of
+     invocations unspecified), and the contract allows both. Tests: the
+     key `tss_create` returns, and an unordered read of `*key` by another
+     thread, which races; a key deleted before exit, whose destructor is
+     not called; a destructor using a key another thread created after
+     the pass began, which goes `wrong`; and a deletion during another
+     thread's pass, with either count allowed. For each key with a
      non-null destructor and a non-null value, it first sets the value
      to null and then calls the destructor with the old value
      (7.26.5.5p2), in an unspecified order. If keys with non-null
@@ -806,7 +818,11 @@ The contracts use them like this:
   checks `thrd_equal(thrd_current(), thrd_current())` before the first
   `thrd_create`);
   `thrd_join`, `thrd_detach`, `thrd_equal` and `thrd_current` resolve
-  the handle through it. Detachment is tracked apart from retirement:
+  the handle through it. `thrd_join` and `thrd_detach` on a handle
+  whose thread was detached are the program's undefined behaviour
+  (7.26.5.6p2, 7.26.5.3p2: the thread "shall not have been previously
+  detached or joined"), whether or not it still runs; a test joins a
+  live detached worker and expects `wrong`, not a wait. Detachment is tracked apart from retirement:
   `thrd_detach` marks the entry detached, and an entry is retired, so
   its handle may be reused, only when its thread has ended **and** has
   been joined or detached. Tests: two successive create-and-join
@@ -847,8 +863,16 @@ The contracts use them like this:
   thread that returns 42 (`*res` is 42, the status `thrd_success`) and
   join with `res` null;
 - `mtx_unlock` and `mtx_lock` use the mutex's current `obj` key, the lock
-  acquiring every release so far. **Ownership and depth are contract
-  state** of the generation: its owner (a `TId`, or none) and, for an
+  acquiring every release so far. The generation records the mutex's
+  **type** from `mtx_init` (`mtx_plain`, `mtx_timed`, with or without
+  `mtx_recursive`): `mtx_timedlock` on a mutex without `mtx_timed` is
+  undefined (7.26.4.4p2: the mutex "shall support timeout"), even when
+  it is free and no deadline is read; a test calls it on an uncontended
+  plain mutex. `mtx_destroy` while a thread is blocked waiting for the
+  mutex is undefined (7.26.4.1p2: "No threads can be blocked waiting
+  for the mutex"); a fixed-schedule test blocks one thread in
+  `mtx_lock` and then destroys the mutex from another. **Ownership and
+  depth are contract state** of the generation: its owner (a `TId`, or none) and, for an
   `mtx_recursive` mutex, its depth. A lock succeeds only when the mutex
   has no owner, or is recursive and owned by the caller (depth + 1);
   otherwise it blocks, and `mtx_trylock` returns `thrd_busy`. An unlock
@@ -1564,7 +1588,15 @@ gives:
   one static buffer, so those writes have origin `prog`, while `tmpnam`
   with a caller's buffer writes only that buffer), and
   `getenv` with respect to threads that modify the environment list
-  (7.22.4.6p2). These clauses waive the library's duty to avoid the
+  (7.22.4.6p2). **The list is not exhaustive**: the rule is that every
+  C17 clause permitting a library race gives the accesses it covers
+  origin `prog`, and that includes `setlocale` with the
+  locale-sensitive functions (7.11.1.1p5), the time conversion
+  functions that share static results (7.27.3p1), and conversions
+  using the same implicit `mbstate_t` (7.28.1p1); each contract that
+  models such shared state names the clause. A test races `localtime`
+  with `gmtime` on another thread, two different functions sharing one
+  static result, and expects `wrong`. These clauses waive the library's duty to avoid the
   races; they do not make every concurrent pair of calls race. An
   implementation may still serialise its state or keep it per thread.
   So the contract of such a function says what internal state it
@@ -1650,8 +1682,8 @@ The machine allows a subset of C17's executions (section 1.2). Every
 execution it allows is one C17's **memory model** allows, and it
 detects every race in every execution it allows. These are claims of
 memory-model consistency, not of the library's conformance: the
-documented runtime departures (the address-sensitive and 16-byte
-lock-free query answers, 6.2) are the environment's, outside the
+documented runtime departures (the address-sensitive, the
+under-aligned-aggregate and the 16-byte lock-free query answers, 6.2) are the environment's, outside the
 transcription, and the C17 corollary does not cover them. Both claims are about the program **after
 the normalisations of 1.2**: `consume` read as `acquire` (1.2.1), the
 atomic operators sequenced like calls (1.2.8), `atomic_init` as a
@@ -2063,6 +2095,7 @@ one follows from the rules above and the paragraphs cited.
 | a write by the environment on its own account, then an unsynchronised read by a unit | env, plain | `envWrong` in both orders | 2.6, 3.3 |
 | fence relay: A's payload and release store of `x`; B's relaxed load of `x`, `acq_rel` fence, relaxed store of `y`; C's acquire load of `y` | release, relaxed, `acq_rel` fence, acquire | C reads the payload without a race | 7.17.4p3–4, 3.5 |
 | relay: A's payload and release store, B's `acq_rel` RMW then relaxed store, C's acquire of B's store | release, `acq_rel`, relaxed, acquire | C reads the payload without a race | 5.1.2.4p10–11, 3.3 |
+| fence-headed sequence through another thread's RMW: A's payload, release fence, relaxed store of `x`; B's relaxed RMW of `x`; C's acquire load reads B's result | release fence, relaxed, relaxed RMW, acquire | C reads the payload without a race; with B's RMW replaced by a relaxed store, the read races | 7.17.4p2, 5.1.2.4p10 |
 | compare-exchange that fails by reading a producer's release store, then a payload read | failure order acquire / relaxed | acquire: no race, `expected` updated to the store's value; relaxed: race | 7.17.7.4p3, 5.1.2.4p11 |
 | one event `write p; syncRel k; write q`, another thread acquires `k` and reads `p` and `q` | channel | race on `q` only | 3.3 |
 | a freed region, a subrange of it allocated at another base on another thread | `free`, `malloc` | no race on memory written before `free` | 7.22.3p2, 2.2 |
@@ -2626,6 +2659,16 @@ Steps:
     unobservable), and the helper never returns with its result copy
     buffered. A test checks the thread's buffer at the helper's return
     in a multi-threaded process.
+    **The containing word must be accessible.** The word and partial-word
+    paths load and update the whole aligned word, neighbours included,
+    while `Open.Ops.alloc` maps byte ranges. So the target model keeps
+    an invariant that mappings and permissions are **page-granular**
+    (the environment maps and protects whole pages, as `mmap` and
+    `mprotect` do), recorded in `docs/TRUST.md` with the kernel
+    premises; an aligned word of at most 16 bytes never crosses a page,
+    so it has its object's permissions. A test checks that a layout
+    with a mapped three-byte object and an unmapped fourth byte of its
+    word is rejected by the invariant.
     **The supported placements are decided by containment, not by
     size** (restriction 1.2.13). An object is supported when every
     operation on it takes one indivisible family of paths: (i) it lies
@@ -3038,7 +3081,15 @@ runtime gives. **For the sizes 1, 2, 4, 8 and 16 the answer is
 consistent for C17's objects, not for every address**: GCC raises the
 alignment of an `_Atomic` type of those sizes to its size, so every
 object of such a type is naturally aligned and every query on it gets
-the same answer, as 7.17.5.1p3 requires. The raw GNU builtin on a
+the same answer, as 7.17.5.1p3 requires. **Except for an `_Atomic`
+aggregate formed before its base type was complete**: GCC 11 keeps the
+base type's alignment then, and the pinned frontend models the same
+variant, so a four-byte atomic structure of alignment 1 is
+address-sensitive too: the pinned runtime answers true at offset 1 and
+false at offset 15 for two pointers of the same type. That is a third
+departure from 7.17.5.1p3, recorded with the others in
+`docs/TRUST.md`, and a test queries such a type through the public
+`atomic_is_lock_free` at both offsets. The raw GNU builtin on a
 pointer that is not naturally aligned is still address-sensitive: for
 width 4, the pinned runtime answers true at offset 1 of an aligned
 8-byte word (inside one aligned word, the word path) and false at
