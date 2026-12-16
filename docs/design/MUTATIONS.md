@@ -2805,6 +2805,7 @@ not look at other declarations).
 | `la-alias-ext` | C/LinkAttrs | Linked.AliasOK: an alias may have internal linkage | C/SemTestsLinkAttrs `alias_fun_internal_refused` | not measured |
 | `la-alias-target-ext` | C/LinkAttrs | Linked.AliasOK: an alias's target may have internal linkage | C/SemTestsLinkAttrs `alias_internal_refused` | not measured |
 | `la-alias-target-def` | C/LinkAttrs | Linked.AliasOK: an alias's target need not be defined in its unit | C/SemTestsLinkAttrs `alias_undefined_target_refused` | not measured |
+| `la-alias-target-kept` | C/LinkAttrs | Linked.aliasable: an alias's object target may be a dropped weak definition | C/SemTestsLinkAttrs `alias_overridden_target_refused` | not measured |
 | `la-alias-dup` | C/LinkAttrs | Linked.AliasOK: an alias may meet another strong definition of its symbol | C/SemTestsLinkAttrs `alias_dup_refused` | not measured |
 | `la-inline-decl` | C/LinkAttrs | Linked.resolveFun: an inline-only definition stays a definition | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
 | `la-inline-choice` | C/LinkAttrs | Linked.refMap: every call uses the inline definition, whatever the choice | C/SemTestsLinkAttrs `inline_external_called` | not measured |

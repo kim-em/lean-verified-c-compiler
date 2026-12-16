@@ -145,6 +145,30 @@ units do not link. -/
 theorem env_strong_refused : ¬ ∃ ch, LWS.ResolveOK (overEnv "f") ch := by
   rintro ⟨ch, h⟩; exact absurd (h.envStrong "f" (by decide)) (by decide)
 
+/-- `int t __attribute__((weak)) = 1; int main(void) { return t; }` and
+`int t = 2;` in another unit. -/
+def tWeak : GlobalVar := { gv "t" .external .definition with
+  attrs := weakA, init := some { typed := .scalar (ex (.intConst 1)), flat := #[.int 4 1] } }
+
+def tStrong2 : GlobalVar := { gv "t" .external .definition with
+  init := some { typed := .scalar (ex (.intConst 2)), flat := #[.int 4 2] } }
+
+def useT : FunctionDecl := mainFd { mainRet0 with body := .expr (ex (.var (.global "t"))) }
+
+def LWObj' : Linked := (LOf [unitOf #[tWeak] #[useT], unitOf #[tStrong2] #[]]).resolveWith LinkEnv.plain noInl
+
+/-- **A strong object definition prevails over a weak one**: the weak
+definition of unit 0 becomes a declaration without its initialiser,
+unit 0's reference to `t` reaches unit 1's object, and the one
+definition left starts as 2. -/
+theorem weak_obj_overridden :
+    (LWObj'.objDefs ⟨none, "t"⟩).map (·.1) = [1] ∧
+      (LWObj'.objDefs ⟨none, "t"⟩).map (fun d => d.2.init.map (·.flat.toList)) = [some [.int 4 2]] ∧
+      ((LWObj'.units[0]?).bind fun P => P.globals.toList.head?.map fun g => (g.status, g.init.isNone)) =
+        some (.declaration, true) ∧
+      LWObj'.resolve 0 "t" = LWObj'.resolve 1 "t" ∧ (LWObj'.resolve 0 "t").isSome := by
+  decide
+
 /-! ### Undefined weak references -/
 
 def wDecl : GlobalVar := { gv "w" .external .declaration with attrs := weakA }
@@ -636,6 +660,22 @@ theorem alias_undefined_target_refused :
     rcases hg with rfl | rfl
     · exact absurd hs (by decide)
     · exact hst rfl
+  · simp [unitOf] at hf
+
+/-- `int t __attribute__((weak)) = 1; int a __attribute__((alias("t")));`
+with `int t = 2;` in another unit is refused: the alias's target is
+defined in its unit, but weakly, and that definition is overridden, so
+the redirection of `a` to `t` would reach the other unit's object,
+whereas the ELF linker keeps the original definition under `a`. -/
+theorem alias_overridden_target_refused :
+    ¬ ∃ ch, (LOf [unitOf #[aAlias, tWeak] #[], unitOf #[tStrong2] #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  rcases ((h.objAlias 0 _ rfl aAlias List.mem_cons_self "t" rfl).2.2 (by decide)).2.2.1 with
+    ⟨g, hg, -, hs, -, -, hd⟩ | ⟨f, hf, -⟩
+  · simp only [unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl
+    · exact absurd hs (by decide)
+    · exact absurd hd (by decide)
   · simp [unitOf] at hf
 
 /-- An alias whose target's name is, in a unit that refers to the alias,

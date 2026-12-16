@@ -4476,7 +4476,8 @@ one (`openInitA_plain`; the steps are `openLTS L`'s). So does the closed
 semantics, provided no unit declares `main` `inline` or `_Noreturn`
 and the external `main` has the C name `main` (no assembler name such
 as `int entry(void) __asm__("main")`; `closedInitA_plain`,
-`Linked.noInlineMain`). The existing closed
+`Linked.noInlineMain`; the check sees the frontend's merged
+declarations, *Known imprecisions*). The existing closed
 semantics does not check that constraint (C17 6.7.4p4), and `closedInitA`
 does; the steps are `closedLTS L`'s. The intake (`Slice.check`)
 refuses attributes on definitions and on declarations that something
@@ -4558,8 +4559,10 @@ meets.
   weak definition in link order, and the order of `L.units` is the link
   order. References to the symbol from the unit of a dropped definition
   resolve to the kept one, as GCC never binds a reference to a weak
-  definition locally: the definition can be overridden. An alias of a
-  definition that is dropped (`aliasable`) is refused. The ELF linker
+  definition locally: the definition can be overridden. A dropped object
+  definition loses its initialiser, and the kept one gives the startup
+  value (`weak_obj_overridden`). An alias of a
+  definition that is dropped (`aliasable`, `alias_overridden_target_refused`) is refused. The ELF linker
   would keep the dropped definition's code under the alias, which is
   obscure.
 * A weak **reference** that nothing defines (`Linked.nullSym`: no unit
@@ -4573,7 +4576,13 @@ meets.
   `nullArr`, `nullAddr`) by a null pointer constant (`weak_array_null`,
   `weak_array_deref_addr_null`, `weak_array_cast_null`,
   `weak_array_same_cast_null`), and the address in a static initialiser by eight
-  zero bytes (`mapItem`). So `&w` is a null pointer
+  zero bytes (`mapItem`). A declaration that makes the symbol weak
+  only after a use of it (`extern int w; ... &w ...; extern int w
+  __attribute__((weak));`) is an error for GCC ("declared weak after
+  being used"); the frontend records the attribute on the merged
+  declaration, which `ResolveOK.weakRefs` accepts, so the semantics gives
+  such a program the weak meaning (**extension**; the order of the
+  declarations is not in the AST). So `&w` is a null pointer
   (C17 6.5.3.2p3: `&*E` is `E`), and `if (&w)` takes the false branch
   (`weak_null_addr_false`). Reading `w`, or calling it, is undefined
   (6.5.3.2p4; `weak_null_call_ub`: a call through a null pointer is
@@ -4590,8 +4599,13 @@ meets.
   (`ResolveOK.nullTyped`, `nullInitOK`; `null_typed_refused`,
   `weak_fun_decay_typed_ok`). `int *p = ((int *)&w) + 0;`,
   whose same-type cast the frontend gives as `.cast`, outside the
-  slice's conversions, is refused, and so is `_Bool b = &w;`
-  (**model restriction**: GCC folds both). Resolution removes a null
+  slice's conversions, is refused (**model restriction**: GCC folds
+  it to the null address). `_Bool b = &w;` with `w` already declared
+  weak and undefined in the unit is no constant initialiser for GCC or
+  the frontend (its value is known only at link time), so
+  no AST reaches `ResolveOK`. Declared weak only after the initialiser,
+  both fold it to `1`; `ResolveOK.nullTyped` refuses that initialiser
+  when `w` is null (**model restriction**). Resolution removes a null
   symbol, so `Linked.WF` of the resolved units no longer checks its
   declarations; `ResolveOK` makes the same checks of them first: one
   kind, object or function (`ResolveOK.goneKind`, `null_kind_refused`),
@@ -4930,7 +4944,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a section outside `sectionOK` | `objSection`, `funSection` | `obj_section_refused`, `fun_section_refused` |
 | an alias with internal linkage | `funAlias` (`AliasOK`) | `alias_fun_internal_refused` |
 | an alias of a target with internal linkage | `objAlias` (`AliasOK`) | `alias_internal_refused` |
-| an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused` |
+| an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
 | an alias with a section of its own | `AliasOK` | `alias_section_refused` |
 | an alias named `main` | `AliasOK` | `alias_main_refused` |
@@ -5851,6 +5865,16 @@ checked for compatibility (*Type compatibility*).
   so no compiled program reaches this. TODO: the frontend to keep the
   declaration apart (kim-em/lean-c-frontend#153), then `ResolveOK` to
   refuse the collision.
+
+* **`main` renamed by an assembler name and then merged** (6.7.4p4).
+  The same merge loses a declaration of `main` with an assembler name
+  (`int main(void) __asm__("foo"); _Noreturn int main(void); int
+  foo(void) { ... }`): the frontend keeps only `foo`, without the
+  specifier and without the C name `main`, so `Linked.noInlineMain`
+  cannot see the `_Noreturn` `main` that 6.7.4p4 forbids, and with an
+  ordinary `main` in another unit `closedInitA` starts the program.
+  TODO: as above, once the frontend keeps the declaration apart
+  (kim-em/lean-c-frontend#153), `noInlineMain` to look at it.
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
