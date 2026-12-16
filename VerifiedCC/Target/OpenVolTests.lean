@@ -660,4 +660,116 @@ theorem untagged_vol_load_stuck (st : Link.Linked.Stack) (s : MachineState) (ctl
   refine ⟨(0x403000, 0x403008), ?_, by decide, by decide, by decide, by decide⟩
   simp [image, volRangesOf, uvF, ha']
 
+/-- The linked, tagged load of `volLink` is fetchable at `.Lv0`. -/
+theorem linked_vol_load_fetch (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L) :
+    X64.Fetch (image L st F).base (Int64.ofNat 0x401005) := by
+  obtain ⟨hat, -, hh⟩ := vol_link_load_at L hL
+  have he : (image L st F).base.exe = L.exe := rfl
+  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  refine ⟨⟨⟨.instr LinkTests.loadI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
+  · rw [he, hat]; simp
+  · exact ⟨LinkTests.loadI, rfl⟩
+  · decide
+  · rw [he, hat] at hd
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl
+    · cases hi
+    · decide
+  · rw [he, hat] at hd
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl
+    · intro _ _ _ _; rfl
+    · exact absurd rfl (hn LinkTests.loadI)
+  · rw [he, hat] at hd
+    rw [hcode.1, hcode.2]
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl <;> decide
+
+/-- **A denied tagged load makes no access** (Codex's eighth review of PR
+#142): with the first byte of `counter` unmapped, every outcome of
+Kraken's step of the linked, tagged load is the refused read of its eight
+bytes, and lists no data access (the refused span is not recorded). -/
+theorem linked_vol_load_denied_outA (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L)
+    (s : MachineState) (hpc : s.pc = Int64.ofNat 0x401005) (hb : byte s.data.dmem 0x403000 = none) :
+    ∀ o accs, OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done) o accs →
+      o = .fault (.noRead (sp 0x403000 0x403008)) ∧ accs = [] := by
+  obtain ⟨hat, hl, hh⟩ := vol_link_load_at L hL
+  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  intro o accs ho
+  have he : (image L st F).base.exe = L.exe := rfl
+  rw [he] at ho
+  unfold Executable.step at ho
+  rw [hpc, hat] at ho
+  simp only [Directives.interp, Directive.interp, Instr.interp, LinkTests.loadI] at ho
+  cases ho with
+  | execBad hx =>
+    refine absurd ?_ hx
+    show X64.Image.canExec _ _
+    simp only [X64.Image.canExec, hcode.1, hcode.2]
+    decide
+  | execOk _ h =>
+    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp,
+      ConstExpr.interp!, Kraken.Labels.label!_of_label? hl] at h
+    rw [vol_load_addr, require_access_eq' _ _ _ (by decide)] at h
+    cases h with
+    | readBad _ => exact ⟨rfl, rfl⟩
+    | readOk hp _ =>
+      have := hp 0x403000 (by decide) (by decide)
+      rw [hb] at this; cases this
+
+/-- **The denied tagged load faults with no volatile event** (Codex's
+eighth review of PR #142): with the first byte of `counter` unmapped and
+outside the guard, the open process of `volLink` at `.Lv0` steps to
+`failHw` with the refused read, and every step it has from there is that
+one, with no event. -/
+theorem linked_vol_load_denied (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L)
+    (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x401005)
+    (hni : ¬ Intercepted (image L st F) ctl s.pc) (hb : byte s.data.dmem 0x403000 = none)
+    (hg : ¬ (st.guardLo ≤ 0x403000 ∧ 0x403000 < st.stackLo)) :
+    Step (image L st F) (.run s ctl h) none (.failHw s (.noRead (sp 0x403000 0x403008))) ∧
+      ∀ e t, Step (image L st F) (.run s ctl h) e t → e = none ∧ t = .failHw s (.noRead (sp 0x403000 0x403008)) := by
+  have hout := linked_vol_load_denied_outA L st F hL s hpc hb
+  have hf : X64.Fetch (image L st F).base s.pc := hpc ▸ linked_vol_load_fetch L st F hL
+  have hfo : FaultOk (image L st F) s :=
+    ⟨(fun o accs ho a ha _ => by rw [(hout o accs ho).2] at ha; cases ha),
+      .inr fun o accs ho => (hout o accs ho).2⟩
+  have hng : ¬ X64.GuardFault (image L st F).base s.data.dmem (.noRead (sp 0x403000 0x403008)) := by
+    rintro ⟨a, h1, h2, h3, h4, h5, h6⟩
+    have h1' : 0x403000 ≤ a := by simpa [sp] using h1
+    have ha : a = 0x403000 := by
+      rcases Nat.lt_or_ge 0x403000 a with hlt | hge
+      · have := h4 0x403000 (by simp [sp]) hlt
+        rw [hb] at this; cases this
+      · omega
+    subst ha
+    exact hg ⟨h5, h6⟩
+  have hO : Out ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      (.fault (.noRead (sp 0x403000 0x403008))) := by
+    -- An outcome exists (`Out.exists`, or from the tree); here, its accesses list.
+    obtain ⟨o, accs, ho⟩ : ∃ o accs, OutA ((image L st F).base.perms s.data.dmem)
+        (Executable.step (image L st F).base.exe s .done) o accs := by
+      obtain ⟨o, ho⟩ := Out.exists ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      obtain ⟨accs, ho'⟩ := ho.outA
+      exact ⟨o, accs, ho'⟩
+    have := (hout o accs ho).1
+    subst this
+    exact ho.out
+  refine ⟨.hwFault hni hf hfo hO (fun hgs => hng hgs.1) (by simp), fun e t hs => ?_⟩
+  cases hs with
+  | exec _ _ _ ho' =>
+    obtain ⟨accs, ho'⟩ := ho'.outA
+    cases (hout _ _ ho').1
+  | vol _ _ _ ho' => cases (hout _ _ ho').2
+  | guard _ _ _ ho' hgf => obtain ⟨accs, ho'⟩ := ho'.outA; cases (hout _ _ ho').1; exact absurd hgf hng
+  | trap _ _ _ ho' => obtain ⟨accs, ho'⟩ := ho'.outA; cases (hout _ _ ho').1
+  | hwFault _ _ _ ho' =>
+    obtain ⟨accs, ho'⟩ := ho'.outA
+    cases (hout _ _ ho').1
+    exact ⟨rfl, rfl⟩
+  | unimpl _ _ _ ho' => obtain ⟨accs, ho'⟩ := ho'.outA; cases (hout _ _ ho').1
+  | extCall h1 _ h3 => exact absurd (Or.inl ⟨_, _, h1, h3⟩) hni
+  | retOut h1 => exact absurd (Or.inr ⟨_, _, _, _, rfl, h1⟩) hni
+
 end VerifiedCC.Target.OpenVolTests
