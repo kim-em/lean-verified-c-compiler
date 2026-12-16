@@ -41,7 +41,9 @@ def ESyms (G : SymRef → Prop) : {t : Sty} → IR.Expr t → Prop
   | _, .un _ a => ESyms G a
   | _, .lnot a => ESyms G a
   | _, .conv a => ESyms G a
-  | _, .temp _ | _, .const _ | _, .slot _ | _, .null => True
+  | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => ESyms G a
+  | _, .fcmp _ a b => ESyms G a ∧ ESyms G b
+  | _, .temp _ | _, .const _ | _, .slot _ | _, .null | _, .fconst _ => True
 
 section
 open BitOps
@@ -97,6 +99,8 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .call _ f _ args => (match f with
       | .direct g => G g
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2
+  | .farith _ _ a b => ESyms G a ∧ ESyms G b
+  | .fconv _ a => ESyms G a
 
 /-- A symbol of unit `P` by its linkage, used by its definitions (`S`). -/
 def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=

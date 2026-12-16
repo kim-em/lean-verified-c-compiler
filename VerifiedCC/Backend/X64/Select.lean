@@ -61,23 +61,49 @@ open VerifiedCC.IR
 
 namespace Select
 
-/-- A code for each scalar type (`Temp`s of different types are different
-temporaries). -/
+/-- A code for each integer and pointer type (`Temp`s of different types
+are different temporaries). -/
 def styCode : Sty → Nat
   | .int .b8 s => cond s 1 0
   | .int .b16 s => cond s 3 2
   | .int .b32 s => cond s 5 4
   | .int .b64 s => cond s 7 6
-  | .ptr => 8
+  | .ptr | .flt _ => 8
+
+/-- The register number of temporary `i` of type `t`. Integer and pointer
+temporaries take the multiples of 3, scratch registers the numbers 1
+modulo 3 (`tmpReg`), and the arguments and floating temporaries share
+the numbers 2 modulo 3, alternately (`paramReg`). So a function with no
+floating temporary keeps the numbers of its temporaries and scratch
+registers; only the argument registers' numbers double (`6 i + 2`). The
+spill area of `spillAll`, which reserves a slot for every number up to
+the highest one used, grows only when an argument register has the
+highest number (a function with many parameters and few temporaries: six
+unused parameters take it from 18 slots to 33). The pipeline runs the
+register allocator (`Regalloc.unit`) before emission. It renames the
+registers, so this numbering does not reach the frames. -/
+def tempId : Sty → Nat → Nat
+  | .int w s, i => 3 * (9 * i + styCode (.int w s))
+  | .ptr, i => 3 * (9 * i + 8)
+  | .flt .f32, i => 12 * i + 5
+  | .flt .f64, i => 12 * i + 11
+
+/-- A temporary's register number is a multiple of 3 (an integer or a
+pointer) or 5 modulo 6 (a floating one). -/
+theorem tempId_mod (t : Sty) (i : Nat) : tempId t i % 3 = 0 ∨ tempId t i % 6 = 5 := by
+  rcases t with ⟨w, s⟩ | _ | f
+  · left; simp only [tempId]; omega
+  · left; simp only [tempId]; omega
+  · right; cases f <;> simp only [tempId] <;> omega
 
 /-- The register of temporary `x` of type `t`. -/
-def tempReg {t : Sty} (x : Temp t) : Mx.VReg := ⟨3 * (9 * x.idx + styCode t)⟩
+def tempReg {t : Sty} (x : Temp t) : Mx.VReg := ⟨tempId t x.idx⟩
 
 /-- The `k`-th scratch register of a tile. -/
 def tmpReg (k : Nat) : Mx.VReg := ⟨3 * k + 1⟩
 
 /-- The register of the `i`-th argument. -/
-def paramReg (i : Nat) : Mx.VReg := ⟨3 * i + 2⟩
+def paramReg (i : Nat) : Mx.VReg := ⟨6 * i + 2⟩
 
 /-- Code, its result operand, and the next free scratch index. -/
 abbrev Tile := List Mx.Instr × Mx.Opnd × Nat
@@ -107,6 +133,62 @@ def aluOf : IntBin → Option Mx.Alu
   | .or => some .or
   | .xor => some .xor
   | .div | .rem => none
+
+/-! ### No floating point (the floats slice)
+
+Selection does not take floating point yet (docs/design/FLOATS.md,
+section 16, step 6): a function it selects has no floating type in its
+signature, parameters, block parameters, call signatures, edge arguments
+or returned values, and no floating operation in its code. (A temporary of
+a floating type that only moves between memory and temporaries would
+select correctly at its width; the types that cross a call or a return
+are the ones the ABI passes in other registers.) -/
+
+/-- No floating operation. -/
+def exprFltFree : {t : Sty} → Expr t → Bool
+  | _, .temp _ => true
+  | _, .const _ | _, .sym _ | _, .slot _ | _, .null => true
+  | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => exprFltFree a && exprFltFree b
+  | _, .un _ a | _, .lnot a | _, .conv a => exprFltFree a
+  | _, .fconst _ | _, .fneg _ | _, .fcmp .. | _, .ftruth _ | _, .itof _ | _, .ftoi _ => false
+
+def aexprFltFree (e : AExpr) : Bool := !e.1.isFlt && exprFltFree e.2
+
+def calleeFltFree : Callee → Bool
+  | .direct _ => true
+  | .indirect p => exprFltFree p
+
+def sigFltFree (sig : Sig) : Bool := sig.params.all (!·.isFlt) && sig.ret.all (!·.isFlt)
+
+/-- An instruction with no floating operation, and a call with no
+floating type in its signature (so none in its arguments or destination,
+which `Instr.sigOk` makes the signature's). -/
+def instrFltFree : Instr → Bool
+  | .set _ e | .load _ e _ => exprFltFree e
+  | .store p v _ | .init p v _ => exprFltFree p && exprFltFree v
+  | .ptrAdd _ p k _ _ => exprFltFree p && exprFltFree k
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprFltFree p && exprFltFree q
+  | .ptrToInt _ p | .ptrTruth _ p => exprFltFree p
+  | .intToPtr _ e => exprFltFree e
+  | .call _ f sig args => calleeFltFree f && sigFltFree sig && args.all (exprFltFree ·.2)
+  | .farith .. | .fconv .. => false
+
+def instFltFree : Cfg.Inst → Bool
+  | .op i => instrFltFree i
+  | .alloc _ | .free _ => true
+
+def edgeFltFree (e : Cfg.Edge) : Bool := e.args.all aexprFltFree
+
+def termFltFree : Cfg.Term → Bool
+  | .jump e => edgeFltFree e
+  | .branch c t f => exprFltFree c && edgeFltFree t && edgeFltFree f
+  | .ret v => v.all aexprFltFree
+  | .trap => true
+
+/-- A function with no floating type or operation. -/
+def funcFltFree (f : Cfg.Func) : Bool :=
+  sigFltFree f.sig && f.params.all (!·.2.isFlt) &&
+    f.blocks.all fun lb => lb.2.params.all (!·.1.isFlt) && lb.2.body.all instFltFree && termFltFree lb.2.term
 
 /-- The tile of a pure expression, with scratch registers from `k`. -/
 def selExpr : {t : Sty} → Expr t → Nat → Tile
@@ -158,6 +240,12 @@ def selExpr : {t : Sty} → Expr t → Nat → Tile
   | _, .sym g, k => ([.lea (tmpReg k) { base := .sym g }], .reg (tmpReg k), k + 1)
   | _, .slot s, k => ([.lea (tmpReg k) { base := .slot s }], .reg (tmpReg k), k + 1)
   | _, .null, k => ([], .imm 0, k)
+  -- The floats slice: selection does not take floating point yet; the
+  -- pipeline refuses a unit with a floating operation before selection
+  -- (`FuncExtra.fltFree`, part of `ShapeExtra`), so these placeholder
+  -- tiles, which compute nothing, are never run on compiled code.
+  | _, .fconst _, k | _, .fneg _, k | _, .fcmp .., k | _, .ftruth _, k | _, .itof _, k | _, .ftoi _, k =>
+      ([], .imm 0, k)
 
 /-- The memory operand of a pointer expression: a symbol or slot address
 directly, otherwise the register holding the pointer. -/
@@ -172,7 +260,7 @@ def selAddr (p : Expr .ptr) (k : Nat) : List Mx.Instr × Mx.Addr × Nat :=
 /-- The signedness of a scalar type's values (pointers: unsigned). -/
 def stySigned : Sty → Bool
   | .int _ s => s
-  | .ptr => false
+  | .ptr | .flt _ => false
 
 /-- Compute a list of expressions into registers, with their widths and
 signedness. -/
@@ -266,6 +354,8 @@ def selInstr : Instr → List Mx.Instr
       let (ip, rp, k₁) := toReg (selExpr p 0)
       let (ia, rs, _) := selArgs args k₁
       ip ++ ia ++ [.callInd rp rs (selDst dst)]
+  -- Not selected yet (see `selExpr`).
+  | .farith .. | .fconv .. => []
 
 /-- The tile of a block instruction: slot lifetimes have no code. -/
 def selInst : Cfg.Inst → List Mx.Instr
@@ -345,7 +435,18 @@ def selFunc (f : Cfg.Func) : Mx.Func :=
 
 end Select
 
-/-- Select one unit. -/
+/-- Select one unit. Total, and correct only for a unit with both of
+`Select.correct`'s premises on the CFG: `Cfg.Ok` (the CFG's own
+well-formedness: every edge to a block of the function, with its arity,
+the entry block, declared slots, parameters matching the signature) and
+`ShapeExtra` (`Proof/Select/Ok.lean`: distinct block parameters and function names,
+declared slots, and `FuncExtra`, which includes having no floating
+operation). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
+pipeline, linearisation gives `Cfg.Ok` (`Linearise.ok`), and the pipeline
+refuses a unit without `ShapeExtra` (`checkLinearised`) before
+selecting. Called directly on a unit without either, `select` may give
+wrong code: a jump to a missing label, or a placeholder for a floating
+operation. -/
 def select (u : Cfg.Unit) : Mx.Unit :=
   { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map Select.selFunc }
 

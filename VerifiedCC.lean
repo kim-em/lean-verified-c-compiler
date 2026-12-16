@@ -145,6 +145,7 @@ import VerifiedCC.Backend.X64.RefLabelTests
 import VerifiedCC.Backend.X64.Mx.SelectTests
 import VerifiedCC.Proof.Select.Exec
 import VerifiedCC.Proof.Select.Ok
+import VerifiedCC.Proof.Select.OkTests
 import VerifiedCC.Proof.Select.Expr
 import VerifiedCC.Proof.Select.Instr
 import VerifiedCC.Proof.Select.Main
@@ -340,6 +341,8 @@ import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsInt128Float
+import VerifiedCC.C.SemTestsLoadClash
+import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup

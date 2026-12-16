@@ -36,6 +36,9 @@ def exprSlots : {t : Sty} → Expr t → List SlotId
   | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => exprSlots a ++ exprSlots b
   | _, .un _ a | _, .lnot a | _, .conv a => exprSlots a
   | _, .slot s => [s]
+  | _, .fconst _ => []
+  | _, .fcmp _ a b => exprSlots a ++ exprSlots b
+  | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => exprSlots a
 
 def argsSlots : List AExpr → List SlotId
   | [] => []
@@ -48,6 +51,8 @@ def instrSlots : Instr → List SlotId
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSlots p ++ exprSlots q
   | .call _ (.direct _) _ args => argsSlots args
   | .call _ (.indirect p) _ args => exprSlots p ++ argsSlots args
+  | .farith _ _ a b => exprSlots a ++ exprSlots b
+  | .fconv _ a => exprSlots a
 
 def instSlots : Cfg.Inst → List SlotId
   | .op i => instrSlots i
@@ -81,6 +86,7 @@ structure FuncShape (f : Cfg.Func) : Prop where
   slots : (f.slots.map (·.id)).Nodup
   paramSlots : ∀ p ∈ f.params, p.1 ∈ f.slots.map (·.id)
   slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)
+  sigNoFlt : sigFltFree f.sig = true
 
 structure Shape (g : Cfg.Unit) : Prop where
   funcs : ∀ f ∈ g.funcs, FuncShape f
@@ -88,29 +94,23 @@ structure Shape (g : Cfg.Unit) : Prop where
 
 /-! ### Registers -/
 
-theorem styCode_lt (t : Sty) : styCode t < 9 := by
-  cases t with
-  | int w s => cases w <;> cases s <;> decide
-  | ptr => decide
-
 theorem nodup_map_of_inj {α β : Type} {f : α → β} {l : List α} (hf : ∀ a b, f a = f b → a = b) (h : l.Nodup) :
     (l.map f).Nodup :=
   h.map f fun a b hab he => hab (hf a b he)
 
-theorem styCode_inj {t t' : Sty} (h : styCode t = styCode t') : t = t' := by
-  rcases t with ⟨w, s⟩ | _ <;> rcases t' with ⟨w', s'⟩ | _ <;>
-    (try cases w) <;> (try cases s) <;> (try cases w') <;> (try cases s') <;> simp_all [styCode]
-
 /-- Temporaries have distinct registers. -/
 theorem tempReg_inj {t t' : Sty} {x : Temp t} {y : Temp t'} (h : tempReg x = tempReg y) :
     (⟨t, x⟩ : ATemp) = ⟨t', y⟩ := by
-  have h' : 3 * (9 * x.idx + styCode t) = 3 * (9 * y.idx + styCode t') := congrArg Mx.VReg.id h
-  have h1 := styCode_lt t
-  have h2 := styCode_lt t'
-  have hi : x.idx = y.idx := by omega
-  have hc : styCode t = styCode t' := by omega
-  obtain rfl := styCode_inj hc
-  cases x; cases y; simp_all
+  have h' : tempId t x.idx = tempId t' y.idx := congrArg Mx.VReg.id h
+  obtain ⟨i⟩ := x
+  obtain ⟨j⟩ := y
+  have hij : i = j ∧ t = t' := by
+    rcases t with ⟨w, s⟩ | _ | f <;> rcases t' with ⟨w', s'⟩ | _ | f' <;>
+      (try cases w) <;> (try cases s) <;> (try cases w') <;> (try cases s') <;> (try cases f) <;>
+      (try cases f') <;> simp only [tempId, styCode, cond_true, cond_false] at h' <;>
+      first | (exact ⟨by omega, rfl⟩) | (exfalso; omega)
+  obtain ⟨rfl, rfl⟩ := hij
+  rfl
 
 /-! ### Selected syntax -/
 
@@ -202,6 +202,7 @@ theorem selExpr_slots {t : Sty} (e : Expr t) (k : Nat) : SlotsIn (selExpr e k).1
   | sym g => exact .single (by simp [Mx.Instr.slots, Mx.Addr.slots])
   | slot s => exact .single (by simp [Mx.Instr.slots, Mx.Addr.slots, exprSlots])
   | null => exact .nil
+  | fconst | fneg | fcmp | ftruth | itof | ftoi => exact .nil
 
 theorem toReg_selExpr_slots {t : Sty} (e : Expr t) (k : Nat) : SlotsIn (toReg (selExpr e k)).1 (exprSlots e) :=
   toReg_slots (selExpr_slots e k) (selExpr_noMem e k)
@@ -294,6 +295,7 @@ theorem selInstr_slots (i : Instr) : SlotsIn (selInstr i) (instrSlots i) := by
           simp only [selInstr, instrSlots]
           exact (((toReg_selExpr_slots p 0).mono sub_l).append ((selArgs_slots args _).mono sub_r)).append
             (.single (by simp [Mx.Instr.slots]))
+  | farith | fconv => exact .nil
 
 theorem selTerm_slots (t : Cfg.Term) :
     SlotsIn (selTerm t).1 (termSlots t) ∧ (selTerm t).2.slots = [] := by
@@ -426,6 +428,7 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc f).Ok where
       subst hs
       exact h.paramSlots _ (List.fst_mem_of_mem_zipIdx hi)
     · exact h.slotRefs _ hb s (selBlock_slots b s hs)
+  sigNoFlt := by simpa [selFunc, sigFltFree] using h.sigNoFlt
 
 /-- Selection keeps every function's name, signature and slots, and the
 unit's target, globals and declarations. -/
@@ -482,6 +485,8 @@ structure FuncExtra (f : Cfg.Func) : Prop where
   insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtra i = true
   terms : ∀ lb ∈ f.blocks, termExtra lb.2.term = true
   params : ∀ p ∈ f.params, paramOkB f p = true
+  /-- No floating point (selection does not take it yet). -/
+  fltFree : funcFltFree f = true
 
 /-- What selection needs beyond `Cfg.Ok`: for `Shape` (distinct block
 parameters, declared slot references, distinct function names), and for
@@ -495,15 +500,50 @@ structure ShapeExtra (g : Cfg.Unit) : Prop where
 
 /-- Decide `FuncExtra`. -/
 def FuncExtra.check (f : Cfg.Func) : Bool :=
-  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f)
+  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f) &&
+    funcFltFree f
 
 theorem FuncExtra.check_iff (f : Cfg.Func) : FuncExtra.check f = true ↔ FuncExtra f := by
   simp only [FuncExtra.check, Bool.and_eq_true, List.all_eq_true]
   constructor
-  · rintro ⟨h1, h2⟩
-    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2⟩
-  · rintro ⟨h1, h2, h3⟩
-    exact ⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩
+  · rintro ⟨⟨h1, h2⟩, h4⟩
+    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2, h4⟩
+  · rintro ⟨h1, h2, h3, h4⟩
+    exact ⟨⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩, h4⟩
+
+theorem FuncExtra.inst_fltFree {f : Cfg.Func} (h : FuncExtra f) {lb}
+    (hlb : lb ∈ f.blocks) {i : Cfg.Inst} (hi : i ∈ lb.2.body) : instFltFree i = true := by
+  have := h.fltFree
+  simp only [funcFltFree, Bool.and_eq_true, List.all_eq_true] at this
+  exact (this.2 lb hlb).1.2 i hi
+
+theorem FuncExtra.term_fltFree {f : Cfg.Func} (h : FuncExtra f) {lb}
+    (hlb : lb ∈ f.blocks) : termFltFree lb.2.term = true := by
+  have := h.fltFree
+  simp only [funcFltFree, Bool.and_eq_true, List.all_eq_true] at this
+  exact (this.2 lb hlb).2
+
+theorem FuncExtra.params_fltFree {f : Cfg.Func} (h : FuncExtra f) : f.params.all (!·.2.isFlt) = true := by
+  have := h.fltFree
+  simp only [funcFltFree, Bool.and_eq_true] at this
+  exact this.1.2
+
+theorem FuncExtra.ret_fltFree {f : Cfg.Func} (h : FuncExtra f) {t : Sty} (ht : f.sig.ret = some t) :
+    t.isFlt = false := by
+  have := h.fltFree
+  simp only [funcFltFree, sigFltFree, Bool.and_eq_true, ht, Option.all_some, Bool.not_eq_true'] at this
+  exact this.1.1.2
+
+/-- Arguments of types with no floating type, and no floating operation. -/
+theorem args_fltFree : ∀ {args : List AExpr} {ps : List Sty}, args.map (·.1) = ps → ps.all (!·.isFlt) = true →
+    args.all (exprFltFree ·.2) = true → args.all aexprFltFree = true
+  | [], _, _, _, _ => rfl
+  | a :: args, _ :: ps, ht, hp, he => by
+      simp only [List.map_cons, List.cons.injEq] at ht
+      simp only [List.all_cons, Bool.and_eq_true] at hp he ⊢
+      refine ⟨?_, args_fltFree ht.2 hp.2 he.2⟩
+      simp only [aexprFltFree, Bool.and_eq_true, ht.1, hp.1, he.1, and_self]
+  | _ :: _, [], ht, _, _ => by simp at ht
 
 /-- Decide `ShapeExtra`. -/
 def ShapeExtra.check (g : Cfg.Unit) : Bool :=
@@ -549,7 +589,11 @@ theorem Shape.of_ok {g : Cfg.Unit} (h : Cfg.Ok g) (hx : ShapeExtra g) : Shape g 
       sig := ok.sig
       slots := ok.slotIds
       paramSlots := ok.params
-      slotRefs := hx.slotRefs f hf }
+      slotRefs := hx.slotRefs f hf
+      sigNoFlt := by
+        have := (hx.funcs f hf).fltFree
+        simp only [funcFltFree, Bool.and_eq_true] at this
+        exact this.1.1 }
   names := hx.names
 
 /-- `Cfg.Ok`, with `ShapeExtra`, gives well-formed `Mx`. -/

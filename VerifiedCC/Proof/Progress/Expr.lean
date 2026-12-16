@@ -78,6 +78,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
   | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr => exact .val
+  | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
   cases h with
@@ -122,6 +123,14 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
     exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans ((conv_pres hc).trans (store_pres hs)))
   | loadNullptr _ _ hl => exact load_pres hl
   | assignNullptr _ _ _ _ hs => exact store_pres hs
+  | bfLoad _ _ _ hr => exact (commit_pres _ _ _).trans (bfRead_pres hr)
+  | bfAssign _ _ _ _ _ _ hw => exact (commit_pres _ _ _).trans (bfWrite_pres hw)
+  | bfAssignIndet _ _ _ _ _ _ _ hw => exact (commit_pres _ _ _).trans (bfWrite_pres hw)
+  | bfCompound _ _ _ _ _ hr hc₁ _ _ hc₂ hw =>
+    exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (bfWrite_pres hw))))
+  | bfIncDec _ _ _ _ _ _ _ hr _ hw => exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans (bfWrite_pres hw))
+  | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw =>
+    exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (bfWrite_pres hw))))
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses
@@ -226,6 +235,20 @@ theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr :
   | @kid n => cases n <;> simp_all [NotLv]
   | seqd => trivial
 
+theorem plugRed_GR {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : GR L a e) :
+    GR L a r ∧ (GR L a r' → GR L a e') := by
+  unfold PlugRed at h
+  split at h
+  · exact plugRet_GR h he
+  · exact plug_GR h he
+
+theorem plugRed_notLv {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
+    NotLv e' := by
+  unfold PlugRed at h
+  split at h
+  · exact plugRet_notLv h he hr
+  · exact plug_notLv h he hr
+
 /-! ### Progress -/
 
 /-- A call with no floating argument or result is not outside the
@@ -306,10 +329,12 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
   rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, ha, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩
   · obtain ⟨e', hp⟩ := hr r''
+    obtain ⟨_, hp⟩ := hp.plugRed
     exact ⟨_, _, .exprStep hx hp hred⟩
   · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ r m r'' m'
     · obtain ⟨r'', m', hred⟩ := hred
       obtain ⟨e', hp⟩ := hr r''
+      obtain ⟨_, hp⟩ := hp.plugRed
       exact ⟨_, _, .exprStep hx hp hred⟩
     · obtain ⟨e', hp⟩ := hr r
       exact ⟨_, _, .exprUB hp hin hred⟩

@@ -233,6 +233,8 @@ theorem Cfg.OfAbi.ext {m m' : Mem} {t a v} (h : Cfg.OfAbi m t a m' v) : Cfg.OfAb
   cases h with
   | int => exact .int
   | ptr h1 => exact .ptr (h1.ext d)
+  | f32 => exact .f32
+  | f64 => exact .f64
 
 theorem Cfg.OfAbiList.ext {m m' : Mem} {ts as vs} (h : Cfg.OfAbiList m ts as m' vs) :
     Cfg.OfAbiList (m.withExt d) ts as (m'.withExt d) vs := by
@@ -250,6 +252,8 @@ theorem Cfg.ToAbi.ext {m m' : Mem} {t v a} (h : Cfg.ToAbi m t v m' a) : Cfg.ToAb
   cases h with
   | int => exact .int
   | ptr h1 h2 => exact .ptr h1 (h2.ext d)
+  | f32 => exact .f32
+  | f64 => exact .f64
 
 theorem Cfg.ToAbiList.ext {m m' : Mem} {vs as} (h : Cfg.ToAbiList m vs m' as) :
     Cfg.ToAbiList (m.withExt d) vs (m'.withExt d) as := by
@@ -262,7 +266,8 @@ theorem Cfg.ToAbiRet.ext {m m' : Mem} {t v a} (h : Cfg.ToAbiRet m t v m' a) :
   cases h with
   | void => exact .void
   | val h1 => exact .val (h1.ext d)
-  | missing => exact .missing
+  | missing h => exact .missing h
+  | missingFlt => exact .missingFlt
 
 theorem BindParams.ext {decls σ m ps vs σ' m' bs} (h : BindParams decls σ m ps vs σ' m' bs) :
     BindParams decls σ (m.withExt d) ps vs σ' (m'.withExt d) bs := by

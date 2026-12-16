@@ -32,10 +32,14 @@ def RegsOn (S : List (Nat × Sty)) (θ : TempVals) (ρ : Regs) : Prop :=
 def ofW : {t : Sty} → BitVec (width t).n → BitVec t.width
   | .int _ _, v => v
   | .ptr, v => v
+  | .flt .f32, v => v
+  | .flt .f64, v => v
 
 theorem toW_ofW : ∀ {t : Sty} (v : BitVec (width t).n), toW (ofW v) = v
   | .int _ _, _ => rfl
   | .ptr, _ => rfl
+  | .flt .f32, _ => rfl
+  | .flt .f64, _ => rfl
 
 /-- Two flat temporary files agree on `S`. -/
 def Agree (S : List (Nat × Sty)) (e₁ e₂ : FTemps) : Prop := ∀ i t, (i, t) ∈ S → e₁ t i = e₂ t i
@@ -123,6 +127,14 @@ theorem feval_congr (sym : SymRef → Option Nat) (slot : SlotId → Option Nat)
   | un op a ih => intro h; simp only [Expr.feval]; rw [ih fun p hp => h p (by simp [Expr.temps, hp])]
   | lnot a ih => intro h; simp only [Expr.feval]; rw [ih fun p hp => h p (by simp [Expr.temps, hp])]
   | conv a ih => intro h; simp only [Expr.feval]; rw [ih fun p hp => h p (by simp [Expr.temps, hp])]
+  | fconst => intro _; rfl
+  | fneg a ih => intro h; simp only [Expr.feval]; rw [ih fun p hp => h p (by simp [Expr.temps, hp])]
+  | fcmp op a b iha ihb =>
+      intro h; simp only [Expr.feval]
+      rw [iha fun p hp => h p (by simp [Expr.temps, hp]), ihb fun p hp => h p (by simp [Expr.temps, hp])]
+  | ftruth a ih => intro h; simp only [Expr.feval]; rw [ih fun p hp => h p (by simp [Expr.temps, hp])]
+  | itof a ih => intro h; simp only [Expr.feval]; rw [ih fun p hp => h p (by simp [Expr.temps, hp])]
+  | ftoi a ih => intro h; simp only [Expr.feval]; rw [ih fun p hp => h p (by simp [Expr.temps, hp])]
 
 section Congr
 
@@ -240,6 +252,21 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
       eval_congr hA (e := s) (fun r hr => hS r (by simp [Instr.temps, hr])), hv, hw,
       Option.bind_eq_bind, Option.bind_some, hm]; rfl
   | call => simp [Cfg.FAct.instr] at h
+  | farith x op p q =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, w, hw, rfl, rfl⟩ := h
+    refine ⟨_, ?_, hA.set x _⟩
+    simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun r hr => hS r (by simp [Instr.temps, hr])),
+      eval_congr hA (e := q) (fun r hr => hS r (by simp [Instr.temps, hr])), hv, hw,
+      Option.bind_eq_bind, Option.bind_some]; rfl
+  | fconv x p =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, rfl, rfl⟩ := h
+    refine ⟨_, ?_, hA.set x _⟩
+    simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun r hr => hS r (by simp [Instr.temps, hr])), hv,
+      Option.bind_eq_bind, Option.bind_some]; rfl
 
 end Congr
 
@@ -266,15 +293,15 @@ section Tiles
 variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem} {S : List (Nat × Sty)}
 
 theorem exprTile_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {t : Sty} {e : Expr t} {v : BitVec t.width}
-    (hS : ∀ p ∈ e.temps, p ∈ S) (he : fa.eval FL e = some v) (k : Nat) :
+    (hS : ∀ p ∈ e.temps, p ∈ S) (he : fa.eval FL e = some v) (hef : exprFltFree e = true) (k : Nat) :
     TileOK P FL R a m (selExpr e k) k (width t) (toW v) :=
-  exprTile h.merged ((eval_congr (mergeT_agree S fa.temps a.regs) hS).trans he) k
+  exprTile h.merged ((eval_congr (mergeT_agree S fa.temps a.regs) hS).trans he) hef k
 
 theorem selInstr_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr) (hS : ∀ p ∈ i.temps, p ∈ S)
-    (hs : ScaleOk i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
+    (hs : ScaleOk i) (hff : instrFltFree i = true) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
     ∃ ρ', execs P FL R a m (selInstr i) = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := instr_congr (mergeT_agree S fa.temps a.regs) hS hi
-  obtain ⟨ρ', he, hh⟩ := selInstr_flat h.merged i hs hi'
+  obtain ⟨ρ', he, hh⟩ := selInstr_flat h.merged i hs hff hi'
   exact ⟨ρ', he, hh.regsOn_of_agree hA⟩
 
 end Tiles

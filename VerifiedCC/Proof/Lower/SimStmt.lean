@@ -34,6 +34,7 @@ theorem retVal_void : ∀ rt, RetVal rt .void
   | none => rfl
   | some (.int _ _) => by simp [RetVal, TyOK]
   | some .ptr => by simp [RetVal, TyOK]
+  | some (.flt _) => by simp [RetVal, TyOK]
 
 /-- One silent C step. -/
 theorem cstar1 {s s₁ : C.State} {log : List C.Event} (h : C.Step (srcL ps) E log s none s₁) :

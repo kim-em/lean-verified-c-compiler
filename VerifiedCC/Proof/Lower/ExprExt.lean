@@ -123,6 +123,8 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     rw [update_ext, commit_ext, commit_ext]
     exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8
   | copyZero h1 h2 h3 h4 h5 h6 => exact .copyZero h1 h2 (h3.ext d) (h4.ext d) h5 h6
+  | farith h1 h2 h3 => exact .farith h1 h2 h3
+  | fconv h1 h2 => exact .fconv h1 h2
 
 /-- The lowered memory's instruction step, from the C memory equal to it
 but for `extDefs`. -/

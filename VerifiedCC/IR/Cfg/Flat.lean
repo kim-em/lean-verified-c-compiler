@@ -204,13 +204,25 @@ def resolveCallee (gs : List Unit) (FL : FlatLayout) (a : FAct) : Callee → Opt
   | .indirect p => (a.eval FL p).bind fun v =>
       ((symsOf gs).find? fun (s, _) => isFuncSym gs s && FL.symAddr s == some v.toNat).map (·.1)
 
-/-- A flat value as an ABI value. -/
-def FVal.abi (v : FVal) : C.AbiVal := .mk v.1.width v.2
+/-- A flat value as an ABI value: of class SSE for a floating value
+(`Cfg.ToAbi.f32`, `f64`), else INTEGER. -/
+def FVal.abi : FVal → C.AbiVal
+  | ⟨.flt f, v⟩ => .sse f.bits v
+  | v => .mk v.1.width v.2
 
-/-- An ABI value as a flat value of type `t`, if it has `t`'s width. -/
-def ofAbi (t : Sty) : C.AbiVal → Option (BitVec t.width)
-  | .mk w v => if h : w = t.width then some (h ▸ v) else none
-  | .sse .. => none
+theorem FVal.abi_nf {t : Sty} (h : t.isFlt = false) (v : BitVec t.width) :
+    FVal.abi ⟨t, v⟩ = .mk t.width v := by
+  cases t with
+  | flt => cases h
+  | _ => rfl
+
+/-- An ABI value as a flat value of type `t`, if it has `t`'s class and
+width. -/
+def ofAbi : (t : Sty) → C.AbiVal → Option (BitVec t.width)
+  | .int w s, .mk n v => if h : n = (Sty.int w s).width then some (h ▸ v) else none
+  | .ptr, .mk n v => if h : n = Sty.ptr.width then some (h ▸ v) else none
+  | .flt f, .sse n v => if h : n = (Sty.flt f).width then some (h ▸ v) else none
+  | _, _ => none
 
 def ofAbiList : List Sty → List C.AbiVal → Option (List FVal)
   | [], [] => some []
@@ -351,6 +363,13 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let m' ← copyBytes R W dv sv n m
       pure (a.temps, m')
   | .call .. => none
+  | @Instr.farith f x op p q => do
+      let v ← a.eval FL p
+      let w ← a.eval FL q
+      pure (a.temps.set x (farithBits op f v w), m)
+  | @Instr.fconv f f' x p => do
+      let v ← a.eval FL p
+      pure (a.temps.set x (fconvBits f f' v), m)
 
 /-! ### States and steps -/
 
