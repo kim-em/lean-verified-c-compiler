@@ -61,7 +61,9 @@ Inputs:
   (`docs/AST.md`, *Atomic operations*, *Static and thread storage*; its
   PLAN.md on threads and atomics), `lean-verified-asm` `076f3f988`
   (PLAN.md, *Atomics*, *Thread-local access*; STATUS.md), Kraken (the
-  fork, as `lean-verified-asm` pins it) `775e797c4` (`Kraken/Effects.lean`,
+  fork) `775e797c4`, **this repository's own pin**, which wins over the
+  `e250fa0bb` that `lean-verified-asm` `076f3f988` pins, since Lake
+  takes one revision per package (`docs/TOOLCHAIN.md`) (`Kraken/Effects.lean`,
   `Kraken/X64/Syntax.lean`, `Kraken/X64/Semantics.lean`: `Instr.regular
   … lock`, `MachineData.load`/`store`, `xchg`, `xadd`, `cmpxchg`,
   `mfence`, `fsBase`).
@@ -326,6 +328,16 @@ anyway; section 5.3 and 7.2 give the argument.
    do for unsequenced accesses. Tests (8) cover
    both cases. The alternative, per-object locations from effective
    types, is decision D12.
+12. **`atomic_init` is a relaxed atomic store (strengthening).**
+   7.17.2.2p3: initialisation "does not avoid data races; concurrent
+   access to the variable being initialized, even via an atomic
+   operation, constitutes a data race". GCC 11's `<stdatomic.h>` and the
+   frontend both make it a relaxed store (3.2). Reading it as one finds
+   fewer races than C17, so it is more defined, and it restricts only
+   the compiler, which compiles it as a relaxed store anyway. A program
+   that races with its own initialisation is then defined, its loads
+   reading the initial value or the stored one. Treating it as a
+   non-atomic store instead is decision D13 (b), which needs R10.
 13. **`libatomic` operations on an object whose placement mixes paths
    are undefined (restriction).** An object inside an aligned 16-byte
    word, in no aligned word of at most 8 bytes and not the whole
@@ -360,20 +372,15 @@ anyway; section 5.3 and 7.2 give the argument.
    enters the semantics as a `seq_cst` fence. A stronger order only adds
    happens-before edges, so this finds fewer races and is more defined
    than C17, and it restricts only the compiler, which emits the
-   `seq_cst` code. A driver-level test checks that a runtime relaxed
-   fence becomes a `seq_cst` fence in the AST, and that the litmus
-   expectation for it is the `seq_cst` one.
-12. **`atomic_init` is a relaxed atomic store (strengthening).**
-   7.17.2.2p3: initialisation "does not avoid data races; concurrent
-   access to the variable being initialized, even via an atomic
-   operation, constitutes a data race". GCC 11's `<stdatomic.h>` and the
-   frontend both make it a relaxed store (3.2). Reading it as one finds
-   fewer races than C17, so it is more defined, and it restricts only
-   the compiler, which compiles it as a relaxed store anyway. A program
-   that races with its own initialisation is then defined, its loads
-   reading the initial value or the stored one. Treating it as a
-   non-atomic store instead is decision D13 (b), which needs R10.
-
+   `seq_cst` code. The frontend replaces the order **before** checking
+   it, so an invalid runtime order is replaced too:
+   `atomic_flag_clear_explicit` with a runtime `memory_order_acquire`,
+   which 7.17.8.2p2 forbids, becomes a valid `seq_cst` clear. That is a
+   separate departure, of the same kind: it defines what C17 leaves
+   undefined. A driver-level test checks that a runtime relaxed fence
+   becomes a `seq_cst` fence in the AST, with the `seq_cst` litmus
+   expectation, and that a runtime-acquire flag clear is accepted as a
+   `seq_cst` clear.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -703,8 +710,12 @@ thread is started". So:
   registers, on the acting thread, a block of `n` bytes at `a` inside
   that thread's own TLS area, shared with the program. It is the one
   allocation allowed inside a reserved TLS area, and only the owning
-  thread's (2.4). The block lives until the thread ends, and a later
-  call returns the same block. A test has two threads each set and
+  thread's (2.4). The block is created with the bytes the slot holds
+  at that point, so a value the library wrote there before (an
+  `ERANGE` from an earlier `strtol`) is what the program reads first.
+  It lives until the thread ends, and a later call returns the same
+  block. A test overflows `strtol` before the first `errno` access and
+  checks that the first read sees `ERANGE`. A test has two threads each set and
   read `errno` through `__errno_location`, and checks they see their own
   values;
 - a use of a thread-local name resolves through the current thread's
@@ -795,8 +806,14 @@ stack or TLS area, with no `EnvOp` for the source to match. The
 concurrent target's privacy predicate, `Tso.Private`, therefore also
 excludes every live thread's stack (all of it, except the free part
 below the acting thread's own bound, as now), its guard page, which the
-environment may not map, and its TLS area, as `Open.Private` already
-excludes the initial stack's guard. So a stack probe on any thread still
+environment may not map, and the program-visible part of its TLS area (the
+units' thread-local instances and the blocks registered with
+`tlsShare`), as `Open.Private` already excludes the initial stack's
+guard. The rest of a thread's TLS area belongs to the library: glibc
+writes `errno` there (when `strtol` overflows, say) before the program
+ever asks for it. That part is private to the environment **acting on
+that thread**, which may write it silently, as `Scribble` allows for
+private bytes; no other thread's environment step may touch it. So a stack probe on any thread still
 hits an unmapped guard and gives the exhaustion fault. A test runs an unrelated foreign call on one thread and
 checks that another thread's live locals and TLS are unchanged.
 
@@ -913,7 +930,14 @@ neither `release` nor `acq_rel` and no stronger than its success order
 failed precondition is the program's undefined behaviour (`wrong`), as
 for any external call (`Contract.pre`), not the environment's. Tests:
 a runtime `memory_order_release` load, and a runtime failure order
-stronger than the success order. On the target, such
+stronger than the success order. **A compare-exchange through the
+helper needs a writable object too**, as restriction 1.2.7 requires
+of the inline one: a runtime-order compare-exchange can reach
+`libatomic` after a cast removes `const`, and the helper's
+`lock cmpxchg` can fault on a read-only word even when the comparison
+fails. The helper contract's precondition requires write permission on
+the object whatever the outcome, and a regression makes a helper
+compare-exchange fail on a `const` object and expects `wrong`. On the target, such
 an operation is indivisible too. Whether it drains the buffer depends
 on the path the helper takes, by size and alignment (5.2: the word
 path is inline instructions on a containing word, the lock path takes
@@ -1883,11 +1907,22 @@ Steps:
     locked instruction, so, as for a failed `lock cmpxchg` (7.1), they
     are not accesses for race detection. **A naturally aligned 16-byte object takes a
     path the helper selects at run time from the CPU's features.** The
-    model fixes one: **the processor enumerates both AVX and
-    `CMPXCHG16B`**, a premise recorded in `docs/TRUST.md` (the bench
-    machine has both). On it, `__atomic_load_16` is a plain `vmovdqa`
-    with no drain, indivisible by SDM 11.1.1 (5.4), and the other
-    16-byte operations are `lock cmpxchg16b`, which drains. The other
+    model fixes one: **the helpers resolve to their `vmovdqa` and
+    `lock cmpxchg16b` paths**. Two CPUID bits are not enough: the
+    pinned resolver also checks the vendor string, and clears the AVX
+    bit it dispatches on unless the vendor is Intel or AMD, and AVX
+    must be enabled by the operating system. So the premise, recorded
+    in `docs/TRUST.md`, is the resolved path itself, and the hardware
+    harness checks it at startup (the bench machine takes it). On it, `__atomic_load_16` is a plain `vmovdqa`
+    with no drain, indivisible by SDM 11.1.1 (5.4), and the
+    read-modify-writes and compare-exchanges are `lock cmpxchg16b`,
+    which drains. **`__atomic_store_16` is `vmovdqa` followed by
+    `mfence`.** The store can reach memory before the fence executes,
+    so it is not a locked instruction. The model appends the write to
+    the buffer and then drains the buffer, both within the helper's
+    environment step (5.2: no other thread steps inside a list). Its
+    linearisation point, in S for a `seq_cst` store (7.2), is that
+    drain. The other
     dispatch paths are outside the theorem, and the premise keeps out
     two faults they have on supported programs: without AVX the load
     is a `lock cmpxchg16b`, which needs writable memory and so faults on
@@ -2276,10 +2311,21 @@ frontend emits when it cannot fold the question. Its contract makes no
 memory operation and returns the pinned runtime's answer, a function of
 the size and of the address's alignment, so repeated queries agree.
 C17's guarantee is about types (7.17.5.1p3: "the result of the lock-free
-query shall be consistent for all pointers of the same type"), and every object of an `_Atomic` type has that
-type's alignment, so the address-sensitive GNU query gives one answer
-per type for them. A test queries one type through the runtime twice,
-with two objects. Without it,
+query shall be consistent for all pointers of the same type"). The GNU
+query is address-sensitive, and alignment does not settle it: a type's
+alignment is only a minimum, so a 3-byte `_Atomic` structure can sit at
+offset 0 of an aligned word (word path, lock-free) or at offset 15
+(lock path, not lock-free), and the pinned runtime answers true and
+false for elements 0 and 5 of a 16-byte-aligned array of them. **For
+sizes other than 1, 2, 4, 8 and 16 the runtime does not meet
+7.17.5.1p3**, and the semantics follows the runtime: the contract
+returns its address-sensitive answer. That is a documented departure
+of the environment, recorded in `docs/TRUST.md`, and a program that
+relies on C17's consistency for such a type is outside what the
+runtime gives. For the sizes 1, 2, 4, 8 and 16 the answer depends on
+the type alone. A test queries two elements of that array (offsets 0
+and 15) and expects the runtime's two answers, and another queries an
+`_Atomic int` twice. Without it,
 `E` could give those entry points `Contract.any`.
 
 **`Tso.MainTls L s₀`** is the initial thread's counterpart of the
@@ -2373,8 +2419,18 @@ once, which the per-thread proofs plug into:
    per-thread simulation must also show that, between two consecutive
    sync events, the target's accesses to shared memory are covered by
    the source's: target writes ⊆ source writes, target reads ⊆ source
-   reads ∪ source writes. Accesses to memory the thread has not shared
-   (unexposed stack slots, spills) are not counted. Sync events must
+   reads ∪ source writes. Accesses to memory **no other thread can reach**
+   are not counted: spills, and stack slots whose address no other
+   thread can obtain. Reachability here is cross-thread, not exposure
+   to foreign code: a thread that release-stores `&local` into an atomic
+   pointer makes `local` reachable by any compiled thread that can read
+   that history entry, though `local` is not exposed. So the private
+   part of a thread's memory is what is unreachable from every other
+   thread's roots (registers, stack, TLS), from shared memory, and from
+   the pointers in every readable history entry, as the sharing closure
+   computes it, and the footprint obligation counts every access to the
+   rest. A test publishes an unexposed local through an atomic pointer,
+   has a worker write it, joins, and reads the worker's value. Sync events must
    match exactly (same order, location, width, value and memory order,
    or a stronger order where the pass strengthens). This is a
    strengthening of the simulation relation each pass already proves,
