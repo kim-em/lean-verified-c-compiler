@@ -584,7 +584,7 @@ theorem vol_add_volatile_rhs_trace (E : EnvSpec) (log : List Event) (a : Act) (k
       [wEv, rdEv, .vol true 20 (.mk 32 7)]
       (.expr (.val (.int 7) [rdW, rd, wr]) .discard k a [] m', log ++ [wEv, rdEv, .vol true 20 (.mk 32 7)]) := by
   have hw : VolStep L wload (mem 8 seven) wEv (.val (.int 0) [rdW]) (mem 8 seven) :=
-    .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl (.mk resolve0 rfl decode0)
+    .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl (.mk resolve0 rfl decode0) (by simp [WriteClash])
       (reveal16 (off := 0)) (.int rfl)
   have h₁ : (openLTS L E).step (.expr vaddW .discard k a [] (mem 8 seven), log) (some wEv)
       (.expr (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) .discard k a [] (mem 8 seven),
