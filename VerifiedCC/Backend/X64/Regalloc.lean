@@ -93,10 +93,6 @@ def addEdge (m : Std.HashMap Nat (List VReg)) (a b : VReg) : Std.HashMap Nat (Li
   let m := m.insert a.id (b :: m.getD a.id [])
   m.insert b.id (a :: m.getD b.id [])
 
-/-- The adjacency of a list of pairs, by register identifier. -/
-def adjOf (ps : List (VReg × VReg)) : Std.HashMap Nat (List VReg) :=
-  ps.foldl (fun m p => addEdge m p.1 p.2) {}
-
 /-- The neighbours of `v`. -/
 def nbrs (adj : Std.HashMap Nat (List VReg)) (v : VReg) : List VReg := adj.getD v.id []
 
@@ -123,24 +119,160 @@ theorem symm_addEdge {m : Std.HashMap Nat (List VReg)} (hs : Symm m) (a b : VReg
   · exact mem_nbrs_addEdge.mpr (Or.inl ⟨rfl, VReg.eq_of_id h⟩)
   · exact nbrs_addEdge_mono (hs x y h)
 
-theorem adjOf_foldl {ps : List (VReg × VReg)} {m : Std.HashMap Nat (List VReg)} :
-    (Symm m → Symm (ps.foldl (fun m p => addEdge m p.1 p.2) m)) ∧
-    (∀ v w, w ∈ nbrs m v → w ∈ nbrs (ps.foldl (fun m p => addEdge m p.1 p.2) m) v) ∧
-    (∀ p ∈ ps, p.2 ∈ nbrs (ps.foldl (fun m p => addEdge m p.1 p.2) m) p.1) := by
-  induction ps generalizing m with
-  | nil => simp
-  | cons q qs ih =>
-    simp only [List.foldl_cons, List.mem_cons]
-    refine ⟨fun hs => ih.1 (symm_addEdge hs _ _), fun v w h => ih.2.1 v w (nbrs_addEdge_mono h), ?_⟩
-    rintro p (rfl | hp)
-    · exact ih.2.1 _ _ (mem_nbrs_addEdge.mpr (Or.inl ⟨rfl, rfl⟩))
+/-! ### The interference graph, built without repetitions
+
+The pairs (`funcPairs`) are the specification; the allocator does not
+materialise them. It folds each instruction's pairs into the graph as
+the backward scan produces them (`scanIG`, `funcIG`), and adds an edge
+only the first time its two registers meet (`IG.seen`): a scratch
+register redefined `N` times while `K` registers stay live gives `K`
+edges, not `N × K` pairs. `IG.verts` lists every register with an edge,
+for the colouring order. -/
+
+/-- The graph under construction. -/
+structure IG where
+  adj : Std.HashMap Nat (List VReg) := {}
+  seen : Std.HashSet (Nat × Nat) := {}
+  verts : List VReg := []
+
+/-- The key of an unordered pair of registers. -/
+def key (a b : VReg) : Nat × Nat := if a.id ≤ b.id then (a.id, b.id) else (b.id, a.id)
+
+theorem key_comm (a b : VReg) : key a b = key b a := by
+  unfold key; by_cases h : a.id ≤ b.id <;> by_cases h' : b.id ≤ a.id <;> simp [h, h'] <;> omega
+
+theorem key_eq {a b c d : VReg} (h : key a b = key c d) : (a = c ∧ b = d) ∨ (a = d ∧ b = c) := by
+  unfold key at h
+  split at h <;> split at h <;> simp only [Prod.mk.injEq] at h <;>
+    first
+    | exact .inl ⟨VReg.eq_of_id h.1, VReg.eq_of_id h.2⟩
+    | exact .inr ⟨VReg.eq_of_id h.1, VReg.eq_of_id h.2⟩
+    | exact .inr ⟨VReg.eq_of_id h.2, VReg.eq_of_id h.1⟩
+    | exact .inl ⟨VReg.eq_of_id h.2, VReg.eq_of_id h.1⟩
+
+/-- Add the edge `a`–`b`, unless it is there. -/
+def IG.add (g : IG) (a b : VReg) : IG :=
+  if g.seen.contains (key a b) then g
+  else { adj := addEdge g.adj a b, seen := g.seen.insert (key a b), verts := a :: b :: g.verts }
+
+/-- What the construction keeps: the adjacency is symmetric, a seen pair
+is an edge, and an edge's ends are listed. -/
+structure IG.Inv (g : IG) : Prop where
+  symm : Symm g.adj
+  seen : ∀ a b, g.seen.contains (key a b) = true → b ∈ nbrs g.adj a
+  verts : ∀ a b, b ∈ nbrs g.adj a → a ∈ g.verts ∧ b ∈ g.verts
+
+theorem IG.inv_empty : IG.Inv {} where
+  symm a b h := by simp [nbrs] at h
+  seen a b h := by simp at h
+  verts a b h := by simp [nbrs] at h
+
+theorem IG.add_mono {g : IG} {a b v w : VReg} (h : w ∈ nbrs g.adj v) : w ∈ nbrs (g.add a b).adj v := by
+  unfold IG.add; split
+  · exact h
+  · exact nbrs_addEdge_mono h
+
+theorem IG.add_inv {g : IG} (hg : g.Inv) (a b : VReg) : (g.add a b).Inv := by
+  unfold IG.add; split
+  · exact hg
+  · refine ⟨symm_addEdge hg.symm a b, fun x y hxy => ?_, fun x y hxy => ?_⟩
+    · simp only [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq] at hxy
+      rcases hxy with e | e
+      · rcases key_eq e.symm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · exact mem_nbrs_addEdge.mpr (.inl ⟨rfl, rfl⟩)
+        · exact mem_nbrs_addEdge.mpr (.inr (.inl ⟨rfl, rfl⟩))
+      · exact nbrs_addEdge_mono (hg.seen x y e)
+    · simp only [List.mem_cons]
+      rcases mem_nbrs_addEdge.mp hxy with ⟨h, rfl⟩ | ⟨h, rfl⟩ | h
+      · exact ⟨.inl (VReg.eq_of_id h), .inr (.inl rfl)⟩
+      · exact ⟨.inr (.inl (VReg.eq_of_id h)), .inl rfl⟩
+      · exact ⟨.inr (.inr (hg.verts x y h).1), .inr (.inr (hg.verts x y h).2)⟩
+
+theorem IG.add_mem {g : IG} (hg : g.Inv) (a b : VReg) : b ∈ nbrs (g.add a b).adj a := by
+  unfold IG.add; split
+  · rename_i h; exact hg.seen a b h
+  · exact mem_nbrs_addEdge.mpr (.inl ⟨rfl, rfl⟩)
+
+/-- Add every pair of `ps`. -/
+def IG.addAll (g : IG) (ps : List (VReg × VReg)) : IG := ps.foldl (fun g p => g.add p.1 p.2) g
+
+theorem IG.addAll_spec : ∀ (ps : List (VReg × VReg)) {g : IG}, g.Inv →
+    (g.addAll ps).Inv ∧ (∀ v w, w ∈ nbrs g.adj v → w ∈ nbrs (g.addAll ps).adj v) ∧
+      ∀ p ∈ ps, p.2 ∈ nbrs (g.addAll ps).adj p.1
+  | [], _, hg => ⟨hg, fun _ _ h => h, by simp⟩
+  | q :: qs, g, hg => by
+    have ih := IG.addAll_spec qs (IG.add_inv hg q.1 q.2)
+    refine ⟨ih.1, fun v w h => ih.2.1 v w (IG.add_mono h), fun p hp => ?_⟩
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact ih.2.1 _ _ (IG.add_mem hg _ _)
     · exact ih.2.2 p hp
 
-theorem adjOf_symm (ps : List (VReg × VReg)) : Symm (adjOf ps) :=
-  adjOf_foldl.1 fun a b h => by simp [nbrs] at h
+/-- The backward scan of `is` (then `t`), folding each instruction's
+pairs into `g`: what is live before `is`, and the graph. -/
+def scanIG (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) (is : List Mx.Instr) (g : IG) : List VReg × IG :=
+  is.foldr (fun i r => (insAll i.uses (r.1.filter (· ∉ i.defs)), r.2.addAll (instrPairs i r.1))) (liveOutIn bk L t, g)
 
-theorem adjOf_mem {ps : List (VReg × VReg)} {p : VReg × VReg} (h : p ∈ ps) : p.2 ∈ nbrs (adjOf ps) p.1 :=
-  adjOf_foldl.2.2 p h
+theorem scanIG_cons {bk : Mx.Blocks} {L : IR.Label → List VReg} {t : Term} {i : Mx.Instr} {is : List Mx.Instr}
+    {g : IG} : scanIG bk L t (i :: is) g =
+      (insAll i.uses ((scanIG bk L t is g).1.filter (· ∉ i.defs)),
+        (scanIG bk L t is g).2.addAll (instrPairs i (scanIG bk L t is g).1)) := rfl
+
+theorem scanIG_spec (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) :
+    ∀ (is : List Mx.Instr) {g : IG}, g.Inv →
+      (scanIG bk L t is g).1 = (bodyScan bk L t is).1 ∧ (scanIG bk L t is g).2.Inv ∧
+        (∀ v w, w ∈ nbrs g.adj v → w ∈ nbrs (scanIG bk L t is g).2.adj v) ∧
+        ∀ p ∈ (bodyScan bk L t is).2, p.2 ∈ nbrs (scanIG bk L t is g).2.adj p.1
+  | [], _, hg => ⟨rfl, hg, fun _ _ h => h, by simp [bodyScan]⟩
+  | i :: is, g, hg => by
+    obtain ⟨h1, h2, h3, h4⟩ := scanIG_spec bk L t is hg
+    have ha := IG.addAll_spec (instrPairs i (scanIG bk L t is g).1) h2
+    rw [scanIG_cons, bodyScan_cons]
+    refine ⟨by rw [h1], ha.1, fun v w h => ha.2.1 v w (h3 v w h), ?_⟩
+    intro p hp
+    rcases List.mem_append.mp hp with hp | hp
+    · rw [← h1] at hp; exact ha.2.2 p hp
+    · exact ha.2.1 _ _ (h4 p hp)
+
+/-- A block's part of the graph: its parameters' pairs, then its body's. -/
+def blockIG (bk : Mx.Blocks) (L : IR.Label → List VReg) (g : IG) (lb : IR.Label × Block) : IG :=
+  (scanIG bk L lb.2.term lb.2.body (g.addAll (against lb.2.params (L lb.1)))).2
+
+theorem blockIG_spec (bk : Mx.Blocks) (L : IR.Label → List VReg) (lb : IR.Label × Block) {g : IG} (hg : g.Inv) :
+    (blockIG bk L g lb).Inv ∧ (∀ v w, w ∈ nbrs g.adj v → w ∈ nbrs (blockIG bk L g lb).adj v) ∧
+      ∀ p ∈ blockPairs bk L lb, p.2 ∈ nbrs (blockIG bk L g lb).adj p.1 := by
+  have ha := IG.addAll_spec (against lb.2.params (L lb.1)) hg
+  obtain ⟨_, h2, h3, h4⟩ := scanIG_spec bk L lb.2.term lb.2.body ha.1
+  refine ⟨h2, fun v w h => h3 v w (ha.2.1 v w h), fun p hp => ?_⟩
+  rcases List.mem_append.mp hp with hp | hp
+  · exact h3 _ _ (ha.2.2 p hp)
+  · exact h4 p hp
+
+theorem blocksIG_spec (bk : Mx.Blocks) (L : IR.Label → List VReg) :
+    ∀ (bs : List (IR.Label × Block)) {g : IG}, g.Inv →
+      (bs.foldl (blockIG bk L) g).Inv ∧ (∀ v w, w ∈ nbrs g.adj v → w ∈ nbrs (bs.foldl (blockIG bk L) g).adj v) ∧
+        ∀ p ∈ bs.flatMap (blockPairs bk L), p.2 ∈ nbrs (bs.foldl (blockIG bk L) g).adj p.1
+  | [], _, hg => ⟨hg, fun _ _ h => h, by simp⟩
+  | lb :: bs, g, hg => by
+    have hb := blockIG_spec bk L lb hg
+    have ih := blocksIG_spec bk L bs hb.1
+    refine ⟨ih.1, fun v w h => ih.2.1 v w (hb.2.1 v w h), fun p hp => ?_⟩
+    rw [List.flatMap_cons] at hp
+    rcases List.mem_append.mp hp with hp | hp
+    · exact ih.2.1 _ _ (hb.2.2 p hp)
+    · exact ih.2.2 p hp
+
+/-- The function's graph: the parameters' pairs, then each block's. -/
+def funcIG (f : Func) (bk : Mx.Blocks) (L : IR.Label → List VReg) : IG :=
+  f.blocks.foldl (blockIG bk L) (({} : IG).addAll (against (f.params.map (·.2)) []))
+
+theorem funcIG_spec (f : Func) (bk : Mx.Blocks) (L : IR.Label → List VReg) :
+    (funcIG f bk L).Inv ∧ ∀ p ∈ funcPairs f bk L, p.2 ∈ nbrs (funcIG f bk L).adj p.1 := by
+  have ha := IG.addAll_spec (against (f.params.map (·.2)) []) IG.inv_empty
+  have hb := blocksIG_spec bk L f.blocks ha.1
+  refine ⟨hb.1, fun p hp => ?_⟩
+  rcases List.mem_append.mp hp with hp | hp
+  · exact hb.2.1 _ _ (ha.2.2 p hp)
+  · exact hb.2.2 p hp
 
 /-! ### Colouring -/
 
@@ -250,10 +382,6 @@ def prefOf (f : Func) (bk : Mx.Blocks) : Std.HashMap Nat (List VReg) :=
     lb.2.body.filterMap Mx.Instr.copy ++ lb.2.term.edges.flatMap fun e => (paramsIn bk e.target).zip e.args
   rel.foldl (fun m p => addEdge m p.1 p.2) {}
 
-/-- The colouring order: the function's registers, in order, and every
-register of a pair (all of them registers of the function, but the
-colouring does not need to know that). -/
-def order (f : Func) (ps : List (VReg × VReg)) : List VReg := f.vregs ++ ps.flatMap fun p => [p.1, p.2]
 
 /-- The colouring: each register's id to its colour. -/
 def colouring (f : Func) : Std.HashMap Nat Nat :=
@@ -262,8 +390,8 @@ def colouring (f : Func) : Std.HashMap Nat Nat :=
   -- Look blocks up in an index: `Func.block` scans the block list.
   let ix := f.index
   let bk : Mx.Blocks := fun l => ix[l]?
-  let ps := funcPairs f bk fun l => sol.get l
-  colourAll (adjOf ps) (prefOf f bk) (order f ps)
+  let g := funcIG f bk fun l => sol.get l
+  colourAll g.adj (prefOf f bk) (f.vregs ++ g.verts)
 
 /-- The colour of every register: register `v` becomes register `σ v`. -/
 def colour (f : Func) : VReg → VReg := fun v => ⟨(colouring f).getD v.id 0⟩
@@ -311,25 +439,25 @@ theorem mem_bodyScan {f : Func} {L : IR.Label → List VReg} {t : Term} {i : Mx.
     exact List.mem_append_right _ (mem_bodyScan hq pre)
 
 theorem colour_eq (f : Func) : colour f = fun v =>
-    ⟨(colourAll (adjOf (funcPairs f f.block (liveIn f))) (prefOf f f.block)
-      (order f (funcPairs f f.block (liveIn f)))).getD v.id 0⟩ := by
-  show (fun v : VReg => (⟨(colourAll (adjOf (funcPairs f (fun l => f.index[l]?) (liveIn f))) (prefOf f (fun l => f.index[l]?))
-      (order f (funcPairs f (fun l => f.index[l]?) (liveIn f)))).getD v.id 0⟩ : VReg)) = _
+    ⟨(colourAll (funcIG f f.block (liveIn f)).adj (prefOf f f.block)
+      (f.vregs ++ (funcIG f f.block (liveIn f)).verts)).getD v.id 0⟩ := by
+  show (fun v : VReg => (⟨(colourAll (funcIG f (fun l => f.index[l]?) (liveIn f)).adj (prefOf f (fun l => f.index[l]?))
+      (f.vregs ++ (funcIG f (fun l => f.index[l]?) (liveIn f)).verts)).getD v.id 0⟩ : VReg)) = _
   rw [f.index_lookup]
 
 theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f f.block (liveIn f)) (hne : p.2 ≠ p.1) :
     colour f p.1 ≠ colour f p.2 := by
-  have hs := adjOf_symm (funcPairs f f.block (liveIn f))
-  obtain ⟨hpr, hall⟩ := colourAll_proper (pref := prefOf f f.block) hs (order f (funcPairs f f.block (liveIn f)))
-  have hin : ∀ v ∈ [p.1, p.2], v ∈ order f (funcPairs f f.block (liveIn f)) := fun v hv =>
-    List.mem_append_right _ (List.mem_flatMap.mpr ⟨p, hp, hv⟩)
-  have c1 := hall p.1 (hin _ (by simp))
-  have c2 := hall p.2 (hin _ (by simp))
+  obtain ⟨hinv, hmem⟩ := funcIG_spec f f.block (liveIn f)
+  have hadj := hmem p hp
+  obtain ⟨hpr, hall⟩ := colourAll_proper (pref := prefOf f f.block) hinv.symm
+    (f.vregs ++ (funcIG f f.block (liveIn f)).verts)
+  have c1 := hall p.1 (List.mem_append_right _ (hinv.verts _ _ hadj).1)
+  have c2 := hall p.2 (List.mem_append_right _ (hinv.verts _ _ hadj).2)
   rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at c1 c2
   obtain ⟨a, ha⟩ := c1
   obtain ⟨b, hb⟩ := c2
   have hid : p.1.id ≠ p.2.id := fun e => hne (VReg.eq_of_id e).symm
-  have := hpr p.1 p.2 (adjOf_mem hp) hid a b ha hb
+  have := hpr p.1 p.2 hadj hid a b ha hb
   rw [colour_eq]
   simp only [Std.HashMap.getD_eq_getD_getElem?, ha, hb, Option.getD_some, ne_eq, VReg.mk.injEq]
   exact this

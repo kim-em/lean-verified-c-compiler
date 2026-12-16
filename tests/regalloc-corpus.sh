@@ -3,10 +3,11 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
 # The register allocator's corpus test (RegallocTests.checkCorpus) run
-# against the C sources of tests/intake/accept as they are now (the
+# against the C sources of tests/intake/accept and tests/regalloc as
+# they are now (the
 # build does not track them, so the check is not part of the build).
-# The sources that preprocessing could change are skipped and listed:
-# the check parses without preprocessing. Then two programs
+# The sources are preprocessed and taken in by the driver's own path
+# (Driver.frontendSlice), so the check sees what lean-cc compiles. Then two programs
 # compiled with the allocator are run against the host compiler's
 # builds: tests/regalloc/call.c and RegallocTests.mxUnit. The build
 # restores the artifacts from Lake's cache into .lake/build, where
@@ -16,14 +17,19 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 work=$(mktemp -d "${TMPDIR:-/tmp}/regalloc-corpus.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests >/dev/null
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests Driver.Frontend >/dev/null
 cat > "$work/Main.lean" <<'EOF'
 import VerifiedCC.Backend.X64.RegallocTests
+import Driver.Frontend
+def load (p : System.FilePath) : IO (Except String CFrontend.Ast.Program) :=
+  match Driver.frontendOptions {} with
+  | .error e => return .error e
+  | .ok fo => Driver.frontendSlice fo p.toString
 def main (args : List String) : IO Unit := do
   let dir := args.headD "."
-  let (checked, skipped) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus
-  IO.println s!"regalloc corpus: ok ({checked.length} sources checked; skipped, as preprocessing could change them: {", ".intercalate skipped})"
-  match VerifiedCC.Backend.X64.RegallocTests.allocAsm (← IO.FS.readFile "tests/regalloc/call.c") with
+  let checked ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus load
+  IO.println s!"regalloc corpus: ok ({checked.length} sources checked, preprocessed by the driver)"
+  match (← load "tests/regalloc/call.c").bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
   | .error e => throw (IO.userError s!"tests/regalloc/call.c: {e}")
   | .ok s => IO.FS.writeFile s!"{dir}/call.s" s
   match VerifiedCC.Backend.X64.RegallocTests.mxAsm with
@@ -35,8 +41,8 @@ TMPDIR="$work" lake env lean --run "$work/Main.lean" "$work"
 # calls' results used. The host compiler's build is the reference.
 as --fatal-warnings "$work/call.s" -o "$work/call.o"
 as --fatal-warnings "$work/mx.s" -o "$work/mx.o"
-gcc -no-pie -o "$work/call" tests/regalloc/call-main.c "$work/call.o" "$work/mx.o"
-gcc -O0 -o "$work/call-ref" tests/regalloc/call-main.c tests/regalloc/call.c tests/regalloc/mx-ref.c
+gcc -no-pie -o "$work/call" tests/regalloc/host/call-main.c "$work/call.o" "$work/mx.o"
+gcc -O0 -o "$work/call-ref" tests/regalloc/host/call-main.c tests/regalloc/call.c tests/regalloc/host/mx-ref.c
 "$work/call" > "$work/call.out"
 "$work/call-ref" > "$work/call-ref.out"
 diff -u "$work/call-ref.out" "$work/call.out"

@@ -38,11 +38,12 @@ is.
   (`diamonds`); a chain of a thousand blocks is solved in two rounds,
   and one of sixteen thousand in time linear in its length (`jumps`);
 * the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
-  program of `tests/intake/accept` that preprocessing would leave
-  unchanged selects to
+  program of `tests/intake/accept` and `tests/regalloc`, through the
+  driver's preprocessing and intake, selects to
   units whose allocation passes `Mx.Unit.check` and emits, uses no more
   registers than the selected code in every function, and fewer in at
-  least one; the script lists the programs skipped;
+  least one (tests/regalloc/pp.c needs the preprocessor: a predefined
+  macro and a backslash, then a space, ending a `//` comment);
 * runs (by tests/regalloc-corpus.sh): tests/regalloc/call.c, whose
   values are live across external and indirect calls, compiled with the
   allocator (`allocAsm`), and `mxUnit` (`swapper`, whose allocated
@@ -228,6 +229,11 @@ def jumpsRev (n : Nat) : Mx.Func := let f := jumps n; { f with blocks := f.block
 
 #guard (liveSol (jumpsRev 16000)).get 1 == [r 1]
 
+/- The whole allocator, not only liveness, on the long chains: the
+interference and the copy preferences look blocks up in the index too. -/
+#guard regCount (Regalloc.func (jumps 16000)) == 1
+#guard regCount (Regalloc.func (jumpsRev 16000)) == 1
+
 /-- An unreachable chain: the entry returns at once, and the chain
 `1 → 2 → ... → n + 1` after it is reached from no block. The walk
 continues from the first block not entered, so the chain too is in
@@ -273,6 +279,27 @@ def clique (n : Nat) : Mx.Func where
   blocks := [(0, { params := [], body := cliqueBody n, term := .ret (some (.b32, r (2 * n))) })]
 
 #guard regCount (Regalloc.func (clique 300)) == 300
+
+/-- `k` registers live while one scratch register is redefined `n`
+times: `n × k` pairs, `k` edges. -/
+def redefsBody (n k : Nat) : List Mx.Instr :=
+  (List.range k).map (fun j => .mov .b64 (r (j + 1)) (.imm 1)) ++
+    List.replicate n (.mov .b64 (r 0) (.imm 2)) ++
+    (List.range k).map (fun j => .alu .add .b64 (r (k + j + 1)) (r (k + j)) (.reg (r (j + 1))))
+
+def redefs (n k : Nat) : Mx.Func where
+  name := { name := "c" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := redefsBody n k, term := .ret (some (.b32, r (2 * k))) })]
+
+/- The graph keeps each edge once: its vertex list (two per edge added)
+stays within the pairs' distinct edges, not the `n × k` pairs. -/
+#guard let f := redefs 5000 40
+  let g := Regalloc.funcIG f f.block (liveIn f)
+  g.verts.length ≤ 2 * (40 * 40 + 2 * 40 + 1) && regCount (Regalloc.func f) == 41
 
 /-- A loop whose back edge swaps two block parameters: `swapper(n, a, b)`
 swaps `a` and `b` `n` times, then returns `a - 3 * b`. -/
@@ -343,78 +370,50 @@ def mxUnit : Mx.Unit where
 
 /-! ## The corpus -/
 
-/-- Whether preprocessing may change a source (C17 5.1.1.2): it has a
-`??` (a trigraph, phase 1), a backslash before a new line (a splice,
-phase 2), a `#` or a `%:` (a directive's start, or its digraph, 6.4.6p3).
-Without these, phases 1 and 2 leave the text as it is and phase 4 has
-no directive to run, so the raw parser sees what the compiler sees
-(macros aside, which need a `#define`). The corpus check parses
-without preprocessing and checks only such sources; the test is
-conservative (a `#` in a string is enough to skip a source) but needs
-no account of comments (`#/**/include`), splices (`%` newline-spliced
-to `:`) or trigraphs (`??=define`). -/
-def needsPreprocessing (src : String) : Bool :=
-  let has (t : String) := (src.splitOn t).length > 1
-  src.contains '#' || has "%:" || has "??" || has "\\\n" || has "\\\r\n"
-
-#guard needsPreprocessing "int x;\n#include <stdio.h>\n"
-#guard needsPreprocessing "  #  include \"a.h\"\n"
-#guard needsPreprocessing "/**/#/**/include <a.h>"
-#guard needsPreprocessing "%:include <a.h>"
-#guard needsPreprocessing "%\\\n:define X 1\n"
-#guard needsPreprocessing "??=define X 1\n"
-#guard needsPreprocessing "// a comment \\\nint hidden;\n"
-#guard needsPreprocessing "#define X 1\nint x = X;\n"
-#guard !needsPreprocessing "int include;\nint m(int a) { return a % 3; }\nchar *s = \"a\\n\";\n"
-
-/-- The corpus check: every source of `tests/intake/accept` without a
-text that preprocessing could change (`needsPreprocessing`) is parsed, lowered, selected and allocated; the allocated
-unit must pass `Mx.Unit.check` and emit, no function may use more
-registers than before, and the allocator must save some. Returns the
-sources checked and those skipped. Run by tests/regalloc-corpus.sh,
-not by the build (it reads the fixtures, which the build does not
-track). -/
-def checkCorpus : IO (List String × List String) := do
-  let dir : System.FilePath := "tests/intake/accept"
-  let cs := ((← dir.readDir).filter (·.path.extension == some "c")).qsort (·.fileName < ·.fileName)
-  if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
+/-- The corpus check: every source of `dirs` (tests/intake/accept and
+tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
+loaded by `load` (tests/regalloc-corpus.sh passes the
+driver's own preprocessing and intake, `Driver.frontendSlice`), is
+lowered, selected and allocated; the allocated unit must pass
+`Mx.Unit.check` and emit, no function may use more registers than
+before, and the allocator must save some. Returns the sources checked.
+Run by tests/regalloc-corpus.sh, not by the build (it reads the
+fixtures, which the build does not track, and runs the preprocessor). -/
+def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Program))
+    (dirs : List System.FilePath := ["tests/intake/accept", "tests/regalloc"]) : IO (List String) := do
   let mut before := 0
   let mut after := 0
   let mut checked := []
-  let mut skipped := []
-  for f in cs do
-    let src ← IO.FS.readFile f.path
-    if needsPreprocessing src then
-      skipped := skipped ++ [f.fileName]
-      continue
-    match Lc.LowerTests.parse src with
-    | .error e => throw (IO.userError s!"{f.path}: {e}")
-    | .ok p =>
-      match Compile.lower p with
-      | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
-      | .ok lc =>
-        let m := select (Compile.linearise lc)
-        let m' := Regalloc.unit m
-        unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
-        unless (emit { unitTag := "u1" } m' spillAll).isOk do
-          throw (IO.userError s!"{f.path}: the allocated unit does not emit")
-        for (fn, fn') in m.funcs.zip m'.funcs do
-          let n := regCount fn
-          let n' := regCount fn'
-          if n' > n then throw (IO.userError s!"{f.path}: {fn.name.name} uses {n'} registers, {n} before")
-          before := before + n
-          after := after + n'
-        checked := checked ++ [f.fileName]
-  if checked.isEmpty then throw (IO.userError s!"no C file in {dir} that needs no preprocessing")
+  for dir in dirs do
+    let cs := ((← dir.readDir).filter (·.path.extension == some "c")).qsort (·.fileName < ·.fileName)
+    if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
+    for f in cs do
+      match ← load f.path with
+      | .error e => throw (IO.userError s!"{f.path}: {e}")
+      | .ok p =>
+        match Compile.lower p with
+        | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
+        | .ok lc =>
+          let m := select (Compile.linearise lc)
+          let m' := Regalloc.unit m
+          unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
+          unless (emit { unitTag := "u1" } m' spillAll).isOk do
+            throw (IO.userError s!"{f.path}: the allocated unit does not emit")
+          for (fn, fn') in m.funcs.zip m'.funcs do
+            let n := regCount fn
+            let n' := regCount fn'
+            if n' > n then throw (IO.userError s!"{f.path}: {fn.name.name} uses {n'} registers, {n} before")
+            before := before + n
+            after := after + n'
+          checked := checked ++ [f.path.toString]
   unless after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
-  return (checked, skipped)
+  return checked
 
 /-- A source compiled by the baseline pipeline with the allocator
 between selection and emission, as assembly: tests/regalloc-corpus.sh
 assembles it, links it with a C driver and compares the run with the
 host compiler's build of the same program. -/
-def allocAsm (src : String) : Except String String := do
-  let p ← Lc.LowerTests.parse src
+def allocAsm (p : CFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
   let m := Regalloc.unit (select (Compile.linearise lc))
   unless m.check do throw "the allocated unit fails Mx.Unit.check"

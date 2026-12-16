@@ -4,7 +4,7 @@
    Compiled by the allocator's pipeline (tests/regalloc-corpus.sh):
    values live across external calls, the calls' results used, a loop
    carrying registers around a call. (Calls through function pointers
-   are outside the slice; RegallocTests.indy, in Mx, makes one.) The driver, call-main.c, prints
+   are outside the slice; RegallocTests.indy, in Mx, makes one.) The driver, host/call-main.c, prints
    the results; the same program built by the host compiler gives the
    expected output. */
 int ext(int);
