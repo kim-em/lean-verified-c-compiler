@@ -6,6 +6,12 @@
    just past an object is a valid argument for it. */
 int putchar(int c);
 
+/* Pointer operands computed by calls, each counting its calls. */
+static int ndst, nsrc;
+static unsigned char cbuf[8], cdst[8];
+static unsigned char *dst_of(void) { ndst++; return cdst + 2; }
+static unsigned char *src_of(void) { nsrc++; return cbuf + 1; }
+
 struct pt { int x; long y; char c; };
 
 int main(void) {
@@ -51,6 +57,13 @@ int main(void) {
   int arr[4] = { 1, 2, 3, 4 };
   __builtin_memcpy(&arr[k++], &arr[3], sizeof arr[0]);
   if (k != 1 || arr[0] != 4 || arr[1] != 2) return 10;
+  /* Both pointers come from calls: each is called once, and the first
+     pointer stays live across the call that computes the second. */
+  for (int i = 0; i < 8; i++) cbuf[i] = (unsigned char)(0x30 + i);
+  __builtin_memcpy(dst_of(), src_of(), 5);
+  if (ndst != 1 || nsrc != 1) return 17;
+  if (cdst[0] != 0 || cdst[1] != 0 || cdst[7] != 0) return 18;
+  for (int i = 0; i < 5; i++) if (cdst[2 + i] != cbuf[1 + i]) return 19;
   /* A copy of 0 bytes still evaluates its operands, once each. */
   int z = 0, w = 0;
   __builtin_memcpy(&dst[z++], &src[w++], 0);

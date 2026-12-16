@@ -620,6 +620,15 @@ are rejected. -/
 #guard rejections "void f(char *p, char *q, unsigned long n) { __builtin_memcpy(p, q, n); }" = ["slice.expr"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 4097); }" = ["slice.expr"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 4096 + 1); }" = ["slice.expr"]
+-- The pattern is on the operand as the frontend gives it: an in-range
+-- constant expression is refused too, while an enumeration constant, which
+-- the frontend gives as an integer constant, is accepted.
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1 + 1); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, _Alignof(int)); }" = ["slice.expr"]
+#guard (bodyTags "enum { N = 4 }; void f(char *p, char *q) { __builtin_memcpy(p, q, N); }" "f").filter
+  (·.startsWith "copy") = ["copy 4"]
+#guard (bodyTags "void f(char *p, char *q) { for (__builtin_memcpy(p, q, 5); 0;) ; }" "f").filter
+  (·.startsWith "copy") = ["copy 5"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
 -- Its value (of type `void *`) is admitted only where it is discarded: as

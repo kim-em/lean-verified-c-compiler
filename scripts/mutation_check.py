@@ -3901,8 +3901,10 @@ MUTATIONS += [
     dict(id="m4-slice1-for-step",
          what="Slice.checkStmt: the step of a for statement is not checked",
          file=SLICE,
-         hunks=[("      | some e => checkDiscarded e ++ checkExpr e\n      | none => ok) ++ checkStmt loc b",
-                 "      | some e => checkDiscarded e\n      | none => ok) ++ checkStmt loc b")],
+         hunks=[("      | some e => checkDiscarded e ++ checkExpr e (discarded := true)
+      | none => ok) ++ checkStmt loc b",
+                 "      | some e => checkDiscarded e
+      | none => ok) ++ checkStmt loc b")],
          test=(INTAKE_TESTS, "for_parts_checked")),
     dict(id="m4-slice1-for-body",
          what="Slice.checkStmt: the body of a for statement is not checked",

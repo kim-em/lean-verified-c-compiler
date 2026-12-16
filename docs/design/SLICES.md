@@ -467,12 +467,14 @@ constant from 0 to 4096. Its semantics is `Red.memcpy` and, for 0 bytes,
   `sizeofType` of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
   an `intConst` under an assignment conversion or a cast to `size_t`, as
   the frontend gives a literal `16` (an `int`) or `(size_t)16`. This is a
-  pattern on the builtin's third operand, not constant folding, so the
-  limit is syntactic: other integer constant expressions, even of a value
-  from 0 to 4096 (`1 + 1`, `_Alignof(int)`, `4096 + 1`, an enumeration
-  constant), and a `const` variable are refused (`slice.expr`, *the size
-  of __builtin_memcpy must be an integer literal (possibly cast) or a
-  sizeof, from 0 to 4096*), and so is a negative constant. A call of the library's `memcpy` stays a call,
+  pattern on the builtin's third operand as the frontend elaborates it,
+  not constant folding, so the limit is syntactic: an operand the frontend
+  gives as an `intConst` is accepted (an enumeration constant `N` is
+  one), but other integer constant expressions, even of a value from 0
+  to 4096 (`1 + 1`, `_Alignof(int)`, `4096 + 1`), and a `const` variable
+  are refused (`slice.expr`, *the size of __builtin_memcpy must be an
+  integer literal (possibly cast) or a sizeof, from 0 to 4096*), and so
+  is a negative constant. A call of the library's `memcpy` stays a call,
   of a function returning `void *`, outside the slice (`slice.type`).
 * The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
   frontend converts each to `void *` or `const void *`
@@ -483,7 +485,10 @@ constant from 0 to 4096. Its semantics is `Red.memcpy` and, for 0 bytes,
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
   statement, the third clause of a `for`, the operand of a cast to `void`
-  or the left operand of a comma. Any other use (`if
+  or the left operand of a comma. The first clause of a `for`, which the
+  frontend gives as an expression statement before the loop, is one too:
+  `for (__builtin_memcpy(p, q, 4); 0;) ;` copies once, before the first
+  test of the condition, though the body never runs. Any other use (`if
   (__builtin_memcpy(d, s, 4))`, one copy's value as another's source, a
   `return` of it) is refused (`slice.expr`, *the value of __builtin_memcpy
   is used*), as is a comma whose right operand is the copy (of type
