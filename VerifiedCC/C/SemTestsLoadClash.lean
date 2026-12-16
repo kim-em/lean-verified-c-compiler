@@ -147,7 +147,8 @@ theorem load_clash_ub :
       cases hl with
       | mk hr _ _ => cases hr with
         | blk => exact hc (by unfold WriteClash Touch.Same; decide)
-    | loadNullptr _ ht => cases ht⟩
+    | loadNullptr _ ht => cases ht
+    | loadAgg _ _ hc => exact nomatch hc⟩
 
 /-- **A character read of a byte of `x` with `x`'s increment pending is
 undefined** (`((unsigned char *)&x)[x++]` with `x` zero; `Touch.Same`:
@@ -163,6 +164,7 @@ theorem load_byte_clash_ub :
     | mk hr _ _ => cases hr with
       | blk => exact hc (by unfold WriteClash Touch.Same; decide)
   | loadNullptr _ ht => cases ht
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- **A `nullptr_t` load clashing with a pending store is undefined**
 (`n[(_Bool)(n[0] = nullptr)]`: the store to `n[0]` is pending, the index
@@ -178,6 +180,7 @@ theorem nullptr_load_clash_ub :
     | mk hr _ _ => cases hr with
       | blk => exact hc (by unfold WriteClash Touch.Same; decide)
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- **A volatile load clashing with a pending write is undefined**
 (`v[v[1]++ - 6]` with `v[1]` seven, for `volatile int v[2]`: the outer read
@@ -320,6 +323,7 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       | mk hr _ _ => cases hr with
         | blk => exact hc (by unfold WriteClash Touch.Same; decide)
     | loadNullptr _ ht => cases ht
+    | loadAgg _ _ hc => exact nomatch hc
 
 /-- **`a[(a[0]++, 0)]` with `a[0]` zero, from the increment, is
 defined, and reads 1**: the increment stores 1 (`Red.incDec`), the comma
@@ -359,7 +363,7 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       .intConst,
     .exprStep (nc_wrap (nc_seqd nc_val))
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
-      (.valR (.inr ⟨_, _, rfl⟩)),
+      (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)),
     .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
     .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,

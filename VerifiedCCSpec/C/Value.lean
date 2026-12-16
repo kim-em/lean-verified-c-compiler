@@ -556,12 +556,6 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   or complex type included). -/
   | castPtr {src dst q p} : src = .pointer q → tyCompat src dst = true →
       Conv T m .cast src dst (.ptr p) m (.ptr p)
-  /-- A cast of a structure or union to its own type (`(struct S)s`), which
-  GCC accepts as an extension (6.5.4p2 makes it a constraint violation in
-  ISO C): the value is unchanged. The missing value of a call that reached
-  the `}` of a non-`void` function has no rule (undefined, 6.9.1p12). -/
-  | castComp {src dst c v} : src = .composite c → dst = .composite c → v ≠ .void →
-      Conv T m .cast src dst v m v
   /-- An integer of more than 64 bits (`__int128`, `unsigned __int128`) to a
   floating type (C11 6.3.1.4p2, `wideIntToFlt`): rounded to nearest, never
   undefined (F.3: a value that rounds beyond `float`'s range, from
@@ -594,7 +588,7 @@ def IsWideInt (T : Target) : CType → Prop
   | _ => False
 
 /-- A cast to the operand's own type that is no arithmetic conversion: of
-a pointer (`Conv.castPtr`), or of a structure or union (`Conv.castComp`). -/
+a pointer (`Conv.castPtr`), or of a structure or union (`Red.castAgg`). -/
 def CastSame (src dst : CType) : Prop :=
   (∃ q, src = .pointer q ∧ tyCompat src dst = true) ∨
     ∃ c, src = .composite c ∧ dst = .composite c
@@ -639,6 +633,12 @@ inductive AbiVal where
   `ToAbi` and `OfAbi` convert a `float` or `double` to and from one; the
   target reads them (`Target.Open.argVals`, `Target.Open.retVal`). -/
   | sse (w : Nat) (v : BitVec w)
+  /-- A structure or union argument or result: its bytes, in memory
+  order (the object representation, C11 6.2.6.1p4). Where the System V
+  ABI puts them (registers, the stack, the hidden result pointer) is the
+  target's business (docs/TARGET-SEMANTICS.md); the class of each
+  eightbyte follows from the type, which both sides agree on. -/
+  | agg (bytes : List (BitVec 8))
   deriving DecidableEq, Repr
 
 /-- The width in bits of the ABI value of an integer or pointer type
@@ -650,6 +650,129 @@ def abiWidth (T : Target) (t : CType) : Option Nat :=
   -- `fltFmt`): none.
   | _ => none
 
+/-! #### Structures and unions at the boundary (milestone 4, the ABI step) -/
+
+/-- The bytes of a structure or union value as the environment receives
+them: each byte's integer value (`Mem.intByte`, once its fragments are
+exposed), or, for an indeterminate byte, any byte. -/
+inductive AbiBytes (m : Mem) : List AByte → List (BitVec 8) → Prop
+  | nil : AbiBytes m [] []
+  | cons {b bs v vs} : (m.intByte b = some v ∨ m.intByte b = none) → AbiBytes m bs vs →
+      AbiBytes m (b :: bs) (v :: vs)
+
+/-- The size of an object type for the padding rules: its storage in the
+target's layout, as the frontend lays out composites, so as `objSize`
+with arrays of any dimension and every floating type (a `long double`
+member occupies its 16 bytes though no rule reads it). -/
+def layoutSize (T : Target) (cs : Array Composite) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (layoutSize T cs t).map (n * ·)
+  | .composite c => compSize cs c
+  | .float k => some (T.floatLayout k).size
+  | .complex k => some (2 * (T.floatLayout k).size)
+  | .atomic _ size _ => some size
+  | .nullptr => some T.pointer.size
+  | t => scalarSize T t
+
+/-- Member `mb` of a structure or union covers byte `o` of it: a named
+bit-field the bytes holding its bits (an unnamed one none: its bits are
+padding, C17 6.7.2.1p12), another member its bytes (all those from its
+offset on if its size is unknown: a flexible array member's bytes within
+the structure are padding, `PadAt.fam`; `LaidOut` rules out the other
+members of unknown size where padding matters). -/
+def memberCovers (T : Target) (cs : Array Composite) (mb : Member) (o : Nat) : Prop :=
+  match mb.bitField with
+  | some bf => mb.name.isSome = true ∧
+      bf.unitOffset + bf.bitPos / 8 ≤ o ∧ o * 8 < bf.unitOffset * 8 + bf.bitPos + bf.width
+  | none => mb.offset ≤ o ∧ ∀ s, layoutSize T cs mb.type.ty = some s → o < mb.offset + s
+
+/-- The bytes of a floating format's value representation: the x87
+extended format's 80 bits are 10 bytes of the 16 a `long double` takes
+on x86-64 (System V ABI, 3.1.2), the others fill their storage. -/
+def fmtBytes : FloatFormat → Nat
+  | .binary32 => 4
+  | .binary64 => 8
+  | .x87Extended => 10
+  | .binary128 => 16
+
+/-- Byte `o` of an object of type `t` is a padding byte (C11 6.2.6.1p6),
+with the unit's table `cs`: in a structure or union, a byte within its
+size that no member covers, or that every member covering it covers as
+padding (a member of a union may cover another's padding, which is then
+no padding of the union); in an array, an element's padding; in a
+floating object, a byte past its format's value representation (the six
+bytes after an x87 `long double`'s ten, in each part of a complex one). A
+bit-field covers the bytes holding its bits (C11 6.7.2.1p11: the rest of
+its storage unit holds other bit-fields or padding). -/
+inductive PadAt (T : Target) (cs : Array Composite) : CType → Nat → Prop
+  | comp {c : CompositeId} {d : Composite} {o : Nat} : cs[c]? = some d → o < d.size →
+      (∀ mb ∈ d.members, memberCovers T cs mb o → mb.bitField = none) →
+      (∀ mb ∈ d.members, memberCovers T cs mb o → PadAt T cs mb.type.ty (o - mb.offset)) →
+      PadAt T cs (.composite c) o
+  | elem {q n i sz o} : layoutSize T cs q.ty = some sz → i < n → o < sz → PadAt T cs q.ty o →
+      PadAt T cs (.array q (.fixed n)) (i * sz + o)
+  | flt {k o} : fmtBytes (T.floatFormat k) ≤ o → o < (T.floatLayout k).size → PadAt T cs (.float k) o
+  | cplx {k i o} : i < 2 → fmtBytes (T.floatFormat k) ≤ o → o < (T.floatLayout k).size →
+      PadAt T cs (.complex k) (i * (T.floatLayout k).size + o)
+  /-- A byte of a structure from a flexible array member's offset on
+  (`PadAt.comp` bounds it by the structure's size): a copy ignores the
+  member (C11 6.7.2.1p18), so the byte is padding. Elements that lie
+  within the structure's size (`struct S { _Alignas(16) int n; void *p[];
+  }`, `p[0]` at offset 8 of 16) "might be copied or simply overwritten
+  with indeterminate values" (6.7.2.1, EXAMPLE 2); the model takes the
+  second, so a pointer element's provenance is not kept (`PadStore`),
+  and a compiler that copies the bytes, as GCC does, refines it. -/
+  | fam {q o} : PadAt T cs (.array q .incomplete) o
+
+/-- Where the padding bytes of an object of type `t` are is known: every
+member of a structure or union (at any depth, bit-fields aside, whose
+storage units are their own) has a storage size `layoutSize` gives. Not
+so for a member of enumerated type, whose size is the enum table's: the
+rules that store a structure or union value (`PadStore`) leave such
+types out (outside the domain; the intake refuses enumerated members). A
+flexible array member needs no size: the structure is copied without it
+(C11 6.7.2.1p18), and the bytes from its offset to the structure's size
+are padding (`PadAt.fam`). -/
+inductive LaidOut (T : Target) (cs : Array Composite) : CType → Prop
+  | comp {c : CompositeId} {d : Composite} : cs[c]? = some d →
+      (∀ mb ∈ d.members, mb.bitField = none → (∀ q, mb.type.ty ≠ .array q .incomplete) →
+        (layoutSize T cs mb.type.ty).isSome) →
+      (∀ mb ∈ d.members, mb.bitField = none → LaidOut T cs mb.type.ty) →
+      LaidOut T cs (.composite c)
+  | elem {q n} : LaidOut T cs q.ty → LaidOut T cs (.array q (.fixed n))
+  | leaf {t} : (∀ c, t ≠ .composite c) → (∀ q n, t ≠ .array q (.fixed n)) → LaidOut T cs t
+
+/-- The bytes `bs'` that storing the structure or union value `bs` of
+type `t` writes (C11 6.2.6.1p6: when a value is stored in an object of
+structure or union type, the bytes corresponding to padding take
+unspecified values): each member byte as it is; a padding byte either
+as it is, if it is an integer byte, or as any integer byte, whatever it
+was (so a padding byte `0xA5` may become `0`, `toAbi_agg_pad_any`). C17
+calls an unspecified value indeterminate too (3.19.2); this semantics
+chooses a concrete integer byte for it, which later reads use, so
+reading it through a character type is defined whatever happens later
+(a pointer fragment kept there would be uninitialised once its object
+dies). -/
+def PadStore (T : Target) (cs : Array Composite) (t : CType) (bs bs' : List AByte) : Prop :=
+  LaidOut T cs t ∧ bs'.length = bs.length ∧ ∀ i b b', bs[i]? = some b → bs'[i]? = some b' →
+    (b' = b ∧ (PadAt T cs t i → ∃ v, b = .int v)) ∨ (PadAt T cs t i ∧ ∃ v, b' = .int v)
+
+/-- The type `q` has a volatile part: it is volatile-qualified, or an
+element or member of it at any depth is (`cs` is the unit's table). A
+whole access to such a structure or union would access its volatile
+members, whose accesses are events (docs/C-SEMANTICS.md, *Volatile
+accesses*): the rules for structure and union values leave them out.
+The elements counted are those of a fixed-length array: a whole copy
+ignores a flexible array member (C11 6.7.2.1p18; its bytes are padding,
+`PadAt.fam`), so its volatile elements are not accessed. The members
+counted are not unnamed bit-fields, which have no value to access (their
+bits are padding, C17 6.7.2.1p12, `memberCovers`), whatever their
+qualifiers; an anonymous structure or union member is counted. -/
+inductive VolIn (cs : Array Composite) : QualType → Prop
+  | here {q} : q.quals.volatile = true → VolIn cs q
+  | elem {q e n} : q.ty = .array e (.fixed n) → VolIn cs e → VolIn cs q
+  | member {q : QualType} {c i} {mb : Member} : q.ty = .composite c → memberOf cs c i = some mb → VolIn cs mb.type →
+      (mb.bitField = none ∨ mb.name.isSome = true) → VolIn cs q
+
 /-- A unit value of type `t` as an ABI value. A pointer becomes its
 address, exposing its block (TS 6010: the environment may convert it).
 A `float` or `double` becomes its bit pattern, of class SSE (psABI
@@ -658,12 +781,26 @@ the parameter type, if any, is the caller's, C11 6.5.2.2p7). A `long
 double` has none (`noAbiTy`). An indeterminate value has none: passing
 one to the environment is undefined (docs/C-SEMANTICS.md,
 *Restrictions*). -/
-inductive ToAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Prop
-  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
-  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T m (.pointer q) (.ptr p) m' (.mk 64 a)
+inductive ToAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → Val → Mem → AbiVal → Prop
+  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T cs m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
+  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T cs m (.pointer q) (.ptr p) m' (.mk 64 a)
   -- The floats slice, the C side of the ABI: SSE values.
-  | f32 {k b} : abiFmt T k = some .f32 → ToAbi T m (.float k) (.f32 b) m (.sse 32 b)
-  | f64 {k b} : abiFmt T k = some .f64 → ToAbi T m (.float k) (.f64 b) m (.sse 64 b)
+  | f32 {k b} : abiFmt T k = some .f32 → ToAbi T cs m (.float k) (.f32 b) m (.sse 32 b)
+  | f64 {k b} : abiFmt T k = some .f64 → ToAbi T cs m (.float k) (.f64 b) m (.sse 64 b)
+  /-- A structure or union: as many bytes as its size in the unit's
+  table `cs` (as `OfAbi.agg` reads them), its bytes (`AbiBytes`), after exposing the
+  block of every live pointer fragment among them, as the environment
+  may use the pointers it receives (TS 6010). The bytes are those of the
+  parameter or result object the value initialises, so its padding bytes
+  take unspecified values (`PadStore`, C11 6.2.6.1p6, 6.5.2.2p4): a
+  padding byte written through a character type need not reach the
+  environment. An indeterminate byte (an uninitialised member, a
+  fragment of a pointer to a dead object) is any byte: passing the
+  value is defined (6.2.6.1p6), and what the environment sees there is
+  unspecified. -/
+  | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
+      PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
+      ToAbi T cs m (.composite c) (.agg bs) m' (.agg vs)
 
 /-- The value of a volatile access's event (`Event.vol`) as an ABI value:
 an integer as `ToAbi` has it; a floating value as its bit pattern; a pointer as its address, revealed but not
@@ -684,10 +821,10 @@ inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → P
   | f64 {k b} : fltFmt T k = some .f64 → VolAbi T m (.float k) (.f64 b) m (.mk 64 b)
 
 /-- Convert a list of values (with their types). -/
-inductive ToAbiList (T : Target) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
-  | nil {m} : ToAbiList T m [] m []
-  | cons {m m₁ m' t v vs a as} : ToAbi T m t v m₁ a → ToAbiList T m₁ vs m' as →
-      ToAbiList T m ((t, v) :: vs) m' (a :: as)
+inductive ToAbiList (T : Target) (cs : Array Composite) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
+  | nil {m} : ToAbiList T cs m [] m []
+  | cons {m m₁ m' t v vs a as} : ToAbi T cs m t v m₁ a → ToAbiList T cs m₁ vs m' as →
+      ToAbiList T cs m ((t, v) :: vs) m' (a :: as)
 
 /-- An ABI value from the environment as a unit value of type `t`. The
 width must be the type's; an integer is read with the type's signedness;
@@ -703,20 +840,29 @@ value of its width, any bit pattern, unchanged, a signalling NaN
 included (the dialect's choice, docs/PROFILE.md, *NaN results*: Annex F
 leaves signalling NaNs undefined, F.2.1); an INTEGER value is none, nor is an SSE one an
 integer or a pointer. -/
-inductive OfAbi (T : Target) (m : Mem) : CType → AbiVal → Mem → Val → Prop
+inductive OfAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → AbiVal → Mem → Val → Prop
   | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T (.int k) = some n →
-      OfAbi T m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
-  | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T m (.int .bool) (.mk 8 v) m (.int v.toNat)
-  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
-  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m (.ptr p)
+      OfAbi T cs m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
+  | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T cs m (.int .bool) (.mk 8 v) m (.int v.toNat)
+  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T cs m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
+  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T cs m (.pointer q) (.mk 64 a) m (.ptr p)
   -- The floats slice, the C side of the ABI: SSE values.
-  | f32 {k} {b : BitVec 32} : abiFmt T k = some .f32 → OfAbi T m (.float k) (.sse 32 b) m (.f32 b)
-  | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T m (.float k) (.sse 64 b) m (.f64 b)
+  | f32 {k} {b : BitVec 32} : abiFmt T k = some .f32 → OfAbi T cs m (.float k) (.sse 32 b) m (.f32 b)
+  | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T cs m (.float k) (.sse 64 b) m (.f64 b)
+  /-- A structure or union of the unit's table `cs`: as many bytes as its
+  size, each an integer byte (a pointer member read later gets its
+  provenance as from an integer, `Mem.Decode.ptrInts`, as `ptr` has it).
+  The bytes of a `_Bool` member are not checked: a structure holding a
+  `_Bool` member's non-value representation (written through a character
+  type) is no trap representation (6.2.6.1p6), and reading the member is
+  what is undefined (`Mem.Decode`). -/
+  | agg {c vs} : objSize T cs (.composite c) = some vs.length →
+      OfAbi T cs m (.composite c) (.agg vs) m (.agg (vs.map .int))
 
-inductive OfAbiList (T : Target) : Mem → List CType → List AbiVal → Mem → List Val → Prop
-  | nil {m} : OfAbiList T m [] [] m []
-  | cons {m m₁ m' t ts a as v vs} : OfAbi T m t a m₁ v → OfAbiList T m₁ ts as m' vs →
-      OfAbiList T m (t :: ts) (a :: as) m' (v :: vs)
+inductive OfAbiList (T : Target) (cs : Array Composite) : Mem → List CType → List AbiVal → Mem → List Val → Prop
+  | nil {m} : OfAbiList T cs m [] [] m []
+  | cons {m m₁ m' t ts a as v vs} : OfAbi T cs m t a m₁ v → OfAbiList T cs m₁ ts as m' vs →
+      OfAbiList T cs m (t :: ts) (a :: as) m' (v :: vs)
 
 /-! ### Arguments of calls (C11 6.5.2.2p6) -/
 

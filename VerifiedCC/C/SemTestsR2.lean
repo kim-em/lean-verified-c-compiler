@@ -492,7 +492,7 @@ theorem putchar_output_checked (k : Cont) (m : Mem) :
 /-- No ABI value is one of a bit-field width type (`IntKind.bits`): it is
 no parameter or result type (`OfAbi.int`), even at a width of a scalar. -/
 theorem ofAbi_bits_none (m m' : Mem) (a : AbiVal) (r : Val) :
-    ¬ OfAbi Target.x86_64_linux m (.int (.bits false 32)) a m' r := by
+    ¬ OfAbi Target.x86_64_linux #[] m (.int (.bits false 32)) a m' r := by
   intro h
   cases h <;> simp_all [IntKind.isBits]
 

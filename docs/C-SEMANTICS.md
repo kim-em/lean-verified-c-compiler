@@ -87,15 +87,17 @@ floating `%`), `cmp` on pointers,
 `logOr`, `cond`, `comma`, `deref`, `addrOf`, `assign`, `compoundAssign`,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
 also with a floating computation type: *Floating compound assignment and
-`++`/`--`*), `member` (of an lvalue),
+`++`/`--`*), `member` (of an lvalue, and of a structure or union value),
 `stringLit` (*String literals*), `intPtrAddAssign` (GNU `i += p`), the
 `nullptr_t` loads, stores and comparisons (*Small constructs*), and `call` (direct, through a function pointer, internal or external);
 also `compoundLit` and `stmtExpr`, with the refusals of *Compound
 literals and statement expressions* (the intake still rejects both
-nodes).
+nodes), and structure and union values (lvalue conversion, assignment,
+arguments and results: *Structures and unions as values*; the intake
+does not accept them yet).
 Statements: `expr`, `init` (scalar stores into the object, an element or
-a member, at any depth, zero steps, and arrays initialised from a string
-literal), `block`, `ite`,
+a member, at any depth, zero steps, arrays initialised from a string
+literal, and stores of structure and union values), `block`, `ite`,
 `while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, `pragma`, and (milestone 4) `switch`,
 `case`, `default`, labelled statements and `goto` (*`switch`, labels
 and `goto`*), and `asm` (*Inline assembly*, outside the intake).
@@ -198,6 +200,9 @@ TLS, atomics.
   binary64 bit pattern (*Floating point*). Every NaN keeps its sign and
   payload.
 * `void`: the value of an expression of type `void`.
+* `agg bs`: a structure or union, its object representation: its
+  `objSize` bytes, padding and indeterminate bytes included (*Structures
+  and unions as values*).
 
 ## Memory
 
@@ -746,9 +751,12 @@ The bytes of a union beyond its initialised member, and those of an
 unnamed bit-field (6.7.9p9: indeterminate), are zero in the startup
 image too: more defined than C, a choice the compiler makes as well.
 An automatic object of structure or union type (or an array of them)
-with an initialiser is zeroed whole before the initialiser's steps run
-(`Step.initAgg`; the lowering emits the same zero step first,
-`C.initPre`, as a loop of stores, `Lower.zeroLoop`), each time its
+with an initialiser list is zeroed whole before the initialiser's steps
+run (`Step.initAgg`; the lowering emits the same zero step first,
+`C.initPre`, as a loop of stores, `Lower.zeroLoop`; the lowering has
+only initialiser lists, the intake refusing a structure-valued
+initialiser; a whole-object initialiser `struct s l = e;` is not zeroed
+first, `wholeInit`), each time its
 declaration is reached, so a loop body entered again (`while`, `do`,
 `for`, after `continue` too) zeroes it again (6.8p3): its padding and, for a union, the bytes of the other
 members than the initialised one take unspecified values (6.2.6.1p6,
@@ -817,7 +825,8 @@ System V rules determine from the members).
 **Out of this step** (the intake rejects them, docs/design/SLICES.md):
 assignment, copy and initialisation of a whole structure or union from
 another (`x = y`, `struct s l = g;`), structure and union arguments and
-results (the ABI step), bit-field accesses (the semantics has them:
+results (the semantics has them, *Structures and unions as values*; the
+intake does not yet), bit-field accesses (the semantics has them:
 *Bit-fields*), flexible array members,
 packed structures and members (a member with its own `packed` attribute,
 misaligned for its type; a bit-field member's alignment is not checked,
@@ -991,6 +1000,247 @@ the VLA slice's.
 
 Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
 such globals: `link_check_multidim` (tests/lean/DriverTests).
+## Structures and unions as values (`Red.loadAgg`, `Red.assignAgg`, milestone 4)
+
+This semantics represents a structure or union value by an object
+representation (the bytes 6.2.6.1p4 names): `Val.agg bs`, the `objSize`
+bytes of the object it was read from, as they are, pointer fragments
+and indeterminate bytes included. That is the model's choice, not
+6.2.6.1p4's: C does not equate a value with its bytes, and as padding
+may change on a store (p6), two representations may stand for the same
+value. A
+structure or union value is never a trap representation (6.2.6.1p6), and
+this semantics makes copying, passing and returning one defined whatever
+its bytes hold. A member whose bytes are uninitialised is as an
+uninitialised scalar (*Bytes and the uninitialised-read rule*): it may
+be copied (read from the value, `Red.memberVal` decoding it to `undef`
+or `mixed`, and stored), and only an operation that needs its value
+(arithmetic, a conversion, a branch, a call) is undefined. Not so a
+member holding a trap representation, also an indeterminate value
+(3.19.2): a `_Bool` member holding 2 is copied with its structure, but
+selecting it has no `Mem.Decode` step and is undefined
+(`Step.exprAggUB`, `member_bool_trap_wrong`). That is more defined than C17 in one case: 6.3.2.1p2
+makes the lvalue conversion of an uninitialised automatic object that
+could have been declared `register` (its address never taken)
+undefined, which the semantics does not track, for structures as for
+scalars (*Bytes and the uninitialised-read rule*). The semantics has these rules ahead of the compiler (PLAN.md,
+*Milestones*: a slice's source semantics may land first): the intake still refuses every whole-structure operation,
+so no compiler theorem covers them yet.
+
+| Rule | Clause | Where |
+|---|---|---|
+| lvalue conversion of a complete structure or union: its bytes, with the checks of a scalar access (a live object, in bounds, aligned for the type, not empty provenance, no unsettled side effect on the object in the designator's evaluation, `s[s[0].x++]`) | 6.3.2.1p2, 6.2.6.1p4, p6, 6.5p2 | `Red.loadAgg`, `Mem.LoadAgg`, `WriteClash` |
+| simple assignment: the right operand's bytes are stored; the value is the stored value | 6.5.16.1p2, 6.5.16p3 | `Red.assignAgg`, `Mem.StoreAgg` |
+| storing a structure or union value (assignment, initialisation, a parameter): its padding bytes take unspecified values, so an indeterminate one is stored as some byte | 6.2.6.1p6 | `PadStore`, `PadAt` |
+| assignment to a read-only object: undefined | 6.7.3p6 | `Mem.StoreAgg` (`isWritable`) |
+| assignment from an object that overlaps the left one, not exactly: undefined, also through `?:` and the comma (`u.a = (0, u.b)`); `s = s` is defined; not when the value passes through a non-lvalue with an array part, which refers to an object of temporary lifetime | 6.5.16.1p3, 6.2.4p8 | `AggSrcOverlap` (the right operand's footprint ends with the read its value comes from), `TmpFp`, `tmpMark` (a value through a temporary ends with a mark, so no read is found: `cond_tmp_branch`, `cond_lvalue_branch`) |
+| a whole access touches every byte (one access of size 1 per byte), so it overlaps every member: an unsequenced access to a member conflicts with it if one of the two writes (two reads, as in `f(s, s.x)`, do not); a whole read also reads every bit, as bit-field accesses number them, so it conflicts with an unsequenced store to a bit-field member (`g(s, s.b = 1)`), whose byte entries are reads | 6.5p2 | `aggTouches`, `aggBits`, `NoConflict`, `WriteClash` |
+| GNU's cast of a structure or union to its own type (`(struct S)s`): the value, unchanged, from an object of temporary lifetime when the type has an array part (`TmpFp`, so `u.a = (struct S)u.b` is no inexact overlap); of the missing value of a call: undefined | 6.5.4p2 (constraint, GNU extension), 6.2.4p8, 6.9.1p12 | `Red.castAgg` |
+| a member of a value that is no lvalue (`f().x`): the member's bytes in the value, read as its type, for a member of scalar type with an access (volatile or not, with no event) or of structure or union type, volatile parts or not (a bit-field is a `.bitField` node, with no rule); a `.member` of the missing value of a call, whatever the member: undefined | 6.5.2.3p3, 6.9.1p12 | `Red.memberVal`, `Red.memberValAgg`, `AggNodeIn` |
+| initialisation of an object by a value of its type (`struct s l = g;`, `struct s l = f();`): the value is evaluated first, the object not zeroed before (`e` may read the value a jump back to before the declaration left, 6.2.4p6) | 6.7.9p13 | `Step.initS` (`wholeInit`), `Step.initAggV`, `Mem.InitAgg` |
+| a member of an initialiser list of structure type (`{ .s = g }`): its bytes stored at the member, after the object is zeroed (*Known imprecisions*: after a jump back, the list's expressions read the zeroed object) | 6.7.9p13 | `Step.initAgg`, `Step.initAggV` |
+| a structure or union parameter holds the argument's bytes; a parameter whose type has a volatile part is not bound (outside the domain) | 6.9.1p10, 6.5.2.2p4 | `BindParams.consAgg` |
+| reaching the `}` of a structure function whose value the caller uses: undefined (`init_agg_missing_wrong`); returned to the environment, any bytes of the right number | 6.9.1p12 | `Step.exprAggUB`, `Step.initAggUB`, `ToAbiRet.missingAgg` |
+| an operation on structure values with its operands evaluated and no step: undefined | the rows above | `AggNodeIn`, `Step.exprAggUB` |
+
+**The boundary.** A structure or union crosses the boundary as
+`AbiVal.agg vs`, its bytes in memory order; where the System V ABI puts
+them (registers, the stack, a hidden result pointer) is the target's
+business (docs/TARGET-SEMANTICS.md), and both sides agree on the type.
+Passed to the environment (`ToAbi.agg`: an argument of an external call,
+a result returned to it), its padding bytes first take unspecified
+values as a store gives them (`PadStore`; a padding byte written through
+a character type need not reach the environment). For an argument, that
+is the parameter's initialisation (6.5.2.2p4: the parameter is assigned
+the argument's value); for a returned value (6.8.6.4p3, which is no
+assignment), it is this model's choice: the bytes travel as the
+callee's parameter would receive them, and the target's copy of a
+result need not keep padding. Then
+the blocks of the live pointer fragments among the bytes are exposed, as
+for a pointer argument, and each byte is its integer value, or, if
+indeterminate, any byte (`AbiBytes`). Received from it
+(`OfAbi.agg`: an external result, an argument of a callback), the value
+must have as many bytes as the type's size in the unit's table,
+otherwise the environment broke the ABI. A `_Bool` member's byte is not
+checked: a structure holding a non-value representation of a member
+(written through a character type) is no trap representation
+(6.2.6.1p6), and reading the member is what is undefined
+(`Mem.Decode`). The bytes are integer bytes, so a pointer member read
+later gets its provenance as from an integer (`Mem.Decode.ptrInts`):
+unlike a scalar pointer result (`OfAbi.ptr`), it is tied to no object
+when it crosses, so after its object's lifetime ends it is not
+indeterminate here (6.2.4p2), a known imprecision (more defined than
+C17), until the boundary maps aggregate bytes to slots. A
+pointer passed only as a structure's bytes exposes its block
+(`Mem.ExposeFrags`), so the call's sharing closure (`ExposeClosure`)
+shares it, as for a pointer argument.
+
+**Padding.** A stored structure or union value's padding bytes
+(`PadAt`: within its size, covered by no member, or only as padding of
+the members covering them; a named bit-field covers the bytes holding
+its bits, not the rest of its storage unit, and an unnamed one covers
+nothing, its bits being padding, 6.7.2.1p12; a member covers the bytes of its
+type's storage, `layoutSize`, arrays of any dimension and `long double`
+included; within a `long double`, the six bytes after the x87 format's
+ten are padding, `PadAt.flt`, `fmtBytes`)
+take unspecified values (6.2.6.1p6, `PadStore`): each is stored as any
+integer byte, and only an integer byte may also be kept as it is; an
+indeterminate byte or a pointer fragment there (one a character copy put
+in the padding) becomes an integer byte, so that reading the
+destination's padding through a character type is defined. Indeterminate member bytes are stored as they are.
+
+**Restrictions** (each a choice the compiler need not make; see also
+*Restrictions of the supported domain*):
+
+* A structure or union with a member whose storage size `layoutSize`
+  does not give (an enumerated type, whose size is the enum table's) is
+  not laid out (`LaidOut`): where its padding is is unknown, so the rules
+  that store it whole (`PadStore`: assignment, initialisation by a
+  value, binding a parameter, passing to the environment) have no step
+  for it, and the undefined behaviour rules that such a missing step
+  would otherwise trigger leave it out too (`AggNodeIn` for assignment,
+  `AggsLaidOut` in `Step.callUB`, `Step.callInUB` and `Step.retOutUB`,
+  and `Step.initAggUB`): outside the domain, not undefined. In
+  `Step.callUB` the exemption covers only a call that could be made but
+  for the layouts (`CallReady`: a live callee, operands not conflicting,
+  passable arguments, none the missing value of a call, and a
+  compatible type with agreeing arguments, or the environment's
+  `ExtCallOK` and precondition). A call through a null or dangling
+  pointer, with unsequenced operands, or through an incompatible
+  function type is undefined whatever its arguments' layouts, and so is
+  one passing the missing value of a call (`callUB_dead_callee`,
+  `callUB_incompat`, `callUB_missing_arg`). Likewise, initialising or
+  assigning such a structure from the missing value of a call is
+  undefined, with no bytes to lay out (`Step.initAggUB`, `AggNodeIn`;
+  `init_enum_missing_wrong`, `assign_enum_missing_node`). The intake
+  refuses enumerated members. The missing value is undefined in the
+  same way for a structure or union with a volatile part, before any
+  volatile store would be made (`init_vol_missing_wrong`,
+  `assign_vol_missing_node`); a value assigned to one has no step
+  (`assign_vol_value_out`).
+* A structure or union passed to the environment as a variadic argument
+  (past the parameters of the environment function's prototype,
+  `g(1, s)` for `void g(int, ...)`, read by `va_arg(ap, struct S)`) has
+  no rule (`VarAggs` in `CallStep.external`):
+  its bytes (`AbiVal.agg`) carry no type, and the System V placement and
+  the callee's `va_arg` (7.16.1.1p2) depend on it. Such a call is
+  outside the domain, not undefined (`ExtVarAggs` in `Step.callUB`;
+  `var_aggs_variadic`, `var_aggs_not_ub`). The intake refuses structure
+  arguments.
+* A variadic definition of the units with a structure or union among
+  its named parameters (`int h(struct pt p, ...)`, called as `h(t, 5)`)
+  is entered by no rule, even if it never calls `va_start`: the named
+  parameters must have a `va_list` layout (`vaFixed`, for
+  `CallStep.internalVa`), and `vaWords` gives a structure none. The call
+  is outside the domain, not undefined (`VaCallOut`,
+  `call_va_named_agg_out`), though C17 defines it. A structure or union
+  variadic argument to one, or a structure or union result, is outside
+  the domain in the same way (*Variadic functions*).
+* A structure or union with a volatile part (a volatile member at any
+  depth, `VolIn`), or volatile-qualified itself, is left out of the
+  rules that access it whole (lvalue conversion, assignment,
+  initialisation by a value): its whole access would access its
+  volatile members, whose accesses are events (*Volatile accesses*),
+  and C does not say how many. Such an operation has no step: outside
+  the domain, not undefined. A member inherits its object's
+  qualifiers (6.5.2.3p3), so a structure member of a volatile object
+  initialised by a value has no step either, even if its declared type
+  is unqualified (`volAbove` in `Step.initStore`,
+  `init_vol_outer_member_stuck`). A store of a structure or union
+  subobject with a volatile part, or inside a volatile object, counts as
+  writing something volatile, so a later step whose subobject's type has
+  a volatile part waits for it (`VolWrite`, `agg_vol_store_pending`).
+  The implicit zeroing of an omitted structure or union member with a
+  volatile part does not: it is one plain store of zeros
+  (`Step.initZero`, with no event), as in *Arrays of arrays* above, so it holds
+  up no later volatile step and is not ordered with them. A
+  scalar member of a volatile object does not yet inherit the qualifier
+  (*Known imprecisions*). A parameter is assigned its argument
+  (6.5.2.2p4), a whole store, so a structure or union parameter with a
+  volatile part is not bound (`BindParams.consAgg`,
+  `bind_vol_member_param`), and a call into such a function, from the
+  program or from the environment, is outside the domain, not undefined
+  (`VolAggParams`, `IntVolAgg` in `Step.callUB`, `Step.callInUB`;
+  `int_vol_agg_not_ub`, `callIn_vol_agg_no_ub`). That covers a
+  `volatile` structure parameter too (`VolIn.here`): the call stops at
+  binding, before `volEntry`. A flexible array member is ignored
+  (6.7.2.1p18): its volatile elements give the structure no volatile
+  part (`fam_vol_novol`), and a copy makes the bytes from its offset to
+  the structure's end padding (`PadAt.fam`, `fam_tail_pad`). Elements
+  that lie there (`struct S { _Alignas(16) int n; void *p[]; }`) "might
+  be copied or simply overwritten with indeterminate values" (6.7.2.1,
+  EXAMPLE 2): the model takes the second, so a copied pointer element
+  loses its provenance; GCC's copy of the bytes refines it. Selecting a
+  member of a value already computed (`f().x`, `Red.memberVal`,
+  `Red.memberValAgg`) accesses no object, so its siblings are not
+  checked, and a volatile scalar member is selected too (6.5.2.3p3: a
+  volatile-qualified result that is no lvalue; no volatile event), and
+  so is a structure or union member with a volatile part. `f().x` steps
+  for a structure from the environment with a non-volatile `x` and a
+  volatile `y`, and so does `f().y` (`member_val_volatile`); so does
+  `f().inner` when `inner` has a volatile member (`member_val_agg_vol`),
+  and then `.x` of it. Nor does any rule select a bit-field member (`f().bits`,
+  elaborated as a `.bitField` node, which has no evaluation rule) or an
+  enumerated one (no `accessOf`): such a selection has no step, outside
+  the domain, where C17 6.5.2.3p3 defines it. A `.member` selection
+  from the missing value of a call is undefined whatever the member
+  (`AggNodeIn`, `agg_node_enum_member`); a `.bitField` one is outside the
+  domain too. The intake refuses bit-field and enumerated members.
+* An empty structure (a GNU extension; 6.7.2.1p8 makes one undefined)
+  is no parameter (`BindParams.consAgg` asks a positive size).
+* A store to a member of a union, of structure type as of scalar type,
+  writes only the member's bytes: the bytes of other members it does not
+  cover keep their values, and so stay indeterminate if they were, where
+  6.2.6.1p7 makes them unspecified (*Padding* under *Structures and
+  unions*: the intake zeroes every automatic structure and union first).
+* A structure with a `const` member is a writable object, so a whole
+  store into the member through a cast (`*(struct s *)&w.k = v`,
+  undefined by 6.7.3p6) is defined, as for a scalar `const` member
+  (*Writability* under *Structures and unions*; the intake refuses
+  `const` members).
+* A pointer member of a structure received from the environment gets
+  its provenance when it is read (`Mem.Decode.ptrInts` on the integer
+  bytes, TS 6010's integer-to-pointer rule), not on receipt as a scalar
+  pointer does (`OfAbi.ptr`): read after its object has died, it is an
+  address with no provenance, or that of an object then at that address,
+  where C17 6.2.4p2 makes it indeterminate (and its use undefined). Each
+  read resolves afresh, so for an address both one past an array `a` and
+  the start of the object after it, `s.p - a` and a later `*s.p` are both
+  defined, where the pointer the environment stored has one provenance
+  and one of them is undefined. More defined than C in both cases.
+  Resolving the provenance on receipt belongs with the target boundary's
+  aggregate slots (milestone 4, the ABI step).
+* A whole access counts every byte as accessed, padding included
+  (`aggTouches`), so it conflicts with an unsequenced character store to
+  a padding byte (`f(s, ((unsigned char *)&s)[1] = 42)`), which 6.5p2
+  arguably does not make undefined (the copy uses no scalar object
+  there). Less defined than C, a refusal of an obscure corner: the
+  footprints are lists computed without the layout.
+* An array member of a value that is no lvalue (`f().a`, 6.2.4p8: an
+  object with temporary lifetime) has no rule: outside the domain.
+* The boundary events carry structure and union values as their bytes
+  (`AbiVal.agg`, floating members included), but the target semantics
+  (docs/TARGET-SEMANTICS.md) does not yet map those bytes to ABI slots:
+  it reads scalar INTEGER and SSE values (`AbiVal.mk`, `AbiVal.sse`)
+  only, so no target execution matches an event with a structure value.
+  That mapping comes next (PLAN.md, milestone 4; docs/design/SLICES.md)
+  and covers the INTEGER and SSE subset of the System V classification:
+  each eightbyte of a structure passed in registers (its members'
+  classes merged into one, INTEGER winning over SSE; a structure may
+  have eightbytes of different classes), and the MEMORY class for the
+  others (more than two eightbytes, as `struct { long a, b, c; }`),
+  passed on the stack and returned through a hidden pointer. Aggregates
+  with x87 classes (a `long double` member: passed on the stack, but
+  `struct { long double x; }` returned in `%st(0)`, not through a hidden
+  pointer) are outside that mapping and will be refused. Transparent unions,
+  which the ABI passes as their first member, will be refused. On the C
+  side, scalar `float` and `double` arguments and results are SSE values
+  (`ToAbi.f32`, `ToAbi.f64`); a `long double` one is outside the domain
+  (`noAbiTy`, `FltCallOut`).
+* A non-volatile structure lvalue designating a volatile object
+  (`*(struct s *)&v` for `volatile struct s v`, 6.7.3p6) is not yet
+  undefined: the rule for scalars (`RedUB.volObj`) is on its way, and
+  the structure case will join it.
 
 ## Bit-fields (`BitField.lean`, `Red.bfLoad`, milestone 4)
 
@@ -2452,7 +2702,11 @@ A call node whose operands are all evaluated is either:
   receives them (`ArgsOK`, 6.5.2.2p6: as many, of compatible types; for a
   call without a prototype to a K&R definition, also the two exceptions of
   6.5.2.2p6). Every argument must be passable (`Passable`: not
-  indeterminate, not a dangling pointer; restriction). Parameters are
+  indeterminate, not a dangling pointer; restriction) and no missing
+  value of a call (6.9.1p12): no parameter is bound to one (`Mem.encode`
+  has no bytes for it), and as a variadic argument it has no layout
+  (`vaLayout`), so `f(1, missing())` for a variadic `f` is undefined
+  (`Step.callUB`, `call_missing_variadic_ub`). Parameters are
   allocated and assigned the argument values (6.9.1p10, 6.5.2.2p4),
   converted as if by assignment from the type the caller passes to the
   declared type (`entryVal`; for a K&R `float` parameter, whose
@@ -2495,7 +2749,8 @@ A call node whose operands are all evaluated is either:
   The contract's precondition, given the trace so far and the memory as
   the environment sees it (`Mem.envView`), must hold. The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
-  pointer has none), everything reachable from them is shared
+  pointer has none; a structure or union, its bytes, `ToAbi.agg`),
+  everything reachable from them is shared
   (`ExposeClosure`), and the event `extCall f args` hands control to the
   environment.
 
@@ -2749,8 +3004,10 @@ undefined or indeterminate, as GCC does on x86-64):
   (A `float` `parmN` would be too, but a call to a function with a
   floating parameter is outside the domain, `VaCallOut`, so it never
   reaches `va_start`);
-* a copy of a `va_list`'s bytes by other means (`memcpy`; assigning the
-  structure is outside the slice, which has no structure assignment) is
+* a copy of a `va_list`'s bytes by other means (`memcpy`, or assigning
+  the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
+  which `Red.assignAgg` copies byte for byte, its pointers' provenance
+  included; the compiler's intake refuses structure assignment) is
   a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
@@ -2993,8 +3250,13 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   (`vol_zero_all_events`). The initialisation occurs in initialiser list
   order (6.7.9p19), and the writes of volatile subobjects are
   observable, so they are made in that order: a step (`initStore`,
-  `initZeroVol`) whose subobject has a volatile part is taken only once
-  the steps before it in the list write nothing volatile (`volStep`;
+  `initZeroVol`) that writes something volatile (its subobject has a
+  volatile part, a structure's members at any depth included,
+  `init_vol_inner_waits`) is taken only once
+  the steps before it in the list write nothing volatile (`VolWrite`:
+  `volStep`, or the store of a structure or union subobject with a
+  volatile part or inside a volatile object, which has no rule itself,
+  `agg_vol_store_pending`;
   `volatile int a[2] = {1, 2};` writes `a[0]`, then `a[1]`,
   `vol_init_list_order`, `frontend_init_list`; `vol_zero_all_in_order`;
   in strict C17, `volatile int a[2] = {1};` stores `a[0]`, then zeroes
@@ -4793,17 +5055,21 @@ undefined). Model choices are marked *(choice)*.
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a
   `cast` conversion, not `pointerToPointer`) is the value itself
   (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
-  type (`cast_ptr_identity_atomic`; `tyCompat` relates these types to
-  themselves since 6.2.7p1 is followed, *Type compatibility*); so is GNU's cast of a structure or union to
-  its own type (`(struct S)s`; GCC's manual, *Cast to a Union Type*,
-  `Conv.castComp`), of any value but `void` (`cast_ptr_identity`,
-  `cast_comp_identity`, `cast_comp_void_none`). A cast to another
-  structure type has no rule (a constraint violation, 6.5.4p2). A
-  structure's value comes from no rule yet: the `lvalue` conversion of a
-  structure or union object has none (`accessOf`, *Structures and
-  unions*: their copies are a later slice), so `(struct S)s` on an object
-  `s` is still stuck at reading `s`; the rule is for the value once the
-  semantics has one. A pointer to a dead object is kept, as
+  type (`cast_ptr_identity_atomic`, `cast_ptr_identity`: `tyCompat`
+  relates these types to themselves since 6.2.7p1 is followed, *Type
+  compatibility*). So is GNU's cast
+  of a structure or union to its own type (`(struct S)s`; GCC's manual,
+  *Cast to a Union Type*), applied to the structure or union value that
+  `s`'s whole read gives (`Red.loadAgg`, *Structures and unions as
+  values*). That cast is `Red.castAgg`, not a value conversion
+  (`cast_comp_no_conv`). The cast is no lvalue, so for a type with an
+  array part its value is that of an object of temporary lifetime
+  (`TmpFp`, 6.2.4p8), as for `?:` and `,`, and `u.dst = (struct S)u.src`
+  is no inexact overlap (`cast_agg_tmp`, `cast_agg_identity`). The
+  missing value of a call has no cast (undefined, 6.9.1p12,
+  `cast_agg_void_none`). A cast to another structure type has no rule (a
+  constraint violation, 6.5.4p2). The compiler's intake still refuses
+  whole structure reads, so it refuses these casts too. A pointer to a dead object is kept, as
   `pointerToPointer` and a copy keep it: the semantics lets such a
   pointer be copied and converted and checks its uses (*Bytes and the
   uninitialised-read rule*, `Step.Passable`; 6.2.4p2 makes its value
@@ -5500,6 +5766,45 @@ checked for compatibility (*Type compatibility*).
   committing by 0 commits nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
   ambiguous pointer.
+* The initialisation of a structure, union or array of them by an
+  initialiser list zeroes the whole object first (`Step.initAgg`, as the
+  lowering does), the explicitly initialised members included. Reached
+  again by a backward `goto` without its block being left, a list that
+  reads the object (`struct o v = { .s = again ? v.s : seed };`) then
+  reads zeros, where C17 6.2.4p6 keeps the members' previous values until
+  their stores (6.7.9p19, p21 initialise only the omitted subobjects
+  implicitly). The intake refuses the jump (`slice.goto-back`). The fix
+  is to zero only the bytes no store step covers, in the semantics and
+  the lowering. (A single expression for the whole object, `wholeInit`,
+  is not zeroed first.)
+* An external function's definition type is read in each declaring
+  unit's own composite table (`ExtDefOK` compares it with every
+  declaration by `Linked.CompatTy d.1 d.1`): if two units declare the
+  same external function with a structure type (by value or through a
+  pointer) that has different table indices in the two, no single type
+  matches both, and every call of it is undefined (`Step.callUB`) where
+  C17 6.2.7 makes the declarations compatible. Conversely, the type
+  recorded by the first call (`Mem.bindExt`) is reinterpreted in each
+  later caller's table (`ExtDefAgrees`, `ExtTypeOK`), so with `extern int
+  f();` in two units whose composite 0 are different structures, both may
+  call `f` by value with their own composite 0 in one execution, where
+  6.5.2.2p6 makes one of the calls undefined (more defined than C). The
+  fix for both is to give the definition type a home unit and compare
+  across tables (the next PR).
+* Initialisation does not give a subobject its object's qualifiers: in
+  `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
+  the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`
+  and `Step.initZero` take the type `subobject` gives, its declared
+  `int`. Its store or zeroing is then an ordinary write with no event,
+  and it need not wait for earlier volatile steps (`VolWrite` looks at
+  the later step's type alone), where C17 6.7.9p19 and 5.1.2.3p6 make
+  it a volatile write in list order (more defined than C, less
+  observable). Only a string step (`Step.initString`) and a structure
+  or union store (`Step.initStore`) inside a volatile object check
+  `volAbove`, and they have no rule. The intake refuses volatile
+  structures and unions, so no compiled program has such an
+  initialiser. The fix, a PR of its own, is for `initStore` and
+  `initZero` to take the inherited qualifier.
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another

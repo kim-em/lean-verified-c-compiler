@@ -1500,6 +1500,7 @@ theorem bindParams_act {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a m
   | nil => exact ⟨rfl, rfl, rfl⟩
   | cons _ _ _ _ _ ih => exact ih
   | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih
+  | consAgg _ _ _ _ _ _ _ _ ih => exact ih
 
 /-- **A variadic definition is entered with its frame, and only it:**
 every call step into a function body gives the activation a frame
@@ -1698,10 +1699,10 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
 domain** (`VaCallOut`, as `FltCallOut`). -/
 theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
     (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
-    (hv : ¬ VaCallOut L a.unit m args fty kids)
+    (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv hk hc
+  .callUB hp ho hv hg hk hc
 
 /-- `f(1, 2.0)`: a `double` argument. -/
 def dblTy : QualType := .mk (.float .double) {} none

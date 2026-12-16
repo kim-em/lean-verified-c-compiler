@@ -18,8 +18,8 @@ mutations:
   `Linked.enumRel`): `enum_match` (the same tag and constants, in any
   order; not other constants, another tag or another compatible type),
   `enumRel_units` (by constants across units, by entry within one);
-* identity casts (6.5.4): `cast_ptr_identity`, `cast_comp_identity`,
-  `cast_comp_void_none` (a `void` operand has no value to cast),
+* identity casts (6.5.4): `cast_ptr_identity`, `cast_comp_no_conv` (a
+  structure's is `Red.castAgg`, `SemTestsStructAbi.cast_agg_identity`),
   `cast_ptr_identity_atomic` (pointers to atomic and complex types),
   `cast_identity_inSlice`;
 * the 128-bit integer types and the floating types (6.3.1.4):
@@ -146,22 +146,13 @@ theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
     .castPtr rfl (by decide +kernel), by decide +kernel,
     by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩)))))⟩
 
-/-- GNU's cast of a structure to its own type is the structure's value
-(GCC's manual, *Cast to a Union Type*, for a union; a structure the
-same), unchanged. -/
-theorem cast_comp_identity (m : Mem) (v : Val) (hv : v ≠ .void) :
-    Conv T m .cast (.composite 0) (.composite 0) v m v :=
-  .castComp rfl rfl hv
-
-/-- A `void` value is no structure's value: it has no cast to one. -/
-theorem cast_comp_void_none (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.composite 0) (.composite 0) .void m' v := by
+/-- No value conversion casts a structure to its own type: GNU's cast of
+one (GCC's manual, *Cast to a Union Type*) is `Red.castAgg`, which gives
+its footprint the mark of a temporary when it has an array part. -/
+theorem cast_comp_no_conv (m m' : Mem) (v v' : Val) :
+    ¬ Conv T m .cast (.composite 0) (.composite 0) v m' v' := by
   intro h
-  cases h with
-  | castComp _ _ hv => exact hv rfl
-  | fltToInt _ h => cases h
-  | fltToFlt _ h => cases h
-  | fltToWide _ h => cases h
+  cases h <;> simp_all
 
 /-- Both casts are in the slice; a cast of a pointer to an incompatible
 pointer type is a `pointerToPointer` conversion, not an identity cast. -/
@@ -205,7 +196,6 @@ theorem flt_toWide (m m' : Mem) (r : Val) :
     have : fltToInt T .uint128 .f64 (.f64 SemTestsFloat.e300) = none := by decide +kernel
     rw [this] at hr; cases hr
   | fltToFlt _ _ _ hd => cases hd
-  | castComp hs => cases hs
 
 /-! ### `nullptr_t` -/
 
@@ -279,6 +269,7 @@ theorem nullptr_load_bad_rep_ub : RedUB ctxA npLoad badObj := by
         | int _ hi => cases (hbs _).symm.trans hi; revert hv; decide
         | indet _ _ _ hi => cases (hbs _).symm.trans hi
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- Reading an uninitialised `nullptr_t` object is undefined (C23
 7.21.2p3: no null pointer's representation). -/
@@ -299,6 +290,7 @@ theorem nullptr_load_undef_ub : RedUB ctxA npLoad (mem1 (blk0 8 8 (.object true)
         | int _ hi => cases (hbs _).symm.trans hi
         | indet => split at hv <;> cases hv
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 theorem exposeFrags_noFrag {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m bs m')
     (hb : bs.all (fun b => match b with | .frag .. => false | _ => true) = true) : m' = m := by
@@ -373,6 +365,7 @@ theorem nullptr_load_no_step_1001 : ¬ ∃ r' m', Red ctxA npLoad (pmemAt 0x1001
         | int he hi => rw [pmem_bytes _ _ he] at hi; cases hi; revert hv; decide
         | indet _ _ he hi => rw [pmem_bytes _ _ he] at hi; cases hi
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- **So reading it is undefined** (C23 7.21.2p3), though the placement
 of block 1 at `0x1000` would make the byte zero: the placement is not
@@ -390,6 +383,7 @@ theorem nullptr_load_dead_ub : RedUB ctxA npLoad deadObj := by
     | mk hr => cases hr with
       | blk hb ha => simp only [deadObj, mem1] at hb; cases hb; cases ha
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- `(_Bool)nullptr` is 0 and `(nullptr_t)0` is `nullptr` (C23 6.3.1.2,
 6.3.2.4); both conversions are in the slice, so a missing value (`.void`,
@@ -765,7 +759,7 @@ theorem rVar_temp : actR.rangeTemp "__range.0" = true ∧ actX.rangeTemp "x" = f
 theorem range_temp_first (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) none
       (.expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy [.store #[.element 1] rGet] k) actR stk m) :=
-  .initStore (i := 0) rfl rfl (fun h => by simp [hasVolatile, intTy] at h) (fun _ h => by simp at h)
+  .initStore (i := 0) rfl rfl (fun _ h => nomatch h) (fun _ _ h => by simp at h) (fun _ h => by simp at h)
 
 /-- A step that reads the temporary may not run before the one that sets
 it: GCC evaluates the value once, before its stores. -/
@@ -776,7 +770,7 @@ theorem range_temp_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
   generalize hs : State.expr (.src rGet) (.init 0 4 intTy) (.initRest 0 tableTy [.store #[.element 0] rSet] k) actR
     stk m = s' at h
   cases h with
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi _ _ hord =>
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi _ _ _ hord =>
     match i, hi with
     | 0, hi => cases hi; cases hs
     | 1, hi => cases hi; exact absurd (hord _ (List.mem_singleton_self _)) (by decide +kernel)
@@ -809,8 +803,12 @@ theorem range_temps_independent (E : EnvSpec) (k : Cont) (stk : List Frame) (m :
       (.expr (.src rSet1) (.init 0 8 intTy)
         (.initRest 0 tableTy [.store #[.element 0] rSet, .store #[.element 1] rGet, .store #[.element 3] rGet1] k)
         actR2 stk m) :=
-  ⟨by decide +kernel, .initStore (i := 2) rfl rfl (fun h => by simp [hasVolatile, intTy] at h)
-    (by decide +kernel)⟩
+  ⟨by decide +kernel, .initStore (i := 2) rfl rfl (fun _ h => nomatch h) (fun h => absurd h (by
+    rintro (h | ⟨_, _, _, _, _, he, hs, hc, -⟩)
+    · exact absurd h (by decide +kernel)
+    · cases he
+      rw [show subobject L2.target (L2.comps actR2.unit) tableTy [.element 2] = some (8, intTy) from rfl] at hs
+      cases hs; cases hc)) (by decide +kernel)⟩
 
 /-! ### `#pragma` -/
 

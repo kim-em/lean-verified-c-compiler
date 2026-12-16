@@ -267,18 +267,18 @@ theorem asm_bool_out_bad (log : List Event) (k : Cont) (a : Act) :
       (some (.asmRet [.mk 8 2] [] none)) .envWrong ∧
     ∀ s', Step L .any log (.wait [.asm boolInfo [none] [] [] [(.blk 0 0, boolTy)] k a] mem)
       (some (.asmRet [.mk 8 2] [] none)) s' → s' = .envWrong := by
-  have hno : ∀ m m₂ vs, ¬ OfAbiList T m [boolTy.ty] [.mk 8 2] m₂ vs := by
-    intro m m₂ vs h
+  have hno : ∀ cs m m₂ vs, ¬ OfAbiList T cs m [boolTy.ty] [.mk 8 2] m₂ vs := by
+    intro cs m m₂ vs h
     cases h with
     | cons h _ =>
       generalize hav : AbiVal.mk 8 2 = av at h
       cases h with
       | int hk => exact hk rfl
       | bool hv => cases hav; exact absurd hv (by decide)
-  refine ⟨.asmBad (.inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ m₂ vs h)⟩), fun s' h => ?_⟩
+  refine ⟨.asmBad (.inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ _ m₂ vs h)⟩), fun s' h => ?_⟩
   cases h with
-  | asmRet _ _ hv => exact (hno _ _ _ hv).elim
-  | asmStoreUB _ _ hv => exact (hno _ _ _ hv).elim
+  | asmRet _ _ hv => exact (hno _ _ _ _ hv).elim
+  | asmStoreUB _ _ hv => exact (hno _ _ _ _ hv).elim
   | asmBad => rfl
   | envBad h => exact h.elim
 
@@ -460,6 +460,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   | callUB hp => cases hp
   | stmtExprS _ hp => cases hp
   | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
   | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
   | asmEnter _ hrs hok => exact hbad hrs hok
@@ -863,6 +864,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | callUB hp => cases hp
   | stmtExprS _ hp => cases hp
   | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
   | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
   | asmEnter _ hrs _ _ _ ha _ hw =>
@@ -913,6 +915,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | condUB hc => rcases hc with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   | volUB hp hr => cases hp; cases hr
@@ -1379,6 +1382,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | condUB hc => rcases hc with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   | volUB hp hr => cases hp; cases hr
@@ -1687,6 +1691,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
   | callUB hp => cases hp
   | stmtExprS _ hp => cases hp
   | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
   | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
   | asmEnter _ hrs hok => exact hbad hrs hok

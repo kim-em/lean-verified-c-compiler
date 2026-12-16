@@ -63,7 +63,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
   ∃ p b blk sym t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
     C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
-    C.ToAbiList L.target m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+    C.ToAbiList L.target (L.comps a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
 /-- **A call C can make is at the call's node.** -/
@@ -83,7 +83,7 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty ki
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hcomp, hargs, hpass, hbind⟩
-  | external hp hv' hnc hn hb hal hk hext _ hpre hta hlen hx =>
+  | external hp hv' hnc hn hb hal hk hext _ _ hpre hta hlen hx =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
@@ -204,6 +204,9 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       (Progress.not_fltCallOut (Progress.argList_notFlt hal)
         (Progress.funType_notFlt hft))
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
+      (Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
+          Progress.extVarAggs_args (Progress.argList_notComp hal),
+          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩)
       (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
@@ -246,10 +249,11 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [hk] at hk'; cases hk'
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-      have hta' := (toAbiList_lc habi hta).ext m₁.extDefs
+      have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) habi hta).ext m₁.extDefs
       rw [← hm₁.eq_withExt] at hta'
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
-        (CStep.noAbiTy_false (Progress.funType_notFlt hft)) hpre hta' hlen (hx.ext m₁.extDefs))
+        (CStep.noAbiTy_false (Progress.funType_notFlt hft)) (Progress.varAggs_args (Progress.argList_notComp hal)) hpre hta'
+        hlen (hx.ext m₁.extDefs))
       exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _)⟩
 

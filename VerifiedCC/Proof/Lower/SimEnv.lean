@@ -125,21 +125,22 @@ theorem objPos_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : ObjPo
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
 
-theorem objPos_ofAbi {T : Target} {m m' : Mem} {t a v} (h : OfAbi T m t a m' v) (hp : ObjPos m) : ObjPos m' := by
+theorem objPos_ofAbi {T : Target} {cs} {m m' : Mem} {t a v} (h : OfAbi T cs m t a m' v) (hp : ObjPos m) : ObjPos m' := by
   cases h with
   | int => exact hp
   | bool => exact hp
   | ptr => exact hp
   | funPtr => exact hp
   | f32 | f64 => exact hp
+  | agg => exact hp
 
-theorem objPos_ofAbiList {T : Target} {m m' : Mem} {ts as vs} (h : OfAbiList T m ts as m' vs) (hp : ObjPos m) :
+theorem objPos_ofAbiList {T : Target} {cs} {m m' : Mem} {ts as vs} (h : OfAbiList T cs m ts as m' vs) (hp : ObjPos m) :
     ObjPos m' := by
   induction h with
   | nil => exact hp
   | cons h _ ih => exact ih (objPos_ofAbi h hp)
 
-theorem objPos_ofAbiRet {L : Linked} {m m' : Mem} {t r v} (h : OfAbiRet L m t r m' v) (hp : ObjPos m) : ObjPos m' := by
+theorem objPos_ofAbiRet {L : Linked} {cs} {m m' : Mem} {t r v} (h : OfAbiRet L cs m t r m' v) (hp : ObjPos m) : ObjPos m' := by
   cases h with
   | void => exact hp
   | val h => exact objPos_ofAbi h hp
@@ -148,6 +149,13 @@ theorem objPos_initialise {m m' : Mem} {c al p v b off} (h : m.Initialise c al p
     ObjPos m' := by
   cases h with
   | @mk blk _ _ hb _ =>
+    have hp₁ : ObjPos (m.commit p true) := fun b blk h => hp b blk (by rwa [commit_blocks] at h)
+    exact objPos_update hp₁ fun hal hob => hp _ blk hb hal hob
+
+theorem objPos_initAgg {m m' : Mem} {n al p bs b off} (h : m.InitAgg n al p bs b off m') (hp : ObjPos m) :
+    ObjPos m' := by
+  cases h with
+  | @mk blk _ hb _ =>
     have hp₁ : ObjPos (m.commit p true) := fun b blk h => hp b blk (by rwa [commit_blocks] at h)
     exact objPos_update hp₁ fun hal hob => hp _ blk hb hal hob
 
@@ -161,6 +169,8 @@ theorem objPos_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Para
     exact ih (fun p hp' => hpos p (by simp [hp'])) (objPos_initialise hin (objPos_alloc hp (hpos _ (by simp) _ hsz)))
   | consFlt hsz _ _ _ _ _ _ _ _ hin _ ih =>
     exact ih (fun p hp' => hpos p (by simp [hp'])) (objPos_initialise hin (objPos_alloc hp (hpos _ (by simp) _ hsz)))
+  | consAgg _ _ _ hn _ _ hin _ ih =>
+    exact ih (fun p hp' => hpos p (by simp [hp'])) (objPos_initAgg hin (objPos_alloc hp hn))
 
 end
 
@@ -187,15 +197,25 @@ theorem abiTyR_notFlt {T : Target} : ∀ {cs : List CType} {ts : List Sty}, Pw (
       cases x <;> first | rfl | simp [styOf?] at h
     · exact abiTyR_notFlt hs x hx
 
+/-- Nor structures or unions. -/
+theorem abiTyR_notComp {T : Target} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
+    ∀ c ∈ cs, ∀ i, c ≠ .composite i
+  | [], [], .nil, _, hc => by cases hc
+  | c :: cs, _ :: _, .cons h hs, x, hx => by
+    rcases List.mem_cons.1 hx with rfl | hx
+    · obtain ⟨h, -⟩ := h
+      intro i hi; subst hi; simp [styOf?] at h
+    · exact abiTyR_notComp hs x hx
+
 /-- A definition the lowering accepts has no floating incoming type. -/
 theorem DefOK.incoming_notFlt {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     (h : DefOK P d body fn) : ∀ t ∈ body.params.toList.map (·.incoming.ty), C.isFltTy t = false :=
   abiTyR_notFlt h.abi
 
 /-- With no floating parameter, readable arguments are read. -/
-theorem ofAbiList_of_readable {T : Target} :
+theorem ofAbiList_of_readable {T : Target} {cs : Array CFrontend.Ast.Composite} :
     ∀ {m : C.Mem} {ts : List CType} {as : List C.AbiVal}, (∀ t ∈ ts, C.isFltTy t = false) →
-      C.ArgsReadable T m ts as → ∃ m₂ vs, C.OfAbiList T m ts as m₂ vs
+      C.ArgsReadable T cs m ts as → ∃ m₂ vs, C.OfAbiList T cs m ts as m₂ vs
   | _, [], [], _, _ => ⟨_, _, .nil⟩
   | m, t :: ts, a :: as, hf, h => by
     simp only [C.ArgsReadable, CStep.noAbiTy_false (hf t (List.mem_cons_self ..)), Bool.false_eq_true, ↓reduceIte] at h
@@ -261,7 +281,7 @@ theorem stkR_pendHist {f args hist rt e c k a stk rt' dst K a' stk'}
 /-! ### Contract violations -/
 
 theorem lc_ofAbiRet_back {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option Sty} (hr : RetTyR Target.x86_64_linux rt rt')
-    {r v} (h : C.OfAbiRet (srcL ps) (m₁.withExt d) rt.ty r m₂ v) : Cfg.OfAbiRet m₁ rt' r (m₂.withExt m₁.extDefs) v := by
+    {cs r v} (h : C.OfAbiRet (srcL ps) cs (m₁.withExt d) rt.ty r m₂ v) : Cfg.OfAbiRet m₁ rt' r (m₂.withExt m₁.extDefs) v := by
   have := (ofAbiRet_c hr h).ext m₁.extDefs
   simpa using this
 
@@ -413,9 +433,9 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
 entry. -/
 theorem entryIds {T : Target} {slotOf decls} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T slotOf decls) params lps →
-      ∀ {m m' : C.Mem} {as vs}, C.OfAbiList T m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
-  | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
-  | p :: _, _ :: _, .cons hp hps, _, _, _, _, h => by
+      ∀ {cs} {m m' : C.Mem} {as vs}, C.OfAbiList T cs m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
+  | [], [], .nil, _, _, _, _, _, h => by cases h; exact .nil
+  | p :: _, _ :: _, .cons hp hps, _, _, _, _, _, h => by
     cases h with
     | cons h1 h2 =>
       refine .cons ?_ (entryIds hps h2)
@@ -448,9 +468,9 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
   | wait hs hdc hm =>
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
     have hops' := hm.envOps hops
-    have hv'' : C.OfAbiList Target.x86_64_linux (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
+    have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
         (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
-      have := ofAbiList_lc hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+      have := ofAbiList_lc (tb := (srcL ps).comps u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
     · -- An argument C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
@@ -482,15 +502,17 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
   | wait hs hdc hm =>
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
     have hops' := hm.envOps hops
-    have hv'' : C.OfAbiList Target.x86_64_linux (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
+    have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
         (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
-      have := ofAbiList_lc hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+      have := ofAbiList_lc (tb := (srcL ps).comps u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun hr =>
         have ⟨_, _, h₃⟩ := ofAbiList_of_readable hok.incoming_notFlt hr; noReadList_none hno h₃⟩)⟩),
         .inr (.inl rfl)⟩
-    refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops' hv' ?_, .inl rfl⟩
+    refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops' hv'
+      (fun t ht i hi => absurd hi (abiTyR_notComp hok.abi t ht i))
+      (fun ⟨q, hq, _, ⟨c, hc⟩, _⟩ => abiTyR_notComp hok.abi _ (List.mem_map_of_mem hq) c hc) ?_, .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
     obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb hok.entry.params (entryIds hok.entry.params hv')
     exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩

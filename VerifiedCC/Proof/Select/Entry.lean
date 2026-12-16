@@ -86,6 +86,7 @@ theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : Li
   | [], _, _ :: _, _, h => by simp [pparams, argsFit] at h
   | _ :: _, _, [], _, h => by simp [pparams, argsFit] at h
   | _ :: _, _, .sse .. :: _, _, h => by simp [pparams, argsFit] at h
+  | _ :: _, _, .agg _ :: _, _, h => by simp [pparams, argsFit] at h
   | (s, t) :: ps, k, .mk n x :: args, hF, h => by
       simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
       simp only [pparams, List.zipIdx_cons, List.map_cons, argsFit, Bool.and_eq_true, beq_iff_eq] at h
@@ -106,6 +107,7 @@ theorem ArgsIn.congr : ∀ {ps : List (Bits × VReg)} {vs : List C.AbiVal} {ρ �
     (∀ p ∈ ps, ρ' p.2 = ρ p.2) → ArgsIn ps vs ρ → ArgsIn ps vs ρ'
   | [], [], _, _, _, h => h
   | _ :: _, .sse .. :: _, _, _, _, h => h.elim
+  | _ :: _, .agg _ :: _, _, _, _, h => h.elim
   | (w, r) :: ps, .mk n x :: vs, ρ, ρ', he, ⟨h1, h2, h3⟩ => by
       refine ⟨h1, ?_, ArgsIn.congr (fun p hp => he p (List.mem_cons_of_mem _ hp)) h3⟩
       rw [he (w, r) (List.mem_cons_self ..)]; exact h2

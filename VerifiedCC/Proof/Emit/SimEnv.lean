@@ -132,7 +132,7 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
   -- the result
   have hfits : Mx.resultFits ret (Open.retVal (w.map .int) d') = true := by
     cases ret with
-    | none => rfl
+    | none => cases w <;> simp [Open.retVal, Open.abiOf, Mx.resultFits]
     | some p =>
       obtain ⟨w0, r⟩ := p
       rw [Open.retVal_int, hw _ rfl]; simp [Open.abiOf, Mx.resultFits]

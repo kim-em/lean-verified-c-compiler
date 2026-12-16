@@ -400,6 +400,83 @@ the compound's operation (C17 6.5.16.2p3, 6.5.2.2p10): `s.a += f(s.a = 3)`
 is defined, `s.a += (s.a = 3, 4)` is not. -/
 def BFCompoundNoConflict (f₁ : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) (f₂ : Footprint) : Prop :=
   NoConflict [f₁, f₂] ∧ ¬ Conflict (bfFoot bf false b o) (f₂.filter (·.byCall = false))
+/-! ### Structures and unions as values (milestone 4, the ABI step) -/
+
+/-- The accesses of a whole access to the `n` bytes at offset `off` of
+object `b`: one byte access per byte, so that it conflicts (`Touch.Same`)
+with an access to any scalar member or element it overlaps (C11 6.5p2:
+copying a structure reads, and assigning one modifies, each of its
+members). -/
+def aggTouches (write : Bool) (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false }
+
+/-- The bits of a whole read of the `n` bytes at offset `off` of object
+`b`, numbered as bit-field accesses number them (`bfTouch`): one read per
+bit, so that the read conflicts (`Touch.Same`: one bit inside the
+field's range) with a write to any bit-field member it overlaps (C17
+6.5p2: `g(s, s.b = 1)`). A bit-field write's byte entries are reads
+(`bfFoot`), so the byte reads (`aggTouches`) alone miss it. A whole
+write's footprint needs no such entries (its byte writes conflict with a
+bit-field access's byte reads), but its clash check (`WriteClash`, with
+an unsettled bit-field store among its operands) takes them too. -/
+def aggBits (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false⟩
+
+/-- The object a structure or union value of `N` bytes was read from, if
+its footprint `f` ends with that read (`Red.loadAgg`, unsettled): its
+block and offset. -/
+def aggSrc (f : Footprint) (N : Nat) : Option (BlockId × Nat) :=
+  match f.drop (f.length - N) with
+  | t :: _ => if f.drop (f.length - N) = aggTouches false t.blk t.off N then some (t.blk, t.off) else none
+  | [] => none
+
+/-- The footprint of the member at offset `o` (of `n` bytes) of a value of
+`N` bytes with footprint `f`: `f`, and, if the value was read from an
+object (`aggSrc`), the read of the member's bytes in it, last, so that
+an assignment from the member finds where its value comes from
+(`AggSrcOverlap`: `u.a = (0, u.b).s`). The reads are already in `f`:
+repeating them changes no conflict. -/
+def memberFp (f : Footprint) (N o n : Nat) : Footprint :=
+  match aggSrc f N with
+  | some (b, off) => f ++ aggTouches false b (off + o) n
+  | none => f
+
+/-- The value stored by an assignment of a structure or union to the
+`n` bytes at offset `off` of object `b` is read from an object that
+overlaps it, not exactly (C11 6.5.16.1p3, undefined): the right
+operand's footprint `f` ends with the unsettled whole read of `n` bytes
+(`Red.loadAgg`) at an offset `off'` of `b` other than `off` within `n`
+bytes of it. A structure or union value is read by `Red.loadAgg` only,
+and the operators that pass one on (`?:`, the comma, `Red.valR`) append
+nothing after their chosen operand's footprint, so the read found is the
+one the value comes from (`u.a = (0, u.b.s)` too; a member of a value,
+`memberFp`, `u.a = (0, u.b).s`); a call's footprint is
+settled, and a call's value is read from no object. An exact overlap
+(`s = s`) is defined: the types are compatible (6.5.16.1p1). A value
+through an object of temporary lifetime ends with its mark (`tmpMark`,
+`TmpFp`), so no read is found: it is read from the temporary. -/
+def AggSrcOverlap (f : Footprint) (b : BlockId) (off n : Nat) : Prop :=
+  ∃ off', f.drop (f.length - n) = aggTouches false b off' n ∧ off' ≠ off ∧ off' < off + n ∧ off < off' + n
+
+/-- The type `t` has an array part: it is an array, or a member of it
+at any depth (through structures and unions) is (C11 6.2.4p8). -/
+inductive ArrIn (cs : Array Composite) : CType → Prop
+  | here {e n} : ArrIn cs (.array e n)
+  | member {c i} {mb : Member} : memberOf cs c i = some mb → ArrIn cs mb.type.ty → ArrIn cs (.composite c)
+
+/-- The mark of a value through an object of temporary lifetime (C11
+6.2.4p8): a read of no byte, so it conflicts with no access
+(`Touch.Same`), but, last in a footprint, it hides the read the value
+came from (`aggSrc`, `AggSrcOverlap`): the value is read from the
+temporary, which overlaps nothing. -/
+def tmpMark : Touch := { write := false, blk := 0, off := 0, size := 0, byCall := false }
+
+/-- What a non-lvalue of type `t` adds to its value's footprint: the
+mark (`tmpMark`) if `t` has an array part (`ArrIn`), so the expression
+refers to an object of temporary lifetime (C11 6.2.4p8: `(0, u.b)` with
+an array member in `u.b`), else nothing. -/
+def TmpFp (cs : Array Composite) (t : CType) (g : Footprint) : Prop :=
+  (ArrIn cs t ∧ g = [tmpMark]) ∨ (¬ ArrIn cs t ∧ g = [])
 
 /-! ### Redexes -/
 
@@ -610,9 +687,12 @@ format has no rule). -/
   unequal to 0. -/
   | logR {n ty fp v fp' m t} : ((∃ a b, n = .logAnd a b) ∨ ∃ a b, n = .logOr a b) → truth m v = some t →
       Red X (.seqd n ty fp (.val v fp')) m (.val (.int (if t then 1 else 0)) (fp ++ fp')) m
-  /-- The chosen operand of `?:`, the second of `,`: its value. -/
-  | valR {n ty fp v fp' m} : ((∃ c t e, n = .cond c t e) ∨ ∃ a b, n = .comma a b) →
-      Red X (.seqd n ty fp (.val v fp')) m (.val v (fp ++ fp')) m
+  /-- The chosen operand of `?:`, the second of `,`: its value, from an
+  object of temporary lifetime if the type has an array part (`TmpFp`,
+  C11 6.2.4p8). -/
+  | valR {n ty fp v fp' m g} : ((∃ c t e, n = .cond c t e) ∨ ∃ a b, n = .comma a b) →
+      TmpFp (X.L.comps X.act.unit) ty.ty g →
+      Red X (.seqd n ty fp (.val v fp')) m (.val v (fp ++ fp' ++ g)) m
   /-- `*e` designates the object (or function) `e` points to (C11
   6.5.3.2p4). Whether it may be accessed is decided by the access, or for
   an array by its decay (`arrayDecay`). -/
@@ -1218,6 +1298,74 @@ format has no rule). -/
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
 
+  -- Structures and unions as values (milestone 4, the ABI step).
+  /-- Lvalue conversion of a structure or union (C11 6.3.2.1p2): its
+  value is the object's bytes (`Mem.LoadAgg`), indeterminate ones
+  included (6.2.6.1p6). Undefined if the access is: a dead object, out of
+  bounds, misaligned for the type, empty provenance. An object with a
+  volatile part (`VolIn`) is left out. The footprint reads its bits
+  (`aggBits`), then its bytes (`aggTouches`), last, where `aggSrc` finds
+  them. Undefined too if the designator's evaluation has a side effect on
+  the object that is not settled (`WriteClash`, C17 6.5p2, as for
+  `Red.load`: `s[s[0].x++]`). -/
+  | loadAgg {e cst fe ty p fp m c n al b off m' bs} : e.ty.quals.volatile = false →
+      ¬ VolIn (X.L.comps X.act.unit) e.ty → e.ty.ty = .composite c →
+      objSize X.L.target (X.L.comps X.act.unit) e.ty.ty = some n →
+      objAlign X.L.target (X.L.comps X.act.unit) e.ty.ty = some al → m.LoadAgg n al p b off m' bs →
+      (∀ t ∈ aggBits b off n ++ aggTouches false b off n, ¬ WriteClash fp t) →
+      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
+        (.val (.agg bs) (fp ++ aggBits b off n ++ aggTouches false b off n)) m'
+  /-- Simple assignment of a structure or union (C11 6.5.16.1p2): store
+  the right operand's bytes, its padding bytes taking unspecified values
+  (`PadStore`, 6.2.6.1p6; `Mem.StoreAgg`); the value is the stored
+  value. Undefined as for a scalar assignment (the store, unsequenced
+  side effects on any member, a bit-field's by its bits, `aggBits`:
+  `a[a[0].b++] = t`), and if the value is read from an object
+  that overlaps the left one inexactly (`AggSrcOverlap`, 6.5.16.1p3). -/
+  | assignAgg {l r ty p bs bs' f₁ f₂ m c n al b off m'} : l.ty.quals.volatile = false →
+      ¬ VolIn (X.L.comps X.act.unit) l.ty → l.ty.ty = .composite c →
+      objSize X.L.target (X.L.comps X.act.unit) l.ty.ty = some n →
+      objAlign X.L.target (X.L.comps X.act.unit) l.ty.ty = some al → NoConflict [f₁, f₂] →
+      PadStore X.L.target (X.L.comps X.act.unit) l.ty.ty bs bs' →
+      m.StoreAgg n al p bs' b off m' → (∀ t ∈ aggBits b off n ++ aggTouches true b off n, ¬ WriteClash (f₁ ++ f₂) t) →
+      ¬ AggSrcOverlap f₂ b off n →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val (.agg bs) f₂]) m
+        (.val (.agg bs') (f₁ ++ f₂ ++ aggTouches true b off n)) m'
+  /-- A member of a structure or union value that is not an lvalue (C11
+  6.5.2.3p3: `f().x`), of scalar type: its bytes in the value, read as
+  the member's type (`Mem.Decode`, as `Mem.Load` reads them). A volatile
+  member too: the result is volatile-qualified but no lvalue, and
+  selecting it from a computed value reads no volatile object, so no
+  event. -/
+  | memberVal {e c i ty bs fp m mb ch al m' v} : memberOf (X.L.comps X.act.unit) c i = some mb →
+      mb.bitField = none → accessOf X.L.target mb.type = some (ch, al) →
+      mb.offset + ch.size ≤ bs.length → Mem.Decode m ch ((bs.drop mb.offset).take ch.size) m' v →
+      Red X (.op (.member e c i) ty [.val (.agg bs) fp]) m (.val v fp) m'
+  /-- A member of structure or union type of a structure or union value
+  that is not an lvalue: its bytes in the value; the footprint records
+  where they were read from (`memberFp`), unless the value is an object
+  of temporary lifetime (its type has an array part, `TmpFp`, C11
+  6.2.4p8), which the member is read from. A member with a volatile part
+too: as for `memberVal`, selecting it from a computed value accesses no
+volatile object (6.5.2.3p3), so `f().inner.x` steps when `inner` also
+has a volatile member. -/
+  | memberValAgg {e c i ty bs fp m mb c' n g} : memberOf (X.L.comps X.act.unit) c i = some mb →
+      mb.bitField = none → mb.type.ty = .composite c' →
+      objSize X.L.target (X.L.comps X.act.unit) mb.type.ty = some n → mb.offset + n ≤ bs.length →
+      TmpFp (X.L.comps X.act.unit) (.composite c) g →
+      Red X (.op (.member e c i) ty [.val (.agg bs) fp]) m
+        (.val (.agg ((bs.drop mb.offset).take n)) (memberFp fp bs.length mb.offset n ++ g)) m
+  /-- A cast of a structure or union to its own type (`(struct S)s`), which
+  GCC accepts as an extension (GCC's manual, *Cast to a Union Type*; C11
+  6.5.4p2 makes it a constraint violation in ISO C): the value, unchanged.
+  The cast is no lvalue, so its value is that of an object of temporary
+  lifetime when the type has an array part (`TmpFp`, 6.2.4p8), as for
+  `?:` and `,` (`Red.valR`): `u.dst = (struct S)u.src` is defined when the
+  two overlap inexactly. The missing value of a call that reached the `}`
+  of a non-`void` function has no rule (undefined, 6.9.1p12). -/
+  | castAgg {e cst fe ty bs fp m c g} : e.ty.ty = .composite c → ty.ty = .composite c →
+      TmpFp (X.L.comps X.act.unit) (.composite c) g →
+      Red X (.op (.conv .cast e cst fe) ty [.val (.agg bs) fp]) m (.val (.agg bs) (fp ++ g)) m
 
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
@@ -1382,6 +1530,34 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
 step (`RedInSlice`), or one that may be (`RedUB`). -/
 def RedWrong (X : Ctx) (r : RExpr) (m : Mem) : Prop :=
   (RedInSlice X.L.target r ∧ ¬ ∃ r' m', Red X r m r' m') ∨ RedUB X r m
+
+/-- The nodes on structure and union values (milestone 4, the ABI step),
+with the unit's table `cs`: the lvalue conversion and the assignment of a
+complete structure or union without volatile parts, and a member of a
+value that is not an lvalue (of scalar type with an access, or of
+complete structure or union type, volatile parts or not; not a
+bit-field). With every operand evaluated
+and no `Red` step, each is undefined (`Step.exprAggUB`). An assignment
+of a structure or union whose padding layout is unknown (`LaidOut`) is
+among them only when its right operand (one of `kids`) is the missing
+value of a call (6.9.1p12): any other value has no store rule, outside
+the domain. So is one of a structure or union with a volatile part (or
+volatile itself): the missing value is undefined before any store. A
+member of the missing value is undefined whatever the member (a
+volatile one, an enumerated one). The
+lvalue
+conversion of an incomplete structure or union, undefined by 6.3.2.1p2,
+is not among them (the frontend does not elaborate one). -/
+def AggNodeIn (T : Target) (cs : Array Composite) : ExprNode → QualType → List RExpr → Prop
+  | .conv .lvalue e _ _, _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧
+      (∃ c, e.ty.ty = .composite c) ∧ (objSize T cs e.ty.ty).isSome
+  | .assign l _, _, kids => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs l.ty.ty).isSome ∧
+      ((l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs l.ty.ty) ∨ ∃ fp, RExpr.val .void fp ∈ kids)
+  | .member e c i, _, kids => e.cat = .rvalue ∧ ∃ mb, memberOf cs c i = some mb ∧
+      ((mb.bitField = none ∧ ((accessOf T mb.type).isSome ∨
+        ((∃ c', mb.type.ty = .composite c') ∧ (objSize T cs mb.type.ty).isSome))) ∨
+        ∃ fp, RExpr.val .void fp ∈ kids)
+  | _, _, _ => False
 
 /-! ### Static initialisers -/
 
