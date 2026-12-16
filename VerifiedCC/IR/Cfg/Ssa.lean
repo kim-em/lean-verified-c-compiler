@@ -19,19 +19,19 @@ argument is the end of its source block. A temporary with no definition
 site is defined at the entry, with the indeterminate value.
 
 `Ssa.check` decides it, and `Ssa.check_sound` proves the check sound. It
-computes the blocks reachable from the entry and their dominator sets by
-the iterative data-flow formulation (`Dom(entry) = {entry}`, `Dom(b) =
-{b} ∪ ⋂ Dom(p)` over the reachable predecessors `p`; Cooper and Torczon,
-*Engineering a Compiler*, chapter 9; Appel, chapter 19), starting from
-every reachable label and shrinking, so at the greatest solution. The
-soundness proof reads neither iteration: the check verifies that the
-reachable set contains the entry and is closed under the edges, and that
-the dominator sets satisfy `Dom(entry) ⊆ {entry}` and `Dom(b) ⊆ {b} ∪
-Dom(p)` for every reachable predecessor `p` of `b`, which every solution
-satisfies, the greatest included. By induction on a path from the entry,
-every label in `Dom(b)` is then on every path to `b`. Each iteration
-terminates on its own measure (the labels not yet reached; the total
-size of the dominator sets), with no fuel.
+computes the blocks reachable from the entry by a breadth-first search,
+and the dominator sets from the definition: `d` dominates `b` if `b` is
+`d` or is not reachable from the entry without passing `d` (one search
+per reachable label; Cooper and Torczon, *Engineering a Compiler*,
+chapter 9, and Appel, chapter 19, state the same sets as the greatest
+solution of `Dom(entry) = {entry}`, `Dom(b) = {b} ∪ ⋂ Dom(p)`). The
+soundness proof reads neither computation (`checkWith_sound`): the check
+verifies that the reachable set contains the entry and is closed under
+the edges, and that the dominator sets satisfy `Dom(entry) ⊆ {entry}` and
+`Dom(b) ⊆ {b} ∪ Dom(p)` for every edge from a reachable `p` to `b`. By
+induction on a path from the entry, every label in `Dom(b)` is then on
+every path to `b`. The search terminates on its own measure (the labels
+not yet reached), with no fuel.
 -/
 
 namespace VerifiedCC.IR.Cfg
@@ -94,58 +94,51 @@ def labels (f : Func) : List Label := f.blocks.map (·.1)
 def succs (f : Func) (l : Label) : List Label :=
   ((f.block l).map fun b => b.term.edges.map (·.target)).getD []
 
-/-- One step of reachability: the labels that are the entry, in `r`, or
-a successor of a label in `r`. -/
-def reachStep (f : Func) (r : List Label) : List Label :=
-  (labels f).filter fun l => l == f.entry || r.contains l || r.any fun p => (succs f p).contains l
+/-- `succs`, through an index of the blocks. -/
+def succsIn (ix : Std.HashMap Label Block) (l : Label) : List Label :=
+  ((ix[l]?).map fun b => b.term.edges.map (·.target)).getD []
 
-/-- The blocks reachable from the entry, by iterating `reachStep` until
-it adds nothing. -/
-def reachLoop (f : Func) (r : List Label) : List Label :=
-  if r.length < (reachStep f r).length then reachLoop f (reachStep f r) else reachStep f r
-termination_by (labels f).length - r.length
+theorem succsIn_index (f : Func) (l : Label) : succsIn f.index l = succs f l := by
+  simp only [succsIn, succs, Func.index_get]
+
+/-- The successors of the labels `fr`. -/
+def nextOf (sc : Label → List Label) (fr : List Label) : Std.HashSet Label :=
+  fr.foldl (fun s l => s.insertMany (sc l)) {}
+
+/-- The labels of `rest` not in `s`. -/
+def outside (s : Std.HashSet Label) (rest : List Label) : List Label := rest.filter fun l => !s.contains l
+
+/-- Breadth-first search: the labels of `rest` reachable from the
+frontier `fr` along `sc`, added to `acc`. Each step moves the frontier's
+successors out of `rest`, so `rest` shrinks. -/
+def bfs (sc : Label → List Label) (rest fr acc : List Label) : List Label :=
+  let nx := nextOf sc fr
+  if _h : rest.any nx.contains then
+    bfs sc (outside nx rest) (rest.filter nx.contains) (rest.filter nx.contains ++ acc)
+  else acc
+termination_by rest.length
 decreasing_by
-  have : (reachStep f r).length ≤ (labels f).length := List.length_filter_le _ _
-  omega
+  apply List.length_filter_lt_length_iff_exists.2
+  obtain ⟨x, hx, hc⟩ := List.any_eq_true.1 _h
+  have hc' : (nextOf sc fr).contains x = true := hc
+  exact ⟨x, hx, by simp [hc']⟩
 
-def reach (f : Func) : List Label := reachLoop f []
+/-- The labels reachable from the entry without passing `d`. -/
+def reachAvoid (f : Func) (sc : Label → List Label) (d : Option Label) : List Label :=
+  if d = some f.entry then [] else
+    bfs sc ((labels f).filter fun l => l != f.entry && d != some l) [f.entry] [f.entry]
 
-/-- Dominator sets, one per label of `r`, in `r`'s order. -/
-abbrev Doms := List (Label × List Label)
+/-- The blocks reachable from the entry, in storage order. -/
+def reach (f : Func) : List Label :=
+  let R : Std.HashSet Label := .ofList (reachAvoid f (succsIn f.index) none)
+  (labels f).filter R.contains
 
-def Doms.get (D : Doms) (l : Label) : List Label := (D.lookup l).getD []
-
-/-- The reachable predecessors of `b`. -/
-def preds (f : Func) (r : List Label) (b : Label) : List Label := r.filter fun p => (succs f p).contains b
-
-/-- One step of the dominator iteration: each set keeps the labels that
-are its own block's, or (for a block other than the entry) in every
-reachable predecessor's set. -/
-def domStep (f : Func) (r : List Label) (D : Doms) : Doms :=
-  D.map fun (b, ds) => (b, ds.filter fun d =>
-    d == b || (b != f.entry && (preds f r b).all fun p => (D.get p).contains d))
-
-def Doms.size (D : Doms) : Nat := (D.map (·.2.length)).sum
-
-theorem domStep_size_le (f : Func) (r : List Label) (D : Doms) : (domStep f r D).size ≤ D.size := by
-  unfold domStep Doms.size
-  generalize hg : (fun (x : Label × List Label) => (x.1, x.2.filter fun d =>
-    d == x.1 || (x.1 != f.entry && (preds f r x.1).all fun p => (D.get p).contains d))) = g
-  have key : ∀ x, (g x).2.length ≤ x.2.length := by
-    intro x; rw [← hg]; exact List.length_filter_le _ _
-  clear hg
-  induction D with
-  | nil => simp
-  | cons x D ih => simp only [List.map_cons, List.map_map, List.sum_cons] at ih ⊢; have := key x; omega
-
-/-- The dominator iteration, until the sets stop shrinking. -/
-def domLoop (f : Func) (r : List Label) (D : Doms) : Doms :=
-  if (domStep f r D).size < D.size then domLoop f r (domStep f r D) else domStep f r D
-termination_by D.size
-
-/-- The dominator sets of the reachable blocks, from every reachable
-label (the greatest solution). -/
-def doms (f : Func) (r : List Label) : Doms := domLoop f r (r.map fun b => (b, r))
+/-- The dominator sets of the labels of `r` (reachable): `d` dominates
+`b` if `b` is `d` or is not reachable without passing `d`. -/
+def doms (f : Func) (r : List Label) : Std.HashMap Label (List Label) :=
+  let sc := succsIn f.index
+  let avoid := r.map fun d => (d, (Std.HashSet.ofList (reachAvoid f sc (some d)) : Std.HashSet Label))
+  r.foldl (fun m b => m.insert b ((avoid.filter fun p => p.1 == b || !p.2.contains b).map (·.1))) {}
 
 /-- Every definition site of `f`, with its temporary. -/
 def defSites (f : Func) : List (ATemp × Label × Option Nat) :=
@@ -153,28 +146,40 @@ def defSites (f : Func) : List (ATemp × Label × Option Nat) :=
     lb.2.params.map (fun x => (x, lb.1, none)) ++
       lb.2.body.zipIdx.flatMap fun (ins, i) => ins.defs.map fun x => (x, lb.1, some i)
 
+/-- The first definition site of each temporary. -/
+def defMap (f : Func) : Std.HashMap ATemp (Label × Option Nat) :=
+  (defSites f).foldr (fun s m => m.insert s.1 s.2) {}
+
 def beforeB : Option Nat → Nat → Bool
   | none, _ => true
   | some j, i => decide (j < i)
 
 /-- A use of `x` at position `i` of block `l` is dominated by its
-definition, if it has one. -/
-def useOk (f : Func) (D : Doms) (l : Label) (i : Nat) (x : ATemp) : Bool :=
-  match (defSites f).find? (·.1 == x) with
+definition site in `dm`, if it has one (`D` the dominator sets). -/
+def useOk (dm : Std.HashMap ATemp (Label × Option Nat)) (D : Label → List Label) (l : Label) (i : Nat)
+    (x : ATemp) : Bool :=
+  match dm[x]? with
   | none => true
-  | some (_, l', pos) => (l' == l && beforeB pos i) || (l' != l && (D.get l).contains l')
+  | some (l', pos) => (l' == l && beforeB pos i) || (l' != l && (D l).contains l')
+
+/-- The facts the checker verifies, for any successor function `sc`,
+reachable set `r`, dominator sets `D` and definition map `dm`: the
+soundness proof reads only these. -/
+def checkWith (f : Func) (sc : Label → List Label) (r : List Label) (D : Label → List Label)
+    (dm : Std.HashMap ATemp (Label × Option Nat)) : Bool :=
+  checkFunc f && decide ((defSites f).map (·.1)).Nodup &&
+    r.contains f.entry && r.all (fun l => (sc l).all r.contains) &&
+    (D f.entry).all (· == f.entry) &&
+    r.all (fun p => (sc p).all fun b => (D b).all fun d => d == b || (D p).contains d) &&
+    f.blocks.all fun lb => !r.contains lb.1 ||
+      (lb.2.body.zipIdx.all fun (ins, i) => ins.uses.all (useOk dm D lb.1 i)) &&
+        lb.2.term.uses.all (useOk dm D lb.1 lb.2.body.length)
 
 /-- **The SSA checker.** -/
 def check (f : Func) : Bool :=
   let r := reach f
   let D := doms f r
-  checkFunc f && decide ((defSites f).map (·.1)).Nodup &&
-    r.contains f.entry && r.all (fun l => (succs f l).all r.contains) &&
-    (D.get f.entry).all (· == f.entry) &&
-    r.all (fun b => (preds f r b).all fun p => (D.get b).all fun d => d == b || (D.get p).contains d) &&
-    f.blocks.all fun lb => !r.contains lb.1 ||
-      (lb.2.body.zipIdx.all fun (ins, i) => ins.uses.all (useOk f D lb.1 i)) &&
-        lb.2.term.uses.all (useOk f D lb.1 lb.2.body.length)
+  checkWith f (succsIn f.index) r (fun l => D.getD l []) (defMap f)
 
 /-- Decide SSA form of a unit. -/
 def checkUnit (g : Unit) : Bool := g.funcs.all check
@@ -198,21 +203,49 @@ theorem reach_path {r : List Label} (he : f.entry ∈ r) (hc : ∀ l ∈ r, ∀ 
     have := hc _ ih.1 _ (mem_succs hs)
     exact ⟨this, by simpa [this] using ih.2⟩
 
-theorem dom_path {r : List Label} {D : Doms} (he : f.entry ∈ r) (hc : ∀ l ∈ r, ∀ l' ∈ succs f l, l' ∈ r)
-    (hde : ∀ d ∈ D.get f.entry, d = f.entry)
-    (hdp : ∀ b ∈ r, ∀ p ∈ preds f r b, ∀ d ∈ D.get b, d = b ∨ d ∈ D.get p) :
-    ∀ {ls l}, Path f f.entry ls l → ∀ d ∈ D.get l, d ∈ ls := by
+theorem dom_path {r : List Label} {D : Label → List Label} (he : f.entry ∈ r)
+    (hc : ∀ l ∈ r, ∀ l' ∈ succs f l, l' ∈ r) (hde : ∀ d ∈ D f.entry, d = f.entry)
+    (hdp : ∀ p ∈ r, ∀ b ∈ succs f p, ∀ d ∈ D b, d = b ∨ d ∈ D p) :
+    ∀ {ls l}, Path f f.entry ls l → ∀ d ∈ D l, d ∈ ls := by
   intro ls l h
   induction h with
   | refl => intro d hd; rw [hde d hd]; exact List.mem_singleton_self _
   | @step ls l l' hp hs ih =>
     intro d hd
-    have hl := (reach_path he hc hp).1
-    have hl' := hc _ hl _ (mem_succs hs)
-    have hpr : l ∈ preds f r l' := List.mem_filter.2 ⟨hl, by simpa using mem_succs hs⟩
-    rcases hdp l' hl' l hpr d hd with rfl | h
+    rcases hdp l (reach_path he hc hp).1 l' (mem_succs hs) d hd with rfl | h
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (ih d h)
+
+theorem lookup_foldr {β : Type} : ∀ (L : List (ATemp × β)) (x : ATemp),
+    (L.foldr (fun s m => m.insert s.1 s.2) ({} : Std.HashMap ATemp β))[x]? = L.lookup x
+  | [], _ => by simp
+  | (y, v) :: L, x => by
+    rw [List.foldr_cons, Std.HashMap.getElem?_insert, lookup_foldr L x]
+    by_cases h : y = x
+    · subst h; simp [List.lookup]
+    · have : (y == x) = false := by simpa using h
+      have h' : (x == y) = false := by simpa using Ne.symm h
+      simp only [this, Bool.false_eq_true, ↓reduceIte, List.lookup, h']
+
+theorem mem_of_lookup {β : Type} : ∀ {L : List (ATemp × β)} {x : ATemp} {v : β}, L.lookup x = some v → (x, v) ∈ L
+  | [], _, _, h => by simp at h
+  | (y, w) :: L, x, v, h => by
+    by_cases e : x = y
+    · subst e; simp only [List.lookup, beq_self_eq_true, Option.some.injEq] at h; subst h; exact List.mem_cons_self
+    · have : (x == y) = false := by simpa using e
+      simp only [List.lookup, this] at h
+      exact List.mem_cons_of_mem _ (mem_of_lookup h)
+
+theorem lookup_isSome {β : Type} : ∀ {L : List (ATemp × β)} {x : ATemp} {v : β}, (x, v) ∈ L → (L.lookup x).isSome
+  | [], _, _, h => by cases h
+  | (y, w) :: L, x, v, h => by
+    by_cases e : x = y
+    · subst e; simp [List.lookup]
+    · have : (x == y) = false := by simpa using e
+      simp only [List.lookup, this]
+      rcases List.mem_cons.1 h with h | h
+      · simp only [Prod.mk.injEq] at h; exact absurd h.1 e
+      · exact lookup_isSome h
 
 theorem mem_defSites {x : ATemp} {l : Label} {pos : Option Nat} (h : DefAt f x l pos) : (x, l, pos) ∈ defSites f := by
   simp only [defSites, List.mem_flatMap, List.mem_append, List.mem_map]
@@ -254,9 +287,12 @@ theorem params_sub {l : Label} {b : Block} (hb : (l, b) ∈ f.blocks) :
   rw [List.flatMap_def]
   exact (List.sublist_append_left _ _).trans (List.sublist_flatten_of_mem (List.mem_map.2 ⟨(l, b), hb, rfl⟩))
 
-/-- **The checker is sound.** -/
-theorem check_sound (h : check f = true) : Cfg.Ssa f := by
-  simp only [check, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, decide_eq_true_eq,
+/-- **The checks are sound**, whatever the reachable set and dominator
+sets they are given. -/
+theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label → List Label}
+    {dm : Std.HashMap ATemp (Label × Option Nat)} (hsc : ∀ l, sc l = succs f l)
+    (hdm : ∀ x, dm[x]? = (defSites f).lookup x) (h : checkWith f sc r D dm = true) : Cfg.Ssa f := by
+  simp only [checkWith, hsc, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, decide_eq_true_eq,
     beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨⟨⟨hok, hnd⟩, he⟩, hc⟩, hde⟩, hdp⟩, huse⟩ := h
   have hf := (checkFunc_iff f).1 hok
@@ -275,22 +311,21 @@ theorem check_sound (h : check f = true) : Cfg.Ssa f := by
     obtain ⟨b, hb, hu⟩ := hu
     have hu' := huse (l, b) (Func.block_mem hb)
     rcases hu' with hn | hu'
-    · have : (reach f).contains l = true := by simpa using hlr
+    · have : r.contains l = true := by simpa using hlr
       rw [this] at hn; cases hn
-    have hok' : useOk f (doms f (reach f)) l i x = true := by
+    have hok' : useOk dm D l i x = true := by
       rcases hu with ⟨ins, hi, hx⟩ | ⟨rfl, hx⟩
       · exact hu'.1 (ins, i) (List.mk_mem_zipIdx_iff_getElem?.2 hi) x hx
       · exact hu'.2 x hx
     unfold useOk at hok'
-    cases hfd : (defSites f).find? (·.1 == x) with
+    rw [hdm x] at hok'
+    cases hfd : (defSites f).lookup x with
     | none =>
-      have := List.find?_eq_none.1 hfd _ (mem_defSites hd)
-      simp at this
+      have := lookup_isSome (mem_defSites hd)
+      rw [hfd] at this; cases this
     | some s =>
-      obtain ⟨y, l'', pos'⟩ := s
-      have hm := List.mem_of_find?_eq_some hfd
-      have hy : y = x := by simpa using List.find?_some hfd
-      subst hy
+      obtain ⟨l'', pos'⟩ := s
+      have hm := mem_of_lookup hfd
       obtain ⟨rfl, rfl⟩ := hdef (defAt_of_mem hf.labels hm) hd
       rw [hfd] at hok'
       simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, List.contains_iff_mem] at hok'
@@ -300,6 +335,10 @@ theorem check_sound (h : check f = true) : Cfg.Ssa f := by
         | none => trivial
         | some j => exact (by simpa [beforeB] using hbf : j < i)
       · exact .inr ⟨hne, fun ls hp => dom_path he hc hde hdp hp _ hm'⟩
+
+/-- **The checker is sound.** -/
+theorem check_sound (h : check f = true) : Cfg.Ssa f :=
+  checkWith_sound (succsIn_index f) (lookup_foldr _) h
 
 end
 

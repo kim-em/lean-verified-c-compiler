@@ -57,14 +57,14 @@ def c (n : Nat) : Expr .cint := .const (s := true) (w := .b32) (BitVec.ofNat 32 
 def tx : Expr .cint := .temp x
 
 def blk (params : List ATemp) (body : List Inst) (term : Term) : Block := { params, body, term }
-def go (l : Label) : Term := .jump ⟨l, []⟩
+def go (l : IR.Label) : Term := .jump ⟨l, []⟩
 
-def fn (entry : Label) (blocks : List (Label × Block)) : Func :=
+def fn (entry : IR.Label) (blocks : List (IR.Label × Block)) : Func :=
   { name := ⟨"f", false⟩, sig := ⟨[], some .cint⟩, slots := [], params := [], entry, blocks }
 
 def ssaOf (f : Func) : Func := Compile.Ssa.func f
 
-def paramsOf (f : Func) (l : Label) : List ATemp := ((f.block l).map (·.params)).getD []
+def paramsOf (f : Func) (l : IR.Label) : List ATemp := ((f.block l).map (·.params)).getD []
 
 /-- The index of every temporary a version list names. -/
 def idxs (xs : List ATemp) : List Nat := xs.map (·.2.idx)
@@ -85,7 +85,7 @@ def loop : Func := fn 0
 
 /-- The back edge passes the version the body defines, the entry edge the
 one the entry defines, and the two differ. -/
-def edgeArgIdx (f : Func) (l : Label) : List Nat :=
+def edgeArgIdx (f : Func) (l : IR.Label) : List Nat :=
   match f.block l with
   | some { term := .jump e, .. } => e.args.filterMap fun a => match a with
     | ⟨_, .temp t⟩ => some t.idx
@@ -133,14 +133,17 @@ def noPred : Func := fn 0
 
 #guard (paramsOf (ssaOf noPred) 1).length == 1
 
-/-- An unreachable two-block cycle passing `x` round it, returning it. -/
+/-- An unreachable two-block cycle passing `x` and `y` round it, then
+returning `x`: the head keeps a parameter for each (their only incoming
+versions are the parameters themselves, which removal leaves). -/
 def deadCycle : Func := fn 0
   [(0, blk [] [] (.ret (some ⟨.cint, c 0⟩))),
    (1, blk [] [] (.branch (.temp y) ⟨2, []⟩ ⟨3, []⟩)),
    (2, blk [] [] (go 1)),
    (3, blk [] [] (.ret (some ⟨.cint, tx⟩)))]
 
-#guard (paramsOf (ssaOf deadCycle) 1).length == 1
+#guard (paramsOf (ssaOf deadCycle) 1).length == 2
+#guard Ssa.check (ssaOf deadCycle)
 
 /-! ### The entry -/
 
@@ -174,7 +177,7 @@ def deadPred : Func := fn 0
 
 #guard Ssa.check deadPred
 #guard Ssa.reach deadPred == [0, 1]
-#guard ((Ssa.doms deadPred (Ssa.reach deadPred)).get 1).toArray.qsort (· < ·) == #[0, 1]
+#guard ((Ssa.doms deadPred (Ssa.reach deadPred)).getD 1 []).toArray.qsort (· < ·) == #[0, 1]
 
 /-- `0 → 1 → 2`, a self-loop at `2`. -/
 def domLoop : Func := fn 0
@@ -183,8 +186,8 @@ def domLoop : Func := fn 0
    (2, blk [] [] (.branch (.temp y) ⟨2, []⟩ ⟨3, []⟩)),
    (3, blk [] [] (.ret none))]
 
-#guard ((Ssa.doms domLoop (Ssa.reach domLoop)).get 2).toArray.qsort (· < ·) == #[0, 1, 2]
-#guard ((Ssa.doms domLoop (Ssa.reach domLoop)).get 3).toArray.qsort (· < ·) == #[0, 1, 2, 3]
+#guard ((Ssa.doms domLoop (Ssa.reach domLoop)).getD 2 []).toArray.qsort (· < ·) == #[0, 1, 2]
+#guard ((Ssa.doms domLoop (Ssa.reach domLoop)).getD 3 []).toArray.qsort (· < ·) == #[0, 1, 2, 3]
 
 /-- A use in `2` of a definition in `1`, which `0 → 2` bypasses. -/
 def notDominated : Func := fn 0
