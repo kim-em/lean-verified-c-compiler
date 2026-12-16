@@ -1646,6 +1646,91 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   | asmEnter _ hrs hok => exact hbad hrs hok
   | asmUB _ hrs hok => exact hbad hrs hok
 
+/-- `asm ("" : "=r"(v))` for a `volatile int v`. -/
+def vIntTy : QualType := .mk (.int .int) { volatile := true } none
+
+/-- **A volatile register output is refused, not undefined**: its store
+after the block would be a volatile access the block's events do not
+describe, so the block neither starts nor is undefined
+(`AsmItemsOK`, which `Step.asmEnter` and `Step.asmUB` both ask). -/
+theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
+    (s' : State) :
+    ¬ Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv vIntTy] #[] [none] 0) k a stk mem) l s' := by
+  intro h
+  have hbad : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
+      ¬ AsmItemsOK T #[] (asmItems outInfo #[lv vIntTy] #[] rs) := by
+    intro rs hh hok
+    rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh
+    subst hh
+    have := (hok _ (List.mem_singleton_self _)).1 (by decide)
+    exact absurd this.1 (by decide)
+  cases h with
+  | exprStep _ hp hr => cases hp; cases hr
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprConflictUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | trap _ hp => cases hp
+  | vol _ hp hr => cases hp; cases hr
+  | volUB hp hr => cases hp; cases hr
+  | volRMW _ hp hv _ => cases hp; cases hv
+  | asmVolRMWConflictUB _ hp hv => cases hp; cases hv
+  | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
+  | volRMWUB _ hp hr => cases hp; cases hr
+  | callUB hp => cases hp
+  | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
+  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
+  | asmEnter _ hrs hok => exact hbad hrs hok
+  | asmUB _ hrs hok => exact hbad hrs hok
+
+/-! ### A structure operand of a linked unit -/
+
+/-- `struct P { int a, b; }`. -/
+def cP : Composite :=
+  { tag := some "P", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "a", type := intTy, offset := 0, align := 4 },
+      { name := some "b", type := intTy, offset := 4, align := 4 }] }
+
+/-- One unit, whose composite table has `struct P`. -/
+def unitP : Program :=
+  { target := "x86_64-linux", composites := #[cP], enums := #[], strings := #[], globals := #[], functions := #[] }
+
+def LP : Linked := { target := T, units := [unitP] }
+
+def pTy : QualType := .mk (.composite 0) {} none
+
+/-- `s` (block 0, at 16), a `struct P`. -/
+def smem : Mem :=
+  { blocks := fun b => if b = 0 then some { blkAt 16 (intBytes 7) with size := 8 }
+      else none,
+    next := 1, clock := 1 }
+
+theorem smem_placed : smem.AllPlaced := by
+  intro b blk hb _
+  rcases b with _ | b <;> simp [smem] at hb; subst hb; rfl
+
+/-- **A structure memory operand gets its unit's layout**: in a function
+of unit 0, `asm ("" :: "m"(s))` for a `struct P s` starts with `s`'s
+address and an 8-byte region, the size the unit's composite table
+gives (`Linked.comps`). -/
+theorem asm_struct_mem_in (log : List Event) (k : Cont) (fn : FunctionDecl) (body : FunctionBody)
+    (locals : String → Option BlockId) :
+    ∃ m', Step LP .any log (.expr (.loc (.blk 0 0) []) (.asmOp (mkInfo #[] #[iM]) #[] #[lv pTy] [none] 0) k
+        ⟨0, fn, body, locals⟩ [] smem)
+      (some (.asm (mkInfo #[] #[iM]) [some (.mk 64 16)]))
+      (.wait [.asm (mkInfo #[] #[iM]) [some (.mk 64 16)] [] [⟨0, 0, 8, false, false⟩] [] k ⟨0, fn, body, locals⟩] m') :=
+  ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl
+    (fun it hit => by
+      simp [asmItems, mkInfo] at hit; subst hit
+      exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, _, _, h⟩ => by simp at h,
+        fun _ => ⟨⟨_, rfl, show 0 < 8 by decide⟩, rfl⟩⟩)
+    .refl smem_placed
+    (.inMem (p := .blk 0 0) (fp := []) (n := 8) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) (.mk (.known rfl rfl rfl) rfl) .nil)
+    (nc_reads (by simp [asmFootprints, asmItems, mkInfo, RExpr.touched])) disj_nil
+    (share_none (by simp [asmMemory, mkInfo])) trivial⟩
+
 /-- A block whose contract allows no response at all. -/
 def silentSpec : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ _ => False } }
 

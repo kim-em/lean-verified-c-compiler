@@ -2504,7 +2504,9 @@ by template operand number.
   an SSE value, or a pointer's address, which exposes its block as at an
   external call, TS 6010);
 * for a *memory operand* (a memory output, which includes an output of
-  aggregate type, or a memory input), the address of its object. The
+  aggregate type, or a memory input), the address of its object, of the
+  size and alignment its type has in the block's unit (`Linked.comps`
+  for a structure or union, `asm_struct_mem_in`). The
   object must be live and aligned, and writable for an output.
   Writability is the block's, as for every store (`Mem.Store`): a
   `const` member of a writable structure (`"=m"(*(int *)&s.k)`) is not
@@ -2535,13 +2537,16 @@ by template operand number.
   the environment never sees the dead value.
 
 An output whose constraint allows a register or memory (`"=rm"`) is a
-register output when its type is scalar, and the frontend makes a
-scalar `"rm"` input an rvalue: the block receives and returns values,
-and does not access the objects. GCC may place either in memory instead
+register output when its type is scalar, and the frontend makes an
+`"rm"` input an rvalue when its type is a scalar a register holds (of at
+most 8 bytes; a wider one, `__int128`, stays an lvalue and is a memory
+operand, above): for these the block receives and returns values, and
+does not access the objects. GCC may place either in memory instead
 (a stack slot, or the object itself). A block that then reads or writes
 that memory makes an access the semantics does not permit (without
-`"memory"`, the object is no memory operand of the block). So placing a
-scalar `"rm"` operand in a register, or in a temporary that only the
+`"memory"`, the object is no memory operand of the block). So placing such an
+`"rm"` operand (a register output, or an input the frontend made an
+rvalue) in a register, or in a temporary that only the
 compiler's own code reads and writes around the block, is an
 obligation of the compiler when it lowers `asm`, like admissibility
 below. Constraints carry no other C meaning: register classes, matching
@@ -2577,11 +2582,15 @@ These kinds of block are refused, that is, stuck rather than undefined
 (`AsmItemsOK`, `AsmDisjoint`, premises of `Step.asmEnter`):
 
 * a register output of a volatile type: its store after the block would
-  be a volatile access that the block's events do not describe;
+  be a volatile access that the block's events do not describe
+  (`asm_volatile_out_stuck`: neither started nor undefined);
 * a register operand (a register output, or an rvalue input) of a type
-  other than an integer, pointer, `float` or `double` type: complex,
-  enumerated or atomic. Such a value has no ABI value in the semantics
-  yet (`ToAbi`, `OfAbi`). A `float` or `double` operand crosses as its
+  that `asmAbiType` and `asmOutType` do not accept: they accept the
+  frontend's `.int` types, pointers, `float` and `double`, and not its
+  `.enum` types (which C17 6.2.5p17 counts among the integer types),
+  complex or atomic types. This is a limitation of the model, not a C
+  distinction: such a value has no ABI value in the semantics yet
+  (`ToAbi`, `OfAbi`). A `float` or `double` operand crosses as its
   bit pattern, an SSE value (`AbiVal.sse`, as for an external call's
   argument; `asm_float_out_ok`, `asm_float_in_ok`); a `long double` one
   has no ABI format (`abiFmt`) and is refused. The value's tag in the
@@ -2815,12 +2824,19 @@ of the same kind as the external functions' contracts, not about C.
 
 **File-scope `asm`** is assembler text emitted at file scope. It is
 foreign code in the link, part of the environment. The semantics has no
-rule for it. The functions it defines are environment functions,
-specified by their contracts (`EnvSpec.contract`) like any other foreign
-definition. The objects it defines, declared in C without a C
-definition, are objects of the environment (`InitBlock.objEnv`), whose
-initial bytes are constrained by the startup memory (`InitMem.envBytes`),
-as for any object a foreign unit defines.
+rule for it. The symbols it defines are the environment's on the same
+conditions as any foreign definition. A function it defines with
+external linkage, declared in C and used there, is an environment
+function, specified by its contract (`EnvSpec.contract`). An object it
+defines with external linkage, declared `extern` in C without a C
+definition and used by the C code, is an object of the environment
+(`InitBlock.objEnv`), whose initial bytes are constrained by the startup
+memory (`InitMem.envBytes`). A declaration the C code does not use is
+no symbol of the link (`unitSyms` keeps only used declarations). A
+symbol with internal linkage must have its definition in C
+(`Linked.WF.localDef`, C11 6.9p3): a `static` function declared in C,
+called, and defined only in file-scope `asm`, which GCC links, does not
+link here (a refusal).
 
 **Symbols named in a template.** A block can name an object in its
 template rather than through an operand. Two cases:
