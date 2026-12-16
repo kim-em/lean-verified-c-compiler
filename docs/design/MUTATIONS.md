@@ -59,8 +59,9 @@ replaces a short distinctive piece of text in one definition, runs
   fetching (`GIT_NO_LAZY_FETCH`, Git 2.45 or later; with Git 2.25 to
   2.44 no package file is read, but each package's metadata is still
   checked without reading an object: its `.git`, its object format, the
-  pin as a full object ID of that format, the refs that could collide
-  with it; Git 2.24 or older cannot run the check, and every package
+  pin as a full object ID of that format, and a fatal error in looking
+  up the refs that could collide with it, such as a malformed
+  `packed-refs` (a warning is no failure); Git 2.24 or older cannot run the check, and every package
   fails); a package with no checkout, as in a fresh
   clone, is skipped and named on the PASS line (merge CI builds first,
   so it has one); any other failure to read the pinned file (a missing

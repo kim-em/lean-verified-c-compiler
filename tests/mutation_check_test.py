@@ -697,32 +697,49 @@ try:
         g(prc, "pack-refs", "--all")
         with open(os.path.join(prc, ".git", "packed-refs"), "w", encoding="utf-8") as f:
             f.write("garbage-line\n")
-        # A pin that is no full object ID is refused before Git resolves it.
-        oerrs = mc.hunk_errors(hdir, [pm("old-pin", ".lake/packages/R/A.lean")],
-                               source=mc.pinned_source(dict(pins, R="HEAD:Dir"), osk, set()))
-        pin_refused = any(e.startswith("old-pin:") and "not a full sha1 object ID" in e for e in oerrs) and not osk
-        # A 64-digit pin in a SHA-1 checkout (Git would take it for a ref).
-        oerrs = mc.hunk_errors(hdir, [pm("old-pin", ".lake/packages/R/A.lean")],
-                               source=mc.pinned_source(dict(pins, R="a" * 64), osk, set()))
-        pin_refused = pin_refused and any("not a full sha1 object ID" in e for e in oerrs) and not osk
-        # Upper-case digits are a full object ID. Every Git call on this
-        # path is a metadata probe (rev-parse), never an object read.
+        # Every Git call on this path is a metadata probe with exactly these
+        # arguments; a pin that is no full object ID of the checkout's
+        # format (an expression, the other format's length, a JSON number)
+        # is refused before any probe resolves it. Upper-case digits are a
+        # full object ID.
         calls = []
         real_run = mc.subprocess.run
 
         def logged_run(cmd, *a, **k):
             calls.append(list(cmd))
             return real_run(cmd, *a, **k)
-        mc.subprocess.run = logged_run
-        try:
-            mc.hunk_errors(hdir, [pm("old-r", ".lake/packages/R/A.lean")],
-                           source=mc.pinned_source(dict(pins, R=rev.upper()), osk, set()))
-        finally:
-            mc.subprocess.run = real_run
-        subcmds = [next(a for a in c[1:] if not a.startswith("-") and "=" not in a and "/" not in a)
-                   for c in calls if c[0] == "git"]
-        pin_refused = (pin_refused and "Git older" in osk.get(".lake/packages/R/A.lean", "")
-                       and subcmds and set(subcmds) == {"rev-parse"})
+
+        def probes(pin, pkg="R", want="Git older"):
+            del calls[:]
+            osk.clear()
+            mc.subprocess.run = logged_run
+            try:
+                errs = mc.hunk_errors(hdir, [pm("old-pin", f".lake/packages/{pkg}/A.lean")],
+                                      source=mc.pinned_source(dict(pins, **{pkg: pin}), osk, set()))
+            finally:
+                mc.subprocess.run = real_run
+            gitdir = os.path.join(pk, pkg, ".git")
+            fmt = ["git", "--no-replace-objects", "--git-dir", gitdir, "rev-parse", "--show-object-format"]
+            verify = ["git", "--no-replace-objects", "--git-dir", gitdir, "-c", "core.warnAmbiguousRefs=true",
+                      "rev-parse", "--verify", pin]
+            if want == "Git older":
+                # Skipped, read as empty (the merge-path sweep drops it).
+                return (calls == [fmt, verify] and all("occurs 0 times" in e for e in errs)
+                        and "Git older" in osk.get(f".lake/packages/{pkg}/A.lean", ""))
+            return calls == [fmt] and not osk and any(e.startswith("old-pin:") and want in e for e in errs)
+        pin_refused = (probes("HEAD:Dir", want="not a full sha1 object ID")
+                       and probes("a" * 64, want="not a full sha1 object ID")
+                       and probes(123, want="not a full sha1 object ID")
+                       and probes(rev.upper()))
+        # A SHA-256 checkout, on a Git that can make one: its 64-digit pin
+        # is accepted, a 40-digit one refused.
+        s256 = os.path.join(pk, "S256")
+        if subprocess.run(["git", "init", "-q", "--object-format=sha256", s256], env=genv,
+                          capture_output=True).returncode == 0:
+            g(s256, "commit", "-q", "--allow-empty", "-m", "pin")
+            r256 = g(s256, "rev-parse", "HEAD")
+            pin_refused = (pin_refused and len(r256) == 64 and probes(r256, "S256")
+                           and probes(rev, "S256", want="not a full sha256 object ID"))
         osk.clear()
         oerrs = mc.hunk_errors(hdir, [pm("old-nogit", ".lake/packages/N/X.lean"),
                                       pm("old-broken", ".lake/packages/E/X.lean"),
@@ -732,7 +749,7 @@ try:
     finally:
         mc.git_no_fetch_ok = real_ok
     check("pinned_source: with an old Git, a pin that is no full object ID of the checkout's format is refused "
-          "(upper-case digits accepted; only rev-parse probes run)", pin_refused)
+          "(upper-case digits and SHA-256 accepted; only the two metadata probes run)", pin_refused)
     check("pinned_source: with an old Git, no .git, a broken one or corrupt packed-refs still fails, a checkout is skipped",
           any(e.startswith("old-nogit:") and "not a Git checkout" in e for e in oerrs)
           and any(e.startswith("old-broken:") and "rev-parse" in e for e in oerrs)

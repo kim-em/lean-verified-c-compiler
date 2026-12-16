@@ -6074,7 +6074,7 @@ def pinned_source(pins, skipped, unpinned, copied=None):
         hexlen = {"sha1": 40, "sha256": 64}.get(fmt)
         if hexlen is None:
             raise SourceError(f"{repo}: Git reports no known object format ({fmt!r})")
-        if not re.fullmatch(f"[0-9a-fA-F]{{{hexlen}}}", rev):
+        if not isinstance(rev, str) or not re.fullmatch(f"[0-9a-fA-F]{{{hexlen}}}", rev):
             raise SourceError(f"the manifest pins {name} to {rev!r}, not a full {fmt} object ID")
         # Some ref-store failures (a corrupt packed-refs) fail here, as they
         # would fail ls-tree: resolving a full object ID looks up the refs
