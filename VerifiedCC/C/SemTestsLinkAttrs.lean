@@ -70,7 +70,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -1079,7 +1079,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_⟩
+    ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
@@ -1159,6 +1159,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro _ _; rfl
+  · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
 
 /-- An inline-only function whose external definition is the
 environment's, declared (unused) in another unit: the choice of the copy
@@ -1426,7 +1427,8 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
-    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, fun _ _ => rfl⟩
+    fun _ P hP => ⟨fun g h => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, fun _ _ => rfl,
+    fun _ P hP => ⟨fun g h _ hc => by obtain rfl := hg hP h; exact absurd hc (by decide), fun f h => (hf hP h).elim⟩⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -1532,7 +1534,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1597,6 +1599,7 @@ theorem noop_attrs_dropped :
   · intro _ P hP; obtain rfl := noop_unit hP; decide
   · intro _ P hP; obtain rfl := noop_unit hP; decide
   · intro _ _; rfl
+  · intro _ P hP; obtain rfl := noop_unit hP; decide
 
 /-! ### Unit-local alias checks, external references, bounds, and the
 resolution the state carries -/
@@ -1899,6 +1902,22 @@ theorem ld_eh_frame_refused : ¬ ∃ ch, LP.ResolveOK (undefEnv "__GNU_EH_FRAME_
   rintro ⟨ch, h⟩
   exact absurd (h.ldEnv "__GNU_EH_FRAME_HDR" (by decide)) (by decide)
 
+/-- **A reference to a boundary GNU ld makes is refused** (`ldRefs`):
+with `extern int end(void) __attribute__((weak));`, a call `end()`, and
+no unit defining `end`, GNU ld's `end` is the end of the image (a `NOTYPE` symbol), not a
+function the environment defines. -/
+def callEnd : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "end")) fnTyW .lvalue default) false false) fnPtrTyW
+    .rvalue default) #[] voidFty)
+
+def LLdRef : Linked :=
+  LOf [unitOf #[] #[{ wFun with name := "end", symbol := "end" }, mainFd { mainRet0 with body := .expr callEnd }]]
+
+/-- `LLdRef` is refused (`ldRefs`). -/
+theorem ld_ref_refused : ¬ ∃ ch, LLdRef.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.ldRefs (by decide) _ List.mem_cons_self).2 _ List.mem_cons_self rfl (by decide)) (by decide)
+
 /-- `LSpaceSym` is refused (`symSpell`). -/
 theorem space_sym_refused : ¬ ∃ ch, LSpaceSym.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
@@ -2025,7 +2044,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (intro _ P hP; obtain rfl := lp_unit hP; decide; done)

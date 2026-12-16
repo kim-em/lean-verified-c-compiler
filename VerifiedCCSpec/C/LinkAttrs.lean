@@ -840,8 +840,11 @@ def symSpellOK (s : String) : Bool :=
 object file: those its default x86-64 ELF script (`ld --verbose`)
 assigns unconditionally, and `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`,
 which it makes for a dynamically linked executable, and
-`__GNU_EH_FRAME_HDR`, which it makes with `--eh-frame-hdr` (GCC passes
-it for every x86-64 executable). -/
+`__GNU_EH_FRAME_HDR`, which it makes with `--eh-frame-hdr`. The
+semantics takes the link to be GCC's default x86-64 one, a dynamically
+linked executable, for which GCC passes `--eh-frame-hdr` (**model
+restriction**: a `-static` link has neither `_DYNAMIC` nor, with GCC 11,
+the header, and may leave a weak reference to them undefined). -/
 def ldAssigned : List String :=
   ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
 
@@ -1095,6 +1098,17 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- The environment does not leave undefined a symbol GNU ld defines
   (`ldAssigned`, `ldProvided`): a weak reference to `end` is not null. -/
   ldEnv : ∀ s ∈ ldAssigned ++ ldProvided, LE.undefined s = false
+  /-- No unit declares with external linkage a symbol GNU ld defines
+  (`ldAssigned`, `ldProvided`) unless a unit defines it: ld's own is a
+  section boundary (a zero-size `NOTYPE` symbol), neither an object nor
+  a function, which the environment's definitions do not model
+  (**model restriction**; units with nothing to resolve are as without
+  attributes). -/
+  ldRefs : L.plain = false → ∀ P ∈ L.units,
+    (∀ g ∈ P.globals.toList, g.linkage = .external → (ldAssigned ++ ldProvided).contains g.symbol = true →
+      L.anyDef g.symbol = true) ∧
+    ∀ f ∈ P.functions.toList, f.linkage = .external → (ldAssigned ++ ldProvided).contains f.symbol = true →
+      L.anyDef f.symbol = true
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1299,6 +1313,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro hn; rw [h0] at hn; cases hn
   · intro hn; rw [h0] at hn; cases hn
   · intro _ _; rfl
+  · intro hn; rw [h0] at hn; cases hn
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined

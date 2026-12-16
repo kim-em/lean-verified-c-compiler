@@ -9776,6 +9776,11 @@ MUTATIONS += [
          file=C_LINK_ATTRS,
          hunks=[(', "__GNU_EH_FRAME_HDR"]', ']')],
          test=(C_TESTS_LA, "ld_eh_frame_refused")),
+    dict(id="la-ld-refs",
+         what="ResolveOK.ldRefs: a function may declare a symbol only GNU ld defines",
+         file=C_LINK_ATTRS,
+         hunks=[("    ∀ f ∈ P.functions.toList, f.linkage = .external → (ldAssigned ++ ldProvided).contains f.symbol = true →\n      L.anyDef f.symbol = true", "    ∀ f ∈ P.functions.toList, True")],
+         test=(C_TESTS_LA, "ld_ref_refused")),
 ]
 
 if __name__ == "__main__":

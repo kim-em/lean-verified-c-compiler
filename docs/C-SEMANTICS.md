@@ -5005,7 +5005,8 @@ another unit's `int s = 7;`), and a definition of `s` in that unit does
 not assemble. Every entity of that symbol in the unit is refused, used
 or not (**model restriction**).
 
-In a unit with attributes or inline-only definitions, no entity may
+When any unit of the link has attributes or inline-only definitions
+(`L.plain = false`), no entity of any unit, attributed or not, may
 have a symbol that GNU ld gives its own value over any definition
 (`ldAssigned`: `__bss_start`, `_edata`, `_end`, which its default script
 assigns, and `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, which it makes for a
@@ -5019,10 +5020,24 @@ makes it undefined). The environment may not leave undefined a symbol
 GNU ld defines (`ldAssigned` and `ldProvided`, the script's `PROVIDE`
 symbols such as `end`, `etext` and `__init_array_start`, and
 `__ehdr_start`; `ResolveOK.ldEnv`, `ld_env_refused`): a weak reference to
-`end` is not null with GNU ld.
+`end` is not null with GNU ld. Nor, link-wide again, may a unit declare
+one of them with external linkage when no unit defines it
+(`ResolveOK.ldRefs`, `ld_ref_refused`): GNU ld's own is a section
+boundary, a zero-size `NOTYPE` symbol, so `extern int end(void)
+__attribute__((weak));` with a call `end()` would otherwise call a
+foreign function the environment does not have (**model restriction**;
+an ordinary input definition of a `PROVIDE` name such as `int end = 1;`
+is allowed, and prevails). Units with nothing to resolve keep the
+semantics without attributes, in which the environment defines every
+symbol the units do not. The link is taken to be GCC's default x86-64
+one, a dynamically linked executable, for which GCC passes
+`--eh-frame-hdr` (**model restriction**: a `-static` link has no
+`_DYNAMIC` and, with GCC 11, no `__GNU_EH_FRAME_HDR`, and may leave a
+weak reference to them undefined, which `ldEnv` refuses).
 
-In a unit with attributes or inline-only definitions, every entity's
-symbol must be spelt as the ELF symbol GNU as makes of it
+When any unit of the link has attributes or inline-only definitions
+(`L.plain = false`), every entity's symbol in every unit, attributed or
+not, must be spelt as the ELF symbol GNU as makes of it
 (`ResolveOK.symSpell`, `symSpellOK`): a non-empty symbol beginning with
 an ASCII letter or `_` (`symStart`; GNU as rejects an alias `9f`, a
 local label reference, and a call of `$f`, an immediate:
@@ -5034,7 +5049,9 @@ same with `__asm__("x ")`, as an alias `x`, while the frontend keeps the
 symbol with its quotes or its space, so another unit's `int x = 4;`
 would be a second symbol where GNU ld rejects a duplicate definition
 (**model restriction**: a non-ASCII identifier, which GCC emits as
-UTF-8, is refused too in such units). A symbol may not
+UTF-8, is refused too in such links; a unit without attributes and
+with a quoted assembler name is accepted alone and refused with an
+attributed unit). A symbol may not
 begin with `.` either (`dot_sym_refused`): GNU as predefines the section symbols `.text`,
 `.data` and `.bss` and keeps `.L` names local, so `int h(void)
 __asm__(".text") __attribute__((alias("g")));` does not assemble, though
@@ -5436,9 +5453,10 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
-| an entity whose symbol is empty, begins with other than an ASCII letter or `_`, or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a unit that is not plain | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused` |
-| an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`), in a unit that is not plain | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
+| an entity whose symbol is empty, begins with other than an ASCII letter or `_`, or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a link that is not plain (any unit) | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused` |
+| an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, `__GNU_EH_FRAME_HDR`), in a link that is not plain (any unit) | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
 | an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused`, `ld_eh_frame_refused` |
+| an external declaration of a symbol GNU ld defines that no unit defines, in a link that is not plain | `ldRefs` | `ld_ref_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
