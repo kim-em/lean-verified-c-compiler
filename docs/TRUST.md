@@ -726,6 +726,19 @@ its boundary assumes of the other code in the process:
   pointer has no provenance and the guarantee ends after that return.
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
+  **The environment's announcements are of storage the process can
+  write** (milestone 6; the coordinator's ruling on #169's eighteenth
+  to twentieth reviews): an `EnvOp.alloc` announces only storage the
+  process can write, as `malloc`'s and every other allocator's is (C17
+  7.22.3p1). The pages of `PT_GNU_RELRO` after relocation never
+  qualify: the loader has made them read-only (`mprotect`), and no
+  allocator hands them out. The model does not refuse such an
+  announcement itself: `Open.Ops.alloc` refuses only the image's
+  `readOnly` ranges, the `.rodata` hull (`Linked.toImage`), and the
+  foreign storage under `PT_GNU_RELRO` outside the footprint (the GOT,
+  `.dynamic`, a foreign unit's local `.data.rel.ro.local` objects) is
+  not in it. A required follow-up, before or in the PIC slice, puts
+  those ranges into `readOnly` (docs/design/CODE-MODELS.md, section 8).
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's

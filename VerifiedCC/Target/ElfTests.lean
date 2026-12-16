@@ -1341,6 +1341,13 @@ theorem pie_reader : True := by
   run_tac expectEq ((pieF).isPie) true
   run_tac expectEq (dynErr (pieF (tags := dynTagsOk ++ [(0x6ffffffb, 1)]))) (some (.dynamic "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"))
   run_tac expectEq (dynErr (pieF (type := 2))) (some (.dynamic "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)"))
+  -- A PIE linked at a fixed address also has a nonzero DT_RELACOUNT,
+  -- which a non-PIE may not: the marker's diagnostic is the one given
+  -- (#169's twentieth review); without the marker, DT_RELACOUNT's.
+  run_tac (expectEq (dynErr (pieF (type := 2) (dynRel := rel8) (tags := pieTags ++ [(0x6ffffff9, 1)])))
+    (some (.dynamic "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)")))
+  run_tac (expectEq (dynErr (pieF (type := 2) (dynRel := rel8) (tags := (pieTags.filter (·.1 != 0x6ffffffb)) ++ [(0x6ffffffb, 1), (0x6ffffff9, 1)])))
+    (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
   run_tac expectEq (dynErr (pieF (dynRel := rel8))) none
   run_tac expectEq ((pieF (dynRel := rel8)).biasRelocs) [(0x400180, 0x1234)]
   run_tac expectEq (dynErr (pieF (dynRel := { rel8 with sym := 2 }))) (some (.dynReloc 8 0 "R_X86_64_RELATIVE with a symbol"))
