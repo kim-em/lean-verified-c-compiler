@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.Sem.Behaviour
 
 /-!
@@ -722,8 +723,8 @@ trace; the object is not exposed by it), and the value as an ABI value.
   undefined (an explicit restriction, as for arguments,
   docs/C-SEMANTICS.md, *Restrictions*).
 
-Compound assignment and `++`/`--` of a volatile lvalue are outside the
-semantics for now (they would make two events in one step). -/
+Compound assignment and `++`/`--` of a volatile lvalue make two events,
+a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
@@ -1142,6 +1143,21 @@ inductive Step : State → Option Event → State → Prop
   | emitCons {ev evs s} : Step (.emit (ev :: evs) s) (some ev) (.emit evs s)
   /-- Once they are all in the trace, the state the step reached. -/
   | emitNil {s} : Step (.emit [] s) none s
+  -- Volatile read-modify-write (`VolRMW.lean`).
+  /-- A volatile compound assignment or `++`/`--` (`VolRMW`), at any
+  evaluable position: its read's and write's events, pending
+  (`State.emit`), recorded in that order for the contract of a pending
+  external call (`recordEv`, as `Step.vol`). -/
+  | volRMW {e r r' e' c k a stk m m' evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMW L.target r m evs r' m' →
+      Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))
+  /-- One with no step, also once more addresses are revealed
+  (`Mem.RevealMore`, as `Step.volUB`), is undefined, after the read's
+  event if the read can be made (`VolRMWReadEvs`: the undefined part
+  comes after it, as in `v += INT_MAX` with `v` holding 1). As for the
+  other redexes, not once a conflict is there (`exprConflictUB`). -/
+  | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → Mem.RevealMore m m₁ →
+      VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target r m₁ evs' r'' m') →
+      Step (.expr e c k a stk m) none (.emit evs .wrong)
 
 end Semantics
 

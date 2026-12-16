@@ -396,6 +396,11 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     exact ⟨⟨P, hP, (plug_TR hp hr).2 .val, hc.notSrc (plug_notSrc hp (fun _ h => by cases h)), hk⟩,
       typedF_recordEv hf _⟩
   | volUB => trivial
+  | volRMW _ hp hv =>
+    -- No volatile read-modify-write in the slice (`GR.not_volRMW`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    exact ((Progress.plug_GR hp he).1.not_volRMW hv).elim
+  | volRMWUB => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with

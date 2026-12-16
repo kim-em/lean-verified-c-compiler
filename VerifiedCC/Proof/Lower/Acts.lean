@@ -75,6 +75,11 @@ theorem frames_recordEv {stk : List Frame} (h : ∀ f ∈ stk, ActIn L f.act) (e
     · exact h (.pending f args hist rt e c k a) List.mem_cons_self
     · exact h g (List.mem_cons_of_mem _ hg)
 
+theorem frames_recordEvs {stk : List Frame} (h : ∀ f ∈ stk, ActIn L f.act) :
+    ∀ evs : List Event, ∀ f ∈ evs.foldl recordEv stk, ActIn L f.act
+  | [] => h
+  | ev :: evs => frames_recordEvs (frames_recordEv h ev) evs
+
 /-- **Every step keeps the activations' definitions.** -/
 theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option Event}
     (h : Step L E log s l s') (hs : ActsOK L s) : ActsOK L s' := by
@@ -97,6 +102,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | retInternal => exact ⟨hs.2 _ (List.mem_cons_self ..), fun f hf => hs.2 f (List.mem_cons_of_mem _ hf)⟩
   | retOut => exact frames_recordEv hs.2 _
   | vol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
+  | volRMW => exact ⟨hs.1, frames_recordEvs hs.2 _⟩
   | initZeroVol | initVol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | extRet => exact ⟨hs _ (List.mem_cons_self ..), fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | callIn _ ht _ _ _ hb | callInVol _ ht _ _ _ hb =>
