@@ -236,9 +236,9 @@ theorem frontend_wide_flt : True := by
   trivial
 
 /-- `(_Atomic(int) *)p` and `(double _Complex *)p` on a pointer of that
-type are `cast` conversions whose source and destination types are equal
-(`Conv.castPtr`'s `CType.same`; `tyCompat` does not compare these
-pointees), also up to a `typedef` name. -/
+type are `cast` conversions whose source and destination types are equal,
+also up to a `typedef` name (`CType.same`), so compatible (`tyCompat`,
+`Conv.castPtr`). -/
 theorem frontend_identity_cast_atomic : True := by
   run_tac do
     let same := fun (ss : List Stmt) => ss.filterMap retConv |>.map fun (k, a, b) => (k == .cast, a == b)

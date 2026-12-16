@@ -18,6 +18,7 @@ import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.C.SemTestsMultidim
+import VerifiedCC.C.SemTestsCompat
 import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
