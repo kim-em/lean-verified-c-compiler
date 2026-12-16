@@ -2349,33 +2349,65 @@ The intake of `__builtin_add_overflow` and `__builtin_sub_overflow`
 ## Issue #85: separate-link follow-ups from Codex round 6 on PR 61
 
 A link in place to `/dev/null` counts as written (`Driver.linkProduced`,
-`discardsOutput`); the pre-scan's files are reads of the build before
-any refusal; the `-l` search passes over a thin archive's gone member
-and skips a linker script whose `OUTPUT_FORMAT` is a 32-bit x86 one
-(`UnitRecord.compatible`, `scriptFormat`, `scriptFormatCompat`), and
-searches GNU ld's default `SEARCH_DIR`s after every `-L`, read against
-the sysroot (`ldSearchDirs`, `ldDefaultDirs`); GCC's temporary directory
-is the first candidate this process may read, write and search
-(`gccTempDirWith`, `accessRWX`).
+`discardsOutput`), unless the linker is asked a query (`linkerQuery`);
+the pre-scan's files are reads of the build before any refusal, and
+while it runs the reads are not known, so a scan that fails writes no
+time report (`recordScan`); the `-l` search passes over a thin archive's
+gone member but its first, which ld probes (then the candidate cannot be
+judged), and skips a linker script any of whose `OUTPUT_FORMAT`
+directives selects a format other than `elf64-x86-64` (the third of
+three under `-EL`), the directives read from its tokens, outside
+comments and quotes (`UnitRecord.compatible`, `scriptTokens`,
+`scriptFormats`, `selectedFormat`, `scriptFormatsCompat`); it searches
+GNU ld's default `SEARCH_DIR`s after every `-L`, from the linker
+`-fuse-ld` selects, read against the sysroot ld is given (`ldSearchDirs`,
+`ldDefaultDirs`, `scanTools`, `linkSysroot`), and not with a script of
+the link's own or ld's `-nostdlib` (`ownLinkScript`); GCC's temporary
+directory is the first candidate that is a directory this process may
+read, write and search (`gccTempDirWith`, `tempDirUsable`, `accessRWX`).
+The `i128-*` mutations are those of Codex round 1 on PR #128 (the PR of
+issue #85); `i85-script-comments`, `i85-thin-gone-judged`,
+`i85-script-format-ignored`, `i85-tmp-by-existence` and
+`i85-devnull-stamp` were updated for the changed texts, and
+`i85-script-x32` is replaced by `i128-script-known-only`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `i85-devnull-stamp` | Driver/Build | linkProduced: a link to /dev/null judged by its stamp | tests/lean/DriverTests `link_produced` | tests/run.sh (`-pie … -o /dev/null`) |
-| `i85-script-comments` | Driver/UnitRecord | scriptFormat: an OUTPUT_FORMAT in a comment counts | tests/lean/DriverTests `script_format` | not measured |
-| `i85-script-x32` | Driver/UnitRecord | scriptFormatCompat: an elf32-x86-64 script linked | tests/lean/DriverTests `script_format` | not measured |
+| `i85-script-comments` | Driver/UnitRecord | scriptTokens: an OUTPUT_FORMAT in a `/* */` comment counts | tests/lean/DriverTests `script_format` | not measured |
 | `i85-search-dir-sysroot` | Driver/UnitRecord | ldSearchDirs: `=DIR` not read against the sysroot | tests/lean/DriverTests `ld_search_dirs` | tests/run.sh (a library under the sysroot) |
 | `i85-discard-none` | Driver/Build | discardsOutput: no output a discard | tests/lean/DriverTests `discards_output` | tests/run.sh (`-pie … -o /dev/null`) |
 | `i85-script-format-ignored` | Driver/UnitRecord | compatible: every linker script linked | tests/lean/DriverTests `compatible_cases` | tests/run.sh (a 32-bit `-l` script) |
 | `i85-thin-gone-judged` | Driver/UnitRecord | compatible: a gone thin member's file read | tests/lean/DriverTests `compatible_cases` | tests/run.sh (`-l` of a thin archive with a gone member) |
-| `i85-tmp-by-existence` | Driver/UnitRecord | gccTempDirWith: a directory that exists, writable or not | tests/lean/DriverTests `gcc_temp_dir` | tests/run.sh (`gcc -flto` with an unwritable `TMP`) |
+| `i85-tmp-by-existence` | Driver/UnitRecord | gccTempDirWith: a variable taken whether usable or not | tests/lean/DriverTests `gcc_temp_dir` (the usable directories injected) | not measured |
+| `i128-scan-reads-known` | Driver/Build | recordScan: the reads known while the scan runs | tests/lean/DriverTests `record_scan` | tests/run.sh (a refused scan, `--time-report=m.o`) |
+| `i128-query-discard` | Driver/Build | linkProduced: a linker query to /dev/null taken for a link | tests/lean/DriverTests `link_produced` | tests/run.sh (`-pie -Wl,--version -o /dev/null`) |
+| `i128-ld-sysroot` | Driver/UnitRecord | linkSysroot: `-Wl,--sysroot` not read | tests/lean/DriverTests `scan_options` | tests/run.sh (a library under `-Wl,--sysroot`) |
+| `i128-ld-sysroot-first` | Driver/UnitRecord | linkSysroot: the first `--sysroot`, not the last | tests/lean/DriverTests `scan_options` | not measured |
+| `i128-fuse-ld-dropped` | Driver/UnitRecord | scanTools: `-fuse-ld=` not passed | tests/lean/DriverTests `scan_options` | tests/run.sh (an `ld.bfd` with its own sysroot) |
+| `i128-own-script-driver` | Driver/UnitRecord | ownLinkScript: the driver's `-T` not seen | tests/lean/DriverTests `scan_options` | tests/run.sh (`-T` with a `-l` outside the `-L` directories) |
+| `i128-own-script-nostdlib` | Driver/UnitRecord | ldScriptOptions: ld's `-nostdlib` not seen | tests/lean/DriverTests `scan_options` | not measured |
+| `i128-script-hash` | Driver/UnitRecord | scriptTokens: an OUTPUT_FORMAT in a `#` comment counts | tests/lean/DriverTests `script_format` | not measured |
+| `i128-script-quoted` | Driver/UnitRecord | scriptFormats: a quoted OUTPUT_FORMAT counts | tests/lean/DriverTests `script_format` | not measured |
+| `i128-script-first-only` | Driver/UnitRecord | scriptFormats: only the first directive read | tests/lean/DriverTests `script_format` | not measured |
+| `i128-script-known-only` | Driver/UnitRecord | scriptFormatsCompat: only 32-bit x86 formats skipped | tests/lean/DriverTests `script_format` | not measured |
+| `i128-script-el` | Driver/UnitRecord | selectedFormat: `-EL`'s third argument not taken | tests/lean/DriverTests `script_format` | not measured |
+| `i128-thin-first-gone` | Driver/UnitRecord | compatible: a gone first thin member passed over | tests/lean/DriverTests `compatible_cases` | not measured |
+| `i128-temp-not-dir` | Driver/UnitRecord | tempDirUsable: a writable regular file usable | tests/lean/DriverTests `gcc_temp_dir` | not measured (the host's gcc 11 fails on such a `TMP` itself) |
+
+`accessRWX` itself (an unwritable `TMP`) is tested only by tests/run.sh's
+`gcc -flto` with a 0500 `TMP`, which passes trivially for a user who may
+write anywhere (root): its mutation is not listed.
 
 Applied once each by hand, with lean-cc rebuilt and the *Separate links*
 block of `tests/run.sh` (and its freestanding `main` tests) run:
 
 | Mutation (by hand) | File | Change | Rejected by tests/run.sh |
 |---|---|---|---|
-| pre-scan reads recorded late | Driver/Main | the pre-scan's files recorded in `replayReads` only | 1 failure (a refused link's time report over `libf.a`) |
-| no default directories | Driver/UnitRecord | prescan: ld's `SEARCH_DIR`s not searched | 1 failure (a library under the sysroot's `/usr/local/lib64`) |
+| pre-scan not run by recordScan | Driver/Main | the pre-scan's files recorded after it returns, the reads known while it runs | 1 failure (a link the pre-scan refuses, `--time-report=m.o`) |
+| no default directories | Driver/UnitRecord | prescan: ld's `SEARCH_DIR`s not searched | 3 failures (a library under the sysroot's `/usr/local/lib64`, under `-Wl,--sysroot`, and the `-fuse-ld` linker's) |
+| ld's sysroot not passed | Driver/UnitRecord | prescan: `ldDefaultDirs` without `linkSysroot` | 1 failure (a library under `-Wl,--sysroot`) |
+| no script of the link's own | Driver/UnitRecord | prescan: `ownLinkScript` taken false | 1 failure (`-T` with a `-l` outside the `-L` directories: ld's own error, not the refusal) |
 
 ## Issue 70 (the one-pass branch check)
 

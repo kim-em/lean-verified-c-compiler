@@ -1954,29 +1954,87 @@ theorem vol_designators : True := by
 
 /-- Whether a link wrote its output (`linkProduced`; Codex round 6 on PR
 61): a staged link by its staged file; one in place by its output's
-stamp, except at `/dev/null`, whose stamp does not change. -/
+stamp, except at `/dev/null`, whose stamp does not change, where it is
+written unless the linker was asked a query (Codex round 1 on PR #128:
+`-pie -Wl,--version -o /dev/null`). -/
 theorem link_produced : True := by
-  run_tac expectEq (linkProduced true false true none none) true
-  run_tac expectEq (linkProduced true false false none none) false
-  run_tac expectEq (linkProduced false true true (some "s") none) true
-  run_tac expectEq (linkProduced false false true (some "s") (some "s")) false
-  run_tac expectEq (linkProduced false false true (some "s") (some "t")) true
-  run_tac expectEq (linkProduced false false true none (some "t")) true
-  run_tac expectEq (linkProduced false false false none none) false
+  run_tac expectEq (linkProduced true false false true none none) true
+  run_tac expectEq (linkProduced true false false false none none) false
+  run_tac expectEq (linkProduced false true false true (some "s") none) true
+  run_tac expectEq (linkProduced false true true true (some "s") none) false
+  run_tac expectEq (linkProduced false false false true (some "s") (some "s")) false
+  run_tac expectEq (linkProduced false false false true (some "s") (some "t")) true
+  run_tac expectEq (linkProduced false false false true none (some "t")) true
+  run_tac expectEq (linkProduced false false false false none none) false
+  run_tac expectEq ((ok ["-pie", "m.o", "-Wl,--version", "-o", "/dev/null"]).map linkerQuery) (some true)
+  run_tac expectEq ((ok ["-pie", "m.o", "-o", "/dev/null"]).map linkerQuery) (some false)
   trivial
 
-/-- A linker script's `OUTPUT_FORMAT` (`UnitRecord.scriptFormat`): its
-first argument, quoted or not, outside comments; and whether ld links a
-script of that format for a `-l` into an x86-64 link
-(`scriptFormatCompat`; Codex round 6 on PR 61). -/
+/-- A linker script's tokens and `OUTPUT_FORMAT` directives
+(`UnitRecord.scriptTokens`, `scriptFormats`; Codex round 6 on PR 61 and
+round 1 on PR #128): `/* … */` and `#` comments and quoted names are no
+directive, and every directive counts; the format a directive selects
+(its first argument, or with `-EL` the third of three) and whether ld
+links the script into an x86-64 link (`scriptFormatsCompat`: only if
+every directive selects `elf64-x86-64`). -/
 theorem script_format : True := by
-  run_tac expectEq (UnitRecord.scriptFormat "/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( /l/a.so )") (some "elf32-i386")
-  run_tac expectEq (UnitRecord.scriptFormat "OUTPUT_FORMAT ( \"elf64-x86-64\" , \"elf32-i386\", x )") (some "elf64-x86-64")
-  run_tac expectEq (UnitRecord.scriptFormat "/* OUTPUT_FORMAT(elf32-i386) */ GROUP ( a.so )") none
-  run_tac expectEq (UnitRecord.scriptFormat "GROUP ( a.so )") none
-  run_tac expectEq (UnitRecord.scriptFormat "OUTPUT_FORMAT()") none
-  run_tac (expectEq (["elf64-x86-64", "elf32-i386", "elf32-x86-64", "elf32-iamcu", "binary"].map UnitRecord.scriptFormatCompat)
-    [some true, some false, some false, some false, none])
+  run_tac expectEq (UnitRecord.scriptFormats "/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( /l/a.so )") [["elf32-i386"]]
+  run_tac expectEq (UnitRecord.scriptFormats "OUTPUT_FORMAT ( \"elf64-x86-64\" , \"elf32-i386\", x )") [["elf64-x86-64", "elf32-i386", "x"]]
+  run_tac expectEq (UnitRecord.scriptFormats "/* OUTPUT_FORMAT(elf32-i386) */ GROUP ( a.so )") []
+  run_tac expectEq (UnitRecord.scriptFormats "# OUTPUT_FORMAT(elf32-i386)\nGROUP ( a.so )") []
+  run_tac expectEq (UnitRecord.scriptFormats "GROUP ( \"OUTPUT_FORMAT(elf32-i386).so\" )") []
+  run_tac expectEq (UnitRecord.scriptFormats "GROUP ( \"OUTPUT_FORMAT\" ( elf32-i386 ) )") []
+  run_tac expectEq (UnitRecord.scriptFormats "OUTPUT_FORMAT(elf64-x86-64) GROUP(a) OUTPUT_FORMAT(elf32-i386)") [["elf64-x86-64"], ["elf32-i386"]]
+  run_tac expectEq (UnitRecord.scriptFormats "GROUP ( a.so )") []
+  run_tac (expectEq (["elf64-x86-64", "elf32-i386", "elf32-x86-64", "elf64-littleaarch64", "binary"].map
+    fun f => UnitRecord.scriptFormatsCompat [[f]] false) [true, false, false, false, false])
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [] false) true
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64"], ["elf32-i386"]] false) false
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf32-i386", "elf32-i386", "elf64-x86-64"]] false) false
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf32-i386", "elf32-i386", "elf64-x86-64"]] true) true
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64", "elf64-x86-64", "elf32-i386"]] true) false
+  run_tac expectEq (UnitRecord.scriptFormatsCompat [["elf64-x86-64", "elf32-i386"]] true) true
+  trivial
+
+/-- The options the pre-scan reads off a link (Codex round 1 on PR
+#128): the tools' selectors passed to its queries of gcc, `-fuse-ld=`
+among them (`scanTools`); the linker's own sysroot, the last forwarded
+`--sysroot` (`linkSysroot`); and whether ld is given a script of the
+link's own or `-nostdlib`, after which it does not search its default
+directories (`ownLinkScript`). -/
+theorem scan_options : True := by
+  run_tac (expectEq ((ok ["m.o", "-B/b", "-fuse-ld=bfd", "--sysroot=/s", "-o", "a"]).map UnitRecord.scanTools)
+    (some #["-B/b", "-fuse-ld=bfd", "--sysroot=/s"]))
+  run_tac (expectEq ((ok ["m.o", "--sysroot=/s", "-Wl,--sysroot=/a", "-Wl,--sysroot=/f", "-o", "a"]).map
+    fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some (some "/f")))
+  run_tac expectEq ((ok ["m.o", "--sysroot=/s", "-o", "a"]).map fun o => UnitRecord.linkSysroot (ldArgs o.items)) (some none)
+  run_tac (expectEq ([["-T", "s.ld"], ["-Wl,-T,s.ld"], ["-Wl,--script=s.ld"], ["-Wl,-dT,s.ld"], ["-Wl,-nostdlib"],
+      ["-nostdlib"], ["-Wl,-Map,-T"], []].map fun ws => (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map (UnitRecord.ownLinkScript ·.items))
+    [some true, some true, some true, some true, some true, some false, some false, some false])
+  trivial
+
+/-- The pre-scan run by `recordScan` (Codex round 1 on PR #128): while it
+runs, and after it fails, the reads are not known, so no time report is
+written; after it returns, its files are reads and the reads are known
+again (as they were before). -/
+def recordScanCases : IO (List Bool) := do
+  let ref ← IO.mkRef ({} : Timing)
+  let scanFails : IO (List String) := throw (IO.userError "refused")
+  let failed ← try
+      discard <| recordScan ref (fun (fs : List String) => fs) scanFails
+      pure false
+    catch _ => pure true
+  let afterFail := (← ref.get).readsKnown
+  let ref2 ← IO.mkRef ({} : Timing)
+  let fs ← recordScan ref2 (fun (fs : List String) => fs) (pure ["m.o", "libf.a"])
+  let t2 ← ref2.get
+  let ref3 ← IO.mkRef ({ readsKnown := false } : Timing)
+  discard <| recordScan ref3 (fun (fs : List String) => fs) (pure ["m.o"])
+  return [failed && !afterFail, fs == ["m.o", "libf.a"] && t2.readsKnown && t2.reads.toList == ["m.o", "libf.a"],
+    !(← ref3.get).readsKnown]
+
+theorem record_scan : True := by
+  run_tac do expectEq (← recordScanCases) [true, true, true]
   trivial
 
 /-- GNU ld's default search directories (`UnitRecord.ldSearchDirs`):
@@ -2013,51 +2071,67 @@ def x64ElfHeader : ByteArray := Id.run do
   return b
 
 /-- Which `-l` candidates ld can link (`UnitRecord.compatible`; Codex
-round 6 on PR 61): a linker script by its `OUTPUT_FORMAT` (32-bit x86
-not, x86-64 and none yes); a thin archive whose x86-64 member is there
-and whose other member is gone, which is passed over (it is an error only
-if the link includes it). -/
+round 6 on PR 61 and round 1 on PR #128): a linker script by its
+`OUTPUT_FORMAT` (32-bit x86 not, x86-64 and none yes; one in a `#`
+comment does not count; another target's, AArch64's, not; the
+little-endian alternative of three under `-EL`); a thin archive whose
+x86-64 first member is there and whose other member is gone, which is
+passed over (it is an error only if the link includes it); one whose
+first member is gone, which ld probes, cannot be judged. -/
 def compatibleCases : IO (List (Option Bool)) := do
   let d ← scratchDir "compat"
   try
     IO.FS.writeFile (d ++ "/s32.so") "/* GNU ld script */\nOUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
     IO.FS.writeFile (d ++ "/s64.so") "OUTPUT_FORMAT(\"elf64-x86-64\")\nGROUP ( libnone.so )\n"
     IO.FS.writeFile (d ++ "/s.so") "GROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/hash.so") "# OUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/a64.so") "OUTPUT_FORMAT(elf64-littleaarch64)\nGROUP ( libnone.so )\n"
+    IO.FS.writeFile (d ++ "/el.so") "OUTPUT_FORMAT(\"elf32-i386\", \"elf32-i386\", \"elf64-x86-64\")\nGROUP ( libnone.so )\n"
     IO.FS.writeBinFile (d ++ "/a.o") x64ElfHeader
     IO.FS.writeBinFile (d ++ "/b.o") x64ElfHeader
     let ar ← IO.Process.output { cmd := "ar", args := #["rcST", "thin.a", "a.o", "b.o"], cwd := d }
     if ar.exitCode != 0 then throw (IO.userError s!"ar: {ar.stderr}")
-    IO.FS.removeFile (d ++ "/b.o")
+    -- thin1.a: its first member (c.o) gone, then the x86-64 a.o.
+    IO.FS.writeBinFile (d ++ "/c.o") x64ElfHeader
+    let ar2 ← IO.Process.output { cmd := "ar", args := #["rcST", "thin1.a", "c.o", "a.o"], cwd := d }
+    if ar2.exitCode != 0 then throw (IO.userError s!"ar: {ar2.stderr}")
+    IO.FS.removeFile (d ++ "/b.o"); IO.FS.removeFile (d ++ "/c.o")
     return [← UnitRecord.compatible (d ++ "/s32.so"), ← UnitRecord.compatible (d ++ "/s64.so"),
-      ← UnitRecord.compatible (d ++ "/s.so"), ← UnitRecord.compatible (d ++ "/thin.a")]
+      ← UnitRecord.compatible (d ++ "/s.so"), ← UnitRecord.compatible (d ++ "/thin.a"),
+      ← UnitRecord.compatible (d ++ "/hash.so"), ← UnitRecord.compatible (d ++ "/a64.so"),
+      ← UnitRecord.compatible (d ++ "/el.so"), ← UnitRecord.compatible (d ++ "/el.so") (littleEndian := true),
+      ← UnitRecord.compatible (d ++ "/thin1.a")]
   finally IO.FS.removeDirAll d
 
 theorem compatible_cases : True := by
-  run_tac do expectEq (← compatibleCases) [some false, some true, some true, some true]
+  run_tac do expectEq (← compatibleCases) [some false, some true, some true, some true,
+    some true, some false, some false, some true, none]
   trivial
 
 /-- GCC's temporary directory (`UnitRecord.gccTempDirWith`; Codex round 6
-on PR 61): the first of `TMPDIR`, `TMP` and `TEMP` this process may read,
-write and search, so a missing `TMPDIR` and an unwritable `TMP` (0500)
-are passed over for `TEMP`; with none usable, `/tmp` (if it is usable).
-As a user who may write anywhere (root), the unwritable case is not
-judged. -/
+on PR 61 and round 1 on PR #128): the first of `TMPDIR`, `TMP` and `TEMP`
+that is usable, else the first usable of `/tmp`, `/var/tmp` and
+`/usr/tmp`, else `.`; decided with the usable directories given (so not
+on the runner's privileges). And which are usable (`tempDirUsable`): a
+directory this process may write, not a regular file it may write (GCC
+12's `S_ISDIR`) nor a missing name. -/
 def gccTempCases : IO (List Bool) := do
+  let env (m : List (String × String)) (v : String) : IO (Option String) := pure (m.lookup v)
+  let only (ds : List String) (d : String) : IO Bool := pure (ds.contains d)
+  let all := [("TMPDIR", "/e/none"), ("TMP", "/e/ro"), ("TEMP", "/e/rw")]
+  let pick ← UnitRecord.gccTempDirWith (env all) (only ["/e/rw", "/tmp"])
+  let fallback ← UnitRecord.gccTempDirWith (env [("TMP", "/e/ro"), ("TEMP", "")]) (only ["/var/tmp"])
+  let dot ← UnitRecord.gccTempDirWith (env all) (only [])
+  let first ← UnitRecord.gccTempDirWith (env all) (only ["/e/ro", "/e/rw"])
   let d ← scratchDir "gcctmp"
-  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
-  try
-    IO.FS.createDirAll (d ++ "/ro"); IO.FS.createDirAll (d ++ "/rw"); chmod "0500" (d ++ "/ro")
-    let root ← UnitRecord.accessRWX (d ++ "/ro")
-    let env (m : List (String × String)) (v : String) : IO (Option String) := pure (m.lookup v)
-    let pick ← UnitRecord.gccTempDirWith (env [("TMPDIR", d ++ "/none"), ("TMP", d ++ "/ro"), ("TEMP", d ++ "/rw")])
-    let fallback ← UnitRecord.gccTempDirWith (env [("TMP", d ++ "/ro"), ("TEMP", "")])
-    let tmpOk ← UnitRecord.accessRWX "/tmp"
-    return [root || pick == d ++ "/rw", root || !tmpOk || fallback == "/tmp",
-      (← UnitRecord.gccTempDirWith (env [("TMP", d ++ "/rw")])) == d ++ "/rw"]
-  finally
-    chmod "0700" (d ++ "/ro")
-    IO.FS.removeDirAll d
+  let usable ← try
+      IO.FS.createDirAll (d ++ "/rw"); IO.FS.writeFile (d ++ "/f") ""
+      discard <| IO.Process.output { cmd := "chmod", args := #["0700", "--", d ++ "/f"] }
+      pure [← UnitRecord.tempDirUsable (d ++ "/rw"), !(← UnitRecord.tempDirUsable (d ++ "/f")),
+        !(← UnitRecord.tempDirUsable (d ++ "/none"))]
+    finally IO.FS.removeDirAll d
+  return [pick == "/e/rw", fallback == "/var/tmp", dot == ".", first == "/e/ro"] ++ usable
 
 theorem gcc_temp_dir : True := by
-  run_tac do expectEq (← gccTempCases) [true, true, true]
+  run_tac do expectEq (← gccTempCases) [true, true, true, true, true, true, true]
   trivial

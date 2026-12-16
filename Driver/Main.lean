@@ -233,13 +233,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- A freestanding link of them is static from the start
   -- (`freestandingLink`), which decides the libraries `-l` finds.
   let finalLink := o.mode == .link && !isPartialLink o
-  let pre ← if finalLink && !o.dryRun then UnitRecord.prescan o (isFreestanding o) else pure {}
-  let scanned := pre.found
   -- The files the pre-scan read are reads of the build from here on, so
   -- a time report naming one is not written though the link is refused
   -- next (Codex round 6 on PR 61: `-pie` under
-  -- `-fvcc-require-image-check`).
-  ref.modify fun t => { t with reads := t.reads ++ pre.files.toArray }
+  -- `-fvcc-require-image-check`), and none is written if the scan itself
+  -- fails (`recordScan`; Codex round 1 on PR #128).
+  let pre ← if finalLink && !o.dryRun then recordScan ref (fun p : UnitRecord.Prescan => p.files) (UnitRecord.prescan o (isFreestanding o))
+    else pure {}
+  let scanned := pre.found
   if o.dryRun && uncheckedFinalLink o then
     -- `-###` reads no input, so whether the link has records is not
     -- known: the decision is conditional (PR 61's first review).
@@ -379,7 +380,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           IO.FS.writeBinFile dest (← IO.FS.readBinFile mf))
       (postLink := fun path out checkReads => do
         -- A linker query (`-Wl,--version`) writes no output.
-        let produced := linkProduced staged discard (← System.FilePath.pathExists path) before
+        let produced := linkProduced staged discard (linkerQuery o) (← System.FilePath.pathExists path) before
           (← if staged || discard then pure none else fileStamp path)
         if exe && !produced then
           die s!"lean-cc: {out}: the linker wrote no output (a query such as -Wl,--version?), so there is nothing to check or publish"

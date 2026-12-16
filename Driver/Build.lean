@@ -1406,9 +1406,24 @@ staged file exists (`exists`); for one writing in place, whether the
 output's stamp changed from the one taken before the link (`before`,
 `after`), except at `/dev/null` (`discard`), whose stamp a write does not
 change, so a link there counts as written (Codex round 6 on PR 61:
-`lean-cc -pie main.c -o /dev/null`). -/
-def linkProduced (staged discard «exists» : Bool) (before after : Option String) : Bool :=
-  if staged then «exists» else if discard then true else after.isSome && after != before
+`lean-cc -pie main.c -o /dev/null`) unless the linker was asked a query
+(`query`, `linkerQuery`; Codex round 1 on PR #128, `-pie -Wl,--version
+-o /dev/null`). -/
+def linkProduced (staged discard query «exists» : Bool) (before after : Option String) : Bool :=
+  if staged then «exists» else if discard then !query else after.isSome && after != before
+
+/-- The pre-scan `scan`, run so that the files it reads are reads of the
+build (`Timing.reads`: the time report is not written over one, `files`
+of its result), and so that, until it returns, the reads are not known
+(`Timing.readsKnown`): a scan that fails, which may have read any input,
+writes no time report (Codex round 1 on PR #128: a refusal inside the
+scan appended the report to an input object). -/
+def recordScan {α : Type} (ref : IO.Ref Timing) (files : α → List String) (scan : IO α) : IO α := do
+  let known := (← ref.get).readsKnown
+  ref.modify fun t => { t with readsKnown := false }
+  let r ← scan
+  ref.modify fun t => { t with reads := t.reads ++ (files r).toArray, readsKnown := known }
+  return r
 
 /-- Whether the time report `f` may be written after a build that
 recorded `t` (PR #74's first review): not if it names the output as the

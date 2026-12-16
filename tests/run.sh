@@ -370,6 +370,29 @@ mkdir -p "$sl/srt/usr/local/lib64" && rm -f "$sl/srt/usr/local/lib64/libsrfoo.a"
 (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -nostdlib --sysroot="$sl/srt" m.o -lsrfoo -o srapp 2>"$out/stage.err") && "$sl/lib7/srapp"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: a recorded archive in ld's default directory under the sysroot is scanned" \
   || fail "separate link: -l from ld's SEARCH_DIR: exit $rc, $(head -3 "$out/stage.err")"
+#     The sysroot is the linker's own, a forwarded -Wl,--sysroot, which
+#     overrides the driver's (Codex round 1 on PR #128).
+(cd "$sl/lib7" && "$cc" -fvcc-require-image-check -nostdlib --sysroot=/nonexistent -Wl,--sysroot="$sl/srt" m.o -lsrfoo -o srapp2 2>"$out/stage.err") && "$sl/lib7/srapp2"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: ld's default directory is read against the forwarded -Wl,--sysroot" \
+  || fail "separate link: -l from ld's SEARCH_DIR under -Wl,--sysroot: exit $rc, $(head -3 "$out/stage.err")"
+#     The default directories are those of the linker -fuse-ld selects
+#     (Codex round 1 on PR #128): an ld.bfd in a -B directory, with a
+#     sysroot of its own.
+mkdir -p "$sl/fl/bin" "$sl/fl/srt/usr/local/lib64" && rm -f "$sl/fl/srt/usr/local/lib64/libflfoo.a" && ar rcs "$sl/fl/srt/usr/local/lib64/libflfoo.a" "$sl/lib7/foo.o"
+printf '#!/bin/sh\nexec %s --sysroot=%s "$@"\n' "$(command -v ld.bfd || command -v ld)" "$sl/fl/srt" > "$sl/fl/bin/ld.bfd"; chmod +x "$sl/fl/bin/ld.bfd"
+(cd "$sl/lib7" && "$cc" -fvcc-require-image-check -nostdlib -B"$sl/fl/bin/" -fuse-ld=bfd m.o -lflfoo -o flapp 2>"$out/stage.err") && "$sl/lib7/flapp"; rc=$?
+[ "$rc" -eq 7 ] && pass "separate link: ld's default directories are those of the linker -fuse-ld selects" \
+  || fail "separate link: -fuse-ld and ld's SEARCH_DIR: exit $rc, $(head -3 "$out/stage.err")"
+#     With a linker script of the link's own (-T), ld does not search its
+#     default directories, and where it looks next is the script's: a -l
+#     not in the -L directories refuses a link with records (Codex round 1
+#     on PR #128), rather than the scan guessing.
+printf 'SEARCH_DIR("%s")\n' "$sl/fl" > "$sl/lib7/own.ld"
+if (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -nostdlib --sysroot="$sl/srt" -T own.ld m.o -lsrfoo -o tapp 2>"$out/stage.err"); then
+  fail "separate link: -T with a -l outside the -L directories must be refused"
+elif grep -q "where ld looks for it next is not modelled" "$out/stage.err" && [ ! -e "$sl/lib7/tapp" ]; then
+  pass "separate link: -T with a -l outside the -L directories is refused, not guessed"
+else fail "separate link: -T and -l: $(head -3 "$out/stage.err")"; fi
 (cd "$sl/lib7" && "$cc" -fvcc-require-image-check m.o -L. -Wl,--push-state,-Bstatic -Wl,--push-state,-Bdynamic -Wl,--pop-state -lfoo -Wl,--pop-state -o pop 2>"$out/stage.err") \
   && "$sl/lib7/pop"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: --pop-state restores the static state the scan resolves -lfoo in" \
@@ -624,6 +647,16 @@ elif grep -q "fvcc-require-image-check" "$out/stage.err" && cmp -s "$sl/res/libf
   pass "separate link: a refused link writes no time report over a library the pre-scan read"
 else fail "separate link: early refusal and --time-report=libf.a: $(cmp "$sl/res/libf.a" "$sl/res/libf.a.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
 cp "$sl/res/libf.a.keep" "$sl/res/libf.a"
+#     A link the pre-scan itself refuses (here: records, and a --pop-state
+#     without a --push-state) writes no time report over an input it read,
+#     though it fails before returning its reads (Codex round 1 on PR #128).
+cp "$sl/res/m.o" "$sl/res/m.o.keep"
+if (cd "$sl/res" && "$cc" m.o -L. -lf -Wl,--pop-state --time-report=m.o -o app 2>"$out/stage.err"); then
+  fail "separate link: a --pop-state without a --push-state, with records, must be refused"
+elif grep -q "cannot be known before it runs" "$out/stage.err" && cmp -s "$sl/res/m.o" "$sl/res/m.o.keep"; then
+  pass "separate link: a link the pre-scan refuses writes no time report over an input"
+else fail "separate link: pre-scan refusal and --time-report=m.o: $(cmp "$sl/res/m.o" "$sl/res/m.o.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
+cp "$sl/res/m.o.keep" "$sl/res/m.o"; rm -f "$sl/res/app"
 #     GCC's LTO: a foreign object of gcc -flto is compiled at the link to
 #     a temporary object gcc removes, which the map loads; the checked
 #     link takes it for foreign code.
@@ -719,6 +752,13 @@ for args in "$fx/a.c $fx/b.c" "$sl/a.o $sl/b.o"; do
     pass "separate link: -pie ${args##*/} -o /dev/null links, unchecked"
   else fail "separate link: -pie ${args##*/} -o /dev/null: $(head -3 "$out/stage.err")"; fi
 done
+#     A linker query to /dev/null is still no link (Codex round 1 on PR
+#     #128): ld only prints its version.
+if "$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,--version -o /dev/null > /dev/null 2>"$out/stage.err"; then
+  fail "separate link: a -pie linker query to /dev/null must fail (no output)"
+elif grep -q "the linker wrote no output" "$out/stage.err"; then
+  pass "separate link: a -pie linker query to /dev/null is no output"
+else fail "separate link: -pie linker query to /dev/null: $(head -3 "$out/stage.err")"; fi
 #     A -l candidate ld cannot link (32-bit) is skipped, as ld skips it;
 #     an archive the scan cannot judge (32- and 64-bit members) refuses a
 #     link with records.

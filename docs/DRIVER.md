@@ -720,9 +720,17 @@ in the order gcc gives them to ld: the driver's `-L`, then gcc's library
 path (`gcc -print-search-dirs`, with the user's `-B` and `--sysroot=`;
 a `-B` directory is among them), then the linker's `-Wl,-L`, which gcc
 passes where they appear, after its own (PR 61's third review), then the
-`SEARCH_DIR`s of GNU ld's default script, read against the link's sysroot
-(`UnitRecord.ldDefaultDirs`: `/usr/local/lib64`, say), which ld searches
-after every `-L` (Codex round 6 on PR 61), in the
+`SEARCH_DIR`s of GNU ld's default script, which ld searches after every
+`-L` (Codex round 6 on PR 61): the script of the linker gcc runs (with
+`-B` and `-fuse-ld=`), read against the sysroot ld is given (the last
+`-Wl,--sysroot`, which overrides the driver's `--sysroot=`; Codex round 1
+on PR #128) (`UnitRecord.ldDefaultDirs`: `/usr/local/lib64`, say). A link
+with a linker script of its own (`-T`, `-Wl,-T`, `-Wl,-dT`) or the
+linker's `-Wl,-nostdlib` does not search the default script's
+directories; the scan searches the `-L` directories alone, and a `-l`
+not found there, which ld would look for in that script's own
+`SEARCH_DIR`s (not modelled), refuses a link with records rather than
+guessing (`ownLinkScript`; Codex round 1 on PR #128). The search is in the
 link's effective state: static from the start for a freestanding link
 (the `-static` that `freestandingLink` adds) or the driver's `-static`,
 then `-Bstatic` and `-Bdynamic` (and their other spellings) where they
@@ -730,14 +738,23 @@ appear, `--push-state` saving the state and `--pop-state` restoring it.
 A candidate ld cannot link into an x86-64 link is skipped, as ld skips
 it (`UnitRecord.compatible`): an ELF file of another class, byte order
 or machine, or an archive whose ELF members all are (a thin archive's
-member whose file is gone passed over, as when the archive is named); a
-linker script (a `libc.so` that is one) can be linked, unless its
-`OUTPUT_FORMAT` is a 32-bit x86 one (`UnitRecord.scriptFormat`, which ld
-skips as incompatible; another format it does not know the scan cannot
-judge; Codex round 6 on PR 61). What the scan cannot model (a
+member whose file is gone passed over, as when the archive is named, but
+for its first member, which ld probes to judge the archive: a thin
+archive whose first member is gone cannot be judged); a linker script (a
+`libc.so` that is one) can be linked, unless one of its `OUTPUT_FORMAT`
+directives selects a format other than `elf64-x86-64` (any other, known
+to BFD or not, which ld skips as incompatible; the third of three
+arguments under `-Wl,-EL`). The directives are read from the script's
+tokens (`UnitRecord.scriptTokens`, `scriptFormats`): not inside a
+`/* … */` or `#` comment, nor a quoted name (Codex round 6 on PR 61 and
+round 1 on PR #128). What the scan cannot model (a
 `--pop-state` without a `--push-state`, a `-L` read against the
 sysroot, a candidate it cannot judge, such as an archive of both 32- and
-64-bit members, which it does not read) refuses a link with records. ELF files
+64-bit members, which it does not read, a `-l` outside the `-L`
+directories with a script of the link's own) refuses a link with
+records. The pre-scan's reads are the build's from the start: a link the
+scan itself refuses writes no time report (`recordScan`; Codex round 1
+on PR #128). ELF files
 with extended section numbering are read, the section header table
 bounded by the file and the name table's index by the count before any
 header is read (as `VerifiedCC.Target.Elf` reads them). An archive's
@@ -793,7 +810,10 @@ with records is refused, as a named one is, and a `LOAD` row that names
 no file the driver can find refuses the link (`mapLoads`,
 `sharedWithRecords`; PR 61's fourth review), but for GCC's LTO partition
 objects (`TMP/ccXXXXXX.ltransN.ltrans.o` in gcc's temporary directory,
-`isLtransTemp`, `gccTempDir`), which gcc removes before it returns, in a
+`isLtransTemp`, `gccTempDir`: the first of `TMPDIR`, `TMP`, `TEMP`,
+`/tmp`, `/var/tmp` and `/usr/tmp` that is a directory this process may
+read, write and search, `tempDirUsable`; Codex round 6 on PR 61 and round
+1 on PR #128), which gcc removes before it returns, in a
 link with an input of GCC LTO bytecode (a `.gnu.lto_` section): their
 code is foreign, as lean-cc's objects are never LTO bytecode (PR 61's
 fifth review). The files the build writes before the link (a dependency file
