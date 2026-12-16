@@ -3451,10 +3451,12 @@ with its second, `m6-pie-span` with its third, and `m6-lookup-bloom`,
 and `m6-bias-align-decl` with its fourth, which also moved
 `m6-self-lookup` to the lookup walk, and `m6-versym-gap`,
 `m6-vernaux-hash`, `m6-verdef-hash` and `m6-gnu-shift` with its fifth,
-which also moved `r7-dyn-versym-ndx` to the defined-index rule. The
+which also moved `r7-dyn-versym-ndx` to the defined-index rule, and
+`m6-verdef-base`, `m6-load-order` and `m6-lookup-sysv-bucket` with its
+sixth. The
 first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
 and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
-All 40, and those four, were run once locally: 44 KILLED.
+All 43, and those four, were run once locally: 47 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3470,6 +3472,9 @@ All 40, and those four, were run once locally: 44 KILLED.
 | `m6-phdr-first` | Target/Elf | dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header | Target/ElfTests `pie_loader` | |
 | `m6-dyn-writable` | Target/Elf | dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG) | Target/ElfTests `pie_loader` | |
 | `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |
+| `m6-verdef-base` | Target/Elf | lookupTableErrors: a DT_VERDEF entry flagged VER_FLG_BASE defines its index (glibc skips it) | Target/ElfTests `dyn_versym_needed` | |
+| `m6-load-order` | Target/Elf | staticErrors: the PT_LOAD headers may be out of p_vaddr order (Linux zero-fills tails in header order) | Target/ElfTests `elf_load_order` | |
+| `m6-lookup-sysv-bucket` | Target/Elf | lookupFinds: the DT_HASH walk starts at bucket 0 whatever the hash | Target/ElfTests `pie_bias_relocs` | |
 | `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
 | `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-vernaux-hash` | Target/Elf | lookupTableErrors: a DT_VERNEED auxiliary entry may have version hash 0 | Target/ElfTests `dyn_lookup_walk` | |

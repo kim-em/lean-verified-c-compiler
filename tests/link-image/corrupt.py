@@ -21,7 +21,8 @@ usage: corrupt.py IN OUT KIND ARG...
   phnum N           move the program-header table to the end of the file,
                     padded with PT_NULL entries to N entries
   stackload VADDR MEMSZ FLAGS  turn PT_GNU_STACK into a PT_LOAD with no file
-                    contents at VADDR, MEMSZ bytes, with FLAGS
+                    contents at VADDR, MEMSZ bytes, with FLAGS, placed among
+                    the PT_LOAD headers in p_vaddr order
   segoffset SECTION OFF  set p_offset of the loadable segment holding SECTION
   reltype RELA I T  set the type of relocation I of the relocation section RELA
   allocdup A B      make section A allocated, with B's address, offset and size
@@ -178,6 +179,15 @@ def main():
                  if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 0x6474E551)
         vaddr, memsz, flags = (int(a, 0) for a in args)
         struct.pack_into("<IIQQQQQQ", b, o, 1, flags, vaddr % 4096, vaddr, vaddr, 0, memsz, 0x1000)
+        # Moved before the first PT_LOAD above it, so the PT_LOAD headers
+        # still ascend by p_vaddr, as the reader requires (#169's sixth
+        # review) and ld writes them.
+        hs = [bytes(b[phoff + 56 * i:phoff + 56 * (i + 1)]) for i in range(phnum)]
+        new = hs.pop((o - phoff) // 56)
+        at = next((i for i, h in enumerate(hs)
+                   if struct.unpack_from("<I", h)[0] == 1 and struct.unpack_from("<Q", h, 16)[0] > vaddr), len(hs))
+        hs.insert(at, new)
+        b[phoff:phoff + 56 * phnum] = b"".join(hs)
     elif kind == "segoffset":
         o, *_ = segment_of(b, section(b, args[0])["addr"])
         struct.pack_into("<Q", b, o + 8, int(args[1], 0))

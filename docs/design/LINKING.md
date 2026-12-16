@@ -260,7 +260,11 @@ review).
   before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
   sections claiming one large range cannot make the reader copy it again
   and again;
-* the `PT_LOAD` segments are disjoint at 4 KiB page granularity (the
+* the `PT_LOAD` headers ascend by `p_vaddr`, as the ELF specification
+  requires (Linux maps them in header order and zero-fills a tail only
+  past the highest file-backed end it has seen, so a lower segment's
+  tail listed after a higher segment may stay unmapped; #169's sixth
+  review), and the segments are disjoint at 4 KiB page granularity (the
   loader maps pages, so a shared page would share permissions);
 * each allocated section lies in one `PT_LOAD`; a section with contents
   lies in its file part at the offset the segment maps to its address, so

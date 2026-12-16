@@ -512,7 +512,12 @@ pie_runs() {
   # Each run records its entry (#169's fourth review): a hex AT_ENTRY.
   case "$e1" in 0x[0-9a-f]*) ;; *) fail "$name: the first run recorded no AT_ENTRY ('$e1')"; return ;; esac
   case "$e2" in 0x[0-9a-f]*) ;; *) fail "$name: the second run recorded no AT_ENTRY ('$e2')"; return ;; esac
-  if [ "$(cat /proc/sys/kernel/randomize_va_space)" != 0 ] && [ "$e1" == "$e2" ]; then
+  # Randomized unless the sysctl is 0 or this shell inherited
+  # ADDR_NO_RANDOMIZE (0x0040000, `setarch -R`; #169's sixth review).
+  local pers
+  pers=$(cat /proc/self/personality 2>/dev/null) || pers=0
+  if [ "$(cat /proc/sys/kernel/randomize_va_space)" != 0 ] && (( (0x$pers & 0x0040000) == 0 )) \
+     && [ "$e1" == "$e2" ]; then
     fail "$name: two random runs at one bias (AT_ENTRY $e1)"; return
   fi
   if setarch "$(uname -m)" -R true 2>/dev/null; then
@@ -562,7 +567,9 @@ if "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
 else fail "opt.c's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "opt.c's PIE (a copied object's R_X86_64_64)" "$out/optpie" opt_ok
 # The same with only DT_HASH (#169's fifth review): the reader's lookup
-# walk finds optind@GLIBC_2.2.5 through a table of several buckets.
+# walk finds optind@GLIBC_2.2.5 through a table of several buckets (ld
+# gives it three, and optind's is bucket 0; ElfTests' pie_bias_relocs
+# walks from a nonzero bucket, #169's sixth review).
 LC_ALL=C readelf -SW "$out/optpie-sysv" > "$out/sysv.S" 2>&1; LC_ALL=C readelf -I "$out/optpie-sysv" > "$out/sysv.I" 2>&1
 if grep -q '\.gnu\.hash' "$out/sysv.S" || ! grep -q '^ *\[.*\] \.hash ' "$out/sysv.S" \
    || grep -q 'total of 1 bucket' "$out/sysv.I"; then

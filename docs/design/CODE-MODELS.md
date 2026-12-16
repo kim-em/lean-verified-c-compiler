@@ -245,10 +245,12 @@ checked:
   `elf_get_dynamic_info` adjusts (`DT_HASH`, `DT_STRTAB`, `DT_SYMTAB`,
   `DT_RELA`, `DT_JMPREL` and the like); when it is not, it adds the bias
   on each read instead. Other entries (`DT_INIT`, `DT_INIT_ARRAY`) keep
-  their link-time values, and the bias is added where they are used. A
-  zero address-valued entry is read as absent (glibc 2.36 on, for
-  `DT_RELA`), so the reader refuses one in a PIE, where address 0 is
-  the ELF header. The reader requires the first program header to be
+  their link-time values, and the bias is added where they are used.
+  glibc 2.36 reads a zero `DT_RELA` as no table, and rebases a zero
+  `DT_STRTAB` or the like to the ELF header; as a conservative policy
+  (docs/TRUST.md) the reader refuses a zero value in a PIE for each
+  table pointer it reads; the other address tags (`DT_INIT`, `DT_FINI`
+  and their arrays) are not constrained this way. The reader requires the first program header to be
   `PT_PHDR`, and, conservatively, a `PF_W` `PT_DYNAMIC` in a writable
   loadable segment (section 4),
   so only the in-place case is trusted: that is a restriction of the
@@ -495,8 +497,9 @@ Each implementation PR links with GCC's toolchain and runs the result:
   (`dataByteAt`), and the four rules on hand-built models. The transfer,
   `checkFile_nil_at`, is a theorem (`Target/PieTransfer.lean`), checked
   by the kernel rather than evaluated;
-* `tests/run.sh`: the two-unit fixtures linked by the driver by default
-  (PIE) and with `-no-pie`, and run. The three combinations with at
+* `tests/run.sh` (pending, PR 3): the two-unit fixtures linked by the
+  driver by default (the host gcc's: PIE or not) and with the other of
+  `-pie` and `-no-pie`, and run. The three combinations with at
   least one lean-cc unit are linked under `-fvcc-require-image-check`.
   The all-gcc executable is the output reference: it has no unit for
   the check, so the driver refuses that link under the flag
@@ -516,8 +519,8 @@ Each implementation PR links with GCC's toolchain and runs the result:
    docs/TRUST.md's loader facts (section 3), and the check's four rules
    with `checkFile_nil_at` (section 5), with the `tests/link-image.sh`
    fixtures and one mutant per new rule.
-3. The driver (section 6): PIE by default, `-no-pie`, the macros, the
-   checked PIE link, and docs/DRIVER.md.
+3. The driver (section 6): the host gcc's default (PIE or not), `-pie`
+   and `-no-pie` both checked, the macros, and docs/DRIVER.md.
 
 PIC shared libraries (`-fpic`, `-shared`: the GOT for every preemptible
 symbol, interposition, `@PLT` calls between our own units' global

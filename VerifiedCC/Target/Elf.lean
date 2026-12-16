@@ -28,9 +28,10 @@ used.
   bias 0; *Position-independent executables* below); no shared objects
   (milestone 6's PIC slice), no `PT_TLS`, no thread-local or
   indirect-function (`STT_GNU_IFUNC`) symbols (TLS is milestone 9);
-* the loadable segments (`PT_LOAD`) do not overlap, even at page
-  granularity (the loader maps whole 4 KiB pages, so two segments sharing
-  a page would share its permissions);
+* the loadable segments (`PT_LOAD`) ascend by `p_vaddr` in the header
+  table, as the loader's zero-filling assumes, and do not overlap, even
+  at page granularity (the loader maps whole 4 KiB pages, so two
+  segments sharing a page would share its permissions);
 * every allocated section with bytes lies in one loadable segment; a
   section with file contents lies in the segment's file part, at the file
   offset the segment maps to its address (so its bytes are the ones
@@ -601,8 +602,8 @@ def loads : List Segment := f.segments.filter (·.type == PT_LOAD)
 /-- The checks of a static non-PIC executable's segments: a program-header
 table Linux loads (one to 73 entries, counted by `e_phnum` itself, not
 `PN_XNUM`), no interpreter, no dynamic
-section, no TLS segment, loadable segments disjoint at page
-granularity. -/
+section, no TLS segment, loadable segments in ascending `p_vaddr`
+order and disjoint at page granularity. -/
 def staticErrors : R Unit := do
   -- Linux reads the program-header table into one buffer: it refuses an
   -- empty table, and one of more than 64 KiB or of more than the page
@@ -626,6 +627,14 @@ def staticErrors : R Unit := do
   for g in f.loads do
     if !g.write && g.memsz > g.filesz then
       throw (.unsupported s!"loadable segment {g.index} is not writable but has a zero-filled tail (p_memsz > p_filesz)")
+  -- The `PT_LOAD` headers ascend by `p_vaddr`, as the ELF specification
+  -- requires: Linux's `load_elf_binary` maps them in header order and
+  -- zero-fills a segment's tail only past the highest file-backed end it
+  -- has seen, so a lower segment's tail after a higher one may stay
+  -- unmapped (#169's sixth review).
+  for (s, t) in f.loads.zip f.loads.tail do
+    if t.vaddr < s.vaddr then
+      throw (.unsupported s!"loadable segment {t.index} follows segment {s.index} but has a lower p_vaddr (the loader zero-fills tails in header order)")
   let ls := Link.sortBy (·.pages.1) f.loads
   for (s, t) in ls.zip ls.tail do
     if t.pages.1 < s.pages.2 then throw (.segmentsOverlap s.index t.index)
@@ -1086,9 +1095,11 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
   bucket reaches ends at index 0, with no cycle (PR 21's ninth review);
 * `DT_GNU_HASH` (`SHT_GNU_HASH`): `nbuckets` and the Bloom filter's word
   count nonzero, the word count a power of two (glibc's `_dl_setup_hash`
-  asserts it; PR 21's eighth review), the shift below 32 (glibc shifts
-  the 32-bit hash by it, and a larger shift is undefined, C17 6.5.7p3;
-  #169's fifth review), `symoffset` at most the symbol
+  asserts it; PR 21's eighth review), the shift below 32 (glibc 2.36 shifts
+  a 32-bit `unsigned int` hash by it, where a larger shift is undefined,
+  C17 6.5.7p3, and 2.34 and 2.35 a 64-bit `uint_fast32_t`, where it is
+  not, so a shift of 32 or more means different lookups on different
+  glibc versions; #169's fifth and sixth reviews), `symoffset` at most the symbol
   count, then the filter, the buckets and the chain, a word per hashed
   symbol from `symoffset` on, none past the last dynamic symbol; a
   bucket is 0 or the index of a hashed symbol, and the last chain word
@@ -1175,7 +1186,12 @@ def lookupTableErrors (strs : Section) : R Unit := do
       unless f.secWord s p 2 == 1 do throw (.dynamic s!"{nm}: entry {i}'s version is not 1")
       if let some k := hashOff then
         if f.secWord s (p + k) 4 == 0 then throw (.dynamic s!"{nm}: entry {i}'s version hash is 0 (glibc then looks its symbols up unversioned)")
-        defs := ndx s p :: defs
+        -- glibc's `_dl_check_map_versions` skips an entry flagged
+        -- `VER_FLG_BASE` (the file's own name, `vd_flags` bit 0): it
+        -- defines no index, so a symbol given only its index is looked up
+        -- unversioned (#169's sixth review).
+        unless f.secWord s (p + 2) 2 &&& 1 == 1 do
+          defs := ndx s p :: defs
       if let some k := fileOff then
         let off := f.secWord s (p + k) 4
         name nm off

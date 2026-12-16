@@ -312,6 +312,12 @@ theorem elf_page_overlap : True := by
   run_tac expectEq (viewErr { seg1vaddr := 0x400200, bssAddr := 0x400208 }) (some (.segmentsOverlap 0 1))
   trivial
 
+/-- Segment 1, with its `.bss` tail, below segment 0 in memory but after
+it in the header table: refused (#169's sixth review). -/
+theorem elf_load_order : True := by
+  run_tac expectEq (viewErr { seg1vaddr := 0x3ff200, bssAddr := 0x3ff208 }) (some (.unsupported "loadable segment 1 follows segment 0 but has a lower p_vaddr (the loader zero-fills tails in header order)"))
+  trivial
+
 theorem elf_offset : True := by
   run_tac expectEq (viewErr { dataOff := 0x208 }) (some (.offsetMismatch ".data"))
   trivial
@@ -1135,8 +1141,8 @@ theorem dyn_phdr_unique : True := by
 
 /-- `lkF` with a version-definition table (one entry, index 2, one
 auxiliary entry) in place of the version-needed one. -/
-def verdefF (vdHash : Nat := 0x1234) : Elf.File :=
-  let d := le 2 1 ++ le 2 0 ++ le 2 2 ++ le 2 1 ++ le 4 vdHash ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
+def verdefF (vdHash : Nat := 0x1234) (vdFlags : Nat := 0) : Elf.File :=
+  let d := le 2 1 ++ le 2 vdFlags ++ le 2 2 ++ le 2 1 ++ le 4 vdHash ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
   lkF (bytes := pad ((lkBytes).take 0x48 ++ d) 0x68)
     (sections := dynSections ++ lkSections.filter (·.index != 13) ++ [dsec 13 ".gnu.version_d" 0x6ffffffd 2 0x400258 28 5 1 0])
     (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe) ++ [(0x6ffffffc, 0x400258), (0x6ffffffd, 1)])
@@ -1150,6 +1156,9 @@ theorem dyn_versym_needed : True := by
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 != 0x6ffffff0)))) (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM"))
   run_tac expectEq (dynErr verdefF) none
   run_tac expectEq (dynErr (verdefF (vdHash := 0))) (some (.dynamic "DT_VERDEF: entry 0's version hash is 0 (glibc then looks its symbols up unversioned)"))
+  -- Flagged `VER_FLG_BASE`, the entry defines no index (#169's sixth review).
+  run_tac expectEq (dynErr (verdefF (vdFlags := 1))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
+  run_tac expectEq (dynErr (verdefF (vdFlags := 2))) none
   run_tac (expectEq (dynErr { (verdefF) with dynamic := (verdefF).dynamic.filter (·.1 != 0x6ffffff0) })
     (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")))
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter fun t => t.1 < 0x6ffffff0))) none
@@ -1348,6 +1357,16 @@ theorem lookup_hashes : True := by
   run_tac (expectEq (["printf", "environ", "optind", ""].map Elf.elfHash) [0x077905a6, 0x0c5d093e, 0x0767b044, 0])
   trivial
 
+/-- `pieG` with only `DT_HASH`, a table of three buckets at `0x400300`
+(`words`: the counts, the buckets, the chain). `environ`'s SysV hash is
+2 modulo 3, so glibc's walk starts at bucket 2 (#169's sixth review). -/
+def pieSysv3 (words : List Nat) : Elf.File :=
+  { pieG with
+    bytes := ⟨(pad (pieG).bytes.toList 0x300 ++ words.flatMap (le 4)).toArray⟩
+    sections := (pieG).sections.map fun s => if s.name == ".hash" then { s with addr := 0x400300, offset := 0x300, size := 4 * words.length } else s
+    dynamic := (pieG).dynamic.filterMap fun (t, v) =>
+      if t == 0x6ffffef5 then none else if t == 4 then some (t, 0x400300) else some (t, v) }
+
 theorem pie_bias_relocs : True := by
   run_tac expectEq (dynErr (pieG)) none
   run_tac expectEq ((pieG).biasRelocs) [(0x400180, 0x400184)]
@@ -1364,6 +1383,9 @@ theorem pie_bias_relocs : True := by
   run_tac expectEq ({ pieG with dynamic := (pieG).dynamic.filter (·.1 != 0x6ffffef5) }.biasRelocs) [(0x400180, 0x400184)]
   run_tac expectEq ({ pieG (bytes := lkFind (hash := [1, 3, 0, 0, 2, 0])) with
     dynamic := (pieG).dynamic.filter (·.1 != 0x6ffffef5) }.biasRelocs) []
+  run_tac expectEq (Elf.elfHash "environ" % 3) 2
+  run_tac expectEq ((pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0]).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieSysv3 [3, 3, 2, 0, 0, 0, 0, 0]).biasRelocs) []
   run_tac expectEq ((pieG (value := 0)).biasRelocs) []
   run_tac expectEq (pieGNoLookup.symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
   run_tac expectEq ((pieF (dynRel := abs64Self)).biasRelocs) []
