@@ -71,7 +71,7 @@ def smat : QualType :=
   .mk (.array (.mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none) (.fixed 2)) {} none
 
 /-- **Sizes and alignments through every dimension** (C11 6.2.5p20,
-6.5.3.4p7; System V AMD64 ABI §3.1.2: an array has its element's
+6.5.3.4p6; System V AMD64 ABI §3.1.2: an array has its element's
 alignment): `int [2][3]` is 24 bytes aligned to 4, `int [2][2][2]` 32,
 `long [2][3]` 48 aligned to 8, `struct S [2][2]` 32 aligned to 4. An
 array of rows of unknown length (`int [2][]`) and an incomplete array of
@@ -423,11 +423,10 @@ theorem frontend_init_paths : True := by
       "[1][0].m0=0@16:char", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1"]
   trivial
 
-/-- Static objects of arrays of arrays: `g` with designators, a `const`
-one, and an `extern` declaration. -/
-def src3 : String :=
-  "int g[2][3] = {[1][2] = 5, [0] = {1, 2}}; const int c[2][2] = {{1, 2}, {3}}; extern int e[2][3]; " ++
-  "int f(void) { return e[1][1]; }"
+/-- Static objects of arrays of arrays (tests/link-units/md-static.c): `g`
+with designators, a `const` one `c`, and a declaration `e` that the unit
+does not define. -/
+def src3 : IO String := IO.FS.readFile "tests/link-units/md-static.c"
 
 /-- **Static arrays of arrays have their size, bytes and writability**:
 `g` is 24 bytes (`objSize`, what `Linked.WF.defTypes` asks of a
@@ -439,7 +438,7 @@ its type, which the environment's block must have
 (`InitBlock.objEnv`). -/
 theorem frontend_static : True := by
   run_tac do
-    match parse src3 with
+    match parse (← src3) with
     | .error ids => throwError m!"rejected: {ids}"
     | .ok p =>
       let L : Linked := { target := T, units := [p] }

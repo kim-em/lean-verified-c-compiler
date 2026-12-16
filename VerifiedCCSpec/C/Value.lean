@@ -84,7 +84,7 @@ def memberOf (cs : Array Composite) (c : CompositeId) (i : Nat) : Option Member 
 `cs`: a scalar, a complete structure or union, or an array of a fixed
 number `n` of elements of an object type, which is `n` times the
 element's size (C11 6.2.5p20: `n` contiguous elements, with no padding
-between them, 6.5.3.4p7: `sizeof a / sizeof a[0]` is the number of
+between them, 6.5.3.4p6: `sizeof a / sizeof a[0]` is the number of
 elements). The element may itself be an array (6.7.6.2p3: `int a[2][3]`
 is an array of two arrays of three `int`s), to any depth. It is `sizeOf`
 on the types without structures and unions that `sizeOf` gives a size
