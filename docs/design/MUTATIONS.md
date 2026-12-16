@@ -3465,10 +3465,13 @@ which also moved `m6-lookup-sysv-bucket`, `m6-lookup-candidate`,
 `lookupWalk`) and retired `m6-self-value`: the walk passes over an entry
 of `st_value` 0 (`lookupCandidate`), so `selfObjectIn`'s own test of it
 was redundant and is gone, and `m6-chains-sysv` and `m6-chains-gnu`
-with its thirteenth. The
+with its thirteenth, and `m6-zero-hash-self` with its fourteenth, which
+allowed a zero version hash (a name's true hash, which GNU ld emits) and
+moved `m6-vernaux-hash` and `m6-verdef-hash` to `zeroHashVersions`,
+where such a version makes an object no bias relocation's target. The
 first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
 and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
-All 50, and those four, were run once locally: 54 KILLED.
+All 51, and those four, were run once locally: 55 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3495,10 +3498,11 @@ All 50, and those four, were run once locally: 54 KILLED.
 | `m6-walk-cache` | Target/Elf | selfObjects: every name is looked up in the walk of bucket 0, whatever its bucket | Target/ElfTests `pie_bias_relocs` | |
 | `m6-chains-sysv` | Target/Elf | lookupTableErrors: a PIE's DT_HASH buckets may share chain entries | Target/ElfTests `lookup_chains_disjoint` | |
 | `m6-chains-gnu` | Target/Elf | lookupTableErrors: a PIE's DT_GNU_HASH buckets may share chain entries | Target/ElfTests `lookup_chains_disjoint` | |
+| `m6-zero-hash-self` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an object whose version has a zero hash (looked up unversioned) is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
 | `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
 | `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
-| `m6-vernaux-hash` | Target/Elf | lookupTableErrors: a DT_VERNEED auxiliary entry may have version hash 0 | Target/ElfTests `dyn_lookup_walk` | |
-| `m6-verdef-hash` | Target/Elf | lookupTableErrors: a DT_VERDEF entry may have version hash 0 | Target/ElfTests `dyn_versym_needed` | |
+| `m6-vernaux-hash` | Target/Elf | zeroHashVersions: a DT_VERNEED auxiliary entry's zero version hash is not read as unversioned | Target/ElfTests `pie_bias_relocs` | |
+| `m6-verdef-hash` | Target/Elf | zeroHashVersions: a DT_VERDEF entry's zero version hash is not read as unversioned | Target/ElfTests `dyn_versym_needed` | |
 | `m6-gnu-shift` | Target/Elf | lookupTableErrors: DT_GNU_HASH's Bloom shift may be 32 to 63 (glibc shifts a 32-bit hash) | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-self-lookup` | Target/Elf | selfObjectIn: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
 | `m6-lookup-bloom` | Target/Elf | lookupStart: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |

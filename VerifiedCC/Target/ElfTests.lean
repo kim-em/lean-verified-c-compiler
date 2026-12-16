@@ -858,7 +858,9 @@ theorem dyn_lookup_walk : True := by
   -- the defined one passes; so does a zero version hash not
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3)))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3) (versym := [0, 3, 1])))) none
-  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaHash := 0)))) (some (.dynamic "DT_VERNEED: an auxiliary entry of entry 0 has version hash 0 (glibc then looks its symbols up unversioned)"))
+  -- A zero version hash is a name's true hash (#169's fourteenth review).
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaHash := 0)))) none
+  run_tac expectEq (lkF (bytes := lkBytes (vnaHash := 0))).zeroHashVersions.toList [2]
   run_tac expectEq (dynErr (lkF (sections := dynSections ++ (lkSections.map fun s => if s.index == 12 then { s with size := 4 } else s)))) (some (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol"))
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe)))) (some (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnNext := 16)))) (some (.dynamic "DT_VERNEED: the chain of entries is not DT_VERNEEDNUM long"))
@@ -1156,7 +1158,10 @@ needs one of them; with none of the three the file passes. -/
 theorem dyn_versym_needed : True := by
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 != 0x6ffffff0)))) (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM"))
   run_tac expectEq (dynErr verdefF) none
-  run_tac expectEq (dynErr (verdefF (vdHash := 0))) (some (.dynamic "DT_VERDEF: entry 0's version hash is 0 (glibc then looks its symbols up unversioned)"))
+  run_tac expectEq (dynErr (verdefF (vdHash := 0))) none
+  run_tac expectEq (verdefF (vdHash := 0)).zeroHashVersions.toList [2]
+  run_tac expectEq (verdefF (vdHash := 0) (vdFlags := 1)).zeroHashVersions.toList []
+  run_tac expectEq verdefF.zeroHashVersions.toList []
   -- Flagged `VER_FLG_BASE`, the entry defines no index (#169's sixth review).
   run_tac expectEq (dynErr (verdefF (vdFlags := 1))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
   run_tac expectEq (dynErr (verdefF (vdFlags := 2))) none
@@ -1497,6 +1502,12 @@ theorem pie_bias_relocs : True := by
       pieTwin 0x400100 1 false (gfirst := 2), pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0], pieSysv3 [3, 3, 2, 0, 0, 0, 0, 0],
       pieTwin 0 1 true (shndx := 0xfff1)].map selvesAgree) (List.replicate 11 true)
   run_tac expectEq ((pieG).selfObjects.size) 1
+  -- An object whose version has a zero hash, which glibc looks up
+  -- unversioned, binds no bias relocation (#169's fourteenth review).
+  run_tac (expectEq ((pieG (bytes := lkBytes (glast := envHash ||| 1) (bloomw := envBloom) (versym := [0, 1, 2]))).biasRelocs)
+    [(0x400180, 0x400184)])
+  run_tac (expectEq ((pieG (bytes := lkBytes (glast := envHash ||| 1) (bloomw := envBloom) (versym := [0, 1, 2])
+    (vnaHash := 0))).biasRelocs) [])
   run_tac expectEq ((dynF (dynRel := abs64Self)).selfObjects.size) 0
   trivial
 

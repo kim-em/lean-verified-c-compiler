@@ -1250,7 +1250,9 @@ at its link addresses, together with the reader's PIE rules
   without reading their types: the reader requires them to be relative,
   and `DT_RELACOUNT` to occur once), and every `R_X86_64_64` whose symbol
   is a global (not weak) `STT_OBJECT` the executable defines in one of
-  its sections, with a nonzero `st_value`, that glibc's lookup by name
+  its sections, with a nonzero `st_value` and a version, if any, whose
+  hash is nonzero (`Elf.File.zeroHashVersions`: glibc looks a symbol of
+  a zero-hash version up unversioned), that glibc's lookup by name
   finds there (`Elf.File.lookupFinds`: the walk glibc's `do_lookup_x`
   makes, by `DT_GNU_HASH`'s Bloom filter and chain if there is one, else
   by `DT_HASH`'s chain; trusted: that the walk is glibc's, and that
@@ -1289,7 +1291,8 @@ at its link addresses, together with the reader's PIE rules
   link-time value (`ImageCheck.relativeProblems`; a symbolic relocation
   is a bias relocation only if its symbol qualifies as above, a global
   `STT_OBJECT` the executable defines in a section other than `SHN_ABS`,
-  with a nonzero `st_value`, that the lookup finds, so one naming a
+  with a nonzero `st_value` and no zero-hash version, that the lookup
+  finds, so one naming a
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 

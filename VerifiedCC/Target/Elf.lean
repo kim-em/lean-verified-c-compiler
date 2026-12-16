@@ -875,14 +875,29 @@ def lookupCandidate (d : Symbol) : Bool :=
   (d.value != 0 || d.shndx == SHN_ABS || d.type == STT_TLS) &&
     [STT_NOTYPE, STT_OBJECT, STT_FUNC, 5, STT_TLS, STT_GNU_IFUNC].contains d.type
 
-/-- Where glibc's lookup of `name` walks (`lookupFinds`): the bucket of
-its hash and the hash bits a chain entry must match (`DT_GNU_HASH`; 0
-for `DT_HASH`), or `none` if the walk finds nothing: no table, no
-bucket, or a Bloom filter bit of the name clear. -/
-def lookupStart (name : String) : Option (Nat × Nat) := Id.run do
+/-- The `n`-byte word at offset `k` of the contents of section `s`
+(callers check `k + n ≤ s.size`; `parseSectionRaw` that the contents
+are in the file). -/
+def secWord (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
+
+/-- The lookup table glibc walks: `DT_GNU_HASH`'s (`true`) if the tag is
+there (glibc then ignores `DT_HASH`), else `DT_HASH`'s; `none` if the
+tag's table is not the file's one of its type, or there is no tag. Read
+once per file by `selfObjects` (#169's fourteenth review). -/
+def lookupTable : Option (Bool × Section) :=
+  if (f.tag 0x6ffffef5).isSome then (f.tagSection 0x6ffffef5 SHT_GNU_HASH).map (true, ·)
+  else if (f.tag 4).isSome then (f.tagSection 4 SHT_HASH).map (false, ·)
+  else none
+
+/-- Where glibc's lookup of `name` walks in the table `t`
+(`lookupTable`; `lookupFinds`): the bucket of its hash and the hash bits
+a chain entry must match (`DT_GNU_HASH`; 0 for `DT_HASH`), or `none` if
+the walk finds nothing: no table, no bucket, or a Bloom filter bit of
+the name clear. -/
+def lookupStart (t : Option (Bool × Section)) (name : String) : Option (Nat × Nat) := Id.run do
   let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
-  if (f.tag 0x6ffffef5).isSome then
-    let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH | return none
+  match t with
+  | some (true, s) =>
     let h := gnuHash name
     let nb := w s 0 4
     let bloom := w s 8 4
@@ -892,27 +907,27 @@ def lookupStart (name : String) : Option (Nat × Nat) := Id.run do
     let word := w s (16 + 8 * ((h / 64) % bloom)) 8
     unless (word >>> (h % 64)) % 2 == 1 && (word >>> ((h >>> shift) % 64)) % 2 == 1 do return none
     return some (h % nb, h >>> 1)
-  else if (f.tag 4).isSome then
-    let some s := f.tagSection 4 SHT_HASH | return none
+  | some (false, s) =>
     let h := elfHash name
     let nb := w s 0 4
     if nb == 0 then return none
     return some (h % nb, 0)
-  else return none
+  | none => return none
 
-/-- glibc's walk of bucket `b` (`lookupFinds`), for every name at once:
+/-- glibc's walk of bucket `b` of the table `t` (`lookupTable`;
+`lookupFinds`), for every name at once:
 for each hash bits and name (`lookupStart`), the first entry of the
 chain, before its end, with those bits and that name that glibc's
 `check_match` does not skip (`lookupCandidate`). -/
-def lookupWalk (syms : Array Symbol) (b : Nat) : Std.HashMap (Nat × String) Nat := Id.run do
+def lookupWalk (t : Option (Bool × Section)) (syms : Array Symbol) (b : Nat) : Std.HashMap (Nat × String) Nat := Id.run do
   let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
   let note (m : Std.HashMap (Nat × String) Nat) (bits i : Nat) : Std.HashMap (Nat × String) Nat :=
     match syms[i]? with
     | some d => if lookupCandidate d then m.insertIfNew (bits, d.name) i else m
     | none => m
   let mut m : Std.HashMap (Nat × String) Nat := {}
-  if (f.tag 0x6ffffef5).isSome then
-    let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH | return m
+  match t with
+  | some (true, s) =>
     let nb := w s 0 4
     let off := w s 4 4
     let bloom := w s 8 4
@@ -927,8 +942,7 @@ def lookupWalk (syms : Array Symbol) (b : Nat) : Std.HashMap (Nat × String) Nat
       if hv % 2 == 1 then return m
       i := i + 1
     return m
-  else if (f.tag 4).isSome then
-    let some s := f.tagSection 4 SHT_HASH | return m
+  | some (false, s) =>
     let nb := w s 0 4
     let nc := w s 4 4
     if nb == 0 then return m
@@ -938,7 +952,7 @@ def lookupWalk (syms : Array Symbol) (b : Nat) : Std.HashMap (Nat × String) Nat
       m := note m 0 i
       i := w s (8 + 4 * (nb + i)) 4
     return m
-  else return m
+  | none => return m
 
 /-- **glibc's lookup of `name` in the executable finds dynamic symbol
 `idx`** (#169's fourth review): the walk `do_lookup_x` makes, with the
@@ -955,8 +969,9 @@ glibc passes over it (#169's ninth review); any other entry of that name
 ends the walk. Version matching is not walked: the relocation's
 symbol is the definition itself, so its version entry is the definition's,
 and the reader requires every version index above 1 to name an entry
-with a nonzero hash (`lookupTableErrors`), so that glibc looks it up with
-that version and `check_match` accepts the definition (docs/TRUST.md,
+(`lookupTableErrors`), and `selfObjectIn` one with a nonzero hash
+(`zeroHashVersions`; #169's fourteenth review), so that glibc looks it
+up with that version and `check_match` accepts the definition (docs/TRUST.md,
 *The dynamic loader*; #169's fifth review). `syms` is the dynamic symbol
 table as an array, made once per file. Each walk takes at most as many
 steps as the chain has entries; otherwise, or with no table, `false`.
@@ -964,8 +979,48 @@ The walk is split at its bucket (`lookupStart`, then `lookupWalk`), so
 that names of one bucket share one walk (`selfObjects`; #169's twelfth
 review). -/
 def lookupFinds (syms : Array Symbol) (idx : Nat) (name : String) : Bool :=
-  match f.lookupStart name with
-  | some (b, bits) => (f.lookupWalk syms b)[(bits, name)]? == some idx
+  match f.lookupStart f.lookupTable name with
+  | some (b, bits) => (f.lookupWalk f.lookupTable syms b)[(bits, name)]? == some idx
+  | none => false
+
+/-- The version indices whose defining entry's hash is 0: a
+`DT_VERNEED` auxiliary entry's `vna_other` with `vna_hash` 0, or a
+`DT_VERDEF` entry's `vd_ndx` with `vd_hash` 0 (not `VER_FLG_BASE`, which
+defines no index). A zero hash can be a version name's true hash, and
+GNU ld emits one (#169's fourteenth review); glibc then looks a symbol
+of that version up unversioned, so its relocations are not taken for
+bias relocations (`selfObjectIn`). The tables are read as
+`lookupTableErrors` checks them, each walk at most its count long. -/
+def zeroHashVersions : Std.HashSet Nat := Id.run do
+  let mut z : Std.HashSet Nat := {}
+  if let some s := f.tagSection 0x6ffffffe SHT_GNU_VERNEED then
+    let mut p := 0
+    for _ in [0:min ((f.tag 0x6fffffff).getD 0) s.size] do
+      let mut q := p + f.secWord s (p + 8) 4
+      for _ in [0:min (f.secWord s (p + 2) 2) s.size] do
+        if f.secWord s q 4 == 0 then z := z.insert (f.secWord s (q + 6) 2 % 0x8000)
+        let nx := f.secWord s (q + 12) 4
+        if nx == 0 then break
+        q := q + nx
+      let nx := f.secWord s (p + 12) 4
+      if nx == 0 then break
+      p := p + nx
+  if let some s := f.tagSection 0x6ffffffc SHT_GNU_VERDEF then
+    let mut p := 0
+    for _ in [0:min ((f.tag 0x6ffffffd).getD 0) s.size] do
+      unless f.secWord s (p + 2) 2 &&& 1 == 1 do
+        if f.secWord s (p + 8) 4 == 0 then z := z.insert (f.secWord s (p + 4) 2 % 0x8000)
+      let nx := f.secWord s (p + 16) 4
+      if nx == 0 then break
+      p := p + nx
+  return z
+
+/-- Whether dynamic symbol `i`'s version (its `DT_VERSYM` index, in the
+table `vs`) has a zero hash (`zeroHashVersions` `zero`): glibc looks it
+up unversioned. -/
+def zeroVersioned (vs : Option Section) (zero : Std.HashSet Nat) (i : Nat) : Bool :=
+  match vs with
+  | some s => zero.contains (f.secWord s (2 * i) 2 % 0x8000)
   | none => false
 
 /-- The object the executable defines that the `R_X86_64_64`
@@ -979,13 +1034,16 @@ docs/design/CODE-MODELS.md, section 2). A weak one is not: under
 the scope. glibc finds the definition by name: the executable's lookup
 table must lead to it (`lookupFinds`; #169's second and fourth reviews),
 and glibc skips a definition whose `st_value` is 0, which the walk
-passes over (`lookupCandidate`). -/
-def selfObjectIn (syms : Array Symbol) (r : Reloc) (finds : Nat → String → Bool := f.lookupFinds syms) :
+passes over (`lookupCandidate`). Nor is one whose version has a zero
+hash (`unversioned`, `zeroVersioned`), which glibc looks up
+unversioned (#169's fourteenth review). -/
+def selfObjectIn (syms : Array Symbol) (r : Reloc) (finds : Nat → String → Bool := f.lookupFinds syms)
+    (unversioned : Nat → Bool := f.zeroVersioned (f.tagSection 0x6ffffff0 SHT_GNU_VERSYM) f.zeroHashVersions) :
     Option Symbol :=
   if r.type != 1 then none else
   match syms[r.sym]? with
   | some d => if d.index != 0 && d.defined && d.shndx != SHN_ABS && d.bind == STB_GLOBAL && d.type == STT_OBJECT &&
-      finds r.sym d.name then some d
+      !unversioned r.sym && finds r.sym d.name then some d
     else none
   | none => none
 
@@ -997,29 +1055,38 @@ each bucket walked once for all its names (`lookupWalk`; #169's twelfth
 review), so the walks take at most as many steps as the chains have
 entries: in a PIE no two buckets share a chain entry
 (`lookupTableErrors`; #169's thirteenth review). `selfObjectIn` depends only
-on the relocation's type and symbol, and `finds` here is
-`lookupFinds syms` (the same `lookupStart`, and `lookupWalk` of the same
-bucket), so `selfObjectAt` of this map is `selfObjectIn` of the dynamic
-symbol table. -/
+on the relocation's type and symbol, and `finds` here is `lookupFinds
+syms` of the symbol and its name (the same `lookupStart` of the same
+`lookupTable`, read once, and `lookupWalk` of the same bucket), so
+`selfObjectAt` of this map is `selfObjectIn` of the dynamic symbol
+table. -/
 def selfObjects : Std.HashMap Nat Symbol := Id.run do
   if !f.isPie then return {}
   let syms := f.dynsyms.toArray
-  let rels := (f.dynRelocs.flatMap (·.relocs)).filter (·.type == 1)
+  let t := f.lookupTable
+  let vs := f.tagSection 0x6ffffff0 SHT_GNU_VERSYM
+  let zero := f.zeroHashVersions
+  -- One relocation per symbol, and the start of each symbol's lookup.
+  let mut seen : Std.HashSet Nat := {}
+  let mut rels : Array Reloc := #[]
+  let mut starts : Std.HashMap Nat (Nat × Nat) := {}
   let mut walks : Std.HashMap Nat (Std.HashMap (Nat × String) Nat) := {}
-  for r in rels do
-    if let some d := syms[r.sym]? then
-      if let some (b, _) := f.lookupStart d.name then
-        unless walks.contains b do walks := walks.insert b (f.lookupWalk syms b)
+  for r in f.dynRelocs.flatMap (·.relocs) do
+    if r.type == 1 && !seen.contains r.sym then
+      seen := seen.insert r.sym
+      rels := rels.push r
+      if let some d := syms[r.sym]? then
+        if let some (b, bits) := f.lookupStart t d.name then
+          starts := starts.insert r.sym (b, bits)
+          unless walks.contains b do walks := walks.insert b (f.lookupWalk t syms b)
+  -- `finds` is asked only of a relocation's own symbol and its name.
   let finds (idx : Nat) (name : String) : Bool :=
-    match f.lookupStart name with
+    match starts[idx]? with
     | some (b, bits) => ((walks[b]?).bind (·[(bits, name)]?)) == some idx
     | none => false
-  let mut seen : Std.HashSet Nat := {}
   let mut m : Std.HashMap Nat Symbol := {}
   for r in rels do
-    if !seen.contains r.sym then
-      seen := seen.insert r.sym
-      if let some d := f.selfObjectIn syms r finds then m := m.insert r.sym d
+    if let some d := f.selfObjectIn syms r finds (f.zeroVersioned vs zero) then m := m.insert r.sym d
   return m
 
 /-- The object the executable defines that the relocation `r` names
@@ -1136,10 +1203,6 @@ def loadBacked (s : Section) : Bool :=
     f.loads.any fun g => g.vaddr ≤ s.addr && s.addr + s.size ≤ g.vaddr + g.filesz &&
       s.offset == g.offset + (s.addr - g.vaddr)
 
-/-- The `n`-byte word at offset `k` of the contents of section `s`
-(callers check `k + n ≤ s.size`; `parseSectionRaw` that the contents
-are in the file). -/
-def secWord (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
 
 /-- The walk of a `DT_HASH` chain (`s`, with `nb` buckets) from index
 `y`, at most `k` steps, stopping at index 0 or at an index known to end
@@ -1209,8 +1272,11 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
   the reader follows exactly the count of entries (`vn_cnt`/`vd_cnt`
   auxiliary entries each, at least one), each inside the table, the last
   link 0 and every other nonzero, version 1, and every name a
-  NUL-terminated string of the dynamic string table `strs`, and every
-  version hash (`vna_hash`, `vd_hash`) nonzero. -/
+  NUL-terminated string of the dynamic string table `strs`. A version
+  hash (`vna_hash`, `vd_hash`) may be 0, a version name's true hash
+  (GNU ld emits one; #169's fourteenth review): glibc then looks the
+  version's symbols up unversioned, which `selfObjectIn` takes into
+  account (`zeroHashVersions`). -/
 def lookupTableErrors (strs : Section) : R Unit := do
   let nsyms := f.dynsyms.length
   let name (what : String) (off : Nat) : R Unit := do
@@ -1284,13 +1350,13 @@ def lookupTableErrors (strs : Section) : R Unit := do
   let needed := f.dynamic.filterMap fun (t, v) =>
     if t == 1 then (str f.bytes strs.index strs v).toOption else none
   -- The version-needed and version-definition tables, walked as their
-  -- counts say; the version indices each defines, each with a nonzero
-  -- hash (glibc treats a zero hash as no version; #169's fifth review),
-  -- and the highest index any entry names, `VER_FLG_BASE` ones too,
+  -- counts say; the version indices each defines (a zero hash too, which
+  -- glibc treats as no version, `zeroHashVersions`; #169's fifth and
+  -- fourteenth reviews), and the highest index any entry names, `VER_FLG_BASE` ones too,
   -- which bounds glibc's version array (#169's seventh review).
   let walk (tag numTag ty entSz auxSz : Nat) (nm : String) (ndx : Section → Nat → Nat)
       (fileOff : Option Nat) (cntOff auxOff nextOff auxNameOff auxNextOff : Nat)
-      (auxNdx : Option Nat) (hashOff : Option Nat) (auxHashOff : Option Nat) : R (Option (Std.HashSet Nat × Nat)) := do
+      (auxNdx : Option Nat) (defines : Bool) : R (Option (Std.HashSet Nat × Nat)) := do
     let some _ := f.tag tag
       | if (f.tag numTag).isSome then throw (.dynamic s!"{nm}NUM without {nm}") else return none
     let some s := f.tagSection tag ty | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
@@ -1308,7 +1374,7 @@ def lookupTableErrors (strs : Section) : R Unit := do
     for i in List.range n do
       unless p + entSz ≤ s.size do throw (.dynamic s!"{nm}: entry {i} is outside the table")
       unless f.secWord s p 2 == 1 do throw (.dynamic s!"{nm}: entry {i}'s version is not 1")
-      if let some k := hashOff then
+      if defines then
         high := max high (ndx s p)
         -- glibc's `_dl_check_map_versions` skips an entry flagged
         -- `VER_FLG_BASE` (the file's own name, `vd_flags` bit 0): it
@@ -1316,7 +1382,6 @@ def lookupTableErrors (strs : Section) : R Unit := do
         -- unversioned (#169's sixth review), and its hash is never read
         -- (#169's tenth review).
         unless f.secWord s (p + 2) 2 &&& 1 == 1 do
-          if f.secWord s (p + k) 4 == 0 then throw (.dynamic s!"{nm}: entry {i}'s version hash is 0 (glibc then looks its symbols up unversioned)")
           defs := defs.insert (ndx s p)
       if let some k := fileOff then
         let off := f.secWord s (p + k) 4
@@ -1345,9 +1410,6 @@ def lookupTableErrors (strs : Section) : R Unit := do
         unless q + auxSz ≤ s.size do throw (.dynamic s!"{nm}: an auxiliary entry of entry {i} is outside the table")
         name nm (f.secWord s (q + auxNameOff) 4)
         if let some k := auxNdx then
-          if let some h := auxHashOff then
-            if f.secWord s (q + h) 4 == 0 then
-              throw (.dynamic s!"{nm}: an auxiliary entry of entry {i} has version hash 0 (glibc then looks its symbols up unversioned)")
           let v := f.secWord s (q + k) 2 % 0x8000
           high := max high v
           defs := defs.insert v
@@ -1361,11 +1423,11 @@ def lookupTableErrors (strs : Section) : R Unit := do
   -- `Elf64_Verneed`: version, `vn_cnt`, `vn_file`, `vn_aux`, `vn_next`;
   -- `Elf64_Vernaux`: hash, flags, `vna_other` (the index), `vna_name`, `vna_next`.
   let need ← walk 0x6ffffffe 0x6fffffff SHT_GNU_VERNEED 16 16 "DT_VERNEED" (fun _ _ => 0) (some 4) 2 8 12 8 12 (some 6)
-    none (some 0)
+    false
   -- `Elf64_Verdef`: version, flags, `vd_ndx`, `vd_cnt`, hash, `vd_aux`,
   -- `vd_next`; `Elf64_Verdaux`: `vda_name`, `vda_next`.
   let defn ← walk 0x6ffffffc 0x6ffffffd SHT_GNU_VERDEF 20 8 "DT_VERDEF" (fun s p => f.secWord s (p + 4) 2 % 0x8000)
-    none 6 12 16 0 4 none (some 8) none
+    none 6 12 16 0 4 none true
   -- With a version table (`DT_VERNEED` or `DT_VERDEF`), glibc's
   -- `_dl_check_map_versions` takes the symbols' version indices from
   -- `DT_VERSYM`, which must then be there (PR 21's tenth review). The

@@ -153,8 +153,13 @@ def derefRcx : Instr := .regular .W64 .W64 (.mov (.reg (.low .rcx .W64)) (.regOr
 
 /-- `main` returns `labs(-5)` and reads the C library's `environ`, then
 the first word it points to (lane D: a dynamically linked executable).
-So the status is 5, and a run that exits shows `environ` initialized:
-an uncopied or unrelocated `environ` is 0 and its read faults. -/
+So the status is 5, and a run that exits shows that `main` was reached
+through the C library's startup with `labs`'s PLT entry bound and
+`environ` usable (a startup and PLT smoke test). It is no evidence that
+`R_X86_64_COPY` ran: the library's startup stores the environment in
+`environ`, the executable's copy, either way; `tests/link-image.sh`'s
+`opt.c` checks a copied object's initial value (#169's fourteenth
+review). -/
 def dynMain : CompiledUnit where
   name := "dynMain"
   pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr movRdiM5, 7⟩, ⟨.instr (callTo "labs"), 5⟩,

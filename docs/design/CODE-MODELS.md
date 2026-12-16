@@ -160,8 +160,11 @@ has two cases:
   skips. Version matching is not walked: the relocation names the
   definition itself, whose version entry glibc's `check_match` compares
   with itself, once the reader has required every `DT_VERSYM` index
-  above 1 to name a defined version with a nonzero hash, and the Bloom
-  shift to be below 32 (#169's fifth review). Nor is
+  above 1 to name a defined version, and the Bloom shift to be below 32
+  (#169's fifth review). A version with a zero hash, a name's true hash
+  that GNU ld emits, makes glibc look the symbol up unversioned, so a
+  relocation naming such a symbol is not a bias relocation (#169's
+  fourteenth review). Nor is
   a weak definition: under `LD_DYNAMIC_WEAK` glibc passes over the
   executable's weak definition for a strong one later in the scope (a
   preloaded library's), while the direct references stay at the copy. A

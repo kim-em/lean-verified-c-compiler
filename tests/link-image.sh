@@ -337,6 +337,17 @@ if gcc -pie -fpie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-pie-now" && "$cc" --check
 else fail "the -z now PIE's loader view must pass: $(head -3 "$out/err")"; fi
 if "$cc" --check-image="$out/dyn-now" --loader-only 2>"$out/err"; then pass "a dynamically linked executable (-z now): the loader's view"
 else fail "the -z now executable's loader view must pass: $(head -3 "$out/err")"; fi
+# A version whose name hashes to 0 (#169's fourteenth review): GNU ld
+# emits vd_hash 0 for bpekHsoyMkJZkFp, glibc runs the executable, and
+# the reader accepts it (glibc looks that version's symbols up
+# unversioned, which only the PIE bias relocations take into account).
+printf 'int foo = 3;\nint main(void) { return foo - 3; }\n' > "$out/zh.c"
+printf 'bpekHsoyMkJZkFp { global: foo; };\n' > "$out/zh.map"
+if gcc -no-pie -Wl,-z,now,--version-script="$out/zh.map",-E "$out/zh.c" -o "$out/zh" \
+  && LC_ALL=C readelf -V "$out/zh" > "$out/zh.V" 2>&1 && grep -q 'Name: bpekHsoyMkJZkFp' "$out/zh.V" \
+  && "$out/zh" && "$cc" --check-image="$out/zh" --loader-only 2>"$out/err"; then
+  pass "a -z now executable with a version of hash 0 (vd_hash 0): runs, and the loader's view passes"
+else fail "the zero-hash version executable must run and its loader view pass: $(head -3 "$out/err")"; fi
 # PR 21's seventh review: the hash and version tags name their tables,
 # walkable inside them (both hash styles pass), and PT_PHDR is the
 # program-header table where the first loadable segment maps it.
@@ -377,8 +388,8 @@ corrupt_from dyn-now dyn-relro-entry relroentry \
 checkd() { "$cc" --check-image="$1" --unit=dynMain --foreign=labs:1 "${@:2}"; }
 # Ends by exiting, not by a signal.
 runs() { python3 -I -c 'import subprocess, sys; sys.exit(subprocess.run([sys.argv[1]]).returncode < 0)' "$1"; }
-# dynMain returns labs(-5) after reading through environ (a fault if the
-# loader left it 0).
+# dynMain returns labs(-5) after reading through environ (a startup and
+# PLT smoke test; opt.c checks a copy's initial value).
 dyn_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -eq 5 ]; }
 dynruns() { "$1" 2>"$out/run.err"; echo $? > "$out/run.rc"; dyn_ok; }
 if checkd "$out/dynm" 2>"$out/err" && dynruns "$out/dynm"; then
