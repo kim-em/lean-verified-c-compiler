@@ -380,9 +380,12 @@ def Intercepted (I : Image) (ctl : List Ctl) (pc : Int64) : Prop :=
 
 /-! ## Volatile accesses (milestone 4) -/
 
-/-- The access `a` touches a byte of a volatile range of `I`. -/
+/-- The access `a` touches a byte of a volatile range of `I`: the two
+share a byte, so both are nonempty (an empty range, an object of size
+zero, touches nothing; Codex's first review of PR #142). -/
 def Touches (I : Image) (a : DataAccess) : Prop :=
-  ∃ r ∈ I.volRanges, r.1 < a.span.upper.val ∧ a.span.lower.val < r.2
+  ∃ r ∈ I.volRanges, r.1 < r.2 ∧ a.span.lower.val < a.span.upper.val ∧
+    r.1 < a.span.upper.val ∧ a.span.lower.val < r.2
 
 /-- The instruction at `s.pc` touches no volatile range, on any of its
 outcomes (`OutA`: the data accesses Kraken's step asks for). -/
@@ -398,11 +401,14 @@ access them has no step, so a compiled program that makes an unlisted
 access to volatile storage has no behaviour the theorems allow. -/
 def Ordinary (I : Image) (s : MachineState) : Prop := I.vol s.pc = none ∧ NoVolTouch I s
 
-/-- The premise of the fault rules: an instruction outside the table that
-faults touches no volatile range on any outcome either (a fault after an
-access is still after the access); one in the table may fault (a refused
-access is not made, so it is no event). -/
-def Unlisted (I : Image) (s : MachineState) : Prop := I.vol s.pc = none → NoVolTouch I s
+/-! The fault rules (`guard`, `trap`, `hwFault`, `unimpl`) ask
+`NoVolTouch` of every instruction, in the table or not: a fault after a
+granted access is still after the access, so an instruction whose
+outcome is a fault after an access to a volatile range has no step (the
+access was made, and no rule makes it an event; Codex's first review of
+PR #142). An access that is refused is not made, and `OutA` lists only
+the granted ones, so an instruction of the table whose access faults
+steps by them. -/
 
 /-- The little-endian value of the `n` bytes at `a`, if mapped. -/
 def loadLE (m : DataMem) (a : Nat) : Nat → Option Nat
@@ -446,22 +452,22 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
   below its mapping, so a real execution is this semantics' only up to
   its first access below the initial mapping, where this step ends it
   (docs/C-SEMANTICS.md, *Restrictions*, 11; PR 21's eighth review). -/
-  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Unlisted I s →
+  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → NoVolTouch I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       GuardFault I.base s.data.dmem f → StackFaultAt I.base s.pc s.data.regs f →
       Step I (.run s ctl h) none .fault
   /-- An invalid opcode (`#UD`, Kraken's `invalid_opcode`, which only
   `ud2` raises): the process traps (`SIGILL`). -/
-  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Unlisted I s →
+  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → NoVolTouch I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault .invalidOpcode) →
       Step I (.run s ctl h) none .trap
   /-- Any other hardware fault is recorded in `failHw` (as `X64.Step.hwFault`). -/
-  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Unlisted I s →
+  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → NoVolTouch I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) → f ≠ .invalidOpcode →
       Step I (.run s ctl h) none (.failHw s f)
   /-- An instruction Kraken does not model (as `X64.Step.unimpl`). -/
-  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Unlisted I s →
+  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → NoVolTouch I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.unimplemented msg) →
       Step I (.run s ctl h) none (.unsupported s msg)
   /-- A call to the foreign function `g`, at its label, under the

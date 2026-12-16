@@ -12,7 +12,7 @@ Milestone 4, volatile part (b) (docs/TARGET-SEMANTICS.md, *Volatile
 accesses*): the table of volatile accesses (`Open.Image.vol`), the
 volatile ranges (`Open.Image.volRanges`), the step of a volatile access
 (`Open.Step.vol`) and the side conditions of the ordinary steps
-(`Open.Ordinary`, `Open.Unlisted`). Each test rejects a mutation of
+(`Open.Ordinary`, `Open.NoVolTouch`). Each test rejects a mutation of
 scripts/mutation_check.py (docs/design/MUTATIONS.md, *Milestone 4,
 volatile, part (b)*).
 
@@ -21,6 +21,11 @@ volatile, part (b)*).
 * `touches_bytes`: an access touches a range when they share a byte;
 * `unlisted_touch_no_step`: an instruction outside the table that
   accesses a volatile range, on some outcome, has no step at all;
+* `tagged_fault_after_access_no_step`, `refused_access_faults`: a fault
+  after a volatile access has no step; a refused access faults;
+* `loadLE_bytes`, `loadLE_unmapped`, `vol_write_event_bytes`: the value
+  of an access is its bytes little-endian;
+* `own_vols`: a component's entries at symbols' labels are dropped;
 * `table_no_silent_step`: an instruction of the table never steps
   silently to a running state;
 * `vol_needs_entry`: a volatile event needs an entry of the table, an
@@ -61,19 +66,22 @@ theorem outA_records_read {Data : Type} (P : Perms) (s : Kraken.MachineState Dat
   .readOk hr (.done s)
 
 /-- An access touches a range when they share a byte: `[16, 20)` touches
-`[19, 24)` and not `[20, 24)` or `[8, 16)`. -/
+`[19, 24)` and not `[20, 24)`, `[8, 16)` or the empty `[18, 18)` (Codex's
+first review of PR #142). -/
 theorem touches_bytes (I : Image) (h : I.volRanges = [(19, 24)]) :
     Touches I (.write (sp 16 20)) ∧
       ¬ Touches { I with volRanges := [(20, 24)] } (.write (sp 16 20)) ∧
-      ¬ Touches { I with volRanges := [(8, 16)] } (.read (sp 16 20)) := by
-  refine ⟨⟨_, by rw [h]; exact List.mem_singleton_self _, by simp [DataAccess.span, sp], by simp [DataAccess.span, sp]⟩, ?_, ?_⟩ <;>
-    rintro ⟨r, hr, h1, h2⟩ <;> simp only [List.mem_singleton] at hr <;> subst hr <;>
-    simp [DataAccess.span, sp] at h1 h2
+      ¬ Touches { I with volRanges := [(8, 16)] } (.read (sp 16 20)) ∧
+      ¬ Touches { I with volRanges := [(18, 18)] } (.read (sp 16 20)) := by
+  refine ⟨⟨_, by rw [h]; exact List.mem_singleton_self _, by decide, by simp [DataAccess.span, sp],
+    by simp [DataAccess.span, sp], by simp [DataAccess.span, sp]⟩, ?_, ?_, ?_⟩ <;>
+    rintro ⟨r, hr, h0, h1, h2, h3⟩ <;> simp only [List.mem_singleton] at hr <;> subst hr <;>
+    simp [DataAccess.span, sp] at h0 h1 h2 h3
 
 /-- **No unlisted access to volatile storage**: at an address the boundary
 does not intercept and the table does not list, an instruction one of
 whose outcomes accesses a byte of a volatile range has no step (the
-ordinary and fault rules ask `Ordinary` or `Unlisted`). -/
+ordinary and fault rules ask `Ordinary` or `NoVolTouch`). -/
 theorem unlisted_touch_no_step (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap)
     (hni : ¬ Intercepted I ctl s.pc) (hv : I.vol s.pc = none) {o accs a}
     (ho : OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) o accs) (ha : a ∈ accs)
@@ -82,12 +90,55 @@ theorem unlisted_touch_no_step (I : Image) (s : MachineState) (ctl : List Ctl) (
   cases hs with
   | exec _ _ hord => exact hord.2 _ _ ho a ha ht
   | vol _ _ hk => rw [hv] at hk; cases hk
-  | guard _ _ hu => exact hu hv _ _ ho a ha ht
-  | trap _ _ hu => exact hu hv _ _ ho a ha ht
-  | hwFault _ _ hu => exact hu hv _ _ ho a ha ht
-  | unimpl _ _ hu => exact hu hv _ _ ho a ha ht
+  | guard _ _ hu => exact hu _ _ ho a ha ht
+  | trap _ _ hu => exact hu _ _ ho a ha ht
+  | hwFault _ _ hu => exact hu _ _ ho a ha ht
+  | unimpl _ _ hu => exact hu _ _ ho a ha ht
   | extCall h1 _ h3 => exact hni (Or.inl ⟨_, _, h1, h3⟩)
   | retOut h1 => exact hni (Or.inr ⟨_, _, _, _, rfl, h1⟩)
+
+/-- **A fault after a volatile access** (Codex's first review of PR
+#142): at an address of the table, an instruction whose outcome is a
+fault after a granted access to a volatile range (a `push` from volatile
+storage that hits the stack guard, say) has no step: the access was made,
+and no rule makes it an event. -/
+theorem tagged_fault_after_access_no_step (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap)
+    (k : Link.VolAcc) (hk : I.vol s.pc = some k) (hni : ¬ Intercepted I ctl s.pc) {f} {a : DataAccess}
+    (hout : ∀ o accs, OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) o accs →
+      o = .fault f ∧ accs = [a])
+    (ho : OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) [a])
+    (ht : Touches I a) : ∀ l t, ¬ Step I (.run s ctl h) l t := by
+  intro l t hs
+  cases hs with
+  | exec _ _ hord => rw [hord.1] at hk; cases hk
+  | vol _ _ _ ho' => cases (hout _ _ ho').1
+  | guard _ _ hu => exact hu _ _ ho a (List.mem_singleton_self _) ht
+  | trap _ _ hu => exact hu _ _ ho a (List.mem_singleton_self _) ht
+  | hwFault _ _ hu => exact hu _ _ ho a (List.mem_singleton_self _) ht
+  | unimpl _ _ hu => exact hu _ _ ho a (List.mem_singleton_self _) ht
+  | extCall h1 _ h3 => exact hni (Or.inl ⟨_, _, h1, h3⟩)
+  | retOut h1 => exact hni (Or.inr ⟨_, _, _, _, rfl, h1⟩)
+
+/-- An instruction, of the table or not, whose access is refused faults:
+a refused access is not made, and `OutA` lists none. -/
+theorem refused_access_faults (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) {f}
+    (hni : ¬ Intercepted I ctl s.pc) (hf : X64.Fetch I.base s.pc)
+    (hnone : ∀ o accs, OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) o accs → accs = [])
+    (ho : Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f))
+    (hg : ¬ (X64.GuardFault I.base s.data.dmem f ∧ X64.StackFaultAt I.base s.pc s.data.regs f))
+    (hne : f ≠ .invalidOpcode) : Step I (.run s ctl h) none (.failHw s f) :=
+  .hwFault hni hf (fun o accs hoa a ha => by rw [hnone o accs hoa] at ha; cases ha) ho hg hne
+
+/-- The value of a volatile access: the bytes little-endian, `none` if
+one is unmapped. -/
+theorem loadLE_bytes (m : DataMem) (h0 : byte m 16 = some 1) (h1 : byte m 17 = some 2)
+    (h2 : byte m 18 = some 3) (h3 : byte m 19 = some 4) :
+    loadLE m 16 4 = some 0x04030201 ∧ loadLE m 16 2 = some 0x0201 := by
+  simp [loadLE, h0, h1, h2, h3]
+
+theorem loadLE_unmapped (m : DataMem) (h0 : byte m 16 = some 1) (h1 : byte m 17 = none) :
+    loadLE m 16 4 = none := by
+  simp [loadLE, h0, h1]
 
 /-- An instruction of the table is no ordinary step: its only step to a
 running state is its event. -/
@@ -114,6 +165,16 @@ theorem vol_write_event (I : Image) (s s' : MachineState) (ctl : List Ctl) (h : 
     (hn : loadLE s'.data.dmem 16 4 = some n) :
     Step I (.run s ctl h) (some (.vol true 16 (.mk 32 (BitVec.ofNat 32 n)))) (.run s' ctl h) :=
   .vol hni hf hk ho ⟨rfl, rfl⟩ hn
+
+/-- The event of a volatile write, with the bytes `1, 2, 3, 4` at `16`
+after the step: the value `0x04030201`. -/
+theorem vol_write_event_bytes (I : Image) (s s' : MachineState) (ctl : List Ctl) (h : Heap)
+    (hni : ¬ Intercepted I ctl s.pc) (hf : X64.Fetch I.base s.pc) (hk : I.vol s.pc = some ⟨true, 4⟩)
+    (ho : OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.next s') [.write (sp 16 20)])
+    (h0 : byte s'.data.dmem 16 = some 1) (h1 : byte s'.data.dmem 17 = some 2)
+    (h2 : byte s'.data.dmem 18 = some 3) (h3 : byte s'.data.dmem 19 = some 4) :
+    Step I (.run s ctl h) (some (.vol true 16 (.mk 32 0x04030201#32))) (.run s' ctl h) :=
+  vol_write_event I s s' ctl h _ hni hf hk ho (loadLE_bytes _ h0 h1 h2 h3).1
 
 /-- The event of a volatile read of four bytes at `16`: the value is the
 bytes at the span before the step. -/
@@ -191,7 +252,7 @@ theorem image_volRanges (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (
 /-- The link's table is our components' (a foreign component's entries
 are ignored). -/
 theorem link_vols_ours (cs : List Link.Component) (envRet : Label) (L : Link.Linked)
-    (h : Link.link cs envRet = .ok L) : L.vols = (cs.filter (!·.foreign)).flatMap Link.Component.vols := by
+    (h : Link.link cs envRet = .ok L) : L.vols = (cs.filter (!·.foreign)).flatMap Link.Component.ownVols := by
   have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
       (if b then Except.ok x else Except.error e) = Except.ok L → L = x := by
     intro b _ x e h
@@ -200,6 +261,17 @@ theorem link_vols_ours (cs : List Link.Component) (envRet : Label) (L : Link.Lin
     · simp [hb] at h
   unfold Link.link at h
   rw [key _ _ _ h]
+
+/-- A component's own entries (Codex's first review of PR #142): at the
+local label `.Lv`, not at the label of the symbol `f`, which resolution
+erases when `f` is preempted, nor at `g`, no label of the component. -/
+def ovComp : Link.Component :=
+  { foreign := false,
+    pieces := [{ foreign := false, kind := .text, base := 0, dirs := [⟨.label "f", 0⟩, ⟨.label ".Lv", 0⟩] }],
+    defs := [{ name := "f" }],
+    vols := [("f", ⟨true, 4⟩), (".Lv", ⟨false, 4⟩), ("g", ⟨true, 1⟩)] }
+
+theorem own_vols : ovComp.ownVols = [(".Lv", ⟨false, 4⟩)] := by decide +kernel
 
 /-- A compiled unit's component carries its table. -/
 theorem component_vols (o : VerifiedCC.Backend.X64.Object) (bases : List Nat) : (o.component bases).vols = o.vols := rfl
@@ -213,17 +285,23 @@ def gv (n : String) (t : QualType) (l : Linkage) (st : DefStatus) : GlobalVar :=
   { name := n, symbol := n, type := t, linkage := l, status := st, threadLocal := false, align := 4, loc := default }
 
 /-- Unit `t0` defines `volatile int r;`, `static volatile int a[2];` and
-`int plain;`, and declares, without defining it, a `volatile int unused`,
-which no unit uses. -/
+`int plain;`, and declares, without defining them, a `volatile int unused`,
+which no unit uses, and a `volatile int ext[]`, whose address the
+definition `int *p = ext;` takes. -/
 def volUnits : C.Linked :=
   { target := Target.x86_64_linux,
     units := [{ prog #[] with globals := #[gv "r" volIntTy .external .tentative, gv "a" volArrTy .internal .tentative,
-      gv "plain" intTy .external .tentative, gv "unused" volIntTy .external .declaration] }] }
+      gv "plain" intTy .external .tentative, gv "unused" volIntTy .external .declaration,
+      gv "ext" (.mk (.array volIntTy .incomplete) {} none) .external .declaration,
+      { gv "p" (.mk (.pointer volIntTy) {} none) .external .definition with
+        init := some { typed := .zero, flat := #[.addr "ext" 0] } }] }] }
 
 /-- The volatile objects of the interface: `r` at its name, the array `a`
-(of volatile elements) at its unit-qualified label, and neither the
-ordinary `plain` nor the unused declaration. -/
-theorem iface_vols : (ifaceOf volUnits ["t0"]).vols = [("r", some 4), ("t0.a", some 8)] := by
+(of volatile elements) at its unit-qualified label, the used declaration
+`ext` of unknown size (its range takes its symbol's size, `image_volRanges`),
+and neither the ordinary `plain` nor the unused declaration. -/
+theorem iface_vols :
+    (ifaceOf volUnits ["t0"]).vols = [("r", some 4), ("t0.a", some 8), ("ext", none)] := by
   decide +kernel
 
 end VerifiedCC.Target.OpenVolTests

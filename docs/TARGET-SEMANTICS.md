@@ -1069,19 +1069,28 @@ accesses on the way to `o`, in order (`DataAccess.read span`, `DataAccess.write
 span`); a refused access ends in a fault before it is made and is not
 listed, and nor is the fetch. `OutA.out` and `Out.outA` relate the two.
 
-**The table** (`Link.VolAcc`, `Link.Component.vols`, `Link.Linked.vols`,
-`Object.vols`, `Open.Image.vol`). A compiled unit lists, for each
-instruction that makes a volatile access, a label of the unit at the
-instruction (a zero-size label just before it) with the access's kind
-(write or read) and width in bytes. The link keeps our components'
-entries, in link order, and ignores a foreign component's. The open
-process's table maps an address to the entry whose label the layout puts
-there (`image`: the first such entry). Labels are resolved like every
-other, so the table follows the code through relocation; it is part of
-the program the linked-image check compares with the image (the labels
-are zero-size directives of our pieces), and an entry that is not at an
-instruction of ours making exactly the access it describes gives the
-program no step there (below).
+**The table** (`Link.VolAcc`, `Link.Component.vols`,
+`Link.Component.ownVols`, `Link.Linked.vols`, `Object.vols`,
+`Open.Image.vol`). A compiled unit lists, for each instruction that makes
+a volatile access, a label of the unit at the instruction (a zero-size
+label just before it) with the access's kind (write or read) and width
+in bytes. The link keeps our components' entries, in link order, and
+ignores a foreign component's. Of a component's entries it keeps those
+at a label of the component that is no symbol the component defines
+(`ownVols`): a symbol's label is erased when its definition is preempted,
+and the name then resolves to the winner, so an entry there would mark
+another instruction; every other label of the link is distinct. A dropped
+entry's instruction is no volatile access, and one of its accesses to a
+volatile range has no step (below). The open process's table maps an
+address to the entry whose label the layout puts there (`image`: the
+first such entry). Labels are resolved like every other, so the table
+follows the code through relocation. The table is carried by the model
+link only: the linked-image check (`Target.ImageCheck`, the driver's
+`CompiledUnit`) does not carry or check it, so a passing check says
+nothing about a table; until volatile part (c) every compiled unit's
+table is empty (`emit_vols`). An entry that is not at an instruction of
+ours making exactly the access it describes gives the program no step
+there (below).
 
 **The volatile ranges** (`Iface.vols`, `Open.volsOf`, `Open.volRangesOf`,
 `Open.Image.volRanges`). The interface lists the objects with static
@@ -1110,14 +1119,19 @@ taken from the source and the link, not from the compiler.
   space, which Kraken splits in two), has no such step.
 - **exec** now asks `Ordinary`: the address is not in the table, and no
   outcome of the instruction (`OutA`, every choice) accesses a byte of a
-  volatile range (`NoVolTouch`).
-- **guard, trap, hwFault, unimpl** ask `Unlisted`: if the address is not
-  in the table, no outcome accesses a volatile range. An instruction of
-  the table may fault (a refused access is not made, so it is no event).
+  volatile range (`NoVolTouch`; an access and a range touch when they
+  share a byte, so an empty range touches nothing).
+- **guard, trap, hwFault, unimpl** ask `NoVolTouch`, in the table or
+  not: a fault after a granted access is still after the access, so an
+  instruction whose outcome is a fault after an access to a volatile
+  range (a `push` from volatile storage that then hits the stack guard,
+  say) has no step. An instruction of the table whose access is refused
+  faults (a refused access is not made, and `OutA` does not list it).
 
 So every access to the bytes of an object with a volatile part is made by
 an instruction of the table, and is its event; an instruction outside
-the table that would access them, on any of its outcomes, has no step,
+the table that would access them, on any of its outcomes, and one of the
+table whose access is followed by a fault, has no step,
 so a compiled program making an unlisted access to volatile storage has
 no behaviour the refinement theorem allows (it would not be stuck at the
 source). An instruction of the table is never a silent step.

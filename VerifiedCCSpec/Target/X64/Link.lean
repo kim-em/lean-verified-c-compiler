@@ -185,6 +185,17 @@ def mentions (c : Component) : List Label :=
 /-- The names `c` refers to and does not define: its undefined symbols. -/
 def refs (c : Component) : List Label := c.mentions.filter (· ∉ c.labels)
 
+/-- The entries of `c`'s table that stay at their instruction through
+resolution: those at a label of `c` that is no symbol `c` defines. A
+symbol's label is erased when its definition is preempted (`erase`), and
+the name would then resolve to the winner's address (Codex's first
+review of PR #142); any other label of the link is distinct
+(`LinkError.duplicateLabel`). The other entries are dropped, so their
+instructions are no volatile accesses, and one of theirs that touches a
+volatile range has no step. -/
+def ownVols (c : Component) : List (Label × VolAcc) :=
+  c.vols.filter fun e => c.labels.contains e.1 && !c.defs.any (·.name == e.1)
+
 end Component
 
 /-- Why a list of components does not link (as the model's linker sees
@@ -258,7 +269,7 @@ structure Linked where
   /-- The symbols of the symbol table (the winning global and weak
   definitions), checked against the produced image. -/
   symbols : List SymDef := []
-  /-- The table of our units' volatile accesses (`Component.vols`, in
+  /-- The table of our units' volatile accesses (`Component.ownVols`, in
   link order): the open process's `Open.Image.vol`. -/
   vols : List (Label × VolAcc) := []
 
@@ -627,7 +638,7 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       exported := wins.filterMap fun (f, d) => if !f && d.func then some d.name else none
       envRet
       symbols := wins.map (·.2)
-      vols := (cs.filter (!·.foreign)).flatMap Component.vols }
+      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols }
   let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>

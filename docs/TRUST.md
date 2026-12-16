@@ -648,8 +648,11 @@ its boundary assumes of the other code in the process:
   and as one access (an event does not say whether the bus splits a
   misaligned access); the ranges of the objects with a volatile part come from the
   source and the link, and an instruction outside the table that would
-  access them has no step, so no unlisted access to volatile storage is
-  allowed. Automatic volatile objects have no range (*Known gaps* there).
+  access them, or any instruction that faults after accessing them, has
+  no step, so no unlisted access to volatile storage is allowed. The
+  table is carried by the model link only; the linked-image check does
+  not check it (the compiler lists no access until volatile part (c)).
+  Automatic volatile objects have no range (*Known gaps* there).
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the

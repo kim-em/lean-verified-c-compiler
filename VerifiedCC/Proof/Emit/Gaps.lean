@@ -69,7 +69,7 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) =
 
 /-- The table of volatile accesses of a link: our components'. -/
 theorem link_vols {cs : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (h : Link.link cs envRet = .ok L) : L.vols = (cs.filter (!·.foreign)).flatMap Link.Component.vols := by
+    (h : Link.link cs envRet = .ok L) : L.vols = (cs.filter (!·.foreign)).flatMap Link.Component.ownVols := by
   have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
       (if b then Except.ok x else Except.error e) = Except.ok L → L = x := by
     intro b _ x e h
@@ -114,7 +114,8 @@ theorem noVol_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok o
     rcases List.mem_append.1 hc with hc | hc
     · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.1 hc
       obtain ⟨_, -, heo⟩ := mapM_ok_mem he o (List.of_mem_zip hob).1
-      exact emit_vols heo
+      unfold Link.Component.ownVols
+      rw [show (o.component b).vols = o.vols from rfl, emit_vols heo]; rfl
     · rw [hf c hc] at hnf; cases hnf
   refine ⟨fun pc => ?_, ?_⟩
   · simp [Open.image, hv]
