@@ -152,7 +152,8 @@ export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's 
 # directory. Prefixed, not normalised: `link/..` is resolved by the
 # filesystem, through the link, as it would be without the script.
 for v in PATH CPATH C_INCLUDE_PATH COMPILER_PATH LIBRARY_PATH; do
-  if [ -n "${!v-}" ]; then
+  # Set, even to the empty string (GCC's current directory), not unset.
+  if [ -n "${!v+x}" ]; then
     export "$v=$(python3 -I -c 'import os, sys; c = os.getcwd(); print(":".join(e if e.startswith("/") else os.path.join(c, e) if e else c for e in sys.argv[1].split(":")))' "${!v}")"
   fi
 done
@@ -327,7 +328,7 @@ import json, sys
 try:
     # Records are separated by "\n" only: str.splitlines would also split
     # at U+2028 and the like, which a path in a record may contain.
-    d = json.loads([l for l in open(sys.argv[1], newline="").read().split("\n") if l.strip()][-1])
+    d = json.loads([l for l in open(sys.argv[1], encoding="utf-8", newline="").read().split("\n") if l.strip()][-1])
     ns = [p["ns"] for p in d["passes"] if p["pass"].startswith("compileUnit:")]
 except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
     sys.exit("malformed time report: %r" % e)
@@ -351,20 +352,21 @@ rows="$work/rows"
 # (`cpp.expansion-limit`, `cpp.expansion-depth`, `cpp.include-depth`,
 # `cpp.if-depth`, and the parser's `parse.too-deeply-nested`, the elaborator's `init.too-deep`, and the
 # frontend's size limits `unsupported.init-size`, `unsupported.json-depth`,
-# `decl.array-too-large`, `decl.type-too-large` (not
+# `decl.array-too-large`, `decl.type-too-large` and the backend's
+# `bounds.size` (VerifiedCCSpec/Frontend/Bounds.lean), but not
 # `decl.array-size-overflow`, a bound whose constant expression
-# overflows, C17 6.6p4: the source's error, a rejection), the frontend's
-# and the target's own limits,
-# which C17 5.2.4.1 allows (it asks only for objects of 65 535 bytes): an
-# implementation limit is not the slice
-# refusing the program, so a source hitting one is a failure to look at,
+# overflows, C17 6.6p4: the source's error, a rejection. These are
+# implementation limits, which C17 5.2.4.1 allows: it sets only minimums
+# a hosted implementation must reach (for an object, 65 535 bytes; others
+# for nesting and macros). A source that reaches one is not the slice
+# refusing the program but the compiler unable to take it, a failure to look at,
 # not a row 'rejected'), or `cpp.file-not-found` (the frontend could not
 # read a source the corpus lists: an unreadable file, not a rejection); a `lean-cc:` line ending in one of the driver's bug
 # reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or

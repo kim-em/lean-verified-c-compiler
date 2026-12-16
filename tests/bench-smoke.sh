@@ -469,6 +469,8 @@ if [ -x "$cc" ]; then
   printf '#include "link-only.h"\nint main(void) { return eight(); }\n' > "$rc_/tests/hdr2.c"
   # A bound that overflows (C17 6.6p4) is a rejection, not a size limit.
   printf 'int a[2147483647 + 1];\nint main(void) { return 0; }\n' > "$rc_/tests/ovf.c"
+  # An object past the backend's size bound is a failure (a limit).
+  printf 'char big[4611686018427387904ULL];\nint main(void) { return 0; }\n' > "$rc_/tests/big.c"
   # An assembler selected through a relative COMPILER_PATH is the one used.
   mkdir -p "$rc_/tools"; rm -f "$rc_/as.used"
   printf '#!/usr/bin/env bash\ntouch %q\nexec %q "$@"\n' "$rc_/as.used" "$(command -v as)" > "$rc_/tools/as"; chmod +x "$rc_/tools/as"
@@ -476,8 +478,9 @@ if [ -x "$cc" ]; then
   [ $rc -eq 1 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
+    && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" \
     && [ -e "$rc_/as.used" ] \
-    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
   echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
@@ -763,6 +766,17 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && awk -F'\t' 'NR > 1 && $1 !~ /^TOTAL/ { if ($4 != 5 || $5 < 300000000) bad = 1; w += $5 } $1 ~ /^TOTAL/ { t = $5 } END { exit !(bad == 0 && t == w && w > 0) }' "$cb/slow.tsv" \
     && pass "codegen-baseline: the wall column records the compiler's run and the total sums it" \
     || fail "codegen-baseline's wall column (rc=$rc): $(tr '\n' ' ' < "$cb/slow.tsv")"
+  # COMPILER_PATH set but empty: GCC's current directory, the launch
+  # directory's, kept though each compilation runs elsewhere. A stub
+  # stands in for gcc's lookup: it runs the `as` that the empty entry
+  # names.
+  stub emptycp "[ \"\${COMPILER_PATH+x}\" ] && [ -x \"\$COMPILER_PATH/cb-as\" ] && \"\$COMPILER_PATH/cb-as\" \"\$o\" && echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  mkdir -p "$cb/launch"
+  printf '#!/usr/bin/env bash\ncp %q "$1"\n' "$cb/tiny.o" > "$cb/launch/cb-as"; chmod +x "$cb/launch/cb-as"
+  rc=0; (cd "$cb/launch" && COMPILER_PATH= bash "$root/scripts/codegen-baseline.sh" --cc "$cb/cc-emptycp" --corpus "$fx" --seeds 0 --reps 1 --out "$cb/emptycp.tsv") 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/emptycp.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: an empty COMPILER_PATH is the launch directory" \
+    || fail "codegen-baseline lost an empty COMPILER_PATH (rc=$rc)"
   # A tool found through a relative PATH entry, from where the script
   # starts, although the compiler runs in its source's directory.
   mkdir -p "$cb/tools"

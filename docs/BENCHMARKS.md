@@ -403,10 +403,13 @@ limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
 parser's `[parse.too-deeply-nested]`, the elaborator's
 `[init.too-deep]`, or a size limit (`[unsupported.init-size]`,
 `[unsupported.json-depth]`, `[decl.array-too-large]`,
-`[decl.type-too-large]`; not `[decl.array-size-overflow]`, an array
+`[decl.type-too-large]`, the backend's `[bounds.size]`; not
+`[decl.array-size-overflow]`, an array
 bound whose constant expression overflows, C17 6.6p4, which is a
 rejection): the frontend's
-or the target's own limit, which C17 5.2.4.1 allows but does not set, not the slice) or an unreadable source
+or the target's own limit: C17 5.2.4.1 sets only minimums that a hosted
+implementation must reach, so a source past one is the compiler unable
+to take it, not the slice refusing it) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; the driver's report that it could not write the time
 report, whatever follows; a missing include; an object that is not a single ELF64
