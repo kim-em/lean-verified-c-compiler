@@ -551,20 +551,24 @@ format has no rule). -/
   the enclosing expression's footprint and are unsequenced with its other
   operands (6.5p2). Among themselves they are indeterminately sequenced
   (6.7.9p23), and the initialisation is made in list order (p19): this
-  semantics takes the frontend's steps one at a time, in its order (a
-  refinement: one of the orders 6.7.9p23 allows), each value evaluated
-  and stored before the next step, the effects of the earlier steps
-  settled (sequenced before the later ones). `.op (.compoundLit x
+  semantics takes the frontend's steps one at a time, in its order, each
+  value evaluated and stored before the next step, the effects of the
+  earlier steps settled (sequenced before the later ones). `.op (.compoundLit x
   pending) ty [k]` holds the steps not yet taken and one operand `k`,
   either `.val .void fp` (no step in progress; `fp` is the footprint so
   far, with the writes of the initialisation, which are settled: the
   object is initialised before the literal's value computation, so
   `++(int){1}` is defined, while the writes still conflict with
   unsequenced siblings, `Conflict`) or `.seqd (.compoundLit x [st]) ty fp
-  e`, the store `st` evaluating its value `e`. A literal with a volatile
-  part, or a store the semantics cannot make (no access of the
-  subobject's type, a misaligned packed member), is stuck (outside the
-  domain), not undefined. -/
+  e`, the store `st` evaluating its value `e`. The frontend's order is
+  the layout order, not always the list's (a designator may name an
+  earlier member), and the order would show only to an initialiser that
+  accesses the literal's own object, its earlier instance reached again
+  by a backward `goto` (6.5.2.5p15): such an initialiser is outside the
+  domain (`Red.litOwnAccess`), so no order the semantics picks is seen.
+  A literal with a volatile part, or a store the semantics cannot make
+  (no access of the subobject's type, a misaligned packed member, a
+  bit-field), is stuck (outside the domain), not undefined. -/
   /-- Start evaluating a compound literal of a type that is not a
   structure or union (or an array of them): its steps are all pending. -/
   | litStart {x steps ty cat loc m b lv} : X.act.locals x = some b → X.act.localVar x = some lv →
@@ -575,10 +579,8 @@ format has no rule). -/
   and the bytes of the other members of a union) are set to zero, as
   `Step.initAgg` sets them for a declared object (they take unspecified
   values, 6.2.6.1p6, p7, and zero is this semantics' choice). No member
-  is written, so an initialiser that reads the literal's earlier
-  instance (a backward `goto`, a loop) reads its old value, and no
-  scalar is modified (no footprint). A literal with a volatile part at
-  any depth (`VolPart`) has no start. -/
+  is written and no scalar is modified (no footprint). A literal with a
+  volatile part at any depth (`VolPart`) has no start. -/
   | litStartAgg {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       holdsComp lv.type.ty = true → ¬ VolPart (X.L.comps X.act.unit) lv.type →
       objSize X.L.target (X.L.comps X.act.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive →
@@ -603,28 +605,54 @@ format has no rule). -/
   `const` literal, whose block is read-only, 6.7.3p6 forbidding only its
   modification), with the write in the footprint. A value that cannot be
   stored is undefined, as `Step.initUB` (the redex is in the slice,
-  `RedInSlice`, and has no step). -/
+  `RedInSlice`, and has no step). The value's evaluation did not access
+  the literal's object (`Red.litOwnAccess`). -/
   | litStore {x path e ty fp v fp' m b lv off sty c al m'} : X.act.locals x = some b →
       X.act.localVar x = some lv →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) →
       accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →
-      m.Initialise c al (.blk b off) v b off m' →
+      m.Initialise c al (.blk b off) v b off m' → (∀ t ∈ fp', t.blk ≠ b) →
       Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
         (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, true⟩])) m'
+  /-- A store whose value's evaluation accessed the literal's own object
+  (only its earlier instance can be reached, kept by a backward `goto`,
+  6.5.2.5p15) is outside the domain: what it reads depends on the order
+  of the stores (6.7.9p19), which the frontend's steps do not keep. The
+  literal moves to a form no rule takes and outside the slice (a
+  compound literal with no step left holding a value, `Red.litDone`
+  taking only `.void`): stuck, not undefined. A `void` value, which no
+  store accepts, stays undefined (`Red.litStore`). An access made by a
+  function the initialiser calls is in no footprint, so it is not seen
+  here (a known imprecision). -/
+  | litOwnAccess {x path e ty fp v fp' m b} : X.act.locals x = some b → (∃ t ∈ fp', t.blk = b) → v ≠ .void →
+      Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
+        (.op (.compoundLit x ⟨[]⟩) ty [.val v fp']) m
   /-- Zero the subobject of the first pending step, a zero step (6.7.9p10,
-  p21: every byte zero, which is arithmetic zero and the null pointer).
-  For a subobject of scalars, or arrays of them, the writes are in the
-  footprint, byte by byte (`byteWrites`), so that they meet an access to
-  any scalar they cover; for one that holds a structure or union, whose
-  padding is no scalar, they are not (a known imprecision: more defined
-  than C). -/
+  p21: every byte zero, which is arithmetic zero and the null pointer),
+  of a scalar or an array of them, with the writes in the footprint,
+  byte by byte (`byteWrites`), so that they meet an access to any scalar
+  they cover. -/
   | litZero {x steps rest ty fp m b lv path off sty n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       steps.toList = .zero path :: rest →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
       objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
-      off + n ≤ blk.size →
+      off + n ≤ blk.size → holdsComp sty.ty = false →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
-        (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ if holdsComp sty.ty then [] else byteWrites b off n)])
+        (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ byteWrites b off n)])
+        (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
+  /-- A zero step over a subobject that holds a structure or union: its
+  bytes are set to zero (its padding, which 6.7.9p10 zeroes, is no
+  scalar: no write in the footprint), and the step is replaced by the
+  zero steps of its parts (`zeroParts`: the elements, the members, a
+  union's first named member), taken next, so that every scalar it
+  covers is written in the footprint (`Red.litZero`). -/
+  | litZeroSplit {x steps rest ty fp m b lv path off sty n blk} : X.act.locals x = some b →
+      X.act.localVar x = some lv → steps.toList = .zero path :: rest →
+      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
+      off + n ≤ blk.size → holdsComp sty.ty = true →
+      Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
+        (.op (.compoundLit x ⟨zeroParts (X.L.comps X.act.unit) path sty.ty ++ rest⟩) ty [.val .void fp])
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
   /-- Every step taken: the literal designates its object (an lvalue,
   6.5.2.5p4), with the footprint of its initialisation. -/

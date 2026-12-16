@@ -377,7 +377,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, hr' (red_GR hred hr), by omega, ?_, hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl
-    · exact .inr (plug_notLv hp hl (red_notLv hred))
+    · exact .inr (plug_notLv hp hl (red_notLv hred hr))
   | vol _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp he).1.not_volStep hv).elim

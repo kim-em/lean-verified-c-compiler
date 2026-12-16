@@ -23,14 +23,20 @@ Compound literals:
   write, settled, in the footprint, and the literal designates it),
   `lit_incr_defined` (`++(int){1}` is defined),
   `lit_ptr_runs` (the frontend's `(T **){&*q}`, a pointer stored);
-* `lit_list_order`, `lit_first_pick` (the steps in list order,
-  6.7.9p19, each evaluated and stored before the next);
+* `lit_list_order`, `lit_first_pick` (the steps in the frontend's
+  order, each evaluated and stored before the next);
+* `lit_own_access_stuck` (an initialiser that accessed the literal's own
+  object: outside the domain, as the order of the stores would show);
 * `lit_goto_same_object` (6.5.2.5p15: a backward `goto` keeps the
-  object, which is initialised again);
+  object, which is initialised again), `lit_loop_new_object`
+  (6.5.2.5p16: a loop body's literal ends with each iteration, and the
+  next one gets a new block);
 * `lit_agg_zeroes` (a structure literal's start zeroes the bytes no
   step initialises, and only so), `lit_agg_keeps_members` (its members
   keep their old bytes until their steps), `lit_zero_step` (a zero step
-  zeroes its subobject);
+  zeroes its subobject), `lit_zero_split`, `lit_zero_parts` (a zero step
+  over a structure is split into its members', a union's into its first
+  named member's);
 * `lit_const_init` (a `const` literal is initialised, its block
   read-only, so a later store is undefined, 6.7.3p6);
 * `lit_init_conflict_ub` (`(int){i++} + i`: the initialiser's write is
@@ -52,7 +58,8 @@ Statement expressions:
 * `stmt_expr_enters` (the enclosing expression waits with a hole),
   `stmt_expr_value` (the value fills it after the objects end, without
   its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })` is defined),
-  `stmt_expr_lvalue`, `stmt_expr_own_lvalue_stuck` (an lvalue of its own
+  `stmt_expr_lvalue`, `stmt_expr_lvalue_resolved` (the object as
+  `Mem.norm` resolves it), `stmt_expr_own_lvalue_stuck` (an lvalue of its own
   object: refused), `stmt_expr_void_comma` (the VLA bound shape);
 * `stmt_expr_break_outer`, `stmt_expr_continue_outer` (a `break` or
   `continue` in a loop's condition is the enclosing loop's, GCC),
@@ -142,7 +149,7 @@ theorem lit_int_runs :
         (.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]) m :=
   ⟨.litStart rfl rfl rfl (noVol_int _), .litPick rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl)⟩,
+      (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl) (by simp)⟩,
     fun _ => .litDone rfl⟩
 
 /-- The memory after `(int){1}` is initialised. -/
@@ -162,7 +169,7 @@ theorem lit_incr_defined :
     ∃ m', Red (XL intTy) (.op incLit intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]]) init1
       (.val (.int 2) [⟨true, 0, 0, 4, true⟩, ⟨false, 0, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩]) m' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl) (by simp), ?_⟩
   have hb : init1.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
     simp [init1, Mem.update, Mem.commit]
   have hal : Mem.Aligned init1 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
@@ -185,14 +192,14 @@ theorem lit_ptr_runs :
       (.val .void [⟨false, 1, 0, 8, false⟩, ⟨true, 0, 0, 8, true⟩]) m' :=
   ⟨_, .litStore (c := .ptr) (al := 8) rfl rfl rfl rfl rfl
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
-      (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
+      (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl) (by simp)⟩
 
-/-- The initialisation is made in list order (6.7.9p19), each
-initialiser evaluated and stored in turn (one of the orders 6.7.9p23
-allows): in `(int[2]){a, b}` the only step evaluates `a`, the store to
-element 0, the effects before it settled, and leaves the store to
-element 1 pending. So an initialiser that reads the literal's earlier
-instance reads the elements after it unchanged. -/
+/-- The steps are taken in the frontend's order, each initialiser
+evaluated and stored in turn: in `(int[2]){a, b}` the only step
+evaluates `a`, the store to element 0, the effects before it settled,
+and leaves the store to element 1 pending. (The order would show only
+to an initialiser that accesses the literal's own object, which is
+refused, `lit_own_access_stuck`.) -/
 theorem lit_list_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     (h : Red (XL int2Ty) (.op (litN #[.store #[.element 0] a, .store #[.element 1] b]) int2Ty [.val .void fp])
       (litMem) r' m') :
@@ -201,6 +208,7 @@ theorem lit_list_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
   cases h with
   | litPick _ hs _ _ _ => simp at hs; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hs; exact ⟨rfl, rfl⟩
   | litZero _ _ hs => simp at hs
+  | litZeroSplit _ _ hs => simp at hs
 
 /-- The step itself, for `a = 1`. -/
 theorem lit_first_pick (a b : Ast.Expr) :
@@ -243,9 +251,7 @@ theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
 /-- `(struct pt){.c = a, .x = b, .y = d}` (three stores): the bytes its
 steps initialise are those of `c` (byte 0), `x` (4 to 7) and `y` (8 to
 15), so its start (`lit_agg_zeroes`) zeroes only the padding, bytes 1 to
-3, and keeps the members' old bytes, which the initialisers of a literal
-reached again (a backward `goto`, a loop) may still read (GCC reads the
-old value there). -/
+3, and keeps the members' old bytes until their own steps. -/
 theorem lit_agg_keeps_members (a b d : Ast.Expr) :
     (List.range 16).map (stepsCover T SemTestsStructs.cs ptTy
         [.store #[.member 0 0] a, .store #[.member 0 1] b, .store #[.member 0 2] d]) =
@@ -261,7 +267,7 @@ theorem lit_zero_step :
     Red (XL int2Ty) (.op (litN #[.zero #[.element 1]]) int2Ty [.val .void []]) (litMem)
       (.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 4 4)])
       ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
-  .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef)) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide)
+  .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef)) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
 
 /-- `((struct pt){.y = 1}).y + p->x`, with `p` pointing to the literal's
 earlier instance (a backward `goto`): the zero step of the literal's `x`
@@ -284,6 +290,70 @@ theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont)
       List.mem_singleton_self _,
       ⟨rfl, .inr (.inl ⟨rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
+/-- A zero step over a subobject that holds a structure, here the whole
+`struct pt` (`(struct pt){}`), sets its 16 bytes to zero with no write
+in the footprint (its padding is no scalar) and is replaced by the zero
+steps of its members (`zeroParts`), so that the zero step of `x` then
+writes bytes 4 to 7 in the footprint (6.5p2: they meet an access to `x`
+unsequenced with the literal). -/
+theorem lit_zero_split :
+    Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void []]) (litMem)
+        (.op (litN ⟨[.zero #[.member 0 0], .zero #[.member 0 1], .zero #[.member 0 2]]⟩) ptTy [.val .void []])
+        ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0)))) ∧
+      Red (XL ptTy) (.op (litN ⟨[.zero #[.member 0 1], .zero #[.member 0 2]]⟩) ptTy [.val .void []]) (litMem)
+        (.op (litN ⟨[.zero #[.member 0 2]]⟩) ptTy [.val .void (byteWrites 0 4 4)])
+        ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
+  ⟨.litZeroSplit (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef)) (rest := [])
+      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl,
+    .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef))
+      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl⟩
+
+/-- A structure with an unnamed bit-field before a member `b`
+(`struct { int : 3; int b; }`), and the union with the same members. -/
+def ubComp (u : Bool) : Composite :=
+  { tag := none, isUnion := u,
+    members := #[{ name := none, type := intTy, offset := 0, bitField := SemTestsStructs.bf3, align := 4 },
+      { name := some "b", type := intTy, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- The parts of a zero step (6.7.9p10): a union's first named member
+only (`union u { int i; char c; }`: `i`), a structure's members but its
+unnamed bit-fields (6.7.9p9), also as a union's first named member, and
+an array's elements. -/
+theorem lit_zero_parts :
+    zeroParts SemTestsStructs.cs #[] (.composite 3) = [.zero #[.member 3 0]] ∧
+      zeroParts #[ubComp false, ubComp true] #[] (.composite 0) = [.zero #[.member 0 1]] ∧
+      zeroParts #[ubComp false, ubComp true] #[] (.composite 1) = [.zero #[.member 1 1]] ∧
+      zeroParts SemTestsStructs.cs #[.element 1] (.array ptTy (.fixed 2)) =
+        [.zero #[.element 1, .element 0], .zero #[.element 1, .element 1]] :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- An initialiser that accesses the literal's own object (here it read
+`x`, block 0: the earlier instance a backward `goto` kept, 6.5.2.5p15)
+is outside the domain: the store is not made, and the literal moves to a
+form that has no step and is not in the slice, so it is stuck, not
+undefined (what the read sees would depend on the order of the stores,
+6.7.9p19, which the frontend's steps do not keep). -/
+theorem lit_own_access_stuck :
+    Red (XL intTy) (.seqd (litN ⟨[.store #[] seven]⟩) intTy [] (.val (.int 7) [⟨false, 0, 0, 4, false⟩]))
+        (litMem) (.op (litN ⟨[]⟩) intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩]]) (litMem) ∧
+      (∀ r' m', Red (XL intTy) (.seqd (litN ⟨[.store #[] seven]⟩) intTy [] (.val (.int 7) [⟨false, 0, 0, 4, false⟩]))
+        (litMem) r' m' → r' = .op (litN ⟨[]⟩) intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩]]) ∧
+      ¬ RedInSlice T (.op (litN ⟨[]⟩) intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩]]) ∧
+      ∀ m, ¬ ∃ r' m', Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val (.int 7) [⟨false, 0, 0, 4, false⟩]]) m r' m' := by
+  refine ⟨.litOwnAccess rfl ⟨_, List.mem_singleton_self _, rfl⟩ (by simp), ?_,
+    by simp [RedInSlice, NodeInSlice, litN], ?_⟩
+  · intro r' m' h
+    cases h with
+    | logR hn => rcases hn with ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | valR hn => rcases hn with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | litStore hb _ _ _ _ _ hno =>
+      simp only [XL, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      exact absurd rfl (hno _ (List.mem_singleton_self _))
+    | litOwnAccess => rfl
+  · rintro m ⟨r', m', h⟩
+    cases h
+
 /-- A store the semantics cannot make, here of a whole structure value
 (no access, `accessOf`; also an `_Atomic` member's), is never picked:
 the literal is stuck, not undefined. -/
@@ -303,6 +373,7 @@ theorem lit_no_access_stuck (e : Ast.Expr) :
     obtain ⟨c, al, hacc, -⟩ := hal 0 rfl
     cases hacc
   | litZero _ _ hs => simp at hs
+  | litZeroSplit _ _ hs => simp at hs
 
 /-- A structure with a volatile member, `struct { volatile int v; }`, and
 a packed structure, `struct __attribute__((packed)) { char c; int x; }`
@@ -369,6 +440,7 @@ theorem lit_packed_stuck (e : Ast.Expr) :
       (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
   | litZero _ _ hs => simp at hs
+  | litZeroSplit _ _ hs => simp at hs
 
 /-- C17 6.5.2.5p15 (EXAMPLE 8: `again: q = p, p = &((struct s){ j++ });
 if (j < 2) goto again; return p == q && q->i == 1;`), with an `int`
@@ -388,10 +460,30 @@ theorem lit_goto_same_object (E : EnvSpec) (log : List Event) (stk : List Frame)
     simp [init1, Mem.update, Mem.commit]
   refine ⟨SemTestsJump.goto_back_keeps log E stk m,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
-      (.mk (.blk hb rfl rfl (by decide) (aligned_of _ 0 _ 0 4 hb (by decide) (by decide))) hb rfl), ?_⟩,
+      (.mk (.blk hb rfl rfl (by decide) (aligned_of _ 0 _ 0 4 hb (by decide) (by decide))) hb rfl) (by simp), ?_⟩,
     fun _ _ => .litDone rfl⟩
   simp [Mem.update, Mem.commit]
   decide
+
+/-- C17 6.5.2.5p16 (EXAMPLE 9: a literal in a loop body is a new object
+each iteration): the literal is a local of the body's block
+(`frontend_lit_in_loop_block`), here block 0 of `litMem`. The end of an
+iteration's body ends its lifetime (`Step.nullEnd`: block 0 is no longer
+alive, so a pointer kept from that iteration is dangling), and the next
+iteration's entry into the body allocates a new block for it (block 2,
+`AllocLocals`), not block 0 again. -/
+theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (body : Stmt) (k : Cont)
+    (stk : List Frame) :
+    Step LS E log (.stmt .null (.endBlock [0] (.loopWhile cc body k)) (actOf intTy) stk (litMem)) none
+        (.stmt .null (.loopWhile cc body k) (actOf intTy) stk ((litMem).freeAll [0])) ∧
+      (((litMem).freeAll [0]).blocks 0).map Block.alive = some false ∧
+      ∀ a' m' bs, AllocLocals LS (actOf intTy) ((litMem).freeAll [0]) [litName] a' m' bs → bs = [2] := by
+  refine ⟨.nullEnd, by simp [litMem, Mem.freeAll, Mem.free, Mem.update], ?_⟩
+  intro a' m' bs h
+  cases h with
+  | cons _ _ _ h' =>
+    cases h'
+    simp [litMem, Mem.freeAll, Mem.free, Mem.update, Mem.alloc]
 
 /-- The memory after initialising the `const int` literal with `7`. -/
 def constInit : Mem :=
@@ -407,7 +499,7 @@ theorem lit_const_init :
         (.val .void [⟨true, 0, 0, 4, true⟩]) constInit ∧
       ∀ v b off m'', ¬ Mem.Store constInit (.int 4 true) 4 (.blk 0 0) v b off m'' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (al4 false)) rfl rfl), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (al4 false)) rfl rfl) (by simp), ?_⟩
   rintro v b off m'' ⟨hr, hb, hw, -⟩
   cases hr with
   | blk hb' _ _ _ _ =>
@@ -438,7 +530,7 @@ theorem lit_inits_no_conflict (e : Ast.Expr) :
         m' := by
   refine ⟨?_, ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
-      (aligned_of _ 0 (obj16 (fun _ => .undef)) 4 4 rfl (by decide) (by decide))) rfl rfl)⟩⟩
+      (aligned_of _ 0 (obj16 (fun _ => .undef)) 4 4 rfl (by decide) (by decide))) rfl rfl) (by simp)⟩⟩
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hne, hi, hj, -⟩
   cases hp with
   | here =>
@@ -466,6 +558,7 @@ theorem lit_void_store_ub :
     rw [e] at hl; cases hl; cases hs; cases ha
     cases hi with
     | mk _ _ he => cases he
+  | litOwnAccess _ _ hv => exact hv rfl
 
 /-- A literal with a volatile part is outside the domain: its store is
 never picked (no step), and the node is not in the slice, so it is stuck,
@@ -487,6 +580,7 @@ theorem lit_volatile_stuck :
     subst h1 h2
     simp [hasVolatile, volIntTy] at hv
   | litZero _ _ hs => simp at hs
+  | litZeroSplit _ _ hs => simp at hs
 
 /-! ### Statement expressions -/
 
@@ -558,6 +652,19 @@ theorem stmt_expr_lvalue (E : EnvSpec) (log : List Event) (n : ExprNode) (c : Ex
   .stmtExprLoc (.kid (i := 0) rfl .here) (fun b hb off h => by simp at hb; subst hb; cases h)
     (fun _ _ _ _ => ⟨nofun, nofun⟩)
 
+/-- An lvalue result whose pointer is still ambiguous between the end
+of the statement expression's block 5 and the start of block 6 (`.amb 5
+6 0`), once an earlier access has resolved it to block 6
+(`ambChoice 0 = some true`, so `Mem.norm` gives `.blk 6 0`), designates
+block 6, which outlives the statement expression: the result is used. -/
+theorem stmt_expr_lvalue_resolved (E : EnvSpec) (log : List Event) (n : ExprNode) (c : ExprCont) (k : Cont)
+    (a : Act) (stk : List Frame) (m : Mem) :
+    Step LS E log (.expr (.loc (.amb 5 6 0) []) .stmtVal
+        (.stmtExpr [5] none [] (.op n intTy [.hole []]) c k) a stk { m with ambChoice := fun _ => some true }) none
+      (.expr (.op n intTy [.loc (.amb 5 6 0) []]) c k a stk ({ m with ambChoice := fun _ => some true }.freeAll [5])) :=
+  .stmtExprLoc (.kid (i := 0) rfl .here) (fun b hb off h => by obtain rfl := List.mem_singleton.1 hb; simp [Mem.norm] at h)
+    (fun _ _ _ _ => ⟨by simp [Mem.norm], by simp [Mem.norm]⟩)
+
 /-- `({ (int){42}; })`: the lvalue result designates the statement
 expression's own object (its literal, block 5), which ends with it, so
 the result is never used: stuck, not a read of a dead object. -/
@@ -567,7 +674,7 @@ theorem stmt_expr_own_lvalue_stuck (E : EnvSpec) (log : List Event) (n : ExprNod
         (.stmtExpr [5] none [] (.op n intTy [.hole []]) c k) a stk m) ev s' := by
   intro h
   cases h <;> (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
-    (try simp_all [RedInSlice, VolRedex]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
+    (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹VolStep _ _ _ _ _ _›) <;> (try simp [RedInSlice] at *)
 
 /-- A statement expression with no value (the frontend's VLA bound,

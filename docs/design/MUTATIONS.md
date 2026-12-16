@@ -2801,3 +2801,8 @@ still refuses both.
 | `se-continue-at` | C/Step | Cont.continueAt: a continue does not end the statement expression's objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_continue_outer` | not measured |
 | `se-base` | C/Step | Cont.base: a jump out of a statement expression keeps its continuation | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_out` | not measured |
 | `se-seek-in` | C/Step | Cont.seekIn: a label inside continues after the outer frames, not the statement expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside` | not measured |
+| `cl-store-own` | C/Expr | Red.litStore: a store is made although its value's evaluation accessed the literal's own object | VerifiedCC/C/SemTestsCompLit `lit_own_access_stuck` | not measured |
+| `cl-own-access` | C/Expr | Red.litOwnAccess: an initialiser that accessed the literal's own object ends the literal as a value, not stuck | VerifiedCC/C/SemTestsCompLit `lit_own_access_stuck` | not measured |
+| `cl-zero-split` | C/Expr | Red.litZeroSplit: the padding of a split zero step's subobject keeps its old bytes | VerifiedCC/C/SemTestsCompLit `lit_zero_split` | not measured |
+| `cl-zero-parts` | C/Subobject | zeroParts: a union's zero step zeroes every named member, not the first | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
+| `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |

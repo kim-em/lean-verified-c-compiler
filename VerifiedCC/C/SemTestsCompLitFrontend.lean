@@ -248,10 +248,11 @@ theorem frontend_stmt_expr_jump_into : True := by
 /-- A GNU range designator with side effects in a compound literal,
 `(int[2]){[0 ... 1] = ++i}`: the frontend evaluates `++i` once into an
 unnamed temporary `__range.N`, assigned by the first store and read by
-the second. The semantics may take the stores in any order
-(`Red.litPick`), as for a declared object (`Step.initStore`), so the
-intake refuses the temporary (`Slice.isRangeTemp`, `slice.range`) for
-literals as for declarations. -/
+the second. The semantics takes a literal's stores in the frontend's
+order (`Red.litPick`), so the assigning store comes first, but a declared
+object's in any order (`Step.initStore`), and the intake refuses the
+temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
+declarations. -/
 theorem frontend_lit_range_temp : True := by
   run_tac do
     match parse "int f(void) { int i = 0; int *p = (int[2]){[0 ... 1] = ++i}; return p[1]; }" with

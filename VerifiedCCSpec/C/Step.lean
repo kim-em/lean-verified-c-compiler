@@ -1168,9 +1168,13 @@ inductive Step : State → Option Event → State → Prop
   the statement expression itself (`({ (int){42}; })`, whose literal is
   one of them) ends with it, so its lvalue cannot be read after: GCC reads
   the value inside, which this semantics does not, so that result is
-  outside the domain (stuck). -/
+  outside the domain (stuck). The designated object is that of the
+  pointer as earlier accesses have resolved it (`Mem.norm`); one still
+  ambiguous between a block of the statement expression and another is
+  stuck too. -/
   | stmtExprLoc {p fp bs ov body e c k a stk m e'} : Plug e (.hole []) (.loc p []) e' →
-      (∀ b ∈ bs, ∀ off, p ≠ .blk b off) → (∀ b ∈ bs, ∀ b' i, p ≠ .amb b b' i ∧ p ≠ .amb b' b i) →
+      (∀ b ∈ bs, ∀ off, m.norm p ≠ .blk b off) →
+      (∀ b ∈ bs, ∀ b' i, m.norm p ≠ .amb b b' i ∧ m.norm p ≠ .amb b' b i) →
       Step (.expr (.loc p fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- A statement expression whose last statement is not an expression
   statement has type `void` (GCC's manual): its value is `.void`, which

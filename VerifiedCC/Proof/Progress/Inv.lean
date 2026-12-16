@@ -78,7 +78,7 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | hole {fp} : GR L a (.hole fp)
   | op {n ty kids} : NodeOK L.target n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
       (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → GR L a (.op n ty kids)
-  | seqd {n ty fp r} : GR L a r → GR L a (.seqd n ty fp r)
+  | seqd {n ty fp r} : NodeOK L.target n ty → GR L a r → GR L a (.seqd n ty fp r)
 
 /-- A runtime expression that does not evaluate to a designator: not a
 designator, a variable, an indirection, a member access or a compound

@@ -462,8 +462,9 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | memcpy | memcpyZero | logNot | arith | farith | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec => exact .val
   | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
-  | litPick | litZero | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
+  | litPick | litZero | litZeroSplit | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | litStore => exact .val
+  | litOwnAccess => cases hr with | seqd hs => obtain ⟨c, l, hs⟩ := hs; exact absurd hs not_srcT_compoundLit
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/

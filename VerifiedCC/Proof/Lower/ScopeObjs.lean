@@ -217,6 +217,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | litStartAgg _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZero _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
+  | litZeroSplit _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litStore _ _ _ _ _ hi => exact funBack_initialise hi
   | _ => first | exact .refl _ | exact .of_blocks rfl
 

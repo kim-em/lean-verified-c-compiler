@@ -82,4 +82,25 @@ def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List
       | none => false
     | _ => false
 
+
+/-- The zero steps that a zero step at `path` over a subobject of type
+`t` that holds a structure or union (`holdsComp`) is made of (6.7.9p10):
+one for each element of an array; one for each member of a structure,
+but for its unnamed bit-fields (6.7.9p9: they are no members to
+initialise; their bits are padding); for a union, one for its first
+named member (an unnamed bit-field is not one). A named bit-field
+member's step has no subobject (`subobject`), so the literal holding it
+is stuck (`Red.litZero` has no rule for it). -/
+def zeroParts (cs : Array Composite) (path : Array SubobjectStep) : CType → List InitStep
+  | .composite c => match cs[c]? with
+    | some d =>
+      let named := (List.range d.members.size).filter fun i => match d.members[i]? with
+        | some mb => !(mb.name.isNone && mb.bitField.isSome)
+        | none => false
+      if d.isUnion then (named.take 1).map fun i => .zero (path.push (.member c i))
+      else named.map fun i => .zero (path.push (.member c i))
+    | none => []
+  | .array _ (.fixed n) => (List.range n).map fun j => .zero (path.push (.element j))
+  | _ => []
+
 end VerifiedCC.C

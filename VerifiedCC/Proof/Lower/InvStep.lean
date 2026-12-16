@@ -101,6 +101,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | litStartAgg _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litZero _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litZeroSplit _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litStore _ _ _ _ _ hi => exact objPos_initialise hi hp
   | _ => exact hp
 

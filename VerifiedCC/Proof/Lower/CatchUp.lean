@@ -338,7 +338,7 @@ theorem gr_op {n ty kids} (h : GR L a (.op n ty kids)) :
 
 theorem gr_seqd {n ty fp r} (h : GR L a (.seqd n ty fp r)) : GR L a r := by
   cases h with
-  | seqd h => exact h
+  | seqd _ h => exact h
 
 theorem gr_src {e} (h : GR L a (.src e)) : GE L a e := by
   cases h with
