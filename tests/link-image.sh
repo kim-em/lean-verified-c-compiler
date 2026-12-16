@@ -375,9 +375,13 @@ corrupt_from dyn-now dyn-relro-entry relroentry \
   && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
   || fail "link the dynamically linked units"
 checkd() { "$cc" --check-image="$1" --unit=dynMain --foreign=labs:1 "${@:2}"; }
-# Ends by exiting, not by a signal (dynMain's status is a byte of a pointer).
+# Ends by exiting, not by a signal.
 runs() { python3 -I -c 'import subprocess, sys; sys.exit(subprocess.run([sys.argv[1]]).returncode < 0)' "$1"; }
-if checkd "$out/dynm" 2>"$out/err" && runs "$out/dynm"; then
+# dynMain returns labs(-5) after reading through environ (a fault if the
+# loader left it 0).
+dyn_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -eq 5 ]; }
+dynruns() { "$1" 2>"$out/run.err"; echo $? > "$out/run.rc"; dyn_ok; }
+if checkd "$out/dynm" 2>"$out/err" && dynruns "$out/dynm"; then
   pass "a unit calling libc.so.6's labs and reading its environ (gcc -no-pie -z now) passes (and runs)"
 else fail "the dynamically linked dynMain must pass and run: $(head -5 "$out/err")"; fi
 if checkd "$out/dynm-ibt" 2>"$out/err"; then pass "the same with IBT PLT entries (.plt.sec) passes"
@@ -399,7 +403,7 @@ corrupt_from dynm dynm-slot reloff .rela.plt 0 8 \
     checkd "$out/dynm-slot"
 corrupt_from dynm dynm-lazy2 dyntag 30 0 && corrupt_from dynm-lazy2 dynm-lazy3 dyntag 0x6ffffffb 0 \
   && reject "BIND_NOW cleared in the dynamic section" "lazy binding" checkd "$out/dynm-lazy3"
-corrupt_from dynm dynm-code code main 1 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
+corrupt_from dynm dynm-code code main 8 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
 corrupt_from dynm dynm-interp secbyte .interp 1 \
   && reject "another program interpreter" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" checkd "$out/dynm-interp"
 # PR 21's fourth review: DT_RELACOUNT, and the loader's tables tied to
@@ -505,9 +509,7 @@ with open(sys.argv[1], "wb") as o, open(sys.argv[2], "wb") as e:
 # status 127), so an empty run.err shows that the loader got to main.
 ad_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -eq 36 ] && cmp -s "$fxa/expected.stdout" "$out/run.out"; }
 opt_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -eq 5 ]; }
-# dynMain's status is a byte of environ's value (labs's result is
-# discarded): it must exit, not die of a signal.
-dyn_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -ge 0 ]; }
+# dyn_ok (above) checks dynMain's runs.
 # Runs a PIE twice with randomisation, where each run must satisfy OK and,
 # with ASLR on, the two biases must differ. Where the host allows turning
 # randomisation off (setarch -R: a container's seccomp profile may refuse

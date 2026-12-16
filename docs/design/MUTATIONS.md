@@ -3457,10 +3457,11 @@ sixth, and `m6-versym-array` with its seventh, which also moved
 `m6-bias-nobits` to the array-taking test, and `m6-lookup-candidate`
 with its ninth, which also moved `m6-versym-gap`'s replacement to the
 highest index, and `m6-lookup-abs` with its tenth, which also moved
-`m6-verdef-hash` into the non-base branch. The
+`m6-verdef-hash` into the non-base branch, and `m6-nobits-empty` and
+`m6-sweep-fit` with its eleventh. The
 first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
 and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
-All 46, and those four, were run once locally: 50 KILLED.
+All 48, and those four, were run once locally: 52 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3482,6 +3483,8 @@ All 46, and those four, were run once locally: 50 KILLED.
 | `m6-versym-array` | Target/Elf | lookupTableErrors: DT_VERSYM is allowed when no entry names an index above 0 (glibc then has no version array) | Target/ElfTests `dyn_versym_needed` | |
 | `m6-lookup-candidate` | Target/Elf | lookupFinds: an entry of the name that glibc skips (st_value 0, or a type it does not look up) ends the walk | Target/ElfTests `pie_bias_relocs` | |
 | `m6-lookup-abs` | Target/Elf | lookupFinds: an absolute entry of value 0 (a match for glibc) is passed over | Target/ElfTests `pie_bias_relocs` | |
+| `m6-nobits-empty` | Target/Elf | dynRelocErrors: an empty @nobits section within a bias relocation's field refuses it | Target/ElfTests `pie_reader` | |
+| `m6-sweep-fit` | Target/Elf | relocsBySection: a bias relocation straddling its section's end is given to the section | Target/ElfTests `relocs_by_section` | |
 | `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
 | `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-vernaux-hash` | Target/Elf | lookupTableErrors: a DT_VERNEED auxiliary entry may have version hash 0 | Target/ElfTests `dyn_lookup_walk` | |

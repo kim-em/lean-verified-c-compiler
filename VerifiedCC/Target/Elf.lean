@@ -1055,8 +1055,9 @@ def dynRelocErrors : R Unit := do
       unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size) do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
       -- A bias relocation's field has bytes the reader's view holds its
-      -- link-time value in (`RawSection.withBias`): not `@nobits`.
-      if f.sections.any (fun s => s.alloc && s.nobits && s.addr < r.offset + n && r.offset < s.addr + s.size) && f.isBiasRelocIn selves r then
+      -- link-time value in (`RawSection.withBias`): not `@nobits` (an
+      -- empty `@nobits` section holds none of them).
+      if f.sections.any (fun s => s.alloc && s.nobits && s.size > 0 && s.addr < r.offset + n && r.offset < s.addr + s.size) && f.isBiasRelocIn selves r then
         throw (.dynReloc rs.index i s!"a bias relocation's field at {hex r.offset} in a @nobits section")
       -- Not into the loader's metadata (PR 21's sixth review).
       if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then
@@ -1678,6 +1679,26 @@ def pieLayoutErrors : R Unit := do
     if f.loadAlign > pieAlignMax then
       throw (.unsupported s!"a PIE whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, which may round the kernel's PIE base down to 0")
 
+/-- The bias relocations `rel` whose field lies in each of the sections
+`secs` (by position), as `rel.filter` of the section would give them, in
+one sweep of both sorted by address (#169's eleventh review): the
+sections with bytes do not overlap (`sectionOverlapErrors`), so a field
+lies in at most the first section, in address order, that ends past its
+start. -/
+def relocsBySection (secs : List RawSection) (rel : List (Nat × Int)) : Array (List (Nat × Int)) := Id.run do
+  let ss := ((secs.toArray.zipIdx).qsort fun a b => a.1.addr < b.1.addr)
+  let rs := rel.toArray.qsort fun a b => a.1 < b.1
+  let mut out : Array (List (Nat × Int)) := Array.replicate secs.length []
+  let mut i := 0
+  for (o, v) in rs do
+    for _ in [i:ss.size] do
+      match ss[i]? with
+      | some (s, _) => if s.addr + s.size ≤ o then i := i + 1 else break
+      | none => break
+    if let some (s, k) := ss[i]? then
+      if s.addr ≤ o && o + 8 ≤ s.addr + s.size then out := out.modify k ((o, v) :: ·)
+  return out.map List.reverse
+
 /-- **The image the linked-image check reads** (see the module
 documentation). -/
 def toRawImage : R RawImage := do
@@ -1689,10 +1710,12 @@ def toRawImage : R RawImage := do
   if f.isDynamic then f.dynamicErrors
   -- A PIE's view is its memory at bias 0 (`RawSection.withBias`): the
   -- bias relocations computed once, each section given only those whose
-  -- field is in it (#169's fourth review).
-  let rel := f.biasRelocs
-  let R : RawImage := { sections := (← f.rawSections).map (fun s =>
-      s.withBias (rel.filter fun (o, _) => s.addr ≤ o && o + 8 ≤ s.addr + s.size)), symbols := ← f.rawSymbols }
+  -- field is in it (#169's fourth review), found in one sweep
+  -- (`relocsBySection`; #169's eleventh review).
+  let secs ← f.rawSections
+  let bySec := relocsBySection secs f.biasRelocs
+  let sections := secs.zipIdx.map fun (s, k) => s.withBias (bySec.getD k [])
+  let R : RawImage := { sections, symbols := ← f.rawSymbols }
   -- The loader starts the process at `e_entry`: it must be code.
   if (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
   pure R

@@ -1321,6 +1321,10 @@ theorem pie_reader : True := by
   run_tac expectEq (dynErr (pieF (dynRel := { rel8 with sym := 2 }))) (some (.dynReloc 8 0 "R_X86_64_RELATIVE with a symbol"))
   run_tac expectEq (dynErr (pieF (dynRel := rel8) (nobits := true))) (some (.dynReloc 8 0 "a bias relocation's field at 0x400180 in a @nobits section"))
   run_tac expectEq (dynErr (pieF (nobits := true))) none
+  -- An empty @nobits section within the field holds none of its bytes.
+  run_tac expectEq (dynErr (let f := pieF (dynRel := rel8)
+    { f with sections := f.sections ++ (f.sections.filter (·.name == ".dynbss")).map fun s =>
+        { s with index := f.sections.length, name := ".empty", type := 8, addr := 0x400184, size := 0 } })) none
   run_tac expectEq (dynErr (dynF (dynRel := rel8))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
   trivial
 
@@ -1363,6 +1367,21 @@ def pieTwin (value type : Nat) (sysv : Bool) (gfirst : Nat := envHash - envHash 
   { f with
     dynsyms := f.dynsyms.map fun d => if d.index == 1 then { d with name := "environ", value, type, shndx } else d
     dynamic := if sysv then f.dynamic.filter (·.1 != 0x6ffffef5) else f.dynamic }
+
+/-- **The bias relocations of each section, in one sweep** (#169's
+eleventh review): `relocsBySection` gives each section, listed out of
+address order, the relocations whose 8-byte field lies in it, as the
+filter of the section would, sorted; a field running past its section's
+end (`0x100c`) or outside every section (`0x500`, `0x4000`) is no
+section's. -/
+theorem relocs_by_section : True := by
+  run_tac (expectEq
+    (Elf.File.relocsBySection [{ name := "b", addr := 0x2000, size := 0x20 }, { name := "a", addr := 0x1000, size := 0x10 },
+        { name := "c", addr := 0x3000, size := 8 }, { name := "e", addr := 0x2000, size := 0 }]
+      [(0x2018, 1), (0x1000, 2), (0x3000, 3), (0x1008, 4), (0x2000, 5), (0x500, 6), (0x100c, 7), (0x4000, 8)]).toList
+    [[(0x2000, 5), (0x2018, 1)], [(0x1000, 2), (0x1008, 4)], [(0x3000, 3)], []])
+  run_tac expectEq (Elf.File.relocsBySection [] [(0x1000, 1)]).toList []
+  trivial
 
 /-- `pieG` without its lookup tags (`DT_HASH`, `DT_GNU_HASH`). -/
 def pieGNoLookup : Elf.File :=

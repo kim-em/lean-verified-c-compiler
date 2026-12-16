@@ -619,7 +619,7 @@ mutation blocks of `Target/Elf.lean`, `ImageCheck.lean` and
 `Disasm.lean` (docs/design/MUTATIONS.md) are killed by them.
 
 Lane D adds (*Dynamically linked executables*): passing, the `dynMain`
-unit (`main` calls `labs` and reads `environ`) linked by gcc against
+unit (`main` returns `labs(-5)` and reads through `environ`) linked by gcc against
 `libc.so.6` with `-no-pie -z now`, also with IBT PLT entries
 (`-z ibtplt`), and `demo`/`aux`/`helper.c` likewise (both run), and the
 loader's view of a minimal `-z now` executable; rejected, lazy binding

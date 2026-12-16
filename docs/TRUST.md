@@ -1276,8 +1276,11 @@ at its link addresses, together with the reader's PIE rules
   nonzero address, and any dynamic relocation of our pieces that is not
   a bias relocation at one of our 8-byte address words with its
   link-time value (`ImageCheck.relativeProblems`; a symbolic relocation
-  naming a shared library's function or a weak object, or an object the
-  image does not copy).
+  is a bias relocation only if its symbol qualifies as above, a global
+  `STT_OBJECT` the executable defines in a section other than `SHN_ABS`,
+  with a nonzero `st_value`, that the lookup finds, so one naming a
+  shared library's function, a weak object or an `SHN_ABS` one is
+  refused there).
 
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 
