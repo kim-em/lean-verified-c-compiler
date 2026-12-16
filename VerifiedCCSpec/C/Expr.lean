@@ -50,31 +50,36 @@ open CFrontend CFrontend.Ast
 /-! ### Footprints -/
 
 /-- A pointer conversion from `src` to `dst` between pointers to the
-same integer type that changes only its qualifiers: the result points
-to the same object as the operand, with the same type (6.3.2.3p2). Only
-integer pointees are recognised, which covers the byte types, the only
-ones `Touch.repr` matters for; any other conversion is treated as
-possibly changing the type. -/
+same integer type, or the same structure or union, that changes only its
+qualifiers: the result points to the same object as the operand, with
+the same type (6.3.2.3p2). Integer pointees cover the byte types, which
+`Touch.repr` matters for, and structures and unions the bases of member
+accesses (`ptrCast`); any other conversion is treated as possibly
+changing the type. -/
 def qualOnlyPtrConv (src dst : QualType) : Bool :=
   match src.ty, dst.ty with
   | .pointer (.mk (.int a) _ _), .pointer (.mk (.int b) _ _) => decide (a = b)
+  | .pointer (.mk (.composite a) _ _), .pointer (.mk (.composite b) _ _) => decide (a = b)
   | _, _ => false
 
 /-- Whether the pointer `q` is, syntactically, a conversion of a pointer to
 another type (`(union U *)&x`): a pointer-to-pointer conversion that
 changes more than qualifiers (`qualOnlyPtrConv`), through conditionals,
-comma expressions and pointer arithmetic. -/
+comma expressions, pointer arithmetic and `&*` (`&*q` is `q`, 6.5.3.2p3). -/
 def ptrCast : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || ptrCast x
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
   | .mk (.comma _ r) .. => ptrCast r
   | .mk (.ptrAdd q _ _ _) .. => ptrCast q
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => ptrCast q
   | _ => false
 
 /-- Whether the structure or union a member access goes through is
-reached through such a conversion (`((union U *)&x)->c`): the object
-there need not have that member, so the access is one to whatever object
-the bytes belong to, `x`'s representation (6.5p7). -/
+reached through such a conversion (`((union U *)&x)->c`). C17 makes the
+access undefined unless a `union U` is there (6.5.2.3p4); the semantics
+does not check that (`Red.member` checks the offset and size only), so as
+a model rule the access is taken as one that may be to the representation
+of whatever object the bytes belong to (here `x`'s). -/
 def memberBaseCast : Ast.Expr → Bool
   | .mk (.member e ..) .. => memberBaseCast e
   | .mk (.deref q _) .. => ptrCast q

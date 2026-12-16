@@ -2123,8 +2123,12 @@ literal its unnamed object (6.5.2.5p4), a member
 access (`.` or `->`) the member (6.5.2.3p3, p4), unless its structure
 or union is reached through a pointer converted from another type
 (`((union u *)&x)->c`, through conditionals, comma expressions, pointer
-arithmetic and enclosing members: `memberBaseCast`, `ptrCast`; no such
-object need be there, so the access is to `x`'s representation, 6.5p7),
+arithmetic, `&*` and enclosing members, but not a conversion that only
+adds qualifiers, `((const union u *)&g)->c`: `memberBaseCast`,
+`ptrCast`, `qualOnlyPtrConv`). C17 makes such an access undefined unless
+a `union u` is there (6.5.2.3p4), which the semantics does not check
+(`Red.member`); as a model rule, the access is taken as one that may be
+to the representation of whatever object the bytes belong to,
 and an element of an
 array one of these designates (`u.b[1]`, `*u.b`, `*(u.b + 1)`) that
 element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), `*&e` what `e` designates

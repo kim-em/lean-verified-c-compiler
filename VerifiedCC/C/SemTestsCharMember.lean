@@ -108,6 +108,9 @@ def src : String :=
   "  ((g.i = 2) != 0) + (k ? (union u *)&g.i : p)->c;\n" ++
   "  ((g.i = 2) != 0) + ((void)0, (union u *)&g.i)->c;\n" ++
   "  ((g.i = 2) != 0) + ((struct s *)&g)->m.c;\n" ++
+  "  ((g.i = 2) != 0) + (&*(union u *)&g.i)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((const union u *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((const union u *)p)->c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -130,7 +133,8 @@ def expectStmt (i : Nat) (want : List String) : TacticM Unit :=
 `(g.b + 1)[1]`, and `*(k ? g.b : g.b + 1)` and `*((k ? g.b : g.b) + 1)`
 with `k` read, `*(&g.b[0] + 1)`, `*(const unsigned char *)&g.b[1]` and
 `*((const unsigned char *)g.b + 1)` (qualifiers only), `*(&g.c + 0)`, `*((&g.c + 0) + 0)` and
-`*((void)0, &g.c)`, `*(((void)0, g.b) + 1)`: member accesses, not flagged; nor
+`*((void)0, &g.c)`, `*(((void)0, g.b) + 1)`, `((const union u *)&g)->c` and
+`((const union u *)p)->c` (qualifiers only): member accesses, not flagged; nor
 are the stores to `g.i`, `p->i` and `g.c`. (`kidsOf` lists only the
 condition of `?:`, so its arms' reads are not shown.) -/
 theorem frontend_member_lvalues : True := by
@@ -151,6 +155,8 @@ theorem frontend_member_lvalues : True := by
     expectStmt 23 ["w", "r"]
     expectStmt 25 ["w", "r"]
     expectStmt 27 ["w", "r"]
+    expectStmt 36 ["w", "r"]
+    expectStmt 37 ["w", "r", "r"]
   trivial
 
 /-- `*(unsigned char *)&g.i`, `*q`, `q[1]`, `*&*(unsigned char *)&g.i`,
@@ -162,8 +168,9 @@ pointer, flagged (the reads of `q` and `k` are not); and so are a member
 of a union reached through a pointer converted from another type,
 `((union u *)&g.i)->c`, `->b[1]`, `(*(union u *)&g.i).c`, through `+ 0`,
 a conditional and a comma, and a member of a member of a converted
-pointer, `((struct s *)&g)->m.c` (`memberBaseCast`: there need be no
-such object there, 6.5p7). -/
+pointer, `((struct s *)&g)->m.c`, and through `&*`,
+`(&*(union u *)&g.i)->c` (`memberBaseCast`, a model rule: C17 makes these
+undefined unless such an object is there, 6.5.2.3p4). -/
 theorem frontend_pointer_lvalues : True := by
   run_tac do
     expectStmt 5 ["w", "r*"]
@@ -185,6 +192,7 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 32 ["w", "r", "r*"]
     expectStmt 33 ["w", "r*"]
     expectStmt 34 ["w", "r*"]
+    expectStmt 35 ["w", "r*"]
   trivial
 
 /-! ### Unsequenced accesses -/
