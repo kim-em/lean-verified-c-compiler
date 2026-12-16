@@ -418,7 +418,21 @@ anyway; section 5.3 and 7.2 give the argument.
    the constraints already recorded: when the object's address is
    forced, as for a 3-byte member at offset 7 of a 16-byte-aligned
    buffer. Its failure is then the program's undefined behaviour in
-   every execution, not a choice. The compiler must place such an
+   every execution, not a choice. **An earlier reveal is bound the same
+   way where the type says so, and narrows the claim where it cannot**:
+   a block whose type is a non-lock-free `_Atomic` type (R13's
+   objects) gets only admissible placements **from its allocation**
+   (GCC gives `_Atomic struct { char a[3]; }` alignment 1, observed, so
+   this is a source placement rule, which the compiler's layout meets),
+   so a `uintptr_t` cast before the helper call cannot pick an
+   inadmissible one. Ordinary storage reached through the GNU builtins
+   has no such type; there a cast that fixes an inadmissible placement
+   before the call leaves that execution `wrong` at the call, and the
+   safety claim is narrowed accordingly: `ConcSafe`'s premise fails for
+   such a program, which is then outside it, and 6.2 says so. Tests: an
+   `_Atomic` 3-byte object whose address is cast before a generic load
+   is defined in every execution; the same with an ordinary 3-byte
+   array and the builtin has a `wrong` execution. The compiler must place such an
    object admissibly (an unrevealed 3-byte local passed to `libatomic`
    gets 4-byte alignment), which the lowering's layout obligation
    states. Tests: the generic load on one unrevealed 3-byte local is
@@ -916,10 +930,21 @@ harness checks it at startup.
   completed holds the bytes the environment last wrote, which differ
   from them in the pinned glibc's encoding. The contract's
   `Contract.allowed` therefore takes the bytes its `objAcc` read, and a
-  call that reads the initial representation starts a new generation
-  (and the source's block-tied entry agrees, since a fresh block is the
-  only way back to it short of a program write, which D14 already makes
-  undefined before the next call). A fixed-placement test calls a
+  call that reads the initial representation runs the initialiser as
+  the effective call, with no completion. **A reset is the other way
+  back to it**: an initialiser that ends its thread makes the
+  environment restore the initial bytes in the same live block (the
+  unwind rule below), with waiters pending on that generation. The
+  contract tells the two apart by its own history: bytes equal to the
+  environment's last write at that address continue that generation
+  (completed, or reset with its waiters, who retry in it), and initial
+  bytes that differ from its last write are a fresh object, a new
+  generation. A fresh object after a reset holds the same bytes as the
+  reset; the two differ only in the waiters, which cannot outlive the
+  old block without using a dead object (undefined), so both readings
+  give the same behaviour, and the source's block-tied entry is the
+  reference. The waiter-retry test below also checks that both machines
+  keep the reset flag in one generation. A fixed-placement test calls a
   function twice whose automatic flag lands in the same slot, and
   checks that the initialiser runs twice; another repeats `call_once`
   on one flag within one lifetime and checks that it runs once. So a mutex destroyed and
@@ -2018,7 +2043,16 @@ gives:
   A payload write before one thread's `fgetc` on an input stream is
   then ordered before a read after another thread's later
   `fflush(NULL)` (strengthening 1.2.22, as for the other stream
-  locks), which a test checks with an input-only stream. A test has two
+  locks), which a test checks with an input-only stream. **It also
+  syncs input streams**, a runtime departure recorded in
+  `docs/TRUST.md`: C17's null flush covers output and update streams
+  only, but the pinned `_IO_flush_all` calls the stream's sync
+  operation (at `0x85c2f`) on input streams too, which drops pushed-back
+  characters and buffered input and repositions the file at the
+  logical position (observed: after reading `a` from a seekable file
+  holding `abcdef` and `ungetc('X')`, `fflush(NULL)` makes the next
+  `fgetc` return `a`, not `X`). The contract updates each such stream's
+  state that way, and a regression checks that `fgetc` result. A test has two
   threads with one buffered output stream each and a caller-provided
   buffer, and a third that calls `fflush(NULL)`; the flush orders after
   each stream's earlier writes. **Stream state has generations**, like a mutex's: a stream's state (its `obj` key, its
@@ -3770,12 +3804,29 @@ well, and the pinned `libatomic` exports `atomic_flag_test_and_set`,
 `atomic_flag_test_and_set_explicit`, `atomic_flag_clear` and
 `atomic_flag_clear_explicit` (at `0x31a0`, `0x31b0`, `0x31c0` and
 `0x31d0`: each an `xchg` of the byte, with `1` or `0`, for every order).
-Their contracts are an `armw` of the flag byte with the given order
-(`seq_cst` for the non-explicit ones), so a release clear keeps its
-edge rather than falling to `Contract.any`; a driver regression does
+Their contracts follow C17's operation, not the instruction: the
+test-and-set functions are an `armw` of the flag byte with the given
+order (`seq_cst` for the non-explicit ones), and **the clear functions
+are an `astore` of `0`** with the given order (7.17.8.2: a clear is a
+store), preceded by a `drain`, since the pinned `xchg` is locked. As
+an RMW the clear would continue another thread's release sequence,
+which a store does not (5.1.2.4p10). So a release clear keeps its edge
+rather than falling to `Contract.any`, and invents none: a negative
+test has A write a payload and release-test-and-set the flag, B clear
+it with a relaxed out-of-line call, and C acquire-test-and-set it,
+reading B's clear, and expects C's payload read to race; a driver regression does
 message passing with `(atomic_flag_clear_explicit)(&f,
 memory_order_release)` and `(atomic_flag_test_and_set_explicit)(&f,
-memory_order_acquire)` with the macros suppressed. Since x86-TSO
+memory_order_acquire)` with the macros suppressed. **The volatile
+policy of R11 applies to them too**: suppressing the macro bypasses the
+builtin lowering, and every one of these functions takes a `volatile
+atomic_flag *`, so the callee cannot tell; `Intake` refuses a call to
+one of them whose argument, before its conversion to the parameter
+type, points to a `volatile`-qualified `atomic_flag` (a non-volatile
+pointer to a volatile object is already undefined, 6.7.3p6), as R11
+refuses the builtin forms that would lose the volatile event; a driver
+test checks `(atomic_flag_clear)(&f)` and
+`(atomic_flag_test_and_set)(&f)` on a `volatile atomic_flag f`. Since x86-TSO
 orders the fence pattern anyway, a target store-buffering test also puts
 `(atomic_thread_fence)(memory_order_relaxed)` between each thread's
 store and load and checks that `r1 == r2 == 0` is forbidden, which an
@@ -4251,7 +4302,12 @@ simulation proof, not of a particular pass:
   into independently visible parts. It is run twice: with a naturally
   aligned 16-byte object, which takes the AVX and `cmpxchg16b` path,
   and with a 24-byte object, which forces the lock path and its locked
-  copy.
+  copy. A bounded **16-byte store-buffering** case uses naturally
+  aligned 16-byte `seq_cst` helper stores and loads (independent
+  objects) in each thread and requires that both loads cannot read
+  zero, which fails if the model buffers `__atomic_store_16`'s
+  `vmovdqa` and omits its trailing `mfence`; the tearing test cannot
+  see that.
 - **Channels are not barriers**: store buffering with `call_once` on
   a completed flag between each thread's relaxed store and load, on the
   TSO model and on the hardware: `r1 == r2 == 0` is allowed and
