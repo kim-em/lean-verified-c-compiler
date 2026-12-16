@@ -202,7 +202,7 @@ theorem truth_float (m : Mem) :
 
 /-- `%` has no floating form (a constraint, 6.5.5p2): a floating `%` is
 not a node of the slice. -/
-theorem slice_no_fmod (a b : Ast.Expr) (ty : QualType) : ¬ NodeInSlice T (.arith .rem .double a b) ty := by
+theorem slice_no_fmod (a b : Ast.Expr) (ty : QualType) : ¬ NodeInSlice T (.arith .rem .double a b false) ty := by
   simp [NodeInSlice, arithIntOf, fltBinOp]
 
 /-- Where no operand is a signalling NaN, no `fmin`/`fmax` tie arises and
@@ -316,22 +316,29 @@ def dblTy : QualType := .mk (.float .double) {} none
 def intQT : QualType := .mk (.int .int) {} none
 
 /-- A `double` constant is the frontend's bit pattern, as a `double`
-(6.4.4.2): its format is its type's. -/
-theorem floatConst_double (X : Ctx) (hX : X.L.target = T) (n : Nat) (c : ValueCat) (l : SrcPos) (m m' : Mem)
-    (r : RExpr) (h : Red X (.src (.mk (.floatConst n) dblTy c l)) m r m') :
-    r = .val (.f64 (BitVec.ofNat 64 n)) [] := by
-  cases h with
-  | floatConst hty hf =>
-    cases hty
-    rw [hX] at hf
-    have e : fltFmt T .double = some .f64 := rfl
-    rw [e] at hf; cases hf; rfl
-  | unfold hk => simp [kidsOf] at hk
+(6.4.4.2): its format is its type's, and a binary32 pattern under
+`double` has no rule. -/
+theorem floatConst_double (X : Ctx) (hX : X.L.target = T) (n : BitVec 64) (b : BitVec 32) (c : ValueCat)
+    (l : SrcPos) (m m' : Mem) (r : RExpr) :
+    (Red X (.src (.mk (.floatConst (.binary64 n)) dblTy c l)) m r m' → r = .val (.f64 n) []) ∧
+      ¬ Red X (.src (.mk (.floatConst (.binary32 b)) dblTy c l)) m r m' := by
+  have e : fltFmt T .double = some .f64 := rfl
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | floatConst hty hf hv =>
+      cases hty
+      rw [hX, e] at hf; cases hf; cases hv; rfl
+    | unfold hk => simp [kidsOf] at hk
+  · cases h with
+    | floatConst hty hf hv =>
+      cases hty
+      rw [hX, e] at hf; cases hf; cases hv
+    | unfold hk => simp [kidsOf] at hk
 
 /-- An unsequenced write and read of the same `double` object in the two
 operands of `+` are undefined (6.5p2), as for integers. -/
 theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
-    ¬ ∃ r' m', Red X (.op (.arith .add .double a b) dblTy
+    ¬ ∃ r' m', Red X (.op (.arith .add .double a b false) dblTy
       [.val (.f64 one64) [⟨true, 0, 0, 8, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
@@ -345,7 +352,7 @@ def one32 : BitVec 32 := 0x3F800000
 `16777216.0f + 1.0f` is `16777216.0f` through the expression rule, and
 the comparison of the sum with `16777216.0f` is `1`. -/
 theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' : Mem) (r : RExpr)
-    (h : Red X (.op (.arith .add .float a b) fltQT [.val (.f32 two24) [], .val (.f32 one32) []]) m r m') :
+    (h : Red X (.op (.arith .add .float a b false) fltQT [.val (.f32 two24) [], .val (.f32 one32) []]) m r m') :
     r = .val (.f32 two24) [] := by
   have href : IEEEFloat.C.BinOp.ref .binary32 .add two24 one32 = two24 :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
@@ -369,7 +376,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
 
 /-- ... and the addition takes that step. -/
 theorem farith_float_steps (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
-    Red X (.op (.arith .add .float a b) fltQT [.val (.f32 two24) [], .val (.f32 one32) []]) m
+    Red X (.op (.arith .add .float a b false) fltQT [.val (.f32 two24) [], .val (.f32 one32) []]) m
       (.val (.f32 two24) []) m := by
   have href : IEEEFloat.C.BinOp.ref .binary32 .add two24 one32 = two24 :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
@@ -396,7 +403,7 @@ def three32 : BitVec 32 := 0x40400000
 /-- `1.5f * 2.0f` is `3.0f` through the expression rule (not `3.5f`, the
 sum). -/
 theorem farith_float_mul (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
-    Red X (.op (.arith .mul .float a b) fltQT [.val (.f32 onePt5) [], .val (.f32 two32) []]) m
+    Red X (.op (.arith .mul .float a b false) fltQT [.val (.f32 onePt5) [], .val (.f32 two32) []]) m
       (.val (.f32 three32) []) m := by
   have href : IEEEFloat.C.BinOp.ref .binary32 .mul onePt5 two32 = three32 :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
@@ -418,7 +425,7 @@ theorem farith_float_mul (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : M
   exact ⟨fun _ => rfl, fun h => by cases h⟩
 
 theorem cmpFlt_float_eq (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
-    Red X (.op (.cmp .eq .float a b) intQT [.val (.f32 two24) [], .val (.f32 two24) []]) m
+    Red X (.op (.cmp .eq .float a b false) intQT [.val (.f32 two24) [], .val (.f32 two24) []]) m
       (.val (.int 1) []) m := by
   have e : cmpFltOf X.L.target .float = some .f32 := by rw [hX]; rfl
   have hnc : NoConflict [[], []] := by
@@ -430,7 +437,7 @@ theorem cmpFlt_float_eq (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Me
 
 /-- So are those in the operands of `<`. -/
 theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
-    ¬ ∃ r' m', Red X (.op (.cmp .lt .double a b) intQT
+    ¬ ∃ r' m', Red X (.op (.cmp .lt .double a b false) intQT
       [.val (.f64 one64) [⟨true, 0, 0, 8, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
@@ -458,9 +465,9 @@ theorem mixed_float_conv (m : Mem) : Conv T m .usualArith (.int .int) (.float .f
 the `double` sum is `16777217.0`, exact, and `!=` gives `1`. -/
 theorem mixed_double (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
     Conv T m .usualArith (.float .float) (.float .double) (.f32 two24) m (.f64 two24d) ∧
-      Red X (.op (.arith .add .double a b) dblQT [.val (.f64 two24d) [], .val (.f64 one64) []]) m
+      Red X (.op (.arith .add .double a b false) dblQT [.val (.f64 two24d) [], .val (.f64 one64) []]) m
         (.val (.f64 two24p1d) []) m ∧
-      Red X (.op (.cmp .ne .double a b) intQT [.val (.f64 two24p1d) [], .val (.f64 two24d) []]) m
+      Red X (.op (.cmp .ne .double a b false) intQT [.val (.f64 two24p1d) [], .val (.f64 two24d) []]) m
         (.val (.int 1) []) m := by
   have hnc : NoConflict [[], []] := by
     intro i j f g _ hi _ hc
@@ -862,7 +869,7 @@ theorem callIn_flt_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
       EnvViolation L E log stk m (.callIn f [] ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, by rw [hp]; simp [ArgsReadable]⟩)⟩⟩
   simp only [ArgsReadable, isFltTy, Bool.false_eq_true, ↓reduceIte, and_true]
-  exact ⟨_, _, OfAbi.int (n := 4) (by decide) (by rw [hT]; rfl)⟩
+  exact ⟨_, _, OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)⟩
 
 /-- **A callback into a function with a floating parameter has no step
 to undefined behaviour** when its parameters can be placed and its

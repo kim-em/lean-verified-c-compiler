@@ -32,7 +32,7 @@ def PathGood (P : Program) (a : Act) : List String → List PathFrame → Stmt �
       PathGood P a (xs ++ B) fs t
   | B, .loopWhile c b :: fs, t => GoodS P a B (.while c b) ∧ PathGood P a B fs t
   | B, .loopDo b c :: fs, t => GoodS P a B (.doWhile b c) ∧ PathGood P a B fs t
-  | B, .loopFor c st b :: fs, t => GoodS P a B (.for c st b) ∧ PathGood P a B fs t
+  | B, .loopFor c st b i :: fs, t => GoodS P a B (.for c st b i) ∧ PathGood P a B fs t
   | B, .endSwitch :: fs, t => PathGood P a B fs t
 
 theorem PathGood.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
@@ -85,7 +85,7 @@ theorem seek_good : ∀ {J : JumpTo} {B : List String} (s : Stmt) {fs : List Pat
     obtain ⟨⟨fs', t'⟩, h', he⟩ := h
     cases he
     exact ⟨hg, seek_good b hg.doWhile.2 h'⟩
-  | _, _, .for _ _ b, _, _, hg, h => by
+  | _, _, .for _ _ b _, _, _, hg, h => by
     simp only [seek, Option.map_eq_some_iff] at h
     obtain ⟨⟨fs', t'⟩, h', he⟩ := h
     cases he

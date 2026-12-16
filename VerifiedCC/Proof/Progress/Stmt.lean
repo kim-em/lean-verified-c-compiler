@@ -37,7 +37,7 @@ theorem GoodK.bound : ∀ {B : List String} {k : Cont}, GoodK P a B k → ∀ x 
       obtain ⟨b, hb, he⟩ := GoodK.bound hk x hx
       exact ⟨b, List.mem_append_right _ hb, he⟩
   | _, .loopDo _ _ k, h, x, hx => GoodK.bound (k := k) h.2 x hx
-  | _, .loopFor _ _ _ k, h, x, hx => GoodK.bound (k := k) h.2 x hx
+  | _, .loopFor _ _ _ _ k, h, x, hx => GoodK.bound (k := k) h.2 x hx
   | _, .endSwitch k, h, x, hx => GoodK.bound (k := k) h x hx
 
 /-- `break` leaves the blocks of a continuation up to its loop: the rest
@@ -62,7 +62,7 @@ theorem GoodK.breakOut : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}
     simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨B, hk.2, by simp [Cont.scopes]⟩
-  | B, .loopFor _ _ _ k, _, _, hk, h => by
+  | B, .loopFor _ _ _ _ k, _, _, hk, h => by
     simp only [Cont.breakOut, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨B, hk.2, by simp [Cont.scopes]⟩
@@ -93,7 +93,7 @@ theorem GoodK.continueAt : ∀ {B : List String} {k k' : Cont} {bs : List BlockI
     simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨B, hk, by simp⟩
-  | B, .loopFor _ _ _ k, _, _, hk, h => by
+  | B, .loopFor _ _ _ _ k, _, _, hk, h => by
     simp only [Cont.continueAt, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨B, hk, by simp⟩
@@ -213,7 +213,7 @@ theorem GoodS.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodS P a B (.doWhile b c))
   simp only [Typed.gotoNames] at h₆
   exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inr hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inl hs), h₆⟩⟩
 
-theorem GoodS.for {c st : Option Ast.Expr} {b : Stmt} (h : GoodS P a B (.for c st b)) :
+theorem GoodS.for {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} (h : GoodS P a B (.for c st b i)) :
     (∀ e, c = some e → Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
       (∀ e, st = some e → Typed.expr (ctxOf P a) e = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
       GoodS P a B b := by
@@ -320,7 +320,7 @@ theorem GoodK.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) :
           exact ⟨x, hx, by rw [hl x (List.mem_append_left _ hx)]; exact he⟩⟩)
         (GoodK.congr hb hf (k := k) (fun x hx => hl x (List.mem_append_right _ hx)))⟩
   | _, .loopDo _ _ k, hl, h => ⟨h.1.congr hb hf, GoodK.congr hb hf (k := k) hl h.2⟩
-  | _, .loopFor _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodK.congr hb hf (k := k) hl h.2⟩
+  | _, .loopFor _ _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodK.congr hb hf (k := k) hl h.2⟩
   | _, .endSwitch k, hl, h => GoodK.congr hb hf (k := k) hl h
 
 theorem GoodC.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (h : GoodC L P a B c) :

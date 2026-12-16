@@ -188,7 +188,7 @@ variable (d : String → Option (CFrontend.Ast.FunType × Bool))
 theorem OfAbi.ext {T : CFrontend.Target} {m m' : Mem} {t a v} (h : OfAbi T m t a m' v) :
     OfAbi T (m.withExt d) t a (m'.withExt d) v := by
   cases h with
-  | int h1 h2 => exact .int h1 h2
+  | int h1 h2 h3 => exact .int h1 h2 h3
   | bool h1 => exact .bool h1
   | ptr h1 h2 => exact .ptr h1 (h2.ext d)
   | funPtr h1 h2 => exact .funPtr h1 (h2.ext d)

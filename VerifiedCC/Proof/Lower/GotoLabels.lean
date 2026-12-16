@@ -24,8 +24,9 @@ theorem nlabels_eq : ∀ s : Stmt, nlabels s = (labs s).length
   | .label _ s | .case _ _ s | .default s => by simp [nlabels, labs, nlabels_eq s]
   | .block _ body => by simp only [nlabels, labs]; exact nlabelsArr_eq body
   | .ite _ t e => by simp [nlabels, labs, nlabels_eq t, nlabels_eq e]
-  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => by simp [nlabels, labs, nlabels_eq b]
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => by simp [nlabels, labs, nlabels_eq b]
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => rfl
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => rfl
 
 theorem nlabelsArr_eq : ∀ ss : Array Stmt, nlabelsArr ss = (labsArr ss).length
   | ⟨ss⟩ => by simp only [nlabelsArr, labsArr]; exact nlabelsList_eq ss
@@ -41,9 +42,10 @@ theorem labelNames_eq : ∀ s : Stmt, Frontend.Typed.labelNames s = (labs s).fil
   | .case _ _ s | .default s => by simp [Frontend.Typed.labelNames, labs, labelNames_eq s]
   | .block _ body => by simp only [Frontend.Typed.labelNames, labs]; exact labelNamesArr_eq body
   | .ite _ t e => by simp [Frontend.Typed.labelNames, labs, labelNames_eq t, labelNames_eq e]
-  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => by
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => by
     simp [Frontend.Typed.labelNames, labs, labelNames_eq b]
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => rfl
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => rfl
 
 theorem labelNamesArr_eq : ∀ ss : Array Stmt, Frontend.Typed.labelNamesArr ss = (labsArr ss).filterMap id
   | ⟨ss⟩ => by simp only [Frontend.Typed.labelNamesArr, labsArr]; exact labelNamesList_eq ss
@@ -160,11 +162,14 @@ theorem c_seek_label : ∀ {x : String} (s : Stmt), x ∈ Frontend.Typed.labelNa
     rcases h with h | h
     · have := c_seek_label t h; cases hs : C.seek (.label x) t <;> simp_all
     · have := c_seek_label e h; cases hs : C.seek (.label x) t <;> simp_all
-  | x, .while _ b, h | x, .doWhile b _, h | x, .for _ _ b, h | x, .switch _ b, h => by
+  | x, .while _ b, h | x, .doWhile b _, h | x, .for _ _ b _, h | x, .switch _ b, h => by
     simp only [Frontend.Typed.labelNames] at h
     simp only [C.seek, Option.isSome_map]
     exact c_seek_label b h
   | _, .expr _, h | _, .init _ _, h | _, .goto _, h | _, .break, h | _, .continue, h | _, .ret _, h | _, .null, h => by
+    simp [Frontend.Typed.labelNames] at h
+  | _, .vlaBound .., h | _, .vlaAlloc .., h | _, .vlaFree _, h | _, .vlaExit .., h | _, .vmDecl _, h
+  | _, .vmStatic .., h | _, .asm .., h | _, .pragma _, h => by
     simp [Frontend.Typed.labelNames] at h
 
 theorem c_seekList_label : ∀ {x : String} (ss : List Stmt), x ∈ Frontend.Typed.labelNamesArr ⟨ss⟩ →

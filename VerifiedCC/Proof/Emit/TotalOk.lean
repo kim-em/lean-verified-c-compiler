@@ -583,6 +583,8 @@ theorem emitGlobal_itemOk {o : Opts} {m : Mx.Unit} {p : Program x86_64} {g : Lc.
       | int w v => exact hkb
       | float32 b => exact hkb
       | float64 b => exact hkb
+      | float80 b => exact hkb
+      | float128 b => exact hkb
       | addr s off =>
         obtain ⟨hk1, hk2⟩ := hrefs s off hd
         simp only [dataItem, EItem.toItem]

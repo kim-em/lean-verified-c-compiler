@@ -49,7 +49,7 @@ def TypedK (Y : Typed.Ctx) (ret : QualType) : C.Cont → Prop
   | .loopWhile c body k =>
       Typed.expr Y c = true ∧ Typed.isScalar c = true ∧ Typed.stmt Y ret body = true ∧ TypedK Y ret k
   | .loopDo body c k => Typed.stmt Y ret (.doWhile body c) = true ∧ TypedK Y ret k
-  | .loopFor cond step body k => Typed.stmt Y ret (.for cond step body) = true ∧ TypedK Y ret k
+  | .loopFor cond step body i k => Typed.stmt Y ret (.for cond step body i) = true ∧ TypedK Y ret k
   | .endSwitch k => TypedK Y ret k
   | .initRest _ ty steps k => (∀ st ∈ steps, Typed.initStep Y ty st = true) ∧ TypedK Y ret k
 
@@ -64,7 +64,7 @@ def TypedC (Y : Typed.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
   | .ite t e => Typed.stmt Y ret t = true ∧ Typed.stmt Y ret e = true
   | .whileCond c body => Typed.expr Y c = true ∧ Typed.isScalar c = true ∧ Typed.stmt Y ret body = true
   | .doCond body c => Typed.stmt Y ret (.doWhile body c) = true
-  | .forCond cond step body | .forStep cond step body => Typed.stmt Y ret (.for cond step body) = true
+  | .forCond cond step body i | .forStep cond step body i => Typed.stmt Y ret (.for cond step body i) = true
   | .switchCond body => Typed.stmt Y ret body = true
 
 /-- A property of the typing context of activation `a`, in its unit. -/

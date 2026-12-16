@@ -59,7 +59,7 @@ def ctx : Typed.Ctx :=
                            { name := "p", type := ptrQ .short, align := 8, loc := pos0 }] }
 
 def rd (x : String) (q : QualType) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) q .lvalue pos0)) q .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local x)) q .lvalue pos0) false false) q .rvalue pos0
 def cst (v : Int) (k : IntKind) : Expr := .mk (.intConst v) (qt k) .rvalue pos0
 def typed1 (e : Expr) : Bool := Typed.expr ctx e
 
@@ -71,7 +71,7 @@ theorem const_in_range :
   decide
 
 def arith (op : ArithOp) (k : ArithKind) (a b : Expr) (q : QualType) : Expr :=
-  .mk (.arith op k a b) q .rvalue pos0
+  .mk (.arith op k a b false) q .rvalue pos0
 
 /-- Arithmetic is made at the kind of its operands' type: `l + l` at
 `signed 64`, not at `signed 32` nor at `unsigned 64`. -/
@@ -93,8 +93,8 @@ theorem right_operand :
 /-- A comparison is an `int` (C17 6.5.8p6, 6.5.9p3), whatever its
 operands' type. -/
 theorem cmp_is_int :
-    typed1 (.mk (.cmp .lt (.signed 64) (rd "l" (qt .long)) (rd "l" (qt .long))) (qt .int) .rvalue pos0) = true ∧
-      typed1 (.mk (.cmp .lt (.signed 64) (rd "l" (qt .long)) (rd "l" (qt .long))) (qt .long) .rvalue pos0) = false := by
+    typed1 (.mk (.cmp .lt (.signed 64) (rd "l" (qt .long)) (rd "l" (qt .long)) false) (qt .int) .rvalue pos0) = true ∧
+      typed1 (.mk (.cmp .lt (.signed 64) (rd "l" (qt .long)) (rd "l" (qt .long)) false) (qt .long) .rvalue pos0) = false := by
   decide
 
 /-- Pointer arithmetic with an index of any integer type, at a positive

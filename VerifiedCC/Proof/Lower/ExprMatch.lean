@@ -54,10 +54,10 @@ inductive DecR : SCtx → C.ExprCont → C.Cont → Bool → List St → Lc.Cont
       LowR X.E c n code (some v) n₁ → CondR v n₁ cc cv n₂ → LowK X k (kflat K).1 (kflat K).2 →
       DecR X.loopBody (.doCond body c) k t (if t then [] else [.exit 0])
         (.loop (.seq (.block b) (.seq (seqList (code ++ cc)) (testIte cv))) K)
-  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K t} : LowR X.E c n₀ code (some v) n →
+  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K t fi} : LowR X.E c n₀ code (some v) n →
       CondR v n cc cv n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
       LowK X k (kflat K).1 (kflat K).2 →
-      DecR X.loopBody (.forCond (some c) step body) k t ((if t then [] else [.exit 0]) ++ [.block b] ++ flatS st)
+      DecR X.loopBody (.forCond (some c) step body fi) k t ((if t then [] else [.exit 0]) ++ [.block b] ++ flatS st)
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.seq (.block b) st)) K)
 
 /-- **The match of a full expression in mid-evaluation.** -/

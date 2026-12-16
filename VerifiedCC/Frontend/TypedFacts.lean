@@ -49,8 +49,8 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
     simp only [Slice.QualType.slice?] at h
     split at h
     · rename_i hn
-      simp only [Quals.isNone, Bool.and_eq_true, Bool.not_eq_true'] at hn
-      exact hn.1.2
+      simp only [Slice.plainQuals, Quals.isNone, Bool.and_eq_true, Bool.not_eq_true'] at hn
+      exact hn.1.1.2
     · simp at h
   rw [key _ (hs q hq)] at hv
   cases hv

@@ -93,14 +93,14 @@ inductive Start (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont → C.Cont → 
       LowK X k (kflat K).1 (kflat K).2 →
       Start G X.loopBody c (.doCond body c) k (flatS test) (.loop (.seq (.block b) test) K)
   /-- The condition of `for`, inside its loop (`C.Step.forS`). -/
-  | forCond {X c step body k n test n₁ b n₂ st n₃ K} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
+  | forCond {X c step body k n test n₁ b n₂ st n₃ K fi} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
       LowStep X step n₂ st n₃ → LowK X k (kflat K).1 (kflat K).2 →
-      Start G X.loopBody c (.forCond (some c) step body) k (flatS test ++ .block b :: flatS st)
+      Start G X.loopBody c (.forCond (some c) step body fi) k (flatS test ++ .block b :: flatS st)
         (.loop (.seq test (.seq (.block b) st)) K)
   /-- The step of `for`, after the body's `block` (`C.Step.nullForStep`). -/
-  | forStep {X cond e body k n code r n₁ n₀ body' n' K} : LowR X.E e n code r n₁ →
-      LowS X (.for cond (some e) body) n₀ (.loop body') n' → LowK X k (kflat K).1 (kflat K).2 →
-      Start G X e (.forStep cond (some e) body) k code (.loop body' K)
+  | forStep {X cond e body k n code r n₁ n₀ body' n' K fi} : LowR X.E e n code r n₁ →
+      LowS X (.for cond (some e) body fi) n₀ (.loop body') n' → LowK X k (kflat K).1 (kflat K).2 →
+      Start G X e (.forStep cond (some e) body fi) k code (.loop body' K)
   /-- The value of `return` (`C.Step.retSome`). -/
   | ret {X e k n code r n₁ L B} : LowR X.E e n code r n₁ → LowK X k L B → Start G X e .ret k (code ++ .ret r :: L) B
   /-- The first remaining initialiser of an automatic object, in slot
@@ -135,7 +135,7 @@ def kMeas : C.Cont → Nat
   | .seq rest k => 2 * sizeOf rest + kMeas k
   | .endBlock _ k => kMeas k + 1
   | .loopWhile c body k => 2 * sizeOf (Stmt.while c body) + kMeas k + 1
-  | .loopDo _ _ k | .loopFor _ _ _ k | .endSwitch k => kMeas k + 1
+  | .loopDo _ _ k | .loopFor _ _ _ _ k | .endSwitch k => kMeas k + 1
   | .initRest _ _ steps k => 4 * steps.length + kMeas k + 1
 
 /-- The measure of what C does with a full expression's value, for

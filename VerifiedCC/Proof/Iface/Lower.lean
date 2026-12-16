@@ -212,7 +212,7 @@ theorem abiWidth_of_styOf {t : CType} {s : Sty} (h : styOf? Target.x86_64_linux 
   | int k =>
     have key : styOf? Target.x86_64_linux (.int k) = none ∨
         (styOf? Target.x86_64_linux (.int k)).map (fun s => (Mx.width s).n) = C.abiWidth Target.x86_64_linux (.int k) := by
-      cases k <;> decide
+      cases k <;> first | decide | exact .inl rfl
     rcases key with h' | h'
     · rw [h'] at h; cases h
     · rw [h] at h'; exact h'.symm

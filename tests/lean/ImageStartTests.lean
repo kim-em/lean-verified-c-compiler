@@ -282,7 +282,7 @@ hold those bytes as integers: with `5` it matches, with `6` it does not. -/
 
 /-- `y`, read. -/
 def yRead : CFrontend.Ast.Expr :=
-  ex (.conv .lvalue (.mk (.var (.global "y")) intTy .lvalue default))
+  ex (.conv .lvalue (.mk (.var (.global "y")) intTy .lvalue default) false false)
 
 def unitY : CFrontend.Ast.Program where
   target := "x86_64-linux"

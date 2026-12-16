@@ -512,7 +512,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} (hr : Ret
       rw [gotoTargets_jf ht.2.2]; simpa [Typed.gotoNames] using hb'.2.2.2.1
     · show caseRangesLc b' ++ caseRangesLc test = _
       rw [jumpFree_caseRanges ht.2.2, hb'.2.2.2.2]; simp [Typed.caseRanges]
-  | X, .for c step b, _, _, hc, _, h, hj, hla, hgo => by
+  | X, .for c step b i, _, _, hc, _, h, hj, hla, hgo => by
     simp only [Typed.stmt, Bool.and_eq_true] at h
     obtain ⟨⟨hcc, hst⟩, hb⟩ := h
     simp only [Typed.jumps] at hj
@@ -523,7 +523,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} (hr : Ret
             let test ← T
             let b' ← stmt X.loopBody b
             let st ← S
-            pure (Lc.Stmt.loop (.seq test (.seq (.block b') st)))) (SOk sret X (.for c step b)) :=
+            pure (Lc.Stmt.loop (.seq test (.seq (.block b') st)))) (SOk sret X (.for c step b i)) :=
       fun T S htest hstep =>
         Succ.bind htest fun test ht =>
           Succ.bind (stmt_succ hr X.loopBody b true true hc.loopBody (jumpOk_loopBody X) hb hj

@@ -143,6 +143,9 @@ byte is neither, C17 6.2.6.1p5), and a conversion to it compares with 0
 (`toBool`). (A target whose `_Bool` is not one byte has none.) -/
 def styOf? (T : Target) : CType → Option Sty
   | .int .bool => if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none
+  -- A bit-field width type (`IntKind.bits`), which the intake refuses
+  -- (`Slice.intKindOk`): its width is not its size's.
+  | .int (.bits ..) => none
   | .int k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
   | .pointer _ => some .ptr
   | _ => none
@@ -314,28 +317,34 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     match ← styOf X.T ty with
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
-  | .conv .lvalue e => do
+  | .sizeofType _ v | .alignofType _ v => do
+    -- `sizeof` and `_Alignof` (`Red.sizeofType`, `Red.alignofType`): the
+    -- frontend's constant, as an integer constant.
+    match ← styOf X.T ty with
+    | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
+    | .ptr => fail "a pointer-typed integer constant"
+  | .conv .lvalue e _ _ => do
     let a ← lvalue X e
     let t ← styOf X.T ty
     let al ← alignOfQ X.T e.ty
     let x ← fresh t
     emitI (.load x a al)
     pure (some ⟨t, .temp x⟩)
-  | .conv .arrayDecay e | .conv .functionDecay e => do
+  | .conv .arrayDecay e _ _ | .conv .functionDecay e _ _ => do
     pure (some ⟨.ptr, ← lvalue X e⟩)
-  | .conv .toVoid e => do
+  | .conv .toVoid e _ _ => do
     let _ ← rvalue X e
     pure none
-  | .conv .nullToPointer e => do
+  | .conv .nullToPointer e _ _ => do
     -- A pointer operand (a null pointer constant of pointer type) is
     -- kept, as the C semantics keeps it (`Conv.nullPtr`); any other gives
     -- the null pointer (`Conv.nullInt`: the integer must be 0).
     match ← rvalue X e with
     | some ⟨.ptr, p⟩ => pure (some ⟨.ptr, p⟩)
     | _ => pure (some ⟨.ptr, .null⟩)
-  | .conv .pointerToPointer e => do
+  | .conv .pointerToPointer e _ _ => do
     pure (some ⟨.ptr, ← asTy .ptr (← needVal (← rvalue X e))⟩)
-  | .conv .pointerToInt e => do
+  | .conv .pointerToInt e _ _ => do
     let p ← asTy .ptr (← needVal (← rvalue X e))
     match ← styOf X.T ty with
     | .int w s =>
@@ -343,18 +352,19 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
       emitI (.ptrToInt x p)
       pure (some ⟨.int w s, .temp x⟩)
     | .ptr => fail "a pointer-to-integer conversion to a pointer"
-  | .conv .intToPointer e => do
+  | .conv .intToPointer e _ _ => do
     let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e))
     let x ← fresh .ptr
     emitI (.intToPtr x v)
     pure (some ⟨.ptr, .temp x⟩)
-  | .conv .toBool e => do
+  | .conv .toBool e _ _ => do
     -- `(v != 0)` as a `_Bool` (`C.Conv.toBool`): as `!`, on the truth
     -- value of an integer or a pointer (`condOf`).
     let v ← needVal (← rvalue X e)
     let ⟨_, _, c⟩ ← condOf v
     some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne c (constOf _ _ 0))⟩
-  | .conv _ e => do
+  | .conv .toTransparentUnion _ _ _ => fail "a conversion to a transparent union"
+  | .conv _ e _ _ => do
     -- Integer to integer: promotions, usual arithmetic conversions,
     -- default argument promotions, assignment conversions and casts.
     let v ← needVal (← rvalue X e)
@@ -371,18 +381,18 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     let v ← needVal (← rvalue X e)
     let ⟨_, _, c⟩ ← condOf v
     some <$> setFresh ⟨.cint, .lnot c⟩
-  | .arith op k a b => do
+  | .arith op k a b _ => do
     let va ← needVal (← rvalue X a)
     let vb ← needVal (← rvalue X b)
     checkKind X.T k va.1
     some <$> setFresh (← arithExpr op va vb)
-  | .cmp op .pointer a b => do
+  | .cmp op .pointer a b _ => do
     let pa ← asTy .ptr (← needVal (← rvalue X a))
     let pb ← asTy .ptr (← needVal (← rvalue X b))
     let x ← fresh .cint
     emitI (.ptrCmp x (cmpOf op) pa pb)
     pure (some ⟨.cint, .temp x⟩)
-  | .cmp op _ a b => do
+  | .cmp op _ a b _ => do
     let va ← needVal (← rvalue X a)
     let vb ← needVal (← rvalue X b)
     let ⟨w, s, ea⟩ ← asInt va
@@ -437,7 +447,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     let v ← asTy t (← needVal (← rvalue X r))
     emitI (.store a v (← alignOfQ X.T l.ty))
     pure (some ⟨t, v⟩)
-  | .compoundAssign op k l r ct _ _ => do
+  | .compoundAssign op k l r ct _ _ _ => do
     let a ← lvalue X l
     let vr ← needVal (← rvalue X r)
     let tl ← styOf X.T l.ty
@@ -460,7 +470,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     let q' ← ptrAddFresh (.temp q) vi sz sub
     emitI (.store a q' al)
     pure (some ⟨.ptr, q'⟩)
-  | .incDec pre inc l k ct => do
+  | .incDec pre inc l k ct _ => do
     let a ← lvalue X l
     let tl ← styOf X.T l.ty
     let tc ← styOf X.T ct
@@ -485,7 +495,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .call fn args fty => do
     let callee ← match fn with
-      | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ => do
+      | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => do
         pure (Callee.direct (← symRef X f))
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn))))
     let vs ← rvalueArgs X args
@@ -498,22 +508,22 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
       let x ← fresh t
       emitI (.call (some ⟨t, x⟩) callee sig vs)
       pure (some ⟨t, .temp x⟩)
-  | .builtin b ⟨[e]⟩ => do
+  | .builtin b ⟨[e]⟩ _ _ => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).
     let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e))
     match BitOps.bitExpr? b v with
     | some r => some <$> setFresh r
     | none => fail "a builtin outside the lowering's scope"
-  | .builtin .unreachable ⟨[]⟩ =>
+  | .builtin .unreachable ⟨[]⟩ _ _ =>
     -- `__builtin_unreachable()` has no `Red` rule (reaching it is
     -- undefined), so it needs no code.
     pure none
-  | .builtin .trap ⟨[]⟩ => do
+  | .builtin .trap ⟨[]⟩ _ _ => do
     -- `__builtin_trap()` traps (`C.Step.trap`): `Lc.Stmt.trap`.
     emit .trap
     pure none
-  | .builtin (.overflow o) args => do
+  | .builtin (.overflow o) args _ _ => do
     -- `__builtin_add_overflow(a, b, p)`, `sub` and `mul` (`Red.overflow`): the
     -- operands, then one `set` per intermediate of the two-word
     -- arithmetic (`Overflow.sets`), the store to `*p`, and the `_Bool`
@@ -535,9 +545,12 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
           pure (some ⟨.int .b8 false, .temp ⟨n + es.length - 1⟩⟩)
       | _, _ => fail "an overflow builtin with operands of unexpected types"
   | .var _ => fail "a designator used as a value"
-  | .deref _ => fail "a dereference used as a value"
-  | .floatConst _ | .stringLit _ | .member _ _ _ | .bitField _ _ _ | .builtin _ _ | .vaArg _
-  | .compoundLit _ _ | .stmtExpr _ _ _ => fail "an expression outside the lowering's scope"
+  | .deref .. => fail "a dereference used as a value"
+  | .floatConst _ | .complexConst .. | .stringLit _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff ..
+  | .member _ _ _ | .bitField _ _ _ | .complexPart .. | .intPtrAddAssign .. | .builtin .. | .vaArg _
+  | .compoundLit _ _ | .stmtExpr _ _ _ | .atomicLoad .. | .atomicStore .. | .atomicExchange ..
+  | .atomicRMW .. | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ =>
+    fail "an expression outside the lowering's scope"
 
 /-- Lower an lvalue (or function designator) to its address. -/
 def lvalue (X : ECtx) : Ast.Expr → LM (Expr .ptr)
@@ -549,7 +562,7 @@ def lvalueNode (X : ECtx) : ExprNode → LM (Expr .ptr)
     | some s => pure (.slot s)
     | none => fail s!"the local '{x}' is not an object of the function"
   | .var (.global s) => do pure (.sym (← symRef X s))
-  | .deref e => do asTy .ptr (← needVal (← rvalue X e))
+  | .deref e _ => do asTy .ptr (← needVal (← rvalue X e))
   | .member e c i => do
     -- The member at its offset in the unit's composite table
     -- (`Red.member`: `Mem.PtrAdd` by the offset, as `ptrAdd` with scale 1).
@@ -612,8 +625,9 @@ def nlabels : Ast.Stmt → Nat
   | .case _ _ s | .default s | .label _ s => nlabels s + 1
   | .block _ body => nlabelsArr body
   | .ite _ t e => nlabels t + nlabels e
-  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => nlabels b
-  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => 0
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => nlabels b
+  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null | .vlaBound .. | .vlaAlloc ..
+  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => 0
 
 def nlabelsArr : Array Ast.Stmt → Nat
   | ⟨ss⟩ => nlabelsList ss
@@ -631,8 +645,9 @@ def labs : Ast.Stmt → List (Option String)
   | .case _ _ s | .default s => none :: labs s
   | .block _ body => labsArr body
   | .ite _ t e => labs t ++ labs e
-  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => labs b
-  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => []
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => labs b
+  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null | .vlaBound .. | .vlaAlloc ..
+  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
 
 def labsArr : Array Ast.Stmt → List (Option String)
   | ⟨ss⟩ => labsList ss
@@ -831,7 +846,7 @@ def stmt (X : SCtx) : Ast.Stmt → LM Lc.Stmt
     let b ← stmt X.loopBody body
     let test ← loopTest X c
     pure (.loop (.seq (.block b) test))
-  | .for c step body => do
+  | .for c step body _ => do
     let test ← match c with
       | some c => loopTest X c
       | none => pure .skip
@@ -862,6 +877,8 @@ def stmt (X : SCtx) : Ast.Stmt → LM Lc.Stmt
   | .goto l => match X.lab l with
     | some n => pure (.goto n [])
     | none => fail s!"'goto {l}' has no label in the function"
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
+  | .pragma _ => fail "a statement outside the lowering's scope"
 
 def stmts (X : SCtx) : Array Ast.Stmt → LM Lc.Stmt
   | ⟨ss⟩ => do pure (seqList (← stmtList X ss))

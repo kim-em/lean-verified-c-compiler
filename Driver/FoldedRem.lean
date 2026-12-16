@@ -10,22 +10,23 @@ import CFrontend.Frontend
 C17 6.5.5p6: when the quotient `a / b` is not representable, the
 behaviour of both `a / b` and `a % b` is undefined, so `INT_MIN % -1` is
 undefined although its mathematical value, 0, is representable. The
-pinned lean-c-frontend folds the constant expressions it must evaluate
-(array bounds, static initialisers, enumerators, `case` labels, ...) with
-`ConstEval.foldIntArith`, which checks
-the remainder's range but not the quotient's: `1 + (LLONG_MIN % -1L)`
-folds to `1` with no `const.overflow` warning, and the elaborated
-program, where only the folded constant is left, no longer shows the
-undefined behaviour to the semantics (issue #48: `long a[1 + ((-9223372036854775807L - 1L) % -1L)];`
-was accepted as a one-element array). The operand of `sizeof` is another
-case: it is not evaluated (C17 6.5.3.4p2), so the frontend neither folds
-nor keeps it, and only its type is used; a remainder there is discarded,
-not folded (issue #62).
+lean-c-frontend this repository first pinned folded the constant
+expressions it must evaluate (array bounds, static initialisers,
+enumerators, `case` labels, ...) with a check of the remainder's range
+but not the quotient's: `1 + (LLONG_MIN % -1L)` folded to `1` with no
+warning (issue #48: `long a[1 + ((-9223372036854775807L - 1L) % -1L)];`
+was accepted as a one-element array). The pinned frontend now reports
+that quotient's overflow (`decl.array-size-overflow` in an array bound,
+`const.overflow` elsewhere, which the driver refuses), but the driver
+keeps refusing every folded remainder: the check below does not depend
+on how complete the frontend's fold checks are. The operand of `sizeof`
+is another case: it is not evaluated (C17 6.5.3.4p2), so the frontend
+neither folds nor keeps it, and only its type is used; a remainder there
+is discarded, not folded (issue #62).
 
 Every other undefined operation of the fold is reported (an overflow by
 `const.overflow`, which the driver refuses; a division by zero and an
-invalid shift count by an error), so the remainder is the one hole.
-Until the frontend checks it, the driver refuses every `%` and `%=`
+invalid shift count by an error). The driver refuses every `%` and `%=`
 operator that the elaborated program does not evaluate at run time
 (`foldedRems`): a `%` or `%=` token anywhere in the preprocessed unit,
 system headers included, whose position is that of no remainder node
@@ -59,20 +60,24 @@ mutual
 /-- The positions of the remainder nodes of an expression. -/
 def exprRems : Ast.Expr → List SrcPos
   | .mk n _ _ loc => match n with
-    | .arith .rem _ a b => loc :: (exprRems a ++ exprRems b)
-    | .compoundAssign .rem _ a b _ _ _ => loc :: (exprRems a ++ exprRems b)
+    | .arith .rem _ a b _ => loc :: (exprRems a ++ exprRems b)
+    | .compoundAssign .rem _ a b _ _ _ _ => loc :: (exprRems a ++ exprRems b)
     | n => nodeRems n
 
 def nodeRems : ExprNode → List SrcPos
-  | .var _ | .intConst _ | .floatConst _ | .stringLit _ => []
-  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .bitField e _ _
-  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ | .vaArg e => exprRems e
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ =>
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => exprRems e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
       exprRems a ++ exprRems b
-  | .cond c t e => exprRems c ++ exprRems t ++ exprRems e
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+      exprRems a ++ exprRems b ++ exprRems c
   | .call f args _ => exprRems f ++ exprArrRems args
-  | .builtin _ args => exprArrRems args
+  | .builtin _ args _ _ => exprArrRems args
   | .compoundLit _ steps => stepArrRems steps
   | .stmtExpr _ body v => stmtArrRems body ++ optRems v
 
@@ -102,10 +107,13 @@ def stmtRems : Stmt → List SrcPos
   | .ite c t e => exprRems c ++ stmtRems t ++ stmtRems e
   | .while c b | .switch c b => exprRems c ++ stmtRems b
   | .doWhile b c => stmtRems b ++ exprRems c
-  | .for c st b => optRems c ++ optRems st ++ stmtRems b
+  | .for c st b _ => optRems c ++ optRems st ++ stmtRems b
   | .case _ _ b | .default b | .label _ b => stmtRems b
   | .ret e => optRems e
-  | .goto _ | .break | .continue | .null => []
+  | .vlaBound _ e | .vlaAlloc _ e _ => exprRems e
+  | .vlaExit _ j => stmtRems j
+  | .asm _ outs ins => exprArrRems outs ++ exprArrRems ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
 
 def stmtArrRems : Array Stmt → List SrcPos
   | ⟨ss⟩ => stmtListRems ss

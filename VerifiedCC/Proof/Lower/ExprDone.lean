@@ -99,7 +99,7 @@ theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c
   · exact .inl ⟨_, _, rfl⟩
   · exact .inr (.inl ⟨_, _, rfl⟩)
   · exact .inr (.inr (.inl ⟨_, _, rfl⟩))
-  · exact .inr (.inr (.inr ⟨_, _, _, rfl⟩))
+  · exact .inr (.inr (.inr ⟨_, _, _, _, rfl⟩))
 
 /-! ### A condition whose truth value is ready -/
 
@@ -140,7 +140,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
     | iteUB hall =>
       have := hall _ hz
       rw [← truth_memEqC hx.mem, htz] at this; cases this
-  | @forCond _ _ _ _ _ _ _ _ _ _ _ _ bb _ st _ _ hl hc' hb hs hk =>
+  | @forCond _ _ _ _ _ _ _ _ _ _ _ _ bb _ st _ _ fi hl hc' hb hs hk =>
     cases hro
     obtain ⟨rfl, rfl⟩ := condR_detD hc hc'
     obtain ⟨w, sg, ce⟩ := cv
@@ -155,7 +155,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
       refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
-      have hd := DecR.forCond (t := b') hl hc' hb hs hk
+      have hd := DecR.forCond (t := b') (fi := fi) hl hc' hb hs hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ (.block bb :: flatS st) := fun S' => by simp only [cfg, hK]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
       rw [hc₁, hc₂, hB]
@@ -237,7 +237,7 @@ theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
       | skipLoop =>
         exact .inr ⟨_, _, .inl (cstep_plusD (.doV ht)), .inl (.stmt (X := X₀) hx.act hx.ctx hx.vars
           (.run (.doWhile hb (.mk (.mk hl hcr))) hk (by simp [cfg, flatS, testIte]) hx.mem) (Nat.le_refl _) hx.stk hx.dst)⟩
-  | @forCond X₀ cnd step body _ _ code _ _ cc cv _ b _ st _ K₁ _ hl hcr hb hs hk =>
+  | @forCond X₀ cnd step body _ _ code _ _ cc cv _ b _ st _ K₁ _ _ hl hcr hb hs hk =>
     cases t
     · -- false: `exit 0` leaves the loop
       have h₁ : (cfg S K).1 = .exit 0 :: .block b :: flatS st := by simpa using hT

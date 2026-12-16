@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Lower
+import VerifiedCC.Frontend.IntKindFacts
 
 /-!
 # Compatible types have the same lowered signature
@@ -32,8 +33,7 @@ theorem tyCompat_void_right {t : CType} (h : C.tyCompat t .void = true) : t = .v
 theorem styOf?_compat (T : Target) {t t' : CType} (h : C.tyCompat t t' = true) : styOf? T t = styOf? T t' := by
   cases t <;> cases t' <;> simp_all [C.tyCompat, styOf?]
   rename_i k k'
-  have : k = k' := by revert h; cases k <;> cases k' <;> decide
-  subst this; rfl
+  obtain rfl := IntKind.eq_of_beq' h; rfl
 
 theorem mapM_styOf?_compat (T : Target) :
     ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true →
@@ -76,8 +76,7 @@ theorem tyCompatIn_void_right {R : Nat → Nat → Bool} {t : CType} (h : C.tyCo
 theorem styOf?_compatIn (T : Target) {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) : styOf? T t = styOf? T t' := by
   cases t <;> cases t' <;> simp_all [C.tyCompatIn, styOf?]
   rename_i k k'
-  have : k = k' := by revert h; cases k <;> cases k' <;> decide
-  subst this; rfl
+  obtain rfl := IntKind.eq_of_beq' h; rfl
 
 theorem mapM_styOf?_compatIn (T : Target) {R : Nat → Nat → Bool} :
     ∀ {ps ps' : List QualType}, C.paramsCompatIn R ps ps' = true →

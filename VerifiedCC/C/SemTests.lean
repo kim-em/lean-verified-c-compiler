@@ -97,13 +97,21 @@ theorem bit_widths : bitBuiltin (.clz 16) 1 = none ∧ bitBuiltin (.bswap 8) 1 =
 /-- `__builtin_popcount(7)` steps to `3` (with the operand's accesses
 settled: `SemTestsR1.builtin_return_settles`). -/
 theorem popcount_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
-    ∃ fp', Red X (.op (.builtin (.popcount 32) args) ty [.val (.int 7) fp]) m (.val (.int 3) fp') m :=
+    ∃ fp', Red X (.op (.builtin (.popcount 32) args "" false) ty [.val (.int 7) fp]) m (.val (.int 3) fp') m :=
   ⟨_, .builtin (by decide)⟩
+
+/-- `sizeof` and `_Alignof` of a type are the constants the frontend
+computed (here `sizeof(long)` and `_Alignof(long)`, 8), and the operand
+is not evaluated. -/
+theorem sizeof_alignof_value (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
+    Red X (.src (.mk (.sizeofType (.mk (.int .long) {} none) 8) ty cat loc)) m (.val (.int 8) []) m ∧
+      Red X (.src (.mk (.alignofType (.mk (.int .long) {} none) 8) ty cat loc)) m (.val (.int 8) []) m :=
+  ⟨.sizeofType, .alignofType⟩
 
 /-- `__builtin_clz(0)` has no step: in the slice (`NodeInSlice`), it is
 undefined. -/
 theorem clz_zero_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m m' : Mem) (r : RExpr) :
-    ¬ Red X (.op (.builtin (.clz 32) args) ty [.val (.int 0) fp]) m r m' := by
+    ¬ Red X (.op (.builtin (.clz 32) args "" false) ty [.val (.int 0) fp]) m r m' := by
   intro h
   cases h with
   | builtin h => rw [show bitBuiltin (.clz 32) 0 = none by decide] at h; cases h
@@ -111,9 +119,9 @@ theorem clz_zero_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp :
 /-- A builtin of the slice with no value for its operand is undefined: the
 redex is in the slice (`RedInSlice`) and has no step (`Step.exprUB`). -/
 theorem bit_none_ub {b : Builtin} {a : Int} (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint)
-    (m : Mem) (hs : NodeInSlice T (.builtin b args) ty) (hb : bitBuiltin b a = none) :
-    RedInSlice T (.op (.builtin b args) ty [.val (.int a) fp]) ∧
-      ¬ ∃ r m', Red X (.op (.builtin b args) ty [.val (.int a) fp]) m r m' := by
+    (m : Mem) (hs : NodeInSlice T (.builtin b args "" false) ty) (hb : bitBuiltin b a = none) :
+    RedInSlice T (.op (.builtin b args "" false) ty [.val (.int a) fp]) ∧
+      ¬ ∃ r m', Red X (.op (.builtin b args "" false) ty [.val (.int a) fp]) m r m' := by
   refine ⟨⟨by simp [RExpr.done], hs⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
@@ -121,14 +129,14 @@ theorem bit_none_ub {b : Builtin} {a : Int} (X : Ctx) (args : Array Ast.Expr) (t
 
 /-- `__builtin_clzll(0)` (64 bits) is undefined. -/
 theorem clz64_zero_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
-    RedInSlice T (.op (.builtin (.clz 64) args) ty [.val (.int 0) fp]) ∧
-      ¬ ∃ r m', Red X (.op (.builtin (.clz 64) args) ty [.val (.int 0) fp]) m r m' :=
+    RedInSlice T (.op (.builtin (.clz 64) args "" false) ty [.val (.int 0) fp]) ∧
+      ¬ ∃ r m', Red X (.op (.builtin (.clz 64) args "" false) ty [.val (.int 0) fp]) m r m' :=
   bit_none_ub X args ty fp m rfl (by decide)
 
 /-- `__builtin_ctz(0)` (32 bits) is undefined. -/
 theorem ctz32_zero_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
-    RedInSlice T (.op (.builtin (.ctz 32) args) ty [.val (.int 0) fp]) ∧
-      ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args) ty [.val (.int 0) fp]) m r m' :=
+    RedInSlice T (.op (.builtin (.ctz 32) args "" false) ty [.val (.int 0) fp]) ∧
+      ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args "" false) ty [.val (.int 0) fp]) m r m' :=
   bit_none_ub X args ty fp m rfl (by decide)
 
 /-- `__builtin_ctz(1ULL << 32)`: the operand is converted to `unsigned
@@ -138,18 +146,18 @@ zero, so the call is undefined although `1ULL << 32` is not zero. At
 value is undefined too. -/
 theorem ctz32_high_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
     convInt T .uint (2 ^ 32) = 0 ∧ bitBuiltin (.ctz 64) (2 ^ 32) = some 32 ∧
-      (RedInSlice T (.op (.builtin (.ctz 32) args) ty [.val (.int (2 ^ 32)) fp]) ∧
-        ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args) ty [.val (.int (2 ^ 32)) fp]) m r m') :=
+      (RedInSlice T (.op (.builtin (.ctz 32) args "" false) ty [.val (.int (2 ^ 32)) fp]) ∧
+        ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args "" false) ty [.val (.int (2 ^ 32)) fp]) m r m') :=
   ⟨by decide, by decide, bit_none_ub X args ty fp m rfl (by decide)⟩
 
 /-- `__builtin_unreachable()` has no step: reaching it is undefined. -/
 theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m m' : Mem) (r : RExpr) :
-    ¬ Red X (.op (.builtin .unreachable args) ty []) m r m' := by
+    ¬ Red X (.op (.builtin .unreachable args "" false) ty []) m r m' := by
   intro h
   cases h
 
 theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
-    RedInSlice T (.op (.builtin .unreachable args) ty []) := ⟨by simp, trivial⟩
+    RedInSlice T (.op (.builtin .unreachable args "" false) ty []) := ⟨by simp, trivial⟩
 
 /-- A builtin without a semantics (here `__builtin_fabs`) does not
 evaluate its operands: it has no `Red` step at all, so an execution that
@@ -158,8 +166,8 @@ reaches it is stuck, even if an operand would be undefined
 unfold to their operands. -/
 theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    kidsOf (.builtin .fabs args) = none ∧ kidsOf (.builtin (.popcount 32) args) = some args.toList ∧
-      ¬ Red X (.src (.mk (.builtin .fabs args) ty cat loc)) m r m' := by
+    kidsOf (.builtin .fabs args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
+      ¬ Red X (.src (.mk (.builtin .fabs args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, rfl, ?_⟩
   intro h
   cases h with
@@ -172,9 +180,9 @@ evaluated operand it is not a redex of the slice (`RedInSlice`), so
 `Step.exprUB` does not apply. -/
 theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (fp : Footprint) (m m' : Mem) (r : RExpr) :
-    kidsOf (.builtin (.bswap 128) args) = none ∧
-      ¬ RedInSlice T (.op (.builtin (.bswap 128) args) ty [.val (.int 1) fp]) ∧
-      ¬ Red X (.src (.mk (.builtin (.bswap 128) args) ty cat loc)) m r m' := by
+    kidsOf (.builtin (.bswap 128) args "" false) = none ∧
+      ¬ RedInSlice T (.op (.builtin (.bswap 128) args "" false) ty [.val (.int 1) fp]) ∧
+      ¬ Red X (.src (.mk (.builtin (.bswap 128) args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice, bitWidthOk] at h, ?_⟩
   intro h
   cases h with
@@ -185,9 +193,9 @@ too: `kidsOf` does not unfold it, and with an evaluated operand it is not
 a redex of the slice. -/
 theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (fp : Footprint) (m m' : Mem) (r : RExpr) :
-    kidsOf (.builtin (.clz 16) args) = none ∧
-      ¬ RedInSlice T (.op (.builtin (.clz 16) args) ty [.val (.int 1) fp]) ∧
-      ¬ Red X (.src (.mk (.builtin (.clz 16) args) ty cat loc)) m r m' := by
+    kidsOf (.builtin (.clz 16) args "" false) = none ∧
+      ¬ RedInSlice T (.op (.builtin (.clz 16) args "" false) ty [.val (.int 1) fp]) ∧
+      ¬ Red X (.src (.mk (.builtin (.clz 16) args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice, bitWidthOk] at h, ?_⟩
   intro h
   cases h with
@@ -216,7 +224,7 @@ def fd (n : String) (l : Linkage) (d : FunctionDef) (b : Option FunctionBody) : 
   { name := n, symbol := n, type := addTy, linkage := l, definition := d, isInline := false, noreturn := false,
     body := b, loc := default }
 
-def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy⟩
+def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false⟩
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 
@@ -410,7 +418,7 @@ def actA : Act := Act.start 0 (fd "main" .external .external none) addBody
 
 def ctxA : Ctx := ⟨L2, actA⟩
 
-def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.intConst 0))
+def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.intConst 0)) false
 
 /-- `(i = 1) + i`: a write and a read of the same `int`, unsequenced:
 no step, and the redex is in the slice, so it is undefined. -/

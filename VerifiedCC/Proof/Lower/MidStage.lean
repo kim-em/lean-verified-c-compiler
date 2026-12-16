@@ -35,7 +35,7 @@ variable (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.Mem) in
 the code `cs` still to run of its own, its lowered result `r₀` and the
 end `n₀'` of its temporaries. -/
 inductive MidH : C.RExpr → Nat → Cfg.Temps → C.Mem → List St → Option AExpr → Nat → Prop
-  | compound {op ak lv rv ct tc fc ty p f₁ y f₂ n₀ a al n₂ wl sl wc sc kl kc vr er b off m₁ x cs ρ mL} :
+  | compound {op ak lv rv ct tc fc fe ty p f₁ y f₂ n₀ a al n₂ wl sl wc sc kl kc vr er b off m₁ x cs ρ mL} :
       CompTy Target.x86_64_linux ak lv ct tc fc wl wc sl sc kl kc → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux lv.ty = some (Cfg.chunkOf (.int wl sl), al) →
       C.NoConflict [f₁ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩], f₂] →
@@ -43,14 +43,14 @@ inductive MidH : C.RExpr → Nat → Cfg.Temps → C.Mem → List St → Option 
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ → ReadsBelow n₂ vr.2 →
       vr.2.eval G ρ₀ = some (.int y) → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₂ a → n₀ ≤ n₂ →
       CompStage G ρ₀ n₂ a al er x (wl := wl) (sl := sl) cs ρ → MemEq m₁ mL →
-      MidH (compRedex op ak lv rv ct tc fc ty p f₁ y f₂) n₀ ρ mL cs (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
-  | incDec {pre inc lv ak ct ty p fp n₀ a al n₁ wl sl wc sc kl kc b off m₁ x cs ρ mL} :
+      MidH (compRedex op ak lv rv ct tc fc fe ty p f₁ y f₂) n₀ ρ mL cs (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
+  | incDec {pre inc lv ak ct fe ty p fp n₀ a al n₁ wl sl wc sc kl kc b off m₁ x cs ρ mL} :
       IncTy Target.x86_64_linux ak lv ct wl wc sl sc kl kc → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux lv.ty = some (Cfg.chunkOf (.int wl sl), al) →
       m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x →
       a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₁ a → n₀ ≤ n₁ →
       CompStage G ρ₀ n₁ a al (incEr inc n₁ wc sc) x (wl := wl) (sl := sl) cs ρ → MemEq m₁ mL →
-      MidH (incRedex pre inc lv ak ct ty p fp) n₀ ρ mL cs
+      MidH (incRedex pre inc lv ak ct fe ty p fp) n₀ ρ mL cs
         (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
   | ptrCompound {lv i sz sub ty p f₁ y f₂ n₀ a al n₂ b off m₁ x xr n₃ cs ρ mC mL} :
       lv.ty.quals.volatile = false → C.accessOf Target.x86_64_linux lv.ty = some (.ptr, al) →

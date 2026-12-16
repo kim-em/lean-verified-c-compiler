@@ -94,7 +94,8 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
     cases k <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
-  | _, _, _, _, _, .intConst .., ht, hv | _, _, _, _, _, .load .., ht, hv
+  | _, _, _, _, _, .intConst .., ht, hv | _, _, _, _, _, .sizeofType .., ht, hv
+  | _, _, _, _, _, .alignofType .., ht, hv | _, _, _, _, _, .load .., ht, hv
   | _, _, _, _, _, .arrayDecay .., ht, hv | _, _, _, _, _, .funDecay .., ht, hv
   | _, _, _, _, _, .nullPtr .., ht, hv | _, _, _, _, _, .nullKeep .., ht, hv
   | _, _, _, _, _, .ptrPtr .., ht, hv | _, _, _, _, _, .ptrToInt .., ht, hv

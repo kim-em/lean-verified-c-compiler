@@ -120,14 +120,14 @@ end Compound
 section CompoundLemmas
 variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₂ : Nat} {a : Expr .ptr} {al : Nat}
   {wl wc : Bits} {sl sc : Bool} {er : Expr (.int wc sc)} {x : C.Val}
-  {o : ArithOp} {k : ArithKind} {l r : Ast.Expr} {ct : QualType} {tc fc : ConvKind} {ty : QualType}
+  {o : ArithOp} {k : ArithKind} {l r : Ast.Expr} {ct : QualType} {tc fc : ConvKind} {fe : Bool} {ty : QualType}
   {p : C.Ptr} {y : Int} {f₁ f₂ : C.Footprint} {m m₁ : C.Mem} {c : C.Chunk} {b : C.BlockId} {off : Nat}
   {kl kc : IntKind} {vr : AExpr} {T : Target}
 
 /-- The redex of a compound assignment. -/
-abbrev compRedex (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (ty : QualType)
+abbrev compRedex (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (fe : Bool) (ty : QualType)
     (p : C.Ptr) (f₁ : C.Footprint) (y : Int) (f₂ : C.Footprint) : C.RExpr :=
-  .op (.compoundAssign o k l r ct tc fc) ty [.loc p f₁, .val (.int y) f₂]
+  .op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]
 
 /-- The facts about the types of a compound assignment the lemmas use. -/
 structure CompTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind)
@@ -222,7 +222,7 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
     ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
       m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
       (C.NoConflict [f₁ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩], f₂] ∨
-        C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc ty p f₁ y f₂) m) := by
+        C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m) := by
   cases h with
   | @load _ _ _ _ _ _ b off _ _ ha' hl =>
     rw [ha] at ha'; cases ha'
@@ -305,7 +305,7 @@ theorem compound_wrong (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩) :
-    C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc ty p f₁ y f₂) m := by
+    C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   subst hT
   refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hnc hl ?_
   · rw [kindR_arith hty.kind]; rfl
@@ -366,10 +366,10 @@ theorem compStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ 
     (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
     (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
     (ρ'' = ρ' ∧ ∃ v, (Expr.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))).eval G ρ' = some v ∧
-      C.Red ⟨L, A⟩ (compRedex o k l r ct tc fc ty p f₁ y f₂) m
+      C.Red ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m
         (.val v (f₁ ++ f₂ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩,
           ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩])) m₄) ∨
-      C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc ty p f₁ y f₂) m := by
+      C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   have hag := compStage_agree h
   cases h with
   | s₁ | s₂ | s₃ => simp [compSets] at hc
@@ -414,7 +414,7 @@ the constant `1` as the right operand. -/
 
 section IncDec
 variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₁ : Nat} {a : Expr .ptr} {al : Nat}
-  {wl wc : Bits} {sl sc : Bool} {x : C.Val} {pre inc : Bool} {l : Ast.Expr} {k : ArithKind} {ct ty : QualType}
+  {wl wc : Bits} {sl sc : Bool} {x : C.Val} {pre inc : Bool} {l : Ast.Expr} {k : ArithKind} {ct ty : QualType} {fe : Bool}
   {p : C.Ptr} {fp : C.Footprint} {m m₁ : C.Mem} {b : C.BlockId} {off : Nat} {kl kc : IntKind} {T : Target}
 
 /-- The arithmetic of `++`/`--`. -/
@@ -446,9 +446,9 @@ structure IncTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (wl 
   nbc : kc ≠ .bool
 
 /-- The redex of `++`/`--`. -/
-abbrev incRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct ty : QualType) (p : C.Ptr) (fp : C.Footprint) :
+abbrev incRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) (fe : Bool) (ty : QualType) (p : C.Ptr) (fp : C.Footprint) :
     C.RExpr :=
-  .op (.incDec pre inc l k ct) ty [.loc p fp]
+  .op (.incDec pre inc l k ct fe) ty [.loc p fp]
 
 /-- The C redex of `++`/`--` is undefined if the load's result has no
 completion. -/
@@ -459,7 +459,7 @@ theorem incDec_wrong (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩) :
-    C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct ty p fp) m := by
+    C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m := by
   subst hT
   refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hl ?_
   · rw [kindR_arith hty.kind]; rfl
@@ -483,10 +483,10 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
     (h : CompStage G ρ n₁ a al (incEr inc n₁ wc sc) x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
     (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
     (ρ'' = ρ' ∧ ∃ v, ValR G ρ' v (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) ∧
-      C.Red ⟨L, A⟩ (incRedex pre inc l k ct ty p fp) m
+      C.Red ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m
         (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩,
           ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false⟩])) m₄) ∨
-      C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct ty p fp) m := by
+      C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m := by
   have hag := compStage_agree h
   have har := incEr_arithR inc n₁ wc sc
   cases h with
