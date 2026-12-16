@@ -1125,16 +1125,24 @@ executables*) passes the linked-image check when the reader
     rules give that address; PR 21's tenth review), and a `PT_PHDR`
     (from which glibc computes the load bias, 0 for `ET_EXEC`) to be that
     table at that address (PR 21's seventh review);
+  - gives `__dso_handle`, whose symbol records size 0, the 8 bytes of
+    the pointer GCC's `crtstuff.c` defines it as (`void *__dso_handle =
+    &__dso_handle;`), where they lie in one section
+    (`ImageCheck.dsoHandleSize`; trusted, as the symbol table's other
+    extents are): the model's footprint then holds that storage, which
+    the environment never allocates over, so a foreign function cannot
+    announce it once the loader has made it read-only (#169's
+    nineteenth review);
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
     stays writable; PR 21's fifth review). The model maps it writable
     and executable as its segments say; the check keeps our pieces,
-    every object (but a PIE's `__dso_handle`, startup metadata whose
-    symbol records no extent, `st_size` 0, when our units do not mention
-    it, so that nothing of ours reaches it; #169's fifteenth review; any
-    other object of size 0 is refused, as a foreign function could
-    return its address as writable storage, #169's eighteenth review) and
+    every object (but a PIE's `__dso_handle`, startup metadata, when our
+    units do not mention it, so that nothing of ours reaches it; #169's
+    fifteenth review; any other object of size 0 is refused, as a foreign
+    function could return its address as writable storage, #169's
+    eighteenth review) and
     all code (any `.text` piece, ours or foreign, and
     any nonempty executable segment: `PROT_READ` removes execute
     permission; an empty one maps nothing, PR 21's tenth review) out

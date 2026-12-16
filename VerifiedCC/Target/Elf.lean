@@ -1334,6 +1334,12 @@ def lookupTableErrors (strs : Section) : R Unit := do
     -- two (it masks indices with it; PR 21's eighth review).
     unless bloom &&& (bloom - 1) == 0 do
       throw (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two")
+    -- glibc skips the filter with `2 * bitmask_nwords` 32-bit words, in
+    -- `Elf32_Word` arithmetic, which wraps to 0 for `2^31` words (C17
+    -- 6.2.5p9): the buckets it reads are then not these (#169's
+    -- nineteenth review).
+    unless bloom < 2 ^ 31 do
+      throw (.dynamic "DT_GNU_HASH: the Bloom filter's word count is 2^31 or more (glibc's 32-bit word arithmetic wraps)")
     for i in List.range nb do
       let v := f.secWord s (16 + 8 * bloom + 4 * i) 4
       unless v == 0 || (off ≤ v && v < off + nc) do throw (.dynamic s!"DT_GNU_HASH: bucket {i} is no hashed symbol")
