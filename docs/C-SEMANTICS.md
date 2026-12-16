@@ -1577,7 +1577,25 @@ undefined or indeterminate, as GCC does on x86-64):
   (*)[2])` read as `int (*)(int, int (*)[*])`. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
-  from its eightbyte, as GCC's is.
+  from its eightbyte, as GCC's is. This is a stopgap: the four cases
+  make `tyCompatIn` stricter than 6.2.7p1 everywhere it is used, so they
+  are also spurious undefined behaviour at linking (`Linked.WF`) and at
+  calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
+  `tyCompatIn` is a follow-up of its own, which then removes
+  `VaInexact`. The four cases:
+  * enumerated types, compared by table index
+    (`VerifiedCCSpec/C/Value.lean:195`, `| .enum a, .enum b => a == b`),
+    not by definition or with their compatible integer type;
+  * union members, compared in order (`compMatch`,
+    `VerifiedCCSpec/C/Value.lean:243`, the `zip` of the members), though
+    a union's may be declared in any order;
+  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:202`,
+    the fallthrough `| _, _ => false`), so `_Atomic int` is not
+    compatible even with itself;
+  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:198`,
+    `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
+    `[*]` length is compatible only with itself, not with any length
+    (6.7.6.2p6).
 
 **Refused or limited** for now:
 
