@@ -79,9 +79,9 @@ registers; only the argument registers' numbers double (`6 i + 2`). The
 spill area of `spillAll`, which reserves a slot for every number up to
 the highest one used, grows only when an argument register has the
 highest number (a function with many parameters and few temporaries: six
-unused parameters take it from 18 slots to 33). On main, the pipeline
-runs the register allocator (`Regalloc.unit`) before emission. It
-renames the registers, so this numbering does not reach the frames. -/
+unused parameters take it from 18 slots to 33). The pipeline runs the
+register allocator (`Regalloc.unit`) before emission. It renames the
+registers, so this numbering does not reach the frames. -/
 def tempId : Sty → Nat → Nat
   | .int w s, i => 3 * (9 * i + styCode (.int w s))
   | .ptr, i => 3 * (9 * i + 8)

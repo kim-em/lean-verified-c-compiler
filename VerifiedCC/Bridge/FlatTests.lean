@@ -15,10 +15,12 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * floating arithmetic keeps its operands' order (`farith_noncommutative`,
   and `farith_nan_first`: of two NaNs, the first operand's),
   a conversion to the same format copies every bit (`fconv_same_bits`),
-  one between the formats keeps a NaN's payload (`fconv_nan_payload`),
+  one between the formats keeps a NaN's payload as far as it fits
+  (`fconv_nan_payload`),
   and a floating value crosses the ABI as SSE bits of its width
   (`flt_abi_bits`), also through a call in, its parameter slot and its
-  return (`flt_param_roundtrip`);
+  return (`flt_param_roundtrip`), and through an outbound call with mixed
+  INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -258,12 +260,66 @@ theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1
   refine Star.silent (.instr rfl) ?_
   exact Star.event (.retOut (r := some ⟨.flt .f32, sNaN32⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)) (.refl _)
 
+/-- `double e2(long, double);` -/
+def e2Sig : Sig := ⟨[.int .b64 true, .flt .f64], some (.flt .f64)⟩
+
+def cx : Temp (.flt .f64) := ⟨0⟩
+
+def cBlock : Block :=
+  { params := [],
+    body := [.op (.call (some ⟨_, cx⟩) (.direct ⟨"e2", false⟩) e2Sig
+      [⟨.int .b64 true, .const (w := .b64) (s := true) 5⟩, ⟨.flt .f64, .fconst (f := .f64) 0x7FF4000000000001⟩])],
+    term := .ret (some ⟨_, .temp cx⟩) }
+
+/-- `double c(void) { return e2(5, sNaN); }`, with `e2` external. -/
+def cFun : Func where
+  name := { name := "c" }
+  sig := { params := [], ret := some (.flt .f64) }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, cBlock)]
+
+def unitC : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := []
+  decls := [⟨⟨"e2", false⟩, e2Sig⟩]
+  funcs := [cFun]
+
+def FLC : FlatLayout where
+  symAddr s := if s = ⟨none, "c"⟩ then some 0x1000 else if s = ⟨none, "e2"⟩ then some 0x1030 else none
+  frame s := if s = ⟨none, "c"⟩ then some { size := 16, slotOff := fun _ => none } else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- An outbound call with an INTEGER and an SSE argument, in order and of
+their classes (`.mk 64 5`, then the signalling NaN's bits as `.sse 64`),
+and an SSE result that the caller keeps in its temporary and returns:
+the environment's `.sse 64` bits come back out unchanged (`FVal.abi`,
+`ofAbiRet`, `setDst`). -/
+theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
+    [.callIn 0x1000 [] [], .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001],
+      .extRet (some (.sse 64 0x7FF8000000000042)) [], .retOut (some (.sse 64 0x7FF8000000000042))]
+    (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+    ⟨m1, m1, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  refine Star.event (.call (.external (s := ⟨none, "e2"⟩)
+    (vs := [⟨.int .b64 true, 5⟩, ⟨.flt .f64, 0x7FF4000000000001⟩]) rfl rfl rfl
+    (by intro ds hds d hd _; simp [unitC] at hds; subst hds; simp at hd; subst hd; rfl) rfl)) ?_
+  refine Star.event (.extRet ⟨m1, m1, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩ rfl rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.flt .f64, 0x7FF8000000000042⟩) notInternal_nil rfl rfl
+    (frameMem_refl _ _ _)) (.refl _)
+
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
 
-/-- A conversion between the formats keeps a quiet NaN's payload, as
-`cvtss2sd` and `cvtsd2ss` do: `float` payload `0x123` widens to the
-`double` payload `0x123 << 29` and narrows back (`fconvBits` through
+/-- A conversion between the formats keeps a quiet NaN's payload as far
+as it fits, as `cvtss2sd` and `cvtsd2ss` do: `float` payload `0x123`
+widens to the `double` payload `0x123 << 29` and narrows back, while
+narrowing drops the low 29 bits of a `double` payload, so
+`0x7FF8000000000001` narrows to `0x7FC00000` (`fconvBits` through
 `FAct.instr`). -/
 theorem fconv_nan_payload :
     (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
@@ -271,7 +327,10 @@ theorem fconv_nan_payload :
       (fun p => p.1.get (⟨0⟩ : Temp (.flt .f64))) = some 0x7FF8002460000000 ∧
     (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
       (.fconv (⟨0⟩ : Temp (.flt .f32)) (.fconst (f := .f64) 0x7FF8002460000000))).map
-      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7FC00123 := by decide +kernel
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7FC00123 ∧
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.fconv (⟨0⟩ : Temp (.flt .f32)) (.fconst (f := .f64) 0x7FF8000000000001))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7FC00000 := by decide +kernel
 
 /-- Of two quiet NaNs, flat addition returns the first operand's
 (`addsd` keeps its destination's NaN): either is permitted by the C view,

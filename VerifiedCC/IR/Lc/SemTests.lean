@@ -17,7 +17,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
 * floating: `lc_ftoi_truncates`, `lc_ftoi_range`, `lc_ftoi_f32_u64`, `lc_fcmp_nan`, `lc_fneg_ftruth`,
-  `lc_itof`, `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`,
+  `lc_itof`, `lc_itof_signedness`, `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`,
   `lc_farith_sub`, `lc_farith_nan_choice` (`InstrStep.farith`), `lc_fconv_demote`, `lc_fconv_same_exact`
   (`InstrStep.fconv`);
 * instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
@@ -161,6 +161,16 @@ theorem lc_itof :
       some (.f32 0x4F800000) := by
   decide +kernel
 
+/-- The conversion reads the integer with its signedness: the 64 bits
+`0x8000000000000000` are `-2^63` signed and `2^63` unsigned (C11
+6.3.1.4p2; both exact in `double`). -/
+theorem lc_itof_signedness :
+    (Expr.itof (f := .f64) (Expr.const (s := true) (w := .b64) 0x8000000000000000)).eval ctx ρ₀ =
+      some (.f64 0xC3E0000000000000) ∧
+    (Expr.itof (f := .f64) (Expr.const (s := false) (w := .b64) 0x8000000000000000)).eval ctx ρ₀ =
+      some (.f64 0x43E0000000000000) := by
+  decide +kernel
+
 /-- A floating operation's operand must be of its format: a `float`
 temporary read at `double` has no value. -/
 theorem lc_flt_format :
@@ -199,9 +209,10 @@ theorem lc_fconv_demote (m : Mem) :
   .fconv rfl (.f64f32 (by decide +kernel))
 
 /-- A conversion to the same format copies every bit, a signalling NaN's
-payload included (C11 6.5.4p6: a cast to the same type is the identity;
-FLOATS.md F3, F9): `(double)x` of a signalling NaN is that NaN, not a
-quieted one (`InstrStep.fconv`, as `C.FltConv`). -/
+payload included. C17 does not require this (6.5.4p6 only removes excess
+range and precision); it is the dialect's guarantee (docs/PROFILE.md,
+*NaN results*; FLOATS.md F3, F9): `(double)x` of a signalling NaN is that
+NaN, not a quieted one (`InstrStep.fconv`, as `C.FltConv`). -/
 theorem lc_fconv_same_exact (m : Mem) :
     InstrStep ctx ρ₀ (.fconv (f' := .f64) ⟨0⟩ (cd 0x7FF4000000000001)) m
       (ρ₀.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0x7FF4000000000001)) m ∧

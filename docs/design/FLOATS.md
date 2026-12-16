@@ -871,7 +871,7 @@ Not yet:
   (`Select.tempId`). The other temporaries and the scratch registers
   keep their numbers. The argument registers' numbers double, which
   grows `spillAll`'s area only when an argument register has the
-  highest number. On main, the pipeline runs the register allocator
+  highest number. The pipeline runs the register allocator
   (`Regalloc.unit`) before emission, and it renames the registers.
   Emission refuses a floating signature, because it passes everything
   in the INTEGER registers. `unitChecks` checks defined functions and
