@@ -699,14 +699,36 @@ try:
     with open(os.path.join(trepo, "real", "In.lean"), "w", encoding="utf-8") as f:
         f.write("def via := 1\n")
     os.symlink("real", os.path.join(trepo, "LD"))
+    with open(os.path.join(trepo, "c\rr.lean"), "w", encoding="utf-8") as f:
+        f.write("def cr := 1\n")
     subprocess.run(["git", "init", "-q", trepo], check=True, env=genv)
-    g(trepo, "add", "real/In.lean", "LD")
+    g(trepo, "add", "real/In.lean", "LD", "c\rr.lean")
+    tlist = mc.copied_files(trepo, env=genv)
+    check("copied_files: a path with a carriage return is listed exactly", "c\rr.lean" in tlist)
+    # An archive extracted in an ignored directory of a checkout is no
+    # checkout of its own: its files are read as they are.
+    inner = os.path.join(trepo, "ign")
+    os.makedirs(inner)
+    with open(os.path.join(trepo, ".gitignore"), "w", encoding="utf-8") as f:
+        f.write("ign/\n")
+    check("copied_files: a tree inside another checkout, not its top, is no checkout (None)",
+          mc.copied_files(inner, env=genv) is None and mc.copied_files(trepo, env=genv) is not None)
     terrs = mc.hunk_errors(trepo, [pm("linked-dir", "LD/In.lean", ("def via := 1", "")),
                                    pm("real", "real/In.lean", ("def via := 1", ""))],
                            source=mc.pinned_source({}, {}, set(), copied=mc.copied_files(trepo, env=genv)))
     check("pinned_source: with the copied files, a file under a tracked directory link is missing, as in the run",
           any(e.startswith("linked-dir:") and "no file" in e for e in terrs)
           and not any(e.startswith("real:") for e in terrs))
+    # A checkout whose files Git cannot list (a corrupt index) stops,
+    # rather than falling back to the files as they are.
+    with open(os.path.join(trepo, ".git", "index"), "wb") as f:
+        f.write(b"corrupt")
+    try:
+        mc.copied_files(trepo, env=genv)
+        corrupt_stops = False
+    except SystemExit:
+        corrupt_stops = True
+    check("copied_files: a checkout whose index is corrupt stops the check", corrupt_stops)
     # A package directory that cannot be reached is reported, not skipped.
     locked = os.path.join(work, "locked")
     os.makedirs(os.path.join(locked, ".lake", "packages", "L"))
@@ -719,7 +741,8 @@ try:
                   any(e.startswith("locked:") and "cannot be reached" in e for e in lerrs) and lsk == {})
     finally:
         os.chmod(os.path.join(locked, ".lake", "packages"), 0o755)
-    head_after = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, env=genv)
+    head_after = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                env=mc.git_env())
     check("pinned_source: the fixtures leave the repository's HEAD as it was",
           head_after.returncode == head_before.returncode and head_after.stdout == head_before.stdout)
 
@@ -776,7 +799,7 @@ try:
     skipped, unpinned = {}, set()
     # Without a Git checkout (an extracted archive), the repository's files
     # are read as they are, and said so.
-    rcopied = mc.copied_files(ROOT, strict=False)
+    rcopied = mc.copied_files(ROOT)
     drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped, unpinned, copied=rcopied))
     skipped_ids = {m["id"] for m in mc.MUTATIONS if m["file"] in skipped}
     drift = [e for e in drift if e.split(":", 1)[0] not in skipped_ids]  # read as empty: not checked
@@ -788,7 +811,7 @@ try:
     check(f"hunk_errors: every mutation's hunks apply ({len(mc.MUTATIONS)} mutations, {npkg} in packages at their "
           f"pins; files skipped: {', '.join(f'{f} ({r})' for f, r in sorted(skipped.items())) or 'none'}"
           f"{'; no Git checkout, so the files as they are, not the scratch copy' if rcopied is None else ''})",
-          drift == [])
+          drift == [] and not unpinned)
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

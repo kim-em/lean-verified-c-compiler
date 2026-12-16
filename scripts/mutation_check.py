@@ -5626,19 +5626,21 @@ def copy_private(src, dst):
                 raise CopyError(f"{os.path.join(d, n)} is still a symlink after copying {src}")
 
 
-def copied_files(root, env=None, strict=True):
+def copied_files(root, env=None):
     """The working tree's files the scratch copy holds (`make_copy`): those
     `git ls-files` lists (tracked, and untracked but not ignored) that are
     regular files, links to them followed (a tracked link to a directory
     is one entry, not its files, so none is copied). The list is read as
-    bytes and each path decoded as the file system does. If Git cannot
-    list the tree (no checkout, as an extracted archive), exits, or
-    without `strict` gives None."""
+    bytes and each path decoded as the file system does. None if ROOT is
+    not itself the top of a Git checkout (an extracted archive, also one
+    inside another checkout); a checkout whose files Git cannot list
+    (a corrupt index, say) exits."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
+    if top.returncode != 0 or os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n"))) != os.path.realpath(root):
+        return None
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
                        env=env)
     if r.returncode != 0:
-        if not strict:
-            return None
         sys.exit("mutation-check: git ls-files failed:\n" + r.stderr.decode("utf-8", "replace"))
     rels = (os.fsdecode(b) for b in r.stdout.split(b"\0") if b)
     return [rel for rel in rels if os.path.isfile(os.path.join(root, rel))]
@@ -5648,7 +5650,10 @@ def make_copy(dest):
     """Copy the working tree's files (`copied_files`) and `.lake` to
     `dest`, all as private files (copy_private: symlinks are copied
     through, so no build output is shared)."""
-    for rel in copied_files(ROOT):
+    files = copied_files(ROOT)
+    if files is None:
+        sys.exit(f"mutation-check: {ROOT} is not the top of a Git checkout")
+    for rel in files:
         d = os.path.join(dest, os.path.dirname(rel))
         os.makedirs(d, exist_ok=True)
         copy_file(os.path.join(ROOT, rel), os.path.join(dest, rel))
