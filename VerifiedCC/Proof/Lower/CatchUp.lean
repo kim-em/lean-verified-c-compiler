@@ -198,20 +198,21 @@ theorem CUL.op1 {n ty k r₁ p} (hk : CU L a G ρ k m r₁)
 /-- A redex of the slice: either it has no step (undefined), or each of
 its steps gives a value of `r`, keeping the memory. -/
 theorem CU.of_red {x : C.RExpr} {r : Option AExpr} (hs : C.RedInSlice L.target x)
-    (h : ∀ r' m', C.Red ⟨L, a⟩ x m r' m' → m' = m ∧ ∃ v fp, r' = .val v fp ∧ ValR G ρ v r) : CU L a G ρ x m r := by
+    (h : ∀ r' m', C.Red ⟨L, a⟩ x m r' m' → m' = m ∧ ∃ v fp, r' = .val v fp ∧ ValR G ρ v r)
+    (hb : x.isBuiltin = false := by first | rfl | simp_all [VerifiedCC.C.RExpr.isBuiltin]) : CU L a G ρ x m r := by
   by_cases hr : ∃ r' m', C.Red ⟨L, a⟩ x m r' m'
   · obtain ⟨r', m', hr⟩ := hr
     obtain ⟨rfl, v, fp, rfl, hv⟩ := h r' m' hr
-    exact .inl ⟨v, fp, .single (RStep.red hr), hv⟩
+    exact .inl ⟨v, fp, .single (RStep.red hr hb), hv⟩
   · exact .inr ⟨fun x => x, x, m, IsCtx.id, .refl, .inl ⟨hs, hr⟩⟩
 
 theorem CUL.of_red {x : C.RExpr} {p : Expr .ptr} (hs : C.RedInSlice L.target x)
-    (h : ∀ r' m', C.Red ⟨L, a⟩ x m r' m' → m' = m ∧ ∃ q fp, r' = .loc q fp ∧ p.eval G ρ = some (.ptr q)) :
-    CUL L a G ρ x m p := by
+    (h : ∀ r' m', C.Red ⟨L, a⟩ x m r' m' → m' = m ∧ ∃ q fp, r' = .loc q fp ∧ p.eval G ρ = some (.ptr q))
+    (hb : x.isBuiltin = false := by first | rfl | simp_all [VerifiedCC.C.RExpr.isBuiltin]) : CUL L a G ρ x m p := by
   by_cases hr : ∃ r' m', C.Red ⟨L, a⟩ x m r' m'
   · obtain ⟨r', m', hr⟩ := hr
     obtain ⟨rfl, q, fp, rfl, hq⟩ := h r' m' hr
-    exact .inl ⟨q, fp, .single (RStep.red hr), hq⟩
+    exact .inl ⟨q, fp, .single (RStep.red hr hb), hq⟩
   · exact .inr ⟨fun x => x, x, m, IsCtx.id, .refl, .inl ⟨hs, hr⟩⟩
 
 theorem inSlice1 {n ty} {k : C.RExpr} (hk : k.done.isSome) (hn : C.NodeInSlice L.target n ty) :
@@ -220,24 +221,36 @@ theorem inSlice1 {n ty} {k : C.RExpr} (hk : k.done.isSome) (hn : C.NodeInSlice L
 /-- The redex of a node with one value operand. -/
 theorem CU.node1 {n ty k r₁ r} (hn : C.NodeInSlice L.target n ty) (hk : CU L a G ρ k m r₁)
     (h : ∀ v fp r' m', ValR G ρ v r₁ → C.Red ⟨L, a⟩ (.op n ty [.val v fp]) m r' m' →
-      m' = m ∧ ∃ v' fp', r' = .val v' fp' ∧ ValR G ρ v' r) : CU L a G ρ (.op n ty [k]) m r :=
-  CU.op1 hk fun v fp hv => CU.of_red (inSlice1 rfl hn) fun r' m' hr => h v fp r' m' hv hr
+      m' = m ∧ ∃ v' fp', r' = .val v' fp' ∧ ValR G ρ v' r)
+    (hb : ∀ ks, (C.RExpr.op n ty ks).isBuiltin = false := by intro; rfl) :
+    CU L a G ρ (.op n ty [k]) m r :=
+  CU.op1 hk fun v fp hv => CU.of_red (inSlice1 rfl hn) (fun r' m' hr => h v fp r' m' hv hr) (hb _)
 
 theorem CU.node1L {n ty k p r} (hn : C.NodeInSlice L.target n ty) (hk : CUL L a G ρ k m p)
     (h : ∀ q fp r' m', p.eval G ρ = some (.ptr q) → C.Red ⟨L, a⟩ (.op n ty [.loc q fp]) m r' m' →
-      m' = m ∧ ∃ v' fp', r' = .val v' fp' ∧ ValR G ρ v' r) : CU L a G ρ (.op n ty [k]) m r :=
-  CU.op1L hk fun q fp hq => CU.of_red (inSlice1 rfl hn) fun r' m' hr => h q fp r' m' hq hr
+      m' = m ∧ ∃ v' fp', r' = .val v' fp' ∧ ValR G ρ v' r)
+    (hb : ∀ ks, (C.RExpr.op n ty ks).isBuiltin = false := by intro; rfl) :
+    CU L a G ρ (.op n ty [k]) m r :=
+  CU.op1L hk fun q fp hq => CU.of_red (inSlice1 rfl hn) (fun r' m' hr => h q fp r' m' hq hr) (hb _)
 
 theorem CUL.node1 {n ty k r₁ p} (hn : C.NodeInSlice L.target n ty) (hk : CU L a G ρ k m r₁)
     (h : ∀ v fp r' m', ValR G ρ v r₁ → C.Red ⟨L, a⟩ (.op n ty [.val v fp]) m r' m' →
-      m' = m ∧ ∃ q fp', r' = .loc q fp' ∧ p.eval G ρ = some (.ptr q)) : CUL L a G ρ (.op n ty [k]) m p :=
-  CUL.op1 hk fun v fp hv => CUL.of_red (inSlice1 rfl hn) fun r' m' hr => h v fp r' m' hv hr
+      m' = m ∧ ∃ q fp', r' = .loc q fp' ∧ p.eval G ρ = some (.ptr q))
+    (hb : ∀ ks, (C.RExpr.op n ty ks).isBuiltin = false := by intro; rfl) :
+    CUL L a G ρ (.op n ty [k]) m p :=
+  CUL.op1 hk fun v fp hv => CUL.of_red (inSlice1 rfl hn) (fun r' m' hr => h v fp r' m' hv hr) (hb _)
+
+/-- What a non-lvalue adds to its value's footprint (`C.TmpFp`) exists. -/
+theorem tmpFp_exists (cs : Array Composite) (t : CType) : ∃ g, C.TmpFp cs t g :=
+  (Classical.em (C.ArrIn cs t)).elim (fun h => ⟨_, .inl ⟨h, rfl⟩⟩) (fun h => ⟨_, .inr ⟨h, rfl⟩⟩)
 
 /-- The value of a sequenced operator's last operand is its value. -/
 theorem CU.seqd {nd ty fp k r₁ r} (hnd : (∃ c t e, nd = .cond c t e) ∨ ∃ a b, nd = .comma a b)
     (hk : CU L a G ρ k m r₁) (hv : ∀ v, ValR G ρ v r₁ → ValR G ρ v r) : CU L a G ρ (.seqd nd ty fp k) m r := by
   rcases hk with ⟨v, fp', hs, hv'⟩ | hw
-  · exact .inl ⟨v, fp ++ fp', (hs.ctx (IsCtx.seqd nd ty fp)).trans (.single (RStep.red (C.Red.valR hnd))), hv v hv'⟩
+  · obtain ⟨g, hg⟩ := tmpFp_exists (L.comps a.unit) ty.ty
+    exact .inl ⟨v, fp ++ fp' ++ g, (hs.ctx (IsCtx.seqd nd ty fp)).trans (.single (RStep.red (C.Red.valR hnd hg))),
+      hv v hv'⟩
   · exact .inr (hw.ctx (IsCtx.seqd nd ty fp))
 
 /-! ### The nodes -/
@@ -276,6 +289,7 @@ theorem cu_nullPtr {cf fe : Bool} {e ty k r₁} (hn : C.NodeInSlice L.target (.c
     | none, hv => exact fun p h => by rw [hv] at h; cases h
     | some ⟨.int _ _, _⟩, hv => exact hv.2.1
     | some ⟨.ptr, p⟩, _ => exact absurd rfl (hr₁ p)
+    | some ⟨.flt _, _⟩, hv => exact hv.2.1
   refine CU.node1 hn hk fun v _ _ _ hv hr => ?_
   cases hr with
   | conv hc =>
@@ -333,8 +347,8 @@ theorem cu_castPtr {cf fe : Bool} {e ty k p} (hn : C.NodeInSlice L.target (.conv
     | conv hc =>
       cases hc with
       | castPtr => exact ⟨rfl, _, _, rfl, hv⟩
-      | castComp => exact ⟨rfl, _, _, rfl, hv⟩
       | _ => simp_all
+    | castAgg _ hty => rw [hq] at hty; cases hty
 
 /-! ### Inversions -/
 
@@ -502,7 +516,8 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
       (LowR.catchUp hA hb hcb (hseq _ (by simp [seqRest])) (srcT_seqRest ht _ (by simp [seqRest]))))
   | _, _, _, _, _, .unreachable (nm := nm) (fe := fe), _, _, _ => by
     have hk : C.kidsOf (.builtin .unreachable ⟨[]⟩ nm fe) = some [] := rfl
-    exact unfold_cu hk (CU.of_red ⟨by simp, trivial⟩ fun _ _ h => by cases h)
+    exact unfold_cu hk
+      (.inr ⟨fun x => x, _, _, IsCtx.id, .refl, .inl ⟨⟨by simp, trivial⟩, fun ⟨_, _, h⟩ => by cases h⟩⟩)
   | _, _, _, _, _, .load .., hc, _, _ | _, _, _, _, _, .ptrToInt .., hc, _, _
   | _, _, _, _, _, .intToPtr .., hc, _, _ | _, _, _, _, _, .convInt .., hc, _, _
   | _, _, _, _, _, .unary .., hc, _, _ | _, _, _, _, _, .logNot .., hc, _, _
@@ -552,7 +567,7 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
               exact Int.emod_eq_of_lt h0 (by omega)
             rw [this]; exact hvr
           · cases hk₂
-        | intToFlt _ _ _ hdst | fltToFlt _ _ _ hdst | wideToFlt _ _ _ hdst | castComp _ hdst =>
+        | intToFlt _ _ _ hdst | fltToFlt _ _ _ hdst | wideToFlt _ _ _ hdst =>
           simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
         | fltToInt _ _ _ _ _ _ hf | fltToWide _ _ _ _ _ hf => revert hf; cases ‹C.FFmt› <;> simp [C.fltToInt]
         | _ => rcases hkk with h | h <;> cases h

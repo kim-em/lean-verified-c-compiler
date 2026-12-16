@@ -155,7 +155,6 @@ theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
     cases hs; cases hd
     rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
     rw [show fltToInt T .int128 .f64 (.f64 two127d) = none by decide +kernel] at hr; cases hr
-  | castComp hs => cases hs
 
 /-- `(unsigned __int128)-1.0f` and `(unsigned __int128)NAN` have no
 conversion: undefined (6.3.1.4p1, 4p2). -/
@@ -170,7 +169,6 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       cases hs; cases hd
       rw [show fltFmt T .float = some .f32 from rfl] at hf; cases hf
       rw [show fltToInt T .uint128 .f32 (.f32 0xBF800000) = none by decide +kernel] at hr; cases hr
-    | castComp hs => cases hs
   · cases h with
     | fltToFlt _ _ _ hd => cases hd
     | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
@@ -178,7 +176,6 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       cases hs; cases hd
       rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
       rw [show fltToInt T .uint128 .f64 (.f64 SemTestsFloat.qnan64) = none by decide +kernel] at hr; cases hr
-    | castComp hs => cases hs
 
 /-! ### Compound assignment -/
 
@@ -217,7 +214,7 @@ sum is `2^64`, and it converts back to the `__int128` `2^64`, which the
 object then holds (beyond the low 64 bits). -/
 theorem fcompound_int128_step :
     ∃ m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two64d) []]) xObj
-      (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false⟩, ⟨true, 0, 0, 16, false, false⟩])) m' ∧
+      (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false, false⟩, ⟨true, 0, 0, 16, false, false, false⟩])) m' ∧
       ∃ m'', m'.Load (.int 16 true) 16 (.blk 0 0) 0 0 m'' (.int (2 ^ 64)) := by
   refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) load_x
     (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))

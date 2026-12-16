@@ -157,6 +157,8 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [commit_blocks, commit_blocks]; exact hbd) (by rfl)
   | copyZero => exact refl _
+  | farith => exact refl _
+  | fconv => exact refl _
 
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : OwnK m m' := by
   obtain ⟨_, _, _, _, _, he, _, hc⟩ := h
@@ -186,11 +188,14 @@ theorem toAbiRet {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option Abi
   | void => exact refl _
   | val ht => exact ofGrow (CallStep.toAbi_grow ht)
   | missing => exact refl _
+  | missingFlt => exact refl _
 
 theorem ofAbi {m : Mem} {t : Sty} {a : AbiVal} {m' : Mem} {v : Val} (h : OfAbi m t a m' v) : OwnK m m' := by
   cases h with
   | int => exact refl _
   | ptr => exact ofEq rfl rfl
+  | f32 => exact refl _
+  | f64 => exact refl _
 
 theorem ofAbiList {m : Mem} {ts : List Sty} {as : List AbiVal} {m' : Mem} {vs : List Val}
     (h : OfAbiList m ts as m' vs) : OwnK m m' := by

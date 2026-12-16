@@ -64,7 +64,7 @@ def loadAt (p : Ptr) (fp : Footprint) : RExpr := .op (.conv .lvalue aE false fal
 
 /-- The footprint of `a[0]++` (block 0, offset 0): its read and its
 pending update. -/
-def incA0 : Footprint := [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]
+def incA0 : Footprint := [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]
 
 /-- `a[0]` holding 2 (after `a[0]++` from 1 stored) and `a[1]` 0. -/
 def a21 : Mem := mem1 { blk0 8 4 (.object true) .unit none false with
@@ -147,13 +147,22 @@ theorem load_clash_ub :
       cases hl with
       | mk hr _ _ => cases hr with
         | blk => exact hc (by unfold WriteClash Touch.Same; decide)
-    | loadNullptr _ ht => cases ht⟩
+    | loadNullptr _ ht => cases ht
+    | loadAgg _ _ hc => exact nomatch hc⟩
 
 /-- **A character read of a byte of `x` with `x`'s increment pending is
 undefined** (`((unsigned char *)&x)[x++]` with `x` zero; `Touch.Same`:
-a byte access to a byte of the scalar). -/
+a byte access to a byte of the scalar, which the cast's subscript may be:
+`lvRepr`). -/
+def xByteE : Ast.Expr :=
+  let pc : QualType := .mk (.pointer ucharTy) {} none
+  .mk (.deref (.mk (.ptrAdd (.mk (.conv .pointerToPointer
+      (.mk (.addrOf (.mk (.var (.local "x")) intTy .lvalue default)) (.mk (.pointer intTy) {} none) .rvalue default)
+      true false) pc .rvalue default)
+    (.mk (.intConst 0) intTy .rvalue default) 1 false) pc .rvalue default) true) ucharTy .lvalue default
+
 theorem load_byte_clash_ub :
-    ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue (.mk (.var (.local "c")) ucharTy .lvalue default) false false) intTy
+    ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue xByteE false false) intTy
       [.loc (.blk 0 0) incA0]) intObj r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
@@ -163,13 +172,14 @@ theorem load_byte_clash_ub :
     | mk hr _ _ => cases hr with
       | blk => exact hc (by unfold WriteClash Touch.Same; decide)
   | loadNullptr _ ht => cases ht
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- **A `nullptr_t` load clashing with a pending store is undefined**
 (`n[(_Bool)(n[0] = nullptr)]`: the store to `n[0]` is pending, the index
 is 0; `RedUB.nullptrAccess`). -/
 theorem nullptr_load_clash_ub :
     RedUB ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false⟩]]) SemTestsSmallGaps.ptrObj := by
+      [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false, false⟩]]) SemTestsSmallGaps.ptrObj := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
   rintro ⟨r', m', h⟩
   cases h with
@@ -178,14 +188,15 @@ theorem nullptr_load_clash_ub :
     | mk hr _ _ => cases hr with
       | blk => exact hc (by unfold WriteClash Touch.Same; decide)
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- **A volatile load clashing with a pending write is undefined**
 (`v[v[1]++ - 6]` with `v[1]` seven, for `volatile int v[2]`: the outer read
 of `v[1]`, at offset 4, against the pending update of `v[1]` in the
 footprint; `Step.volUB`). -/
 theorem vol_load_clash_ub :
-    VolRedex T (vLoad [⟨true, 0, 4, 4, false, false⟩]) ∧
-      ¬ ∃ ev r' m', VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, false, false⟩]) v7 ev r' m' := by
+    VolRedex T (vLoad [⟨true, 0, 4, 4, false, false, false⟩]) ∧
+      ¬ ∃ ev r' m', VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, false, false, false⟩]) v7 ev r' m' := by
   refine ⟨⟨rfl, rfl⟩, ?_⟩
   rintro ⟨ev, r', m', h⟩
   cases h with
@@ -298,16 +309,17 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       Step L2 E log (.expr (derefE (.blk 0 0) incA0) c k actA stk m₂) none
         (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₂) ∧
       Step L2 E log (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₂) none .wrong := by
-  refine ⟨_, _, .exprStep (nc_wrap nc_inc) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
+  refine ⟨_, _, .exprStep (nc_wrap nc_inc)
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
       (.incDec (pre := false) (inc := true) (r := 1) (c := .int 4 true) (al := 4) (b := 0) (off := 0) (kl := .int)
         (kc := .int) rfl rfl rfl rfl rfl
         (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) rfl
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl rfl rfl)
         (by simp [WriteClash])),
-    .exprStep (nc_wrap nc_val) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+    .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrAdd (noConflict_nil_left _) ?_),
-    .exprStep (nc_one (nc_one nc_val)) (.kid (i := 0) rfl .here) .deref, ?_⟩
+    .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref, ?_⟩
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · refine .exprUB (r' := loadAt (.blk 0 0) incA0) (e' := loadAt (.blk 0 0) incA0) .here
       ⟨by simp [RExpr.done], rfl, rfl⟩ ?_
@@ -319,6 +331,7 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       | mk hr _ _ => cases hr with
         | blk => exact hc (by unfold WriteClash Touch.Same; decide)
     | loadNullptr _ ht => cases ht
+    | loadAgg _ _ hc => exact nomatch hc
 
 /-- **`a[(a[0]++, 0)]` with `a[0]` zero, from the increment, is
 defined, and reads 1**: the increment stores 1 (`Red.incDec`), the comma
@@ -343,23 +356,26 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         (.expr (.val (.int 1) fp) c k actA stk m₃) := by
   refine ⟨_, _, _, _,
     .exprStep (nc_wrap (nc_one nc_inc))
-      (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here))))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here)))))
       (.incDec (pre := false) (inc := true) (r := 1) (c := .int 4 true) (al := 4) (b := 0) (off := 0) (kl := .int)
         (kc := .int) rfl rfl rfl rfl rfl
         (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
           (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) rfl
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl rfl rfl)
         (by simp [WriteClash])),
-    .exprStep (nc_wrap (nc_one nc_val)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
+    .exprStep (nc_wrap (nc_one nc_val))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
       (.commaL rfl),
-    .exprStep (nc_wrap (nc_seqd nc_src)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.seqd .here))))
+    .exprStep (nc_wrap (nc_seqd nc_src))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.seqd .here)))))
       .intConst,
-    .exprStep (nc_wrap (nc_seqd nc_val)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
-      (.valR (.inr ⟨_, _, rfl⟩)),
-    .exprStep (nc_wrap nc_val) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+    .exprStep (nc_wrap (nc_seqd nc_val))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))))
+      (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)),
+    .exprStep (nc_wrap nc_val) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
-    .exprStep (nc_one (nc_one nc_val)) (.kid (i := 0) rfl .here) .deref,
-    .exprStep (nc_one nc_loc) .here
+    .exprStep (nc_one (nc_one nc_val)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
+    .exprStep (nc_one nc_loc) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) rfl rfl
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl
           (.int (ints := [1, 0, 0, 0]) (exposeInts _ [1, 0, 0, 0]) rfl))
@@ -382,7 +398,7 @@ theorem bfClash_read (fp : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : N
 one, the index is 1 and the load reads `a[1]` (offset 4), which the
 increment of `a[0]` does not touch. -/
 theorem load_other_elem_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 4) incA0) a21 (.val (.int 0) (incA0 ++ [⟨false, 0, 4, 4, false, false⟩])) m' :=
+    ∃ m', Red ctxA (loadAt (.blk 0 4) incA0) a21 (.val (.int 0) (incA0 ++ [⟨false, 0, 4, 4, false, false, false⟩])) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
@@ -391,8 +407,8 @@ theorem load_other_elem_ok :
 /-- **`a[i++]` is defined**: the increment is to `i` (block 1), the load
 of `a[0]` (block 0). -/
 theorem load_other_object_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 0) [⟨false, 1, 0, 4, false, false⟩, ⟨true, 1, 0, 4, false, false⟩]) intObj
-      (.val (.int 0) [⟨false, 1, 0, 4, false, false⟩, ⟨true, 1, 0, 4, false, false⟩, ⟨false, 0, 0, 4, false, false⟩]) m' :=
+    ∃ m', Red ctxA (loadAt (.blk 0 0) [⟨false, 1, 0, 4, false, false, false⟩, ⟨true, 1, 0, 4, false, false, false⟩]) intObj
+      (.val (.int 0) [⟨false, 1, 0, 4, false, false, false⟩, ⟨true, 1, 0, 4, false, false, false⟩, ⟨false, 0, 0, 4, false, false, false⟩]) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
@@ -403,7 +419,7 @@ theorem load_other_object_ok :
 index's value, hence before the load. -/
 theorem load_settled_ok :
     ∃ m', Red ctxA (loadAt (.blk 0 0) incA0.settle) intObj
-      (.val (.int 0) (incA0.settle ++ [⟨false, 0, 0, 4, false, false⟩])) m' :=
+      (.val (.int 0) (incA0.settle ++ [⟨false, 0, 0, 4, false, false, false⟩])) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
@@ -416,8 +432,8 @@ comma's value), so the load's designator `a[a[0]]` has only the read of
 `a[0]` in its footprint, and the load of `a[1]` (after the increment
 from 0) steps. -/
 theorem load_after_comma_ok :
-    ∃ m', Red ctxA (loadAt (.blk 0 4) [⟨false, 0, 0, 4, false, false⟩]) intObj
-      (.val (.int 0) [⟨false, 0, 0, 4, false, false⟩, ⟨false, 0, 4, 4, false, false⟩]) m' :=
+    ∃ m', Red ctxA (loadAt (.blk 0 4) [⟨false, 0, 0, 4, false, false, false⟩]) intObj
+      (.val (.int 0) [⟨false, 0, 0, 4, false, false, false⟩, ⟨false, 0, 4, 4, false, false, false⟩]) m' :=
   ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
     (.mk (resolveAt _ 4 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
       (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl))
@@ -427,8 +443,8 @@ theorem load_after_comma_ok :
 (`n[((n[0] = nullptr), 0)]`). -/
 theorem nullptr_load_settled_ok :
     Red ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 8, true, false⟩]]) SemTestsSmallGaps.ptrObj
-      (.val (.int 0) [⟨true, 0, 0, 8, true, false⟩, ⟨false, 0, 0, 8, false, false⟩])
+      [.loc (.blk 0 0) [⟨true, 0, 0, 8, true, false, false⟩]]) SemTestsSmallGaps.ptrObj
+      (.val (.int 0) [⟨true, 0, 0, 8, true, false, false⟩, ⟨false, 0, 0, 8, false, false, false⟩])
       (SemTestsSmallGaps.ptrObj.commit (.blk 0 0) true) := by
   refine .loadNullptr rfl rfl (.mk (blk := SemTestsSmallGaps.B0) (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
@@ -439,8 +455,8 @@ theorem nullptr_load_settled_ok :
 1)]`, the update of `v[1]` settled): it reads 7, the value `v[1]` holds
 in the fixture. -/
 theorem vol_load_settled_ok :
-    VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, true, false⟩]) v7 (.vol false 20 (.mk 32 7))
-      (.val (.int 7) [⟨true, 0, 4, 4, true, false⟩, ⟨false, 0, 4, 4, false, false⟩]) v7 :=
+    VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, true, false, false⟩]) v7 (.vol false 20 (.mk 32 7))
+      (.val (.int 7) [⟨true, 0, 4, 4, true, false, false⟩, ⟨false, 0, 4, 4, false, false, false⟩]) v7 :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl SemTestsVolatile.decode7)
     (by simp [WriteClash]) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)

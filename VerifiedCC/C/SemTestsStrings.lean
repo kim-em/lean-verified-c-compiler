@@ -253,7 +253,7 @@ def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
     addr := none, exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit }
 
-def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1 }
+def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
     (b = 0 ∧ blk = bP) ∨ (b = 1 ∧ blk = bS) := by
@@ -284,7 +284,7 @@ theorem str_startup_witness : InitMem LS mS := by
   have hd : LS.objDefs ⟨some 0, "p"⟩ = [(0, gP .internal)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩⟩
+    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
@@ -366,7 +366,7 @@ def bPX : Block := { bP with shared := true, exposed := true, addr := some 16 }
 /-- The literal, shared, exposed and revealed at 32. -/
 def bSX : Block := { bS with shared := true, exposed := true, addr := some 32 }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1 }
+def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
     (b = 0 ∧ blk = bPX) ∨ (b = 1 ∧ blk = bSX) := by
@@ -397,7 +397,7 @@ theorem str_exported_witness : InitMem LX mX := by
   have hd : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩⟩
+    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
@@ -467,7 +467,7 @@ def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
     exposed := false, born := 0, died := none, shared := false, kind := .object false, owner := .unit }
 
-def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1 }
+def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **`"x" == "x"` is 0** (the semantics' choice within C11 6.4.5p7, which
 leaves it unspecified whether such arrays are distinct): the two
@@ -574,7 +574,7 @@ theorem str_lit_designates (m : Mem) : Red (staticCtx LS 0) (.src litE) m (.loc 
 
 /-- `"hi"[1]`: the read of `char` at offset 1 of the literal is `i`. -/
 theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false)
-    cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false⟩]) m' :=
+    cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false, false⟩]) m' :=
   ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp [WriteClash])⟩
@@ -639,7 +639,7 @@ def blkL : Block :=
   { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
     died := none }
 
-def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1 }
+def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The state before the string step `st` of the object of type `ty`. -/
 def initSt (ty : QualType) (st : InitStep) (k : Cont) (a : Act) : State :=
@@ -755,7 +755,7 @@ def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
     alive := true, addr := none, exposed := false, born := 0, died := none }
 
-def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1 }
+def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `x.s = "ab"` in `struct S x = { 1, "ab" };`: the units at the member's
 offset 4, the member `a` (bytes 0 to 3) unchanged. -/

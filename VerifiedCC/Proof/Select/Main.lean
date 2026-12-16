@@ -4,7 +4,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Proof.Select.Instr
-import VerifiedCC.Proof.Select.Tiles
 import VerifiedCC.Proof.Select.Correct
 
 /-!
@@ -23,22 +22,30 @@ Proved:
   (select g).Ok` (`Proof/Select/Ok.lean`). `ShapeExtra` is what `Cfg.Ok`
   does not state: distinct block parameters, declared slot references in
   expressions, distinct function names.
-* `selExpr_correct`: every expression tile computes its expression's flat
-  value (`flatVal`), writing only its scratch registers, without touching
-  memory (`Proof/Select/Expr.lean`).
+* `selExpr_shape`, `exprTile`: whether or not an expression evaluates,
+  its tile's result is of the tiler's shape; where it does, the tile
+  computes its flat value, writing only its scratch registers, without
+  touching memory, for any optional rules (`Proof/Select/Tiler.lean`),
+  from each rule's `ExprSound` (`Proof/Select/Sound.lean` for the
+  baseline rules) and `ScratchSsa` (`Proof/Select/Scratch.lean`).
 * `Expr.flat_eq_flatVal`: lane C's flat evaluation `Expr.feval`, where
   defined, is `flatVal` (`Proof/Select/Flat.lean`).
 * `selInstr_flat`: for every instruction but a call, a flat step
   `Cfg.FAct.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')` is matched
   by its tile, run in a related activation (`ActRel`), to the same memory
-  with registers holding `temps` (`Proof/Select/Tiles.lean`); `ptrDiff`
-  for scales `0 < scale < 2 ^ 63` (`ScaleOk`).
+  with registers holding `temps` (`Proof/Select/Tiler.lean`), from the
+  rule's `InstrSound`, for instructions that are `Rules.Legal` (a
+  `ptrDiff`'s scale in `0 < scale < 2 ^ 63`).
+* `selExpr_in`, `tileInstr_in`: a tile names only its source's slots and
+  symbols, and contains no call (`Proof/Select/Refs.lean`), from each
+  rule's `RefsOk`.
 
-* `Select.correct`: for units `gs` with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`,
+* `Select.correct_with opt`, for any optional rules `opt`, and
+  `Select.correct` (the baseline rules, `opt = []`): for units `gs` with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`,
   a layout with `FL.WF gs`, and an initial flat memory `f₀` that maps the
   stack `[FL.stackLo, FL.top)` (`Bridge.InitRel`'s `stackMapped` gives
   it),
-  `Sem.Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
+  `Sem.Refines (Mx.lts (gs.map (selectWith opt)) FL) (Mx.init FL f₀)
     (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`
   (`Proof/Select/Correct.lean`), by the backward simulation
   `Select.bsim` with relation `Select.R` (`Proof/Select/Sim.lean`,

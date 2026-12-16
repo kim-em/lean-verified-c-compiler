@@ -18,8 +18,8 @@ mutations:
   `Linked.enumRel`): `enum_match` (the same tag and constants, in any
   order; not other constants, another tag or another compatible type),
   `enumRel_units` (by constants across units, by entry within one);
-* identity casts (6.5.4): `cast_ptr_identity`, `cast_comp_identity`,
-  `cast_comp_void_none` (a `void` operand has no value to cast),
+* identity casts (6.5.4): `cast_ptr_identity`, `cast_comp_no_conv` (a
+  structure's is `Red.castAgg`, `SemTestsStructAbi.cast_agg_identity`),
   `cast_ptr_identity_atomic` (pointers to atomic and complex types),
   `cast_identity_inSlice`;
 * the 128-bit integer types and the floating types (6.3.1.4):
@@ -146,22 +146,13 @@ theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
     .castPtr rfl (.inl (by decide +kernel)), by decide +kernel,
     by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, .inl (by decide +kernel)⟩⟩)))))⟩
 
-/-- GNU's cast of a structure to its own type is the structure's value
-(GCC's manual, *Cast to a Union Type*, for a union; a structure the
-same), unchanged. -/
-theorem cast_comp_identity (m : Mem) (v : Val) (hv : v ≠ .void) :
-    Conv T m .cast (.composite 0) (.composite 0) v m v :=
-  .castComp rfl rfl hv
-
-/-- A `void` value is no structure's value: it has no cast to one. -/
-theorem cast_comp_void_none (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.composite 0) (.composite 0) .void m' v := by
+/-- No value conversion casts a structure to its own type: GNU's cast of
+one (GCC's manual, *Cast to a Union Type*) is `Red.castAgg`, which gives
+its footprint the mark of a temporary when it has an array part. -/
+theorem cast_comp_no_conv (m m' : Mem) (v v' : Val) :
+    ¬ Conv T m .cast (.composite 0) (.composite 0) v m' v' := by
   intro h
-  cases h with
-  | castComp _ _ hv => exact hv rfl
-  | fltToInt _ h => cases h
-  | fltToFlt _ h => cases h
-  | fltToWide _ h => cases h
+  cases h <;> simp_all
 
 /-- Both casts are in the slice; a cast of a pointer to an incompatible
 pointer type is a `pointerToPointer` conversion, not an identity cast. -/
@@ -206,7 +197,6 @@ theorem flt_toWide (m m' : Mem) (r : Val) :
     have : fltToInt T .uint128 .f64 (.f64 SemTestsFloat.e300) = none := by decide +kernel
     rw [this] at hr; cases hr
   | fltToFlt _ _ _ hd => cases hd
-  | castComp hs => cases hs
 
 /-! ### `nullptr_t` -/
 
@@ -236,7 +226,7 @@ theorem exposeZeros (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.ma
 of a pointer's size in the footprint: its bytes, read as an unsigned
 integer, are zero. -/
 theorem nullptr_load :
-    Red ctxA npLoad ptrObj (.val (.int 0) [⟨false, 0, 0, 8, false, false⟩]) (ptrObj.commit (.blk 0 0) true) := by
+    Red ctxA npLoad ptrObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false⟩]) (ptrObj.commit (.blk 0 0) true) := by
   refine .loadNullptr rfl rfl (.mk (blk := B0) (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
   exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
@@ -249,7 +239,7 @@ def nullFragObj : Mem := mem1 { B0 with contents := fun i => .frag (.addr 0) i }
 /-- A stored null pointer represents `nullptr` too: its bytes are zero by
 value (C23 7.21.2). -/
 theorem nullptr_load_frag :
-    ∃ m', Red ctxA npLoad nullFragObj (.val (.int 0) [⟨false, 0, 0, 8, false, false⟩]) m' := by
+    ∃ m', Red ctxA npLoad nullFragObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false⟩]) m' := by
   refine ⟨nullFragObj.commit (.blk 0 0) true, .loadNullptr rfl rfl (.mk (blk := { B0 with contents := fun i => .frag (.addr 0) i })
     (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])⟩
   have he : ∀ m : Mem, ∀ l : List Nat, Mem.ExposeFrags m (l.map fun i => .frag (.addr 0) i) m := by
@@ -280,6 +270,7 @@ theorem nullptr_load_bad_rep_ub : RedUB ctxA npLoad badObj := by
         | int _ hi => cases (hbs _).symm.trans hi; revert hv; decide
         | indet _ _ _ hi => cases (hbs _).symm.trans hi
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- Reading an uninitialised `nullptr_t` object is undefined (C23
 7.21.2p3: no null pointer's representation). -/
@@ -300,6 +291,7 @@ theorem nullptr_load_undef_ub : RedUB ctxA npLoad (mem1 (blk0 8 8 (.object true)
         | int _ hi => cases (hbs _).symm.trans hi
         | indet => split at hv <;> cases hv
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 theorem exposeFrags_noFrag {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m bs m')
     (hb : bs.all (fun b => match b with | .frag .. => false | _ => true) = true) : m' = m := by
@@ -317,7 +309,7 @@ def pBlk0 : Block :=
 
 def pmem : Mem :=
   { blocks := fun b => if b = 0 then some pBlk0 else if b = 1 then some SemTestsVolatile.bBlk1 else none,
-    next := 2, clock := 1 }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `pmem` with block 1 placed at `a`. -/
 def pmemAt (a : Nat) : Mem := pmem.update 1 { SemTestsVolatile.bBlk1 with addr := some a }
@@ -374,6 +366,7 @@ theorem nullptr_load_no_step_1001 : ¬ ∃ r' m', Red ctxA npLoad (pmemAt 0x1001
         | int he hi => rw [pmem_bytes _ _ he] at hi; cases hi; revert hv; decide
         | indet _ _ he hi => rw [pmem_bytes _ _ he] at hi; cases hi
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- **So reading it is undefined** (C23 7.21.2p3), though the placement
 of block 1 at `0x1000` would make the byte zero: the placement is not
@@ -391,6 +384,7 @@ theorem nullptr_load_dead_ub : RedUB ctxA npLoad deadObj := by
     | mk hr => cases hr with
       | blk hb ha => simp only [deadObj, mem1] at hb; cases hb; cases ha
   | load _ hacc => cases hacc
+  | loadAgg _ _ hc => exact nomatch hc
 
 /-- `(_Bool)nullptr` is 0 and `(nullptr_t)0` is `nullptr` (C23 6.3.1.2,
 6.3.2.4); both conversions are in the slice, so a missing value (`.void`,
@@ -411,7 +405,7 @@ theorem nullptr_conv_void_none (m m' : Mem) (v : Val) :
 their value is `nullptr`. -/
 theorem nullptr_assign (v : Val) (hv : v = .int 0 ∨ v = .ptr (.addr 0)) :
     ∃ m', Red ctxA (.op (.assign npVar npE) npTy [.loc (.blk 0 0) [], .val v []]) ptrObj
-      (.val (.int 0) [⟨true, 0, 0, 8, false, false⟩]) m' ∧
+      (.val (.int 0) [⟨true, 0, 0, 8, false, false, false⟩]) m' ∧
       ∀ i < 8, (m'.blocks 0).map (·.contents i) = some (.frag (.addr 0) i) := by
   refine ⟨_, .assignNullptr rfl rfl (by rcases hv with rfl | rfl <;> trivial) (noConflict_nil_left _)
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl) ?_, ?_⟩
@@ -488,7 +482,7 @@ theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map
 /-- `_Bool b = 0; b += p;` (GNU: `b = (_Bool)(b + p)`): `p + 0`, a
 pointer to a live object, is true, so `b` becomes 1 (6.3.1.2). -/
 theorem intPtrAdd_step :
-    ∃ m', Red ctxA (ipaR (.blk 0 4)) ptrObj (.val (.int 1) [⟨false, 0, 0, 1, false, false⟩, ⟨true, 0, 0, 1, false, false⟩]) m' := by
+    ∃ m', Red ctxA (ipaR (.blk 0 4)) ptrObj (.val (.int 1) [⟨false, 0, 0, 1, false, false, false⟩, ⟨true, 0, 0, 1, false, false, false⟩]) m' := by
   refine ⟨_, .intPtrAdd (x := 0) (c := .bool) (al := 1) (b := 0) (off := 0) (m₁ := ptrObj.commit (.blk 0 0) true)
     (m₂ := (ptrObj.commit (.blk 0 0) true).commitAdd (.blk 0 4) ((0 : Int) * ((4 : Nat) : Int))) rfl rfl (compoundNC_nil_right _ _)
     (.mk (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _))) rfl
@@ -516,7 +510,7 @@ def lObj' : Mem := lObj.update 0 { lBlk with exposed := true }
 at 4096: `p + 1` is at 4108, and `i` becomes 4108 (`pointerToInt`). -/
 theorem intPtrAdd_long :
     ∃ m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) []])
-      lObj (.val (.int 4108) [⟨false, 0, 0, 8, false, false⟩, ⟨true, 0, 0, 8, false, false⟩]) m' := by
+      lObj (.val (.int 4108) [⟨false, 0, 0, 8, false, false, false⟩, ⟨true, 0, 0, 8, false, false, false⟩]) m' := by
   apply Exists.intro
   apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
     rfl rfl (compoundNC_nil_right _ _)
@@ -541,9 +535,9 @@ of `i` that `+=` makes (6.5.2.2p10, 6.5.16.2p3). The compound assignment
 is defined, and `i` becomes 4108. -/
 theorem intPtrAdd_after_call :
     ∃ m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
-        [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, true⟩]])
-      lObj (.val (.int 4108) [⟨true, 0, 0, 8, true, true⟩, ⟨false, 0, 0, 8, false, false⟩,
-        ⟨true, 0, 0, 8, false, false⟩]) m' := by
+        [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, true, false⟩]])
+      lObj (.val (.int 4108) [⟨true, 0, 0, 8, true, true, false⟩, ⟨false, 0, 0, 8, false, false, false⟩,
+        ⟨true, 0, 0, 8, false, false, false⟩]) m' := by
   apply Exists.intro
   apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
     rfl rfl ⟨noConflict_nil_left _, by rintro ⟨x, -, y, hy, -⟩; simp at hy⟩
@@ -653,7 +647,7 @@ comma, but the read of `i` that `+=` makes is unsequenced with it (C11
 6.5p2): no step. -/
 theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
-      [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, false⟩]]) lObj r' m' := by
+      [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, false, false⟩]]) lObj r' m' := by
   intro h
   cases h with
   | intPtrAdd _ hacc hnc hl =>
@@ -766,7 +760,7 @@ theorem rVar_temp : actR.rangeTemp "__range.0" = true ∧ actX.rangeTemp "x" = f
 theorem range_temp_first (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) none
       (.expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy [.store #[.element 1] rGet] k) actR stk m) :=
-  .initStore (i := 0) rfl rfl (fun h => by simp [hasVolatile, intTy] at h) (fun _ h => by simp at h)
+  .initStore (i := 0) rfl rfl (fun _ h => nomatch h) (fun _ _ h => by simp at h) (fun _ h => by simp at h)
 
 /-- A step that reads the temporary may not run before the one that sets
 it: GCC evaluates the value once, before its stores. -/
@@ -777,7 +771,7 @@ theorem range_temp_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
   generalize hs : State.expr (.src rGet) (.init 0 4 intTy) (.initRest 0 tableTy [.store #[.element 0] rSet] k) actR
     stk m = s' at h
   cases h with
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi _ _ hord =>
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi _ _ _ hord =>
     match i, hi with
     | 0, hi => cases hi; cases hs
     | 1, hi => cases hi; exact absurd (hord _ (List.mem_singleton_self _)) (by decide +kernel)
@@ -810,8 +804,12 @@ theorem range_temps_independent (E : EnvSpec) (k : Cont) (stk : List Frame) (m :
       (.expr (.src rSet1) (.init 0 8 intTy)
         (.initRest 0 tableTy [.store #[.element 0] rSet, .store #[.element 1] rGet, .store #[.element 3] rGet1] k)
         actR2 stk m) :=
-  ⟨by decide +kernel, .initStore (i := 2) rfl rfl (fun h => by simp [hasVolatile, intTy] at h)
-    (by decide +kernel)⟩
+  ⟨by decide +kernel, .initStore (i := 2) rfl rfl (fun _ h => nomatch h) (fun h => absurd h (by
+    rintro (h | ⟨_, _, _, _, _, he, hs, hc, -⟩)
+    · exact absurd h (by decide +kernel)
+    · cases he
+      rw [show subobject L2.target (L2.comps actR2.unit) tableTy [.element 2] = some (8, intTy) from rfl] at hs
+      cases hs; cases hc)) (by decide +kernel)⟩
 
 /-! ### `#pragma` -/
 

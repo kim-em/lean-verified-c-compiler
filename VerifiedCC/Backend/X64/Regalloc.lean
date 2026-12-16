@@ -39,9 +39,9 @@ executes them. `Proof/Alloc/` proves that the renaming by a
 colouring with `Respects` refines the input (`Alloc.correct`).
 
 The pass runs in `compileUnit`, between selection and emission
-(`Backend.x64.emit`), which then places colour `k` in spill slot `k`
-with `spillAll`, an injective assignment (`Assignment.Valid` as it
-stands). `Main.Chain.refines` composes `Alloc.correct` between emission's
+(`Backend.x64.emit`), which then places the colours with `place`
+(`Backend/X64/Place.lean`: the heaviest in the callee-saved registers,
+the rest in spill slots), an injective assignment (`place_valid`). `Main.Chain.refines` composes `Alloc.correct` between emission's
 and selection's correctness, and the emission-side lemmas are stated for
 the allocated units (`Proof/Alloc/Keep.lean`: allocation keeps `Mx.Ok`,
 emission's checks and the units' symbols).

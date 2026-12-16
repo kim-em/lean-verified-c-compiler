@@ -62,7 +62,7 @@ theorem filterMap_symbol_sublist : ∀ l : List FunctionDecl,
 /-- The structure and union part of `Slice.check`. -/
 theorem check_comps {p : Program} (h : InSlice p) :
     (checkComps p (fun s => (defsOf p).refs.contains s)).rejections.isEmpty = true := by
-  unfold InSlice check at h
+  unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
   exact h.1.2
 
@@ -244,7 +244,7 @@ theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p
     (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b = true) :
     Typed p := by
   have hnd := fun_symbols_nodup hw
-  unfold Typed Typed.check
+  unfold Typed Typed.check Typed.checkAt
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
   refine ⟨⟨⟨⟨(filterMap_symbol_sublist _).nodup hnd, hnd⟩, ?_⟩, ?_⟩, usedDeclsOk hs⟩
   · intro g hg

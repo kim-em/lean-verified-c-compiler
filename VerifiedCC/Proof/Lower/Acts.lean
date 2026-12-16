@@ -55,6 +55,7 @@ theorem ActIn.bindParams {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L 
   | nil => exact ha
   | cons _ _ _ _ _ ih => exact ih (ha.bind _ _)
   | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih (ha.bind _ _)
+  | consAgg _ _ _ _ _ _ _ _ ih => exact ih (ha.bind _ _)
 
 theorem actIn_start {u sym d body} (h : L.funDefIn u sym = some (d, body)) : ActIn L (Act.start u d body) :=
   ⟨sym, h⟩
@@ -94,8 +95,15 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | block hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       refine ⟨(actIn_start hdef).bindParams hb, fun f hf => ?_⟩
+      simp only [List.mem_cons] at hf
+      rcases hf with rfl | hf
+      · exact hs.1
+      · exact hs.2 f hf
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      have ha := (actIn_start hdef).bindParams hb
+      refine ⟨ha, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
       · exact hs.1
@@ -123,6 +131,8 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
     · exact hs f (List.mem_cons_of_mem _ hf)
   | gotoS _ _ _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
   | switchV _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
+  | stmtExprS _ _ hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
+  | gotoInS _ _ _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
   | asmEnter | asmS0 =>
     intro f hf
     simp only [List.mem_cons] at hf

@@ -11,6 +11,8 @@ import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Subobject
+import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.VolRMW

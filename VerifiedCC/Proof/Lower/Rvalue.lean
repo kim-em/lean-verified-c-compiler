@@ -130,6 +130,7 @@ theorem node_convNull {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
   match r with
   | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
   | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
+  | some ⟨.flt _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
   | none => exact Succ.pure (valOk_ptr h.2 _)
 
 theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
@@ -276,7 +277,7 @@ theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType
   obtain ⟨kb, hkb⟩ := intTy_of hib
   obtain ⟨τ, hτ⟩ := ptr_of hpp
   rw [rvalueNode]
-  case x_1 => intro e he; simp at he
+  case x_2 => intro e he; simp at he
   simp only [hov]
   refine Succ.bind (Q := fun vs => ∃ ea eb ep, vs = [⟨sty (.int ka), ea⟩, ⟨sty (.int kb), eb⟩, ⟨.ptr, ep⟩])
     ?_ fun vs hvs => ?_

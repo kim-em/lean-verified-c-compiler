@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Inv
+import VerifiedCC.Proof.CStep.Alloc
 
 /-!
 # Progress and preservation for expressions
@@ -77,7 +78,14 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
   | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
-  | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr => exact .val
+  | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk
+  | litPick | litZero | litDone => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litStore => exact .val
+  | litZeroSplit | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litPickBF | litZeroBF => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litStoreBF | litBFIndet => exact .val
+  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
+  | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
@@ -94,6 +102,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | stringLit => simp [NotLv] at hr
   | deref => simp [NotLv] at hr
   | member => simp [NotLv] at hr
+  | litStart | litStartAgg | litDone => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
   | logAndL => split <;> trivial
   | logOrL => split <;> trivial
@@ -116,6 +125,22 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | incDec _ _ _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | litStartAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litZero _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litZeroSplit _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litString _ _ _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litStore _ _ _ _ _ hst => exact initialise_pres hst
+  | litStoreBF _ _ _ _ _ hw => exact bfWrite_pres hw
+  | litBFIndet _ _ _ _ _ _ hw => exact bfWrite_pres hw
+  | litZeroBF _ _ _ _ _ hw => exact bfWrite_pres hw
+  | vaStart => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
+  | vaEnd => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
+  | vaCopy _ hg =>
+    exact (vaListGet_pres hg).trans (((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _))
+  | vaArgReg _ _ hg _ _ hl =>
+    exact (vaListGet_pres hg).trans ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ _ _ _ hl =>
+    exact (vaListGet_pres hg).trans ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
     exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
   | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
@@ -131,6 +156,9 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | bfIncDec _ _ _ _ _ _ _ hr _ hw => exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans (bfWrite_pres hw))
   | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw =>
     exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (bfWrite_pres hw))))
+  | loadAgg _ _ _ _ _ hl => exact loadAgg_pres hl
+  | assignAgg _ _ _ _ _ _ _ hs _ _ => exact storeAgg_pres hs
+  | memberVal _ _ _ _ hd => exact decode_pres hd
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses
@@ -235,22 +263,71 @@ theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr :
   | @kid n => cases n <;> simp_all [NotLv]
   | seqd => trivial
 
+theorem plugRed_GR {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : GR L a e) :
+    GR L a r ∧ (GR L a r' → GR L a e') := by
+  unfold PlugRed at h
+  split at h
+  · exact plugRet_GR h he
+  · exact plug_GR h he
+
+theorem plugRed_notLv {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
+    NotLv e' := by
+  unfold PlugRed at h
+  split at h
+  · exact plugRet_notLv h he hr
+  · exact plug_notLv h he hr
+
 /-! ### Progress -/
+
+/-- No definition of the units has a parameter of structure or union
+type. -/
+def ParamsNotComp (L : Linked) : Prop :=
+  ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, ∀ c, q.var.type.ty ≠ .composite c
+
+/-- Nor a call into a function with a structure parameter (`IntVolAgg`). -/
+theorem intVolAgg_none {L : Linked} (hP : ParamsNotComp L) {m : Mem} {kids : List RExpr} : ¬ IntVolAgg L m kids :=
+  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
 
 /-- A call with no floating argument or result is not outside the
 domain. -/
 theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
     (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
+  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
   · rw [CStep.noAbiTy_false (ha x hx)] at h; cases h
   · rw [CStep.noAbiTy_false hr] at h; cases h
+
+-- Varargs.
+/-- Nor, in units with no variadic definition, a variadic call
+(`VaCallOut`). -/
+theorem not_vaCallOut {L : Linked}
+    (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false) {u₀ : Nat} {m : Mem}
+    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} : ¬ VaCallOut L u₀ m args fty kids := by
+  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hv, -⟩
+  rw [hV hd] at hv; cases hv
+/-- Arguments of no structure or union type have no padding layout to
+check (`AggsLaidOut`). -/
+theorem varAggs_args {n : Nat} {args : Array Ast.Expr}
+    (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : ¬ VarAggs n (args.toList.map (·.ty.ty)) := by
+  rintro ⟨t, ht, c, rfl⟩
+  obtain ⟨x, hx, hxt⟩ := List.mem_map.1 (List.mem_of_mem_drop ht)
+  exact h x hx c hxt
+
+theorem extVarAggs_args {L : Linked} {E : EnvSpec} {u₀ : Nat} {m : Mem} {args : Array Ast.Expr} {fty : FunType}
+    {kids : List RExpr} (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : ¬ ExtVarAggs L E u₀ m args fty kids :=
+  fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hv⟩ => varAggs_args h hv
+
+theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.Expr}
+    (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : AggsLaidOut T cs (args.toList.map (·.ty.ty)) := by
+  intro t ht c hc
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.1 ht
+  exact absurd hc (h x hx c)
 
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
     (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
-      isFltTy fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
+      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ isFltTy fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
     ∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []
 
 theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
@@ -284,9 +361,9 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, rfl, ha, hty⟩ | ⟨nm, fe, rfl⟩
+      rcases hn with hn | ⟨f, args, fty, rfl, ha, hac, hty⟩ | ⟨nm, fe, rfl⟩
       · exact .inr (.inl ⟨hall, hn⟩)
-      · exact .inr (.inr (.inl ⟨f, args, fty, ty, kids, rfl, ha, hty, hall⟩))
+      · exact .inr (.inr (.inl ⟨f, args, fty, ty, kids, rfl, ha, hac, hty, hall⟩))
       · exact .inr (.inr (.inr ⟨ty, nm, fe, by rw [htk _ _ rfl]⟩))
     · have : ∃ (i : Nat) (k : RExpr), kids[i]? = some k ∧ k.done = none := by
         apply Classical.byContradiction; intro hne; apply hall; intro k hk
@@ -307,18 +384,21 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {m : Mem} (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    {m : Mem} (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
+    (hP : ParamsNotComp L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
   · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
     exact ⟨_, _, .exprConflictUB hp hk⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
-  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, ha, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩
+  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, ha, hac, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩
   · obtain ⟨e', hp⟩ := hr r''
+    obtain ⟨_, hp⟩ := hp.plugRed
     exact ⟨_, _, .exprStep hx hp hred⟩
   · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ r m r'' m'
     · obtain ⟨r'', m', hred⟩ := hred
       obtain ⟨e', hp⟩ := hr r''
+      obtain ⟨_, hp⟩ := hp.plugRed
       exact ⟨_, _, .exprStep hx hp hred⟩
     · obtain ⟨e', hp⟩ := hr r
       exact ⟨_, _, .exprUB hp hin hred⟩
@@ -326,7 +406,8 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) hall hc⟩
+      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
+        (Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩) hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

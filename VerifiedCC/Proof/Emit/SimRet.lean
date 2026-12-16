@@ -88,8 +88,8 @@ theorem shrink_ne_nil {n : Nat} (h : 0 < n) : shrink n ≠ [] := by
     · simp
   · simp
 
-theorem size_ge16 (f : Mx.Func) : 16 ≤ (Frame.ofFunc f (spillAll f)).size := by
-  have := size_mod16 f (spillAll f); have := size_ge8 f (spillAll f); omega
+theorem size_ge16 (f : Mx.Func) (al : Assignment) : 16 ≤ (Frame.ofFunc f al).size := by
+  have := size_mod16 f al; have := size_ge8 f al; omega
 
 /-! ## The obligations' hypotheses -/
 
@@ -233,9 +233,9 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
   have hbm := block_mem hb
-  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
-  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hfr]; rfl
-  have h16 := size_ge16 a.fn
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hrest.frameOK)
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hfr]; rfl
+  have h16 := size_ge16 a.fn (E.al a.fn)
   -- the return address
   obtain ⟨ra, hra⟩ : ∃ ra, load64 s.data.dmem (a.base - 8) = some ra := by
     cases hrest with
@@ -246,9 +246,8 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
   -- the code
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv b.body.length
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
-  have hcfr : c.toFCtx = fctx a := by rw [← hcdef]; rfl
-  have hcfr' : c.fr = Frame.ofFunc a.fn (spillAll a.fn) := by rw [← hcdef]; rfl
-  have hsaves : c.fr.saves = [] := by rw [hcfr']; exact saves_spillAll a.fn
+  have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
+  have hcfr' : c.fr = Frame.ofFunc a.fn (E.al a.fn) := by rw [← hcdef]; rfl
   rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm, term_retL] at hpl hrun
   rw [sized_append, sized_append] at hpl hrun
   have hplj := hpl.append.1
@@ -258,19 +257,22 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
   generalize hj : E.pl.body a.unit (fidx E a) l b.body.length = j at hplj hrunj
   have hpc : s.pc = E.I.base.exe.addrOf j := by rw [hpc0, ← hj]; rfl
   have hXI : AllI X := by
-    rw [← hXdef, hsaves, List.flatMap_nil, List.nil_append]
-    refine AllI.append ?_ (allI_shrink _)
-    cases v with
-    | none => exact AllI.nil
-    | some p => exact allI_ldV _ _ _
+    rw [← hXdef]
+    refine AllI.append ?_ (AllI.append ?_ (allI_shrink _))
+    · cases v with
+      | none => exact AllI.nil
+      | some p => exact allI_ldV _ _ _
+    · intro d hd
+      obtain ⟨q, -, hq⟩ := List.mem_flatMap.mp hd
+      exact allI_ldRsp _ _ d hq
   have hS : Spans E.I.base (E.I.base.exe.addrOf j) (sized X) :=
     spans_of_allI hP.good hXI hplj.append.1 hrunj.append.1
   obtain ⟨c0, rest, hX⟩ : ∃ c0 rest, sized X = c0 :: rest := by
     cases hx : sized X with
     | nil =>
-      rw [← hXdef, hsaves, List.flatMap_nil, List.nil_append] at hx
+      rw [← hXdef] at hx
       simp only [sized, List.map_eq_nil_iff, List.append_eq_nil_iff] at hx
-      exact absurd hx.2 (shrink_ne_nil (by rw [hcfr']; omega))
+      exact absurd hx.2.2 (shrink_ne_nil (by rw [hcfr']; omega))
     | cons c0 rest => exact ⟨c0, rest, rfl⟩
   have hi0 : ∃ i0, c0.directive = .instr i0 := by
     have : c0 ∈ sized X := by rw [hX]; exact List.mem_cons_self ..
@@ -296,7 +298,8 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
   have hbase8 : 8 ≤ a.base := by have := hin.2.1; omega
   have hspb : a.sp + a.frame.size = a.base := by unfold Mx.Act.sp; have := hin.2.1; omega
   let J : MachineState → Prop := fun t => ∃ d, d.dmem = s.data.dmem ∧ d.df = s.data.df ∧
-    RegsKeep s.data d [.rax, .rsp] ∧ d.regs.get64 .rsp = s.data.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size ∧
+    (∀ r ∈ allocatable, d.regs.get64 r = callerView E a s.data.regs.get64 s.data.dmem r) ∧
+    d.regs.get64 .rsp = s.data.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size ∧
     (v.isSome → d.regs.get64 .rax = x) ∧ t = ⟨d, Int64.ofBitVec (ofBytes bs)⟩
   have hw : SeqWp E.I.base (fun _ => False)
       (JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf (j + 1 + rest.length))
@@ -304,12 +307,49 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       (E.I.base.exe.addrOf j) (c0 :: rest) s.data := by
     rw [← hX, ← hXdef]
     rw [← hX, ← hXdef] at hS
-    refine seq_retL (fun _ => 0) hS hjex (x := x) (fun w r hv => ?_) (by simp [hsaves]) (by simp [hsaves])
-      (by rw [hcfr']; omega) ?_ ?_ fun d h1 h2 h3 h4 h5 h6 => ⟨d, h1, h2, by simpa [hsaves] using h3, h5, h6, rfl⟩
+    refine seq_retL (callerView E a s.data.regs.get64 s.data.dmem) hS hjex (x := x) (fun w r hv => ?_)
+      (fun q hq => ?_) (fun q hq => ?_)
+      (by rw [hcfr']; omega) ?_ ?_ fun d h1 h2 h3 h4 h5 h6 => ⟨d, h1, h2, fun r hr => ?_, h5, h6, rfl⟩
     · rw [hxv w r hv, hcfr]; exact homeVal_of_body ⟨hpc0, hsp, hhomes, hrest⟩ (hvv w r hv)
+    · have := allocatable_not_scratch (saves_allocatable (f := a.fn) (al := E.al a.fn) (by rw [← hcfr']; exact hq))
+      exact ⟨fun e' => this (by rw [e']; simp [scratch]), fun e' => this (by rw [e']; simp [scratch])⟩
+    · obtain ⟨r, o⟩ := q
+      have hq' : (r, o) ∈ (fctx E a).fr.saves := by rw [← hcfr, show c.toFCtx.fr = c.fr from rfl]; exact hq
+      rw [callerView_saved hq']
+      have hb := save_at hq'
+      have hb8 := save_below_ret hq'
+      have L := ofFunc_layout a.fn (E.al a.fn)
+      have := L.edgeEnd; rw [L.edgeBase] at this
+      have haddr : (s.data.regs.get64 .rsp).toNat + c.fr.rspOff o = a.base - o := by
+        rw [hsp, hcfr']; unfold Frame.rspOff; rw [← hsz]; unfold Mx.Act.sp; have := hin.2.1; omega
+      rw [haddr]
+      have hlo : E.I.base.stackLo ≤ a.base - o := by
+        have := hin.1; have := hin.2.1; unfold Mx.Act.sp at *; omega
+      have hhi : a.base - o + 8 ≤ E.I.base.top := by have := hin.2.2.1; omega
+      have hsome : (load64 s.data.dmem (a.base - o)).isSome := by
+        rw [load64_cat8]
+        simp only [Option.isSome_map]
+        exact readBytes_isSome fun i hi' => hi.1.2.1 _ (by omega) (by omega)
+      obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp hsome
+      rw [hy]; rfl
     · rw [hsp, hcfr', ← hsz, hspb]; exact Nat.le_trans hin.2.2.1 hin.2.2.2
     · rw [hsp, hcfr', ← hsz]
       rw [show a.sp + (a.frame.size - 8) = a.base - 8 by omega]; exact hbs
+    · have hcf : c.fr = (fctx E a).fr := by rw [hcfr']; rfl
+      cases hlk : (fctx E a).fr.saves.lookup r with
+      | some o =>
+        have hm := saves_lookup_mem hlk
+        exact h4 (r, o) (by rw [hcf]; exact hm)
+      | none =>
+        unfold callerView; rw [hlk]
+        refine h3 r ?_
+        have := allocatable_not_scratch hr
+        simp only [List.mem_cons, List.mem_map, not_or, not_exists, not_and]
+        refine ⟨fun e' => this (by rw [e']; simp [scratch]), fun e' => this (by rw [e']; simp [scratch]),
+          fun q hq e' => ?_⟩
+        subst e'
+        have := saves_lookup_isSome (y := q.2) (show (q.1, q.2) ∈ (fctx E a).fr.saves by rw [← hcf]; exact hq)
+        rw [hlk] at this; cases this
   have hrsp' : ∀ d : MachineData, d.regs.get64 .rsp = s.data.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size →
       a.base < 2 ^ 64 → (d.regs.get64 .rsp).toNat = a.base := by
     intro d hd hlt
@@ -352,21 +392,17 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       rw [hrsp' d hd4 hlt, hbase, hcsp]
     · intro w r hret; subst hret; simp [retRegs, Mx.Regs.set]
     · intro v' hv' hne
-      apply homeIn_regs (ρ := callerView a s.data.regs.get64 s.data.dmem)
-      rw [hd1]
+      refine homeIn_congr (ρ := callerView E a s.data.regs.get64 s.data.dmem) (M := s.data.dmem)
+        (fun S hS => hd3 S ((hP.valid.of hcok).regs v' hv' S hS)) (fun _ _ _ _ => by rw [hd1]) ?_
       have hrv : retRegs c'.regs (d.regs.get64 .rax) ret v' = c'.regs v' := by
         cases ret with
         | none => rfl
         | some p => obtain ⟨w, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w, r) rfl).symm]
-      show HomeIn (fctx c') _ _ c'.sp v' (retRegs c'.regs (d.regs.get64 .rax) ret v')
+      show HomeIn (fctx E c') _ _ c'.sp v' (retRegs c'.regs (d.regs.get64 .rax) ret v')
       rw [hrv]; exact hh v' hv'
-    · rw [callerView_eq]
-      apply Rest.withRegsHeap
-      rw [callerView_eq, callerView_eq] at hr
-      refine hr.congr (fun y _ => by rw [hd1]) fun r hr' => ?_
-      have := allocatable_not_scratch hr'
-      exact hd3 r (by simp only [scratch, List.mem_cons, List.not_mem_nil, or_false, not_or] at this ⊢
-                      exact ⟨this.1, this.2.2.2.2.2⟩)
+    · apply Rest.withRegsHeap
+      exact hr.congr hP.valid (fun y _ => by rw [hd1])
+        (callerView_congr (fun y _ => by rw [hd1]) fun r hr' _ => hd3 r hr')
   | @env _ _ stk0 ctl' sv ra' w hok' hra' hni hsv hsp' hout hw' hfr hbo hp =>
     have hra0 := hraEq ra' hra'
     have hlt : a.base < 2 ^ 64 := by rw [← hsp']; exact sv.rsp.toNat_lt_size
@@ -374,14 +410,10 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       (oreach_of_seqJump hP.good (c0 :: rest) _ rfl j s hplj hrunj hpc (by rw [hlenX]; exact hw))⟩
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, rfl⟩
     have hdrsp : (d.regs.get64 .rsp).toNat = a.base := hrsp' d hd4 hlt
-    have hsv' := hsv
-    rw [callerView_eq] at hsv'
     have hkeep : ∀ r ∈ allocatable, d.regs.get64 r = savedView sv r := by
       intro r hr'
-      have := allocatable_not_scratch hr'
-      rw [hd3 r (by simp only [scratch, List.mem_cons, List.not_mem_nil, or_false, not_or] at this ⊢
-                    exact ⟨this.1, this.2.2.2.2.2⟩)]
-      exact hsv' r hr'
+      rw [hd3 r hr']
+      exact hsv r hr'
     have hHolds : sv.Holds d.regs := by
       refine ⟨UInt64.toBitVec_inj.mp (hkeep .rbx (by simp [allocatable])),
         UInt64.toBitVec_inj.mp (hkeep .rbp (by simp [allocatable])),

@@ -387,7 +387,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none } }
+def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 def sE : Ast.Expr := ex (.var (.local "s")) s1Ty
@@ -857,7 +857,7 @@ theorem bf_compound_comma_call_ok (E : EnvSpec) (log : List Event) :
       (memB [24]) ∧
     Red X (bfCompE (.val (.int 4) bfWrSeq.settleCall)) (memB [24])
         (.val (.int 7) (bfWrSeq.settleCall ++ bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [24] bfB 7 [0]) := by
-  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)), .valR (.inr ⟨_, _, rfl⟩), ?_⟩
+  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   exact Red.bfCompound (bty := uintTy) (blk := blkB [24]) (v := .int 3) (a := 3) (z := 7) (z' := 7) rfl
     (bfAt 0 1 bfB s1Members[1]! .uint [24] true rfl rfl rfl rfl) rfl rfl
     ⟨by
@@ -1094,9 +1094,10 @@ to the same bit-field conflict; accesses to two bit-fields, even of one
 byte or one memory location (3.14), do not; a write to a byte holding a
 bit-field (a character store) conflicts with an access to it. -/
 
-/-- A character store to byte `j` of block 0, and a character read. -/
-def charW (j : Nat) : Touch := ⟨true, 0, j, 1, false, false⟩
-def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false⟩
+/-- A character store to byte `j` of block 0, and a character read,
+through a pointer (`*(unsigned char *)&s`: `Touch.repr`). -/
+def charW (j : Nat) : Touch := ⟨true, 0, j, 1, false, false, true⟩
+def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false, true⟩
 
 /-- **`(s.a = 1) + s.a` conflicts; `(s.a = 1) + (s.b = 2)` does not**,
 though `a` and `b` share a byte; nor do the one-bit `c` and its
@@ -1208,7 +1209,7 @@ def sVar : LocalVar := { name := "s", type := s1Ty, align := 8, loc := default }
 
 def actS : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[sVar], body := .null },
-    locals := fun x => if x = "s" then some 0 else none }
+    locals := fun x => if x = "s" then some 0 else none, va := none }
 
 /-- The initialiser `2` of `.b = 2`, converted to `unsigned`. -/
 def eB : Ast.Expr := ex (.intConst 2) uintTy
@@ -1387,7 +1388,7 @@ theorem bf_union_store_step (E : EnvSpec) (log : List Event) (k : Cont) :
           match j, hi' with
           | 0, hi' => cases hi'; cases hp''
       | 1, hi => cases hi; cases hp'
-  refine ⟨.exprStep hnc .here
+  refine ⟨.exprStep hnc (.of_plug (by rfl) .here)
     (Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl rfl (by decide) noConflict_nil
       (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)), ?_⟩
   exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))

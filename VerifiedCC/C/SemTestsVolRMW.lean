@@ -58,8 +58,8 @@ def addN : ExprNode := .compoundAssign .add (.signed 32) (lv vintTy) (rv intTy) 
 
 def vadd (y : Int) (loc : Ptr := .blk 0 4) : RExpr := .op addN intTy [.loc loc [], .val (.int y) []]
 
-def rd : Touch := ⟨false, 0, 4, 4, false, false⟩
-def wr : Touch := ⟨true, 0, 4, 4, false, false⟩
+def rd : Touch := ⟨false, 0, 4, 4, false, false, false⟩
+def wr : Touch := ⟨true, 0, 4, 4, false, false, false⟩
 
 def rdEv : Event := .vol false 20 (.mk 32 7)
 
@@ -264,7 +264,7 @@ two events, and its value is the pointer read; `p` then holds the
 advanced pointer, with its provenance (a reload gives `x`'s block). -/
 theorem vol_ptr_postinc_events :
     ∃ m', VolRMW T pinc memP [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)]
-      (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, false⟩, ⟨true, 0, 0, 8, false, false⟩]) m' ∧
+      (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, false, false⟩, ⟨true, 0, 0, 8, false, false, false⟩]) m' ∧
       ∃ m'', m'.Load .ptr 8 (.blk 0 0) 0 0 m'' (.ptr (.blk 1 4)) :=
   ⟨_, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl memP_load
     (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
@@ -276,7 +276,7 @@ theorem vol_ptr_postinc_events :
 reload of `p` gives. -/
 theorem vol_ptr_add_events :
     ∃ m', VolRMW T padd memP [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)]
-      (.val (.ptr (.blk 1 4)) [⟨false, 0, 0, 8, false, false⟩, ⟨true, 0, 0, 8, false, false⟩]) m' ∧
+      (.val (.ptr (.blk 1 4)) [⟨false, 0, 0, 8, false, false, false⟩, ⟨true, 0, 0, 8, false, false, false⟩]) m' ∧
       ∃ m'', m'.Load .ptr 8 (.blk 0 0) 0 0 m'' (.ptr (.blk 1 4)) :=
   ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl
     (compoundNC_of (noConflict_reads _ (by decide))) memP_load
@@ -288,7 +288,7 @@ theorem vol_ptr_add_events :
 /-! ### After a call: `v += f(v = 7)`, `p += f(p = q)` -/
 
 /-- A write to `v` that a call's return settled (`Footprint.settleCall`). -/
-def wrCall : Touch := ⟨true, 0, 4, 4, true, true⟩
+def wrCall : Touch := ⟨true, 0, 4, 4, true, true, false⟩
 
 /-- **`v += f(v = 7)` is defined** (C17 6.5.16.2p3, 6.5.2.2p10), with `f`
 returning 3: the argument's write comes before the call and the
@@ -306,10 +306,10 @@ theorem vol_add_after_call_ok :
 
 /-- **`p += f(p = q)` likewise on a pointer**, with `f` returning 1. -/
 theorem vol_ptr_add_after_call_ok :
-    ∃ m', VolRMW T (.op paddN ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true⟩]]) memP
+    ∃ m', VolRMW T (.op paddN ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true, false⟩]]) memP
       [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)]
-      (.val (.ptr (.blk 1 4)) [⟨true, 0, 0, 8, true, true⟩, ⟨false, 0, 0, 8, false, false⟩,
-        ⟨true, 0, 0, 8, false, false⟩]) m' :=
+      (.val (.ptr (.blk 1 4)) [⟨true, 0, 0, 8, true, true, false⟩, ⟨false, 0, 0, 8, false, false, false⟩,
+        ⟨true, 0, 0, 8, false, false, false⟩]) m' :=
   ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl
     ⟨by rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all,
       by unfold Conflict Touch.Same; decide⟩ memP_load
@@ -322,7 +322,7 @@ theorem vol_ptr_add_after_call_ok :
 `vol_add_after_call_ok` with the write settled by the comma, not a call,
 so it is unsequenced with the read of `v` (C17 6.5p2). -/
 theorem vol_add_comma_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
-    ¬ VolRMW T (.op addN intTy [.loc (.blk 0 4) [], .val (.int 3) [⟨true, 0, 4, 4, true, false⟩]]) (mem 8 seven) evs
+    ¬ VolRMW T (.op addN intTy [.loc (.blk 0 4) [], .val (.int 3) [⟨true, 0, 4, 4, true, false, false⟩]]) (mem 8 seven) evs
       r' m' := by
   intro h
   cases h with
@@ -336,7 +336,7 @@ theorem vol_add_comma_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
 /-- **`p += (p = q, 1)` has no step** likewise, on the memory where
 `vol_ptr_add_after_call_ok` steps. -/
 theorem vol_ptr_add_comma_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
-    ¬ VolRMW T (.op paddN ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false⟩]]) memP evs
+    ¬ VolRMW T (.op paddN ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) memP evs
       r' m' := by
   intro h
   cases h with
@@ -440,6 +440,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     l = none ∧ ∃ ev, s' = .emit [ev] .wrong := by
   cases h with
   | exprStep _ hp hr =>
+    obtain ⟨_, hp⟩ := hp.plug
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hr
     all_goals exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
   | exprUB hp hin =>
@@ -463,6 +464,9 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     | fcompoundBack _ hv =>
       rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
       exact absurd hv (by decide)
+  | exprAggUB hp _ hn _ _ =>
+    rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    simp [AggNodeIn, addN] at hn
   | exprConflictUB hp hk =>
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     obtain ⟨i, j, ki, kj, -, hi, -, x, hx, -⟩ := hk
@@ -476,6 +480,8 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | volUB hp hvr =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [VolRedex, vadd, addN] at hvr
   | callUB hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | stmtExprS _ hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | stmtExprUB _ hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | volRMW _ hp hv =>
     rcases plug_vadd hp.plug with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step
@@ -565,7 +571,7 @@ def wload : RExpr := .op (.conv .lvalue (lv vintTy) false false) intTy [.loc (.b
 
 def vaddW : RExpr := .op addN intTy [.loc (.blk 0 4) [], wload]
 
-def rdW : Touch := ⟨false, 0, 0, 4, false, false⟩
+def rdW : Touch := ⟨false, 0, 0, 4, false, false, false⟩
 
 def wEv : Event := .vol false 16 (.mk 32 0)
 
@@ -679,7 +685,7 @@ with the write (C11 6.5p2). The right increment's write is not made,
 although the same redex at the left position could be (`Plug2`: the
 check is at the position stepped). -/
 
-def wrS : Touch := ⟨true, 0, 4, 4, true, false⟩
+def wrS : Touch := ⟨true, 0, 4, 4, true, false, false⟩
 
 def sharedE : RExpr := .op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), vinc false true]
 
@@ -781,7 +787,7 @@ def derefN : ExprNode := .deref (rv ptrTy) false
 
 def onceE : RExpr := .op addN intTy [.op derefN vintTy [.op pincN0 ptrTy [.loc (.blk 0 0) []]], .val (.int 3) []]
 
-def pTouches : Footprint := [⟨false, 0, 0, 8, false, false⟩, ⟨true, 0, 0, 8, false, false⟩]
+def pTouches : Footprint := [⟨false, 0, 0, 8, false, false, false⟩, ⟨true, 0, 0, 8, false, false, false⟩]
 
 theorem kids_nil_right {k₁ k₂ : RExpr} (h : k₂.touched = []) : ¬ KidsConflict [k₁, k₂] := by
   rintro ⟨i, j, ki, kj, hij, hi, hj, x, hx, y, hy, -⟩
@@ -839,7 +845,7 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
         (.expr (.op addN intTy [.loc (.blk 1 0) pTouches, .val (.int 3) []]) .discard k a [] m₂) ∧
       Step L E log (.expr (.op addN intTy [.loc (.blk 1 0) pTouches, .val (.int 3) []]) .discard k a [] m₂) none
         (.emit [.vol false 32 (.mk 32 0), .vol true 32 (.mk 32 3)]
-          (.expr (.val (.int 3) (pTouches ++ [⟨false, 1, 0, 4, false, false⟩, ⟨true, 1, 0, 4, false, false⟩])) .discard k a stk' m₃)) ∧
+          (.expr (.val (.int 3) (pTouches ++ [⟨false, 1, 0, 4, false, false, false⟩, ⟨true, 1, 0, 4, false, false, false⟩])) .discard k a stk' m₃)) ∧
       ∀ blk', m₂.blocks 0 = some blk' → blk'.contents 0 = .frag (.blk 1 4) 0 := by
   refine ⟨_, _, _, _, .exprStep
       (onceE_no_conflict _ (deref_no_conflict _ (by
@@ -850,12 +856,12 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
           rename_i i _ _
           match i, hi with
           | 0, hi => cases hi; cases hp')))
-      (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+      (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (.ptrIncDec (pre := false) (inc := true) (al := 8) (b := 0) (off := 0) (q' := .blk 1 4) rfl rfl memP_load
         (.blk rfl rfl rfl (by decide) (by decide) (by decide))
         (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)),
     .exprStep (onceE_no_conflict _ (deref_no_conflict _ (fun _ _ _ _ _ h => nomatch h)))
-      (.kid (i := 0) rfl .here) .deref,
+      (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
     .volRMW (onceE_no_conflict _ (fun _ _ _ _ _ h => nomatch h)) .here
       (.compound (c := .int 4 true) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl (compoundNC_of (noConflict_nil_right _))
         (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl
@@ -900,7 +906,7 @@ value:** an 8-bit read of 100, an 8-bit write of 44; the value is 44,
 and the byte holds 44. -/
 theorem vol_uchar_add_events :
     ∃ m', VolRMW T cadd (mem 8 hundred) [.vol false 20 (.mk 8 100), .vol true 20 (.mk 8 44)]
-        (.val (.int 44) [⟨false, 0, 4, 1, false, false⟩, ⟨true, 0, 4, 1, false, false⟩]) m' ∧
+        (.val (.int 44) [⟨false, 0, 4, 1, false, false, false⟩, ⟨true, 0, 4, 1, false, false, false⟩]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 44] := by
   refine ⟨_, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
     (compoundNC_of (noConflict_reads _ (by decide))) (.mk resolveC rfl decode100) (reveal16 (off := 4)) (.int rfl)
