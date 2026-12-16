@@ -156,10 +156,11 @@ theorem frontend_va_start_nonvariadic : True := by
   trivial
 
 /-- **The compiler's intake refuses variadic definitions** (the semantics
-comes first; `Slice.checkFunType`). -/
+comes first; `Slice.checkFunType`): a definition with no call, so that
+the refusal is the definition's. -/
 theorem intake_refuses_variadic : True := by
   run_tac do
-    match parse "int f(int n, ...) { return n; } int g(void) { return f(1, 2); }" with
+    match parse "int f(int n, ...) { return n; }" with
     | .error ids => throwError m!"rejected by the frontend: {ids}"
     | .ok p =>
       let ids := (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)

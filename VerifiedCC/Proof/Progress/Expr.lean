@@ -208,7 +208,7 @@ theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} (hP : Param
 theorem not_vaCallOut {L : Linked} (hP : ParamsNotFlt L) {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false) :
     ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, ⟨x, hx, h⟩ | ⟨q, hq, h⟩⟩
+  rintro ⟨-, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, ⟨x, hx, h⟩ | ⟨q, hq, h⟩⟩
   · rw [ha x hx] at h; cases h
   · rw [hP u sym d body hd q hq] at h; cases h
 

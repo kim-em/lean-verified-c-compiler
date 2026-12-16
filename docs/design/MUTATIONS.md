@@ -2742,3 +2742,5 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-copy-live` | C/Expr | Red.vaCopy: dest is not recorded as initialised | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
 | `va-inexact-union` | C/Varargs | VaInexact: unions not covered | C/SemTestsVarargs `ok_union_ptr` | not measured |
+| `va-inexact-atomic` | C/Varargs | VaInexact: atomic types not covered | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
+| `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `call_va_double_out` | not measured |

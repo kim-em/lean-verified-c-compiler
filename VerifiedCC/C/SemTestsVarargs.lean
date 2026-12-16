@@ -445,6 +445,12 @@ theorem ok_union_ptr (v : Val) :
     VaArgOK LU 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.union rfl rfl))⟩)))
 
+/-- **And pointers to atomic types:** `(_Atomic int *)0` passed and read
+as `_Atomic int *`, which `tyCompatIn` relates to nothing. -/
+theorem ok_atomic_ptr (v : Val) :
+    VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .atomic)⟩)))
+
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 
 The activation has the frame of the call: the areas 1 and 2, and
@@ -659,6 +665,23 @@ theorem va_arg_ovf_commits :
     (load_of (b := 2) (off := 0) (s := true) [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
       (by decide) (by decide) (by decide))
     rfl (ok_compatible _) rfl rfl
+
+/-- `apAt 8 0` with `ap`'s structure shared with the environment, as
+passing `ap` to `vprintf` shares it (`ExposeClosure`: a pointer to it is
+a root of the call). -/
+def apShared : Mem :=
+  match (apAt 8 0).blocks 0 with
+  | some blk => (apAt 8 0).update 0 { blk with shared := true }
+  | none => apAt 8 0
+
+/-- **A shared `va_list` makes both areas reachable** (`Mem.Reachable`),
+through the whole pointers it holds (`reg_save_area` at 16 to `R`,
+`overflow_arg_area` at 8 to `O`), so the call's sharing closure shares
+them, and the environment reads the arguments from the bytes: no rule
+of its own is needed to hand a `va_list` to an external function. -/
+theorem va_list_shares_areas : apShared.Reachable [] 1 ∧ apShared.Reachable [] 2 :=
+  ⟨⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨0, _, 16, rfl, rfl, rfl, by decide, .blk 1 0, by decide, .inl ⟨0, rfl⟩⟩)⟩,
+   ⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨0, _, 8, rfl, rfl, rfl, by decide, .blk 2 0, by decide, .inl ⟨0, rfl⟩⟩)⟩⟩
 
 /-! #### Undefined uses of `va_arg` -/
 
@@ -1108,6 +1131,16 @@ def layF : List VaSlot :=
 /-- The memory once `f` is entered. -/
 def mE : Mem := ((mN.alloc vaRegSaveSize 16).1.alloc 1 16).1.vaInstall 2 3 layF
 
+/-- `f`'s named `int n` bound to 1, in `mN`. -/
+theorem bind_n : ∃ a' bs, BindParams LV (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' mN bs := by
+  have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (localKind intTy)).1.blocks b = none := by
+    intro b hb
+    have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
+    have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
+    simp [Mem.alloc, Mem.update, mF, h₀, h₁]
+  exact ⟨_, _, .cons (v := .int 1) rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl hout (by decide)⟩
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
+
 /-- **A variadic call enters its definition with its arguments laid
 out:** `f(1, 5)` steps into `f`'s body, with the frame `⟨2, 3, 8, 48, 0⟩`
 (`gp_offset` past `n`), and the `int` 5 at offset 8 of the register save
@@ -1155,7 +1188,7 @@ theorem call_va_double_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    .inl ⟨.mk (.intConst 0) dblTy .rvalue default, by simp, rfl⟩⟩
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inl ⟨.mk (.intConst 0) dblTy .rvalue default, by simp, rfl⟩⟩
 
 /-- **A missing value is not outside the domain** (`VaCallOut`): with
 `double g(void) {}` falling off its end, `f(1, g())` passes the missing

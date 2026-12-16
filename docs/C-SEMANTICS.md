@@ -1422,8 +1422,8 @@ whole pointers it holds (`Mem.Reachable`), both areas, so the
 environment reads them as bytes, as the psABI says. The integer
 arguments' bytes are their values', little-endian (`Mem.encode`); the
 upper half of a register holding a 4-byte argument is indeterminate
-(§3.2.3 leaves it undefined). The ABI's `%al` (the number of vector
-registers a call uses) is not part of the trace: the event of an
+(§3.2.3 leaves it undefined). The ABI's `%al` (an upper bound, 0 to 8,
+on the number of vector registers a call uses) is not part of the trace: the event of an
 external variadic call has the promoted arguments as ABI values
 (`ToAbi`), which is what the callee may rely on. (A contract's
 precondition, unlike an `EnvOp`, sees the semantics' record of the slots,
@@ -1556,16 +1556,18 @@ undefined or indeterminate, as GCC does on x86-64):
   writes to the caller's object), and the caller's later `va_arg`
   continues where the callee stopped;
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type or a union at any depth, also through the
-  members of a structure or union (`VaInexact`), agrees whatever the
-  pointed-to types (`VaArgOK`, `ok_enum_ptr`, `ok_struct_enum_ptr`,
-  `ok_union_ptr`): across units the semantics compares enumerated types
-  by their table indices (`tyCompatIn`), not by their definitions
-  (6.2.7p1) or their compatible integer types (6.7.2.2p4), and union
-  members in order, though 6.2.7p1 lets two units declare them in any
-  order; so the check would make undefined a read that C defines, such
-  as `enum E *`, `union U *`, or `struct S *` for a `struct S` with an
-  `enum E` member, passed from one unit and read in another. So
+  naming an enumerated type, a union or an atomic type at any depth,
+  also through the members of a structure or union (`VaInexact`), agrees
+  whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
+  `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`): across units
+  the semantics compares enumerated types by their table indices
+  (`tyCompatIn`), not by their definitions (6.2.7p1) or their compatible
+  integer types (6.7.2.2p4), and union members in order, though 6.2.7p1
+  lets two units declare them in any order, and it relates an atomic
+  type to nothing, not even itself; so the check would make undefined a
+  read that C defines, such as `enum E *`, `union U *`, or `struct S *`
+  for a `struct S` with an `enum E` member, passed from one unit and read
+  in another, or `_Atomic int *` read as itself. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
   from its eightbyte, as GCC's is.
