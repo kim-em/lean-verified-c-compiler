@@ -301,6 +301,24 @@ theorem writeBytes_isSome {f f' : FMem} {a : Nat} {ws : List (BitVec 8)} (h : wr
   · rename_i hj; rw [List.getElem?_eq_getElem (by omega)]; rfl
   · exact hx
 
+/-- A flat copy keeps every mapped byte mapped. -/
+theorem copyPieces_isSome {R W : Nat → Bool} {d s : BitVec 64} {k : Nat} :
+    ∀ (o q : Nat) {f f' : FMem}, copyPieces R W d s k o q f = some f' → ∀ {x}, (f x).isSome → (f' x).isSome
+  | _, 0, _, _, h, _, hx => by simp only [copyPieces, Option.some.injEq] at h; subst h; exact hx
+  | o, q + 1, _, _, h, _, hx => by
+    simp only [copyPieces, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨_, -, f₁, hst, h⟩ := h
+    unfold storeBytes at hst
+    split at hst
+    · cases hst
+    · exact copyPieces_isSome (o + k) q h (writeBytes_isSome hst hx)
+
+theorem copyBytes_isSome {R W : Nat → Bool} {d s : BitVec 64} {n : Nat} {f f' : FMem}
+    (h : copyBytes R W d s n f = some f') {x : Nat} (hx : (f x).isSome) : (f' x).isSome := by
+  simp only [copyBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨f₁, h₁, h₂⟩ := h
+  exact copyPieces_isSome _ _ h₂ (copyPieces_isSome _ _ h₁ hx)
+
 theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f' : FMem} {i : Instr}
     {temps : FTemps} (hm : StackMapped FL f) (h : a.instr FL R W f i = some (temps, f')) : StackMapped FL f' := by
   intro x h1 h2
@@ -323,6 +341,11 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
     · cases hst
     · exact writeBytes_isSome hst hx
   case call => simp [FAct.instr] at h
+  case copy =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, f₁, hc, -, rfl⟩ := h
+    exact copyBytes_isSome hc hx
   all_goals
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

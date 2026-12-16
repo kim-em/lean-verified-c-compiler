@@ -84,6 +84,8 @@ theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
   | .unreachable => .nil
   | .trap => rfl
   | .overflow _ ha _ _ _ => (lowArgs_jf ha).append (ovfCode_jf _ _ _ _ _ _ _)
+  | .memcpyLen _ => .nil
+  | .memcpy _ ha => (lowArgs_jf ha).append (.instr _)
   | .logNot h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .toBool h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_jf ha).append (lowR_jf hb)).append (.instr _)

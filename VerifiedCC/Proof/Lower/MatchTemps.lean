@@ -27,7 +27,7 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
   | .ptrTruth x _ => some x.idx
-  | .store .. | .init .. => none
+  | .store .. | .init .. | .copy .. => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -163,6 +163,10 @@ theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
     have hl := ovfSets_length hs
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append ((ovfCode_writes _ _ _ _ _ _ _).mono (by omega) (by omega)),
       .some (.temp (by omega))⟩
+  | .memcpyLen _ => ⟨Nat.le_refl _, .nil, .some .const⟩
+  | .memcpy _ ha => by
+    obtain ⟨h₁, h₂, h₃⟩ := lowArgs_temps ha
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
   | .logNot h hc | .toBool h hc => by
     obtain ⟨h₁, h₂, h₃⟩ := lowR_temps h
     obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)

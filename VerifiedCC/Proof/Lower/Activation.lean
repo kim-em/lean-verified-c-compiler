@@ -56,6 +56,7 @@ theorem ActR.atomR {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = 
     {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a where
   T := rfl
+  LT := rfl
   slot := fun x s hx => hr.slots x s hx
   sym := fun g ln hl => by
     show Lc.resolve us a'.unit (refOf g ln) = _

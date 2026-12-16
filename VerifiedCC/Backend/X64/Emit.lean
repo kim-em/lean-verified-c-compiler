@@ -33,8 +33,8 @@ apart. The asm library's checker (`Program.check`) is then run, and its
 failure is emission's one error branch (`emit_check`, to prove: it never
 fails on an `Mx.Ok` unit).
 
-Data: a defined object goes to `.rodata` if read-only, else to `.bss`
-if every item is zero fill, else to `.data`, aligned to its alignment and
+Data: a defined object goes to `.rodata` if read-only and holding no
+address, else to `.bss` if every item is zero fill, else to `.data`, aligned to its alignment and
 padded with zeros to its size. Integers and floating-point bit patterns
 are bytes, little-endian; an address is an 8-byte word `sym + offset`.
 -/
@@ -141,9 +141,19 @@ def DataItem.size : CFrontend.Ast.DataItem → Nat
   | .float80 _ | .float128 _ => 16
   | .addr _ _ => 8
 
-/-- Where a defined object goes. -/
+/-- The initialiser holds an address (`DataItem.addr`): a word the
+linker relocates, and in a PIE the loader too (`R_X86_64_RELATIVE`). -/
+def hasAddr (items : Array CFrontend.Ast.DataItem) : Bool :=
+  items.any fun i => match i with | .addr _ _ => true | _ => false
+
+/-- Where a defined object goes: `.rodata` if read-only and holding no
+address; else `.bss` if all zero; else `.data`. A read-only object
+holding an address goes to `.data` (docs/design/CODE-MODELS.md, section
+1): in a PIE the loader relocates its address words, which in `.rodata`
+would be a text relocation. Lowering still marks it read-only, so the
+units never store to it. -/
 def globalKind (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) : Link.SecKind :=
-  if g.readOnly then .rodata
+  if g.readOnly && !hasAddr items then .rodata
   else if items.all (fun i => match i with | .zeros _ => true | _ => false) then .bss
   else .data
 

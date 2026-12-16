@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.Sem.Behaviour
 
 /-!
@@ -275,6 +276,12 @@ inductive State where
   /-- The program has trapped (`__builtin_trap()`): abnormal termination,
   observable as `Beh.trap`. -/
   | trapped
+  /-- Events of one evaluation step not yet in the trace, the first
+  first, before the state `s` the step reached (a volatile compound
+  assignment's read and write; docs/C-SEMANTICS.md, *Multi-event steps*).
+  `Step.emitCons` makes them one per step, so that every step still has
+  at most one event. -/
+  | emit (evs : List Event) (s : State)
 
 /-- Record an event in the history of the innermost pending external
 call, if any (for its contract), past the frames of internal calls above
@@ -721,8 +728,8 @@ trace; the object is not exposed by it), and the value as an ABI value.
   undefined (an explicit restriction, as for arguments,
   docs/C-SEMANTICS.md, *Restrictions*).
 
-Compound assignment and `++`/`--` of a volatile lvalue are outside the
-semantics for now (they would make two events in one step). -/
+Compound assignment and `++`/`--` of a volatile lvalue make two events,
+a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
@@ -1164,6 +1171,36 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+  -- Multi-event steps (docs/C-SEMANTICS.md, *Multi-event steps*).
+  /-- The next of the pending events of a step (`State.emit`). -/
+  | emitCons {ev evs s} : Step (.emit (ev :: evs) s) (some ev) (.emit evs s)
+  /-- Once they are all in the trace, the state the step reached. -/
+  | emitNil {s} : Step (.emit [] s) none s
+  -- Volatile read-modify-write (`VolRMW.lean`).
+  /-- A volatile compound assignment or `++`/`--` (`VolRMW`), at any
+  evaluable position: its read's and write's events, pending
+  (`State.emit`), recorded in that order for the contract of a pending
+  external call (`recordEv`, as `Step.vol`). Its read conflicts with no
+  unsequenced access (`rmwAfterRead`: the expression after the read
+  alone, at the same position, `Plug2`, has no conflict). -/
+  | volRMW {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR →
+      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR →
+      Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))
+  /-- One whose read conflicts with an unsequenced access (C11 6.5p2: in
+  `(v = 4) + v++`, once the assignment is made) is undefined once the
+  read is made, as an access is once it conflicts (`exprConflictUB`):
+  after the read's event, without the write. -/
+  | volRMWReadConflictUB {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e →
+      Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target r m evs r' m' → ExprConflict eR →
+      Step (.expr e c k a stk m) none (.emit (evs.take 1) .wrong)
+  /-- One with no step, also once more addresses are revealed
+  (`Mem.RevealMore`, as `Step.volUB`), is undefined, after the read's
+  event if the read can be made (`VolRMWReadEvs`: the undefined part
+  comes after it, as in `v += INT_MAX` with `v` holding 1). As for the
+  other redexes, not once a conflict is there (`exprConflictUB`). -/
+  | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → Mem.RevealMore m m₁ →
+      VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target r m₁ evs' r'' m') →
+      Step (.expr e c k a stk m) none (.emit evs .wrong)
 
 end Semantics
 
