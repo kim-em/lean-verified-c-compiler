@@ -1257,7 +1257,7 @@ theorem stmt_expr_volatile_lvalue_stuck (E : EnvSpec) (log : List Event) (n : Ex
   cases h <;> (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
-    (try simp [RedInSlice, VolRMWRedex] at *)
+    (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *)
   all_goals simp_all [vLval, volIntTy, Expr.ty, QualType.quals]
 
 /-- An lvalue result whose pointer is still ambiguous between the end
@@ -1284,7 +1284,7 @@ theorem stmt_expr_own_lvalue_stuck (E : EnvSpec) (log : List Event) (n : ExprNod
   cases h <;> (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
-    (try simp [RedInSlice, VolRMWRedex] at *)
+    (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *)
 
 /-- A statement expression with no value (the frontend's VLA bound,
 `(({ __vla_bound.0 = n; }), rest)`): after its statements it is `void`,
