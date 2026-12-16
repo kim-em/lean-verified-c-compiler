@@ -2148,12 +2148,16 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `x`, read or written. The access is the
   one the node's `Red` rule makes (`accessed`), at the bytes it would
   touch (`Mem.Resolve`, as `Mem.Load` and `Mem.Store` resolve them), so
-  this holds whether or not the rule has a step. The
+  this holds whether or not the rule has a step. Only a node the
+  semantics covers (`RedInSlice`, or a `nullptr_t` access,
+  `NullptrRedex`): one outside it, such as GNU `v += &g` with `g` a
+  function, stays a refusal. The
   read of a volatile parameter's bound value at entry is not the
   program's (`EntryRead`). -/
   | volObj {r m p t e c al b off blk} : accessed r = some (p, t, e) → t.quals.volatile = false →
       ¬ EntryRead X r → volAccessOf X.L.target t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
-      m.blocks b = some blk → VolTouch X e blk off c.size → RedUB X r m
+      m.blocks b = some blk → VolTouch X e blk off c.size →
+      (RedInSlice X.L.target r ∨ NullptrRedex r) → RedUB X r m
   /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the
   bytes it would read at `s` or write at `d` (`Mem.Resolve`, as
   `Red.memcpy` resolves them) touch an object defined `volatile`
@@ -2185,9 +2189,13 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `addrObj`, so `ap` for `volatile va_list ap`; otherwise by the bytes):
   the macros read and write the structure as non-volatile objects of
   type `va_list` (C17 7.16p3, 7.16.1), so that is an access through a
-  non-volatile lvalue (6.7.3p6): `va_start(*(va_list *)&ap, n)`. -/
+  non-volatile lvalue (6.7.3p6): `va_start(*(va_list *)&ap, n)`. Only
+  where the rules apply (`RedInSlice`: System V's `va_list`, and
+  `va_arg` of a type of the INTEGER class); `va_arg(ap, double)` stays a
+  refusal. -/
   | volVa {r m p a b off blk} : (p, a) ∈ vaAccessed r → m.Resolve (m.norm p) vaListSize 8 b off →
-      m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize → RedUB X r m
+      m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize →
+      RedInSlice X.L.target r → RedUB X r m
   /-- A whole read or store of a structure or union (`accessed`:
   `Red.loadAgg`, `Red.assignAgg`) through a non-volatile lvalue of a type
   without a volatile part (`VolIn`), of the object's bytes (`objSize`;

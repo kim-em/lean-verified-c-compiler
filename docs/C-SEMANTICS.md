@@ -1257,10 +1257,9 @@ destination's padding through a character type is defined. Indeterminate member 
   side, scalar `float` and `double` arguments and results are SSE values
   (`ToAbi.f32`, `ToAbi.f64`); a `long double` one is outside the domain
   (`noAbiTy`, `FltCallOut`).
-* A non-volatile structure lvalue designating a volatile object
-  (`*(struct s *)&v` for `volatile struct s v`, 6.7.3p6) is not yet
-  undefined: the rule for scalars (`RedUB.volObj`) is on its way, and
-  the structure case will join it.
+* A whole read or assignment through a non-volatile structure lvalue
+  designating a volatile object (`*(struct s *)&v` for `volatile struct
+  s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
 
 ## Bit-fields (`BitField.lean`, `Red.bfLoad`, milestone 4)
 
@@ -3553,7 +3552,12 @@ since the destinations keep no lvalue; a block that traps stores
 nothing, `asm_vol_out_ub`) as an ordinary lvalue; a memory
 operand is accessed by the block itself), and it is undefined, whether or not it is
 otherwise defined, when it touches an object defined `volatile`
-(`VolTouch`). When the lvalue names its object, a variable or a member
+(`VolTouch`). Only an access the semantics covers is so judged (a node
+of `RedInSlice`, or a `nullptr_t` access): GNU `v += &g` with `g` a
+function, `va_arg` of a `double`, and an `asm` statement with an
+operand that has no meaning (`AsmItemsOK`) or with overlapping register
+outputs stay refusals (`vol_fnptr_add_not_ub`, `va_vol_double_not_ub`,
+`asm_vol_mixed_not_ub`, `asm_vol_overlap_not_ub`). When the lvalue names its object, a variable or a member
 of one (`s.a.b`; `(&s)->a`, since `*&s` designates `s`; `a[k].b`,
 `(*a).b` and `a->b` for a declared array `a`, which designate an element
 of `a`, for `a[k]` element `k` when `k` is an index whose value its
@@ -3626,7 +3630,10 @@ expression, with `cast_read_plain_steps` for a plain `int v`;
 five cases: a non-volatile access through a pointer to bytes that a
 union's non-volatile member shares with a volatile member, as in
 `int *p = &u.i; *p = 1;`, is undefined here, where C makes it defined
-(`union_ptr_residual_ub`); so is such an access through a subscript
+(`union_ptr_residual_ub`), and the designation follows a pointer only
+through conversions, `&*` and `+ 0` at a `void *` or character pointer,
+so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
+(`char_trip_arith_bytes`); so is such an access through a subscript
 with an index that is not a constant inside an element picked by
 another (`s[i].a[j].i`), which the bytes of the access do not
 determine: `s[1].a[0]` and `s[0].a[2]` may share them, and the second
@@ -3665,8 +3672,10 @@ qualifiers, 6.7.3p10; a function's block and a string literal's,
 own static storage (`EnvStatic`) and its allocations (`EnvOp.alloc`),
 which have no declared type in the units, have none. Of the objects
 of static storage, the bytes are recorded for those with a startup
-block of ours, a linked symbol (`Linked.syms`: those our units define,
-or declare and use by name); every other static object is the
+block of ours: a linked symbol (`Linked.syms`: those our units define,
+or declare and use by name), or a string literal of our units
+(`Linked.strs`, `StrBlock`, with an empty mask: a string literal is
+not `volatile`); every other static object is the
 environment's storage, whatever type it is defined or declared with
 (automatic objects, locals and parameters, are ours and have their
 ranges, above). So if a foreign unit defines `static volatile int v` and

@@ -26,6 +26,23 @@ open CFrontend CFrontend.Ast
 activation's, say) its value does not depend on. -/
 macro "vdecide" : tactic => `(tactic| ((try dsimp only [Act.start, Act.bind]) <;> decide))
 
+/-- A redex the semantics covers (`RedInSlice`), as `RedUB.volVa` asks:
+its operands are values and its node is of the slice (`NodeInSlice`). -/
+macro "vinslice" : tactic => `(tactic| first
+  | exact ⟨by vdecide, rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
+  | (refine ⟨?_, ?_⟩; vdecide; simp only [NodeInSlice]; first
+    | vdecide
+    | exact ⟨rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩
+    | exact ⟨_, _, rfl, rfl, rfl⟩))
+
+/-- A redex the semantics covers or a `nullptr_t` access
+(`NullptrRedex`), as `RedUB.volObj` asks. -/
+macro "vslice" : tactic => `(tactic| first
+  | exact Or.inr ⟨rfl, rfl⟩
+  | (refine Or.inl ?_; vinslice)
+  | vinslice
+  | trivial)
+
 abbrev T : Target := Target.x86_64_linux
 
 def L : Linked := { target := T, units := [] }
@@ -1318,6 +1335,7 @@ theorem vol_obj_nonvol_read_steps (a : Act) :
 goes wrong there (`Step.exprUBSome`). -/
 theorem vol_obj_nonvol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload (mem 8 seven) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 theorem vol_obj_nonvol_read_wrong (E : EnvSpec) (log : List Event) (a : Act) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step L E log (.expr nload c k a stk (mem 8 seven)) none .wrong :=
@@ -1384,6 +1402,7 @@ wrong there. -/
 theorem cast_read_vol_ub : RedUB ⟨L, actCV⟩ (castReadR vintTy) (vMem vintTy) :=
   .volObj rfl rfl (fun h => h) rfl (castRead_resolve _) rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), by decide, by decide, by decide, by decide⟩)
+    (by vslice)
 
 theorem cast_read_vol_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step L E log (.expr (castReadR vintTy) c k actCV stk (vMem vintTy)) none .wrong :=
@@ -1406,6 +1425,7 @@ theorem cast_read_plain_not_volObj {b off : Nat} {blk : Block} (hb : (vMem intTy
 /-- **A write through a non-volatile lvalue** is undefined too. -/
 theorem vol_obj_nonvol_write_ub (a : Act) : RedUB ⟨L, a⟩ nstore (mem 8 seven) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 /-- **Through a character type too** (`*(char *)&v`): no type is
 exempt. -/
@@ -1414,6 +1434,7 @@ def cload : RExpr := .op (.conv .lvalue (lv charTy) false false) charTy [.loc (.
 
 theorem vol_obj_char_read_ub (a : Act) : RedUB ⟨L, a⟩ cload (mem 8 seven) :=
   .volObj (c := .int 1 true) (al := 1) rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+    (by vslice)
 
 /-- **The volatile read of the volatile object is not undefined**: its
 type is volatile, and it is no redex of `RedUB.placed` either. -/
@@ -1515,6 +1536,7 @@ def memS : Mem :=
 theorem vol_member_nonvol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload memS :=
   .volObj rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by vdecide) (aligned0 rfl rfl (by vdecide))) rfl
     ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 /-- **The other member is ordinary**: an access to `x.a` (bytes 0 to 4)
 touches no volatile byte ... -/
@@ -2298,11 +2320,13 @@ def pStore (p : Ptr) : RExpr := .op (.assign (derefLv intTy) (rv intTy)) intTy [
 theorem union_vol_ptr_ub : RedUB XU (pStore (.blk 0 0)) memU :=
   .volObj (c := .int 4 true) (al := 4) rfl rfl (fun h => h) rfl (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
     ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+    (by vslice)
 
 theorem nested_vol_ptr_ub : RedUB XU (pStore (.blk 1 4)) memU :=
   .volObj (c := .int 4 true) (al := 4) rfl rfl (fun h => h) rfl
     (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl
     ⟨by decide, _, List.mem_singleton_self _, by decide, by decide, by decide⟩
+    (by vslice)
 
 /-- **The one case stricter than C17**: `int *p = &u.i; *p = 1;` is
 undefined here, a store through a pointer to bytes that `u.i` shares
@@ -2330,6 +2354,7 @@ def compR : RExpr :=
 theorem vol_obj_compound_ub (a : Act) : RedUB ⟨L, a⟩ compR (mem 8 seven) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
     ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 /-- `++*(int *)&v`. -/
 def incR : RExpr := .op (.incDec true true (lv intTy) (.signed 32) intTy false) intTy [.loc (.blk 0 4) []]
@@ -2337,6 +2362,7 @@ def incR : RExpr := .op (.incDec true true (lv intTy) (.signed 32) intTy false) 
 theorem vol_obj_inc_ub (a : Act) : RedUB ⟨L, a⟩ incR (mem 8 seven) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
     ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 /-- A pointer at block 0, offset 0: 8 bytes, aligned to 8. -/
 theorem resolve0 : (mem 8 seven).Resolve (.blk 0 0) 8 8 0 0 :=
@@ -2347,12 +2373,14 @@ def ptrCompR : RExpr := .op (.ptrCompoundAssign (lv ptrTy) (rv intTy) 4 false) p
 
 theorem vol_obj_ptr_compound_ub (a : Act) : RedUB ⟨L, a⟩ ptrCompR (mem 8 seven) :=
   .volObj rfl rfl (fun h => h) rfl resolve0 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 /-- `(*(int **)&vp)++`. -/
 def ptrIncR : RExpr := .op (.ptrIncDec false true (lv ptrTy) 4) ptrTy [.loc (.blk 0 0) []]
 
 theorem vol_obj_ptr_inc_ub (a : Act) : RedUB ⟨L, a⟩ ptrIncR (mem 8 seven) :=
   .volObj rfl rfl (fun h => h) rfl resolve0 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 /-- `__builtin_add_overflow(1, 2, (int *)&v)`: the store to the result's
 object. -/
@@ -2363,6 +2391,7 @@ def ovfR : RExpr :=
 theorem vol_obj_overflow_ub (a : Act) : RedUB ⟨L, a⟩ ovfR (mem 8 seven) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
     ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 /-- **A volatile local's block records its volatile bytes**
 (`AllocLocals`, `volRanges`), and a plain local's none. -/

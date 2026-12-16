@@ -22,8 +22,12 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   is `u.i`, and so is a copy from that pointer (`addrObj`);
   `*(unsigned char *)(void *)&u.i` is its first byte (C17 6.3.2.3p1, p2,
   p7): none touches `u.v`;
+* `vol_fnptr_add_not_ub`: GNU `v += &g` with `g` a function, outside the
+  slice (`NodeInSlice`), stays a refusal on a volatile object;
 * `char_trip_designation`: `*(int *)(unsigned char *)&u.i` is `u.i` (a
-  round trip through a character pointer);
+  round trip through a character pointer), also with `+ 0` or `&*` at the
+  character pointer; `char_trip_arith_bytes`: with `+ 1 - 1` it is judged
+  by the bytes (stricter than C17);
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
   `uw.a` (compatible array types, `sameObjTy`), so a copy from it
   touches no volatile object;
@@ -43,8 +47,10 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   is judged, not the byte);
 * `agg_vol_ub`: a whole read or assignment of a structure through a
   non-volatile lvalue of volatile bytes (`RedUB.volAgg`);
-* `va_vol_ub`: `va_start`, `va_copy` from and `va_arg` on a `va_list`
-  whose bytes are volatile (`RedUB.volVa`);
+* `va_vol_ub`: `va_start`, `va_copy` from and into, `va_arg` and
+  `va_end` on a `va_list` whose bytes are volatile (`RedUB.volVa`);
+  `va_vol_double_not_ub`: `va_arg` of a `double`, outside the slice,
+  stays a refusal;
 * `asm_vol_out_ub`, `asm_vol_rw_ub`: an `asm` register output through a
   non-volatile lvalue of a volatile block is undefined: `"=r"` when it
   is stored after the block (`Step.asmRetVolUB`; the block starts, and
@@ -52,7 +58,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   (`Step.asmVolUB`); `asm_vol_out_entry_not_ub`: no rule makes the
   `"=r"` block's entry undefined; `asm_vol_overlap_not_ub`: overlapping
   register outputs of a volatile object stay a refusal
-  (`AsmOutsDisjoint`). The `SemTestsAsm` theorems that a block is stuck or
+  (`AsmOutsDisjoint`), and `asm_vol_mixed_not_ub`: so does one with a
+  register output of a volatile object (`AsmItemsOK`). The `SemTestsAsm` theorems that a block is stuck or
   not undefined cover the plain blocks (`lv_no_touch`).
 -/
 
@@ -70,6 +77,29 @@ def ipaR : RExpr :=
 theorem intPtrAdd_vol_ub (a : Act) : RedUB ⟨L, a⟩ ipaR (mem 8 seven) :=
   .volObj rfl rfl (fun h => h) rfl (resolve4 (Nat.le_refl _)) rfl
     ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
+
+/-- `*(int *)&v += &g` with `g` a function: GNU arithmetic on a function
+pointer, which the semantics does not model (`NodeInSlice`). -/
+def ipgR : RExpr :=
+  .op (.intPtrAddAssign (lv intTy) (.mk (.var (.global "g"))
+      (.mk (.pointer (.mk (.function ⟨intTy, [], false, true⟩) {} none)) {} none) .rvalue default) 1 .pointerToInt)
+    intTy [.loc (.blk 0 4) [], .val (.ptr (.blk 0 0)) []]
+
+/-- **So it stays a refusal on a volatile object**: not undefined
+(`RedUB.volObj` asks `RedInSlice`), though it would touch `v`. -/
+theorem vol_fnptr_add_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ ipgR (mem 8 seven) := by
+  intro h
+  cases h with
+  | placed _ hs => obtain ⟨-, -, -, -, -, q, hq, hf⟩ := hs; cases hq; exact hf _ rfl
+  | volObj _ _ _ _ _ _ _ hs =>
+    rcases hs with ⟨-, -, -, -, -, q, hq, hf⟩ | hs
+    · cases hq; exact hf _ rfl
+    · exact hs
+  | volAgg ha _ _ hc =>
+    simp only [accessed, ipgR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
+  | _ => (try cases ‹BFRedex _ _›) <;>
+    simp_all [NullptrRedex, bfAccessed, vaAccessed, ipgR]
 
 /-! ### `nullptr_t` -/
 
@@ -82,9 +112,11 @@ theorem resolve8 : (mem 8 zeros).Resolve (.blk 0 0) 8 8 0 0 :=
 
 theorem nullptr_vol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload (mem 8 zeros) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 theorem nullptr_vol_write_ub (a : Act) : RedUB ⟨L, a⟩ nstore (mem 8 zeros) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
 
 /-! ### Round trips through qualified `void *` -/
 
@@ -134,6 +166,20 @@ theorem char_trip_designation :
   · rcases h with h | h
     · cases h
     · exact absurd h (by decide)
+
+/-- `(int *)((unsigned char *)&u.i + 1 - 1)`. -/
+def ctripArith : Ast.Expr :=
+  conv (.mk (.ptrAdd (.mk (.ptrAdd (conv addrUi ucPtrTy) (idxC 1) 1 false) ucPtrTy .rvalue default) (idxC 1) 1 true)
+    ucPtrTy .rvalue default) ptrTy
+
+/-- **Other arithmetic at the character pointer is judged by the bytes**
+(stricter than C17, docs/C-SEMANTICS.md): the designation follows only
+conversions, `&*` and `+ 0`, so `*(int *)((unsigned char *)&u.i + 1 -
+1)` touches the bytes `u.v` shares with `u.i`, though it is `u.i`. The
+intake refuses a volatile member (`union-volatile-member-ptr.c`). -/
+theorem char_trip_arith_bytes :
+    VolTouch XU (some (.mk (.deref ctripArith true) intTy .lvalue default)) { blk 16 with volatile := [(0, 4)] } 0 4 :=
+  show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩
 
 /-! ### Compatible array types -/
 
@@ -308,6 +354,13 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
       SemTestsAsm.nc_reads (by simp [asmFootprints, asmItems, SemTestsAsm.outInfo, SemTestsAsm.mkInfo, RExpr.touched]),
       SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.outInfo, SemTestsAsm.mkInfo]), trivial⟩
 
+theorem rwInfo_ok :
+    AsmItemsOK T #[] (asmItems rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [.loc (.blk 0 0) []]) := by
+  intro it hit
+  simp [asmItems, rwInfo, SemTestsAsm.mkInfo, SemTestsAsm.oR] at hit
+  subst hit
+  exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩
+
 /-- **`"+r"` is undefined before the block**, which reads `x` first
 (`Step.asmVolUB`). -/
 theorem asm_vol_rw_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
@@ -315,7 +368,7 @@ theorem asm_vol_rw_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
       (.asmOp rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a stk vxMem) none .wrong :=
   .asmVolUB (j := 0) (rs := [.loc (.blk 0 0) []]) rfl rfl rfl rfl (by decide) rfl rfl rfl rfl vx_resolve rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
-    (asm_single_disjoint (by simp [asmItems, rwInfo, SemTestsAsm.mkInfo]))
+    (asm_single_disjoint (by simp [asmItems, rwInfo, SemTestsAsm.mkInfo])) rwInfo_ok
 
 /-- `asm ("" : "+r"(*(int *)&x), "=r"(*(int *)&x))`. -/
 def ovVInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite, SemTestsAsm.oR .write] #[]
@@ -356,6 +409,49 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   | asmUB _ hr _ hrm _ hdis _ =>
     obtain rfl := hrs2 hr
     exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hdis
+
+/-- `asm ("" : "+r"(*(int *)&x), "=r"(w))` with `w` a `volatile int`
+(block 1). -/
+def mixVInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite, SemTestsAsm.oR .write] #[]
+
+/-- Its operands have no meaning: a register output of a volatile
+object (`AsmItemsOK`). -/
+theorem mixV_not_ok :
+    ¬ AsmItemsOK T #[] (asmItems mixVInfo #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsVolatile.vintTy] #[]
+      [.loc (.blk 0 0) [], .loc (.blk 1 0) []]) := by
+  intro hok
+  have := (hok _ (List.mem_cons_of_mem _ (List.mem_singleton_self _))).1 (by decide)
+  exact absurd this.1 (by decide)
+
+/-- **A block whose operands have no meaning stays a refusal on a
+volatile object**: with both operands evaluated, the read-write output
+of the volatile `x` beside a register output of the volatile `w` makes
+the block neither start nor undefined (`Step.asmVolUB` asks
+`AsmItemsOK`, as `asmUB` does). -/
+theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
+    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 1 0) []) (.asmOp mixVInfo
+      #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsVolatile.vintTy] #[]
+      [some (.loc (.blk 0 0) []), none] 1) k a stk vxMem) none .wrong := by
+  have hrs2 : ∀ {rs : List RExpr}, [some (RExpr.loc (.blk 0 0) []), none].set 1 (some (.loc (.blk 1 0) [])) =
+      rs.map some → rs = [.loc (.blk 0 0) [], .loc (.blk 1 0) []] := by
+    intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
+    obtain ⟨rfl, rfl⟩ := hh; rfl
+  intro h
+  cases h with
+  | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ _ hok =>
+    obtain rfl := hrs2 hr; exact mixV_not_ok hok
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+      simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprConflictUB hp => cases hp
+  | callUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | volUB hp hr => cases hp; cases hr
+  | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
+  | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
+  | asmUB _ hr hok =>
+    obtain rfl := hrs2 hr; exact mixV_not_ok hok
 
 /-! ### Bit-fields -/
 
@@ -462,11 +558,23 @@ theorem va_vol_ub : RedUB SemTestsVarargs.X (SemTestsVarargs.startR SemTestsVara
   have hr : vapMem.Resolve (vapMem.norm SemTestsVarargs.ap) vaListSize 8 0 0 :=
     SemTestsVarargs.resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
   have hv : VolHit [(0, 24)] 0 vaListSize := ⟨by decide, (0, 24), List.mem_singleton_self _, by decide, by decide, by decide⟩
-  exact ⟨.volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv,
-    .volVa (a := some SemTestsVarargs.apE) (List.mem_cons_of_mem _ (List.mem_singleton_self _)) hr rfl hv,
-    .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv,
-    .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv,
-    .volVa (a := some SemTestsVarargs.apE) List.mem_cons_self hr rfl hv⟩
+  exact ⟨.volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv (by vinslice),
+    .volVa (a := some SemTestsVarargs.apE) (List.mem_cons_of_mem _ (List.mem_singleton_self _)) hr rfl hv (by vinslice),
+    .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv (by vinslice),
+    .volVa (a := some SemTestsVarargs.apE) (List.mem_singleton_self _) hr rfl hv (by vinslice),
+    .volVa (a := some SemTestsVarargs.apE) List.mem_cons_self hr rfl hv (by vinslice)⟩
+
+/-- **`va_arg(*(va_list *)&ap, double)` stays a refusal**: the rules
+give no layout to a `double` (the SSE class), so the node is not of the
+slice and `RedUB.volVa`, which asks `RedInSlice`, does not apply. -/
+theorem va_vol_double_not_ub :
+    ¬ RedUB SemTestsVarargs.X (SemTestsVarargs.argR (.mk (.float .double) {} none) SemTestsVarargs.ap) vapMem := by
+  intro h
+  cases h with
+  | placed _ hs => cases hs.2.2.1
+  | volVa _ _ _ _ hs => cases hs.2.2.1
+  | _ => (try cases ‹BFRedex _ _›) <;>
+    simp_all [NullptrRedex, accessed, bfAccessed, SemTestsVarargs.argR]
 
 /-! ### Whole structures and unions -/
 

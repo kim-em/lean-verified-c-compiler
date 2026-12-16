@@ -1896,8 +1896,9 @@ inductive Step : State → Option Event → State → Prop
   accesses the object through a non-volatile lvalue (C17 6.7.3p6):
   undefined once every operand is evaluated, at the bytes the read would
   touch (`Mem.Resolve`, as `asmEnter`'s `AsmArgs` resolves them), whether
-  or not the block could start, when the register outputs do not overlap
-  (`AsmOutsDisjoint`; overlapping ones are a refusal, as for `asmUB`). A
+  or not the block could start, when the operands have a meaning
+  (`AsmItemsOK`) and the register outputs do not overlap
+  (`AsmOutsDisjoint`; otherwise the block is a refusal, as for `asmUB`). A
   write-only one (`"=r"`) is only stored
   to after the block (`asmRetVolUB`); a memory operand is accessed by the
   block itself, not by the program's C code. -/
@@ -1906,6 +1907,7 @@ inductive Step : State → Option Event → State → Prop
       it.regOut L.target = true → it.rw = true → it.res = .loc p fq → it.ty.quals.volatile = false →
       accessOf L.target it.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       VolTouch ⟨L, a⟩ (some e) blk off c.size → AsmOutsDisjoint L.target m (asmItems info outs ins rs) →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- The block ends as `asmRet` would end it, and a register output's
   store after it (`AsmStores`, of a non-volatile type: `AsmItemsOK`)
