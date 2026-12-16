@@ -103,6 +103,7 @@ theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedF ps f) (e
     rcases hg with rfl | hg
     · exact h (.pending f args hist rt e c k a) List.mem_cons_self
     · exact h g (List.mem_cons_of_mem _ hg)
+  | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
 theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedF ps f) (hs : ∀ g ∈ stk, TypedF ps g) :
     ∀ g ∈ f :: stk, TypedF ps g := by
@@ -358,6 +359,20 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     rw [hsub] at this
     simp only [Bool.and_eq_true] at this
     exact this.1.1.2
+  | @initStoreBF b ty steps i path e k a stk m off bf hi hbf =>
+    -- No store step of the slice is to a bit-field (`Typed.initStep`).
+    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
+    have := h.1 _ (List.mem_of_getElem? hi)
+    simp only [Typed.initStep] at this
+    have hT' : (actY P a).T = Target.x86_64_linux := rfl
+    have hP' : (actY P a).P = P := rfl
+    rw [hT', hP'] at this
+    rw [comps_of_unit hP] at hbf
+    simp only [srcL] at hbf
+    rw [Progress.bfSubobject_subobject hbf] at this
+    cases this
+  | initZeroBF hi _ _ _ =>
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
   | initZero hi _ _ _ _ _ _ =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
   | initZeroVol =>
@@ -437,7 +452,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     -- No volatile read-modify-write in the slice (`GR.not_volRMW`).
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
     exact ((Progress.plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with
@@ -468,6 +483,9 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | initNullptr => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFIndet => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
+  | initBFUB => trivial
   | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, typedF_recordEv hs.2 _⟩
   | retInternal _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
@@ -486,6 +504,12 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | callInUB | exit | abort | envBad => trivial
   | emitCons | emitNil => exact hs
   | envIdle => exact hs
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmS | asmS0 => simp [Progress.SInv, Progress.GoodS, Typed.stmt] at hsi
+  | asmNext | asmEnter => simp [Progress.SInv, Progress.GoodC] at hsi
+  | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
+  | asmIdle => exact hs
+  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg

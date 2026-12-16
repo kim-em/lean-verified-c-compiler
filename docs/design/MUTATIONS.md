@@ -2799,6 +2799,96 @@ selection and one inside an inner list, which are.
 | `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
 | `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
 
+## GNU extended inline assembly (the C semantics)
+
+One mutation per new trusted rule of *Inline assembly* in
+docs/C-SEMANTICS.md: the steps of an `asm` block (`Step.asmS` to
+`Step.asmTrap`), its violations (`AsmViolation`), its history and
+contract (`recordEv`, `ContractOK`), its memory permissions
+(`Mem.AsmAccess`, `Mem.AsmOps`, `asmRespOK`, `asmMemory`), what it
+receives (`AsmArgs`, `AsmItemsOK`, `AsmShare`), its operands' footprints
+(`asmFootprints`) and the disjointness of its outputs (`AsmDisjoint`).
+`Mem.AllPlaced` has one mutation per rule (`asm-s0ub-placed`,
+`asm-s0-placed`, `asm-ub-placed`, `asm-enter-placed`), the last two
+with a block whose operand names no object (`asm ("" :: "i"(0))`).
+Each was run once with
+`scripts/mutation_check.py`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `asm-start-first` | C/Step | Step.asmS: only the first operand may be evaluated first | VerifiedCC/C/SemTestsAsm `asm_start_any` | not measured |
+| `asm-next-drop` | C/Step | Step.asmNext: an evaluated operand's result is dropped | VerifiedCC/C/SemTestsAsm `asm_next` | not measured |
+| `asm-enter-args` | C/Step | Step.asmEnter: the event does not carry what the block receives | VerifiedCC/C/SemTestsAsm `asm_rw_enter` | not measured |
+| `asm-enter-overlap` | C/Step | Step.asmEnter: two register outputs of one object are accepted | VerifiedCC/C/SemTestsAsm `asm_overlap_stuck` | not measured |
+| `asm-s0-silent` | C/Step | Step.asmS0: a block without operands is silent | VerifiedCC/C/SemTestsAsm `asm_s0_event` | not measured |
+| `asm-conflict-defined` | C/Step | Step.asmConflictUB: conflicting operands are not undefined | VerifiedCC/C/SemTestsAsm `asm_conflict_ub` | not measured |
+| `asm-ub-none` | C/Step | Step.asmUB: a block that cannot start is stuck, not undefined | VerifiedCC/C/SemTestsAsm `asm_dead_output_ub` | not measured |
+| `asm-ub-disjoint` | C/Step | Step.asmUB: overlapping register outputs are undefined when the precondition fails | VerifiedCC/C/SemTestsAsm `asm_overlap_indet_not_ub` | not measured |
+| `asm-ub-pre` | C/Step | Step.asmUB: a failed precondition is not undefined | VerifiedCC/C/SemTestsAsm `asm_pre_ub` | not measured |
+| `asm-s0-ub` | C/Step | Step.asmS0UB: a block without operands whose precondition fails is not undefined | VerifiedCC/C/SemTestsAsm `asm_s0_pre_ub` | not measured |
+| `asm-ret-nostore` | C/Step | Step.asmRet: the register outputs are not stored | VerifiedCC/C/SemTestsAsm `asm_ret_stores` | not measured |
+| `asm-store-ub` | C/Step | Step.asmStoreUB: a store to an object that died during the block is not undefined | VerifiedCC/C/SemTestsAsm `asm_store_ub` | not measured |
+| `asm-step-hist` | C/Step | Step.asmStep: the operations are not in the block's history | VerifiedCC/C/SemTestsAsm `asm_step_ops` | not measured |
+| `asm-idle-bad` | C/Step | Step.asmIdle: a block's silent step is a violation | VerifiedCC/C/SemTestsAsm `asm_idle` | not measured |
+| `asm-bad-ofabi` | C/Step | AsmViolation: output values not of their types are no violation | VerifiedCC/C/SemTestsAsm `asm_bool_out_bad` | not measured |
+| `asm-bad-label` | C/Step | AsmViolation: an end at a label is no violation | VerifiedCC/C/SemTestsAsm `asm_label_bad` | not measured |
+| `asm-respok-callin` | C/Asm | asmRespOK: a block without "memory" may make a callback | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
+| `asm-respok-ops` | C/Asm | asmRespOK: a callback during a block may carry memory operations | VerifiedCC/C/SemTestsAsm `asm_callIn_mem_ops_bad` | not measured |
+| `asm-contract-respok` | C/Step | ContractOK: the responses during a block are not checked against its permissions | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
+| `asm-basic-memory` | C/Asm | asmMemory: a basic asm may not access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_memory` | not measured |
+| `asm-basic-empty` | C/Asm | asmMemory: an empty basic asm may access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_empty_no_memory` | not measured |
+| `asm-items-abi` | C/Asm | AsmItemsOK: a register output of any scalar type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
+| `asm-volrmw-nowrite` | C/Step | Step.volRMW: a read that conflicts with an earlier asm operand may still be followed by the write | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
+| `asm-volrmw-conflict` | C/Step | Step.asmVolRMWConflictUB: a conflicting read-modify-write in an operand makes its write too | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
+| `asm-ret-pairing` | C/Step | Step.asmRet: register outputs are stored to the destinations in reverse order | VerifiedCC/C/SemTestsAsm `asm_two_outputs` | not measured |
+| `asm-alloc-none` | C/Asm | Mem.AsmOps.alloc: no block may allocate | VerifiedCC/C/SemTestsAsm `asm_memory_alloc_ok` | not measured |
+| `asm-respok-exit` | C/Asm | asmRespOK: an exit or abort during a block may carry memory operations | VerifiedCC/C/SemTestsAsm `asm_exit_abort_io_only` | not measured |
+| `asm-items-volatile` | C/Asm | AsmItemsOK: a volatile register output has a meaning | VerifiedCC/C/SemTestsAsm `asm_volatile_out_stuck` | not measured |
+| `asm-enter-comps` | C/Step | Step.asmEnter: the operands are checked without the unit's composite table | VerifiedCC/C/SemTestsAsm `asm_struct_mem_in` | not measured |
+| `asm-out-float` | C/Asm | asmOutType: a float register output has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_ok` | not measured |
+| `asm-abi-float` | C/Asm | asmAbiType: a floating register input has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_in_ok` | not measured |
+| `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_bits_out_stuck` | not measured |
+| `asm-disjoint-bytes` | C/Asm | AsmDisjoint: outputs at different offsets never overlap, whatever their widths | VerifiedCC/C/SemTestsAsm `asm_disjoint_widths` | not measured |
+| `asm-next-conflict` | C/Step | Step.asmNext: the next operand starts after a conflict | VerifiedCC/C/SemTestsAsm `asm_conflict_no_next` | not measured |
+| `asm-mem-expose` | C/Asm | AsmArgs.inMem: a memory input's object is revealed, not exposed | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
+| `asm-share-memory` | C/Asm | AsmShare.memory: a "memory" block shares nothing | VerifiedCC/C/SemTestsAsm `asm_memory_shares_input` | not measured |
+| `asm-outmem-dead` | C/Step | Step.asmEnter: a write-only memory output keeps its previous value | VerifiedCC/C/SemTestsAsm `asm_mem_out_dead` | not measured |
+| `asm-kill-after-share` | C/Step | Step.asmEnter: dead output values are killed after sharing, so what they reach is shared | VerifiedCC/C/SemTestsAsm `asm_dead_out_not_shared` | not measured |
+| `asm-outmem-rw-dead` | C/Asm | AsmArgs.outMem: a read-write memory output's previous value is dead | VerifiedCC/C/SemTestsAsm `asm_mem_rw_keeps` | not measured |
+| `asm-read-share-drop` | C/Asm | Mem.AsmOps.read: a "memory" block's read shares nothing | VerifiedCC/C/SemTestsAsm `asm_frag_read_shares` | not measured |
+| `asm-read-share` | C/Asm | Mem.AsmOps.read: a read shares what is reachable, without "memory" too | VerifiedCC/C/SemTestsAsm `asm_frag_read_exposes` | not measured |
+| `asm-kill-inputs` | C/Asm | asmKill: a write-only memory output's bytes are dead even where a memory input covers them | VerifiedCC/C/SemTestsAsm `asm_kill_spares_inputs` | not measured |
+| `asm-s0-reveal` | C/Step | Step.asmS0UB: the precondition is checked in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement` | not measured |
+| `asm-s0-enter-reveal` | C/Step | Step.asmS0: a block starts in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_enter` | not measured |
+| `asm-s0ub-placed` | C/Step | Step.asmS0UB: a precondition is undefined where an address is not fixed yet | VerifiedCC/C/SemTestsAsm `asm_unplaced_not_ub` | not measured |
+| `asm-trap` | C/Step | Step.asmTrap: a block may not trap | VerifiedCC/C/SemTestsAsm `asm_trap` | not measured |
+| `asm-trap-contract` | C/Step | Step.asmTrap: a block may trap whatever its contract | VerifiedCC/C/SemTestsAsm `asm_trap_forbidden` | not measured |
+| `asm-free` | C/Asm | Mem.AsmOps.free: a "memory" block may not free | VerifiedCC/C/SemTestsAsm `asm_free_output_ub` | not measured |
+| `asm-s0-placed` | C/Step | Step.asmS0: a block starts with addresses not fixed yet | VerifiedCC/C/SemTestsAsm `asm_s0_needs_placement` | not measured |
+| `asm-inmem-commit` | C/Asm | AsmArgs.inMem: an ambiguous memory input is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_in_commits` | not measured |
+| `asm-outw-commit` | C/Asm | AsmArgs.outW: an ambiguous register output is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_out_commits` | not measured |
+| `asm-outmem-commit` | C/Asm | AsmArgs.outMem: an ambiguous memory output is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_mem_out_commits` | not measured |
+| `asm-enter-reveal` | C/Step | Step.asmEnter: a block with operands starts in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_operand_enter` | not measured |
+| `asm-ub-reveal` | C/Step | Step.asmUB: a precondition on an operand's placement is checked in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_operand_ub` | not measured |
+| `asm-items-zero` | C/Asm | AsmItemsOK: a memory operand of size 0 has a meaning | VerifiedCC/C/SemTestsAsm `asm_mem_zero_refused` | not measured |
+| `asm-ub-placed` | C/Step | Step.asmUB: a precondition is undefined where an unrelated address is not fixed yet | VerifiedCC/C/SemTestsAsm `asm_unplaced_operand_not_ub` | not measured |
+| `asm-enter-placed` | C/Step | Step.asmEnter: a block with operands starts with unrelated addresses not fixed yet | VerifiedCC/C/SemTestsAsm `asm_operand_entry_places` | not measured |
+| `asm-out-bits` | C/Asm | asmOutType: a register output of a bits type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
+| `asm-violation-noblock` | C/Step | AsmViolation: with no block pending, an asmRet with an impossible read is a violation | VerifiedCC/C/SemTestsAsm `asm_noblock_impossible_read` | not measured |
+| `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
+| `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
+| `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |
+| `asm-memory-percent` | C/Asm | asmMemory: a "%memory" clobber gives the permissions of "memory" | VerifiedCC/C/SemTestsAsm `asm_percent_memory_not_memory` | not measured |
+| `asm-access-writable` | C/Asm | Mem.AsmAccess: a block may write a memory input | VerifiedCC/C/SemTestsAsm `asm_mem_in_write_bad` | not measured |
+| `asm-access-memory` | C/Asm | Mem.AsmAccess: a block without "memory" may access shared memory | VerifiedCC/C/SemTestsAsm `asm_nomem_write_shared_bad` | not measured |
+| `asm-alloc-memory` | C/Asm | Mem.AsmOps.alloc: a block without "memory" may allocate | VerifiedCC/C/SemTestsAsm `asm_nomem_alloc_bad` | not measured |
+| `asm-output-io` | C/Asm | Mem.AsmOps.output: a block may not write to a file | VerifiedCC/C/SemTestsAsm `asm_output_io_ok` | not measured |
+| `asm-outw-eager` | C/Asm | AsmArgs.outW: a register output's object must be writable when the block starts | VerifiedCC/C/SemTestsAsm `asm_readonly_reg_output_late` | not measured |
+| `asm-outrw-ins` | C/Asm | AsmArgs.outRW: a read-write output's current value is not received | VerifiedCC/C/SemTestsAsm `asm_rw_enter` | not measured |
+| `asm-outmem-writable` | C/Asm | AsmArgs.outMem: a memory output may be read-only | VerifiedCC/C/SemTestsAsm `asm_readonly_output_ub` | not measured |
+| `asm-inmem-region` | C/Asm | AsmArgs.inMem: a memory input's object is not the block's to read | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
+| `asm-footprint-extra` | C/Asm | asmFootprints: the read of a read-write output is not one of its operand's accesses | VerifiedCC/C/SemTestsAsm `asm_rw_read_conflict_ub` | not measured |
+
 ### Milestone 4, the floats slice: the ABI at the target
 
 The register classes at the open-world boundary (`VerifiedCCSpec/Target/X64/Open.lean`:
@@ -3209,3 +3299,59 @@ The compiler's proofs were not run against the mutants.
 | `lc-load-clash` | C/Expr | Red.load: the read not checked against the designator's side effects (`a[a[0]++]` defined) | C/SemTestsLoadClash `load_clash_ub` | not measured |
 | `lc-nullptr-load-clash` | C/Expr | Red.loadNullptr: the read not checked against the designator's side effects | C/SemTestsLoadClash `nullptr_load_clash_ub` | not measured |
 | `lc-vol-load-clash` | C/Step | VolStep.load: the read not checked against the designator's side effects | C/SemTestsLoadClash `vol_load_clash_ub` | not measured |
+
+## Bit-fields in the C semantics
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Bit-fields*
+(`VerifiedCCSpec/C/BitField.lean`, the bit-field rules of `Red`,
+`BFRedex`, `RedUB.bitField`, `bfSubobject`, `BFInit` and the bit-field
+initialisation steps), each killed by a test of
+`VerifiedCC/C/SemTestsBitfields.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `bf-value-sign` | C/BitField | bfValue: a signed bit-field reads as unsigned | VerifiedCC/C/SemTestsBitfields `bf_values` | not measured |
+| `bf-cover-off` | C/BitField | bfCoverOff: the bytes read start at the unit, not at the byte of the field's first bit | VerifiedCC/C/SemTestsBitfields `bf_load_straddle` | not measured |
+| `bf-cover-len` | C/BitField | bfCoverLen: rounded down, losing the field's last byte | VerifiedCC/C/SemTestsBitfields `bf_load_value` | not measured |
+| `bf-merge-keep` | C/BitField | bfMerge: a store clears the other bits of the bytes it writes | VerifiedCC/C/SemTestsBitfields `bf_merge_keeps` | not measured |
+| `bf-wrap-signed` | C/BitField | bfWrap: a signed field's value is reduced into the unsigned range | VerifiedCC/C/SemTestsBitfields `bf_assign_wraps` | not measured |
+| `bf-read-indet` | C/BitField | bfVal: a field with an indeterminate byte reads as 0 | VerifiedCC/C/SemTestsBitfields `bf_indet_read` | not measured |
+| `bf-fill` | C/BitField | fillIndet: an indeterminate byte's other bits become 0 whatever the fill | VerifiedCC/C/SemTestsBitfields `bf_store_indet_fill` | not measured |
+| `bf-at-size` | C/Expr | BFAt: the object need hold one byte, not the whole structure | VerifiedCC/C/SemTestsBitfields `bf_too_short_ub` | not measured |
+| `bf-touch-unit` | C/Expr | bfTouch: the footprint is the field's first byte, so neighbouring bit-fields conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-load-volatile` | C/Expr | Red.bfLoad: a volatile bit-field is read silently | VerifiedCC/C/SemTestsBitfields `bf_volatile_stuck` | not measured |
+| `bf-load-clash` | C/Expr | Red.bfLoad: a load ignores unsettled writes in its designator's footprint | VerifiedCC/C/SemTestsBitfields `bf_load_clash` | not measured |
+| `bf-incdec-dec` | C/Expr | Red.bfIncDec: -- adds one | VerifiedCC/C/SemTestsBitfields `bf_postdec` | not measured |
+| `bf-fcompound-fit` | C/Expr | Red.bfFCompound: a floating result that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_no_step` | not measured |
+| `bf-fcompound-redex` | C/Expr | BFRedex.fcompound: no floating compound assignment to a bit-field is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_fcompound_redex` | not measured |
+| `bf-fcompound-back` | C/Expr | RedUB.bfFcompoundBack: a result that converts back but does not fit is not undefined | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_ub` | not measured |
+| `bf-sub-member-offset` | C/Step | bfSubobject: a member's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_init_nested` | not measured |
+| `bf-fcompound-bool` | C/Expr | Red.bfFCompound: the result converts back by the node's kind, not fltBack | VerifiedCC/C/SemTestsBitfields `bf_fcompound_bool` | not measured |
+| `bf-assign-writable` | C/Expr | Red.bfAssign: a read-only object may be stored to | VerifiedCC/C/SemTestsBitfields `bf_readonly_ub` | not measured |
+| `bf-assign-value` | C/Expr | Red.bfAssign: the value is the one before the reduction to the field's width | VerifiedCC/C/SemTestsBitfields `bf_assign_wraps` | not measured |
+| `bf-assign-clash` | C/Expr | Red.bfAssign: no `BFClash` check, so `s.a = s.a++` is defined | VerifiedCC/C/SemTestsBitfields `bf_assign_clash_ub` | not measured |
+| `bf-compound-value` | C/Expr | Red.bfCompound: the value is the result before the reduction to the field's width | VerifiedCC/C/SemTestsBitfields `bf_compound_wraps` | not measured |
+| `bf-incdec-post` | C/Expr | Red.bfIncDec: a postfix operator yields the new value | VerifiedCC/C/SemTestsBitfields `bf_postinc` | not measured |
+| `bf-redex-ub` | C/Expr | RedUB.bitField: applies only to a redex every result is a step of, so a bit-field access of a null pointer is stuck | VerifiedCC/C/SemTestsBitfields `bf_null_ub` | not measured |
+| `bf-redex-enum` | C/Expr | BFRedex.load: a bit-field of an enumerated type is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_enum_not_redex` | not measured |
+| `bf-sub-offset` | C/Step | bfSubobject: an element's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-volatile` | C/Step | bfSubobject: a volatile bit-field member is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-init-store` | C/Step | Step.initStoreBF: the initialisation's other steps are dropped | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
+| `bf-init-zero` | C/Step | Step.initZeroBF: the zero step stores 1 | VerifiedCC/C/SemTestsBitfields `bf_init_zero` | not measured |
+| `bf-init-value` | C/Step | Step.initBFV: the value stored is not the initialiser's | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
+| `bf-init-ub` | C/Step | Step.initBFUB: undefined only if no integer could be stored, so the missing value of a call is stuck | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
+| `bf-assign-indet` | C/Expr | Red.bfAssignIndet: no indeterminate value is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_store_indet_copy` | not measured |
+| `bf-init-indet` | C/Step | Step.initBFIndet: no indeterminate initialiser is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
+| `bf-init-bounds` | C/Step | BFInit: the unit need not lie within the object | VerifiedCC/C/SemTestsBitfields `bf_init_bounds` | not measured |
+| `bf-float-source` | C/BitField | bfFromFloat: no conversion is from a floating value | VerifiedCC/C/SemTestsBitfields `frontend_float_sources` | not measured |
+| `bf-assign-float` | C/Expr | Red.bfAssign: a floating value that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_assign_float` | not measured |
+| `bf-init-float` | C/Step | Step.initBFV: a floating initialiser that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_init_float` | not measured |
+| `bf-sub-volatile-object` | C/Step | bfSubobject: a bit-field of a volatile structure is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-compound-read` | C/Expr | BFCompoundNoConflict: the read of the left operand is not in the conflict check | VerifiedCC/C/SemTestsBitfields `bf_compound_read_conflict_ub` | not measured |
+| `bf-compound-call-read` | C/Expr | BFCompoundNoConflict: the read of the left operand conflicts with a write a call settled | VerifiedCC/C/SemTestsBitfields `bf_compound_call_ok` | not measured |
+| `bf-kept-all` | C/BitField | bfKept: a store reads every byte holding the field, exposing a pointer whose byte it overwrites | VerifiedCC/C/SemTestsBitfields `bf_write_full_no_expose` | not measured |
+| `bf-foot-bytes` | C/Expr | bfFoot: no read of the bytes holding the field, so a character store does not conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-foot-write` | C/Expr | bfFoot: the byte entries are writes, so two bit-fields of one byte conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
+| `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
+| `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |

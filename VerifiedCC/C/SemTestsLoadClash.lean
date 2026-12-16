@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsSmallGapsFrontend
+import VerifiedCC.C.SemTestsBitfields
 
 /-!
 # A load against a pending write in its designator (C17 6.5p2)
@@ -37,8 +38,11 @@ zero and `a` decayed: in `a[a[0]++]` the increment's footprint reaches
 the load, which is undefined (`load_clash_steps`, `Step.exprUB`); in
 `a[(a[0]++, 0)]` the comma settles it and the load reads 1
 (`load_comma_steps`).
-Bit-field loads are outside this slice: the semantics has no bit-field
-access rule yet, and the intake refuses them.
+A bit-field load asks the same of each touch of the field's footprint
+(`Red.bfLoad`, `BFClash`): `BFClash` with the store's footprint is the
+same check as with the load's (`bfClash_read`), and
+`SemTestsBitfields.bf_load_clash` has `s[s[0].a++].a` undefined and
+`s[(s[0].a++, 0)].a` defined.
 -/
 
 namespace VerifiedCC.C.SemTestsLoadClash
@@ -360,6 +364,17 @@ theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl
           (.int (ints := [1, 0, 0, 0]) (exposeInts _ [1, 0, 0, 0]) rfl))
         (by simp [WriteClash, Touch.Same, Footprint.settle, incA0]))⟩
+
+/-! ### Bit-fields -/
+
+/-- **A bit-field load's check is `WriteClash` on each touch of its
+footprint**: `BFClash`, stated with the store's footprint
+(`bfFoot bf true`), is the same check with the load's (`bfFoot bf
+false`), since `WriteClash` looks only at the pending writes in `fp` and
+where `t` is. -/
+theorem bfClash_read (fp : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) :
+    BFClash fp bf b o ↔ ∃ t ∈ bfFoot bf false b o, WriteClash fp t := by
+  simp [BFClash, bfFoot, bfTouch, WriteClash, Touch.Same]
 
 /-! ### Defined -/
 

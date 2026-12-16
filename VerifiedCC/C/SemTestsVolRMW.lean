@@ -214,7 +214,7 @@ theorem vol_add_step_trace (E : EnvSpec) (log : List Event) (a : Act) (k : Cont)
   have h₁ : (openLTS L E).step (.expr (vadd 3) .discard k a [.pending f args [] rt e c k' a'] (mem 8 seven), log) none
       (.emit [rdEv, .vol true 20 (.mk 32 10)] (.expr (.val (.int 10) [rd, wr]) .discard k a
         [.pending f args [rdEv, .vol true 20 (.mk 32 10)] rt e c k' a'] m'), log) :=
-    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv noConflict_val, by simp⟩
+    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv noConflict_val nofun, by simp⟩
   simpa using Star.step h₁ (emit_drain L E _ _ log)
 
 /-! ### `v++` and `--v` -/
@@ -452,6 +452,9 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     | ptrToIntRange => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | nullptrAccess hn =>
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [NullptrRedex, vadd, addN] at hn
+    | bitField _ hb _ => rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hb
+    | bitFieldAt => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | bfFcompoundBack => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | placed _ hin _ =>
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
       · exact absurd hin.2.1 (by decide)
@@ -598,7 +601,7 @@ theorem vol_add_volatile_rhs_trace (E : EnvSpec) (log : List Event) (a : Act) (k
       (.expr (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) .discard k a [] (mem 8 seven), log ++ [wEv])
       none (.emit [rdEv, .vol true 20 (.mk 32 7)] (.expr (.val (.int 7) [rdW, rd, wr]) .discard k a [] m'),
         log ++ [wEv]) :=
-    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv noConflict_val, by simp⟩
+    ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv noConflict_val nofun, by simp⟩
   have := Star.step h₁ (Star.step h₂ (emit_drain L E _ _ (log ++ [wEv])))
   simpa using this
 
@@ -643,7 +646,7 @@ theorem vol_rmw_read_conflict_no_write (E : EnvSpec) (log : List Event) (a : Act
     ¬ Step L E log (.expr confE .discard k a [] (mem 8 seven)) none (.emit evs (.expr e' .discard k a stk' m')) := by
   intro h
   cases h with
-  | volRMW _ hp hv hnc =>
+  | volRMW _ hp hv hnc hac =>
     cases hp with
     | here => cases hv
     | kid hk hp =>
@@ -693,7 +696,7 @@ theorem vol_rmw_conflict_at_position (E : EnvSpec) (log : List Event) (a : Act) 
   intro h
   generalize hT : RExpr.op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), .val v fp] = tgt at h
   cases h with
-  | volRMW _ hp hv hnc =>
+  | volRMW _ hp hv hnc hac =>
     cases hp with
     | here => cases hv
     | kid hk hp =>
@@ -755,7 +758,7 @@ theorem vol_rmw_write_conflict_events (E : EnvSpec) (log : List Event) (a : Act)
       (.emit [rdEv, .vol true 20 (.mk 32 8)]
         (.expr wrConfAfter .discard k a ([rdEv, .vol true 20 (.mk 32 8)].foldl recordEv []) m')) := by
   obtain ⟨m', hv⟩ := vol_postinc_events
-  exact ⟨m', .volRMW (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl .here) hv rds_no_conflict⟩
+  exact ⟨m', .volRMW (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl .here) hv rds_no_conflict nofun⟩
 
 /-- **Then the write conflicts, and the expression is undefined.** -/
 theorem vol_rmw_write_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem) :
@@ -863,7 +866,7 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
         (by rintro ⟨x, hx, -, -, hs⟩; simp only [pTouches, List.append_nil, List.mem_cons, List.mem_nil_iff, or_false] at hx
             rcases hx with rfl | rfl <;> exact absurd hs.1 (by decide))
         (.int rfl))
-      noConflict_val, ?_⟩
+      noConflict_val nofun, ?_⟩
   intro blk' h
   simp only [Mem.update, Mem.commit, Mem.commitAdd, ↓reduceIte, Option.some.injEq] at h
   subst h

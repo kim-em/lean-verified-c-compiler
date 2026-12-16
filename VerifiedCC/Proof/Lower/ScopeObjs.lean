@@ -191,6 +191,14 @@ theorem funBack_initialise {m m' : Mem} {c al p v b off} (h : m.Initialise c al 
   | mk _ hb _ =>
     exact (funBack_commit _ _ _).trans (funBack_update_of (by rw [commit_blocks]; exact hb) (by rfl))
 
+theorem funBack_bfRead {m m' : Mem} {bf b o v} (h : m.BFRead bf b o m' v) : FunBack m m' := by
+  cases h with
+  | mk _ he => exact funBack_exposeFrags he
+
+theorem funBack_bfWrite {m m' : Mem} {bf b o x} (h : m.BFWrite bf b o x m') : FunBack m m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact (funBack_exposeFrags he).trans (funBack_update_of hb₁ (by rfl))
+
 theorem funBack_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : FunBack m m' := by
   cases h <;> first | exact .refl _ | exact funBack_commit _ _ _
 
@@ -223,6 +231,16 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans ((funBack_conv hc).trans (funBack_store hs)))
   | loadNullptr _ _ hl => exact funBack_load hl
   | assignNullptr _ _ _ _ hs _ => exact funBack_store hs
+  | bfLoad _ _ _ hr => exact (funBack_commit _ _ _).trans (funBack_bfRead hr)
+  | bfAssign _ _ _ _ _ _ hw _ => exact (funBack_commit _ _ _).trans (funBack_bfWrite hw)
+  | bfAssignIndet _ _ _ _ _ _ _ hw _ => exact (funBack_commit _ _ _).trans (funBack_bfWrite hw)
+  | bfCompound _ _ _ _ _ hr hc₁ _ _ hc₂ hw _ =>
+    exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans ((funBack_conv hc₁).trans
+      ((funBack_conv hc₂).trans (funBack_bfWrite hw))))
+  | bfIncDec _ _ _ _ _ _ _ hr _ hw _ => exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans (funBack_bfWrite hw))
+  | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw _ =>
+    exact (funBack_commit _ _ _).trans ((funBack_bfRead hr).trans ((funBack_conv hc₁).trans
+      ((funBack_conv hc₂).trans (funBack_bfWrite hw))))
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by
@@ -295,6 +313,56 @@ theorem funBack_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : FunBack 
   | free hb _ _ _ _ ih => exact (funBack_free hb).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
+
+/-! The memory operations of an `asm` block make no new non-object block. -/
+
+theorem asmAccess_blocks {mem rs m w a b blk base} (h : Mem.AsmAccess mem rs m w a b blk base) :
+    m.blocks b = some blk := by
+  rcases h with ⟨_, _, _, _, hb, _⟩ | ⟨_, hs, _⟩
+  · exact hb
+  · exact hs.1
+
+theorem funBack_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : FunBack m m' := by
+  cases h with
+  | memory h => exact funBack_exposeClosure h
+  | none => exact .refl _
+
+theorem funBack_revealMore {m m' : Mem} (h : RevealMore m m') : FunBack m m' := by
+  induction h with
+  | refl => exact .refl _
+  | step hr _ ih => exact (funBack_reveal hr).trans ih
+
+theorem funBack_asmKill (rs : List AsmRegion) (m : Mem) : FunBack m (asmKill rs m) := by
+  intro b blk' hb hf
+  simp only [asmKill, Option.map_eq_some_iff] at hb
+  obtain ⟨blk, hb0, rfl⟩ := hb
+  exact ⟨blk, hb0, hf⟩
+
+theorem funBack_asmOps {A mem rs} {m m' : Mem} {ops} (h : Mem.AsmOps A mem rs m ops m') : FunBack m m' := by
+  induction h with
+  | nil => exact .refl _
+  | read _ h2 _ h4 _ ih => exact ((funBack_exposeFrags h2).trans (funBack_asmShare h4)).trans ih
+  | write h _ ih => exact (funBack_update_of (asmAccess_blocks h) (by rfl)).trans ih
+  | alloc _ h _ ih => exact (funBack_envOps h).trans ih
+  | free _ h _ ih => exact (funBack_envOps h).trans ih
+  | output _ ih => exact ih
+  | input _ ih => exact ih
+
+theorem funBack_asmArgs {T cs} {m m' : Mem} {items ins vals rs ds xs ws roots}
+    (h : AsmArgs T cs m items m' ins vals rs ds xs ws roots) : FunBack m m' := by
+  induction h with
+  | nil => exact .refl _
+  | outW _ _ _ _ _ _ _ ih => exact (funBack_commit _ _ _).trans ih
+  | outRW _ _ _ _ _ hl ht _ ih => exact (funBack_load hl).trans ((funBack_toAbi ht).trans ih)
+  | outMem _ _ _ _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih
+  | inVal _ _ ht _ ih => exact (funBack_toAbi ht).trans ih
+  | inMem _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih
+
+
+theorem funBack_asmStores {T} {m m' : Mem} {ds vs} (h : AsmStores T m ds vs m') : FunBack m m' := by
+  induction h with
+  | nil => exact .refl _
+  | cons _ hs _ ih => exact (funBack_store hs).trans ih
 
 /-- **Allocating a block's objects**: their blocks are objects. -/
 theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
@@ -403,6 +471,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
   | initAgg _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initZeroSplit => exact hs
+  | initZeroBF _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initBFV _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initBFIndet _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | breakS hb =>
     simp only [StateObjs] at hs ⊢
     rw [breakOut_scopes hb, List.append_assoc] at hs
@@ -449,6 +520,19 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | envStep _ hops =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_envOps hops)
+  | asmEnter _ _ _ hrm _ ha _ _ hsh _ =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
+    exact ScopeObjs.back hs ((funBack_revealMore hrm).trans
+      (((funBack_asmArgs ha).trans (funBack_asmKill _ _)).trans (funBack_asmShare hsh)))
+  | asmS0 _ hrm _ hsh _ =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
+    exact ScopeObjs.back hs ((funBack_revealMore hrm).trans (funBack_asmShare hsh))
+  | asmRet _ ho hv hst =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
+    exact ScopeObjs.back hs (((funBack_asmOps ho).trans (funBack_ofAbiList hv)).trans (funBack_asmStores hst))
+  | asmStep _ ho =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
+    exact ScopeObjs.back hs (funBack_asmOps ho)
   | whileV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
   | doV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
   | forV => simp only [StateObjs] at hs; split <;> simpa [StateObjs, Cont.scopes] using hs
