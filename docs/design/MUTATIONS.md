@@ -2779,4 +2779,8 @@ tests/lean/IntakeTests).
 | `str-init-count` | C/Strings | strInitBytes: the last unit copied is a zero | `init_string_drop_null` | |
 | `str-init-room` | C/Step | Step.initString: a literal longer than the array (beyond its null) initialises it, truncated | `init_string_too_long_stuck` | |
 | `str-init-volatile` | C/Step | Step.initString: an array with a volatile part is initialised in one silent step | `init_string_volatile_stuck` | |
-| `str-slice-refusal` | Frontend/Slice | check: a unit with string literals is in the slice | tests/lean/IntakeTests `string_unit_rejected` | |
+| `str-slice-refusal` | Frontend/Slice | check: a unit with string literals is refused under another id (`slice.expr`) | tests/lean/IntakeTests `string_unit_rejected` | |
+
+Removing the refusal outright is rejected first by the proof
+`InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
+the mutation renames the rejection instead.

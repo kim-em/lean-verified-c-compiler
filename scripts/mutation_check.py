@@ -6225,10 +6225,11 @@ MUTATIONS += [
                  "q.ty = .int ek → True → count = min n units.size →")],
          test=(C_TESTS_STR, "init_string_volatile_stuck")),
     dict(id="str-slice-refusal",
-         what="Slice.check: a unit with string literals is in the slice",
+         what="Slice.check: a unit with string literals is refused under another rule's id (removing the "
+              "refusal outright breaks the proof InSlice.strings first)",
          file=SLICE,
-         hunks=[("  let strs : Array Rejection := if p.strings.isEmpty then #[] else",
-                 "  let strs : Array Rejection := if true then #[] else")],
+         hunks=[('    #[{ id := "slice.string", message := "string literals are outside the slice" }]',
+                 '    #[{ id := "slice.expr", message := "string literals are outside the slice" }]')],
          test=(INTAKE_TESTS, "string_unit_rejected")),
 ]
 
