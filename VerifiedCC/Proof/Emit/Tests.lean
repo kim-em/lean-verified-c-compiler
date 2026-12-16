@@ -368,6 +368,27 @@ theorem secAlign_cases :
 #guard (emitUnit opts1 alignUnit spillAll).sections.map (fun s => (s.kind == .data, s.align)) ==
   [(false, 4), (true, 16)]
 
+/-! ### Read-only objects holding addresses (docs/design/CODE-MODELS.md, section 1) -/
+
+/-- **A read-only object holding an address goes to `.data`**, where a
+PIE's loader may relocate its address words (in `.rodata` they would be
+a text relocation), also when the address is not its first item; one
+holding none stays in `.rodata`, and a writable one of zeros in
+`.bss`. -/
+theorem globalKind_cases :
+    globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := true, init := none } #[.addr "x" 0] = .data ∧
+      globalKind { name := { name := "t" }, size := 24, align := 8, readOnly := true, init := none }
+        #[.int 8 1, .zeros 8, .addr "x" 0] = .data ∧
+      globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := true, init := none } #[.int 8 1] = .rodata ∧
+      globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := true, init := none } #[.zeros 8] = .rodata ∧
+      globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := false, init := none } #[.addr "x" 0] = .data ∧
+      globalKind { name := { name := "t" }, size := 8, align := 8, readOnly := false, init := none } #[.zeros 8] = .bss := by
+  decide +kernel
+
+-- `unit1`'s read-only `table` holds addresses: it is in `.data`, and the
+-- unit has no `.rodata`.
+#guard (emitted1.sections.map (·.kind)).contains .data && !(emitted1.sections.map (·.kind)).contains .rodata
+
 /-- **A defined object's alignment must be a power of two**: 12 and 0
 fail emission's checks, 16 and a declaration of any alignment pass. -/
 theorem global_align_cases :

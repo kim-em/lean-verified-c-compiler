@@ -22,5 +22,8 @@ int main(void) {
   printf("%ld\n", ops(-100, 7));
   printf("%lx %d\n", (unsigned long)table[2], zeros[10]);
   printf("%d\n", table[1] == (const void *)sumto);
+  /* table[0] is the address of the unit's counter (7): a relocated object
+     address, in the non-PIE link and in the PIE. */
+  printf("%d\n", *(const int *)table[0]);
   return 0;
 }
