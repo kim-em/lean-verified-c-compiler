@@ -1448,10 +1448,15 @@ The contracts use them like this:
   `realloc(NULL, 0)` without dereferencing it. This goes into `docs/PROFILE.md` with the other
   implementation-defined choices (PR C1).
 
-POSIX's synchronisation rules for the `pthread_*` functions are not a
-recorded source. Their contracts are written to match the C17 text for
-the `thrd_*` and `mtx_*` functions, which glibc implements with the
-same code. This is the shared contract format's business (PLAN.md,
+The `pthread_*` contracts are written from **POSIX.1-2017** (decision
+D10, resolved (a)): its *Memory Synchronization* section (XBD 4.12) and
+the function pages of the calls the profile supports
+(`pthread_create`, `pthread_join`, `pthread_detach`, `pthread_exit`,
+`pthread_mutex_*`, `pthread_cond_*`, `pthread_once`,
+`pthread_key_create` and the rest of the TSD calls, and
+`pthread_attr_init`, `pthread_attr_setdetachstate` and
+`pthread_attr_destroy`), recorded in `docs/SOURCES.md`; C4c adds them
+with the contracts. This is the shared contract format's business (PLAN.md,
 *External functions*), and section 9 puts the contracts in their own PR.
 
 ### 2.3 Per-thread TLS instances
@@ -2128,7 +2133,12 @@ gives:
   whose last operation was not input, in an order the environment
   chooses, that stream's steps as for a one-stream call (its `syncAcq`,
   its accesses to the stream's state and to a `setvbuf` buffer, its
-  `syncRel`, in default mode; none in caller-managed mode). **Lock
+  `syncRel`, in default mode; in caller-managed mode the same accesses,
+  with origin `prog`, and only the lock and the channel operations
+  left out, since the pinned `_IO_flush_all` skips just the lock for
+  `_IO_USER_LOCK`, at `0x85c92`, and still flushes; a test checks that
+  a caller-managed stream's buffered output is written by
+  `fflush(NULL)`). **Lock
   traversal is separate from the flush**: the pinned `_IO_flush_all`
   takes the lock of every default-mode stream (at `0x85caa`) before it
   looks at the stream's state, input-only streams included, so the
@@ -3436,10 +3446,15 @@ Steps:
     attempt. So the half-loads, the comparison and each failed attempt
     are target-side state of the pending call only, mapped to no
     source step (they write nothing and the successful attempt's read
-    covers them), and the source list is `drain`, the `armw` with the
-    exchange's order at the successful `lock cmpxchg16b`, and `drain`;
-    the generic wrapper's write of `*ret` follows, buffered
-    (`writeRep`), as for the exact-width exchange. Two fixed-schedule
+    covers them), and the source list is `drain`, the copy-register
+    form `armwR a 16 rOld rNew o (ret := none)` with the exchange's
+    order at the successful `lock cmpxchg16b` (not the byte-valued
+    `armw`, which is for foreign code that observes the representation
+    and fills no copy register), and `drain`; the generic wrapper's
+    write of `*ret` follows from `rOld`, buffered (`writeRep`), as for
+    the exact-width exchange. A regression exchanges two 16-byte
+    aggregates holding pointers and checks that the returned pointers
+    stay usable and that their pointees are not exposed. Two fixed-schedule
     tests have a peer store `(B, B)` over `(A, A)`, once between the
     two half-loads (a torn sample) and once between the sample and the
     attempt, and check that the exchange returns `(B, B)`, the value its
@@ -3447,9 +3462,16 @@ Steps:
     `mfence`.** The store can reach memory before the fence executes,
     so it is not a locked instruction. The model appends the write to
     the buffer and then drains the buffer, both within the helper's
-    environment step (5.2: no other thread steps inside a list). Its
-    linearisation point, in S for a `seq_cst` store (7.2), is that
-    drain. The other
+    environment step (5.2: no other thread steps inside a list). On the
+    hardware, though, the `vmovdqa`'s buffer entry can commit to memory
+    before the `mfence` completes, and a peer's `seq_cst` load can read
+    the new value in between. So its **linearisation point, in S for a
+    `seq_cst` store (7.2), is the commit of its buffer entry to memory**,
+    not the fence's completion; putting it at the fence would place a
+    load that read the store before the store in S (7.17.3p6). A
+    fixed-schedule test lets a peer's `seq_cst` 16-byte load run between
+    the commit and the fence and checks that the source's S puts the
+    store first. The other
     dispatch paths are outside the theorem, and the premise keeps out
     two faults they have on supported programs: without AVX the load
     is a `lock cmpxchg16b`, which needs writable memory and so faults on
@@ -3547,15 +3569,16 @@ Steps:
     **another** thread to have drained, and does not drain the acting
     thread's buffer. The acting thread's own releases in `R` need not
     have drained: they add nothing that program order does not already
-    give, and its own buffer is forwarded to it. An in-place `realloc` acquires the
-    releases of its region's previous deallocation first and publishes
-    its own releases last (2.2), so it never acquires its own new
-    markers. When the previous deallocation was the same thread's, its
-    markers may still be pending, and the rule above lets the acquire
-    proceed without a drain. A test runs an in-place `realloc` with
-    stores pending, after a `free` of the same region by the same
-    thread, and checks that the acquire's release identities are those
-    of that `free`. Since
+    give, and its own buffer is forwarded to it. An in-place `realloc`
+    acquires only the releases of the bytes it obtains from free
+    storage (the tail by which it grows, 2.2) and publishes its own
+    releases last, so it never acquires its own new markers. When the
+    tail's previous deallocation was the same thread's, its markers may
+    still be pending, and the rule above lets the acquire proceed
+    without a drain. Tests run an in-place growth whose tail the same
+    thread freed with stores pending, and check that the acquire names
+    only the tail's last deallocation; and a same-size in-place
+    `realloc`, which acquires nothing. Since
     buffers are FIFO, the stores a thread made before a release are in
     `mem` by the time any thread acquires it. The source's `R` is the
     target's, so the two agree. A library operation that is a barrier
@@ -3742,10 +3765,9 @@ repository, over the unchanged fork**:
 `VerifiedCCSpec/Target/X64/Tso.lean`, beside `Lift.lean` and `Open.lean`,
 documented in `docs/TARGET-SEMANTICS.md`. This also fits
 `lean-verified-asm`'s PLAN, which states that "a concurrency model such
-as x86-TSO is out of scope" there. PLAN.md here says that the TSO
-semantics is "built on the Kraken fork". The proposal reads this as
-"built on top of the fork's semantics", and asks Kim whether PLAN.md
-should say so (decision D5).
+as x86-TSO is out of scope" there. PLAN.md says the TSO semantics is
+"built on the Kraken fork's semantics" (decision D5, resolved (a)), so
+the wrapper lives in this repository, over the unchanged fork.
 
 What the model's correctness rests on, and what the proofs need from
 the fork, is a **footprint theorem** about Kraken's step, **as the
@@ -3986,14 +4008,22 @@ the builtin forms that would lose the volatile event. **The static
 check is not enough on its own**: `(atomic_flag_clear)((void *)&f)`
 reaches the `volatile atomic_flag *` parameter through `void *`, which
 C17 allows, with no non-volatile lvalue ever accessing `f`. So the
-contracts also check the **resolved object**: the source knows which
-objects are defined `volatile` (its `Event.vol` rule needs it), and a
-call of one of these functions on such an object goes `wrong`, a
+contracts also check the **resolved object**. The source does not
+know that today: `Mem.Block` records writability but not volatility,
+and `Step.vol` looks at the lvalue's type, which a `void *` round trip
+loses. So C4c adds **volatile range metadata to `Mem.Block`**: at
+allocation, from the object's declared type, the byte ranges of every
+`volatile`-qualified subobject (the whole block for a `volatile`
+object, a member's range for a `volatile` member of an otherwise
+non-volatile structure). The helper contracts and these flag contracts
+consult it, and a call on such a range goes `wrong`, a
 restriction (4.2's refusal of `volatile` atomic RMWs
 covers it; a clear, a store, would need its event too, and is refused
 alike for now). Driver tests check `(atomic_flag_clear)(&f)` and
 `(atomic_flag_test_and_set)(&f)` on a `volatile atomic_flag f`
-(refused by `Intake`) and the `void *` round trip (`wrong`). Since x86-TSO
+(refused by `Intake`) and the `void *` round trip (`wrong`), and a
+generic helper load of a `volatile _Atomic int` member of a
+non-volatile structure through `void *` goes `wrong` too. Since x86-TSO
 orders the fence pattern anyway, a target store-buffering test also puts
 `(atomic_thread_fence)(memory_order_relaxed)` between each thread's
 store and load and checks that `r1 == r2 == 0` is forbidden, which an
@@ -4194,8 +4224,14 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
   `_Atomic double`, which the frontend emits as an `atomicRMW` with
   complex arithmetic, has no source step), and the compiler refuses it,
   as it refuses other operations the semantics leaves stuck; a test
-  checks that refusal, for an `_Atomic double` and an `_Atomic _Complex
-  double`.
+  checks that refusal for an `_Atomic double`. An `_Atomic double
+  _Complex` is 16 bytes and not inline: the frontend lowers its
+  compound assignment (`atomicRMWOrLoop`) to a helper load, an ordinary
+  complex compound assignment and a compare-exchange loop (1.2.18),
+  bypassing `AtomicRMWOpIn`, so its treatment is the sequential
+  semantics' treatment of ordinary complex arithmetic, refused where
+  that is stuck; a test checks that it behaves as the ordinary
+  complex `+=` does.
 - **The floating-point environment.** For a floating computation type
   the proposed profile lowering does not touch it, since the profile
   fixes the control modes and does not observe the status flags
@@ -4349,7 +4385,8 @@ once, which the per-thread proofs plug into:
      position given by its drain order. **S is built from the
      linearisation points of the source's `seq_cst` operations**, not
      from locked instructions as such: a `seq_cst` store or RMW at its
-     `xchg` or locked instruction, a `seq_cst` load at the `mov` that
+     `xchg` or locked instruction (and the 16-byte helper store at its
+     `vmovdqa`'s commit to memory, 5.2), a `seq_cst` load at the `mov` that
      reads (from `mem` or from its own buffer), and a `seq_cst` fence
      at its `mfence` or `lock or`. Locked instructions that implement
      relaxed, acquire or release RMWs are not in S. S is then the
