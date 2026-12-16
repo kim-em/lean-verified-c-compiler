@@ -3591,3 +3591,4 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-home-unit` | C/Step | ExtDefOK: the home need not be a unit | C/SemTestsExtDef `ext_def_home_in_units` | not measured |
 | `extdef-contract-home` | C/Step | ExtDefOK: a contract's type read in any unit's table | C/SemTestsExtDef `ext_contract_home` | not measured |
 | `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
+| `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |

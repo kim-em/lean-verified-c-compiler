@@ -695,10 +695,10 @@ chooses (a model choice). Each unit's declaration is compared with `t`
 across the two tables (`Linked.CompatTy d.1 h`), as two units'
 declarations are (6.2.7p1): `struct S` may have different entries in
 different units. A contract that gives the type gives its home too, so
-the call cannot read it in another table. A definition's return and
-by-value parameter types are complete in its home's table (C17 6.9.1p3,
-6.7.6.3p4): with a home that only declares `struct S`, `int f(struct S)`
-is no definition.
+the call cannot read it in another table. A structure or union that a
+definition returns or takes by value is complete in its home's table
+(C17 6.9.1p3, 6.7.6.3p4; `byValComplete`): with a home that only
+declares `struct S`, `int f(struct S)` is no definition.
 Compatibility is not transitive, so the call is not checked against the declarations: `int f(int (*)[]) { ... }` declared as
 `int f(int (*)[2]);` may be called through `int (*)(int (*)[3])`. A
 definition has a definite parameter list, so `t` has a prototype: for a

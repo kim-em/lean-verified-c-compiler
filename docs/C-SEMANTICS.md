@@ -2753,10 +2753,12 @@ A call node whose operands are all evaluated is either:
   gives its home too, `Contract.type`, so a call cannot read a known
   type in another table: `ext_contract_home`), and `Mem.extDefs`
   records it with `t`, so later calls read `t` in the same tables
-  (`ext_call_records`). The return type and by-value parameter types
-  of `t` are complete in the home's tables (`byValComplete`; C17
-  6.9.1p3, 6.7.6.3p4): with a home that only declares `struct fwd`,
-  `int f(struct fwd)` is no definition (`ext_def_incomplete_param`). Each declaration is compared
+  (`ext_call_records`). A structure or union type that `t` returns or
+  takes by value is complete in the home's tables (`byValComplete`; C17
+  6.9.1p3, 6.7.6.3p4; a `void` result and pointers to incomplete types
+  are allowed): with a home that only declares `struct fwd`, neither
+  `int f(struct fwd)` nor `struct fwd f(void)` is a definition
+  (`ext_def_incomplete_param`, `ext_def_incomplete_ret`). Each declaration is compared
   with `t` across its unit's tables and the home's
   (`Linked.CompatTy d.1 h`), as the declarations of two units are
   (6.2.7p1), and the call is checked against `t` across the caller's
@@ -5738,8 +5740,12 @@ checked for compatibility (*Type compatibility*).
   pointer to a `struct S` it only declares, which is compatible with
   both (C17 6.2.7p1). Without a unit that only declares `struct S`, no
   home has that type, and the second call is undefined (`Step.callUB`)
-  where C defines it. The fix would give the environment a table of its
-  own; it is refused as an obscure corner (two incompatible complete
+  where C defines it. The converse holds too: the definitions the
+  environment may choose depend on the units' tables, so adding a unit
+  that completes `struct S` with other members adds a definition (one C
+  allows as well) under which a later call is undefined. The fix would
+  give the environment a table of its own; it is refused as an obscure
+  corner (two incompatible complete
   `struct S` in one program, passed to one external function).
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,

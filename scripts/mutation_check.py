@@ -9128,6 +9128,12 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) q.ty) ∧\n", "    True ∧\n")],
          test=(C_TESTS_EXTDEF, "ext_def_incomplete_param")),
+    dict(id="extdef-ret-complete",
+         what="ExtDefOK: a definition's structure or union result need not be complete in its home's table",
+         file=C_STEP,
+         hunks=[("    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) q.ty) ∧\n",
+                 "    t.params.all (fun q => byValComplete (L.comps h) q.ty) ∧\n")],
+         test=(C_TESTS_EXTDEF, "ext_def_incomplete_ret")),
 ]
 
 if __name__ == "__main__":

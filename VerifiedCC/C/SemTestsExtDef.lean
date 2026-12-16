@@ -38,8 +38,9 @@ tables (`Linked.CompatTy d.1 h`), and so is each call
 * A contract that gives the type `int f(struct pt)` gives its home,
   unit 0, too: the same call from unit 1 cannot read it in its own table
   (`ext_contract_home`).
-* `int f(struct fwd)` with a home that only declares `struct fwd` is no
-  definition (C17 6.7.6.3p4, `ext_def_incomplete_param`).
+* `int f(struct fwd)` and `struct fwd f(void)` with a home that only
+  declares `struct fwd` are no definitions (C17 6.7.6.3p4, 6.9.1p3;
+  `ext_def_incomplete_param`, `ext_def_incomplete_ret`).
 -/
 
 namespace VerifiedCC.C.SemTestsExtDef
@@ -286,6 +287,12 @@ declares `struct fwd`, is no definition, though `int f();` is compatible
 with it. -/
 theorem ext_def_incomplete_param (knr : Bool) :
     ¬ ExtDefOK LI EnvSpec.any "f" 0 (.mk intTy [.mk (.composite 0) {} none] false true) knr :=
+  fun ⟨_, _, hc, _⟩ => absurd hc (by decide)
+
+/-- **A definition's result is complete in its home's table** (C17
+6.9.1p3): `struct fwd f(void)`, with the same home, is no definition. -/
+theorem ext_def_incomplete_ret (knr : Bool) :
+    ¬ ExtDefOK LI EnvSpec.any "f" 0 (.mk (.mk (.composite 0) {} none) [] false true) knr :=
   fun ⟨_, _, hc, _⟩ => absurd hc (by decide)
 
 /-- Compared in unit 1's own table instead, the same definition would
