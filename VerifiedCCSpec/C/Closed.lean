@@ -89,27 +89,32 @@ def mainArgs (body : FunctionBody) (args : ProgArgs) (argv : BlockId) : List Val
 /-- The steps of the closed program. -/
 inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState → Prop
   /-- Program startup: the runtime calls `main` (C11 5.1.2.2.1), once the
-  static objects are initialised (5.1.2p1), the program's arguments are
+  static objects are initialised (5.1.2p1; their initialisers checked in
+  the memory with the arguments, `StartupOK`), the program's arguments are
   in memory (`ArgsMem`, at addresses the environment chooses), and the
   parameters of `main`, if any, are bound to `argc` and `argv`
   (`mainArgs`; automatic objects of `main`, freed when it returns, as
   any function's). A `volatile` parameter is initialised by a volatile
   write, an event, before the body runs (`volEntry`, as for a call,
   `CallStep.internalVol`). -/
-  | boot {m args u d body m₁ argv a m₂ bs} : StartupOK L m → MainDef L m u d body → ArgsMem m args m₁ argv →
+  | boot {m args u d body m₁ argv a m₂ bs} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
       BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs →
       CStep L E (.start m args) none
         (.run (.stmt (if hasVolParam body then volEntry body else body.body) (.endBlock bs .stop) a [] m₂) [])
   /-- The parameters of `main` cannot be placed once the arguments are
   in memory (explicit restriction, "object too large to place", as for a
   callback, `Step.callInUB`): undefined from startup. -/
-  | bootParamsUB {m args u d body m₁ argv} : StartupOK L m → MainDef L m u d body → ArgsMem m args m₁ argv →
+  | bootParamsUB {m args u d body m₁ argv} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
       (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →
       CStep L E (.start m args) none (.run .wrong [])
   /-- A static initialiser that is undefined (`StartupOK`: an address
   outside its object, C11 6.5.6p8, or an undefined operation in the
-  typed initialiser, 6.6p9): undefined from startup. -/
-  | bootUB {m args} : ¬ StartupOK L m → CStep L E (.start m args) none (.run .wrong [])
+  typed initialiser, 6.6p9): undefined from startup. It is checked in the
+  memory with the arguments in place, as `boot` checks it: the arguments'
+  objects constrain the placements an undefined initialiser may need
+  (`RedUB.placed`), so both rules see the same placements. -/
+  | bootUB {m args m₁ argv} : ArgsMem m args m₁ argv → ¬ StartupOK L m₁ →
+      CStep L E (.start m args) none (.run .wrong [])
   /-- A step of the open semantics that the closing environment makes or
   allows: anything but a contract violation, a call into the units when
   no external call is pending, a return from `exit` (C11 7.22.4.4p6), or

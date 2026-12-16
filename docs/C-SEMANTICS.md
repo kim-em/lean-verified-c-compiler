@@ -2606,12 +2606,15 @@ numbers here are C17's (unchanged from C11).
     may read or write them whenever it has control, as its contracts
     allow, and an integer-to-pointer conversion of their addresses finds
     them;
-  * an object of its own. Reading past a string's null character, or past
-    `argv[argc]`, is undefined (6.5.6p8, 6.5.3.2p4; `argv_str_oob_ub`,
+  * an object of its own, exactly as large as its string with the null
+    character (a model choice). The null character ends the string, not
+    necessarily the array that holds it (7.1.1p1): the standard does not
+    say how large the host's arrays are, or how they are laid out, so no
+    program may rely on more. Here, reading past a string's null
+    character, or past `argv[argc]`, is out of bounds of the model's
+    object, and undefined (6.5.6p8, 6.5.3.2p4; `argv_str_oob_ub`,
     `argv_array_oob_ub`), although on Linux the strings are contiguous
-    and `argv[argc + 1]` is `envp[0]`: the standard says nothing of their
-    layout, so no program may rely on one (a model choice, the least
-    defined reading).
+    and `argv[argc + 1]` is `envp[0]` (the least defined reading).
 * **The parameters** (`ArgvParams`). The frontend gives `char *argv[]`
   adjusted to `char **` (6.7.6.3p7). "Or equivalent" (footnote 10) is
   read as: any names; a typedef name for `int` or for `char *`;
@@ -2640,6 +2643,10 @@ numbers here are C17's (unchanged from C11).
   the two-parameter form, since the environment strings would need a
   model of their own shared with `getenv`, `setenv` and `environ`, whose
   changes `envp` does not follow.
+* **The static initialisers** are checked (`StartupOK`, `CStep.bootUB`)
+  in the memory with the arguments in place, the memory `main` starts
+  in, so that a placement-dependent undefined initialiser (`RedUB.placed`)
+  is judged against the placements the arguments' objects leave.
 * **The call** (`CStep.boot`). The runtime binds the parameters of `main`
   to `argc` and to a pointer to `argv[0]` (`mainArgs`; `BindParams`, as
   for any call: the parameters are automatic objects of `main`, freed

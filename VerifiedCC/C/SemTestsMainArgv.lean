@@ -15,11 +15,13 @@ checks that they reject their mutations. The fixture is
 arguments `"a"` and `"xy"` (`args2`), the environment placing the strings
 and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
 
-* startup: `boot_argv` (the boot step binds `argc` to 2 and `argv` to the
+* startup: `args2_initial` (the start is an initial state, `closedInit`),
+  `boot_argv` (the boot step binds `argc` to 2 and `argv` to the
   array's first element, the parameters being blocks 4 and 5),
   `void_main_boot_defined` (`int main(void)` is never undefined at
   startup when its static initialisers are defined), `argv_main_booted`
-  and `void_main_booted` (`MainDef`: both hosted forms);
+  and `void_main_booted` (`MainDef`: both hosted forms), `void_main_boots`
+  (`int main(void)` started with arguments boots);
 * reads: `argv_reads` (`argv[0]` and `argv[1]` point to the strings,
   `argv[1][1]` is `'y'`, `argv[0][1]` and `argv[1][2]` the terminating
   null characters), `argv_null_end` (`argv[argc]` is a null pointer);
@@ -66,8 +68,10 @@ def pArgv (t : QualType := argvTy) : Param := ⟨{ name := "argv", type := t, al
 def avBody (ps : Array Param := #[pArgc, pArgv]) : FunctionBody :=
   { params := ps, locals := #[], body := .ret (some (ex (.intConst 0))) }
 
+/-- The definition, of type `int (ps…)`. -/
 def avMain (ps : Array Param := #[pArgc, pArgv]) : FunctionDecl :=
-  { fd "main" .external .external (some (avBody ps)) with type := avTy }
+  { fd "main" .external .external (some (avBody ps)) with
+    type := .mk intTy (ps.toList.map fun p => p.incoming.unqual) false true }
 
 def unitAV (ps : Array Param := #[pArgc, pArgv]) : Program where
   target := "x86_64-linux"
@@ -210,7 +214,7 @@ theorem boot_argv (E : EnvSpec) :
       a.locals "argc" = some 4 ∧ a.locals "argv" = some 5 ∧
       m₂.Load (.int 4 true) 4 (.blk 4 0) 4 0 m₂ (.int 2) ∧ m₂.Load .ptr 8 (.blk 5 0) 5 0 m₂ (.ptr (.blk 3 0)) := by
   have g1 : Grid (mA.alloc 4 4 (localKind intTy)).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
-  refine ⟨_, _, .boot (startupOK_LAV _ _) argv_main_booted args2_mem
+  refine ⟨_, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
       (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
@@ -220,20 +224,27 @@ theorem boot_argv (E : EnvSpec) :
       rfl (by decide),
     (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl)⟩
 
+/-- `int main(void)` started with the arguments boots: its body runs,
+with no parameter bound, in the memory with the arguments. -/
+theorem void_main_boots (E : EnvSpec) :
+    CStep (LAV #[]) E (.start m₀ args2) none (.run (.stmt (avBody #[]).body (.endBlock [] .stop)
+      (Act.start 0 (avMain #[]) (avBody #[])) [] mA) []) :=
+  .boot args2_mem (startupOK_LAV _ _) void_main_booted.1 .nil
+
 /-- `int main(void)` started with arguments is not undefined at startup:
 its (no) parameters are always placed, so `CStep.bootParamsUB` does not
 apply, and its static initialisers are defined. -/
 theorem void_main_boot_defined (E : EnvSpec) : ¬ CStep (LAV #[]) E (.start m₀ args2) none (.run .wrong []) := by
   intro h
   cases h with
-  | @bootParamsUB _ _ u d body _ _ _ hmd _ hn =>
+  | @bootParamsUB _ _ u d body _ _ _ _ hmd hn =>
     obtain ⟨-, -, -, -, -, hdef, -⟩ := hmd
     match u, hdef with
     | 0, hdef =>
       simp only [Linked.funDefIn, LAV, unitAV] at hdef
       cases hdef
       exact hn ⟨_, _, _, .nil⟩
-  | bootUB hs => exact hs (startupOK_LAV _ _)
+  | bootUB _ hs => exact hs (startupOK_LAV _ _)
 
 /-- `int main(volatile int argc, char **argv)` is booted (the parameter's
 qualifier does not change `main`'s type, 6.7.6.3p15): its parameter is
@@ -246,7 +257,7 @@ theorem vol_argc_booted (E : EnvSpec) :
     ∃ a m₂, CStep (LAV #[pArgc volIntTy, pArgv]) E (.start m₀ args2) none
       (.run (.stmt (volEntry (avBody #[pArgc volIntTy, pArgv])) (.endBlock [4, 5] .stop) a [] m₂) []) := by
   have g1 : Grid (mA.alloc 4 4 (localKind volIntTy)).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
-  exact ⟨_, _, .boot (startupOK_LAV _ _) vol_main_def args2_mem
+  exact ⟨_, _, .boot args2_mem (startupOK_LAV _ _) vol_main_def
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
       (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
@@ -310,7 +321,7 @@ theorem boot_no_args (E : EnvSpec) :
   have hm : ArgsMem m₀ [] mZ 1 := .mk .nil ⟨_, consistent_grid _ mZ_grid rfl⟩
   have g1 : Grid (mZ.alloc 4 4 (localKind intTy)).1 := grid_alloc _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
   refine ⟨⟨LAV_wf, m₀, [], startup_mem, by unfold ProgArgs.OK; decide, ⟨_, _, hm⟩, rfl⟩, _, _,
-    .boot (startupOK_LAV _ _) argv_main_booted hm
+    .boot hm (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
       (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
@@ -320,6 +331,11 @@ theorem boot_no_args (E : EnvSpec) :
       rfl (by decide),
     (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl),
     (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl)⟩
+
+/-- The start with the arguments `"a"` and `"xy"` is an initial state of
+the closed program (`startup_mem`, `LAV_wf`). -/
+theorem args2_initial : closedInit (LAV) (.start m₀ args2) :=
+  ⟨LAV_wf, m₀, args2, startup_mem, by unfold ProgArgs.OK args2; decide, ⟨_, _, args2_mem⟩, rfl⟩
 
 /-! ### Reads -/
 
