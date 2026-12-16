@@ -3858,8 +3858,10 @@ a callback):
   `es[e]`'s compatible type: of its width and signedness, so all ones of
   32 bits are 4294967295 for an `unsigned int` enumeration and -1 for an
   `int` one (`ofAbi_enum_compatible`). A value that no enumeration
-  constant names is no violation: it is a value of the type
-  (6.7.2.2p4; GCC neither narrows nor checks it). Another width, an SSE
+  constant names is no violation: the model takes GCC's
+  representation, in which the enumerated type has every value of its
+  compatible type (6.7.2.2p4 asks only that the constants be among them;
+  GCC neither narrows nor checks a value). Another width, an SSE
   value, or an entry the table lacks is none, so the environment broke
   the ABI (`ofAbi_enum_width`, `ext_enum_ret_bad_width`,
   `callIn_enum_readable`). The call returns the value
@@ -3877,23 +3879,36 @@ access, so no parameter of enumerated type is bound (`BindParams`). A
 call into a definition with one, by the units or by the environment, is
 therefore outside the domain, not undefined (*(choice)*: the
 restriction of *Small constructs*, made explicit now that an enumerated
-value can reach such a call): `EnumParams`, `IntEnumParam` in
+value can reach such a call): `EnumParams`, `IntEnumCall` in
 `CallUBGuard` for `Step.callUB`, and `Step.callInUB`
 (`int_enum_param_not_ub`, `callIn_enum_param_no_ub`). The units' case
-covers every call into such a definition, not only one otherwise ready
-(`CallReady`): a call through a function type whose parameter is the
-compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
+covers every such call that could be valid, not only one otherwise
+ready (`CallReady`): a call through a function type whose parameter is
+the compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
 cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), which
 `Linked.CompatTy` does not see (*Type compatibility*), so it too is
-outside the domain rather than undefined, unless an argument is
-undefined to pass whatever the binding (`BadArg`: indeterminate, a
-dangling pointer, or the missing value of a call, 6.9.1p12;
-`int_enum_param_missing_ub`). An enumerated result can be
-discarded (`get();`, `(void)get()`) and converted to `_Bool`
+outside the domain rather than undefined. `IntEnumCall` asks what
+`CallReady` asks of a call into the units (a live callee, operands
+that do not conflict, every argument passable and not the missing value
+of a call, compatible types, agreeing arguments), with an enumerated
+type and its compatible integer type counted compatible (`EnumCompatTy`,
+`EnumFunCompat`; `enum_compat_ty`, `enum_fun_compat`). A call that
+could not be valid stays undefined: through an incompatible prototyped
+type, `((void (*)(double))cb)(1.0)` (6.5.2.2p9; `int_enum_incompat_ub`),
+or passing the missing value of a call, an indeterminate value or a
+dangling pointer (6.9.1p12, *Restrictions*; `int_enum_param_missing_ub`).
+A call through a type without a prototype into such a definition is
+outside the domain whatever its arguments *(choice)*: the promotions of
+enumerated types are not modelled (`promoChanges` counts every
+enumerated type as changed). An enumerated result can be
+discarded (`get();`, `(void)get()`), converted to `_Bool`
 (`Conv.toBool` compares the value with 0 whatever its type, 6.3.1.2:
-`_Bool f(void) { return get(); }`); its promotion or other conversion to
-an integer type (`Conv.int` asks an integer source type), and its
-store, are stuck, as before.
+`_Bool f(void) { return get(); }`), and cast to a pointer type (the
+frontend's `intToPointer` conversion: `Conv.intToPtr` and
+`Conv.intToFunPtr` do not ask an integer source type, so `(void
+*)get()` converts as an integer would, 6.3.2.3p5); its promotion or other
+conversion to an integer or floating type (`Conv.int`, `Conv.intToFlt`
+ask an integer source type), and its store, are stuck, as before.
 
 `_Atomic` enumerated types have no ABI value here, as no atomic type
 does yet; the atomics slice reads an atomic result as its non-atomic
@@ -5204,8 +5219,10 @@ undefined). Model choices are marked *(choice)*.
   arithmetic, assignment or cast conversion with an enumerated source or
   destination type is outside the slice of the semantics (stuck;
   *Restrictions*); the conversions that do not ask an integer source,
-  to `_Bool` (`Conv.toBool`) and to `void` (`Conv.toVoid`), apply to an
-  enumerated value (`enum_toBool`). A call into a definition with an
+  to `_Bool` (`Conv.toBool`), to `void` (`Conv.toVoid`) and an integer's
+  cast to a pointer type (`Conv.intToPtr`, `Conv.intToFunPtr`), apply to
+  an enumerated value (`enum_toBool`; *Enumerated types at the
+  boundary*). A call into a definition with an
   enumerated parameter, which no rule binds, is outside the domain too
   (`EnumParams`; *Known imprecisions*). A follow-up gives them the rules of their
   compatible integer type (6.7.2.2p4).
@@ -6161,7 +6178,9 @@ checked for compatibility (*Type compatibility*).
   compiled program meets it.
 * Calls with enum parameters are outside the domain until enum objects
   get an `accessOf`: a call into a definition with a parameter of
-  enumerated type, by the units (`IntEnumParam` in `CallUBGuard`) or by
+  enumerated type, by the units (`IntEnumCall` in `CallUBGuard`: one
+  that could be valid, an enumerated type and its compatible integer
+  type counted compatible) or by
   the environment (`Step.callInUB`'s `EnumParams`), has no step, where C
   defines it (6.9.1p10), as `BindParams` cannot store the argument.
   Enumerated values themselves cross the boundary (*Enumerated types at

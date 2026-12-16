@@ -3744,6 +3744,16 @@ definition: `ea-callub-enumparam` and `m4sv-callready` re-anchored, and
 the new `ea-callub-enumparam-badarg` and `ea-callin-violation-enums` (a
 callback's arguments checked with the callee's enum table), run once
 with `LAKE_ARTIFACT_CACHE=false -j 4`: all four killed.
+After round 3, the exemption is limited to calls that could be valid
+with an enumerated type and its compatible integer type counted
+compatible (`IntEnumCall`, `EnumFunCompat`, `EnumCompatTy`), which
+replaces `IntEnumParam` and `BadArg`: `ea-callub-enumparam`,
+`m4sv-callready` and `m4sv-callready-void` re-anchored,
+`ea-callub-enumparam-badarg` replaced by `ea-intenumcall-pass`, the new
+`ea-intenumcall-compat`, `ea-enumcompatty` and
+`ea-enumfuncompat-params`, and `ea-callin-violation-enums` (its test now
+names a real callback), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+all eight killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3751,6 +3761,9 @@ with `LAKE_ARTIFACT_CACHE=false -j 4`: all four killed.
 | `ea-toabi-compatible` | C/Value | ToAbi.enum: passed as an `int`, whatever the compatible type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
 | `ea-missingenum-width` | C/Step | ToAbiRet.missingEnum: any width | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
 | `ea-callub-enumparam` | C/Step | Step.callUB: a call into a definition with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
-| `ea-callub-enumparam-badarg` | C/Step | Step.callUB: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
+| `ea-intenumcall-compat` | C/Step | IntEnumCall: a call through an incompatible type into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_incompat_ub` | not measured |
+| `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
+| `ea-enumcompatty` | C/Step | EnumCompatTy: an enumerated type is compatible with `int`, whatever its compatible type | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-enumfuncompat-params` | C/Step | EnumFunCompat: parameter types not compared | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
 | `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |

@@ -793,46 +793,69 @@ def IntVolAgg (m : Mem) (kids : List RExpr) : Prop :=
 /-- A function some parameter of which is declared with an enumerated
 type: no rule binds it, as enumerated objects are outside the semantics
 (`accessOf` has none, so `BindParams` cannot store the argument). A call
-into one, by the units (`IntEnumParam`) or by the environment
+into one, by the units (`IntEnumCall`) or by the environment
 (`Step.callInUB`), is outside the domain, not undefined: a value of
 enumerated type can be passed (`ToAbi.enum`, `OfAbi.enum`), and
 C17 6.9.1p10 assigns it to the parameter. -/
 def EnumParams (body : FunctionBody) : Prop :=
   ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty = .enum e
 
-/-- A call with operands `kids` into a definition of the units with a
-parameter of enumerated type (`EnumParams`), which no rule binds: not
-undefined (`Step.callUB`), whether or not the call is otherwise ready. -/
-def IntEnumParam (m : Mem) (kids : List RExpr) : Prop :=
-  ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧
-    m.blocks b = some blk ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
-    EnumParams body
+/-- Types `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it,
+are compatible (`Linked.CompatTy`), or one is an enumerated type and the
+other its compatible integer type (C17 6.7.2.2p4), which
+`Linked.CompatTy` does not see. -/
+def EnumCompatTy (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
+  L.CompatTy u₁ u₂ t₁ t₂ ∨ (∃ e i, t₁ = .enum e ∧ (L.enums u₁)[e]? = some i ∧ t₂ = .int i.compatible) ∨
+    ∃ e i, t₂ = .enum e ∧ (L.enums u₂)[e]? = some i ∧ t₁ = .int i.compatible
 
-/-- Some argument among the evaluated operands `kids` of a call is
-undefined to pass, whatever the callee: indeterminate or a pointer to a
-dead object (`Passable`, an explicit restriction), or the missing value
-of a call (C17 6.9.1p12). -/
-def BadArg (m : Mem) (kids : List RExpr) : Prop :=
-  ∃ p vs fps, valsOf kids = some (.ptr p :: vs, fps) ∧ ∃ v ∈ vs, v = .void ∨ ¬ Passable m v
+/-- Function types `f` (of unit `u₁`) and `g` (of unit `u₂`), both
+prototyped, compatible but for parameters and results of enumerated type
+and their compatible integer types (`EnumCompatTy`; 6.7.6.3p15: the
+results compatible, as many parameters, pairwise compatible as
+unqualified types, and the same use of the ellipsis). -/
+def EnumFunCompat (u₁ u₂ : Nat) (f g : FunType) : Prop :=
+  match f, g with
+  | .mk r ps v _, .mk r' ps' v' _ =>
+    r.quals = r'.quals ∧ EnumCompatTy L u₁ u₂ r.ty r'.ty ∧ v = v' ∧ ps.length = ps'.length ∧
+      ∀ qq ∈ ps.zip ps', EnumCompatTy L u₁ u₂ qq.1.ty qq.2.ty
+
+/-- A call from unit `u₀` with operands `kids` into a definition of the
+units with a parameter of enumerated type (`EnumParams`), which no rule
+binds, that could be valid: the callee is a live function, the operands
+do not conflict, every argument is passable and not the missing value of
+a call (6.9.1p12), and either the call has no prototype *(choice: the
+promotions of enumerated types are not modelled, `promoChanges`)* or its
+type is compatible with the definition's and the arguments agree with
+its parameters, an enumerated type and its compatible integer type
+counted compatible (`EnumFunCompat`, `EnumCompatTy`). Not undefined
+(`Step.callUB`): outside the domain. -/
+def IntEnumCall (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
+  ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
+    blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ EnumParams body ∧
+    (fty.prototyped = false ∨
+      d.type.prototyped = true ∧ EnumFunCompat L u u₀ d.type fty ∧
+        ArgsOK L.target (EnumCompatTy L u₀ u) false d.type.variadic (args.toList.map (·.ty.ty))
+          (body.params.toList.map (·.incoming.ty)) vs)
 
 /-- The calls `Step.callUB` may make undefined when they have no step:
 all but those that could be made but for a structure or union argument
 of unknown padding layout (`AggsLaidOut`, `CallReady`) or for a structure
 or union variadic argument to the environment (`ExtVarAggs`), or into a
 definition with a structure or union parameter with a volatile part
-(`IntVolAgg`), which are outside the domain; and none into a definition
-with a parameter of enumerated type (`IntEnumParam`), ready or not: a
-call through a function type whose parameter is the enumerated type's
-compatible integer type is compatible with it (C17 6.7.2.2p4,
-6.7.6.3p15), which `CallReady`'s `Linked.CompatTy` does not see, so
-such a call is outside the domain *(choice)*, unless an argument is
-undefined to pass whatever the binding (`BadArg`: indeterminate, a
-dangling pointer, or the missing value of a call, 6.9.1p12). -/
+(`IntVolAgg`), which are outside the domain; and none that could be
+valid into a definition with a parameter of enumerated type
+(`IntEnumCall`), ready or not: a call through a function type whose
+parameter is the enumerated type's compatible integer type is compatible
+with it (C17 6.7.2.2p4, 6.7.6.3p15), which `CallReady`'s
+`Linked.CompatTy` does not see. One into such a definition that could
+not be valid (an incompatible type, `((void (*)(double))cb)(1.0)`, or an
+argument undefined to pass) stays undefined. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ((AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
       ¬ IntVolAgg L m kids) ∨
-    ¬ CallReady L E log u₀ m args fty kids) ∧ (¬ IntEnumParam L m kids ∨ BadArg m kids)
+    ¬ CallReady L E log u₀ m args fty kids) ∧ ¬ IntEnumCall L u₀ m args fty kids
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,

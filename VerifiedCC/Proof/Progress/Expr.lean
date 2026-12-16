@@ -292,9 +292,10 @@ theorem intVolAgg_none {L : Linked} (hP : ParamsNotComp L) {m : Mem} {kids : Lis
 def ParamsNotEnum (L : Linked) : Prop :=
   ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, ∀ e, q.var.type.ty ≠ .enum e
 
-/-- Nor a call into a function with an enumerated parameter (`IntEnumParam`). -/
-theorem intEnumParam_none {L : Linked} (hP : ParamsNotEnum L) {m : Mem} {kids : List RExpr} : ¬ IntEnumParam L m kids :=
-  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, e, he⟩ => hP u sym d body hd q hq e he
+/-- Nor a call into a function with an enumerated parameter (`IntEnumCall`). -/
+theorem intEnumCall_none {L : Linked} (hP : ParamsNotEnum L) {u₀ : Nat} {m : Mem} {args : Array Expr}
+    {fty : FunType} {kids : List RExpr} : ¬ IntEnumCall L u₀ m args fty kids :=
+  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he⟩, _⟩ => hP u sym d body hd q hq e he
 
 /-- A call with no floating argument or result is not outside the
 domain. -/
@@ -415,7 +416,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
       exact ⟨_, _, .call hx hc⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
       exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
-        ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩, .inl (intEnumParam_none hPE)⟩ hall hc⟩
+        ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩, intEnumCall_none hPE⟩ hall hc⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

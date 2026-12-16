@@ -838,9 +838,11 @@ inductive OfAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   unit's enum table `es`: read as a value of its compatible integer type
   (C17 6.7.2.2p4, `EnumInfo.compatible`, as `ToAbi.enum`), of that
   type's width and signedness. Any value of that type is one of the
-  enumerated type, not only an enumeration constant's (6.7.2.2p4: the
-  type can represent every value of the compatible type; GCC does not
-  narrow it), so a value the constants do not name is no violation. -/
+  enumerated type, not only an enumeration constant's: the model takes
+  GCC's representation, in which the enumerated type has the compatible
+  type's values (6.7.2.2p4 asks only that it represent the constants;
+  GCC neither narrows nor checks a value), so a value the constants do
+  not name is no violation. -/
   | enum {e info a m' v} : es[e]? = some info → OfAbi T cs es m (.int info.compatible) a m' v →
       OfAbi T cs es m (.enum e) a m' v
 
