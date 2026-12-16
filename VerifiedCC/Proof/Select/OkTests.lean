@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Ok
+import VerifiedCC.Backend.X64.Emit
 
 /-!
 # Regression tests of selection's float-free check
@@ -20,7 +21,9 @@ floating part:
   which select at its width, as an integer of that width, passes;
 * `mx_flt_sig_refused`: at the `Mx` boundary, `Mx.Func.check` refuses a
   `double(double)` function, whose arguments and result emission would
-  pass in the INTEGER registers, and accepts `long(long)`.
+  pass in the INTEGER registers, and accepts `long(long)`; and emission's
+  `unitChecks` refuses a declaration `double g(double)`
+  (`mx_flt_decl_refused`).
 
 Ordinary regression tests: the compiler is outside the mutation scope
 (docs/design/MUTATIONS.md).
@@ -66,5 +69,13 @@ def mxId (t : Sty) : Mx.Func :=
 
 theorem mx_flt_sig_refused :
     (mxId (.int .b64 true)).check = true ∧ (mxId (.flt .f64)).check = false := by decide
+
+/-- A unit declaring `t g(t)`, defining nothing. -/
+def declUnit (t : Sty) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [], decls := [{ name := ⟨"g", false⟩, sig := { params := [t], ret := some t } }],
+    funcs := [] }
+
+theorem mx_flt_decl_refused :
+    unitChecks (declUnit (.int .b64 true)) [] = true ∧ unitChecks (declUnit (.flt .f64)) [] = false := by decide
 
 end VerifiedCC.Proof.Select.OkTests

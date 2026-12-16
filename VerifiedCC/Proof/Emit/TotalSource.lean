@@ -418,11 +418,14 @@ theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
     (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true)
     (ha : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true)
     (hdc : ∀ d ∈ m.decls, d.sig.params.length ≤ argRegs.length)
+    (hdf : ∀ d ∈ m.decls, (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt)) = true)
     (hg : ∀ g ∈ m.globals, globalAlignOk g = true)
     (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true) :
     unitChecks m secs = true := by
+  have hdf' := fun d hd => Bool.and_eq_true _ _ ▸ hdf d hd
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
   exact ⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
-    by simpa [List.all_eq_true] using hd⟩, ha⟩, hdc⟩, hg⟩, hc⟩
+    by simpa [List.all_eq_true] using hd⟩, ha⟩, fun d hd => ⟨hdc d hd, by
+      have := hdf' d hd; simp only [List.all_eq_true] at this; exact this⟩⟩, hg⟩, hc⟩
 
 end VerifiedCC.Proof.Emit

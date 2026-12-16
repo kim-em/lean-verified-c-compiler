@@ -50,7 +50,7 @@ theorem unitChecks_callArgs {un : Mx.Unit} {ss : List ObjSection} (h : unitCheck
 theorem unitChecks_decls {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ d ∈ un.decls, d.sig.params.length ≤ argRegs.length := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.2
+  exact fun d hd => (h.1.1.2 d hd).1
 
 /-- Every defined object's alignment is a positive power of two. -/
 theorem unitChecks_globals {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :

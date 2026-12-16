@@ -293,7 +293,10 @@ every direct call of an external function the unit does not define has
 its declaration's widths (`callDeclared`), and every function the unit
 declares has at most six parameters (the
 declarations are those the unit uses, and slice 1 has no function
-pointers, so each is called, and `Bounds` bounds the call), and every
+pointers, so each is called, and `Bounds` bounds the call) and no
+floating type (emission passes everything in the INTEGER registers, so
+a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
+`sigNoFlt` is the same for a defined function), and every
 defined object's alignment is a power of two (`globalAlignOk`). Each
 failure is an internal error, owed by `Emit.total`. -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
@@ -301,7 +304,8 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
   (sections.all fun s => s.dirs.all dirPlaceable) &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
-  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length)) &&
+  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length) &&
+    (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt))) &&
   u.globals.all globalAlignOk &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u))
 

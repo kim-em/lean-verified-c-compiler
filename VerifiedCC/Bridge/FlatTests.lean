@@ -12,7 +12,8 @@ definitions alone (no bridge proof). They are ordinary regression tests:
 the compiler's IRs are outside the mutation scope, covered by the proofs
 (docs/design/MUTATIONS.md). They test that:
 
-* floating arithmetic keeps its operands' order (`farith_noncommutative`),
+* floating arithmetic keeps its operands' order (`farith_noncommutative`,
+  and `farith_nan_first`: of two NaNs, the first operand's),
   a conversion to the same format copies every bit (`fconv_same_bits`),
   and a floating value crosses the ABI as SSE bits of its width
   (`flt_abi_bits`), also through a call in, its parameter slot and its
@@ -258,6 +259,15 @@ theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1
 
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
+
+/-- Of two quiet NaNs, flat addition returns the first operand's
+(`addsd` keeps its destination's NaN): either is permitted by the C view,
+so only this test, not the bridge, fixes the operand order through
+`FAct.instr`. -/
+theorem farith_nan_first :
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.farith (⟨0⟩ : Temp (.flt .f64)) .add (.fconst 0x7FF8000000000001) (.fconst 0x7FF8000000000002))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f64))) = some 0x7FF8000000000001 := by decide +kernel
 
 /-- The byte after `g`'s slot is its return address: storing to it is
 undefined. -/

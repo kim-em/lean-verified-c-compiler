@@ -97,8 +97,8 @@ inductive Expr : Sty → Type where
   the truncated value is out of the type's range, a NaN or an infinity.
   Not for a conversion to `_Bool`, whose IR type `.int .b8 false` is
   `unsigned char`'s: that conversion is `ftruth` (C11 6.3.1.2p1, 0.5 and
-  a NaN give 1), and lowering must choose it from the C type, not from
-  the IR type. -/
+  a NaN give 1), an `int`, narrowed by `conv` to `.int .b8 false`;
+  lowering must choose it from the C type, not from the IR type. -/
   | ftoi {f : C.FFmt} {w : Bits} {s : Bool} (a : Expr (.flt f)) : Expr (.int w s)
   deriving Repr
 

@@ -74,10 +74,14 @@ def styCode : Sty → Nat
 temporaries take the multiples of 3, scratch registers the numbers 1
 modulo 3 (`tmpReg`), and the arguments and floating temporaries share
 the numbers 2 modulo 3, alternately (`paramReg`). So a function with no
-floating temporary has the same numbering as without the floating types:
-the spill area of `spillAll`, which reserves a slot for every number up
-to the highest one used, does not grow; only the argument registers'
-numbers double, and a function has few arguments. -/
+floating temporary keeps the numbers of its temporaries and scratch
+registers; only the argument registers' numbers double (`6 i + 2`). The
+spill area of `spillAll`, which reserves a slot for every number up to
+the highest one used, grows only when an argument register has the
+highest number (a function with many parameters and few temporaries: six
+unused parameters take it from 18 slots to 33). On main, the pipeline
+runs the register allocator (`Regalloc.unit`) before emission. It
+renames the registers, so this numbering does not reach the frames. -/
 def tempId : Sty → Nat → Nat
   | .int w s, i => 3 * (9 * i + styCode (.int w s))
   | .ptr, i => 3 * (9 * i + 8)

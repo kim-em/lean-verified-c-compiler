@@ -868,12 +868,18 @@ Not yet:
   it selects at its width. Lowered code passes the check
   (`LinChecks.lin_fltFree`).
   Floating temporaries get the register numbers 5 modulo 6
-  (`Select.tempId`). The other temporaries keep their numbers, so the
-  spill area of integer-only code does not grow. `Mx.Func.Ok`'s
-  `sigNoFlt` refuses a floating signature at the `Mx` boundary, since
-  emission passes everything in the INTEGER registers;
+  (`Select.tempId`). The other temporaries and the scratch registers
+  keep their numbers. The argument registers' numbers double, which
+  grows `spillAll`'s area only when an argument register has the
+  highest number. On main, the pipeline runs the register allocator
+  (`Regalloc.unit`) before emission, and it renames the registers.
+  Emission refuses a floating signature: `Mx.Func.Ok`'s `sigNoFlt`
+  covers defined functions, and `unitChecks` covers declarations. It
+  must refuse them because it passes everything in the INTEGER
+  registers;
 - conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
-  (6.3.1.2p1). Lowering must choose it from the C type.
+  (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
+  `.int .b8 false`. Lowering must choose this from the C type.
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on

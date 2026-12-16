@@ -16,7 +16,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
 * expressions: `lc_add_overflow_ub`, `lc_unsigned_wraps`,
   `lc_const_signedness`, `lc_conv_wraps`, `lc_indet_operand_ub`,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
-* floating: `lc_ftoi_truncates`, `lc_ftoi_range`, `lc_fcmp_nan`, `lc_fneg_ftruth`,
+* floating: `lc_ftoi_truncates`, `lc_ftoi_range`, `lc_ftoi_f32_u64`, `lc_fcmp_nan`, `lc_fneg_ftruth`,
   `lc_itof`, `lc_flt_format` (`Expr.eval`, `fltToIntS`, `intToFltS`), `lc_farith_add`,
   `lc_farith_sub` (`InstrStep.farith`), `lc_fconv_demote`, `lc_fconv_same_exact`
   (`InstrStep.fconv`);
@@ -122,6 +122,14 @@ theorem lc_ftoi_range :
     (Expr.ftoi (w := .b8) (s := true) (cd 0x405FC00000000000)).eval ctx ρ₀ = some (.int 127) ∧
     (Expr.ftoi (w := .b8) (s := true) (cd 0xC060100000000000)).eval ctx ρ₀ = some (.int (-128)) ∧
     (Expr.ftoi (w := .b8) (s := true) (cd 0x4060000000000000)).eval ctx ρ₀ = none := by
+  decide +kernel
+
+/-- From `float`, at `unsigned long`: `0x1.fffffep63f` (the largest
+`float` below 2^64) converts, `0x1p64f` does not (C11 6.3.1.4p1). -/
+theorem lc_ftoi_f32_u64 :
+    (Expr.ftoi (w := .b64) (s := false) (Expr.fconst (f := .f32) 0x5F7FFFFF)).eval ctx ρ₀ =
+      some (.int 18446742974197923840) ∧
+    (Expr.ftoi (w := .b64) (s := false) (Expr.fconst (f := .f32) 0x5F800000)).eval ctx ρ₀ = none := by
   decide +kernel
 
 /-- Comparisons with a NaN are unordered (C11 7.12.14, IEEE 754 5.11):
