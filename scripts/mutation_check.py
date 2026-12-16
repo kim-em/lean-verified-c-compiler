@@ -6203,5 +6203,62 @@ MUTATIONS += [
          test=(VOL_TESTS, "vol_read_double")),
 ]
 
+C_VOLRMW = "VerifiedCCSpec/C/VolRMW.lean"
+C_TESTS_RMW = "VerifiedCC/C/SemTestsVolRMW.lean"
+MUTATIONS += [
+    dict(id="me-emitcons-silent",
+         what="Step.emitCons: a pending event is dropped (the drain step is silent)",
+         file=C_STEP,
+         hunks=[("  | emitCons {ev evs s} : Step (.emit (ev :: evs) s) (some ev) (.emit evs s)",
+                 "  | emitCons {ev evs s} : Step (.emit (ev :: evs) s) none (.emit evs s)")],
+         test=(C_TESTS_RMW, "emit_cons_only")),
+    dict(id="me-emitnil-resume",
+         what="Step.emitNil: the drain does not resume the state the step reached",
+         file=C_STEP,
+         hunks=[("  | emitNil {s} : Step (.emit [] s) none s", "  | emitNil {s} : Step (.emit [] s) none .wrong")],
+         test=(C_TESTS_RMW, "emit_nil_only")),
+    dict(id="me-volrmw-order",
+         what="Step.volRMW: the pending events are in reverse order (the write before the read)",
+         file=C_STEP,
+         hunks=[("      Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))",
+                 "      Step (.expr e c k a stk m) none (.emit evs.reverse (.expr e' c k a (evs.foldl recordEv stk) m'))")],
+         test=(C_TESTS_RMW, "vol_add_step_trace")),
+    dict(id="me-volrmwub-noread",
+         what="Step.volRMWUB: undefined before the read's event",
+         file=C_STEP,
+         hunks=[("      Step (.expr e c k a stk m) none (.emit evs .wrong)", "      Step (.expr e c k a stk m) none .wrong")],
+         test=(C_TESTS_RMW, "vol_add_overflow_step")),
+    dict(id="me-readevs-empty",
+         what="VolRMWReadEvs: an undefined read-modify-write may make no event although its read can be made",
+         file=C_VOLRMW,
+         hunks=[("  (∃ ev, VolRMWRead T r m ev ∧ evs = [ev]) ∨ ((¬ ∃ ev, VolRMWRead T r m ev) ∧ evs = [])",
+                 "  (∃ ev, VolRMWRead T r m ev ∧ evs = [ev]) ∨ evs = []")],
+         test=(C_TESTS_RMW, "vol_add_overflow_has_read")),
+    dict(id="me-rmw-compound-order",
+         what="VolRMW.compound: the write's event before the read's",
+         file=C_VOLRMW,
+         hunks=[("      VolRMW T (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m\n"
+                 "        [.vol false (base + off) av₁, .vol true (base + off) av₂]",
+                 "      VolRMW T (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m\n"
+                 "        [.vol true (base + off) av₂, .vol false (base + off) av₁]")],
+         test=(C_TESTS_RMW, "vol_add_events")),
+    dict(id="me-rmw-incdec-post",
+         what="VolRMW.incDec: a postfix operator's value is the new value",
+         file=C_VOLRMW,
+         hunks=[("        (.val (.int (if pre then convInt T kl r else x))", "        (.val (.int (convInt T kl r))")],
+         test=(C_TESTS_RMW, "vol_postinc_events")),
+    dict(id="me-rmw-ptrincdec-post",
+         what="VolRMW.ptrIncDec: a postfix operator's value is the new pointer",
+         file=C_VOLRMW,
+         hunks=[("        (.val (.ptr (if pre then q' else q)) (fp ++", "        (.val (.ptr q') (fp ++")],
+         test=(C_TESTS_RMW, "vol_ptr_postinc_events")),
+    dict(id="me-rmw-ptrcompound-value",
+         what="VolRMW.ptrCompound: the value is the pointer read, not the one stored",
+         file=C_VOLRMW,
+         hunks=[("        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₅",
+                 "        (.val (.ptr q) (f₁ ++ f₂ ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₅")],
+         test=(C_TESTS_RMW, "vol_ptr_add_events")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

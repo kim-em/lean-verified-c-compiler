@@ -2565,3 +2565,11 @@ and the functions they call (the nearest pending call only);
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
+`VerifiedCC/C/SemTestsVolRMW.lean` covers multi-event steps and
+volatile read-modify-write (*Multi-event steps and volatile
+read-modify-write* in `docs/design/MUTATIONS.md`): the drain of pending
+events, in order and with nothing between them, the read and write of
+`v += 3`, `v++`, `--v`, `p++` and `p += 1`, the trace and the
+recorded history in that order, undefined behaviour after the read
+(`v += INT_MAX`) and before it (a misaligned access); and
+`SemTestsVolRMWFrontend.lean` checks the frontend's nodes for them.

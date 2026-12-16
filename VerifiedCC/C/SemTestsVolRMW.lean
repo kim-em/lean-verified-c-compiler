@@ -270,8 +270,8 @@ theorem vol_add_overflow_step (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     Step L E log (.expr (vadd intMax) .discard k a [] (mem 8 seven)) none (.emit [rdEv] .wrong) :=
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
     ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ .refl
-    (.inl ⟨_, .mk rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl), rfl⟩)
-    vol_add_overflow_no_step
+    (.inl ⟨_, .mk rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl), rfl⟩) (by
+      exact vol_add_overflow_no_step)
 
 /-- **The read is in the trace before the undefined behaviour:** the
 execution of `v += INT_MAX` reaches undefined behaviour after the trace
