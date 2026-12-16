@@ -63,16 +63,16 @@ def orNode : ExprNode := .logOr (ex (.intConst 1)) (ex (.intConst 1))
 point after the left one (C11 6.5.13p4) still settles its accesses, so
 the assignment to `x` does not clash with the increment. -/
 theorem and_short_circuit_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]]) m r m' →
-      r = .val (.int 0) [⟨false, 0, 0, 4, true, false⟩, ⟨true, 0, 0, 4, true, false⟩] := by
+    Red ctxA (.op andNode intTy [.val (.int 0) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) m r m' →
+      r = .val (.int 0) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] := by
   intro h
   cases h with
   | logAndL ht => simp [truth] at ht; subst ht; rfl
 
 /-- The same for `x++ || 1` with `x` 1 (6.5.14p4). -/
 theorem or_short_circuit_settles (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]]) m r m' →
-      r = .val (.int 1) [⟨false, 0, 0, 4, true, false⟩, ⟨true, 0, 0, 4, true, false⟩] := by
+    Red ctxA (.op orNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) m r m' →
+      r = .val (.int 1) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] := by
   intro h
   cases h with
   | logOrL ht => simp [truth] at ht; subst ht; rfl
@@ -87,7 +87,7 @@ def compNode : ExprNode := .compoundAssign .add (.signed 32) lx (ex (.intConst 0
 read of `x` that `+=` makes is unsequenced with it (C11 6.5p2,
 6.5.16.2p3): undefined. -/
 theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, false, false⟩]]) intObj r' m' := by
   intro h
   cases h with
   | compound _ hacc hnc hl =>
@@ -105,7 +105,7 @@ def ptrCompNode : ExprNode := .ptrCompoundAssign lp (ex (.intConst 0)) 4 false
 
 /-- The same for `p += (p = q, 1)` on a pointer. -/
 theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) intObj r' m' := by
   intro h
   cases h with
   | ptrCompound _ _ hnc hl =>
@@ -304,21 +304,21 @@ def LG : Linked := { target := T, units := [unitG] }
 
 /-- The environment defines `int g(int (*)[])`. -/
 def gSpec : EnvSpec :=
-  { contract := fun f => if f = "g" then { type := some (.mk intTy [paInc] false true) } else Contract.any }
+  { contract := fun f => if f = "g" then { type := some (0, .mk intTy [paInc] false true) } else Contract.any }
 
 /-- `int g(int (*)[2]);` in the unit, and a call through
 `int (*)(int (*)[3])`: both are compatible with the definition, though
 not with each other (C11 6.2.7p2, 6.5.2.2p9), so the call matches. -/
 theorem ext_call_def_type_ok (p : Ptr) :
-    ExtCallOK LG gSpec Mem.empty 0 "g" (.mk intTy [pa3] false true) [pa3.ty] [.ptr p] (.mk intTy [paInc] false true)
+    ExtCallOK LG gSpec Mem.empty 0 "g" (.mk intTy [pa3] false true) [pa3.ty] [.ptr p] 0 (.mk intTy [paInc] false true)
       false ∧
       funCompat (.mk intTy [pa2] false true) (.mk intTy [pa3] false true) = false := by
-  refine ⟨⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
+  refine ⟨⟨⟨by decide, rfl, by decide, fun h' t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
     fun _ => ?_⟩, by decide⟩
   rotate_left 2
   · exact Linked.compatTy_none (by decide)
   · exact .cons (.inl (Linked.compatTy_none (by decide))) .nil
-  · simp [gSpec] at ht; exact ⟨ht, by simp [gSpec]⟩
+  · simp [gSpec] at ht; exact ⟨ht.1, ht.2, by simp [gSpec]⟩
   · have : LG.funDecls ⟨none, "g"⟩ = [(0, { fd "g" .external .none none with type := .mk intTy [pa2] false true })] :=
       rfl
     rw [this, List.mem_singleton] at hd; subst hd; exact Linked.compatTy_none (by decide)
@@ -499,7 +499,7 @@ theorem ofAbi_bits_none (m m' : Mem) (a : AbiVal) (r : Val) :
 /-! ### A call's operands are kept in its hole: `x += add(40, x = 2)` -/
 
 /-- The write of `x = 2`, `x` the `int` at block 0. -/
-def wX : Touch := ⟨true, 0, 0, 4, false, false⟩
+def wX : Touch := ⟨true, 0, 0, 4, false, false, false⟩
 
 /-- `x += add(40, x = 2)` with the call's operands evaluated (the second
 argument's footprint is `x`'s write). -/

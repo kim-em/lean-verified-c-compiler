@@ -1,0 +1,14 @@
+outer(5) = 1021, sentinels kept
+outer(-7) = 973, sentinels kept
+outer(100000) = 401001, sentinels kept
+inner(5) = 16
+six(5) = 51, sentinels kept
+six(-7) = -21, sentinels kept
+six(100000) = 600021, sentinels kept
+viaCb(5) = 1021
+viaCb(-7) = 973
+viaCb(100000) = 401001
+swap(1, 2, 0) = 1002
+swap(1, 2, 1) = 2001
+swap(1, 2, 2) = 1002
+swap(1, 2, 3) = 2001

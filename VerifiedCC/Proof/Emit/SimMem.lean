@@ -143,9 +143,9 @@ theorem ra_reserved {E : ECtx} (hN : SlotsNodup E) {a : Mx.Act} (hok : FrameOK E
     obtain ⟨s', hs', hle, hsb, -⟩ := slotOff_at ho
     have := find_id_of_nodup hd hnd hs'
     subst this
-    have hsz : (frameOf a.fn (spillAll a.fn)).size = a.frame.size := by rw [hfr]
-    have L := ofFunc_layout a.fn (spillAll a.fn)
-    have : Frame.saveBase a.fn ≤ (Frame.ofFunc a.fn (spillAll a.fn)).size := by
+    have hsz : (frameOf a.fn (E.al a.fn)).size = a.frame.size := by rw [hfr]
+    have L := ofFunc_layout a.fn (E.al a.fn)
+    have : Frame.saveBase a.fn ≤ (Frame.ofFunc a.fn (E.al a.fn)).size := by
       have := L.spillBase; have := L.edgeBase; have := L.edgeEnd; omega
     rw [frameOf_size] at hsz
     have := hin.2.1
@@ -153,19 +153,11 @@ theorem ra_reserved {E : ECtx} (hN : SlotsNodup E) {a : Mx.Act} (hok : FrameOK E
     intro _; omega
   · simp
 
-/-- The bytes of a spill slot of the activation are reserved. -/
-theorem spill_reserved' {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {v : Mx.VReg}
-    (hv : v ∈ a.fn.vregs) {x : Nat} (h1 : a.sp + (fctx a).fr.spillOff v.id ≤ x)
-    (h2 : x < a.sp + (fctx a).fr.spillOff v.id + 8) : a.reserved x = true :=
-  spill_reserved hok hok.frameIn hv h1 h2
-
-theorem actHomes_congrR {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {ρ ρ' : Reg64 → BitVec 64} {M M' : DataMem}
-    (hM : ∀ y, a.reserved y = true → byte M' y = byte M y) (h : ActHomes a ρ M) : ActHomes a ρ' M' := by
-  intro v hv
-  have hh := h v hv
-  rw [homeIn_spill] at hh ⊢
-  rw [load64_congr (m' := M) (fun i hi => hM _ (spill_reserved' hok hv (by omega) (by omega)))]
-  exact hh
+theorem actHomes_congrR {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {ρ ρ' : Reg64 → BitVec 64}
+    {M M' : DataMem} (hM : ∀ y, a.reserved y = true → byte M' y = byte M y)
+    (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) (h : ActHomes E a ρ M) : ActHomes E a ρ' M' :=
+  fun v hv => homeIn_congr (fun S hS => hρ S ((hV.of hok).regs v hv S hS))
+    (fun k hk i hi => hM _ (spill_reserved hok hok.frameIn hv hk (by omega) (by omega))) (h v hv)
 
 theorem load_ra_congrR {E : ECtx} (hN : SlotsNodup E) {a : Mx.Act} (hok : FrameOK E a) {M M' : DataMem}
     (hM : ∀ y, a.reserved y = true → byte M' y = byte M y) :
@@ -177,7 +169,7 @@ theorem load_ra_congrR {E : ECtx} (hN : SlotsNodup E) {a : Mx.Act} (hok : FrameO
 
 mutual
 /-- **The frames below `a` read only reserved bytes.** -/
-theorem Rest.congrR {E : ECtx} (hN : SlotsNodup E) {M M' : DataMem} {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64}
+theorem Rest.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : DataMem} {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64}
     {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Rest E M a ρ stk ctl) (hM : ∀ y, (a.reserved y || Mx.stkReserved stk y) = true → byte M' y = byte M y)
     (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) : Rest E M' a ρ' stk ctl := by
@@ -185,28 +177,28 @@ theorem Rest.congrR {E : ECtx} (hN : SlotsNodup E) {M M' : DataMem} {a : Mx.Act}
   | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
     have hcok := hr.frameOK
     refine .internal hok ?_ hcs hra' hb
-      (actHomes_congrR hcok (fun y hy => hM y (by simp [Mx.stkReserved, hy])) hh) ?_
+      (actHomes_congrR hV hcok (fun y hy => hM y (by simp [Mx.stkReserved, hy])) hρ hh) ?_
     · rw [load_ra_congrR hN hok (fun y hy => hM y (by simp [hy]))]; exact hra
-    · rw [callerView_eq] at hr ⊢
-      exact Rest.congrR hN hr (fun y hy => hM y (by simp only [Mx.stkReserved] at hy ⊢; simp [hy])) hρ
+    · exact Rest.congrR hV hN hr (fun y hy => hM y (by simp only [Mx.stkReserved] at hy ⊢; simp [hy]))
+        (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hcok])) (fun r hr _ => hρ r hr))
   | env hok hra hni hsv hsp hout hw hfr hbo hp =>
     refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hw hfr hbo
-      (Pend.congrR hN hp (fun y hy => hM y (by simp [hy])))
+      (Pend.congrR hV hN hp (fun y hy => hM y (by simp [hy])))
     rw [load_ra_congrR hN hok (fun y hy => hM y (by simp [hy]))]; exact hra
 
 /-- **The pending calls and the frames below them read only reserved
 bytes.** -/
-theorem Pend.congrR {E : ECtx} (hN : SlotsNodup E) {M M' : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+theorem Pend.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) (hM : ∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
   | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
     refine .pending hok hcs hra hsp hw
-      (actHomes_congrR hok (fun y hy => hM y (by simp [Mx.stkReserved, hy])) hh) ?_
-    rw [callerView_eq] at hr ⊢
-    exact Rest.congrR hN hr (fun y hy => hM y (by
+      (actHomes_congrR hV hok (fun y hy => hM y (by simp [Mx.stkReserved, hy])) (fun _ _ => rfl) hh) ?_
+    exact Rest.congrR hV hN hr (fun y hy => hM y (by
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
-      rcases hy with hy | hy <;> simp [hy])) (fun _ _ => rfl)
+      rcases hy with hy | hy <;> simp [hy]))
+      (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hok])) (fun _ _ _ => rfl))
 end
 
 /-! ## Memory operands -/
@@ -392,7 +384,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
   have hf := fidx_spec hu hmf
   have hib : Mx.Instr.store w x o ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   have hvs : ∀ v ∈ (Mx.Instr.store w x o).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
-  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hok)
   have hov := opVal_of_read hP hbody hmem w (o := o) (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hrd
   have hA := addrVal_of_body hP hbody hin (fun v hv => hvs v (by simp [Mx.Instr.vregs, hv])) hp
   have hp64 := addrOf_lt hp
@@ -455,14 +447,14 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
   have hv : Inv E e a stk ctl h
       (fun j => if p ≤ j ∧ j < p + (Mx.bytesOf w v).length then (Mx.bytesOf w v)[j - p]? else m j) := by
     refine ⟨by rw [hdfe]; exact hdf, ⟨fun y hy => ?_, stackMapped_write hmem.mapped⟩, by rw [hrsp]; exact hbody.2.1,
-      actHomes_congrR hok (fun y hy => hkeep y (by simp [hy])) hbody.2.2.1, ?_⟩
+      actHomes_congrR hP.valid hok (fun y hy => hkeep y (by simp [hy]))
+        (fun r hr => hke r (not_mem_scratchRegs_of_allocatable hr)) hbody.2.2.1, ?_⟩
     · rw [hbyte y, bytesOf_length]
       split
       · rfl
       · exact hmem y hy
-    · have hr := hbody.2.2.2
-      rw [callerView_eq] at hr ⊢
-      exact hr.congrR hN hkeep fun r hr => hke r (not_mem_scratchRegs_of_allocatable hr)
+    · exact hbody.2.2.2.congrR hP.valid hN hkeep (callerView_congr (fun y hy => hkeep y (by simp [hy.reserved hok]))
+        fun r hr _ => hke r (not_mem_scratchRegs_of_allocatable hr))
   exact hv.toMatch hhp hb hdrop hterm
 
 /-! ## Every instruction other than a call, at a body position -/

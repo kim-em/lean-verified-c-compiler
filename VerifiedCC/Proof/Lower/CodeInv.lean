@@ -246,7 +246,7 @@ theorem inv_conv {cf fe : Bool} {k e ty c l} (ih : RInv X e)
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) :
     RInv X (.mk (.conv k e cf fe) ty c l) := by
   intro s r s' h
-  rw [rvalue, rvalueNode.eq_14] at h
+  rw [rvalue, rvalueNode.eq_15] at h
   · exact inv_convBody ih hk (fun _ => rfl) h
   all_goals (intro hx; subst hx; rcases hk with h' | h' | h' | h' | h' <;> cases h')
 
@@ -680,7 +680,7 @@ theorem inv_call {fn args fty ty c l} (ihf : RInv X fn) (iha : AInv X args.toLis
   cases hd : directOf fn with
   | some f =>
     obtain ⟨ty₁, c₁, l₁, cf, fe, ty₂, c₂, l₂, rfl⟩ := directOf_some hd
-    rw [rvalueNode.eq_33] at h
+    rw [rvalueNode.eq_41] at h
     obtain ⟨rf, s₀, h₀, k₀⟩ := run_bind h
     obtain ⟨ln, hln, rfl, e₀⟩ := run_symRef h₀
     obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
@@ -710,7 +710,7 @@ theorem inv_call {fn args fty ty c l} (ihf : RInv X fn) (iha : AInv X args.toLis
       rw [hn₅, hn₄]; exact .callVal hlc hla hsig hret
 
   | none =>
-    rw [rvalueNode.eq_34] at h
+    rw [rvalueNode.eq_42] at h
     · obtain ⟨cc, p, s₀, hemc₀, hlp, k₀⟩ := bindRP ihf h
       obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
       obtain ⟨rfl, e₁⟩ := run_pure h₁
@@ -781,7 +781,7 @@ theorem linv_member {e c i ty cat l} (ih : LInv X e) : LInv X (.mk (.member e c 
 theorem linv_other {n ty c l} (h₁ : ∀ x, n ≠ .var (.local x)) (h₂ : ∀ g, n ≠ .var (.global g))
     (h₃ : ∀ e sb, n ≠ .deref e sb) (h₄ : ∀ e c i, n ≠ .member e c i) : LInv X (.mk n ty c l) := by
   intro s a s' h
-  rw [lvalue, lvalueNode.eq_5 X n h₁ h₂ h₃ h₄] at h
+  rw [lvalue, lvalueNode.eq_5 X n false h₁ h₂ h₃ h₄] at h
   exact (run_fail h).elim
 
 theorem ainv_nil : AInv X [] := by

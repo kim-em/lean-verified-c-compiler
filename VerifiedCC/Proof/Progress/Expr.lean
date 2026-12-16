@@ -95,6 +95,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | litPick | litZero | litDone => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
   | litStore => exact .val
   | litZeroSplit | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litPickBF | litZeroBF => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litStoreBF | litBFIndet => exact .val
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
@@ -146,6 +148,9 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | litZeroSplit _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litString _ _ _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litStore _ _ _ _ _ hst => exact initialise_pres hst
+  | litStoreBF _ _ _ _ _ hw => exact bfWrite_pres hw
+  | litBFIndet _ _ _ _ _ _ hw => exact bfWrite_pres hw
+  | litZeroBF _ _ _ _ _ hw => exact bfWrite_pres hw
   | vaStart => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
   | vaEnd => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
   | vaCopy _ hg =>
@@ -313,7 +318,7 @@ domain. -/
 theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
     (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
+  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
   · rw [CStep.noAbiTy_false (ha x hx)] at h; cases h
   · rw [CStep.noAbiTy_false hr] at h; cases h
 
@@ -335,7 +340,7 @@ theorem varAggs_args {n : Nat} {args : Array Ast.Expr}
 
 theorem extVarAggs_args {L : Linked} {E : EnvSpec} {u₀ : Nat} {m : Mem} {args : Array Ast.Expr} {fty : FunType}
     {kids : List RExpr} (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : ¬ ExtVarAggs L E u₀ m args fty kids :=
-  fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hv⟩ => varAggs_args h hv
+  fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hv⟩ => varAggs_args h hv
 
 theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.Expr}
     (h : ∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) : AggsLaidOut T cs (args.toList.map (·.ty.ty)) := by

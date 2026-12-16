@@ -150,4 +150,11 @@ inductive BFWrite (m : Mem) (bf : BitFieldLayout) (b : BlockId) (o : Nat) (x : I
 
 end Mem
 
+/-- The storage unit of the bit-field `bf` of the structure or union at
+offset `off` of block `b` lies within a live object (the initialisation
+of an automatic object's bit-field, `Step.initBFV`, or of a compound
+literal's, `Red.litStoreBF`). -/
+def BFInit (m : Mem) (b : BlockId) (off : Nat) (bf : BitFieldLayout) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ blk.isObject ∧ off + bf.unitOffset + bf.unitSize ≤ blk.size
+
 end VerifiedCC.C

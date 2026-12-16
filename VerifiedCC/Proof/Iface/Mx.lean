@@ -373,7 +373,7 @@ theorem extDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     (abiOfSig_fitsRegs d.sig hlen)
 
 theorem callDecl_of {ms : List Mx.Unit}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hlen : os.length = ms.length) :
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 place) = .ok objs) (hlen : os.length = ms.length) :
     ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
       (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
       ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
@@ -526,7 +526,7 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP']; exact hsz')
 
 theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
-    (he : (os.zip (((lcs.map linearise).map select).map prepare)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (he : (os.zip (((lcs.map linearise).map select).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
     (hlen : os.length = (((lcs.map linearise).map select).map prepare).length) :
     ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), (((lcs.map linearise).map select).map prepare)[u]? = some un →
       (((lcs.map linearise).map select).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
@@ -602,7 +602,7 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
 /-- **`IfaceMx` of the lowered, linearised, selected and allocated units**, with the
 C units' interface (`Open.ifaceOf`, with the options' unit tags). -/
 theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
-    (he : (os.zip (((lcs.map linearise).map select).map prepare)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (he : (os.zip (((lcs.map linearise).map select).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
     (hlen : os.length = (((lcs.map linearise).map select).map prepare).length) (hwf : (srcL ps).WF) :
     IfaceMx os (((lcs.map linearise).map select).map prepare)
       (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))) where

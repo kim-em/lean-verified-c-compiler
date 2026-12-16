@@ -20,7 +20,7 @@ summarised here, not re-argued.
 
 | File | Defines |
 |---|---|
-| `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`) |
+| `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`), the bounds of a bit-field's initialisation (`BFInit`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
@@ -28,7 +28,7 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
-| `Subobject.lean` | the subobject at an initialiser's path, volatile parts, the aggregate types an initialisation zeroes first |
+| `Subobject.lean` | the subobject or bit-field at an initialiser's path (`subobject`, `bfSubobject`), volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
@@ -38,7 +38,7 @@ summarised here, not re-argued.
 | `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompLitBF.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsVlaFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
@@ -1469,7 +1469,14 @@ member of a union) conflicts with an access to the field, and clashes
 with a store to it (`BFClash`): it modifies the field's representation
 (*Unsequenced accesses*: a byte access conflicts with the scalar
 holding it), so `(s.a = 1) + (*(unsigned char *)&s = 2)` and `s.a =
-(*(unsigned char *)&s = 2)` are undefined. An unsequenced character
+(*(unsigned char *)&s = 2)` are undefined. The bit and byte entries are
+marked as representation accesses (`Touch.repr`, *Byte accesses through a
+member*), so a store to a wider member of a union also conflicts with an
+access to a bit-field it overlaps, and so does a one-bit field with an
+overlapping one (`bf_union_overlap_conflicts`). That is a conservative
+restriction, not a consequence of C17: `((g.i = 2) != 0) + g.a` reads
+`g.a`, a member distinct from `g.i`, and the byte reads are the model's
+bookkeeping for that access (*Known imprecisions*). An unsequenced character
 *read* of such a byte is not in conflict with a store to the field, more
 defined than C: it reads the byte before or after the field's
 read-modify-write, the result of one of the orders. Two unsequenced
@@ -1518,7 +1525,9 @@ volatile bit-field in `S`: the frontend zeroes `o.s` in one step) is the
 ordinary `Step.initZero`, silent, as for a structure with a volatile
 ordinary member (`hasVolatile` does not look inside structures;
 structures with volatile members are outside the intake, *Structures
-and unions*).
+and unions*). A compound literal's bit-fields are initialised by the
+same steps, as `Red` rules (`Red.litPickBF` to `Red.litZeroBF`;
+*Compound literals*).
 
 *Objects without an initialiser.* The frontend gives `struct S s;` an
 initialisation with no steps, which has the two alternatives of every
@@ -2096,16 +2105,92 @@ indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
 full expression the footprint is dropped (6.8p4: a sequence point).
 
 "The same scalar object" (`Touch.Same`): the same bytes of the same
-object accessed with the same size, or a byte access (through a
-character type, which 6.5p7 permits, or `_Bool`) to one of the bytes of
-the scalar the other access covers: it reads or modifies the
-representation of that scalar, so `(x = 1) + (*(unsigned char *)&x = 2)`
-is undefined (`char_alias_conflicts`; PR 10's fourth review). Accesses
-that do not overlap, such as distinct elements of an array, or a byte of
-one element and another element, are to different objects
-(`elements_independent`). Overlapping accesses of different sizes wider
-than a byte (an `int` and a `short` inside it) are not in conflict, which
-is more defined than a byte-overlap reading.
+object accessed with the same size (the same region of storage, 3.15),
+or a byte access (through a character type, which 6.5p7 permits, or
+`_Bool`) that may be to the representation of another object
+(`Touch.repr`, below) to one of the bytes of the scalar the other access
+covers: it reads or modifies the representation of that scalar, so
+`(x = 1) + (*(unsigned char *)&x = 2)` is undefined
+(`char_alias_conflicts`; PR 10's fourth review). Accesses that do not
+overlap, such as distinct elements of an array, or a byte of one element
+and another element, are to different objects (`elements_independent`).
+Overlapping accesses of different sizes wider than a byte (an `int` and
+a `short` inside it) are not in conflict, which is more defined than a
+byte-overlap reading.
+
+**Byte accesses through a member** (`Touch.repr`, `lvRepr`; tests in
+`C/SemTestsCharMember.lean`). Each access records whether its lvalue may
+access the representation of another object, from the lvalue's syntax
+(`lvRepr`): a variable designates its own object (6.5.1p2), a compound
+literal its unnamed object (6.5.2.5p4), a member
+access (`.` or `->`) the member (6.5.2.3p3, p4), unless its structure
+or union is reached through a pointer converted from another type
+(`((union u *)&x)->c`, through conditionals, comma expressions, pointer
+arithmetic, assignments, `&*`, the address or decay of an intermediate member
+(`((struct t *)&x)->a[0].c`) and enclosing members, but not a conversion that only
+adds qualifiers, `((const union u *)&g)->c`: `memberBaseCast`,
+`ptrCast`, `qualOnlyPtrConv`). C17 makes such an access undefined unless
+a `union u` is there (6.5.2.3p4), which the semantics does not check
+(`Red.member`); as a model rule, the access is taken as one that may be
+to the representation of whatever object the bytes belong to,
+and an element of an
+array one of these designates (`u.b[1]`, `*u.b`, `*(u.b + 1)`) that
+element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), `*&e` what `e` designates
+(6.5.3.2p3), and `*(k ? p₁ : p₂)` an object `*p₁` or `*p₂` designates
+(6.5.15p4, p6) when neither is flagged, and `*(e, p)` what `*p` designates
+(6.5.17p2); these are not flagged, also through
+the address of such an element (`*(&g.b[0] + 1)`, `&*q` being `q`) and
+through pointer conversions that change only qualifiers
+between pointers to the same integer type (`*(const char *)&g.c`,
+6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). An index added to
+the address of a non-array member (`*(&g.c + 1)`) is flagged: the
+pointer is past `g.c` (6.5.6p7, p8), so the semantics does not exempt
+it; the constant 0 is not (`*(&g.c + 0)` and `*((&g.c + 0) + 0)`
+designate `g.c`). Any other lvalue, a dereferenced
+pointer in particular (`*(unsigned char *)&x`, `*q`, `q[1]`), is
+flagged (every access rule records it, the register outputs of an
+inline assembly block included, through `AsmItem.repr`). Only a flagged
+byte access is checked against
+the overlapping wider accesses. With `union u { unsigned i; unsigned
+char b[4]; char c; } g;`, `((g.i = 2) != 0) + g.c`,
+`((g.i = 2) != 0) + g.b[1]`, `(g.c = 1) + g.i`, `g.c = (g.i = 2)` and
+`g.i = (g.c = 1)` are defined (`member_byte_read_step`,
+`member_byte_index_step`, `member_byte_write_step`, the assignment step
+`assign_member_over_wide_ok`, and for the last the clash check
+`member_byte_no_clash`): a union's members are
+distinct objects that overlap (6.2.5p20, 6.7.2.1p6), and 6.5p2 makes
+undefined only two unsequenced accesses to the same scalar object, one
+a side effect. `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`,
+`g.i = (*q = 1)` and `*q = (g.i = 2)` with `q = (unsigned char *)&g.i`
+(a pointer into `g.i`'s representation; with `q = &g.b[0]` they are
+undefined too, spuriously, *Known imprecisions*), and
+`(g.c = 1) + g.c`, the same byte through the same member, stay undefined
+(`repr_byte_read_ub`, `repr_byte_clash`, `assign_repr_over_wide_ub`,
+`same_member_byte_ub`). This is a model choice where
+C17 is unclear: footnote 97 describes reading another member as
+reinterpreting part of the stored representation, which one could read
+as an access to the stored value of the other member; the semantics takes
+the more defined reading, which only restricts the compiler, and is how
+GCC compiles these expressions. Members of the same size at the same
+offset (`union { int i; unsigned u; }`, `(g.i = 1) + g.u`) occupy the
+same region of storage, so they are one scalar object here and the
+access is undefined, as before (see *Known imprecisions*). C17
+6.5.16.1p3 makes an assignment undefined whose stored value is read from
+an object that overlaps the destination inexactly or with an
+incompatible type (`g.i = g.c`, `g.i = g.c++`); the semantics checks it
+for structure and union assignments only (`AggSrcOverlap`), so these
+scalar ones are defined here (more defined than C, which only
+restricts the compiler). `g.i = g.c` was already defined before byte
+accesses through a member were told apart; `g.i = g.c++` was undefined,
+because the increment's pending byte write clashed with the store to
+`g.i`, and is now defined. In `g.i = (g.b[1] = 1)` the semantics makes
+the store to `g.b[1]` before that to `g.i` (it reduces the right operand
+first), so the byte they share ends up 0, `g.i`'s; C17 also allows the
+other order, which leaves it 1, so the semantics has fewer behaviours
+here, which only restricts the compiler. A flagged lvalue that in fact
+designates a declared byte member (`char *q = &g.c;`, then
+`((g.i = 2) != 0) + *q`) is still checked as a representation access:
+see *Known imprecisions*.
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -2788,6 +2873,78 @@ the intake and the semantics. Strict C17 rejects it at file scope
   array, it writes the units copied and then zeros in one step
   (`Red.litString`, `strInitBytes`), with its writes in the footprint,
   byte by byte (`lit_string_runs`, `frontend_lit_single_steps`).
+* **Bit-fields** (6.7.2.1p10, 6.7.9p9, p10, p21). A step at a path that
+  ends at a named bit-field (`bfSubobject`: through elements and members,
+  as `subobject` for other members, which gives none for a bit-field) is
+  taken as `Step.initStoreBF` to `Step.initZeroBF` take a declared
+  object's (*Bit-fields*). For a structure the frontend gives a step for
+  every named member, a bit-field's among them, none for an unnamed
+  bit-field (`frontend_lit_bf_steps`); for a union, steps for the member
+  initialised only (6.7.9p17, p10): one, or, when that member is a
+  structure or an array, the steps of its members or elements, as for a
+  declared object of its type (`frontend_lit_bf_union_array`). A store at a bit-field is picked as any
+  store, from any place among the pending ones, the steps taken settled
+  (`Red.litPickBF`; `lit_bf_any_order`). Its value, already converted to
+  the field's declared type, is written in the field's width
+  (`Red.litStoreBF`, `Mem.BFWrite`, reduced modulo `2 ^ width` as for
+  assignment; `lit_bf_store_runs`, `lit_bf_int_wraps`), also into a
+  `const` literal, as a store is. A zero step makes the field zero
+  (`Red.litZeroBF`; `lit_bf_zero_runs`), the first pending step, as
+  `Red.litZero` takes it; that includes the zero steps of the named
+  bit-fields that `zeroParts` makes for a zeroed structure
+  (`lit_bf_nested_zero`, through `struct Outer`'s `inner` at offset 8;
+  `lit_bf_nested_store` stores through it). A bit-field is written byte
+  by byte, keeping the other bits of its bytes, so no access or
+  alignment is asked. A byte that the field holds only some bits of is
+  zeroed by the literal's start (`Red.litStartAgg`) when no other step
+  covers it (`stepsCover`), as `Step.initAgg` does for a declared object,
+  or by the zero step of a structure holding the field
+  (`Red.litZeroSplit`). A byte every bit of which is the field's is
+  covered by the field's step, which writes all of it (`stepsCover`,
+  `bfByteMask`; `lit_bf_cover`), so the start leaves it alone. The writes are in the
+  footprint as a bit-field store's (`bfFoot`: the field's bits and a
+  read of each byte holding them) with a write of each byte the field
+  fills (`bfInitFoot`), settled as `Red.litStore`'s write is. No other
+  field of the same structure shares such a byte, so those writes add no
+  conflict between its fields; an overlapping member of a union does,
+  and conflicts with them as overlapping members of a union do. And a character read of the byte, unsequenced with a literal
+  evaluated again, conflicts (6.5p2; `lit_bf_full_byte_conflict`), but
+  not one of a byte the field shares (*Known imprecisions*). So
+  `++((struct S){.a = 1}).a` is defined, and an unsequenced read of the
+  field through a pointer to an earlier instance conflicts
+  (`lit_bf_settled`). An indeterminate value, which the frontend gives
+  without a conversion when it has the field's declared type, is copied,
+  the field taking an arbitrary value of its width (`Red.litBFIndet`;
+  `lit_bf_indet_copied`): the model choice of `Step.initBFIndet`, more
+  defined than C (*Known imprecisions*). Undefined, the redex being in
+  the slice with no step, as `Step.initBFUB`: the missing value of a call
+  (6.9.1p12; `lit_bf_void_ub`), a floating initialiser whose value does
+  not fit the field (6.3.1.4p1, `bfFromFloat`; `lit_bf_float_ub`), and a
+  unit beyond the object (`BFInit`), which the frontend's layouts never
+  give. A zero step whose unit is beyond the object is stuck, as
+  `Step.initZeroBF` is. A literal whose one store is at a bit-field that
+  fills every byte of the object (`struct F { unsigned a : 32; }`) is one
+  covering step (`oneStep`), so it may be evaluated again in its
+  object's lifetime: `while (((struct F){.a = ++n}).a < 2)` starts again,
+  the start keeping the earlier instance's bytes, and stores the new
+  value (`lit_bf_reeval_full`, 6.5.2.5p15). Any other literal with a
+  bit-field step evaluated again is refused (*Order*): stuck. That
+  includes one whose single store is at a narrow field, `(struct S){.a =
+  j++}` with `struct S { unsigned a : 3; }` reached again by a backward
+  `goto`, which C17 defines. Its start would zero the field's byte
+  before the initialiser is evaluated, which an alias to the earlier
+  instance could see. The general fix is the queued initialiser
+  store-order pull request (*Order*), which will lift this refusal. A volatile bit-field, or
+  one in a volatile structure, gives no `bfSubobject` (its store would be
+  a volatile access, *Volatile accesses*), and a literal with one has no
+  start (`VolPart`): stuck (`lit_bf_volatile_stuck`). A bit-field of an
+  enumerated type is no bit-field to `bfSubobject` either, so its step
+  is stuck, as enumerated objects are outside the semantics. No accepted
+  program reaches these rules: the intake refuses every compound
+  literal, this one included (`tests/intake/reject/complit-bitfield.c`,
+  `slice.expr`). A bit-field access inside a statement expression is not
+  affected: the bit-field rules are expression rules, whatever the
+  continuation.
 * **Stores and zeroing.** A store converts nothing, because the frontend
   has already converted the value. It writes the value into its
   subobject as an initialisation (`Mem.Initialise`). A value that cannot
@@ -2821,9 +2978,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (`Red.litStartAgg`, `stepsCover`): its padding and the bytes of a
   union's other members, which take unspecified values (6.2.6.1p6, p7);
   zero is the model's choice, as for `Step.initAgg`. These bytes are no
-  scalar's, so they are not in the footprint. The members are not
-  touched before their own steps (`lit_agg_zeroes`,
-  `lit_agg_keeps_members`).
+  scalar's, so they are not in the footprint. The start also
+  zeroes the bytes a bit-field holds only some bits of (*Bit-fields*,
+  above), whose field bits the field's step then writes: the start
+  zeroes those bytes and no others of the field (a field of 12 bits from
+  bit 0 keeps its first byte, which it fills, and has its second
+  zeroed), unless a zero step of a structure holding the field covers
+  them, which zeroes them later (`Red.litZeroSplit`). The other members,
+  and the bytes a bit-field fills, are not touched before their own steps
+  (`lit_agg_zeroes`, `lit_agg_keeps_members`, `lit_bf_cover`).
 * **Sequencing with the enclosing expression.** A literal's initialisers
   are not full expressions (6.8p4 lists the initialisers that are, and a
   compound literal's are not among them). So their accesses, and the
@@ -2881,20 +3044,6 @@ the intake and the semantics. Strict C17 rejects it at file scope
     the domain, and refusing the zero step keeps a member left out of the
     list from turning the refusal into undefined behaviour at the later
     load.
-  * A store or zero step into a bit-field member (`subobject` has none),
-    including the zero step of a named bit-field that `zeroParts` makes.
-    The frontend gives a step for every named member, so a literal of a
-    structure or union with a named bit-field, at any depth, is stuck
-    (`(struct S){.a = 1}`, and `(struct S){.b = 1}` for its zero step of
-    `a`; `lit_bitfield_stuck`). No accepted program reaches it: the
-    intake refuses every compound literal, this one included
-    (`tests/intake/reject/complit-bitfield.c`, `slice.expr`). A declared
-    object's bit-fields have these steps (`Step.initStoreBF`,
-    `Step.initZeroBF`, *Bit-fields*); a literal's would be `Red` rules,
-    and `bfSubobject` and `BFInit` are defined after `Red`, in
-    `Step.lean`, so they are left to a later slice. A bit-field access
-    inside a statement expression is not affected: the bit-field rules
-    are expression rules, whatever the continuation.
   * A literal evaluated again in its object's lifetime with more than
     one step, or with one step that does not cover it (*Order*, above).
   * A literal of a type holding a structure with a flexible array member
@@ -3082,6 +3231,40 @@ A call node whose operands are all evaluated is either:
   the call, `Mem.bindExt`; `ExtDefAgrees`), since the environment defines
   the function once: with only `int f();` declared, `f()` and then
   `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`).
+  The environment's definition belongs to no unit, so `t`, whose
+  structure, union and enumerated types are indices into a unit's
+  tables, is read in the tables of a unit `h` of the linked program,
+  the definition's home (`ExtDefOK`: `h < L.units.length`). The first
+  call chooses it with `t` (a model choice; a contract that gives `t`
+  gives its home too, `Contract.type`, so a call cannot read a known
+  type in another table: `ext_contract_home`), and `Mem.extDefs`
+  records it with `t`, so later calls read `t` in the same tables
+  (`ext_call_records`). A structure, union or enumerated type that `t`
+  returns or takes by value is complete in the home's tables
+  (`byValComplete`; C17 6.9.1p3, 6.7.6.3p4; a `void` result and
+  pointers to incomplete types are allowed): with a home that only
+  declares `struct fwd`, neither `int f(struct fwd)` nor `struct fwd
+  f(void)` is a definition (`ext_def_incomplete_param`,
+  `ext_def_incomplete_ret`), nor, with a home that only declares `enum
+  e` (a GNU forward declaration), `enum e f(void)`
+  (`ext_def_incomplete_enum`). A call from a unit other than the home
+  is ready (`CallReady`) as from the home (`ext_cross_unit_ready`). Each declaration is compared
+  with `t` across its unit's tables and the home's
+  (`Linked.CompatTy d.1 h`), as the declarations of two units are
+  (6.2.7p1), and the call is checked against `t` across the caller's
+  and the home's (`ExtTypeOK L u h`). So two units that declare `void
+  send(struct pt);` with `struct pt` at different table indices can both
+  call it (`ext_def_struct_two_units`; with an enumerated type,
+  `ext_def_enum_two_units`), where a type read in each unit's own tables
+  matches neither both declarations
+  (`ext_def_struct_own_tables`, `ext_def_enum_own_tables`). And with
+  only `int f();` declared in two units whose composite 0 are `struct
+  pt` and `union u`, `f(s)` with unit 0's `struct pt s` and then `f(v)`
+  with unit 1's `union u v` cannot both be defined, though each would be
+  alone: the first call fixes home 0 (`ext_bind_first`), and the second's
+  argument, a union, is not compatible with unit 0's `struct pt`
+  (`ext_bind_second_ub`, `ext_bind_second_own_table`; 6.5.2.2p6). Tests
+  in `VerifiedCC/C/SemTestsExtDef.lean`.
   The contract's precondition, given the trace so far and the memory as
   the environment sees it (`Mem.envView`), must hold. The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
@@ -4036,12 +4219,14 @@ counted against safety (`Sem.Safe`), as in the spike.
 
 Each external function is specified by a `Contract`:
 
-* `type : Option FunType`, the function's type as the environment
-  defines it, if known: a call through an incompatible type is undefined
-  (6.5.2.2p9), and so is a declaration in the units incompatible with it
-  (6.2.7p2; `ExtCallOK`). It has a prototype; for a K&R definition, give
-  the prototype of its promoted parameter types. A type without a
-  prototype makes every call undefined.
+* `type : Option (Nat × FunType)`, the function's type as the
+  environment defines it, if known, with the unit in whose tables its
+  structure, union and enumerated types are read (its home, *Calls*): a
+  call through an incompatible type is undefined (6.5.2.2p9), and so is
+  a declaration in the units incompatible with it (6.2.7p2;
+  `ExtCallOK`). It has a prototype; for a K&R definition, give the
+  prototype of its promoted parameter types. A type without a prototype
+  makes every call undefined.
 
 * `pre : List Event → List Val → Mem → Prop`, the units' obligation, on
   the trace of the execution before the call (as for `allowed`), the
@@ -5901,6 +6086,155 @@ checked for compatibility (*Type compatibility*).
   list order, can be seen through a pointer to that instance (*Compound
   literals and statement expressions*, *Order*). The queued
   initialiser-store-order pull request is the general fix.
+* **A byte member reached through a pointer.** `Touch.repr` is decided
+  by the lvalue's syntax (`lvRepr`; *Byte accesses through a member*),
+  and a pointer value does not record which member it was taken from. So
+  a character-typed (or, in the semantics, `_Bool`) access through a
+  pointer to a declared byte member of a union, or to an element of a
+  byte array member
+  (`unsigned char *q = g.b; ((g.i = 2) != 0) + *q`), conflicts with an
+  unsequenced access to an overlapping wider member, which the semantics
+  makes undefined; C17 (in the reading the semantics takes for `g.b[0]`)
+  defines it. It cannot be told apart from `*(unsigned char *)&g.i`, a
+  representation access. The intake accepts such programs with
+  character-typed members (it refuses `_Bool` members and arrays of
+  `_Bool`, `Slice.memberOk`), so this is a spurious undefined behaviour,
+  in the unsafe direction, in programs that are rare. The fix needs
+  pointer values to carry the declared object they designate, which the
+  memory model does not have.
+* **A member array indexed out of its bounds.** `lvRepr` does not flag
+  an element of a member array, whatever the index, and the semantics
+  checks pointer arithmetic against the whole object, not the member
+  (*Pointer arithmetic within a structure*). So with `struct S { unsigned char a[1];
+  unsigned b; } s;`, `((s.b = 2) != 0) + s.a[4]` reads a byte of `s.b`
+  through `s.a` without a conflict, and is defined here; C17 makes the
+  subscript undefined (6.5.6p8). More defined than C, the safe direction
+  (before byte accesses through a member were told apart, the conflict
+  made it undefined). The fix, queued as its own PR, is for pointer
+  arithmetic to check the bounds of the array it points into.
+* **Scalar assignment from an overlapping object** (C17 6.5.16.1p3).
+  For a scalar assignment, the semantics does not check that a stored
+  value read from an object that overlaps the destination overlaps it
+  exactly with a compatible type (a structure or union assignment does
+  check it, `Red.assignAgg`, `AggSrcOverlap`), so
+  `g.i = g.c` and `g.i = g.c++` (*Byte accesses through a member*) are
+  defined here. More defined than C, the safe direction. The check is
+  queued as its own PR.
+* **Fewer orders than C17 between distinct overlapping members.** Once
+  distinct members of a union no longer conflict, the order of their
+  unsequenced accesses can be observed, and the semantics fixes some
+  orders that C17 leaves open:
+  * the store of the right operand before the left in `g.i = (g.b[1] = 1)`
+    (*Byte accesses through a member*);
+  * the implicit read of a compound assignment after its right operand's
+    side effects. With `g.i` zero, `g.c += (g.i = 2, 1)` gives only 3.
+    C17 also allows 1, the read of `g.c` before the store to `g.i`
+    (6.5.16p3, 6.5.16.2p3), because `Red.compound` loads once the right
+    operand is a value;
+  * a simple assignment's store before its value is used, as for a
+    postfix update (`Red.assign`; 6.5.16p3);
+  * a postfix update's store before the enclosing read. In `g.b[g.i++]`
+    with `g.i` zero, the read of `g.b[0]` sees 1 (the increment's
+    store). C17 also allows 0, the read before the store (6.5.2.4p2),
+    because `Red.incDec` commits its store at once.
+
+  Each order the semantics keeps is one C17 allows. Where the two
+  orders differ only in the values computed, the semantics has fewer
+  behaviours than C17, and a compiler meeting it meets C17. Some
+  undefined behaviour is lost, though. A conflict between the two
+  overlapping accesses themselves is caught in either order, since the
+  check compares whole footprints (`CompoundNoConflict`; a committed
+  postfix store stays an unsettled write, checked by `WriteClash`). But
+  when the value read through the distinct member picks which object a
+  later access touches, the order C17 also allows can make a conflict
+  that the semantics' order does not:
+  * `a[g.b[g.i++]]++ + a[0]`, with `g.i` zero and `int a[2]`: here
+    `g.b[0]` reads 1 after the commit, the increment is of `a[1]`, and
+    the expression is defined (`order_postfix_member_defined`). Reading
+    before the store gives 0, an increment of `a[0]` unsequenced with
+    the read of `a[0]`, and so C17 makes the expression undefined;
+  * `a[g.b[(g.i = 1) - 1]]++ + a[0]`, likewise: `Red.assign` stores 1
+    before its value is used, so `g.b[0]` reads 1, where C17 also allows
+    the store after the read of `g.b[0]` (6.5.16p3), which reads 0 (the
+    load step is that of `order_postfix_member_defined`);
+  * `a[g.c += (g.i = 2, 1)]++ + a[1]`, with `g.i` zero and `int a[4]`:
+    here `g.c` becomes 3, the increment is of `a[3]`, and the expression
+    is defined (`order_compound_member_defined`). Reading `g.c` before
+    the store gives 1, an increment of `a[1]`, and a conflict.
+
+  The general shape is a read through a member, ordered by the semantics
+  after an unsettled store to an overlapping member, whose value selects
+  the object of a later access unsequenced with another. Such programs
+  are more defined here than in C17, the safe direction for the compiler.
+  Before byte accesses through a member were told apart, the read
+  conflicted with the store and both were undefined, but so were the
+  C17-defined `g.b[g.i++]` and `g.c += (g.i = 2, 1)`. Making the
+  implicit read, the postfix commit and the assignment's store
+  nondeterministic restores the undefined behaviour of these examples
+  (their tests are to flip); that change is queued as its own design
+  task.
+* **A member reached through a loaded pointer is a member access.**
+  `p->c`, with `p` a pointer read from an object (a parameter, a
+  variable, a union member holding `&x` read as a `union u *`), is not
+  flagged (`memberBaseCast` sees only the conversions written in the
+  lvalue, `ptrCast`). If `p` in fact points into another object `x`
+  (no `union u` there, which C17 makes undefined, 6.5.2.3p4), the byte
+  read does not conflict with an unsequenced store to `x`, so the
+  semantics misses that undefined behaviour: more defined than C, the
+  safe direction. The false positives of the next entry go the other
+  way. Both need the pointer value to carry the designated object
+  (pointer provenance, queued).
+* **The classification is syntactic and conservative.** `lvRepr` flags
+  every pointer form it does not recognise, so some that designate a
+  declared byte member are checked as representation accesses: a
+  conditional with one flagged arm, whichever arm is selected
+  (`*(k ? &g.c : q)`, 6.5.15p4), an offset that is a constant expression
+  equal to 0 but not the literal (`*(&g.c + (1 - 1))`), and any other
+  form not listed in *Byte accesses through a member*, and a member
+  reached through a converted pointer even when the conversion is back
+  to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
+  designate `g.c`): any pointer
+  spelling other than the listed ones (conditional arms, pointer
+  arithmetic, and the rest) is classified conservatively, pending
+  pointer provenance. With an unsequenced access to a wider member these
+  are spurious undefined behaviours, in rarely written forms; each was
+  already undefined before byte accesses through a member were told
+  apart, so this narrows a pre-existing imprecision. Telling them apart
+  needs the pointer value to carry the designated object (as for *A
+  byte member reached through a pointer*); that follow-up is queued.
+* **Bit-fields overlapping other members of a union.** A store to a
+  member of a union conflicts with an unsequenced access to a bit-field
+  it overlaps (`((g.i = 2) != 0) + g.a`), as does a one-bit field with
+  an overlapping one (*Bit-fields*, `bf_union_overlap_conflicts`). Under
+  the distinct-member reading used for byte members, 6.5p2 does not make
+  these undefined. This may be a spurious undefined behaviour (the unsafe
+  direction), kept as a conservative restriction: it is how bit-field
+  accesses behaved before byte members were told apart.
+* **Union members of the same size at the same offset.** `Touch.Same`
+  treats two accesses to the same bytes with the same size as accesses
+  to one scalar object (*Unsequenced accesses*), whatever lvalues they
+  come from. Two distinct members of a union that coincide
+  (`union { unsigned char a; signed char b; } g;`, `(g.a = 1) + g.b`,
+  or `int` and `unsigned`) are distinct member objects in C17 (6.2.5p20),
+  and 6.5p2 does not clearly make such an expression undefined; the
+  semantics does, which may be a spurious undefined behaviour (the unsafe
+  direction). Telling the members apart would need the touch to record
+  which member it went through. Model choice, kept for now.
+* **The frontend interpreter's unsequenced-access check is stricter.**
+  lean-c-frontend's interpreter (`checkUnseq`, pinned in
+  `lake-manifest.json`) reports any two unsequenced accesses with
+  overlapping bytes, one a store, as undefined, so it rejects
+  `((g.i = 2) != 0) + g.c`, which the semantics defines (*Byte accesses
+  through a member*); it already did so for an `int` and a `short`
+  member. The interpreter is not yet tied to the semantics (no soundness
+  proof, last item of this list), so no theorem relies on the two
+  agreeing. The differential tests do, when their interpreter hook is
+  on: `tests/difftest/difftest.py` classifies an interpreter `ub`
+  verdict as `invalid`, a failure (`FAILURES`; generated and corpus runs
+  exit nonzero), so a union-member case the semantics defines fails a
+  differential run until the interpreter is aligned. Its check is to be aligned upstream, with
+  `Touch.Same`, before that proof (lean-c-frontend#156).
+
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
   `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) in any
@@ -6064,20 +6398,41 @@ checked for compatibility (*Type compatibility*).
   is to zero only the bytes no store step covers, in the semantics and
   the lowering. (A single expression for the whole object, `wholeInit`,
   is not zeroed first.)
-* An external function's definition type is read in each declaring
-  unit's own composite table (`ExtDefOK` compares it with every
-  declaration by `Linked.CompatTy d.1 d.1`): if two units declare the
-  same external function with a structure type (by value or through a
-  pointer) that has different table indices in the two, no single type
-  matches both, and every call of it is undefined (`Step.callUB`) where
-  C17 6.2.7 makes the declarations compatible. Conversely, the type
-  recorded by the first call (`Mem.bindExt`) is reinterpreted in each
-  later caller's table (`ExtDefAgrees`, `ExtTypeOK`), so with `extern int
-  f();` in two units whose composite 0 are different structures, both may
-  call `f` by value with their own composite 0 in one execution, where
-  6.5.2.2p6 makes one of the calls undefined (more defined than C). The
-  fix for both is to give the definition type a home unit and compare
-  across tables (the next PR).
+* The home of an external definition is a unit of the program
+  (`ExtDefOK`), so the definition's type can only name the structures,
+  unions and enumerations some unit's tables have. If two units declare
+  `int f();`, each completes `struct S` with different members, and each
+  calls `f` with a `struct S *`, the environment may define `f` with a
+  pointer to a `struct S` it only declares, which is compatible with
+  both (C17 6.2.7p1). Without a unit that only declares `struct S`, no
+  home has that type, and the second call is undefined (`Step.callUB`)
+  where C defines it. The converse holds too: the definitions the
+  environment may choose depend on the units' tables. If the first call
+  passes a pointer to a `struct S` its unit only declares, and a later
+  one a pointer to a complete `struct S`, adding a unit that completes
+  `struct S` with other members adds a definition (one C allows as
+  well) that the first call may fix and under which the later call is
+  undefined. The fix would
+  give the environment a table of its own; it is refused as an obscure
+  corner (two incompatible complete
+  `struct S` in one program, passed to one external function).
+  Programs the intake accepts rarely reach it: a structure or union
+  passed or returned by value is complete at the call (6.5.2.2p4,
+  6.7.6.3p4), so the caller's own unit is a home whose tables have the
+  definition's type, and a call through a pointer to a structure is
+  only left without a home if the program's units complete that tag in
+  mutually incompatible ways. The residual case is exactly that: two
+  or more calls of one external function, each passing (or receiving)
+  a pointer to a `struct S` or `union S` that its unit completes
+  differently from another caller's, with no unit in which `S` is only
+  declared and no unit whose `S` is compatible with every caller's.
+  Borrowing a unit's tables also borrows its type identities: within
+  one unit, `Linked.CompatTy` relates an entry only to itself. So in a
+  single unit declaring `void f(struct S *)` with a file-scope `struct
+  S`, a call through a cast to a pointer to a function taking a
+  block-scope `struct S` with the same tag and members is undefined,
+  where a definition in another translation unit may be compatible with
+  both (6.2.7p1).
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`
@@ -6128,7 +6483,12 @@ checked for compatibility (*Type compatibility*).
   (*Type compatibility*), but a union's members must be listed in the
   same order in both units (6.2.7p1 allows any order), and enumerated
   types must have the same compatible integer type, so some valid
-  multi-unit programs do not link.
+  multi-unit programs do not link. The same comparison checks calls to
+  the environment across the caller's and the definition's home tables
+  (`ExtTypeOK`): if two units declare `int f();` and pass pointers to a
+  `union U` whose members they list in different orders, one of the
+  two calls is undefined (`Step.callUB`), since the definition's home is
+  one of the two units.
 * A call whose callee has a parameter of an enumerated type or of type
   `nullptr_t`, and a call to the environment with a `nullptr_t`
   argument, is undefined (`Step.callUB`: neither type has a parameter
@@ -6151,18 +6511,6 @@ checked for compatibility (*Type compatibility*).
   reaches flagged operations without it. The intake refuses every
   flagged operation (`slice.fenv`), so no compiled program meets it; a
   model of the floating-point environment (docs/PROFILE.md) lifts it.
-* A call to a function the environment defines is checked against one
-  candidate type `t` read in every declaring unit's tables
-  (`ExtDefOK`: `Linked.CompatTy d.1 d.1 _ t`), so a parameter whose type
-  names a structure, union or enumerated type at different table
-  indices in two declaring units, compatible across them, has no
-  candidate and the call is undefined (`Step.callUB`) where C defines it.
-  The structure and union case predates the cross-unit comparison of
-  enumerated types (PR #176); that comparison adds the enumerated case,
-  links that were refused before. The intake refuses enumerated types,
-  and pointers to structures in external signatures meet it only with
-  such a table shift. The queued cross-unit `ExtDefOK` follow-up, which
-  gives the candidate type a unit of its own, fixes both.
 * The decidable slice predicate of the theorems (`InSlice`) lives with
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice.intake`): the elaborated unit without
@@ -6174,15 +6522,26 @@ checked for compatibility (*Type compatibility*).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
 * **GNU range designators whose value has no side effects**
-  (`[lo ... hi] = x`): a store per element, in the slice.
-  Each store reads the value again, so for a declared array a sibling
-  initialiser with a side effect can come between two of them (`int
-  a[3] = {[0 ... 1] = i, [2] = ++i};` may give `{0, 1, 1}`, which GCC's
-  single evaluation excludes). That result can then lead to undefined
-  behaviour that the program does not have under GCC (`1 / (a[0] ==
-  a[1])`). Compound literals refuse such stores (`SharedValue`,
-  `Red.litStart`). Declarations do not yet: the same later slice is to
-  keep a range's stores together, or refuse them, for both.
+  (`[lo ... hi] = x`): a store per element, each evaluating the same
+  value expression again, so for a declared array a sibling initialiser
+  with a side effect can come between two of them (`int a[3] = {[0 ...
+  1] = i, [2] = ++i};` may give `{0, 1, 1}`, which GCC's single
+  evaluation excludes). That result can then lead to undefined behaviour
+  that the program does not have under GCC (`1 / (a[0] == a[1])`).
+  Compound literals refuse such stores (`SharedValue`, `Red.litStart`).
+  The intake refuses such a declaration (`slice.range`,
+  `Slice.checkReplicated`): two stores of one initialiser whose values
+  have the same byte offset in the preprocessed text (the frontend's
+  replication of a range value; distinct expressions differ in it even
+  where `#line` repeats a file, line and column, and two positions the
+  frontend made up, offset 0, are conservatively taken as one) are
+  refused unless the value is built so that it can read no object and
+  have no side effect (`Slice.Expr.readsNothing`: constants, addresses,
+  the byte swap and bit counts, and operators over them, so that every
+  evaluation gives the same value; a syntactic check, so `0 && i` is
+  refused too). A constant range value stays in the slice. The semantics
+  still evaluates such a declaration's value once per element; a later
+  slice is to keep a range's stores together.
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
@@ -6213,7 +6572,9 @@ checked for compatibility (*Type compatibility*).
   The compiled code, which reads before it stores, gives that value.
 * A bit-field access reads the bytes that hold it, in its footprint
   (*Bit-fields*, *Unsequenced accesses*), so an unsequenced character
-  read of such a byte is not in conflict with a store to the field, and
+  read of such a byte is not in conflict with a store to the field
+  (except a byte that a compound literal's field initialisation fills,
+  `bfInitFoot`), and
   two overlapping bit-fields of a union of different widths above one
   bit are not in conflict with each other: more defined than C.
   Bit-level footprints for every access would give the conflict.
@@ -6228,7 +6589,7 @@ checked for compatibility (*Type compatibility*).
   other store, so it gives the result of one of the orders.
   Bit-level footprints for every access would give the clash.
 * An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
-  `Step.initBFIndet`) gives the field an arbitrary determinate value of
+  `Step.initBFIndet`, `Red.litBFIndet`) gives the field an arbitrary determinate value of
   its width, where C leaves it indeterminate: more defined than C, as
   for the neighbouring bits below.
 * A bit-field store into indeterminate bytes gives the other bits of
@@ -6522,7 +6883,11 @@ expression, jumps out of it and inside it, and its objects;
 `SemTestsCompLitFrontend.lean` checks the frontend's representation
 of both (the block a literal belongs to, file-scope literals, the
 frontend's own literals and statement expressions, refused jumps into
-a statement expression).
+a statement expression). `SemTestsCompLitBF.lean` covers the bit-fields
+of literals: the frontend's steps at a bit-field, a store and a zero
+step, through a member and from a split zero step, the copied
+indeterminate value, the undefined void and out-of-range floating
+values, the refused volatile bit-field, and the settled footprint.
 `VerifiedCC/C/SemTestsVarargs.lean` covers variadic functions (*Variadic
 functions*): the psABI layout (registers, the overflow area, `__int128`
 in two registers or rounded to 16, an argument that does not fit not

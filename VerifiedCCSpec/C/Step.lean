@@ -322,41 +322,6 @@ def Act.rangeTemp (a : Act) (t : String) : Bool :=
   match a.localVar t with
   | some v => isRangeTempVar v
   | none => false
-/-- The bit-field at the end of `path` in an object of type `ty`, as
-`subobject` finds subobjects (an element, a member, then a subobject of
-that), ending in a bit-field member: the offset of its structure or union
-in the object and its layout, for a non-volatile member of an integer type
-in a non-volatile object: none if the member, or any structure, union or
-array along the path, is volatile-qualified (docs/C-SEMANTICS.md,
-*Bit-fields*; a volatile bit-field has no rule). -/
-def bfSubobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × BitFieldLayout)
-  | .mk (.composite c) qc _, [.member c' i] =>
-      if c' = c ∧ qc.volatile = false then
-        match memberOf cs c i with
-        | some { bitField := some bf, type := .mk (.int _) q _, .. } => if q.volatile then none else some (0, bf)
-        | _ => none
-      else none
-  | .mk (.array q (.fixed n)) qa _, .element i :: rest =>
-      if i < n ∧ qa.volatile = false then
-        match objSize T cs q.ty, bfSubobject T cs q rest with
-        | some sz, some (o, bf) => some (i * sz + o, bf)
-        | _, _ => none
-      else none
-  | .mk (.composite c) qc _, .member c' i :: rest =>
-      if c' = c ∧ qc.volatile = false then
-        match memberOf cs c i with
-        | some mb => if mb.bitField = none then
-            (bfSubobject T cs mb.type rest).map fun (o, bf) => (mb.offset + o, bf) else none
-        | none => none
-      else none
-  | _, _ => none
-
-/-- The storage unit of the bit-field `bf` of the structure or union at
-offset `off` of block `b` lies within a live object (the initialisation
-of an automatic object's bit-field, `Step.initBFV`). -/
-def BFInit (m : Mem) (b : BlockId) (off : Nat) (bf : BitFieldLayout) : Prop :=
-  ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ blk.isObject ∧ off + bf.unitOffset + bf.unitSize ≤ blk.size
-
 /-- Call-stack frames. -/
 inductive Frame where
   /-- A caller of the units, suspended in its full expression `e` (with a
@@ -711,7 +676,8 @@ inductive OfAbiRet (cs : Array Composite) : Mem → CType → Option AbiVal → 
 
 /-- A call from unit `u` through the function type `fty`, with arguments
 of types `argTys` and values `vs`, to a function the environment defines,
-of type `t` as unit `u'` (or, for a contract, `u`) declares it: the types
+of type `t` read in the table of unit `u'` (the definition's home unit,
+`ExtDefOK`): the types
 are compatible (C11 6.5.2.2p9), and if `t` has a prototype, the arguments
 agree with its parameters (6.5.2.2p6; implied when `fty` has one too),
 with the exceptions of 6.5.2.2p6 when `fty` has no prototype and the
@@ -724,14 +690,33 @@ def ExtTypeOK (L : Linked) (u u' : Nat) (fty : FunType) (argTys : List CType) (v
     (t.prototyped = true →
       ArgsOK L.target (L.CompatTy u u') (!fty.prototyped && knr) t.variadic argTys (t.params.map (·.ty)) vs)
 
+/-- A return or parameter type `t` of a function definition, read in
+the composite and enumeration tables `cs` and `es`, is complete if it is
+a structure, union or enumerated type (C17 6.9.1p3, 6.7.6.3p4; a pointer
+to an incomplete one is complete, and so is `void` as a result). -/
+def byValComplete (cs : Array Composite) (es : Array EnumInfo) : CType → Bool
+  | .composite c => (compSize cs c).isSome
+  | .enum e => es[e]?.any (·.complete)
+  | _ => true
+
 /-- The call from unit `u` through `fty` of the environment's function
 `sym` matches the function's definition: its type `t`, and whether it is
 old-style (`knr`), are the ones its contract gives, if any (otherwise
 some type, the environment's choice),
 every declaration of `sym` in the units is compatible with `t` (C11
 6.2.7p2), and the call is checked against `t` itself (6.5.2.2p6, p9;
-`ExtTypeOK`). Compatibility is not transitive, so the call is not checked
-against the declarations: `int f(int (*)[]) { ... }` declared as
+`ExtTypeOK`). The environment's definition belongs to no unit, so its
+type has no composite table of its own: `t` is read in the table of a
+unit `h` of the linked program, its home, which the first call also
+chooses (a model choice). Each unit's declaration is compared with `t`
+across the two tables (`Linked.CompatTy d.1 h`), as two units'
+declarations are (6.2.7p1): `struct S` may have different entries in
+different units. A contract that gives the type gives its home too, so
+the call cannot read it in another table. A structure, union or enumerated
+type that a definition returns or takes by value is complete in its home's table
+(C17 6.9.1p3, 6.7.6.3p4; `byValComplete`): with a home that only
+declares `struct S`, `int f(struct S)` is no definition.
+Compatibility is not transitive, so the call is not checked against the declarations: `int f(int (*)[]) { ... }` declared as
 `int f(int (*)[2]);` may be called through `int (*)(int (*)[3])`. A
 definition has a definite parameter list, so `t` has a prototype: for a
 K&R definition, that of its promoted parameter types, which is what
@@ -742,25 +727,34 @@ environment. The definition is the environment's, fixed for the whole
 execution: the first call finds one (`ExtDefOK`), and every later call
 of `sym` is checked against the same one (`ExtDefAgrees`, `Mem.extDefs`,
 recorded by `CallStep.external`). -/
-def ExtDefOK (L : Linked) (E : EnvSpec) (sym : String) (t : FunType) (knr : Bool) : Prop :=
-  t.prototyped = true ∧ (∀ t', (E.contract sym).type = some t' → t = t' ∧ knr = (E.contract sym).knr) ∧
-    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t))
+def ExtDefOK (L : Linked) (E : EnvSpec) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
+  h < L.units.length ∧ t.prototyped = true ∧
+    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧
+    (∀ h' t', (E.contract sym).type = some (h', t') → h = h' ∧ t = t' ∧ knr = (E.contract sym).knr) ∧
+    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 h (.function d.2.type) (.function t))
 
-/-- The definition `(t, knr)` of `sym` agrees with the one an earlier
-call of the execution fixed, if any (`Mem.extDefs`): the environment
-defines each function once, so with only `int f();` declared, `f()` and
-then `f(1)` cannot both be defined (C11 6.5.2.2p6), whichever definition
-the first call found. -/
-def ExtDefAgrees (m : Mem) (sym : String) (t : FunType) (knr : Bool) : Prop :=
-  ∀ d, m.extDefs sym = some d → d = (t, knr)
+/-- The definition `(h, t, knr)` of `sym` (home unit, type, old-style)
+agrees with the one an earlier call of the execution fixed, if any
+(`Mem.extDefs`): the environment defines each function once, so with
+only `int f();` declared, `f()` and then `f(1)` cannot both be defined
+(C11 6.5.2.2p6), whichever definition the first call found. The home
+is part of the record, so `t`'s structure types keep their meaning: with
+only `int f();` declared, `f(s)` from unit 0 and `f(t)` from unit 1 for
+incompatible `struct S s` and `struct T t` that have the same entry in
+their units' tables cannot both be defined. -/
+def ExtDefAgrees (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
+  ∀ d, m.extDefs sym = some d → d = (h, t, knr)
 
 /-- Record the definition of `sym` a call found (`ExtDefAgrees`). -/
-def Mem.bindExt (m : Mem) (sym : String) (t : FunType) (knr : Bool) : Mem :=
-  { m with extDefs := fun g => if g = sym then some (t, knr) else m.extDefs g }
+def Mem.bindExt (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : Mem :=
+  { m with extDefs := fun g => if g = sym then some (h, t, knr) else m.extDefs g }
 
+/-- The call from unit `u` through `fty` of the environment's function
+`sym`, whose definition is `t` (old-style if `knr`) read in the table of
+its home unit `h`. -/
 def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty : FunType) (argTys : List CType)
-    (vs : List Val) (t : FunType) (knr : Bool) : Prop :=
-  ExtDefOK L E sym t knr ∧ ExtDefAgrees m sym t knr ∧ ExtTypeOK L u u fty argTys vs t knr
+    (vs : List Val) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
+  ExtDefOK L E sym h t knr ∧ ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr
 
 /-- The calls outside the domain because they pass a floating value
 where no rule can, so they have no undefined behaviour rule
@@ -782,8 +776,8 @@ def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (ft
     Prop :=
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
-    ∃ sym t knr, blk.kind = .function none sym ∧
-      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
+    ∃ sym h t knr, blk.kind = .function none sym ∧
+      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧
       ((∃ x ∈ args.toList, noAbiTy L.target x.ty.ty = true) ∨ noAbiTy L.target fty.ret.ty = true)
 
 -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
@@ -834,9 +828,9 @@ def VarAggs (n : Nat) (ts : List CType) : Prop := ∃ t ∈ ts.drop n, ∃ c, t 
 leaves out for a structure or union variadic argument alone (`VarAggs`
 of the type `ExtCallOK` finds): not undefined (`Step.callUB`). -/
 def ExtVarAggs (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
-  ∃ p vs fps b blk sym t knr, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧
+  ∃ p vs fps b blk sym h t knr, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.kind = .function none sym ∧
-    ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧
+    ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧
     VarAggs t.params.length (args.toList.map (·.ty.ty))
 
 /-- A call from unit `u₀` with operands `kids` that could be made but for
@@ -853,8 +847,8 @@ def CallReady (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty
     Prop :=
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
-    ((∃ sym t knr, blk.kind = .function none sym ∧
-        ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView) ∨
+    ((∃ sym h t knr, blk.kind = .function none sym ∧
+        ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView) ∨
       ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
         L.CompatTy u u₀ (.function d.type) (.function fty) ∧
         ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
@@ -977,17 +971,17 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   everything reachable from them is shared (`ExposeClosure`), and the
   environment has control. The result must not be a `long double`: it
   would have no ABI value to return (`FltCallOut`). -/
-  | external {e c k a stk m fn args fty ty kids e' p vs fps b blk sym t knr m₁ abis m₂} :
+  | external {e c k a stk m fn args fty ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
-      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs t knr → noAbiTy L.target fty.ret.ty = false →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre log vs m.envView →
       ToAbiList L.target (L.comps a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log e c k a stk m (some (.extCall sym abis))
-        (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym t knr))
+        (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr))
 
 /-- The function at address `fa` that the environment may call: a live
 function block of the units revealed at `fa`, shared with the
@@ -1104,16 +1098,16 @@ a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →
-      ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →
+      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
-        (.val v (fp ++ [⟨false, b, off, c.size, false, false⟩])) m₃
+        (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
       accessOf L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ l.ty.ty v m₃ av →
       VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
-        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false⟩])) m₃
+        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₃
 
 variable (log : List Event)
 
