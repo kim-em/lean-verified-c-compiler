@@ -575,13 +575,13 @@ everywhere except at `t`. The invariant of its induction is stated on
 the copies, not the registers: the parallel copy of the pending copies,
 on the registers so far, is the parallel copy of the original ones on
 the initial registers, except at `t`. A free copy's step keeps it since
-no pending copy reads the register it writes; a cycle step keeps it
-since `t` is no pending destination, and the save is needed only
-because the copy it breaks writes a register that others read. That
-`t` holds nothing still needed at a cycle step follows from a counting
-argument (`srcs_dsts`): when no pending copy is free, every source is a
-destination, and the only copies reading `t` are those redirected
-since, which the step's redirection accounts for. The parallel copy of
+no pending copy reads the register it writes. A cycle step `t ← a;
+a ← b` keeps it since the copies that read `a` now read `t`, which holds
+`a`'s old value, provided no pending copy still reads an older value of
+`t`. That follows from a counting argument (`srcs_dsts`): when no
+pending copy is free, every source is a destination (the destinations
+are distinct and as many as the copies), and `t` is no destination, so
+no pending copy reads `t`. The parallel copy of
 the filtered pairs equals `Mx.takeEdge`'s assignment except at `t`
 (`par_copies`, which uses the distinct parameters). The index is the
 number of moves the output may still run before the source's edge
