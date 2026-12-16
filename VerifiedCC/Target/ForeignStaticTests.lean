@@ -179,7 +179,7 @@ theorem unannounced_envBad (m : Mem) :
   refine ⟨.envBad (.inr ⟨m, .nil, .inr (.inl ?_)⟩), fun s' h => ?_⟩
   · simp [ContractOK, getFrame, getSpec, announceOps]
   · cases h with
-    | extRet hal => simp [getSpec, announceOps] at hal
+    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal
     | envBad => rfl
     | asmBad h => simp [AsmViolation] at h
 

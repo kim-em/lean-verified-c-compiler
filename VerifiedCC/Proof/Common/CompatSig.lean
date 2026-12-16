@@ -66,20 +66,20 @@ theorem sigOf?_compat (T : Target) {f g : FunType} (h : C.funCompat f g = true) 
 
 /-! ### Across units, through a relation of composite entries (`C.tyCompatIn`) -/
 
-theorem tyCompatIn_void_left {R : Nat → Nat → Bool} {t : CType} (h : C.tyCompatIn R .void t = true) : t = .void := by
+theorem tyCompatIn_void_left {R E : Nat → Nat → Bool} {t : CType} (h : C.tyCompatIn R E .void t = true) : t = .void := by
   cases t <;> simp_all [C.tyCompatIn]
 
-theorem tyCompatIn_void_right {R : Nat → Nat → Bool} {t : CType} (h : C.tyCompatIn R t .void = true) : t = .void := by
+theorem tyCompatIn_void_right {R E : Nat → Nat → Bool} {t : CType} (h : C.tyCompatIn R E t .void = true) : t = .void := by
   cases t <;> simp_all [C.tyCompatIn]
 
 /-- **Compatible types lower alike.** -/
-theorem styOf?_compatIn (T : Target) {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) : styOf? T t = styOf? T t' := by
+theorem styOf?_compatIn (T : Target) {R E : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R E t t' = true) : styOf? T t = styOf? T t' := by
   cases t <;> cases t' <;> simp_all [C.tyCompatIn, styOf?]
   rename_i k k'
   obtain rfl := IntKind.eq_of_beq' h; rfl
 
-theorem mapM_styOf?_compatIn (T : Target) {R : Nat → Nat → Bool} :
-    ∀ {ps ps' : List QualType}, C.paramsCompatIn R ps ps' = true →
+theorem mapM_styOf?_compatIn (T : Target) {R E : Nat → Nat → Bool} :
+    ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true →
       ps.mapM (fun q => styOf? T q.ty) = ps'.mapM (fun q => styOf? T q.ty)
   | [], [], _ => rfl
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
@@ -90,7 +90,7 @@ theorem mapM_styOf?_compatIn (T : Target) {R : Nat → Nat → Bool} :
   | _ :: _, [], h => by cases ‹QualType› <;> simp [C.paramsCompatIn] at h
 
 /-- **Compatible prototyped function types have the same signature.** -/
-theorem sigOf?_compatIn (T : Target) {R : Nat → Nat → Bool} {f g : FunType} (h : C.funCompatIn R f g = true) (hf : f.prototyped = true)
+theorem sigOf?_compatIn (T : Target) {R E : Nat → Nat → Bool} {f g : FunType} (h : C.funCompatIn R E f g = true) (hf : f.prototyped = true)
     (hg : g.prototyped = true) : sigOf? T f = sigOf? T g := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := g

@@ -219,6 +219,10 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
+  | intPtrAdd _ _ _ hl _ hc hs _ =>
+    exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans ((funBack_conv hc).trans (funBack_store hs)))
+  | loadNullptr _ _ hl => exact funBack_load hl
+  | assignNullptr _ _ _ _ hs _ => exact funBack_store hs
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) : FunBack m m' := by
@@ -474,6 +478,8 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
   | initV _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
+  | initNullptr _ _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
+  | initIndet _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initVol _ _ hi hr ht =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_initialise hi).trans ((funBack_reveal hr).trans (funBack_volAbi ht)))

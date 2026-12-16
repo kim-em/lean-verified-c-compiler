@@ -142,6 +142,7 @@ theorem unlisted_not_envBad :
   refine ⟨⟨_, .extRet (by trivial) .nil hof .here⟩, fun s' h => ?_⟩
   cases h with
   | extRet => nofun
+  | extRetNoreturnUB _ _ _ hd => exact absurd hd (by decide +kernel)
   | envBad hv =>
     rcases hv with hb | ⟨m₁, hm, hv⟩
     · cases hb

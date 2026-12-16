@@ -33,8 +33,9 @@ summarised here, not re-argued.
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -71,7 +72,8 @@ Precisely, the expression nodes with rules are: variables, integer
 constants and `float` and `double` constants, the conversions `lvalue`,
 `arrayDecay`, `functionDecay`, `intPromotion`, `usualArith`,
 `defaultArgPromotion`, `assign`, `cast` (between integer types, and
-between `float`, `double` and the integer types of at most 64 bits), `toBool`,
+between `float`, `double` and the integer types, and a `cast` to the
+operand's own pointer or structure type: *Small constructs*), `toBool`,
 `nullToPointer`, `pointerToInt`, `intToPointer`, `pointerToPointer`,
 `toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
 `float` and `double` (*Floating point*: of the `unary` operators only `-`,
@@ -82,11 +84,12 @@ floating `%`), `cmp` on pointers,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
 also with a floating computation type: *Floating compound assignment and
 `++`/`--`*), `member` (of an lvalue),
-`stringLit` (*String literals*), and `call` (direct, through a function pointer, internal or external).
+`stringLit` (*String literals*), `intPtrAddAssign` (GNU `i += p`), the
+`nullptr_t` loads, stores and comparisons (*Small constructs*), and `call` (direct, through a function pointer, internal or external).
 Statements: `expr`, `init` (scalar stores into the object, an element or
 a member, at any depth, zero steps, and arrays initialised from a string
 literal), `block`, `ite`,
-`while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, and (milestone 4) `switch`,
+`while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, `pragma`, and (milestone 4) `switch`,
 `case`, `default`, labelled statements and `goto` (*`switch`, labels
 and `goto`*), and `asm` (*Inline assembly*, outside the intake).
 
@@ -818,8 +821,8 @@ enumerated members, and members holding a complex or atomic type
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`): the link check compares those
-(`Driver.CLinkCheck.memberPairs`), and compares enumerated types by
-table index, not by definition. An unused declaration is compared only
+(`Driver.CLinkCheck.memberPairs`), and the semantics has no enumerated
+objects (*Small constructs*). An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
 refuses it if its type reaches an enumerated member
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
@@ -973,7 +976,10 @@ Each tagged conversion node of the frontend has one meaning:
 * integer to floating (`usualArith`, `assign`, `cast`), floating to
   integer (`assign`, `cast`; never to `_Bool`, which is `toBool`) and
   between the floating types (`usualArith`, `assign`, `cast`,
-  `defaultArgPromotion`): *Floating point*;
+  `defaultArgPromotion`): *Floating point*; for `__int128` and
+  `unsigned __int128`, *Small constructs*;
+* `cast` to the operand's own type, a pointer type or a structure or
+  union type: the value, unchanged (*Small constructs*);
 * `nullToPointer`: the null pointer (6.3.2.3p3);
 * `pointerToInt`: the address, exposing the block (6.3.2.3p6, TS 6010);
   undefined for a dead pointer (6.2.4p2) or if not representable. For a
@@ -1057,10 +1063,9 @@ undefined:
   compares unequal to 0: a NaN is true, `-0.0` false (`truth_float`).
 * **Integer to floating** (6.3.1.4p2, `intToFlt`): from an integer of at
   most 64 bits, rounded to nearest, ties to even, when not exact (the
-  implementation-defined choice; `fromInt`). Always defined. A
-  `__int128` operand has no rule, nor has a conversion to `__int128`
-  (both are outside the slice, so stuck: `int128_toFlt_none`,
-  `toInt128_none`).
+  implementation-defined choice; `fromInt`). Always defined. From
+  `__int128` and `unsigned __int128` (`wideToFlt`) and back (`fltToWide`)
+  the conversions are *Small constructs*' (`int128_toFlt_not_low64`).
 * **Floating to integer** (6.3.1.4p1, `fltToInt`): the value truncated
   toward zero if that is in the type's range, otherwise undefined, and
   for a NaN or an infinity (C11 4p2: 6.3.1.4p1 defines the conversion
@@ -1301,13 +1306,12 @@ conversion back taken as `fltBack`; `fcompound_back_out`,
 `fcompound_tc_out`); and a
 floating `++`/`--` when `l`'s type is `float` or `double`, `ct` is that
 type and the kind is its format (`FltIncDecInSlice`). So such a node
-with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`).
+with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`; an
+`__int128` left operand too, whose floating conversions are in *Small
+constructs*, `fcompound_int128_inSlice`).
 Outside the slice, and so stuck rather than undefined, are (each a
 refusal, not a claim about C):
 
-* a `__int128` left operand (`fcompound_int128_out`): there is no
-  conversion between `__int128` and the floating types (*Floating
-  point*);
 * a volatile left operand (`fcompound_volatile_out`), as for integers
   (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
   node has no step (`fcompound_volatile_stuck`);
@@ -1615,26 +1619,24 @@ integers.
   (`goto_back_keeps`). With an initialiser, the frontend's `init`
   statement runs again and stores again. Without one, the frontend emits
   an `init` with no steps at the declaration (lean-c-frontend
-  `docs/AST.md`, `Stmt.init`), which this semantics runs as no store
-  (`Step.initS`), so the object keeps its value: `{ int i = 0; L: ; int x; if (i) return x; x = 7; i = 1; goto L; }`
-  returns 7 here, where C makes the read of `x` undefined. That is not
-  only more defined than C: keeping the old bytes can also make a
-  program undefined that this semantics' own rules would define. Store
-  `2` through an `unsigned char *` into an uninitialised `_Bool x`, jump
-  back across `x`'s declaration, then run `_Bool y = x;`. In C, `x` is
-  indeterminate again (6.8p3). C17 does not promise that the read is
-  defined: an indeterminate value may be a trap representation (3.19.2),
-  and reading one is undefined (6.2.6.1p5); taking `x`'s address only
-  avoids 6.3.2.1p2. But this semantics chooses to let an indeterminate
-  value be copied (*Bytes and the uninitialised-read rule*), so a fresh
-  indeterminate `x` would be copied into `y`. Here the stale byte 2 is
-  a non-value representation of `_Bool`, and the read is undefined. So
-  for a `goto` back across a declaration without an initialiser, keeping
-  the old bytes disagrees with the semantics' chosen rule for
-  indeterminate objects, and a proof against it could miss behaviour
-  that rule allows. The first slice (`Slice.checkGotos`) therefore
-  refuses such a jump until the semantics makes that `init` store an
-  indeterminate value (*Known imprecisions*). The rule is coarse: it does
+  `docs/AST.md`, `Stmt.init`), and reaching it makes every byte of the
+  object indeterminate (`Step.initIndet`, `init_indet`): `{ int i = 0;
+  L: ; int x; if (i) return x; x = 7; i = 1; goto L; }` returns an
+  indeterminate value, which `return` makes undefined (*Restrictions*,
+  2). Keeping the bytes is one of the values an indeterminate object may
+  hold, so `Step.initS` may also run the `init` as no store, and for a
+  structure or union (or an array of them) `Step.initAgg` zeroes it, as
+  it does for every aggregate declaration (zero is one of those values
+  too): the semantics allows each, and an execution of either that is undefined
+  makes the program undefined. Storing `2` through an `unsigned char *`
+  into an uninitialised `_Bool x`, jumping back across `x`'s
+  declaration, then running `_Bool y = x;` is therefore undefined here
+  (the kept byte is a non-value representation of `_Bool`, 6.2.6.1p5,
+  and C17 does not promise that reading an indeterminate `_Bool` is
+  defined, 3.19.2), while with `x` reset it copies an indeterminate
+  value (*Bytes and the uninitialised-read rule*). The first slice
+  (`Slice.checkGotos`) refuses such a jump all the same (the lowering
+  has not been checked against `initIndet`). The rule is coarse: it does
   not use where the declaration is. A `goto` whose label is at or before
   it in source order is refused (`slice.goto-back`) if a block enclosing
   both has an object without an `init` statement with steps. Only
@@ -2106,8 +2108,9 @@ never silent (`vol_add_not_silent`).
   events, are not modelled (*Floating compound assignment and
   `++`/`--`*; `frontend_rmw_float_outside` checks `VolRMWRedex` on the
   frontend's nodes);
-  the GNU `int += pointer` form (`intPtrAddAssign`) has no rule, volatile
-  or not. The intake refuses every volatile object, so the compiler and
+  the GNU `int += pointer` form (`intPtrAddAssign`) has a rule for a
+  non-volatile integer object only (`Red.intPtrAdd`, *Small constructs*):
+  its volatile form, which would make events, has none. The intake refuses every volatile object, so the compiler and
   its proofs are unchanged (`GR.not_volRMW`).
 
 ## The environment (open semantics)
@@ -3191,28 +3194,41 @@ order; 6.2.7p1), and, within one unit, relates an entry only to itself.
 For recursive types (`struct node { struct node *next; }`) compatibility
 is the largest such relation, so any one shows it; the linking check
 builds a candidate from the pairs the types meet and checks it
-(`Driver.CLinkCheck.compatB`, `compatB_sound`). Two departures from
-6.2.7p1. One is incomplete: the members of two unions may be listed in
-any order, which `compMatch` does not allow. The other is not:
-enumerated types are compared by their table indices, not by their
-constants, so two units whose `struct in` holds different enumerated
-types at one index pass `Linked.WF`, although C makes the link
-undefined. Programs of the slice never meet it: the intake refuses a
+(`Driver.CLinkCheck.compatB`, `compatB_sound`). Enumerated types are
+compared through their entries too (`Linked.enumRel`, `enumMatch`;
+6.2.7p1): across units, the same tag (or none for both) and, if both are
+complete, the same constants, names and values, in any order (a
+one-to-one correspondence: the names of one enumeration's constants are
+distinct, 6.2.1p4); within one unit, an entry only with itself (one entry
+per enumerated type, 6.7.2.2p4). An incomplete entry (a GNU forward
+reference, `enum e;`) is compatible with any entry of its tag
+(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Three
+departures from 6.2.7p1, each a restriction (C says the types are
+compatible; here they do not link, so the program has no semantics).
+That two enumerated types agree on having a fixed underlying type, and
+then on that type, is no departure: C23 6.2.7p1 asks it (`enum e :
+unsigned int { A };` and `enum e { A };` are incompatible), and on one
+target compatible underlying types are the same type. The three:
+the members of two unions must be listed in the same order, which C
+does not ask; two complete enumerated types without a fixed underlying
+type must also have the same compatible integer type, which differ for
+the same constants only with GCC's `packed` attribute or
+`-fshort-enums`; and an enumerated type is not
+compatible with its compatible integer type (6.7.2.2p4: `enum e f(void)`
+and `unsigned f(void)` are compatible in C, not here). The semantics has
+no enumerated objects (*Restrictions*), so the intake still refuses a
 structure or union reaching an enumerated member from any symbol a unit
-defines or uses (`Slice.checkLinkReach`), and the link check refuses
-one reached from any declaration of a linked symbol
+defines or uses (`Slice.checkLinkReach`), and the link check refuses one
+reached from any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
 which the driver's post-link gate runs, and `--check-image` of C units
 alone; `--check-image` mixing a registry `--unit` with a `--c-unit`
 does not run it, as it does not run the rest of the link check:
-`Driver/CheckImage.lean`; `Linked.WF` alone, decided by `wfCore`, does
-not see it; issue #91). An enumerated type elsewhere in a declaration's
-type is compared by index too, and the link check does not refuse it (a
-prototype returning `enum e { A }` passes against a definition returning
-`enum d { B, C }` at the same index): the intake refuses it in a
-declaration the unit uses or defines, as an enumerated type is not a
-type of the slice; an unused declaration is not refused, and changes
-nothing, as every unit that uses or defines the symbol is. A caller
+`Driver/CheckImage.lean`; issue #91). An enumerated type elsewhere in a
+declaration's type is compared by its constants (a prototype returning
+`enum e { A }` fails against a definition returning `enum d { B, C }`),
+and the intake refuses it in a declaration the unit uses or defines, as
+an enumerated type is not a type of the slice. A caller
 with elaborated units that have not passed the intake (`Slice.check`)
 must not rely on the link check for them (issues #111, #121). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
@@ -3495,6 +3511,189 @@ numbers here are C17's (unchanged from C11).
   its `8 (argc + 1)` bytes those pointers and the null pointer. The
   target's `CStep.boot` (`Open.mainEntry`) still calls `int main(void)`
   only.
+
+## Small constructs (`SmallGaps.lean`, `Value.lean`, `Expr.lean`, `Step.lean`)
+
+Constructs with small rules of their own. The intake refuses each of them
+(`Slice`: `slice.type`, `slice.expr`, `slice.pragma`, `slice.function`,
+`slice.range`, `slice.goto-back`), so they are for the semantics, not
+yet for the compiler, with one exception: the intake checks only the
+declarations a unit uses (`Slice.check`), so an unused `_Noreturn`
+prototype in one unit passes it, and makes a return from the function
+another unit defines undefined (`Linked.NoreturnFn`,
+`frontend_noreturn_cross_unit`), which the
+compiler's theorems then do not cover (as C allows: the return is
+undefined). Model choices are marked *(choice)*.
+
+* **Enumerated types across units** (C11 6.2.7p1): compared by their tags
+  and constants, not by their table indices (*Type compatibility*;
+  `Linked.enumRel`, `enumMatch`). Enumerated *objects* have no rules yet:
+  an `lvalue` conversion, a store or a conversion with an enumerated
+  source or destination type is outside the slice of the semantics
+  (stuck; *Restrictions*), and so a call with an enumerated parameter is
+  undefined (*Known imprecisions*). A follow-up gives them the rules of
+  their compatible integer type (6.7.2.2p4).
+* **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
+  type (`(int *)p` with `p` an `int *`, which the frontend gives as a
+  `cast` conversion, not `pointerToPointer`) is the value itself
+  (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
+  type, which the frontend gives the operand's type exactly
+  (`cast_ptr_identity_atomic`); so is GNU's cast of a structure or union to
+  its own type (`(struct S)s`; GCC's manual, *Cast to a Union Type*,
+  `Conv.castComp`), of any value but `void` (`cast_ptr_identity`,
+  `cast_comp_identity`, `cast_comp_void_none`). A cast to another
+  structure type has no rule (a constraint violation, 6.5.4p2). A
+  structure's value comes from no rule yet: the `lvalue` conversion of a
+  structure or union object has none (`accessOf`, *Structures and
+  unions*: their copies are a later slice), so `(struct S)s` on an object
+  `s` is still stuck at reading `s`; the rule is for the value once the
+  semantics has one. A pointer to a dead object is kept, as
+  `pointerToPointer` and a copy keep it: the semantics lets such a
+  pointer be copied and converted and checks its uses (*Bytes and the
+  uninitialised-read rule*, `Step.Passable`; 6.2.4p2 makes its value
+  indeterminate, so this is more defined than C and only restricts the
+  compiler).
+* **`__int128` and `unsigned __int128` and the floating types**
+  (6.3.1.4): to `float` or `double` (`usualArith`, `assign`, `cast`;
+  `Conv.wideToFlt`, `wideIntToFlt`) the value rounded to nearest, ties to
+  even, as for the 64-bit types; the values from `2^128 - 2^103` up to
+  `UINT128_MAX` to `float` give `+inf` (those between `FLT_MAX` and that
+  bound round to `FLT_MAX`) *(choice: F.3, as `FltConv` takes a `double`
+  beyond `float`'s range to an infinity; 6.3.1.4p2 alone makes it
+  undefined; GCC's `__floatuntisf` gives `+inf`)*. From a floating type
+  (`assign`, `cast`; `Conv.fltToWide`) the value truncated toward zero
+  if in range, otherwise undefined, as `fltToInt` (`wide_toFlt`,
+  `flt_toWide`).
+* **C23 `nullptr_t`** (C23 6.2.5p23, 7.21.2): its only value is
+  `nullptr`, which the frontend gives as the constant 0 of type
+  `nullptr_t`, and a null pointer constant converted to `nullptr_t` as a
+  null pointer (`nullToPointer`); both stand for it (`NullVal`). An object
+  has a pointer's size and alignment. Reading one (`Red.loadNullptr`) is
+  `nullptr`: the object is loaded as an unsigned integer of a pointer's
+  size, which is undefined if it is dead, out of bounds or misaligned
+  (`RedUB.nullptrAccess`, `nullptr_load_dead_ub`), and its bytes must be
+  zero, a null pointer's representation on this target (C23 7.21.2p3).
+  They are compared by value, not by where they came from: a stored null
+  pointer's fragments and zero-valued fragments of another pointer read
+  as zero (and expose that pointer's block, as any integer read of a
+  pointer's bytes does, TS 6010), while an uninitialised object or a
+  nonzero byte written through a character type is undefined to read
+  (`nullptr_load`, `nullptr_load_frag`, `nullptr_load_bad_rep_ub`,
+  `nullptr_load_undef_ub`). `(_Bool)n` is 0 and a null pointer constant
+  converted to `nullptr_t` is `nullptr`; both conversions are in the
+  semantics' slice, so on a missing value (`.void`, a call that reached
+  the `}` of a function returning `nullptr_t`) they are undefined
+  (6.9.1p12; `nullptr_conv`, `nullptr_conv_void_none`). Storing (`Red.assignNullptr`) and
+  initialising (`Step.initNullptr`) one write a null pointer's
+  representation (C23 7.21.2); an initialiser whose value is not
+  `nullptr`, the missing value of a call that reached the `}` of a
+  function returning `nullptr_t`, is undefined (`Step.initNullptrUB`,
+  6.9.1p12, `nullptr_init_void_ub`). `==` and `!=` of two `nullptr_t`
+  operands are 1 and 0 (`Red.cmpNullptr`; C23 6.5.9p7); with a pointer,
+  the frontend converts the `nullptr_t` operand to the pointer's type,
+  and `ptrEq` compares them (`nullptr_load`, `nullptr_assign`,
+  `nullptr_cmp`, `nullptr_init`). A volatile `nullptr_t` object has no
+  rule (stuck; *Restrictions*), neither for an explicit initialiser nor
+  for zero initialisation (`Step.initZeroVol`). A `nullptr_t` member of a
+  volatile structure or union (`volatile struct { nullptr_t n; } s = {
+  nullptr };`) is different: it is initialised through its declared,
+  unqualified type, without an event, as an integer member is. 6.5.2.3p3
+  makes such a member volatile, but the events of a volatile structure
+  or union object are not modelled yet (*Volatile accesses*, *String
+  literals*: `Step.initStore` sees the member's declared type
+  everywhere). This is the existing limitation, not a new rule, and the
+  intake refuses `nullptr_t`. A `nullptr_t` member of a packed
+  structure, misaligned for its type, is accessed with a pointer's
+  alignment, so its reads and stores are undefined or stuck, as for a
+  packed member of any scalar type: packed members are outside the
+  semantics' structures (*Structures and unions*, *Out of this step*).
+* **GNU `i += p`** (`intPtrAddAssign`; GCC accepts it, C11 6.5.16.2p1
+  does not), on a non-volatile integer object `i` (a volatile one has no
+  rule, *Volatile read-modify-write*) and a pointer to an object (GNU's
+  arithmetic on a function pointer, `i += &g`, has none, stuck,
+  `intPtrAdd_funPtr_out`, `intPtrAdd_funPtr_no_step`; a `void *` is a
+  pointer to an object type here, which GNU's arithmetic on `void *`
+  steps by bytes, the element size 1 the frontend gives it): `i = (T)(p + i)` with `i` read once (`Red.intPtrAdd`): the
+  integer's value scaled by the element size, added to the pointer as
+  `ptrAdd` adds it (undefined outside the object, 6.5.6p8), the pointer
+  converted back to `i`'s type (`pointerToInt`, or `toBool` for a
+  `_Bool`) and stored; the read takes part in the conflict check
+  (6.5p2), as for `compoundAssign`: `i += (i = 0, p)` has no step, the
+  comma settling the write for the store but not sequencing it with the
+  read (`intPtrAdd_step`, `intPtrAdd_long`, `intPtrAdd_read_conflict_ub`,
+  `intPtrAdd_dead_ub`, `intPtrAdd_oob_ub`). As for every compound
+  assignment, a write that a call in `p` settled is sequenced before the
+  read (`CompoundNoConflict`; 6.5.2.2p10, 6.5.16.2p3): `i += g(i = 1)`
+  is defined (`intPtrAdd_after_call`). The conversion back is the
+  cast's, so an address that `i`'s type cannot represent is undefined
+  (6.3.2.3p6, `intPtrAdd_int_high_ub`: an `int` and an address above
+  `INT_MAX`) *(choice: GCC keeps the address's low bits, as it does for
+  the cast; C defines neither, and the semantics treats the extension as
+  the cast it is written as)*.
+* **`#pragma`** in a function body (`Stmt.pragma`, 6.10.6): no effect
+  (`Step.pragmaS`, `pragma_noop`), but for the standard pragmas of the
+  floating-point environment, `STDC FENV_ACCESS` and C23's
+  `STDC FENV_ROUND` and `STDC FENV_DEC_ROUND` (`pragmaNoop`): the
+  semantics does not model the dynamic rounding mode or the flags
+  (docs/PROFILE.md), so a body reaching one is stuck, outside the domain
+  (`pragma_fenv_stuck`). `FENV_ACCESS` has lexical scope (C11 7.6.1p2),
+  which control need not pass through, so the frontend also flags the
+  operations in its scope (`fenvAccess`); the semantics evaluates a
+  flagged operation in the default environment (*Known imprecisions*).
+  The frontend refuses the pragmas whose effect it would have to model
+  (`#pragma pack` among them, `unsupported.pragma`; lean-c-frontend
+  `docs/AST.md`), so a pragma that reaches the semantics changes nothing
+  it models: `STDC FP_CONTRACT` permits contraction, which the semantics does not
+  do; GCC's loop pragmas are hints.
+* **A declaration without an initialiser reached again** (6.8p3): its
+  object becomes indeterminate (`Step.initIndet`; *`switch`, labels and
+  `goto`*).
+* **GNU range designators with side effects** (`[lo ... hi] = x`): the
+  frontend evaluates `x` once, into a temporary `__range.N`
+  (`isRangeTempVar`) that the first store of the range assigns and the
+  later ones read (lean-c-frontend `docs/AST.md`, *Initialisers*). The
+  evaluations of an initialiser's expressions are indeterminately
+  sequenced (6.7.9p23); the semantics takes the frontend's steps, each an
+  evaluation and its store, in any order *(choice: non-volatile stores of
+  different subobjects commute, and the order of initialisation that
+  6.7.9p19 sets matters for them only for a subobject stored twice,
+  which the frontend's steps already resolve)*. That reasoning misses an
+  initialiser that writes another subobject itself. In `int a[2] =
+  {(a[1] = 9, 1), 2};` C17 orders the store of 2 into `a[1]` after the
+  store into `a[0]`, which follows the comma's write of 9 (6.7.9p19), so
+  `a[1]` ends as 2. The semantics may take the second step first and
+  leave `a[1]` as 9, a behaviour C does not allow. This is a limitation of
+  reordering whole evaluation-and-store pairs (*Known imprecisions*),
+  not an order C17 permits. Two kinds of step are
+  ordered. Volatile writes are each an observable event, so their order
+  is not free; they are taken in the order of the frontend's steps
+  (`Step.initStore`, `Step.initZeroVol`). That is layout order, not the
+  source list's order that 6.7.9p19 sets: for `volatile int a[2] = {
+  [1] = 1, [0] = 2 };` the write of `a[0]` comes first. This is the
+  existing designator limitation of *Volatile accesses* (issues #79,
+  #123), which `lean-cc` refuses. Steps that share a temporary are also
+  taken in list order (`Step.initStore`, `stepsShareTemp`), so none reads the temporary before it is set, as
+  GCC evaluates `x` once before the range's stores (`range_temp_first`,
+  `range_temp_order`).
+* **`restrict`** (6.7.3.1) is ignored: a program with a `restrict`
+  violation runs as one without the qualifier *(choice: a sound
+  strengthening; 6.7.3.1p4 makes the violation undefined, so every
+  behaviour of the program here is one C allows)*.
+* **Returning from a `_Noreturn` function** (C11 6.7.4p8;
+  `__attribute__((noreturn))` and C23 `[[noreturn]]` too, which the
+  frontend merges into `FunctionDecl.noreturn` over a unit's
+  declarations) is undefined (`Step.retNoreturnUB`, `noreturn_ret_ub`),
+  also by falling off its end, and also when only another unit declares
+  the function (with external linkage) so (`Linked.NoreturnFn`, 6.2.2p2:
+  the same function; `noreturn_cross_unit`), and also when the
+  environment defines the function: a return from it that its contract
+  allows is undefined after its event (`Step.extRetNoreturnUB`,
+  `noreturn_ext_ret_ub`). C11 makes it so for a function declared `_Noreturn` (and C23 for
+  one with `[[noreturn]]`); GCC's attribute promises the same ("cannot
+  return"), so the semantics treats the three alike *(choice)*. The
+  return is undefined even though the semantics could continue: C
+  permits this execution any behaviour, which is preferred to running
+  on.
 
 ## Restrictions of the supported domain
 
@@ -3813,11 +4012,13 @@ frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
 static objects
 that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
-startup memory, as no image of them can be loaded); enumerated types of different units are
-compatible only with the same table index (TODO with the milestone-4
-type identity; the intake keeps them out, of structures and unions
-too), and unions of different units only with their members in the
-same order (*Type compatibility*); objects declared with a type outside the slice (other
+startup memory, as no image of them can be loaded); enumerated types of different units,
+when both are complete, only with the same compatible integer type and
+use of a fixed underlying type (an incomplete `enum e;` matches any
+complete `enum e` with the same tag), an enumerated type never with an integer type, and unions of
+different units only with their members in the same order (*Type
+compatibility*); objects of an enumerated type (*Small constructs*);
+volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
 not place code at a requested alignment); a compound assignment or
@@ -4006,27 +4207,33 @@ checked for compatibility (*Type compatibility*).
   them by its type, `Slice.checkObjTy`). The fix is for `initAgg`
   to apply only to an initialisation with steps, the object's bytes
   otherwise left as allocated (indeterminate).
-  (Left as allocated is indeterminate on entry to the block; a
-  declaration reached again by a backward `goto` without leaving the
-  block must make the object indeterminate again, C17 6.8p3: the item
-  on a declaration without an initialiser reached again by a backward
-  `goto`, in this list; the intake refuses that `goto`,
-  `slice.goto-back`.)
+  (`Step.initIndet` is an alternative for the same `init s #[]`: it
+  makes every byte indeterminate, on entry and when a backward `goto`
+  reaches the declaration again (C17 6.8p3; *Small constructs*). An
+  execution through it that reads a member is undefined, so such a read
+  is undefined in the semantics, as in C. The zeroing alternative
+  remains, and it should go.)
 
-* A declaration without an initialiser, reached again by a backward
-  `goto` without its block being left, does not make its object's value
-  indeterminate (C17 6.8p3; *`switch`, labels and `goto`*). The frontend
-  now emits `Stmt.init x #[]` (an initialisation with no steps) at the
-  declaration of every automatic object `x` declared without an
-  initialiser, but the semantics runs it as no store (`Step.initS`). The
-  fix is for the semantics to make that marker, and only it, store an
-  indeterminate value over the whole object (keeping its block and its
-  lifetime), and then to drop the intake's `slice.goto-back`. An `init` with an initialiser must not reset the
-  object first: `int x = again ? x + 1 : 10;`, reached again by a
-  backward `goto`, reads `x`'s current value (C17 6.2.4p6 keeps the
-  object, and 6.8p3 makes only an object without an initialiser
-  indeterminate).
-
+* An initialiser that writes another subobject of the object it
+  initialises (`int a[2] = {(a[1] = 9, 1), 2};`) may leave the other
+  subobject with its own write. The semantics takes the frontend's
+  evaluation-and-store steps in any order (`Step.initStore`), so the
+  store of 2 into `a[1]` may come before the comma's write of 9. C17
+  6.7.9p19 orders the initialisation of the subobjects in list order, so
+  `a[1]` ends as 2 in C and may end as 9 here. The fix is to order a step
+  after the earlier steps whose evaluations write the object, as the
+  range temporaries are ordered (*Small constructs*).
+* A structure or union declaration with an initialiser, reached again
+  by a backward `goto`, is zeroed before its stores (`Step.initAgg`), so
+  an initialiser that reads the object's earlier value reads 0: `struct
+  S s = { again ? s.n + 1 : 10 };` gives `s.n` the value 1, not 11, the
+  second time. 6.8p3 resets only an object without an initialiser, and
+  6.7.9 does not order the implicit zeroing of the other members
+  (6.7.9p21) against the evaluation of the explicit initialisers. Even
+  so, zeroing the explicitly initialised member before its initialiser
+  is evaluated gives a value that keeping the old bytes would not. The
+  first slice refuses such a jump (`slice.goto-reinit`). The fix is for
+  `initAgg` to zero only the bytes that no step stores.
 * The decay of an array designated through an ambiguous pointer does not
   commit it (`Red.arrayDecay` checks the array with `Mem.Resolve`, which
   takes the object after the pointer, but leaves the memory unchanged).
@@ -4080,9 +4287,42 @@ checked for compatibility (*Type compatibility*).
 * Structure and union types across units are compared member by member
   (*Type compatibility*), but a union's members must be listed in the
   same order in both units (6.2.7p1 allows any order), and enumerated
-  types are compared by table index (the intake refuses them, as members
-  of structures and unions included), so some valid multi-unit programs
-  do not link.
+  types must have the same compatible integer type, so some valid
+  multi-unit programs do not link.
+* A call whose callee has a parameter of an enumerated type or of type
+  `nullptr_t`, and a call to the environment with a `nullptr_t`
+  argument, is undefined (`Step.callUB`: neither type has a parameter
+  binding, `BindParams`, nor an ABI value, `ToAbi`), where C defines it.
+  Results are the same in both directions: an external function
+  returning one of these types has no ABI result (`OfAbiRet`), so any
+  return from it, even a conforming null one, is the environment's
+  violation (`Step.envBad`), and a function of the units returning one to
+  the environment is undefined (`Step.retOutUB`: no `ToAbiRet`). The
+  intake refuses both types, so no compiled program meets it; the
+  follow-up that gives enumerated objects their rules lifts it for them
+  (*Small constructs*).
+* A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
+  ON` (its `fenvAccess` flag) is evaluated in the default environment,
+  rounding to nearest with no flags, as outside it (`Red.farith` and the
+  conversions ignore the flag), where C17 7.6.1 lets the program change
+  the rounding mode and test the flags there. Reaching the pragma
+  statement itself is stuck (`pragmaNoop`), but its scope is lexical: a
+  `goto` past it, or a pragma at file scope, which is no statement,
+  reaches flagged operations without it. The intake refuses every
+  flagged operation (`slice.fenv`), so no compiled program meets it; a
+  model of the floating-point environment (docs/PROFILE.md) lifts it.
+* A call to a function the environment defines is checked against one
+  candidate type `t` read in every declaring unit's tables
+  (`ExtDefOK`: `Linked.CompatTy d.1 d.1 _ t`), so a parameter whose type
+  names a structure, union or enumerated type at different table
+  indices in two declaring units, compatible across them, has no
+  candidate and the call is undefined (`Step.callUB`) where C defines it.
+  The structure and union case predates the cross-unit comparison of
+  enumerated types (PR #176); that comparison adds the enumerated case,
+  links that were refused before. The intake refuses enumerated types,
+  and pointers to structures in external signatures meet it only with
+  such a table shift. The queued cross-unit `ExtDefOK` follow-up, which
+  gives the candidate type a unit of its own, fixes both.
 * The decidable slice predicate of the theorems (`InSlice`) lives with
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice.intake`): the elaborated unit without
@@ -4093,16 +4333,6 @@ checked for compatibility (*Type compatibility*).
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
-* **GNU range designators with side effects** (`[lo ... hi] = x`):
-  lean-c-frontend evaluates `x` once, into a block-scope temporary
-  `__range.N` that the first store of the range assigns and the later
-  stores read. The semantics performs an initialiser's steps in any order
-  (`Step.initStore`, 6.7.9p23), so it could read the temporary before
-  the assignment and reach undefined behaviour that the program does not
-  have. Such an initialiser is outside the slice (the intake
-  rejects any `__range.N` temporary, `slice.range`); a later slice can
-  sequence the assigning store before the stores that read it. A range
-  whose value has no side effects is a store per element, in the slice.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
@@ -4220,3 +4450,14 @@ the arguments a host can supply, the sharing of their objects, and the
 refused forms of `main`; `SemTestsMainArgvFrontend.lean` checks the
 forms of `main` the frontend gives and that it appends `return 0;` to a
 `main` with parameters.
+
+`VerifiedCC/C/SemTestsSmallGaps.lean` covers the small constructs
+(*Small constructs*; *Small constructs, C semantics* in
+`docs/design/MUTATIONS.md`): enumerated types across units, identity
+casts, the 128-bit integer types' floating conversions, `nullptr_t`
+loads (by the bytes' value), conversions, stores, initialisations and
+comparisons, GNU `i += p` (out of bounds too), `#pragma`,
+a declaration reached again, the order of range designators' stores and
+returning from a `_Noreturn` function (an external one too); `SemTestsSmallGapsFrontend.lean`
+checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
+(`link_enum_by_constants`) the link check on enumerated types.

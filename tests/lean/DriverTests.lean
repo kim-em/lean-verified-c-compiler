@@ -1639,10 +1639,10 @@ theorem link_enum_unused : True := by
 
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a
 caller with ASTs runs it, not through `problem`. Issue #91: two units
-whose `struct in` holds different enumerated types at one index pass
-`C.Linked.WF` (`wfCore`), which compares enumerated types by index (C17
-6.2.7p1), and fail `wfCheck`; units without enumerated members pass
-both. `problem` is `none` exactly when `wfCheck` holds
+whose `struct in` holds different enumerated types at one index fail
+both `C.Linked.WF` (`wfCore`), which compares enumerated types by their
+constants (C17 6.2.7p1, `C.enumMatch`), and `wfCheck`; units without
+enumerated members pass both. `problem` is `none` exactly when `wfCheck` holds
 (`problem_eq_none`). -/
 def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
@@ -1653,7 +1653,14 @@ theorem link_check_ast : True := by
   -- enum-in-decl.c: `struct in` holding `enum e { A }`, `g` declared.
   run_tac do
     let decl ← linkUnit "enum-in-decl"
-    expectEq (wfLinks? [decl, "enum d { B, C }; struct in { enum d k; }; struct in g;"]) (some (true, false))
+    expectEq (wfLinks? [decl, "enum d { B, C }; struct in { enum d k; }; struct in g;"]) (some (false, false))
+  -- The same `enum e { A }` at another table index (after `enum z`): the
+  -- structures are compatible (`wfCore`, by tag and constants), and
+  -- `wfCheck` still refuses the enumerated member.
+  run_tac do
+    let decl ← linkUnit "enum-in-decl"
+    expectEq (wfLinks? [decl, "enum z { Z }; enum e { A }; struct in { enum e k; }; struct in g;"])
+      (some (true, false))
   run_tac do expectEq (wfLinks? [← alignDecl "", alignDef "_Alignas(8)"]) (some (true, true))
   trivial
 
@@ -1754,11 +1761,10 @@ theorem enum_reach_unused_fun : True := by
   trivial
 
 /-- Issue #111: an enumerated type in a function's type is compared by
-table index, and the link check does not refuse it: a prototype
-returning `enum e { A }`, called, passes `wfCheck` against a definition
-returning `enum d { B, C }` at the same index. The intake refuses both
-units (an enumerated type is not a type of the slice), which is what
-keeps it out of the driver's links. -/
+its constants (C17 6.2.7p1, `C.enumMatch`), so a prototype returning
+`enum e { A }`, called, fails `wfCore` and `wfCheck` against a
+definition returning `enum d { B, C }` at the same index. The intake
+refuses both units too (an enumerated type is not a type of the slice). -/
 def enumRetCall : String := "enum e { A }; enum e f(void); int main(void) { return f(); }"
 def enumRetDef : String := "enum d { B, C }; enum d f(void) { return C; }"
 
@@ -1772,7 +1778,7 @@ def refusedWith? (u id pre : String) : Option Bool :=
   (sliceMsgs? u).map (·.any fun (i, m) => i == id && m.startsWith pre)
 
 theorem link_enum_signature_gap : True := by
-  run_tac expectEq (wfLinks? [enumRetCall, enumRetDef]) (some (true, true))
+  run_tac expectEq (wfLinks? [enumRetCall, enumRetDef]) (some (false, false))
   -- Issue #121: the refusals for the enumerated types themselves, not
   -- only the id, which `return C;` (a conversion of an enumerated
   -- value) also produces: the call's type, and `f`'s result type.
@@ -1781,6 +1787,22 @@ theorem link_enum_signature_gap : True := by
   -- Unused, the prototype is not refused: it is left to the link check,
   -- and the definition it links with is refused.
   run_tac expectEq (sliceMsgs? "enum e { A }; enum e f(void); int main(void) { return 0; }") (some [])
+  trivial
+
+/-- The same enumerated type in two units, its constants in another order
+(`enum e { A, B }` and `enum e { B = 1, A = 0 }`), is one type for the
+link (C17 6.2.7p1, `C.enumMatch`): both `wfCore` and `wfCheck` accept the
+call, also with `enum e` at another table index in one unit, and reject
+it when a constant's value differs. -/
+def enumAB : String := "enum e { A, B }; enum e f(void); int main(void) { return f(); }"
+
+theorem link_enum_by_constants : True := by
+  run_tac expectEq (wfLinks? [enumAB, "enum e { B = 1, A = 0 }; enum e f(void) { return A; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [enumAB, "enum e { A, B = 2 }; enum e f(void) { return A; }"]) (some (false, false))
+  -- At another table index in the defining unit (an unrelated `enum z`
+  -- first): still the same type.
+  run_tac (expectEq (wfLinks? [enumAB, "enum z { Z }; enum e { B = 1, A = 0 }; enum e f(void) { return A; }"])
+    (some (true, true)))
   trivial
 
 /-! Separate links (#57): a unit record reads back as written
