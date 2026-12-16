@@ -255,8 +255,14 @@ anyway; section 5.3 and 7.2 give the argument.
    frontend emits the generic entry point, `__atomic_load(size, ptr,
    out, order)` (`CFrontend/Elab/Body.lean`, `genLoad`), and reads the
    result from a temporary. Its contract is the atomic operation on
-   the object plus an ordinary write, with origin `prog`, of the value
-   to `*out`. Such a call's environment
+   the object plus an ordinary write, with origin `prog`, of the bytes
+   read to `*out`. That write is `EnvOp.writeRep` (2.2): it stores the
+   abstract bytes of the history entry read, pointer fragments
+   included, not the integer bytes of `EnvOp.write`, which would lose
+   the provenance of an unexposed pointee (PLAN.md, the memory model).
+   The same holds for the write to `*expected` after a failed
+   compare-exchange through the helper. A test loads an atomic pointer
+   to an unexposed object through the helper and dereferences it. Such a call's environment
    operation (2.6) has the object's block, offset and width, so it is
    the same location (3.2) as the inline accesses and shares their
    modification order. It is not a mixed-size access. On the target,
@@ -299,7 +305,11 @@ anyway; section 5.3 and 7.2 give the argument.
    strengthening, and it restricts only the compiler: it must not widen
    a character store into its neighbours, which x86-64's byte stores
    make easy and 7.3 already forbids (no invented stores). Bit-fields
-   are the exception the machine does handle, by R9. Tests (8) cover
+   are the exception the machine does handle, by R9. This is the same
+   notion of "the same location" as the sequential semantics' `Touch.Same`
+   after PR #167: byte ranges that overlap in one block, so overlapping
+   union members and a complex object with its parts conflict, as they
+   do for unsequenced accesses. Tests (8) cover
    both cases. The alternative, per-object locations from effective
    types, is decision D12.
 12. **`atomic_init` is a relaxed atomic store (strengthening).**
@@ -433,7 +443,14 @@ is modelled, as `call_once`'s fast path below.
 **Channels are not barriers.** Neither operation drains a store buffer
 on the target (5.2). A library operation that executes a locked
 instruction or `mfence` says so in its contract, with an explicit
-`afence seq_cst` (2.6) in its operation list. **The barrier belongs to
+**`EnvOp.drain`** in its operation list. `drain` has no effect in the
+source, where it is not a fence: an unrelated mutex lock is not a
+release or acquire fence, and C17 gives it no edge (7.17.4p2–3). On the
+target it drains the acting thread's buffer. Using `afence seq_cst`
+instead would invent happens-before: a thread that writes a plain
+payload, locks a private mutex and relaxed-stores a flag would
+publish the payload to a thread that acquire-loads the flag, which
+C17 does not do. A litmus row keeps that payload read a race (3.7). **The barrier belongs to
 the path the call takes, not to the function's name**, so a contract
 can give one function several operation lists. glibc's mutex lock and
 unlock take a locked compare-exchange or an exchange on first
@@ -532,13 +549,23 @@ The contracts use them like this:
   **`realloc` keeps the old contents** (7.22.3.5p2: "the contents of the
   new object shall be the same as that of the old object prior to
   deallocation, up to the lesser of the new and old sizes"). The new
-  object is a new block, even at the same address, so the contract
-  performs, in one list: the allocation of the new block, a new
-  operation `EnvOp.copy old new n` that copies the `n` = least of the
-  two sizes abstract bytes, pointer fragments and indeterminate bytes
-  included, as `Red.memcpy` does, with origin `prog`, and then the
-  deallocation of the old block with its releases. On the target it is
-  a byte copy. Tests read the preserved prefix, a pointer stored in it
+  object is a new block, even at the same address, and an in-place
+  result (7.22.3.5p4: the new object may have the same address) cannot
+  be allocated while the old block lives, since `EnvOps.alloc` checks
+  `Mem.ValidAddr`. So the contract performs, in one list:
+  1. `EnvOp.readRep old n bs`: a **representation-preserving read** of
+     the `n` = least of the two sizes bytes of the old block, as
+     abstract bytes `bs : List AByte`, pointer fragments and
+     indeterminate bytes included, as `Red.memcpy` reads, with origin
+     `prog`;
+  2. the deallocation of the old block, with its releases (the end of
+     its lifetime, 1.2.10);
+  3. the allocation of the new block, at the old address or elsewhere,
+     with its acquires, which may include the releases of step 2 (the
+     thread's own, 5.2);
+  4. `EnvOp.writeRep new bs`: a **representation-preserving write** of
+     those bytes into the new block, with origin `prog`.
+  On the target, steps 1 and 4 are a byte copy. Tests read the preserved prefix, a pointer stored in it
   included, after a moved and after an in-place `realloc`. Race records are
   kept per block (3.2), and a new allocation is a new block. So two
   objects at one address never race with each other, and the channel
@@ -562,7 +589,15 @@ thread is started". So:
   that a unit declares) to a block. The startup memory has the instances
   for the initial thread. `EnvOp.spawn t` allocates fresh blocks for `t`,
   initialised from the symbol's initialiser, the units' or the
-  environment's bytes, as static objects are (`InitMem`);
+  environment's bytes, as static objects are (`InitMem`). **The
+  initialisation is recorded as non-atomic writes of the new thread**,
+  with origin `prog`, at the start of its clock (just after the
+  creator's snapshot, 2.2): unlike the initial process memory, a new
+  thread's TLS is initialised while other threads run. If the new
+  thread publishes a pointer to one of its thread-local objects with a
+  relaxed store, another thread that reads the object without an
+  acquire races with that initialisation. A test checks relaxed
+  publication (a race) against release/acquire (none);
 - a use of a thread-local name resolves through the current thread's
   map (`Linked.resolveIn`, from the TLS PR; section 4.3 says how
   milestone 10 completes it);
@@ -705,7 +740,17 @@ threads of a store-buffering test read zero through failed
 compare-exchanges, which the locked instructions forbid; a negative
 litmus test checks that (8). The contracts of
 `libatomic`'s entry points say that the call performs exactly the
-corresponding operation on the object it was given. On the target, such
+corresponding operation on the object it was given. **Their
+preconditions check the orders** that the frontend could not check
+because they were not constants: a load's order is not `release` or
+`acq_rel` (7.17.7.2p2), a store's not `consume`, `acquire` or
+`acq_rel` (7.17.7.1p2), and a compare-exchange's failure order is
+neither `release` nor `acq_rel` and no stronger than its success order
+(7.17.7.4p2). An argument that is no memory order at all is the same. A
+failed precondition is the program's undefined behaviour (`wrong`), as
+for any external call (`Contract.pre`), not the environment's. Tests:
+a runtime `memory_order_release` load, and a runtime failure order
+stronger than the success order. On the target, such
 an operation is indivisible too. Whether it drains the buffer depends
 on the path the helper takes, by size and alignment (5.2: the word
 path is inline instructions on a containing word, the lock path takes
@@ -728,7 +773,17 @@ gives:
   call, 7.24.5.8; a stream's buffer given to `setvbuf`, 7.21.5.6), has
   origin `prog`. The contract marks each operation's origin, and a
   contract that keeps a caller's pointer marks the later accesses
-  through it `prog`. It is the calling thread's access, made for the
+  through it `prog`;
+- **the exceptions of the function descriptions** (7.1.4p5 defers to
+  them): `strtok` "is not required to avoid data races with other calls
+  to the `strtok` function" (7.24.5.8p6), and likewise `rand` and
+  `srand` (7.22.2.1p3, 7.22.2.2p3), `strerror` (7.24.6.2p3), and
+  `getenv` with respect to threads that modify the environment list
+  (7.22.4.6p2). Two such calls that run concurrently are the program's
+  race, so the accesses of these functions to their internal state
+  have origin `prog` as well. Marking them `env` would make `envBad` of
+  a use that C17 leaves undefined, a stronger library contract than
+  C17, and `Safe` would not cover it; It is the calling thread's access, made for the
   program, and a race with it is the program's data race: `wrong`, as
   in C17, where `memset(p, …)` on one thread and an unsynchronised read
   of `*p` on another race;
@@ -1011,13 +1066,14 @@ either way, and accesses to other memory commute with the remaining
 events. That fits a `volatile` read-modify-write of a non-atomic
 object, which the target performs as two instructions, a read and a
 write, each with its own event (5.2), with other threads free to run
-between them. A `volatile` atomic RMW is one locked instruction. Its
-target step emits its events together, and the matching source
-execution emits them with no other thread's step between, which is one
-of the interleavings the rule allows. So no per-feature switch is
-needed. If the target lowering of a `volatile` non-atomic RMW ever
-changes from two accesses to one, the per-event correspondence of 5.2
-still decides which events each instruction emits.
+between them. **A `volatile` atomic RMW, exchange or compare-exchange
+stays refused** in milestone 10, as the atomics PR refuses it (4.2) and
+C2's negative test checks (5.2): its lowering is one locked
+instruction, and a target step emits at most one event, so supporting
+it needs a target emission rule for several events of one instruction.
+That is future work, outside the PR plan. Under the interleaving rule
+above, the matching source execution would emit the events with no
+other thread's step between, which the rule allows.
 
 **Who a race is charged to does not depend on which access comes
 second.** Every record keeps its origin (`Origin`, 3.2). A race between
@@ -1140,6 +1196,7 @@ one follows from the rules above and the paragraphs cited.
 | IRIW | acquire | allowed | no rule forbids it |
 | IRIW | `seq_cst` | forbidden | 7.17.3p6 |
 | two RMWs reading one store | any | forbidden | 7.17.3p12 |
+| middle insertion, by a fixed schedule: A stores `x = 1` (buffered) and loads 1 from it; B exchanges `x` with 2 and reads 0; A's store drains; a final load reads 1 | relaxed store, `seq_cst` exchange | the source matches this schedule, step by step (A's store is inserted before B's, 5.3) | 3.4, 5.3 |
 | release sequence through another thread's RMW | release / relaxed RMW / acquire | synchronizes | 5.1.2.4p10 |
 | release sequence through another thread's plain store | release / relaxed / acquire | does not synchronize | 5.1.2.4p10 |
 | a store inserted into a release sequence after an acquire read through it | release, relaxed store; acquire; third thread's store | the insertion is not possible | 1.2.3, 3.5 |
@@ -1148,10 +1205,11 @@ one follows from the rules above and the paragraphs cited.
 | two atomic writers, one non-atomic reader synchronized with one writer | relaxed, relaxed + release flag, acquire | race with the other writer | 5.1.2.4p35 |
 | free, then reallocation of the region on another thread | `free`, `malloc` | no race on memory written before `free` | 7.22.3p2 |
 | first atomic load of a statically initialised `_Atomic int` | any | reads the initial value | 3.2 |
-| non-atomic initialisation, release store, acquire load on another thread | `atomic_init`, release, acquire | no race on the atomic object | 5.1.2.4p11, p35; 3.3 |
+| an automatic `_Atomic int` initialised by its declaration (non-atomic, 7.17.2.1), its address passed to another thread with no other edge, a release store, and an acquire load there that reads it | declaration initialiser, release, acquire | no race on the atomic object | 5.1.2.4p11, p35; 3.3 |
 | `ready = (data = 1)` against an acquiring reader of `ready` that reads `data` | `seq_cst` operator | race-free (C17: a race) | strengthening 1.2.8 |
 | `(data = 1) + (ready = 1)` against the same reader | `seq_cst` operator | race | 1.2.8: `ready` may be stored first |
 | `(data = 1, ready = 1)` against the same reader | `seq_cst` operator | race-free | 6.5.17p2 |
+| plain payload, `mtx_lock` of a private mutex, relaxed flag store; another thread acquire-loads the flag and reads the payload | relaxed, acquire | race on the payload | 7.17.4p2–3: a library barrier is not a fence (2.2) |
 | a plain predicate written without the mutex, then `cnd_signal` | `cnd_wait` | race on the predicate | 7.26.3.6, 2.2 |
 | a `realloc` that moves, then the old region allocated on another thread | `realloc`, `malloc` | no race on memory written before `realloc` | 7.22.3p2, 7.22.3.5p2 |
 | a write by the environment on its own account, then an unsynchronised read by a unit | env, plain | `envWrong` in both orders | 2.6, 3.3 |
@@ -1351,14 +1409,17 @@ which is a trusted change:
   store. A test then goes through the driver with the public macro, for
   an `_Atomic int` and for a 16-byte `_Atomic` structure, and checks
   that the machine finds the race with a concurrent atomic load.
-- **R11.** An atomic operation with an order that is not a constant,
-  on a `volatile` object, is rejected by the frontend, or keeps the
-  qualifier through the helper call. Today `genLoad` passes the address
+- **R11.** An atomic operation on a `volatile` object **that lowers to
+  a `libatomic` call**, because its order is not a constant or because
+  the object is not lock-free, is rejected by the frontend, or keeps
+  the qualifier through the helper call. Today `genLoad` passes the address
   as `void *`, so the `libatomic` call loses the `volatile`, and the
   access would make no `Event.vol` where the same access with a
-  constant order makes one. The proposal is rejection, with a
-  frontend-to-trace test (a runtime-order load of a `volatile _Atomic
-  int` is refused). This is the second item of the frontend request
+  constant order makes one. `__c11_atomic_load` of a non-lock-free
+  object takes the same `genLoad` route with a constant order. The
+  proposal is rejection, with frontend-to-trace tests: a runtime-order
+  load of a `volatile _Atomic int`, and a constant-order load of a
+  `volatile _Atomic` 16-byte structure, are both refused. This is the second item of the frontend request
   (11).
 
 ## 5. The target side: x86-TSO over Kraken
@@ -1521,9 +1582,16 @@ Steps:
     bytes naturally aligned, or one that lies inside one naturally
     aligned word of at most 8 bytes (a 3-byte object in an aligned
     4-byte word), takes the **word path**: inline instructions on the
-    containing word, so a load is a plain `mov` with no drain, a store
-    or RMW is by the mapping of 7.1 for its order (a `lock cmpxchg` loop
-    on the word for a partial word, which drains). The bytes of the
+    containing word. A load is a plain `mov` with no drain. **A store,
+    an exchange, an RMW and a compare-exchange are locked whatever the
+    order**: the installed `libatomic.so.1.2.0` of GCC 11.5.0 (Red Hat
+    11.5.0-5) implements `__atomic_store_4` as `xchg %esi,(%rdi)`, and
+    the generic `__atomic_store` with `xchg` or a `lock cmpxchg` loop
+    for a partial word (observed by disassembly). So they drain, unlike
+    the units' inline relaxed and release stores (7.1). The helper
+    behaviour is pinned to that build, and a test runs store buffering
+    with two runtime-relaxed helper stores: `r1 == r2 == 0` is
+    forbidden. The bytes of the
     word outside the object are read and written back unchanged by a
     locked instruction, so, as for a failed `lock cmpxchg` (7.1), they
     are not accesses for race detection. Any other object takes the
@@ -1544,7 +1612,8 @@ Steps:
     buffers are FIFO, the stores a thread made before a release are in
     `mem` by the time any thread acquires it. The source's `R` is the
     target's, so the two agree. A library operation that is a barrier
-    says so with `afence seq_cst` (2.2);
+    says so with `drain` (2.2), which drains the buffer and does nothing
+    else;
   - a deallocation or allocation is ordinary bookkeeping plus the
     allocator's channels, with no drain (glibc's `free` can be plain
     stores). A thread's own pending stores to a region it frees stay in
@@ -2074,6 +2143,11 @@ simulation proof, not of a particular pass:
   pending; a mutex destroyed and re-initialised in place (2.2); store
   buffering through failed `libatomic` compare-exchanges, where
   `r1 == r2 == 0` is forbidden (2.6).
+- **Helpers and library**: an atomic pointer to an unexposed object
+  loaded through the generic helper and dereferenced (2.6); invalid
+  runtime orders (2.6); concurrent `strtok` calls, which reach `wrong`;
+  in-place and moved `realloc` with a pointer in the preserved prefix
+  (2.2); store buffering with runtime-relaxed helper stores (5.2).
 - **Exit processing**: a race-free program that registers an `atexit`
   handler and ends its last thread with `thrd_exit`, on both sides
   (5.2).
@@ -2114,7 +2188,7 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`: `TlsMap`, `resolveIn`, `mainTls`, 4.3) | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `aload`, `astore`, `armw`, `acasFail`, `afence`, `copy`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `astore`, `armw`, `acasFail`, `afence`, `readRep`, `writeRep`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
@@ -2271,13 +2345,14 @@ A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 > **[from lean-verified-c-compiler] Two atomics questions: `volatile`
 > through runtime-order helpers, and `atomic_init`**
 >
-> 1. A runtime-order atomic operation on a `volatile` object goes
-> through `genLoad` (and the store and RMW counterparts), which pass the
-> address as `void *` to `libatomic`, so the `volatile` qualifier is
-> lost. Could the elaborator reject an atomic operation with a
-> non-constant order on a `volatile`-qualified object (diagnostic
-> `atomic.volatile-runtime-order`, say)? A test: a runtime-order load of
-> a `volatile _Atomic int` is refused.
+> 1. An atomic operation on a `volatile` object that lowers to a
+> `libatomic` call (a non-constant order, or an object that is not
+> lock-free) goes through `genLoad` (and the store and RMW
+> counterparts), which pass the address as `void *`, so the `volatile`
+> qualifier is lost. Could the elaborator reject those (diagnostic
+> `atomic.volatile-helper`, say)? Tests: a runtime-order load of a
+> `volatile _Atomic int`, and a constant-order load of a
+> `volatile _Atomic` 16-byte structure, are refused.
 >
 > 2. (Only if we decide to treat initialisation as non-atomic; our
 > current proposal treats it as a relaxed store, as GCC does.)
