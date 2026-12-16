@@ -12,11 +12,11 @@ its definitions), for the lanes that relate the target's boundary to the
 units' calls:
 
 * `extOf_lookup`: the signature the target intercepts a foreign function
-  with (`Image.ext`, the widths of the `extCall` event's arguments) is the
+  with (`Image.ext`, the slots of the `extCall` event's arguments) is the
   one every prototyped declaration of it in the linked units gives, for
   well-formed linked units (`C.Linked.WF.sameFunType`: the declarations
   of one function are compatible, so their parameter and result types
-  have the same widths).
+  have the same slots).
 
 Owner: lane G.
 -/
@@ -43,6 +43,15 @@ theorem abiWidth_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat
     rename_i a b
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
 
+/-- Compatible types have the same ABI slot. -/
+theorem abiSlot_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
+    abiSlot T t = abiSlot T t' := by
+  cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
+    first | rfl | skip
+  all_goals
+    rename_i a b
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+
 /-- A type compatible with `void` is `void`. -/
 theorem void_of_compat {t t' : CType} (h : C.tyCompat t t' = true) : t = .void ↔ t' = .void := by
   cases t <;> cases t' <;> simp_all [C.tyCompat]
@@ -50,12 +59,12 @@ theorem void_of_compat {t t' : CType} (h : C.tyCompat t t' = true) : t = .void �
 /-- Compatible parameter lists have the same widths. -/
 theorem widths_of_paramsCompat (T : CFrontend.Target) :
     ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true →
-      (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T)
+      (ps.map (·.ty)).mapM (abiSlot T) = (ps'.map (·.ty)).mapM (abiSlot T)
   | [], [], _ => rfl
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
     simp only [C.paramsCompat, Bool.and_eq_true] at h
     rw [List.map_cons, List.map_cons, List.mapM_cons, List.mapM_cons, widths_of_paramsCompat T h.2]
-    simp only [QualType.ty, abiWidth_of_compat T h.1]
+    simp only [QualType.ty, abiSlot_of_compat T h.1]
   | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompat] at h
 
 /-- Two compatible prototyped function types have the same signature. -/
@@ -68,21 +77,21 @@ theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompa
   subst hp hp'
   simp only [C.funCompat, C.qtCompat, Bool.and_self, ite_true, Bool.and_eq_true] at h
   have hr := h.1.2
-  have hw : (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T) :=
+  have hw : (ps.map (·.ty)).mapM (abiSlot T) = (ps'.map (·.ty)).mapM (abiSlot T) :=
     widths_of_paramsCompat T h.2.2
   show abiSig T (ps.map (·.ty)) r = abiSig T (ps'.map (·.ty)) r'
   unfold abiSig
   rw [hw]
   have hv := void_of_compat hr
-  have hs := abiWidth_of_compat T hr
+  have hs := abiSlot_of_compat T hr
   by_cases hr0 : r = .void
   · subst hr0; rw [hv.mp rfl]
   · have hr0' : r' ≠ .void := fun e => hr0 (hv.mpr e)
-    have e1 : (match r with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
-        (C.abiWidth T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
-    have e2 : (match r' with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
-        (C.abiWidth T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
-    have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by rw [hs]
+    have e1 : (match r with | .void => (pure none : Option (Option AbiSlot)) | t => (abiSlot T t).map some) =
+        (abiSlot T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
+    have e2 : (match r' with | .void => (pure none : Option (Option AbiSlot)) | t => (abiSlot T t).map some) =
+        (abiSlot T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
+    have e3 : (abiSlot T r).map some = (abiSlot T r').map some := by rw [hs]
     simp only [e3]
 
 /-- Compatible types have the same scalar size. -/
@@ -103,6 +112,15 @@ theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {
     rename_i a b
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
 
+/-- Compatible types have the same ABI slot. -/
+theorem abiSlot_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t t' : CType}
+    (h : C.tyCompatIn R t t' = true) : abiSlot T t = abiSlot T t' := by
+  cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
+    first | rfl | skip
+  all_goals
+    rename_i a b
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+
 /-- A type compatible with `void` is `void`. -/
 theorem void_of_compatIn {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R t t' = true) : t = .void ↔ t' = .void := by
   cases t <;> cases t' <;> simp_all [C.tyCompatIn]
@@ -110,12 +128,12 @@ theorem void_of_compatIn {R : Nat → Nat → Bool} {t t' : CType} (h : C.tyComp
 /-- Compatible parameter lists have the same widths. -/
 theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} :
     ∀ {ps ps' : List QualType}, C.paramsCompatIn R ps ps' = true →
-      (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T)
+      (ps.map (·.ty)).mapM (abiSlot T) = (ps'.map (·.ty)).mapM (abiSlot T)
   | [], [], _ => rfl
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
     simp only [C.paramsCompatIn, Bool.and_eq_true] at h
     rw [List.map_cons, List.map_cons, List.mapM_cons, List.mapM_cons, widths_of_paramsCompatIn T (R := R) h.2]
-    simp only [QualType.ty, abiWidth_of_compatIn T h.1]
+    simp only [QualType.ty, abiSlot_of_compatIn T h.1]
   | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompatIn] at h
 
 /-- Two compatible prototyped function types have the same signature. -/
@@ -128,22 +146,78 @@ theorem abiSig_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {f 
   subst hp hp'
   simp only [C.funCompatIn, C.qtCompatIn, Bool.and_self, ite_true, Bool.and_eq_true] at h
   have hr := h.1.2
-  have hw : (ps.map (·.ty)).mapM (C.abiWidth T) = (ps'.map (·.ty)).mapM (C.abiWidth T) :=
+  have hw : (ps.map (·.ty)).mapM (abiSlot T) = (ps'.map (·.ty)).mapM (abiSlot T) :=
     widths_of_paramsCompatIn T (R := R) h.2.2
   show abiSig T (ps.map (·.ty)) r = abiSig T (ps'.map (·.ty)) r'
   unfold abiSig
   rw [hw]
   have hv := void_of_compatIn hr
-  have hs := abiWidth_of_compatIn T hr
+  have hs := abiSlot_of_compatIn T hr
   by_cases hr0 : r = .void
   · subst hr0; rw [hv.mp rfl]
   · have hr0' : r' ≠ .void := fun e => hr0 (hv.mpr e)
-    have e1 : (match r with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
-        (C.abiWidth T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
-    have e2 : (match r' with | .void => (pure none : Option (Option Nat)) | t => (C.abiWidth T t).map some) =
-        (C.abiWidth T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
-    have e3 : (C.abiWidth T r).map some = (C.abiWidth T r').map some := by rw [hs]
+    have e1 : (match r with | .void => (pure none : Option (Option AbiSlot)) | t => (abiSlot T t).map some) =
+        (abiSlot T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
+    have e2 : (match r' with | .void => (pure none : Option (Option AbiSlot)) | t => (abiSlot T t).map some) =
+        (abiSlot T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
+    have e3 : (abiSlot T r).map some = (abiSlot T r').map some := by rw [hs]
     simp only [e3]
+
+/-! ### Integer-only signatures (the floats slice, the ABI)
+
+The compiler's units have INTEGER slots only (the intake refuses
+floating point), and on those the lifting reads what it read before the
+SSE slots: the INTEGER argument registers in order, and `rax`. -/
+
+/-- The arguments of INTEGER slots are read from the INTEGER argument
+registers alone. -/
+theorem argValsIn_int : ∀ (ws : List Nat) (rs : List (BitVec 64)) (xs : List (BitVec 512)),
+    argValsIn (ws.map .int) rs xs = (ws.zip rs).map fun (w, x) => abiOf w x
+  | [], _, _ => by simp [argValsIn]
+  | _ :: _, [], _ => by simp [argValsIn]
+  | w :: ws, r :: rs, xs => by simp [argValsIn, argValsIn_int ws rs xs]
+
+theorem argVals_int (ws : List Nat) (d : MachineData) :
+    argVals (ws.map .int) d = (ws.zip (X64.argRegs d.regs)).map fun (w, x) => abiOf w x :=
+  argValsIn_int ws _ _
+
+/-- An INTEGER result is read from `rax`. -/
+theorem retVal_int (r : Option Nat) (d : MachineData) :
+    retVal (r.map .int) d = r.map (abiOf · d.regs.rax.toBitVec) := by
+  cases r <;> rfl
+
+theorem sum_gprs_int : ∀ ws : List Nat, ((ws.map AbiSlot.int).map (·.gprs)).sum = ws.length
+  | [] => rfl
+  | _ :: ws => by
+    have := sum_gprs_int ws
+    simp only [List.map_cons, List.sum_cons, List.length_cons] at this ⊢
+    simp only [AbiSlot.gprs] at this ⊢
+    omega
+
+theorem sum_xmms_int : ∀ ws : List Nat, ((ws.map AbiSlot.int).map (·.xmms)).sum = 0
+  | [] => rfl
+  | _ :: ws => by
+    have := sum_xmms_int ws
+    simp only [List.map_cons, List.sum_cons] at this ⊢
+    simp only [AbiSlot.xmms] at this ⊢
+    omega
+
+/-- An INTEGER-only signature fits the registers when it has at most six
+arguments, each argument and the result of at most 64 bits. -/
+theorem fitsRegs_int (ws : List Nat) (r : Option Nat) :
+    (AbiSig.mk (ws.map .int) (r.map .int)).fitsRegs = true ↔
+      ws.length ≤ 6 ∧ ∀ w ∈ ws ++ r.toList, w ≤ 64 := by
+  have hr : ((r.map AbiSlot.int).toList) = r.toList.map .int := by cases r <;> rfl
+  simp only [AbiSig.fitsRegs, sum_gprs_int, sum_xmms_int, hr, ← List.map_append, List.all_map,
+    Bool.and_eq_true, decide_eq_true_eq, Nat.zero_le, and_true, List.all_eq_true, Function.comp_def]
+  rfl
+
+/-- A signature of INTEGER arguments that fits the registers has at most
+six of them. -/
+theorem length_le_of_fitsRegs {sig : AbiSig} {ws : List Nat} (h : sig.fitsRegs = true)
+    (ha : sig.args = ws.map .int) : ws.length ≤ 6 := by
+  simp only [AbiSig.fitsRegs, ha, sum_gprs_int, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1
 
 /-- `lookup` finds `v` when every entry at `k` holds `v` and there is one. -/
 theorem lookup_of_all {α β : Type} [BEq α] [LawfulBEq α] {k : α} {v : β} :
@@ -175,13 +249,13 @@ theorem mem_funDecls {S : C.Linked} {P : Ast.Program} {u : Nat} (hP : S.units[u]
 /-- **The signature of a foreign function at the target is its
 declarations'**: for well-formed linked units, a function `name` that no
 unit defines, with a prototyped declaration `f` in a unit that uses it,
-of signature `sig` with at most six parameters, is intercepted with
+of signature `sig` that fits the argument registers, is intercepted with
 `sig` (`Image.ext` of `ifaceOf`). -/
 theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none, name⟩ : C.Sym) ∈ S.syms)
     {u : Nat} {f : FunctionDecl} (hf : (u, f) ∈ S.funDecls ⟨none, name⟩) (hp : f.type.prototyped = true)
     (hnd : S.funDefs ⟨none, name⟩ = []) {sig : AbiSig}
     (hsig : abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty = some sig)
-    (hu : ∀ P, S.units[u]? = some P → (C.usedSyms P).contains name = true) (hlen : sig.args.length ≤ 6) :
+    (hu : ∀ P, S.units[u]? = some P → (C.usedSyms P).contains name = true) (hlen : sig.fitsRegs = true) :
     (extOf S).lookup name = some sig := by
   -- The declarations of `name` among the units' functions.
   have decl : ∀ g P, P ∈ S.units → g ∈ P.functions.toList → g.linkage = .external → g.symbol = name →

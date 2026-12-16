@@ -40,7 +40,7 @@ namespace VerifiedCC.Proof.Iface
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
 open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL func_inv)
-open VerifiedCC.Proof.Emit (IfaceMx abiOfSig optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
+open VerifiedCC.Proof.Emit (IfaceMx abiOfSig abiOfSig_fitsRegs optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
   unitChecks_globals block_mem)
 
 /-! ### Symbols -/
@@ -207,8 +207,8 @@ theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
 theorem entries_of (hl : ps.mapM lower = .ok lcs) :
     ∀ e ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func),
       ((lcs.map linearise).map select)[u]? = some un ∧ fn ∈ un.funcs ∧
-      e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (·.1.n) ∧
-      e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n) := by
+      e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (fun p => .int p.1.n) ∧
+      e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n) := by
   intro e he
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.entriesOf, List.mem_flatMap, List.mem_filterMap] at he
   obtain ⟨⟨P, tag⟩, hPt, f, hf, hfe⟩ := he
@@ -240,8 +240,8 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   have hpsl : ∀ p ∈ b.params.toList, (Frontend.Slice.QualType.slice? p.var.type).isSome = true := by
     simp only [Frontend.Typed.func, Bool.and_eq_true, List.all_eq_true] at htf
     exact htf.1.1.1.1.1.1.1.2
-  have hA : (b.params.toList.map (·.incoming.ty)).mapM (C.abiWidth Target.x86_64_linux) =
-      some (lf.params.map fun p => (Mx.width p.2).n) := by
+  have hA : (b.params.toList.map (·.incoming.ty)).mapM (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux) =
+      some (lf.params.map fun p => .int (Mx.width p.2).n) := by
     apply mapM_some_of_get
     · simp [Proof.Lower.SF.params_length hfn]
     · intro i a w ha hw
@@ -253,7 +253,7 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hpsl p (List.mem_of_getElem? hp))
       have hin := ((hcf.2.1 p (List.mem_of_getElem? hp)).2).trans hτ
       rw [styOf?_slice hτ] at ht'; cases ht'
-      exact abiWidth_of_styOf (styOf?_slice hin)
+      exact abiSlot_of_styOf (styOf?_slice hin)
   have hsig' := abiSig_of hA (sigOf?_inv hsigf).2
   rw [hsig] at hsig'
   cases hsig'
@@ -350,7 +350,7 @@ theorem extDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     (fun P' hP' => by
       have : P' = P := Option.some.inj (hP'.symm.trans hP)
       subst this; exact hused)
-    (by simpa [abiOfSig] using hlen)
+    (abiOfSig_fitsRegs d.sig hlen)
 
 theorem callDecl_of {ms : List Mx.Unit}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hlen : os.length = ms.length) :
@@ -358,8 +358,8 @@ theorem callDecl_of {ms : List Mx.Unit}
       (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
       ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
       f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-      ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (·.w.n) ∧
-        (abiOfSig d.sig).ret = ret.map (·.1.n) := by
+      ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (fun a => .int a.w.n) ∧
+        (abiOfSig d.sig).ret = ret.map (fun p => .int p.1.n) := by
   intro u un fn l b k f args ret hu hfn hb hk hint hfd
   have h := unitChecks_callDeclared (unitChecks_of he hlen hu) fn hfn (l, b) (block_mem hb) _
     (List.mem_of_getElem? hk)
@@ -369,7 +369,11 @@ theorem callDecl_of {ms : List Mx.Unit}
   · exfalso
     have := List.find?_eq_none.1 hfd (u, g) (mx_funcsOf_mem hu hg)
     simp [hgf] at this
-  · exact ⟨d, hd, hn, ha, hr⟩
+  · refine ⟨d, hd, hn, ?_, ?_⟩
+    · have := congrArg (List.map Target.Open.AbiSlot.int) ha
+      simpa only [abiOfSig, List.map_map, Function.comp_def] using this
+    · have := congrArg (Option.map Target.Open.AbiSlot.int) hr
+      simpa only [abiOfSig, Option.map_map, Function.comp_def] using this
 
 theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ((lcs.map linearise).map select)[u]? = some un →

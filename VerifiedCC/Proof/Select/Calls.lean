@@ -164,7 +164,7 @@ theorem declFits_select {name : String} {sig : Sig} {rs : List Mx.Arg} {vs : Lis
     (hfdst : ∀ d, dst = some d → sig.ret = some d.1) :
     declFits (gs.map select) name rs (selDst dst) = true := by
   have hw : rs.map (·.w.n) = sig.params.map Sty.width := by
-    have := congrArg (List.map fun v : C.AbiVal => match v with | .mk w _ => w) hab
+    have := congrArg (List.map fun v : C.AbiVal => match v with | .mk w _ | .sse w _ => w) hab
     simp only [abiArgs, List.map_map, Function.comp_def, Cfg.FVal.abi] at this
     rw [this, ← htypes, List.map_map]; rfl
   simp only [declFits, List.all_eq_true, List.mem_map]

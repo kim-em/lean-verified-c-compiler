@@ -517,9 +517,20 @@ def ConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
 
 /-- A value crossing the boundary with the environment, at the ABI level:
 the `w` bits of an integer or pointer argument or result (an `int` is 32
-bits, a pointer 64 bits as its address). -/
+bits, a pointer 64 bits as its address), or the `w` bits of a value of
+class SSE (psABI §3.2.3). -/
 inductive AbiVal where
   | mk (w : Nat) (v : BitVec w)
+  /-- **The floats slice, the ABI (PR 2).** A value of class SSE: the
+  bit pattern of a `float` (`w = 32`) or a `double` (`w = 64`), passed in
+  the low `w` bits of an `%xmm` register (psABI §3.2.3). The event
+  records the class, so an `int` and a `float` of one width, which
+  travel in different registers, are different values (a call through
+  a mismatched declaration cannot match a trace of the other class). No
+  rule of the C semantics produces one yet: floating values have no ABI
+  value there (`abiWidth`, `FltCallOut`); the target reads them
+  (`Target.Open.argVals`, `Target.Open.retVal`). -/
+  | sse (w : Nat) (v : BitVec w)
   deriving DecidableEq, Repr
 
 /-- The width in bits of the ABI value of an integer or pointer type. -/

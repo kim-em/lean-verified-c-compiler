@@ -1038,7 +1038,7 @@ theorem zero_piece_checked : True := by
 prototype, `get:1` does not (also through `ifaceProblems`, with the
 foreign object fit of `yL`); an undeclared function or another name is
 not compared here. -/
-def getIface : Open.Iface := { ext := [("get", ⟨[], some 32⟩)], entries := [] }
+def getIface : Open.Iface := { ext := [("get", ⟨[], some (.int 32)⟩)], entries := [] }
 
 theorem arity_checked : True := by
   run_tac expectEq (arityProblems getIface [⟨"get", 0⟩]) []

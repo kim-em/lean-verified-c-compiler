@@ -394,15 +394,15 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       rw [hdrsp, ← hsp']; rfl
     have hpcra : (Int64.ofBitVec (ofBytes bs)).toBitVec = ra' := by rw [Int64.toBitVec_ofBitVec, hra0]
     have hdfd : d.df = false := hd2.trans hdf
-    have hsrc : Plus E.src (.run a [] (.ret v) stk m) [.retOut (Open.retVal w d.regs.rax)]
+    have hsrc : Plus E.src (.run a [] (.ret v) stk m) [.retOut (Open.retVal (w.map .int) d)]
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) := by
       cases hv : v with
       | some p =>
         obtain ⟨w', r'⟩ := p
         have hW := hw'.2 l b w' r' hb (by rw [hterm, hv])
-        have hlab : Open.retVal w d.regs.rax =
+        have hlab : Open.retVal (w.map .int) d =
             (some (w', r')).map fun (w, r) => C.AbiVal.mk w.n (Mx.low w (a.regs r)) := by
-          rw [hW]
+          rw [Open.retVal_int, hW]
           show some (Open.abiOf w'.n d.regs.rax.toBitVec) = some (C.AbiVal.mk w'.n (Mx.low w' (a.regs r')))
           rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]; rfl
         rw [hlab]
@@ -411,13 +411,13 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       | none =>
         cases hsig : a.fn.sig.ret with
         | none =>
-          have : Open.retVal w d.regs.rax = none := by rw [hw'.1, hsig]; rfl
+          have : Open.retVal (w.map .int) d = none := by rw [Open.retVal_int, hw'.1, hsig]; rfl
           rw [this]
           exact plus_one (L := E.src) (l := some (.retOut none))
             (Mx.Step.retOut (v := none) hni (fun _ => hsig) (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
         | some t0 =>
-          have : Open.retVal w d.regs.rax = some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)) := by
-            rw [hw'.1, hsig]; rfl
+          have : Open.retVal (w.map .int) d = some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)) := by
+            rw [Open.retVal_int, hw'.1, hsig]; rfl
           rw [this]
           exact plus_one (L := E.src) (l := some _)
             (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
@@ -426,8 +426,8 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       ⟨by rw [hd1]; exact hp, by rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _, hout, hhp⟩
     refine ⟨fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.retOut hpcra hHolds hdfd⟩,
       fun l t'' hst => ?_⟩
-    have hint : Open.Intercepted E.I (.env sv ra' w :: ctl') (Int64.ofBitVec (ofBytes bs)) :=
-      .inr ⟨sv, ra', w, ctl', rfl, hpcra⟩
+    have hint : Open.Intercepted E.I (.env sv ra' (w.map .int) :: ctl') (Int64.ofBitVec (ofBytes bs)) :=
+      .inr ⟨sv, ra', w.map .int, ctl', rfl, hpcra⟩
     cases hst with
     | exec hn => exact absurd hint hn
     | vol hn => exact absurd hint hn

@@ -29,10 +29,14 @@ failure rules), with the boundary steps labelled by `C.Event`.
   units call (`Image.ext g = some sig`), as in `X64.Step.extCall`: the
   event carries, for each argument of `sig`, the low `w` bits of its
   argument register (`w` the argument's width; the upper bits are not
-  part of the value, psABI §3.2.3). The pending frame records the result
-  width.
-* **Returns from the environment** (`extRet`): `rax`'s low bits at the
-  result width, or `none` for a `void` function.
+  part of the value, psABI §3.2.3): `%rdi … %r9` for the INTEGER ones,
+  `%xmm0 … %xmm7` for the SSE ones, each class counted on its own
+  (`AbiSlot`, `argVals`). The pending frame records the result slot.
+* **Returns from the environment** (`extRet`): `rax`'s low bits, or
+  `%xmm0`'s for an SSE result, at the result width, or `none` for a
+  `void` function. Every `%xmm` register is caller-saved (psABI §3.2.1),
+  so the environment returns with any values in them: only the
+  INTEGER callee-saved registers are kept (`X64.Saved`).
 * **Calls in** (`callIn`), *by address*: the environment calls an entry
   of our units (`Image.entries`: the label, the C name, the signature) at
   its address, which the event carries (as `C.Event.callIn`: the ABI calls
@@ -112,14 +116,61 @@ open VerifiedCC.C (Event EnvOp AbiVal)
 
 /-! ## The interface with the environment -/
 
-/-- The boundary shape of a function under the System V convention, for
-the slice's integer-class arguments: the width in bits of each argument
-(at most six, each in an integer argument register), and of the result
-(`none` for `void`). -/
-structure AbiSig where
-  args : List Nat
-  ret : Option Nat
+/-! ### The floats slice, the ABI (PR 2): register classes
+
+A scalar argument or result of the slice is one eightbyte of class
+INTEGER (an integer or a pointer) or SSE (a `float` or a `double`;
+psABI §3.2.3). The two classes are counted separately: the k-th INTEGER
+argument is in the k-th of `%rdi, %rsi, %rdx, %rcx, %r8, %r9`, the k-th
+SSE one in `%xmmk` (`k < 8`), whatever their order in the parameter
+list; a result is in `%rax` or in `%xmm0`. Arguments past the registers
+go on the stack, which is outside the slice (`AbiSig.fitsRegs`), as are
+the arguments and results of more than one eightbyte (`__int128`,
+aggregates, `_Complex`). This rule is the lifting's own, stated here
+without the classifier: the compiler uses `lean-verified-asm`'s shared
+classifier (`X86Asm.Call.classify`), and a proof outside the trusted
+base shows that the two agree on these signatures
+(docs/design/FLOATS.md, section 8). -/
+
+/-- The register class and the width in bits of one argument or result:
+`int w`, the low `w` bits of an INTEGER register; `sse w`, the low `w`
+bits of an `%xmm` register. -/
+inductive AbiSlot where
+  | int (w : Nat)
+  | sse (w : Nat)
   deriving DecidableEq, Repr
+
+/-- The width in bits of a slot. -/
+def AbiSlot.width : AbiSlot → Nat
+  | .int w | .sse w => w
+
+/-- The INTEGER argument registers a slot takes. -/
+def AbiSlot.gprs : AbiSlot → Nat
+  | .int _ => 1
+  | .sse _ => 0
+
+/-- The SSE argument registers a slot takes. -/
+def AbiSlot.xmms : AbiSlot → Nat
+  | .int _ => 0
+  | .sse _ => 1
+
+/-- The boundary shape of a function under the System V convention, for
+the slice's scalar arguments: the slot of each argument, and of the
+result (`none` for `void`). -/
+structure AbiSig where
+  args : List AbiSlot
+  ret : Option AbiSlot
+  deriving DecidableEq, Repr
+
+/-- **The signature fits the registers**, counted per class: at most six
+INTEGER arguments and at most eight SSE ones, and every argument and the
+result of at most 64 bits (one eightbyte). The boundary rules
+(`Step.extCall`, `Step.callIn`), the interface (`extOf`) and the loader
+assumption (`Boundary.arity`, `Boundary.entryArity`) all use this one
+predicate. -/
+def AbiSig.fitsRegs (sig : AbiSig) : Bool :=
+  (sig.args.map (·.gprs)).sum ≤ 6 && (sig.args.map (·.xmms)).sum ≤ 8 &&
+    (sig.args ++ sig.ret.toList).all (·.width ≤ 64)
 
 /-- A function of our units the environment may call: the label of its
 entry in the linked program, the C name of the function, and its
@@ -245,12 +296,31 @@ def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
 bits. -/
 def abiOf (w : Nat) (r : BitVec 64) : AbiVal := .mk w (r.setWidth w)
 
-/-- The arguments of widths `ws` in the integer argument registers. -/
-def argVals (ws : List Nat) (r : Reg64s) : List AbiVal :=
-  (ws.zip (argRegs r)).map fun (w, x) => abiOf w x
+/-- The SSE value of width `w` held in an `%xmm` register (`zmm`, its
+512 bits in Kraken): its low `w` bits. The upper bits are not part of
+it (psABI §3.2.3). -/
+def sseOf (w : Nat) (x : BitVec 512) : AbiVal := .sse w (x.setWidth w)
 
-/-- The result of width `w` in `rax` (`none` for `void`). -/
-def retVal (w : Option Nat) (rax : UInt64) : Option AbiVal := w.map (abiOf · rax.toBitVec)
+/-- The SSE argument registers `%xmm0`–`%xmm7`, in order (psABI §3.2.3). -/
+def xmmArgs (z : RegZmms) : List (BitVec 512) := [z.zmm0, z.zmm1, z.zmm2, z.zmm3, z.zmm4, z.zmm5, z.zmm6, z.zmm7]
+
+/-- The arguments of slots `ss`, each class from its own registers in
+order: `rs` the INTEGER argument registers left, `xs` the SSE ones. An
+argument past its class's registers would be on the stack, which the
+slice has not (`AbiSig.fitsRegs`): the list stops there. -/
+def argValsIn : List AbiSlot → List (BitVec 64) → List (BitVec 512) → List AbiVal
+  | .int w :: ss, r :: rs, xs => abiOf w r :: argValsIn ss rs xs
+  | .sse w :: ss, rs, x :: xs => sseOf w x :: argValsIn ss rs xs
+  | _, _, _ => []
+
+/-- The arguments of slots `ss` in the argument registers of `d`: the
+INTEGER ones in `%rdi … %r9`, the SSE ones in `%xmm0 … %xmm7`. -/
+def argVals (ss : List AbiSlot) (d : MachineData) : List AbiVal := argValsIn ss (argRegs d.regs) (xmmArgs d.zmms)
+
+/-- The result of slot `r` in `d`: an INTEGER one in `rax`, an SSE one in
+`%xmm0` (`none` for `void`). -/
+def retVal (r : Option AbiSlot) (d : MachineData) : Option AbiVal :=
+  r.map fun | .int w => abiOf w d.regs.rax.toBitVec | .sse w => sseOf w d.zmms.zmm0
 
 /-! ## States -/
 
@@ -259,12 +329,12 @@ inductive Ctl where
   /-- The unit called the environment's function `g`: the registers it
   must preserve and `rsp` at the call, the return address the call pushed
   (saved: the return resumes there whatever the slot holds later), and
-  the result width. -/
-  | ext (g : Label) (sv : Saved) (ra : BitVec 64) (ret : Option Nat)
+  the result slot. -/
+  | ext (g : Label) (sv : Saved) (ra : BitVec 64) (ret : Option AbiSlot)
   /-- The environment called the unit: the registers and `rsp` that must
   hold on return, the return address the environment pushed (the unit
-  returns by reaching it), and the result width. -/
-  | env (sv : Saved) (ra : BitVec 64) (ret : Option Nat)
+  returns by reaching it), and the result slot. -/
+  | env (sv : Saved) (ra : BitVec 64) (ret : Option AbiSlot)
 
 /-- The environment's live allocations, as ranges `[a, a + n)`. -/
 abbrev Heap := List (Nat × Nat)
@@ -491,43 +561,50 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.unimplemented msg) →
       Step I (.run s ctl h) none (.unsupported s msg)
   /-- A call to the foreign function `g`, at its label, under the
-  conditions of `X64.Step.extCall`; the arguments at `sig`'s widths. -/
-  | extCall {s ctl h g sig ra} : I.ext g = some sig → sig.args.length ≤ 6 → I.base.addr g = some s.pc →
+  conditions of `X64.Step.extCall`; the arguments at `sig`'s slots, in
+  the INTEGER and SSE argument registers (`argVals`), for a signature
+  that fits them (`AbiSig.fitsRegs`). -/
+  | extCall {s ctl h g sig ra} : I.ext g = some sig → sig.fitsRegs → I.base.addr g = some s.pc →
       (s.data.regs.rsp.toNat + 8) % 16 = 0 → s.data.df = false →
       load64 s.data.dmem s.data.regs.rsp.toNat = some ra →
       I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →
-      Step I (.run s ctl h) (some (.extCall g (argVals sig.args s.data.regs)))
+      Step I (.run s ctl h) (some (.extCall g (argVals sig.args s.data)))
         (.wait s (.ext g (Saved.of s.data.regs) ra sig.ret :: ctl) h)
-  /-- The innermost external call returns `v` (the low bits of `rax` at
-  the result width, `none` for `void`), after the environment's memory
-  operations, to the return address saved at the call, with the
-  callee-saved registers preserved and `rsp` just above the return slot
-  (as `X64.Step.extRet`). -/
+  /-- The innermost external call returns `v` (the low bits of `rax`, or
+  of `%xmm0` for an SSE result, at the result width, `none` for `void`:
+  `retVal`), after the environment's memory operations, to the return
+  address saved at the call, with the callee-saved registers preserved
+  and `rsp` just above the return slot (as `X64.Step.extRet`). The
+  `%xmm` registers, all caller-saved (psABI §3.2.1), and every other
+  register not in `Saved` hold anything. -/
   | extRet {s g sv ra w ctl h ops m' h' d'} :
       EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } → d'.regs.rsp = sv.rsp + 8 → d'.df = false →
-      Step I (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet (retVal w d'.regs.rax) ops))
+      Step I (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet (retVal w d') ops))
         (.run ⟨d', Int64.ofBitVec ra⟩ ctl h')
   /-- The environment calls the entry `e` of our units at its address
   `pc` (the event's), after its memory operations: with a stack pointer
   of its choice whose return slot lies in the free stack below
   `bound I ctl` and holds a return address `ra` in foreign code, no
   foreign function's (`ForeignRet`), the arguments in the argument
-  registers (at `e`'s widths), any values in the other registers. -/
+  registers (at `e`'s slots, INTEGER and SSE, `argVals`, for a signature
+  that fits them), any values in the other registers, the `%xmm` ones
+  included. -/
   | callIn {s ctl h e pc ops m' h' d' ra} :
-      e ∈ I.entries → I.base.addr e.label = some pc → e.sig.args.length ≤ 6 →
+      e ∈ I.entries → I.base.addr e.label = some pc → e.sig.fitsRegs →
       EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
       (d'.regs.rsp.toNat + 8) % 16 = 0 → I.base.stackLo ≤ d'.regs.rsp.toNat →
       d'.regs.rsp.toNat + 8 ≤ bound I ctl →
       ForeignRet I ra → load64 m' d'.regs.rsp.toNat = some ra →
       d'.dmem = m' → d'.df = false →
-      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat (argVals e.sig.args d'.regs) ops))
+      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat (argVals e.sig.args d') ops))
         (.run ⟨d', pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } ra e.sig.ret :: ctl) h')
   /-- The unit returns to the environment: control reaches the return
   address of the innermost call in, with the callee-saved registers and
-  `rsp` as the environment left them and the direction flag clear. -/
+  `rsp` as the environment left them and the direction flag clear; the
+  result is in `rax` or `%xmm0` (`retVal`). -/
   | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →
-      Step I (.run s (.env sv ra w :: ctl) h) (some (.retOut (retVal w s.data.regs.rax))) (.wait s ctl h)
+      Step I (.run s (.env sv ra w :: ctl) h) (some (.retOut (retVal w s.data))) (.wait s ctl h)
   /-- The environment ends the process with `exit(status)`, after its
   memory operations and output. -/
   | exit {s ctl h st ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
@@ -571,8 +648,9 @@ def guardMin : Nat := 4096
 loader assumption of the open process). Every foreign function our units
 call has an address (`extAddr`), which holds no instruction (`extStub`),
 lies in foreign code (`extForeign`) and is no other such function's
-(`extInj`); every signature takes at most six arguments, of at most 64
-bits each, as is its result (`arity`, `entryArity`); every entry's label
+(`extInj`); every signature fits the argument registers, at most six
+INTEGER and eight SSE arguments, each argument and the result of at most
+64 bits (`AbiSig.fitsRegs`; `arity`, `entryArity`); every entry's label
 is at an address whose directives may be fetched (`entryFetch`); the
 foreign code lies inside the code range (`foreignInCode`), so a return
 address of the environment is outside the guard, the stack and the data;
@@ -584,8 +662,8 @@ structure Boundary (I : Image) : Prop where
   extForeign : ∀ g sig pc, I.ext g = some sig → I.base.addr g = some pc → InRanges I.foreignCode pc.toBitVec.toNat
   extInj : ∀ g g' sig sig' pc, I.ext g = some sig → I.ext g' = some sig' →
     I.base.addr g = some pc → I.base.addr g' = some pc → g = g'
-  arity : ∀ g sig, I.ext g = some sig → sig.args.length ≤ 6 ∧ ∀ w ∈ sig.args ++ sig.ret.toList, w ≤ 64
-  entryArity : ∀ e ∈ I.entries, e.sig.args.length ≤ 6 ∧ ∀ w ∈ e.sig.args ++ e.sig.ret.toList, w ≤ 64
+  arity : ∀ g sig, I.ext g = some sig → sig.fitsRegs
+  entryArity : ∀ e ∈ I.entries, e.sig.fitsRegs
   entryFetch : ∀ e ∈ I.entries, ∃ pc, I.base.addr e.label = some pc ∧ Fetch I.base pc
   foreignInCode : ∀ r ∈ I.foreignCode, I.base.codeLo ≤ r.1 ∧ r.2 ≤ I.base.codeHi
   /-- The guard below the stack is at least `guardMin` bytes, so that a
@@ -749,14 +827,24 @@ the labels of a link are distinct). A C identifier has no `.`, so the
 label is no external symbol's. -/
 def localLabel (tag name : String) : Label := tag ++ "." ++ name
 
+/-- The slot of an argument or result of type `t` (the floats slice, the
+ABI, PR 2): an integer or a pointer is INTEGER, of its ABI width
+(`C.abiWidth`); a `float` or a `double` is SSE, of its format's width
+(`C.fltFmt`: 32 or 64 bits, psABI §3.2.3); anything else (`long double`,
+of class X87, aggregates) is outside the slice. -/
+def abiSlot (T : CFrontend.Target) (t : CFrontend.Ast.CType) : Option AbiSlot :=
+  match t with
+  | .float k => (C.fltFmt T k).map fun f => .sse (8 * f.bytes)
+  | t => (C.abiWidth T t).map .int
+
 /-- The signature of a function with parameter types `params` and result
-type `ret`, when every one is of the slice (`C.abiWidth`). -/
+type `ret`, when every one is of the slice (`abiSlot`). -/
 def abiSig (T : CFrontend.Target) (params : List CFrontend.Ast.CType) (ret : CFrontend.Ast.CType) :
     Option AbiSig := do
-  let args ← params.mapM (C.abiWidth T)
+  let args ← params.mapM (abiSlot T)
   let r ← match ret with
     | .void => pure none
-    | t => (C.abiWidth T t).map some
+    | t => (abiSlot T t).map some
   pure { args, ret := r }
 
 /-- The foreign functions linked C units call: every function declared
@@ -766,18 +854,19 @@ unused declaration from a header takes no part in the program), with the
 signature of its declarations that have a prototype (an old-style
 declaration `int f();` gives no parameter widths; linked declarations
 are compatible, so every prototype gives the same signature:
-`Open.extOf_lookup`), if it has at most six parameters. The loader
-assumption on the intercepted functions (`Boundary.arity`: at most six)
-so asks nothing of the declarations the program does not intercept: an
-unused one, or one with more parameters, which slice 1 cannot call (a
-call has at most six arguments, `Bounds`; function pointers are outside
-the slice, so a used declaration is called). -/
+`Open.extOf_lookup`), if its signature fits the argument registers
+(`AbiSig.fitsRegs`: at most six INTEGER and eight SSE parameters). The
+loader assumption on the intercepted functions (`Boundary.arity`, the
+same predicate) so asks nothing of the declarations the program does
+not intercept: an unused one, or one with more parameters, which the
+slice cannot call (a call has at most six arguments, `Bounds`; function
+pointers are outside the slice, so a used declaration is called). -/
 def extOf (S : C.Linked) : List (Label × AbiSig) :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
     if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       (abiSig S.target (f.type.params.map (·.ty)) f.type.ret.ty).bind fun sig =>
-        if sig.args.length ≤ 6 then some (f.symbol, sig) else none
+        if sig.fitsRegs then some (f.symbol, sig) else none
     else none
 
 /-- The functions of linked C units the environment may call: every
@@ -881,7 +970,7 @@ def exitCtl (s : MachineState) : Ctl := .ext "exit" { Saved.of s.data.regs with 
 /-- The entry of `int main(void)`, the only `main` the closed C
 semantics boots (`C.MainDef`): at the label `main` (external linkage),
 with no arguments and an `int` result. -/
-def mainEntry : Entry := ⟨"main", "main", ⟨[], some 32⟩⟩
+def mainEntry : Entry := ⟨"main", "main", ⟨[], some (.int 32)⟩⟩
 
 /-- **The steps of the closed program** (the target side of
 `C.closedLTS`): the startup code calls `main` once, with no arguments and
