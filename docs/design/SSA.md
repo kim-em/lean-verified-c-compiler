@@ -74,9 +74,9 @@ PR named in section 10.
 * **S3. SSA survives selection.** Selection maps each temporary to one
   virtual register and each block parameter to an `Mx` block parameter
   (COMPILER-ARCH.md 3.4), so the allocator sees machine SSA and its
-  interference graph is chordal (section 5.4). Section 6 removes the one
-  thing that breaks this today: tile scratch registers reused across
-  tiles.
+  interference graph is chordal (section 5.4). Two things break this
+  today, and section 5.4 removes both: tile scratch registers reused
+  across tiles, and the entry block's zeroing of every temporary.
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
   edge needs depend on the colours: a parameter coloured like its
   argument needs no copy. So the parallel copies are sequentialised after
@@ -146,11 +146,17 @@ iterative data-flow formulation (`Dom(entry) = {entry}`, `Dom(b) = {b} ∪
 ⋂ Dom(p)` over the predecessors `p`; Cooper and Torczon, *Engineering a
 Compiler*, chapter 9; Appel, chapter 19), starting from the set of all
 labels and shrinking, so it terminates on lattice height (PLAN.md, *No
-fuel*). Soundness needs only that the result is a post-fixpoint of
-those equations: then, by induction on a path from the entry, every
-label in `Dom(b)` lies on every path to `b`. The checker never needs to
-compute the *least* dominator relation to be sound; it is complete only
-when it does, which tests check (`SsaTests`).
+fuel*) at the **greatest** solution of the equations. Soundness needs
+only that the result satisfies `Dom(entry) ⊆ {entry}` and `Dom(b) ⊆ {b}
+∪ ⋂ Dom(p)`: then, by induction on a path from the entry, every label in
+`Dom(b)` lies on every path to `b`. Every solution satisfies this, small
+ones too (`Dom(b) = {b}`), so soundness does not depend on which one the
+iteration reaches. Completeness does: the dominator relation is the
+greatest solution (for `entry → a → b` with a self-loop at `b`, `Dom(b)
+= {b}` is a solution that omits `entry` and `a`), so the checker is
+complete only because it starts from the full set and computes the
+greatest one, which tests check (`SsaTests`: the dominators of such a
+loop include every block on the way to it).
 
 Who relies on `Cfg.Ssa`: the milestone-8 SSA passes, each of which
 states its proof against `Cfg.lts` under `Cfg.Ssa`. Neither construction
@@ -180,8 +186,11 @@ measures.
    block (a fresh label, no parameters) jumping to it is added first, so
    that the entry stays parameterless (`FuncOk.entry`) and the old entry
    becomes an ordinary block. Every join `l` gets one new parameter for
-   every temporary in `liveIn l`: the placement is *maximal over the
-   joins and pruned by liveness*. It is a superset of Cytron et al.'s
+   every temporary in `liveIn l` that is not one of `l`'s own original
+   parameters (an original parameter is already defined at the start of
+   `l`, by its incoming arguments, and is renamed in step 3 like any
+   other definition): the placement is *maximal over the joins and
+   pruned by liveness*. It is a superset of Cytron et al.'s
    pruned placement, the iterated dominance frontier of the definition
    sites restricted to the live blocks (Cytron et al., sections 4 and
    5): every block of an iterated dominance frontier is a join.
@@ -193,13 +202,16 @@ measures.
    indeterminate value. Every definition site gets a fresh `k`. The
    renaming environment at the start of a block, `envIn l : ATemp →
    ATemp`, maps each temporary to its current version: at the entry,
-   every `x` to version 0; at a join, every live-in `x` to its new
-   parameter (the others to version 0); at a block with a unique
-   predecessor, the predecessor's environment at its end (`envOut`).
-   The body is rewritten through the environment, each definition
-   updating it. An edge to `c` passes `envOut l x` for each new parameter
-   of `c` for `x`, after the original arguments (renamed) of `c`'s
-   original parameters (renamed as definitions).
+   every `x` to version 0; at a join, every live-in `x` that is not an
+   original parameter to its new parameter (the others to version 0);
+   at a block with a unique predecessor, the predecessor's environment
+   at its end (`envOut`). In every block, each original parameter `x`
+   is a definition: it gets a fresh version, which is the output
+   parameter in its place, and `envIn l x` is that version. The body is
+   rewritten through the environment, each definition updating it. An
+   edge from `l` to `c` passes the original arguments of `c`'s original
+   parameters, rewritten from `envOut l`, followed by `envOut l x` for
+   each new parameter of `c` for `x`.
 4. **Removal of trivial parameters** (Braun et al., section 3.1, their
    `tryRemoveTrivialPhi`, here applied to a finished graph): a new
    parameter `p` of `c` is *trivial* if every edge into `c` passes either
@@ -258,13 +270,17 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
 * **C2 (bodies).** Output block `l` is input block `l` rewritten from
   `envIn l`: each use `x` replaced by the current version of `x`, each
   definition of `x` by some version of `x` (which becomes current).
-* **C3 (parameters).** The output parameters of `l` are the renamed
-  original parameters and one new parameter per `x` in a set `φ l`, and
-  `envIn l x` is that parameter for `x ∈ φ l`.
-* **C4 (edges).** An edge from `l` to `c` passes, for each new parameter
-  of `c` for `x`, the temporary `envOut l x`; and for every `x` live at
-  the start of `c` that is neither in `φ c` nor an original parameter of
-  `c`, `envIn c x = envOut l x`.
+* **C3 (parameters).** The output parameters of `l` are, in order, one
+  version of each original parameter `x` of `l` and one new parameter
+  per `x` in a set `φ l` disjoint from the original parameters, all
+  distinct; `envIn l x` is the version for an original parameter `x`
+  and the new parameter for `x ∈ φ l`.
+* **C4 (edges).** An edge from `l` to `c` passes first the input edge's
+  arguments rewritten from `envOut l` (one per original parameter of
+  `c`, in order), then, for each new parameter of `c` for `x`, the
+  temporary `envOut l x`; and for every `x` live at the start of `c`
+  that is neither in `φ c` nor an original parameter of `c`, `envIn c x
+  = envOut l x`.
 * **C5 (entry).** `envIn entry x` is version 0 of `x` for every `x`.
 
 `live` must be a post-fixpoint of the liveness equations of the *input*
@@ -282,14 +298,21 @@ and logs; activations equal except for temporaries and code; at a point
 of block `l` with current environment `σ`, the output's remaining code is
 the rewriting of the input's from `σ`, and **for every temporary `x` live
 at that point, `ρ' (σ x) = ρ x`**; suspended frames related in the same
-way at the point after their call. The step cases:
+way at the point after their call, for every temporary live there other
+than the call's destination (the frame is saved before the result is
+written, so its destination's version may still hold anything; the
+return writes the result to both destinations and re-establishes the
+equality for it). The step cases:
 
 * an instruction defining `x` as version `x_k`: its operands are live
   before it, so they evaluate to equal values; afterwards `x` maps to
   `x_k`, which holds the new value, and every other live `y` maps to a
   version of `y`, which `x_k` is not (C1: versions of different
   temporaries are different), so its value is untouched;
-* an edge from `l` to `c`: a new parameter for `x` receives
+* an edge from `l` to `c`: the version of an original parameter `x`
+  receives the rewritten argument, which evaluates to the input's
+  argument value (its operands are live at the end of `l`), so it holds
+  what `x` receives in the input; a new parameter for `x` receives
   `ρ' (envOut l x) = ρ x`; a live `x` without a parameter keeps its
   version (C4), and that version is no parameter of `c` (C1 and C3);
 * the entry: every temporary is `.undef` on both sides (C5, and version 0
@@ -452,10 +475,17 @@ totality would have to prove unreachable, which is the same proof again.
   is consistent), and the interference relation only relates registers
   of one class. `Mx` is three-address, and emission makes it two-address
   through scratch, so no operand is tied in `Mx`.
-* **Spilling.** For strict SSA the colouring needs exactly as many
-  colours as the most registers live at once (the interference graph is
-  chordal; greedy colouring in reverse perfect-elimination order is
-  optimal). If that exceeds `|allocatable|`, spilling is choosing which
+* **Spilling.** For strict SSA the full interference graph is chordal,
+  and greedy colouring of it in reverse perfect-elimination order uses
+  exactly as many colours as the most registers live at once. The
+  allocator colours a slightly smaller graph: it omits the pair of a
+  64-bit copy's two sides (5.2, step 2), and that graph need not be
+  chordal (`b := a` with `a` and `b` both live after it, `x` live across
+  the copy and dying after it, `y` defined after `x` dies while `a` and
+  `b` are live: the cycle `a–x–b–y–a` has no chord). So the optimality
+  guarantee is for the full graph only; on the copy-aware graph the same
+  greedy order is a heuristic, which measurements judge (section 9).
+  Correctness depends on neither. If that exceeds `|allocatable|`, spilling is choosing which
   colour classes live in memory (5.2, step 5): the whole class, for its
   whole life. No spill or reload code is generated, because emission
   already moves memory operands through its scratch registers. Splitting
@@ -463,9 +493,13 @@ totality would have to prove unreachable, which is the same proof again.
   program (new copies) before allocation and keeps this proof.
 * **Coalescing.** By biased colouring: a copy's two sides, or an edge's
   argument and parameter, get the same colour whenever neither has a
-  neighbour of that colour, and then destruction drops the copy. This is
-  conservative: it never adds a colour and never makes the graph
-  uncolourable. Iterated coalescing (George and Appel) on the
+  neighbour of that colour, and then destruction drops the copy. The
+  bias keeps the colouring proper, since it chooses only among colours
+  no coloured neighbour has, but it can raise the number of colours:
+  on the path `a–b–c–d` visited as `b, a, d, c`, plain greedy uses two
+  colours, while `d` preferring the colour of a copy-related `a` leaves
+  `c` facing both and needing a third. Section 9's measurements decide
+  whether the bias pays. Iterated coalescing (George and Appel) on the
   non-chordal graph is not needed for correctness; its use, if any, is
   decided by measurements in milestone 8.
 * **Scratch availability** for spill reloads and parallel copies:
@@ -479,16 +513,28 @@ totality would have to prove unreachable, which is the same proof again.
 
 ### 5.4 Quality, not correctness
 
-Selection keeps the `Cfg` program's SSA form only if its scratch
-registers are fresh per function; today each tile numbers its scratch
-registers from zero (`Select.tmpReg k`, reused by every tile), which is
-correct but not SSA, so the interference graph is not chordal and greedy
-colouring is merely a heuristic. Section 6 makes them fresh. The entry
-block's zeroing of every temporary (`Select.zeroTemps`) defines every
-temporary at the entry; most of those definitions are dead, and a dead
-definition interferes only with what is live at it (the incoming
-parameters), so it costs little. Removing the zeroing is COMPILER-ARCH.md's
-open point *Entry zeroing of temporaries*.
+Selection keeps the `Cfg` program's SSA form only if two things change.
+
+* **Scratch registers.** Today each tile numbers its scratch registers
+  from zero (`Select.tmpReg k`, reused by every tile), which is correct
+  but not SSA. Section 6 makes them fresh per function.
+* **Entry zeroing.** The entry block writes every temporary
+  (`Select.zeroTemps`) to give the flat semantics' zero to a temporary
+  read before any definition. A temporary with a later definition is
+  then defined twice, so the output is not SSA, whether or not the
+  entry write is dead. Section 6 restricts the zeroing to the
+  temporaries **live at the start of the entry block** (`Cfg` liveness,
+  section 7). That is correct for every input: a temporary not live
+  there is written before it is read on every path, so its initial
+  value is never observed, and the selection proof's register relation
+  needs to hold only for live temporaries. It also restores SSA: in
+  strict SSA a temporary live at the entry has no definition (a use
+  dominated by its definition is not reached from the entry without
+  passing it), so the zeroing is its only definition. This closes
+  COMPILER-ARCH.md's open point *Entry zeroing of temporaries*.
+
+Until both changes land, the interference graph is not chordal and
+greedy colouring is merely a heuristic; correctness does not change.
 
 ### 5.5 Proof obligations
 
@@ -509,7 +555,13 @@ open point *Entry zeroing of temporaries*.
   as a `BSim` whose relation keeps memory, frames, heaps, stack and
   control equal and relates registers by **`ρ' (σ v) = ρ v` for every
   `v` live at the current point**, suspended frames at the point after
-  their call. An instruction's operands are live before it, so they
+  their call for every `v` live there **other than the call's result
+  register**: `Mx`'s call saves the caller's registers before the result
+  is written, and the result's colour may be shared with an argument
+  that dies at the call, so in the saved registers it holds the
+  argument, not the source's old result. The return writes the result
+  to `σ d` and to `d`, which re-establishes the equality for it. An
+  instruction's operands are live before it, so they
   agree; its definition `d` is written to `σ d`, which no register live
   after it shares (interference) except a copy's source, which then holds
   the same value. An edge assigns `σ p` for the parameters `p`; no two
@@ -586,18 +638,39 @@ instructions are proved against Kraken once, in emission.
 
 ### 6.2 Baseline rules and coverage
 
-Each of today's tiles (`Select.selExpr`, `selInstr`, `selTerm`) becomes
-a **baseline rule**: one constructor at one type, no side condition,
-with the proof that `Select.correct`'s per-tile lemmas already contain.
-The **coverage check** is a build-time theorem in the test library:
+Each of today's expression tiles (`Select.selExpr`) and straight-line
+instruction tiles (the cases of `selInstr` other than calls) becomes a
+**baseline rule**: one constructor at one typed signature, no side
+condition, with the proof that `Select.correct`'s per-tile lemmas
+already contain. Rules are only for code that `Mx.exec` runs:
+`Rule.code` is a list of `Mx` instructions, and `RuleSound` is stated
+over `Mx.exec`. **Calls and terminators are outside the rule table.** A
+call's `Mx` instruction is a step of its own (`Mx.Step.callInt` and
+`callExt` suspend the frame; `exec` is stuck on it), and a terminator is
+an `Mx.Term`, a transfer of control. Their lowering stays the tiler's
+fixed, proved lowering (today's `selInstr` call case and `selTerm`),
+with `Select.correct`'s existing lemmas; only their operand expressions
+are tiled by rules.
+
+The **coverage check** is over the *typed signatures* of the IR, not
+over a product of operations and types, which would demand impossible
+cases (an integer addition at `ptr`) and miss distinctions (a
+conversion's source and result types). `Sigs.all : List OpSig`
+enumerates every legal signature: an expression or instruction
+constructor with the types of its operands and result, so `.bin op` at
+each integer type, `.conv` at each pair of integer types (source and
+result), `.shift` at each pair of value and count types, `.load` and
+`.store` at each scalar type, and so on. Two build-time theorems in the
+test library:
 
 ```lean
-theorem coverage : ∀ op ∈ Ops.all, ∀ t ∈ Sty.all, (Rules.baseline.find? (·.pat.covers op t)).isSome := by decide
+theorem sigs_complete (e : Expr t) : sigOf e ∈ Sigs.all          -- and likewise for `Instr`
+theorem coverage : ∀ s ∈ Sigs.all, Rules.baseline.any (fun r => r.pat.covers s ∧ r.sideFree) := by decide
 ```
 
-over the finite enumerations of operations (`IntBin`, `Shift`, `IntUn`,
-`Cmp`, conversions, the instruction kinds) and scalar types (`Sty.all`:
-the eight integer types and `ptr`), so a missing baseline rule fails the
+`sigs_complete` is proved by cases on the constructor (the enumeration
+is exhaustive); `coverage` checks that some baseline rule covers each
+signature with no side condition. A missing baseline rule fails the
 build (PLAN.md, *Coverage*). Selection's totality does not rest on the
 check: the tiler falls back to the baseline tile by exhaustive matching,
 as today, and `coverage` is the statement that the rule table agrees
@@ -626,15 +699,20 @@ subexpressions recursively, and otherwise uses the baseline rule.
   correctness is `Select.correct`, reproved once over `RuleSound` rather
   than tile by tile.
 * **Machine SSA**: the tiler numbers scratch registers per function, not
-  per tile (S3), so a tile's scratch registers are defined once.
+  per tile (S3), so a tile's scratch registers are defined once, and the
+  entry block zeroes only the temporaries live at the entry (5.4), so a
+  temporary with a definition is not also defined at the entry.
 
 The first optional rules are those that need nothing but one expression
-tree: immediates in more operand positions, `lea` for additions with a
-scaled index, and addressing modes for loads and stores through
-`ptrAdd`-computed addresses where the address is one expression.
-Patterns that span instructions (an address computed by one instruction
-and used by the next) need the single-use facts SSA provides, and belong
-to milestone 8.
+tree: immediates in more operand positions, and `lea` for integer
+additions with a scaled operand. Folding a `ptrAdd` into the address of
+a load or store is not among them: `ptrAdd` is an instruction
+(`IR/Instr.lean`), not an `Expr .ptr` constructor, so the load sees only
+the temporary that holds its result, and no single expression tree
+contains the pattern. That fold, like every pattern that spans
+instructions (an address computed by one instruction and used by the
+next), needs the single-use facts SSA provides and belongs to the
+milestone-8 cross-instruction rules.
 
 ## 7. Liveness: one solver, two languages
 
@@ -776,13 +854,20 @@ generalisation is the largest proof, so the order is:
    the pipeline: colours in callee-saved registers. The first large
    code-size change.
 4. **Destruction**: edge splitting, sequentialised parallel copies,
-   coalesced copies dropped, `Destruct.correct`.
+   coalesced copies dropped, `Destruct.correct`. `Linearise` produces no
+   block parameters and no edge arguments today, so no C program reaches
+   the new copy and edge-splitting code before PR 5; the PR adds direct
+   `Mx` tests: a back-edge swap of two parameters (a cycle that needs the
+   scratch colour) and a conditional edge with arguments whose copies
+   must run only when that edge is taken.
 5. **SSA construction**: `Cfg` liveness on the shared solver, `ssa`,
    `Ssa.Consistent`, `Ssa.correct`, the consistency theorem, the bridge's
    premises on `gs'`; `Cfg.Ssa` and `Ssa.check` with its soundness proof.
 6. **Selection from rules**: `Rule`, `Pat`, `RuleSound`, the baseline
-   rules, `coverage`, the tiler, `Select.correct` over rules, per-function
-   scratch registers; the first optional rules, measured.
+   rules, `Sigs.all`, `sigs_complete` and `coverage`, the tiler,
+   `Select.correct` over rules, per-function scratch registers, entry
+   zeroing of only the temporaries live at the entry (5.4); the first
+   optional rules, measured.
 7. **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes and of optimal colouring.
 

@@ -552,5 +552,61 @@ py bench/compare.py "$res/gcc-O0.json" "$res/gcc-O0.json" --targets > "$t/c00.tx
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
   && pass "compare.py: informal ratios without --targets" || fail "compare.py informal"
 
+# --- scripts/codegen-baseline.sh, with stub compilers (no lean-cc needed).
+cb="$t/codegen"; mkdir -p "$cb"
+printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
+if as -o "$cb/tiny.o" "$cb/tiny.s" 2> /dev/null; then
+  # ok: copies a one-byte object; compileUnit reports 100 ns, then 300 ns.
+  cat > "$cb/cc-ok" <<STUB
+#!/usr/bin/env bash
+o=; r=
+while [ \$# -gt 0 ]; do case "\$1" in -o) o=\$2; shift 2 ;; --time-report=*) r=\${1#--time-report=}; shift ;; *) shift ;; esac; done
+cp "$cb/tiny.o" "\$o"
+n=\$(cat "$cb/count" 2> /dev/null || echo 0); echo \$((n + 1)) > "$cb/count"
+ns=\$(( n % 2 == 0 ? 100 : 300 ))
+echo '{"passes": [{"pass": "compileUnit:select", "ns": '\$ns'}]}' > "\$r"
+STUB
+  chmod +x "$cb/cc-ok"
+  rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-ok" --seeds 0 --reps 2 --out "$cb/ok.tsv" 2> "$cb/ok.err" || rc=$?
+  if [ $rc -eq 0 ] && awk -F'\t' 'NR == 2 && !($2 == "ok" && $3 == 1 && $4 == 200) {exit 1}' "$cb/ok.tsv" \
+     && ! awk -F'\t' 'NR > 1 && $2 != "ok" && $1 !~ /^TOTAL/' "$cb/ok.tsv" | has .; then
+    pass "codegen-baseline: an accepted file's row, with the mean of the two middle readings"
+  else fail "codegen-baseline with an accepting stub (rc=$rc): $(sed -n 2p "$cb/ok.tsv")"; fi
+else
+  echo "SKIP bench: codegen-baseline accepting stub (no assembler)"
+fi
+cat > "$cb/cc-reject" <<'STUB'
+#!/usr/bin/env bash
+echo "x.c:1:1: error: something [slice.x]" >&2
+echo "lean-cc: x.c: outside the slice (1 reason above)" >&2
+exit 1
+STUB
+cat > "$cb/cc-crash" <<'STUB'
+#!/usr/bin/env bash
+echo "PANIC at VerifiedCC.Backend.X64.emit" >&2
+exit 134
+STUB
+cat > "$cb/cc-other" <<'STUB'
+#!/usr/bin/env bash
+echo "lean-cc: as: cannot write the object" >&2
+exit 1
+STUB
+chmod +x "$cb/cc-reject" "$cb/cc-crash" "$cb/cc-other"
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --seeds 0 --reps 1 --out "$cb/rej.tsv" 2> /dev/null || rc=$?
+[ $rc -eq 0 ] && tail -n 1 "$cb/rej.tsv" | has '^TOTAL(0 ok)' && ! cut -f2 "$cb/rej.tsv" | has '^failed$' \
+  && pass "codegen-baseline: the driver's rejections are rows 'rejected', and the run succeeds" \
+  || fail "codegen-baseline with a rejecting stub (rc=$rc)"
+for k in crash other; do
+  rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-$k" --seeds 0 --reps 1 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
+  [ $rc -eq 1 ] && cut -f2 "$cb/$k.tsv" | has '^failed$' && ! cut -f2 "$cb/$k.tsv" | has '^rejected$' \
+    && has 'file(s) failed' < "$cb/$k.err" \
+    && pass "codegen-baseline: a failure ($k) is a row 'failed' and the run exits 1" \
+    || fail "codegen-baseline with a failing stub ($k, rc=$rc)"
+done
+for a in "--seeds x" "--seeds -1" "--reps 0" "--reps" "--bogus 1"; do
+  rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" $a --out "$cb/bad.tsv" > /dev/null 2>&1 || rc=$?
+  [ $rc -eq 2 ] && pass "codegen-baseline: '$a' is refused" || fail "codegen-baseline accepted '$a' (rc=$rc)"
+done
+
 echo "bench: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]
