@@ -39,7 +39,7 @@ exists, and otherwise the names the owning lane must use.
    │  colour, rename to the colours
    ▼
  Mx.Unit  (allocated)                 the same unit over colours: one vreg per colour
-   │  then X64.emit: spillAll,  ────  Backend/X64/{Alloc,Emit}    (lane E)
+   │  then X64.emit: place,     ────  Backend/X64/{Place,Emit}    (lane E)
    │  frames, calls, sequences, asm check
    ▼
  Obj = VerifiedAsm.Program x86_64     the asm library's checked program (the artifact of
@@ -124,7 +124,8 @@ are about.
 | `IR/Cfg.lean` | `Cfg.Inst` (`op`, `alloc`, `free`), `Edge`, `Term`, `Block` (with parameters), `Func`, `Unit` |
 | `Bridge/Layout.lean` | `FrameLayout`, `FlatLayout` |
 | `Backend/X64/Mx.lean` | `Mx.VReg`, `Addr`, `Opnd`, `Instr` (flags fused, fixed-register instructions as pseudo-instructions), `Term`, `Block`, `Func`, `Unit` |
-| `Backend/X64/Alloc.lean` | `Loc`, `Assignment`, `spillAll` (the milestone-3 allocator; real) |
+| `Backend/X64/Alloc.lean` | `Loc`, `Assignment`, `Assignment.Valid`, `spillAll` (the milestone-3 allocator, kept for tests; real) |
+| `Backend/X64/Place.lean` | `place`, `place_valid` (milestone 7: colours by spill weight into the allocatable callee-saved registers, the rest to spill slots; real) |
 | `Backend/X64/Obj.lean` | `Obj` (checked asm program + model sections + symbol definitions), `Obj.component` (real) |
 | `Compile/Error.lean` | `CompileError` (`rejected`, `internal`), `Opts` (`unitTag`) |
 | `Compile/{Lower,Linearise}.lean`, `Backend/X64/{Select,Emit}.lean` | the passes' signatures with **placeholder bodies, marked `PLACEHOLDER (lane X)`** |
@@ -487,7 +488,10 @@ the target of its simulation).
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
 
 * **What it does.** For each function and its assignment (`spillAll`
-  in milestone 3: every virtual register its own spill slot): the frame
+  in milestone 3: every virtual register its own spill slot; from
+  milestone 7, `place` on the allocated unit's colours: the heaviest in
+  the allocatable callee-saved registers, saved by the prologue and
+  restored by each return, the rest in spill slots): the frame
   (`frameOf`: slots at their offsets, spill slots, the return address at
   `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
   counts the return address, a multiple of 16, so that `rsp = B - size`
@@ -521,9 +525,11 @@ the target of its simulation).
   `FL.WF gs` and `Refines (Open.lts (L.toImage st) (sigsOf …)) (.wait s₀
   []) (Mx.lts ms FL) (Mx.init FL (flatOf s₀))` for every valid
   assignment; `Emit.data` (our data bytes are the `DataItem`s'
-  encodings at `L`'s addresses); `Assignment.Valid (spillAll f)`.
+  encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
+  `Assignment.Valid (place m f)` (`place_valid`).
 * **Totality.** `Emit.total` *(to prove)*: `Mx.Ok m → ∃ o', emit o m
-  spillAll = .ok o'`, through `emit_check` (the asm library's checker
+  al = .ok o'` for every assignment `al` (the pipeline uses `place` on
+  the allocated unit), through `emit_check` (the asm library's checker
   accepts every emitted program).
 
 ### 3.6 Output, linking and the linked-image check (lane F)
@@ -766,8 +772,10 @@ first PR and agreed with lane G before its proof starts.
   pass after allocation, and selection from proved rules with a
   build-time coverage check. SSA.md section 10 lists the PRs and what
   each proves. The renaming is wired in: `Backend.x64.emit` runs
-  `Regalloc.unit` before emitting with `spillAll`, so a spill slot is
-  one per colour; placement in registers is later work.
+  `Regalloc.unit` before emitting with `place`, which puts the heaviest
+  colours in the allocatable callee-saved registers and the rest in
+  spill slots; `Emit.correct` holds for every valid assignment (SSA.md
+  section 5.6).
 * **Milestone 8 (optimisations).** Each is `Cfg → Cfg` (or `Mx → Mx` for
   back-end ones), returning `noChange` or a proved result, or a result
   checked by a proved validator, and is proved against `Cfg`'s semantics
