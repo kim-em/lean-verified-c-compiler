@@ -25,11 +25,15 @@
 # Output (TSV, one row per file, sorted by name): file, status, text
 # bytes, compileUnit ns (median), wall ns (median). The status is `ok`,
 # `rejected` (every repetition exits 1, with the driver's rejection,
-# `outside the slice (...)`, `rejected by lean-c-frontend` or a
-# deliberate refusal `... outside the verified subset`, as its last
-# diagnostic and no missing include), or `failed` (anything else: a
-# crash, a Lean panic (`PANIC at ...`) whatever the exit status, an assembler failure, a
-# missing include, a missing or unreadable object or one that is not an
+# `outside the slice (...)`, `rejected by lean-c-frontend`, a
+# deliberate refusal `... outside the verified subset` or a constraint
+# violation `violates a constraint (C17 ...)`, as its last diagnostic,
+# no missing include and no bug or infrastructure diagnostic), or
+# `failed` (anything else: a crash, a Lean panic (`PANIC at ...`) or a
+# bug or infrastructure diagnostic (a preprocessor failure
+# `[cpp.failed]`, an internal error `[internal....]`, `this is a bug`,
+# as tests/build-systems/lib.sh counts them) whatever the exit status,
+# an assembler failure, a missing include, a missing or unreadable object or one that is not an
 # ELF relocatable object, a time report without a valid positive integer `compileUnit:`
 # reading, or repetitions that disagree on the outcome or on the size).
 # A last row `TOTAL` sums the `ok` rows. Rejected files stay in the
@@ -39,6 +43,7 @@
 # table goes to the inherited standard output, which is not reopened
 # (so `>>` appends).
 set -euo pipefail
+unset CDPATH   # `cd` would print the directory it found through CDPATH
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 corpus=$root
@@ -74,7 +79,8 @@ corpus=$(cd "$corpus" && pwd)   # absolute: each compilation runs in its source'
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/codegen-baseline.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 work=$(cd "$work" && pwd)   # absolute (TMPDIR may be relative): compilations run elsewhere
-mkdir -p "$work/gen"
+mkdir -p "$work/gen" "$work/tmp"
+export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's directory
 
 # The corpus.
 list="$work/list"
@@ -129,6 +135,11 @@ median() { sort -n | awk '{a[NR]=$1} END {if (NR % 2) printf "%.0f\n", a[(NR+1)/
 rows="$work/rows"
 : > "$rows"
 : > "$work/failures"
+# A bug of lean-cc or a failure of its infrastructure, anywhere in its
+# diagnostics (tests/build-systems/lib.sh's `bug_line`, without its bare
+# `PANIC`, which the Lean panic check below matches precisely): never a
+# rejection, whatever follows.
+bug='\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]|a bug (in|of) lean-cc|this is a bug|uncaught exception|internal compiler error|preprocessor probe failed|the host gcc failed to answer|Segmentation fault|core dumped|terminated (by|with) signal|Killed signal'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in
@@ -151,10 +162,15 @@ while IFS= read -r f; do
       # A Lean panic need not change the exit status.
       fail "lean-cc panicked (exit $rc)"; grep -E -m 5 '^(INTERNAL )?PANIC at ' "$work/err" >> "$work/failures"; break
     fi
+    if grep -Eq "$bug" "$work/err"; then
+      # A bug or an infrastructure failure, even when the driver then
+      # reports a rejection.
+      fail "lean-cc reported a bug or an infrastructure failure (exit $rc)"; grep -E -m 5 "$bug" "$work/err" >> "$work/failures"; break
+    fi
     if [ "$rc" -ne 0 ]; then
       last=$(tail -n 1 "$work/err")
       if [ "$rc" -eq 1 ] && ! grep -q '\[cpp\.include-not-found\]' "$work/err" \
-         && grep -Eq '^lean-cc: .*(: outside the slice \(|: rejected by lean-c-frontend|outside the verified subset)' <<< "$last"; then
+         && grep -Eq '^lean-cc: .*(: outside the slice \(|: rejected by lean-c-frontend|outside the verified subset|: violates a constraint \(C17 )' <<< "$last"; then
         this=rejected
       else
         fail "lean-cc exited $rc"; tail -n 20 "$work/err" >> "$work/failures"; break

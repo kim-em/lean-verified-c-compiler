@@ -707,14 +707,18 @@ structure Rule where
   /-- Side conditions on the holes' bindings, decidable (an immediate
   fits 32 bits, a scale is 1, 2, 4 or 8, a constant is a power of two). -/
   side : Binding → Bool
-  /-- The `Mx` code, over the holes' operands, a destination and scratch
-  registers from `k`. -/
-  code : Binding → Mx.VReg → Nat → List Mx.Instr × Nat
+  /-- The `Mx` code, over the holes' operands, a destination (`none`
+  for an effect-only rule) and scratch registers from `k`. -/
+  code : Binding → Option Mx.VReg → Nat → List Mx.Instr × Nat
   /-- The rule's proof against `Mx`'s semantics. -/
   sound : RuleSound pat side code
 ```
 
-`Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
+A rule's pattern decides whether it has a result: an expression pattern
+and a value-producing instruction pattern (`set`, `load`, `ptrAdd`, ...)
+get a destination (`some d`); an **effect-only** pattern (`store`,
+`init`, which write memory and no register) gets `none`, and its code
+writes scratch registers only. `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
 constructors, with holes `?e : Expr t` (any subexpression, tiled on its
 own), `?c : const` (a constant, bound to its bit pattern) and `?x :
 temp`. `RuleSound` says: for every binding the pattern matches, that
@@ -731,25 +735,44 @@ registers below `k` holding operands already computed; the tiler
 establishes this by tiling the holes first and threading `k` past
 them, so a `ptrDiff` operand held in scratch cannot be overwritten
 before it is read again), running `code` from scratch index `k`
-**refines** the matched expression: if the flat `Cfg` evaluation is
-defined, the code gives the destination its value; if it is undefined
+**refines** the matched expression or instruction: if the flat `Cfg` evaluation is
+defined, the code gives the destination its value (an effect-only rule:
+performs the instruction's memory effect); if it is undefined
 (`Expr.feval` is `none`, as for a signed addition that overflows, C17
 6.5p5), the code may do anything that stays in the rule's write and
 memory footprint, and today's tiles in fact complete with a wrapped
 result. That is the backward simulation's own discipline: a source that
-goes wrong licenses any target behaviour. Further, it returns an index `k' ≥ k` and writes only the destination and
+goes wrong licenses any target behaviour. Further, it returns an index `k' ≥ k` and writes only the destination (if any) and
 the scratch registers in `[k, k')`, the destination not among them, so
 a sibling tiled from `k'` cannot overwrite it; it touches memory exactly
-as the matched instruction does, and leaves the flags dead (D4). A
-separate property, `Rule.ScratchSsa`, says that in the code of every
-instance each register it writes, **the destination included**, is
-written exactly once, and each is **read only after it is written**
-within the tile, the holes' registers being the only registers read
-that the tile does not write (a rule that writes an intermediate value
-to its destination and then updates it would give one SSA temporary two
-machine definitions) (a fresh `t` read by `mov .b64 t (.reg
-t)` before any write would be written once and change nothing, yet
-break machine SSA); machine SSA (6.3) needs it of every rule. A rule's
+as the matched instruction does, and leaves the flags dead (D4).
+
+The destination **may be a hole's register**. Before SSA, `Cfg` is not
+in SSA form, and `i := i + 1` (lowered from `i++`, `Compile/Lower.lean`)
+reads the old `i` and writes the new one in `i`'s own register;
+`Select.correct` covers such programs, so the baseline rules must. The
+state premise therefore lets the destination be among the holes'
+registers (only scratch is excluded), and the code reads the old value
+correctly because of the discipline below: the destination is written
+once, by the tile's **last instruction**, and every read of a hole
+happens in or before that instruction (an `Mx` instruction reads its
+operands before it writes; today's tiles end in `mov d o` or a
+three-address `alu`/`setcc` into `d`). After SSA construction no
+destination is a hole's register (each temporary is defined once), so
+the aliased case arises only on the baseline path.
+
+A separate property, `Rule.ScratchSsa`, says that in the code of every
+instance each register it writes is written exactly once: the
+destination by the last instruction only, each scratch register by one
+instruction, and each scratch register is **read only after it is
+written** within the tile; the holes' registers (the destination among
+them, when aliased) are the only registers read that the tile does not
+write first. (A rule that writes an intermediate value to its
+destination and then updates it would give one SSA temporary two
+machine definitions, and would read a clobbered operand when the
+destination aliases it; a fresh `t` read by `mov .b64 t (.reg t)`
+before any write would be written once and change nothing, yet break
+machine SSA.) Machine SSA (6.3) needs it of every rule. A rule's
 code is a function of its binding, so this is a proof obligation of
 each rule (a field of `Rule`, proved by unfolding the code, whose shape
 does not depend on the binding's values), not a check of one
@@ -993,8 +1016,10 @@ generalisation is the largest proof, so the order is:
    units with `spillAll` on colours; totality (A4), and the
    emission-side composition lemmas (layout, interface, data image,
    totality), today stated for the selected units, generalised to the
-   allocated ones. In the pipeline: frames shrink, the code is unchanged
-   otherwise. (Split from PR 2 because the generalisation touches about
+   allocated ones. In the pipeline: frames shrink and spill slots are renumbered, so
+   `.text` changes too (smaller frame adjustments, stack offsets that
+   fit shorter displacements: `Backend/X64/Frame.lean`), though every
+   register is still spilled; the baseline table is remeasured. (Split from PR 2 because the generalisation touches about
    a hundred lemma statements.)
 3. **Emission with registers**: `EmitCorrectStatement` and emission's
    totality for every `Assignment.Valid` assignment; `place` (A5). In
