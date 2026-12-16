@@ -914,4 +914,12 @@ theorem bf_union_overlap_conflicts :
     Conflict [⟨true, 0, 0, 4, false, false, false⟩] (bfFoot bfA false 0 0) := by
   decide
 
+/-- A compound literal's initialisation of a 32-bit field writes the bytes
+it fills as representation writes (`bfInitFoot`), so a wider read of an
+overlapping union member at the same place conflicts with them. -/
+theorem bf_init_wide_conflict :
+    Conflict (bfInitFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false } 0 0)
+      [⟨false, 0, 0, 4, false, false, false⟩] := by
+  decide
+
 end VerifiedCC.C.SemTestsCharMember
