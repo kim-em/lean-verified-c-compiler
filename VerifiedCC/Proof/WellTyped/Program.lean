@@ -13,7 +13,7 @@ Issue #28: totality against the frontend's judgement
 (`TotalWTStatement`) owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names → Typed ∧
 Scoped`. This file proves the conjuncts of `Typed.check` about the unit
 as a whole (`typed_of_funcs`), leaving the facts of each function
-definition (`Typed.func`) as the premise:
+definition (`Typed.func`, which `func_of` proves) as the premise:
 
 * the functions have distinct symbols (`WellTyped.symbolsUnique`);
 * every object the unit defines, or declares and uses, has a type of
