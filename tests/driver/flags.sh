@@ -773,6 +773,10 @@ for m in "-fmacro-prefix-map=pm=not=pm" "-fmacro-prefix-map=pm.c=pm.c" "-fmacro-
   # shellcheck disable=SC2086 # $m holds one or two options.
   (cd "$work" && "$cc" -fsyntax-only $m pm.c) && pass "$m changes no name: accepted" || fail "$m changes no name"
 done
+# The host preprocessor writes -save-temps files and dependency files
+# before the map is checked: refused together.
+refused_with "-save-temps with -fmacro-prefix-map" "with -save-temps or a dependency file" -c -save-temps -fmacro-prefix-map=pm.c=pm.c pm.c
+refused_with "-MD with -ffile-prefix-map" "with -save-temps or a dependency file" -c -MD -ffile-prefix-map=/x=/y pm.c
 refused_with "-fsyntax-only -H" "'-H' is not supported with -fsyntax-only" -fsyntax-only -H pm.c
 rm -f "$tmpl/pm.c" "$tmpl/pu.c" "$tmpl/ps.c"
 # Issue #19: a symbol operand names no file read: the output 'main' may
@@ -796,8 +800,27 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   && pass "-c with -L=DIR -T rebuilt" || fail "-c with -L=DIR -T rebuilt"
 # An operand of -Xlinker is no -L directory.
 rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && touch f && "$cc" -nostdlib f.s -Xlinker --entry -Xlinker '-L=/any' -T layout.ld -o f 2>"$out/xl.err")
-grep -q "read against its sysroot" "$out/xl.err" && fail "-Xlinker --entry -Xlinker -L=/any taken for a -L directory" || pass "-Xlinker --entry -Xlinker -L=/any is an entry symbol"
+printf '{ global: *; };\n' > "$work/v.map"
+(cd "$work" && touch f && "$cc" -nostdlib f.s -Wl,--version-script,v.map -Xlinker --entry -Xlinker '-L=/any' -o f 2>"$out/xl.err") \
+  && pass "-Xlinker --entry -Xlinker -L=/any is an entry symbol: rebuilt" || fail "-Xlinker --entry -Xlinker -L=/any: $(grep -v warning "$out/xl.err" | head -1)"
+# A file ld opens as named is not searched for: -L=DIR does not refuse it.
+rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/keep"
+(cd "$work" && touch f && "$cc" -nostdlib f.s -Wl,-e,f -L=/any -Wl,--retain-symbols-file=keep -o f) \
+  && pass "--retain-symbols-file with -L=DIR rebuilt" || fail "--retain-symbols-file with -L=DIR rebuilt"
+# A script's SEARCH_DIR (or INCLUDE, INPUT, GROUP, STARTUP) is not
+# followed: refused when the build replaces a file.
+mkdir "$tmpl/libs"; printf '{ global: *; };\n' > "$tmpl/libs/v.map"; printf 'SEARCH_DIR("libs")\n' > "$tmpl/sd.ld"
+refused_with "a -T script with SEARCH_DIR, replacing a file" "uses SEARCH_DIR" -nostdlib f.s -Wl,-e,f,-T,sd.ld,--version-script,v.map -o libs/v.map
+rm -rf "$tmpl/libs" "$tmpl/sd.ld"
+# -MD -o .d: the dependency file has the output's name. As gcc, -c keeps
+# the object and -S the dependency file; a checked link is refused.
+printf 'int main(void) { return 0; }\n' > "$tmpl/dd.c"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -c -MD dd.c -o .d) && file -b "$work/.d" | has '^ELF' && pass "-c -MD -o .d keeps the object" || fail "-c -MD -o .d"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -S -MD dd.c -o .d) && has '^\.d: dd\.c' < "$work/.d" && pass "-S -MD -o .d keeps the dependency file" || fail "-S -MD -o .d"
+refused_with "-MD -o .d, linking" "an auxiliary output aliasing the output" -MD dd.c -o .d
+rm -f "$tmpl/dd.c"
 rm -rf "$tmpl/vs"
 # Files the host tools read count as inputs: a header, an assembler
 # source given with -Xassembler, a file an assembly input .includes.

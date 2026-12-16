@@ -154,6 +154,11 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   -- (`-###` still shows how standard input would be read.)
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+  -- A prefix map is checked against the frontend's preprocessed text
+  -- (`prefixMapHit?`), after the host preprocessor has written what
+  -- -save-temps or a dependency file asks for: refused together.
+  if !(macroPrefixMaps o.codegen.prefixMaps).isEmpty && (o.saveTemps.isSome || !o.depArgs.isEmpty) then
+    die "lean-cc: -fmacro-prefix-map or -ffile-prefix-map with -save-temps or a dependency file (-MD, -MMD, -M…) is not supported with C input: the host preprocessor would write its output before the map is checked"
 
 /-- The identity of the file at `path` (device, inode, size and
 modification time), if there is one: whether a link wrote it. -/

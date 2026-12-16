@@ -528,7 +528,10 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (ok ["-L", "s", "-Wl,-L,t,--script=l.ld", "-T", "/abs/m.ld", "a.o"]).map forwardedReads ==
   some ["l.ld", "a.o", "/abs/m.ld", "s/l.ld", "t/l.ld"]
 #guard (ok ["-Wl,--dynamic-list=d.lst,-R,syms.o,--library-path=q", "-Wl,-dT,x.ld", "a.o"]).map forwardedReads ==
-  some ["d.lst", "syms.o", "x.ld", "a.o", "q/d.lst", "q/syms.o", "q/x.ld"]
+  some ["d.lst", "syms.o", "x.ld", "a.o", "q/d.lst", "q/x.ld"]
+-- A file ld opens as named (`-R`, `--retain-symbols-file`) is not searched for.
+#guard (ok ["-L=/s", "-Wl,--retain-symbols-file=keep", "a.o"]).map ldSearched == some ([], ["=/s"])
+#guard (ok ["-c", "-Ls", "-T", "l.ld", "a.s"]).map ldSearched == some ([], [])
 -- The other files ld may search for count too; a directory read against
 -- the sysroot is left to `checkWritesNotInputs`, which refuses it.
 #guard (ok ["-Ls", "-Wl,--version-script=v.map,-c,m.cmd,--section-ordering-file,o.txt", "a.o"]).map forwardedReads ==

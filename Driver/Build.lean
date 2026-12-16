@@ -783,6 +783,21 @@ def asReadWords (o : Options) : Array String :=
     | .opt s _ _ => !s.writes && s.name != "-a"
     | .operand _ => true).toArray.flatMap fun a => a.words.toArray.flatMap (#["-Xassembler", ·])
 
+/-- GNU ld's options whose operand is a linker script. -/
+def ldScriptNames : List String := ["-T", "-script", "--script", "-dT", "--dT", "-default-script", "--default-script"]
+
+/-- GNU ld's options whose operand is an MRI script. -/
+def ldMriNames : List String := ["-c", "--mri-script"]
+
+/-- GNU ld's options whose operand, named by a relative path, ld looks for
+in its search directories when it is not in the current directory: the
+scripts, and the version, dynamic-list, symbol-list and section-ordering
+files. The others of `ldReadOperands` (`-R`, `--retain-symbols-file`,
+`--remap-inputs-file`, `--error-handling-script`) are opened as named. -/
+def ldSearchNames : List String :=
+  ldScriptNames ++ ldMriNames ++ ["-version-script", "--version-script", "-dynamic-list", "--dynamic-list",
+    "--export-dynamic-symbol-list", "-section-ordering-file", "--section-ordering-file"]
+
 /-- Does the build run the linker? Linking mode, not `-fsyntax-only` nor
 dependency output only. -/
 def runsLinker (o : Options) : Bool := o.mode == .link && !o.syntaxOnly && !o.depsOnly
@@ -790,13 +805,11 @@ def runsLinker (o : Options) : Bool := o.mode == .link && !o.syntaxOnly && !o.de
 /-- The linker's files ld may look for in its `-L` directories, and those
 directories, in the words of `o`, when the build links (`runsLinker`;
 none otherwise): every file named by a relative path as the operand of
-an ld option that reads one (`Spec.reads`: the linker scripts,
-`-c`/`--mri-script`, the version, dynamic-list, symbol-list and
-section-ordering files, among others) or of the driver's `-T`; and every
+an ld option that searches for it (`ldSearchNames`) or of the driver's
+`-T`; and every
 `-L` directory, the driver's (`-Ldir`, read with `driverLinkArgs`, so
 that an option's operand is not taken for one) and the linker's (`-L`,
-`--library-path`). A superset of the files ld searches for (issue #19:
-`-Lscripts -T layout.ld`): some of these options never search. The
+`--library-path`) (issue #19: `-Lscripts -T layout.ld`). The
 directories gcc adds and ld's default ones are added by
 `checkWritesNotInputs`. -/
 def ldSearched (o : Options) : List String × List String :=
@@ -804,7 +817,7 @@ def ldSearched (o : Options) : List String × List String :=
   let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
   let dl := driverLinkArgs o.items
   let files := dl.filterMap (fun (a, v) => if a == "-T" then v else none) ++ ldArgs.filterMap fun
-    | .opt s (some v) _ => if s.reads && !s.writes then some v else none
+    | .opt s (some v) _ => if ldSearchNames.contains s.name then some v else none
     | _ => none
   let libDirs := dl.filterMap (fun (a, v) =>
       if v.isNone && a.startsWith "-L" && a.length > 2 then some (dropS a 2) else none) ++
@@ -812,6 +825,23 @@ def ldSearched (o : Options) : List String × List String :=
       | .opt s (some v) _ => if s.name == "-L" || s.name == "--library-path" then some v else none
       | _ => none
   (files.filter fun f => !(System.FilePath.mk f).isAbsolute, libDirs)
+
+/-- The linker scripts the build names (the driver's `-T`, and the operands
+of `ldScriptNames`) when it links (`runsLinker`), and whether it names an
+MRI script (`ldMriNames`). -/
+def ldScripts (o : Options) : List String × Bool :=
+  if !runsLinker o then ([], false) else
+  let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  let ops (names : List String) := ldArgs.filterMap fun
+    | .opt s (some v) _ => if names.contains s.name then some v else none
+    | _ => none
+  ((driverLinkArgs o.items).filterMap (fun (a, v) => if a == "-T" then v else none) ++ ops ldScriptNames,
+    !(ops ldMriNames).isEmpty)
+
+/-- Words of a linker script that make ld read files or search
+directories the driver does not follow: `INCLUDE`, `INPUT`, `GROUP`,
+`SEARCH_DIR`, `STARTUP`. -/
+def ldScriptReadWords : List String := ["INCLUDE", "INPUT", "GROUP", "SEARCH_DIR", "STARTUP"]
 
 /-- A `-L` directory ld reads against its sysroot (`=DIR`, `$SYSROOT/DIR`). -/
 def sysrootDir (d : String) : Bool := d.startsWith "=" || d.startsWith "$SYSROOT"
@@ -1085,12 +1115,28 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
   -- ld also looks in the directories gcc adds (`-B` prefixes,
   -- `LIBRARY_PATH`, its own: `gcc -print-search-dirs`) and in its default
   -- script's `SEARCH_DIR`s.
+  let (scripts, mri) := ldScripts o
+  if mri then
+    die "lean-cc: an MRI linker script (-c, --mri-script) with a build that replaces an existing file is not supported: the files it reads are not followed"
+  -- ld also looks in the directories gcc adds (`-B` prefixes,
+  -- `LIBRARY_PATH`, its own: `gcc -print-search-dirs`) and in its default
+  -- script's `SEARCH_DIR`s.
+  let mut dirs : List String := libDirs.filter (!sysrootDir ·)
   unless files.isEmpty do
     let tools := UnitRecord.scanTools o
-    let gccDirs ← UnitRecord.gccLibraryDirs tools
     let (ldDirs, _) ← UnitRecord.ldDefaultDirs tools (UnitRecord.linkSysroot (ldArgs o.items))
-    named := named ++ files.flatMap fun (f : String) =>
-      (gccDirs ++ ldDirs).map fun d => (System.FilePath.mk d / System.FilePath.mk f).toString
+    dirs := dirs ++ (← UnitRecord.gccLibraryDirs tools) ++ ldDirs
+  let under (fs : List String) : List String :=
+    (fs.filter fun f => !(System.FilePath.mk f).isAbsolute).flatMap fun (f : String) =>
+      dirs.map fun d => (System.FilePath.mk d / System.FilePath.mk f).toString
+  named := named ++ under files
+  -- A script can make ld read further files, or search further
+  -- directories (`SEARCH_DIR`), which are not followed: refused.
+  for c in scripts ++ under scripts do
+    if (← System.FilePath.pathExists c) && !(← System.FilePath.isDir c) then
+      let text ← try IO.FS.readFile c catch _ => pure ""
+      if let some w := ldScriptReadWords.find? (fun w => (text.splitOn w).length > 1) then
+        die s!"lean-cc: the linker script '{c}' uses {w}, whose files and directories lean-cc does not follow, and this build replaces an existing file; not supported"
   named := named ++ forwardedReads o ++ (← extraReads)
   -- In the stable root, as every scratch directory (PR #43's fourth
   -- review: it is removed recursively).

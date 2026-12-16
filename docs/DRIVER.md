@@ -88,13 +88,19 @@ inputs: the files named by the words forwarded to the assembler and the
 linker (an assembler source given with `-Xassembler`, a version script,
 a linker script given with `-T`; only the operands of the options that
 read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
-and each file such an option or `-T` names by a relative path also in
-each `-L` directory, where ld may look for it when it is not in the
-current directory: every candidate, not only the one ld selects, so a
-build that replaces a candidate ld does not read is refused too;
-a `-L` directory read against the sysroot (`=DIR`, `$SYSROOT/DIR`) is
-not resolved, so with such a file it is refused when the build replaces
-an existing file),
+and, when the build links, each file that `-T` or an ld option that
+searches for its file (the scripts, `-c`/`--mri-script`, the version,
+dynamic-list, symbol-list and section-ordering files) names by a
+relative path, also in each directory ld may look for it in when it is
+not in the current directory: the `-L` directories, gcc's
+(`-print-search-dirs`: `-B` prefixes, `LIBRARY_PATH`) and those of ld's
+default script. Every candidate is protected, not only the one ld
+selects, so a build that replaces a candidate ld does not read is
+refused too. When the build replaces an existing file, it is refused
+with such a file and a `-L` directory read against the sysroot
+(`=DIR`, `$SYSROOT/DIR`, not resolved), with an MRI script, and with a
+linker script that uses `INCLUDE`, `INPUT`, `GROUP`, `SEARCH_DIR` or
+`STARTUP`, whose files and directories are not followed),
 `-include` and `-imacros` files, and,
 when some file the build writes exists already (as in a rebuild), the
 files the host tools read for each input, found by running the reading
@@ -642,7 +648,9 @@ maps are read as GCC reads them: split at the last `=`, and the last
 map on the command line whose old prefix starts the name applies. A map
 that changes no name is accepted: of a build directory with the sources
 named by relative paths, an identity map, or a later map that undoes an
-earlier one. `-H` is refused under `-fsyntax-only`, which prints no
+earlier one. A map is checked against the preprocessed text, after the
+host preprocessor has run for `-save-temps` or a dependency file, so C
+input under a map is refused with either. `-H` is refused under `-fsyntax-only`, which prints no
 include tree. An assembler option that prints and exits without
 assembling (`-Wa,--version`, `--help`, `--target-help`,
 `--dump-config`) is refused. The GCC-specific

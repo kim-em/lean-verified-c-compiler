@@ -1893,7 +1893,7 @@ undefined. No unit uses or defines the function, so it is no symbol of
 the link and its declarations are never compared, and the model's
 behaviour of the program does not depend on them. The check can
 still make the link fail where C allows it (a restriction, issue #130):
-`tyCompatIn` relates an enumerated type to no integer type, so `enum e
+`tyCompatIn` relates an enumerated type to no non-enumerated integer type, so `enum e
 { M = -1 }; enum e f(void);`, unused in one unit, refuses the link of
 another unit's `int f(void)` definition, although the frontend gives
 `enum e` the compatible type `int` (C17 6.7.2.2p4;
@@ -2267,7 +2267,7 @@ that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units are
 compatible only with the same table index (TODO with the milestone-4
 type identity; the intake keeps them out, of structures and unions
-too), and with no integer type, even their compatible one (6.7.2.2p4),
+too), and with no non-enumerated integer type, even their compatible one (6.7.2.2p4),
 so an unused enumerated prototype can refuse a link C allows (issue
 #130), and unions of different units only with their members in the
 same order (*Type compatibility*); objects declared with a type outside the slice (other
