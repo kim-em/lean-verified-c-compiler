@@ -6,10 +6,13 @@
    call of regsInner(a), which computes 3a in rbx, and returns
    (a + 1000) + (3a + 1). It is called through regs_call
    (regs-shim.s), which puts sentinels in rbx, r12 and r13; they must
-   hold them again after the return (System V: callee-saved). */
+   hold them again after the return (System V: callee-saved).
+   regsSix(x) = 6x + 21 holds x + 1 ... x + 6 in all six allocatable
+   registers; regs_call6 puts sentinels in all six and returns them. */
 #include <stdio.h>
 long regs_call(long x, long *out);
 long regsInner(long);
+long regs_call6(long x, long *out);
 int main(void) {
   static const long sentinel[3] = {0x5eed00005eed0001L, 0x5eed00005eed0002L, 0x5eed00005eed0003L};
   long xs[3] = {5, -7, 100000};
@@ -20,5 +23,13 @@ int main(void) {
            out[0] == sentinel[0] && out[1] == sentinel[1] && out[2] == sentinel[2] ? "kept" : "LOST");
   }
   printf("inner(5) = %ld\n", regsInner(5));
+  for (int i = 0; i < 3; i++) {
+    long out[6] = {0, 0, 0, 0, 0, 0};
+    long r = regs_call6(xs[i], out);
+    int kept = 1;
+    for (int k = 0; k < 6; k++)
+      kept = kept && out[k] == (long)(0x5eed00005eed0011UL + (unsigned long)k);
+    printf("six(%ld) = %ld, sentinels %s\n", xs[i], r, kept ? "kept" : "LOST");
+  }
   return 0;
 }

@@ -62,7 +62,8 @@ diff -u tests/emit/expected.txt "$work/out-a.txt"
 # Registers shared across a call (Tests.regsUnit under the explicit
 # assignments Tests.regsAl): the caller's value in rbx survives the
 # callee's own use of rbx, and a foreign caller's rbx, r12 and r13 survive
-# the outer call (regs-shim.s puts sentinels there).
+# the outer call, and all six allocatable registers survive a call of
+# regsSix, which uses every one (regs-shim.s puts sentinels there).
 as --fatal-warnings "$work/regs.s" -o "$work/regs.o"
 objdump -dw --section=.text "$work/regs.o" |
   sed -n 's/^ *\([0-9a-f]\+\):\t.*/\1/p' > "$work/as-r.offsets"

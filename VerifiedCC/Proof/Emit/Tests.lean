@@ -491,7 +491,9 @@ share the callee-saved register `rbx`, under explicit valid assignments
 `tests/emit/smoke.sh` runs `outer` from a foreign caller
 (`tests/emit/regs-shim.s`, called from `tests/emit/regs-harness.c`) that
 puts sentinels in `rbx`, `r12` and `r13` and checks them after the
-return. -/
+return. `six x = 6x + 21` holds `x + 1`…`x + 6` in all six allocatable
+registers at once (`sixAl`); the shim's second entry puts a sentinel in
+each of the six, calls it and checks all six after the return. -/
 
 def regsInner : Mx.Func where
   name := { name := "regsInner" }
@@ -512,11 +514,22 @@ def regsOuter : Mx.Func where
     .call { name := "regsInner" } [⟨.b64, true, v 0⟩] (some (.b64, v 2)),
     .alu .add .b64 (v 3) (v 1) (.reg (v 2))], term := .ret (some (.b64, v 3)) })]
 
+def regsSix : Mx.Func where
+  name := { name := "regsSix" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1), .alu .add .b64 (v 2) (v 0) (.imm 2), .alu .add .b64 (v 3) (v 0) (.imm 3), .alu .add .b64 (v 4) (v 0) (.imm 4), .alu .add .b64 (v 5) (v 0) (.imm 5), .alu .add .b64 (v 6) (v 0) (.imm 6),
+    .alu .add .b64 (v 7) (v 1) (.reg (v 2)), .alu .add .b64 (v 8) (v 7) (.reg (v 3)),
+    .alu .add .b64 (v 9) (v 8) (.reg (v 4)), .alu .add .b64 (v 10) (v 9) (.reg (v 5)),
+    .alu .add .b64 (v 11) (v 10) (.reg (v 6))], term := .ret (some (.b64, v 11)) })]
+
 def regsUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := []
   decls := []
-  funcs := [regsInner, regsOuter]
+  funcs := [regsInner, regsOuter, regsSix]
 
 /-- `inner`: the parameter spilled, `3x` in `rbx`, the result in `r12`. -/
 def innerAl : Assignment := ⟨fun r => match r.id with
@@ -533,8 +546,20 @@ def outerAl : Assignment := ⟨fun r => match r.id with
   | 3 => .reg .r12
   | k => .spill (k + 1)⟩
 
+/-- `six`: `x + 1`…`x + 6` in the six allocatable registers, the rest
+spilled. -/
+def sixAl : Assignment := ⟨fun r => match r.id with
+  | 1 => .reg .rbx
+  | 2 => .reg .rbp
+  | 3 => .reg .r12
+  | 4 => .reg .r13
+  | 5 => .reg .r14
+  | 6 => .reg .r15
+  | k => .spill k⟩
+
 def regsAl (f : Mx.Func) : Assignment :=
-  if f.name.name == "regsInner" then innerAl else if f.name.name == "regsOuter" then outerAl else spillAll f
+  if f.name.name == "regsInner" then innerAl else if f.name.name == "regsOuter" then outerAl
+  else if f.name.name == "regsSix" then sixAl else spillAll f
 
 /-- A home inside `allocatable`, as a function. -/
 def allocLoc : Loc → Bool
@@ -552,14 +577,16 @@ theorem valid_of_check {a : Assignment} {f : Mx.Func}
 
 theorem innerAl_valid : innerAl.Valid regsInner := valid_of_check (by decide) (by decide)
 theorem outerAl_valid : outerAl.Valid regsOuter := valid_of_check (by decide) (by decide)
+theorem sixAl_valid : sixAl.Valid regsSix := valid_of_check (by decide) (by decide)
 
 /-- The assignments are valid, so `Emit.correct` covers the unit. -/
 theorem regsAl_valid : ∀ f ∈ regsUnit.funcs, (regsAl f).Valid f := by
   intro f hf
   simp only [regsUnit, List.mem_cons, List.not_mem_nil, or_false] at hf
-  rcases hf with rfl | rfl
+  rcases hf with rfl | rfl | rfl
   · exact innerAl_valid
   · exact outerAl_valid
+  · exact sixAl_valid
 
 def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs" }
 
@@ -570,6 +597,7 @@ def emittedRegs := emitUnit regsOpts regsUnit regsAl
 -- Both functions save and restore `rbx`, `outer` also `r12` and `r13`.
 #guard (Frame.ofFunc regsInner (regsAl regsInner)).saves.map (·.1) == [.rbx, .r12]
 #guard (Frame.ofFunc regsOuter (regsAl regsOuter)).saves.map (·.1) == [.rbx, .r12, .r13]
+#guard (Frame.ofFunc regsSix (regsAl regsSix)).saves.map (·.1) == [.rbx, .rbp, .r12, .r13, .r14, .r15]
 
 /-! ## Placement: which colours get registers
 
@@ -623,5 +651,31 @@ def spanFn : Mx.Func where
     (3, { params := [], body := [], term := .ret none })]
 
 #guard Place.depths spanFn == [0, 1, 1, 1, 0]
+
+/-! Overlapping spans add up, to the cap. In `capFn` the chain 1 → 2 → …
+→ 9 has a back edge to 1 from each of 2…8, so block `j` lies in the
+spans of the `9 - j` edges from blocks `j`…8 (all seven for block 1):
+seven for blocks 1 and 2, capped at `maxDepth` = 6, then 6, 5, …, 1,
+and 0 for the exit 9. -/
+
+def capFn : Mx.Func where
+  name := { name := "capFn" }
+  sig := { params := [.int .b64 true], ret := none }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
+    (1, { params := [], body := [], term := .jmp ⟨2, []⟩ }),
+    (2, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨3, []⟩ ⟨1, []⟩ }),
+    (3, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨4, []⟩ ⟨1, []⟩ }),
+    (4, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨5, []⟩ ⟨1, []⟩ }),
+    (5, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨6, []⟩ ⟨1, []⟩ }),
+    (6, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨7, []⟩ ⟨1, []⟩ }),
+    (7, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨8, []⟩ ⟨1, []⟩ }),
+    (8, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨9, []⟩ ⟨1, []⟩ }),
+    (9, { params := [], body := [], term := .ret none })]
+
+#guard Place.depths capFn == [0, 6, 6, 6, 5, 4, 3, 2, 1, 0]
 
 end VerifiedCC.Proof.Emit.Tests

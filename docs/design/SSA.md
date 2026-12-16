@@ -808,14 +808,14 @@ greedy colouring is merely a heuristic; correctness does not change.
 
 ### 5.6 Emission with registers
 
-`EmitCorrectStatement` (`Proof/Emit/Correct.lean`) is proved for any
-`Mx.Ok` units and the assignment `spillAll`: every register in its own
-spill slot. Applied to the allocator's output, that is "every colour in
+*The spill-only stage (before PR 3; history).* `EmitCorrectStatement`
+(`Proof/Emit/Correct.lean`) was first proved for any `Mx.Ok` units and
+the assignment `spillAll`: every register in its own spill slot. Applied to the allocator's output, that is "every colour in
 its own spill slot", already a valid use of the allocator: frames shrink
 from one slot per virtual register to one per colour, and the theorem
 needs no change. The spill area is sized by the largest spill index plus
 one (`Frame.spillCount`), and `spillAll` uses the register's id, so
-today's frames are sized by the largest virtual-register id, not by the
+frames under `spillAll` are sized by the largest virtual-register id, not by the
 number of registers. Selection's ids are sparse, so many slots go
 unused. The allocator's colours are dense, from 0, so the first saving
 is the compact renumbering, and coalescing adds to it. The baseline
@@ -825,7 +825,11 @@ of the baseline table (section 9 records acceptance, `.text` and
 timings). PR 2b collects them per function in RegallocTests'
 corpus check (`checkCorpus`, which already compares register counts
 before and after allocation), and reports them in its description.
-Putting colours in callee-saved registers needed
+
+*Now (PR 3).* `compileUnit` emits with `place`: the colours in registers
+get save slots, and only the spilled colours get spill slots, numbered
+densely by rank (section 5.2, step 5). Putting colours in callee-saved
+registers needed
 emission's proof generalised from `spillAll` to every `Assignment.Valid`
 assignment *(proved, PR 3)*. `FCtx.ldV`/`stV` emit register moves for
 `Loc.reg`, and the prologue saves the registers of `Frame.saves`. The

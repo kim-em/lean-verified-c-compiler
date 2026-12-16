@@ -8,6 +8,11 @@
 # what the three hold after the return in out[0..2].
 #
 #   long regs_call(long x, long *out);
+#
+# regs_call6 does the same for all six allocatable registers (rbx, rbp,
+# r12 to r15, every one of which regsSix uses), storing them in out[0..5].
+#
+#   long regs_call6(long x, long *out);
 	.text
 	.globl	regs_call
 	.type	regs_call, @function
@@ -31,4 +36,36 @@ regs_call:
 	popq	%rbx
 	ret
 	.size	regs_call, .-regs_call
+	.globl	regs_call6
+	.type	regs_call6, @function
+regs_call6:
+	pushq	%rbx
+	pushq	%rbp
+	pushq	%r12
+	pushq	%r13
+	pushq	%r14
+	pushq	%r15
+	pushq	%rsi
+	movabsq	$0x5eed00005eed0011, %rbx
+	movabsq	$0x5eed00005eed0012, %rbp
+	movabsq	$0x5eed00005eed0013, %r12
+	movabsq	$0x5eed00005eed0014, %r13
+	movabsq	$0x5eed00005eed0015, %r14
+	movabsq	$0x5eed00005eed0016, %r15
+	call	regsSix
+	popq	%rsi
+	movq	%rbx, 0(%rsi)
+	movq	%rbp, 8(%rsi)
+	movq	%r12, 16(%rsi)
+	movq	%r13, 24(%rsi)
+	movq	%r14, 32(%rsi)
+	movq	%r15, 40(%rsi)
+	popq	%r15
+	popq	%r14
+	popq	%r13
+	popq	%r12
+	popq	%rbp
+	popq	%rbx
+	ret
+	.size	regs_call6, .-regs_call6
 	.section	.note.GNU-stack,"",@progbits
