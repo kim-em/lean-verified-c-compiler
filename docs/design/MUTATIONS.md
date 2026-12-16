@@ -3433,3 +3433,90 @@ initialisation steps), each killed by a test of
 | `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
+
+## Variable length arrays and `alloca`
+
+The rules of `Step.lean` and `Expr.lean` for variably modified types and
+`__builtin_alloca`, and their helpers in `Vla.lean` (docs/C-SEMANTICS.md,
+*Variable length arrays and `alloca`*). The intake still refuses these
+constructs, so no proof rejects the mutants: each is killed by its test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vla-bound-block` | C/Step | Step.vlaBoundS: the size is stored in another block than the bound's | VerifiedCC/C/SemTestsVla `vla_bound_eval` | not measured |
+| `vla-bound-pos` | C/Step | Step.vlaBoundV: a size of 0 is stored | VerifiedCC/C/SemTestsVla `vla_bound_zero_no_store` | not measured |
+| `vla-bound-range` | C/Step | Step.vlaBoundV: a size that size_t cannot hold is stored, converted | VerifiedCC/C/SemTestsVla `vla_bound_too_large_no_store` | not measured |
+| `vla-bound-ub-range` | C/Step | Step.vlaBoundUB: a size that size_t cannot hold is not undefined | VerifiedCC/C/SemTestsVla `vla_bound_too_large_ub` | not measured |
+| `vla-bound-ub` | C/Step | Step.vlaBoundUB: a size of 0 is not undefined (C17 6.7.6.2p5) | VerifiedCC/C/SemTestsVla `vla_bound_zero_ub` | not measured |
+| `vla-alloc-eval` | C/Step | Step.vlaAllocS: the allocation forgets the element alignment | VerifiedCC/C/SemTestsVla `vla_alloc_eval` | not measured |
+| `vla-alloc-bind` | C/Step | Step.vlaAllocV: the new block is not given to the array | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-alloc-kind` | C/Step | Step.vlaAllocV: a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
+| `vla-align` | C/Vla | vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2) | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-alloc-ub` | C/Step | Step.vlaAllocUB: a VLA that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_unplaceable_ub` | not measured |
+| `vla-free` | C/Step | Step.vlaFreeS: the end of a VLA's block does not free it | VerifiedCC/C/SemTestsVla `vla_free_ends` | not measured |
+| `vla-exit` | C/Step | Step.vlaExitS: a jump out of a VLA's scope does not leave its block | VerifiedCC/C/SemTestsVla `vla_exit_cont` | not measured |
+| `vla-vmdecl` | C/Step | Step.vmDeclS: the declaration of a pointer to a VLA is not a no-op | VerifiedCC/C/SemTestsVla `vm_decl_noop` | not measured |
+| `vla-vmstatic` | C/Step | Step.vmStaticS: a block-scope static of VM type is not a no-op | VerifiedCC/C/SemTestsVla `vm_decl_noop` | not measured |
+| `vla-sizeof` | C/Expr | Red.vlaSizeof: sizeof of a VLA is 0 | VerifiedCC/C/SemTestsVla `vla_sizeof_value` | not measured |
+| `vla-vmkids` | C/Vla | vmKids: sizeof of a VLA does not evaluate its size | VerifiedCC/C/SemTestsVla `vla_sizeof_unfolds` | not measured |
+| `vla-vmkids-order` | C/Vla | vmKids: the pointer and index operands of vmPtrAdd are swapped | VerifiedCC/C/SemTestsVla `vm_ptr_add_unfolds` | not measured |
+| `vla-ptradd-scale` | C/Expr | Red.vmPtrAdd: the index is not scaled by the run-time element size | VerifiedCC/C/SemTestsVla `vm_ptr_add_scaled` | not measured |
+| `vla-ptradd-sub` | C/Expr | Red.vmPtrAdd: p - i adds i | VerifiedCC/C/SemTestsVla `vm_ptr_sub_scaled` | not measured |
+| `vla-ptradd-conflict` | C/Expr | Red.vmPtrAdd: conflicting operands are not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_add_conflict_ub` | not measured |
+| `vla-ptrdiff-exact` | C/Expr | Red.vmPtrDiff: pointers not a whole number of elements apart may be subtracted | VerifiedCC/C/SemTestsVla `vm_ptr_diff_inexact_ub` | not measured |
+| `vla-ptrdiff-value` | C/Expr | Red.vmPtrDiff: the difference is in bytes, not elements | VerifiedCC/C/SemTestsVla `vm_ptr_diff_value` | not measured |
+| `vla-inslice` | C/Expr | NodeInSlice: a VLA node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
+| `vla-compat` | C/Value | tyCompat: a variable length is compatible only with an equal length | VerifiedCC/C/SemTestsVla `vla_len_compat` | not measured |
+| `vla-lenruntime` | C/Vla | lenRuntime: an unspecified length [*] is not a run-time length | VerifiedCC/C/SemTestsVla `vla_len_compat` | not measured |
+| `vla-alloca-base` | C/Step | Step.alloca: the allocation is freed at the end of the innermost block, not at return | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-settle` | C/Step | Step.alloca: the operand's accesses are not settled by the call | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-align` | C/Vla | allocaAlign: alloca's block is not aligned to 16 | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-ub` | C/Step | Step.allocaUB: an alloca that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `alloca_huge_ub` | not measured |
+| `vla-alloca-unfold` | C/Expr | Red.allocaUnfold: alloca's operand is dropped | VerifiedCC/C/SemTestsVla `alloca_unfolds` | not measured |
+| `vla-isalloca` | C/Vla | IsAlloca: an embedder builtin named __builtin_alloca is alloca without its declaration | VerifiedCC/C/SemTestsVla `alloca_needs_decl` | not measured |
+| `vla-isalloca-first` | C/Vla | IsAlloca: any declaration of the name in the table counts, not the one the frontend used | VerifiedCC/C/SemTestsVla `alloca_first_decl` | not measured |
+| `vla-extent-rows` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks nothing, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
+| `vla-bytes-min` | C/Vla | vlaBytes: a request of no bytes is a block of no bytes | VerifiedCC/C/SemTestsVla `alloca_zero_unique` | not measured |
+| `vla-extent-align` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks no alignment | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
+| `vla-extent-valign` | C/Expr | arrayExtent: an array of variable or unknown length asks only its element's own alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-rowsize` | C/Expr | rowSize: an array of fixed rows has no static size, so it asks one byte | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
+| `vla-extent-fixalign` | C/Expr | arrayExtent: an array of statically sized rows asks only the row's own alignment | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
+| `vla-ptralign` | C/Value | ptrAlign: a pointer to a VLA type asks only alignOf of its innermost element, without the frontend's layout (long double) | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-runtimearray` | C/Value | runtimeArray: only the outermost length counts | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-inneralign` | C/Value | innerAlign: the alignment of the outermost element only | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-alloc-sizeok` | C/Step | Step.vlaAllocV: a wrapped or too large size is allocated | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_no_alloc` | not measured |
+| `vla-alloc-ub-size` | C/Step | Step.vlaAllocUB: a wrapped size is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-sizeok-exact` | C/Step | VlaSizeOk: the computed size need not be the exact size | VerifiedCC/C/SemTestsVla `vla_size_exact` | not measured |
+| `vla-sizeok-max` | C/Step | VlaSizeOk: a size above PTRDIFF_MAX is accepted | VerifiedCC/C/SemTestsVla `vla_alloc_too_large_ub` | not measured |
+| `vla-exact-bound` | C/Expr | vlaExact: a variable length does not multiply the size | VerifiedCC/C/SemTestsVla `vla_size_exact` | not measured |
+| `vla-exact-fixed` | C/Expr | vlaExact: a constant length does not multiply the size | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-boundval` | C/Expr | boundVal: only the low four bytes of the bound are read | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-decay-min` | C/Expr | decayExtent: an exact size of 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_decay_zero_size_one_byte` | not measured |
+| `vla-decay-exact` | C/Expr | decayExtent: a VLA designator asks only one row, not its exact size | VerifiedCC/C/SemTestsVla `vla_decay_short_no_step` | not measured |
+| `vla-rowalign-quals` | C/Expr | rowAlign: an aligned typedef of a nested element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-extent-quals` | C/Expr | arrayExtent: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-inneralign-quals` | C/Value | innerAlign: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ptralign-quals` | C/Value | ptrAlign: an aligned typedef of the VLA type itself is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-decay-quals` | C/Expr | decayExtent: an aligned typedef of the designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-alloca-plugret` | C/Step | Step.alloca: the sequenced operands before the call are not settled by it | VerifiedCC/C/SemTestsVla `alloca_settles_comma` | not measured |
+| `vla-decay-fallback-align` | C/Expr | decayExtent: an aligned typedef of a fixed array designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ptrdiff-samesize` | C/Expr | SameShape: the evaluated lengths of a dimension need not agree | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
+| `vla-shape-depth` | C/Expr | SameShape: only the outermost lengths are compared | VerifiedCC/C/SemTestsVla `vla_shape_inner_mismatch` | not measured |
+| `vla-shape-pointer` | C/Expr | SameShape: lengths behind pointers are not compared | VerifiedCC/C/SemTestsVla `vla_shape_pointer_mismatch` | not measured |
+| `vla-lenval-bound` | C/Expr | lenVal: a variable length is never known | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
+| `vla-decay-member-align` | C/Expr | decayExtent: a member asks its type's kept alignment, not its layout's | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |
+| `vla-basealign-quals` | C/Expr | baseAlign: a member's elements ask their types' kept alignments | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |
+| `vla-decay-flex` | C/Expr | decayExtent: a flexible array member asks one row, so its decay is undefined when no row fits | VerifiedCC/C/SemTestsVla `flex_member_decay_extent` | not measured |
+| `vla-decay-rows` | C/Expr | decayExtent: an array of unknown length of VLA rows asks one byte, not one row | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
+| `vla-extent-zero-rows` | C/Expr | arrayExtent: an array of unknown length of rows of size 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `incomplete_zero_rows_extent` | not measured |
+| `vla-ptrdiff-stride` | C/Expr | Red.vmPtrDiff: a stride of 0 is not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_diff_zero_stride_ub` | not measured |
+| `vla-inneralign-layout` | C/Value | innerAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-rowsize-enum` | C/Expr | rowSize: the frontend's layout without the unit's enumeration table | VerifiedCC/C/SemTestsVla `vla_enum_rows_extent` | not measured |
+| `vla-rowsize-layout` | C/Expr | rowSize: an element the slice has no values of has no size, so its rows ask one byte | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-rowalign-layout` | C/Expr | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
+| `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
+| `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
+| `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
+| `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |

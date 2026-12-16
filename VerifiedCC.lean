@@ -342,6 +342,8 @@ import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsVla
+import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup

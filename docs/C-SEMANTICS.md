@@ -34,10 +34,11 @@ summarised here, not re-argued.
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
+| `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsVlaFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 
@@ -877,7 +878,7 @@ is unchanged.
 | alignment: the element type's, to any depth, for arrays of fixed length (`objAlign` of `int [][3]` is `none`, as of `int []`); a pointer's alignment reads the innermost element type through any lengths (`ptrAlign` of `int (*)[][3]` is 4) | System V AMD64 ABI §3.1.2 ("an array uses the same alignment as its elements") | `objAlign`; `ptrAlign`, `arrayBase` |
 | a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
 | `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
-| a row designator decays only if a whole row's bytes are there, aligned for the element: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left. This is a check of a byte range, not that a row starts there (*Known imprecisions*) | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
+| a row designator decays only if a whole row's bytes are there, aligned for the element: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left. This is a check of a byte range, not that a row starts there (*Known imprecisions*) | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `rowSize`), `Mem.Resolve` |
 | a conversion from an object pointer other than `void *` to a pointer to an array of arrays (`(int (*)[2][3])(char *)p`) is undefined unless the pointer is aligned for the element type at its innermost depth (a conversion from `void *` is not checked, as for any pointer type: *Alignment*); for structures or unions there, none is checked, as for a pointer to a structure (*Structures and unions*, *Alignment checks*) | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `arrayBase` |
 | `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
 | `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
@@ -1934,9 +1935,13 @@ type (6.8.4.2p1), no two `case` values of one `switch` are equal after
 conversion and there is at most one `default` (6.8.4.2p3), `case` and
 `default` only inside a `switch` (6.8.1p2), labels unique in the function
 (6.8.1p3) and every `goto`'s label defined in it (6.8.6.1p1). The one
-constraint the slice does not need is the jump into the scope of a
-variably modified object (6.8.4.2p2, 6.8.6.1p1): VLAs are outside the
-slice.
+constraint the compiler's slice does not need is the jump into the
+scope of an identifier of variably modified type, typedef names
+included (6.8.4.2p2, 6.8.6.1p1): the compiler's intake refuses VLAs. The
+source semantics models them (*Variable length arrays and `alloca`*),
+and its `gotoS` and `switchV` do not check the constraint: they follow
+any path the tree gives, and rely on the frontend, which rejects such a
+jump except over a typedef that sets no bound (lean-c-frontend#150).
 
 The rules are the same for every integer type. After the promotions
 (6.3.1.1p2) the controlling type is `int`, `unsigned int`, `long` or
@@ -2068,6 +2073,289 @@ integers.
   A scalar's initialiser is one store of a value computed first, so it
   reads the old value as gcc does (`tests/intake/accept/goto-reinit-scalar.c`,
   which returns 42 under both).
+
+## Variable length arrays and `alloca` (`Vla.lean`, `Step.lean`, milestone 9)
+
+The semantics covers variably modified types as lean-c-frontend gives
+them (its `docs/AST.md`, *Variably modified types*), and GCC's
+`__builtin_alloca`. PLAN.md places VLAs and `alloca` in milestone 9
+(*Further language slices*); this is their semantics, landing ahead of
+the compiler's support. The intake still refuses both (`Frontend/Slice`:
+`slice.vla`, and `slice.builtin` for an embedder builtin;
+`vla_nodes_rejected`), so no
+proof covers them yet: the rules below are the specification a later
+slice is proved against. Tests: `VerifiedCC/C/SemTestsVla.lean`, and
+`SemTestsVlaFrontend.lean` on C source through the pinned frontend.
+
+**What the frontend gives.** For a declarator `T a[e]` the frontend
+saves each size expression in a hidden block-scope object
+`__vla_bound.N` of type `size_t`, set by a statement `vlaBound bnd e`
+where the declarator is reached; array types refer to the bound by name
+(`ArrayLen.variable bnd`). A variable length array object is then
+`vlaAlloc a size al`, where `size` is the frontend's canonical
+expression of `sizeof(T[e])` (of type `size_t`, reading the saved
+bounds) and `al` the element's alignment. The block that declares it ends
+with `vlaFree names`, and every jump out of the arrays' scope (`goto`,
+`break`, `continue`, `return`) is wrapped as `vlaExit names j`. The
+other declarations of variably modified type (a pointer to a VLA, a
+block-scope `static` one) are `vmDecl x` and `vmStatic g T`,
+which do nothing at run time. `sizeof` of a VLA is `vlaSizeof T size`,
+and arithmetic on a pointer to a VLA is `vmPtrAdd p i elemSize sub` and
+`vmPtrDiff p q elemSize`, with the element size an expression too. The
+bounds' blocks are listed by the blocks that declare them, as for any
+object. The arrays' blocks are listed by none: they begin at `vlaAlloc`.
+C17 forbids a jump into the scope of an identifier of variably
+modified type (6.8.6.1p1, 6.8.4.2p2: a constraint on every such
+identifier, typedef names included). The semantics relies on the
+frontend's validation and does not enforce it: `gotoS` and `switchV`
+check no variably modified scope, and would follow a path into one as
+into any block. The frontend rejects such jumps
+(`stmt.jump-into-vm-scope`, `frontend_jump_into_vla`), except over a
+typedef that sets no bound (*Excluded* below).
+
+* **Bounds** (`Step.vlaBoundS`, `vlaBoundV`, `vlaBoundUB`). The size
+  expression is evaluated where the declarator is reached (6.7.6.2p5,
+  6.8p3), as its own statement, settled before the next bound. This is a
+  frontend and model choice: an expression in a declarator is not a full
+  expression (6.8p4), and C17 has a sequence point only at the end of
+  the full declarator (6.7.6p3; *Known imprecisions*). A positive value
+  that `size_t` can hold is stored in the bound (`vla_bound_stores`). A
+  larger one (only a 128-bit size expression has one) is undefined
+  (`vla_bound_too_large_ub`), as the frontend's documentation and its
+  interpreter say. A value that is 0 or
+  negative is undefined (6.7.6.2p5: "each time it is evaluated it shall
+  have a value greater than zero"; `vla_bound_zero_ub`,
+  `vla_bound_neg_ub`), as is an indeterminate one (*Uninitialised
+  reads*; `vla_bound_indet_ub`).
+* **Allocation** (`Step.vlaAllocS`, `vlaAllocV`). The size is evaluated
+  as a full expression, and a new block of that many bytes is
+  allocated and given to the array in the activation (6.2.4p7: the
+  lifetime begins at the declaration, not at the block's entry). Its
+  contents are indeterminate (6.7.9p10), it is read-only if the element
+  type is `const` at any depth (`vlaKind`, `vlaConst`, 6.7.3p9;
+  `vla_alloc_const_readonly`, `vla_alloc_const_2d`), and its
+  alignment is `vlaAlign al = max al 16`. **Model choice:** the System V
+  AMD64 psABI (§3.1.2) makes every C99 variable length array at least
+  16-byte aligned. GCC follows it, and code compiled by GCC may rely on
+  it (`vla_alloc_block`). The continuation does not change: the
+  array's block is freed by `vlaFree` or `vlaExit`, not by the end of
+  the enclosing block's objects, so a `goto` that stays inside the
+  array's scope keeps it (`vla_alloc_keeps_cont`). A `goto` back to a
+  label before the declaration leaves the scope (6.2.4p7), and the
+  frontend wraps it in `vlaExit` (`frontend_vla_goto_back`), so it frees
+  the array, and reaching the declaration again allocates a new instance
+  of the size computed again (`vla_goto_back_fresh`).
+* **Exact sizes** (`VlaSizeOk`, `VlaSizeKnown`, `vlaExact`, `boundVal`).
+  The size expression is computed in `size_t`, modulo 2^64, so a product
+  of bounds can wrap. An allocation whose computed size is not the exact
+  size (the product in ℕ of the saved bounds, the constant lengths and
+  the innermost element's size in the frontend's layout, `sizeOfTy`,
+  which sizes `long double` too, `vla_alloc_long_double_wrapped_ub`) or
+  exceeds `PTRDIFF_MAX` is undefined (`Step.vlaAllocUB`;
+  `vla_alloc_wrapped_ub` for `char a[2^32][2^32]`,
+  `vla_alloc_too_large_ub`). These are two different limits. A size
+  that `size_t` cannot represent is C17's: `sizeof` of such an array
+  would have to be its true byte count (6.5.3.4p2, p4), so the size
+  computation is undefined (6.5p5). `PTRDIFF_MAX` is an implementation
+  limit on objects, the frontend's and the model's (GCC's too, which
+  rejects larger static objects): C17 does not make the declaration of
+  a larger array undefined, only an evaluated pointer subtraction whose
+  result does not fit in `ptrdiff_t` (6.5.6p9). **Model choice:** an
+  allocation above it is undefined, as the frontend's documentation
+  says and its interpreter checks, so the two agree. `sizeof` of a VLA type
+  with no object (a typedef name whose declaration saved the bounds,
+  `sizeof(Row)`; an inline type name such as `sizeof(int[n])` is stuck,
+  *Not covered* below) is the computed `size_t`
+  value, which wraps: C17 would make it undefined (6.5p5), and the
+  interpreter computes it the same way, so this is a model choice, more
+  defined than C. The exact size reads the saved bounds without an
+  access (`boundVal`). An allocation whose exact size nothing computes
+  (an element type the frontend does not size) has no step: it is
+  stuck, outside the slice (`vla_alloc_unknown_stuck`).
+  Pointer arithmetic on a pointer to a VLA type scales by the computed
+  `size_t` element size, which can wrap too (`typedef int Row[n];` with
+  `n = 2^62` has a stride of 0, so `p + 1 == p`). **Model choice:** no
+  exact-stride check, as in GCC and in the frontend's interpreter, which
+  both use the wrapped value: C17 makes the size of such a type
+  unrepresentable (6.5.3.4p2, 6.5p5) and the arithmetic undefined, so
+  this is more defined than C. A pointer difference divides by the same
+  wrapped stride (`vmPtrDiff`).
+* **Too large** (`Step.vlaAllocUB`). A size that no placement can hold
+  is undefined, as for any automatic object (*Restrictions*, 1;
+  `vla_alloc_unplaceable_ub`). Nothing else bounds the stack on the C
+  side. A target that runs out of stack faults, which the refinement
+  theorem allows as a machine-side behaviour after a prefix of a source
+  trace (PLAN.md, *Finite stack*). A size of 0 bytes (an array of
+  zero-sized elements, a GNU extension) is a block of one byte (`vlaBytes`,
+  `vla_alloc_empty_ok`; see `alloca(0)` below for why).
+* **Deallocation** (`Step.vlaFreeS`, `vlaExitS`). The end of the block
+  frees its arrays (6.2.4p7, `vla_free_ends`). A jump out of their scope
+  pushes their blocks on the continuation as a block being left
+  (`.endBlock bs k`, `vla_exit_cont`). The jump rules then free them as
+  they free a block's objects: `break` and `continue` at once
+  (`breakOut`, `continueAt`; `vla_exit_break_frees`), `goto` when it
+  leaves (`gotoLeave`), and `return` after its value is computed and
+  checked (`retInternal`, `retOut`; `vla_exit_return_scopes`), so that
+  `return a[0];` reads a live array. `vlaExitS` requires the blocks to
+  be live objects. In a well-formed program they always are, since the
+  jump is inside their scope. The premise records this so that every
+  block on the continuation stays an object.
+* **`sizeof`** (`Red.vlaSizeof`, `vmUnfold`, `vmKids`). `sizeof` of a VLA
+  type evaluates its operand's size expression (6.5.3.4p2: the result is
+  not a constant, and the operand is evaluated). Its value is the size
+  computed from the saved bounds, which are the values at the
+  declaration even if the variables in the bound expressions have
+  changed since (6.7.6.2p5: the size of a VLA type does not change
+  during its lifetime; `vla_sizeof_value`, and `vla_sizeof_saved_bound`,
+  where the bound holds 3 and `n` now 1). An operand that is evaluated
+  is a `(void)` comma before the node, which settles the operand's side
+  effects before the size is used. `sizeof` has no sequence point, so
+  `i = sizeof a[i++]` is undefined in C17 (6.5p2, 6.5.16p3) and defined
+  here: a model choice, more defined than C (*Known imprecisions*).
+* **Pointer arithmetic** (`Red.vmPtrAdd`, `vmPtrDiff`). This is
+  `ptrAdd` and `ptrDiff` with the element size computed at run time
+  (6.5.6p8, p9): bounded by the object, defined one past its end
+  (`vm_ptr_add_one_past`; only a decay or an access there is undefined),
+  undefined beyond (`vm_ptr_add_oob_ub`) and for a difference that is not a whole
+  number of elements (`vm_ptr_diff_inexact_ub`). The three operands
+  are unsequenced, so conflicting accesses in them are undefined
+  (`vm_ptr_add_conflict_ub`). With their operands evaluated, the three
+  nodes are redexes of the slice (`NodeInSlice`), so one with no step is
+  undefined, not stuck (`vm_nodes_inSlice`). Increments and compound
+  assignments of such a pointer are, from the frontend, assignments of
+  a `vmPtrAdd`, which are not one evaluation with respect to a call as
+  C requires (*Known imprecisions*; lean-c-frontend issue
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)).
+* **Parameters.** In the function's type a variably modified parameter
+  has an unspecified length `[*]` (`ArrayLen.unspecified`), and in the
+  body a variable one, whose bound the body's leading `vlaBound`
+  statements set from the parameters (`frontend_vm_param`). The outermost
+  dimension is adjusted away (6.7.6.3p7: `int a[n][m]` is
+  `int (*)[m]`). The frontend evaluates its size expression at entry
+  only if it has side effects, as an expression statement whose value is
+  discarded (6.9.1p10 evaluates it; GCC does), so it is never checked
+  positive: `int f(int n, int a[n++])` called with `n == 0` returns 1,
+  where C17 makes the zero bound undefined (6.7.6.2p5). This is more
+  defined than C, a frontend and model choice (*Known imprecisions*);
+  checking it needs the frontend to keep the evaluated bound. Type
+  compatibility (`tyCompat`, `tyCompatIn`) treats a variable or
+  unspecified length as compatible with any length (6.7.6.2p6). So a call
+  through the prototype and a definition with `int a[n][n]` match
+  (`vla_len_compat`), while two different constant lengths still do not
+  (`fixed_len_incompat`).
+* **`__builtin_alloca`** (`Step.alloca`, `allocaUB`, `Red.allocaUnfold`,
+  `IsAlloca`). The frontend knows no `alloca` and rejects the call
+  (`unsupported.builtin`). An embedder that declares it
+  (`Options.builtins`, with the declaration `allocaDecl`:
+  `void *__builtin_alloca(unsigned long)`) gets an embedder builtin
+  node, `.builtin .embedder args "__builtin_alloca"`, with its operand
+  converted to `unsigned long` (`frontend_alloca`). **Model choice:**
+  the semantics gives that node, in a unit whose `builtins` contain
+  `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
+  (GCC manual, *Other Builtins*). Every other embedder builtin stays
+  stuck (`alloca_needs_decl`). The operand is evaluated
+  (`alloca_unfolds`). The call allocates a new block of `n` bytes,
+  indeterminate, aligned to `allocaAlign = 16`, which is
+  `__BIGGEST_ALIGNMENT__` on the baseline target without AVX (GCC
+  aligns `alloca` to it). The value is a pointer to the block's first
+  byte (`alloca_allocates`). The block's lifetime ends when the function
+  returns, even if the call is in a nested block or a loop (GCC manual).
+  `Cont.addBase` adds the block to the activation's outermost block,
+  so `break`, `continue`, `goto` and the ends of inner blocks keep it
+  (`alloca_survives_break`) and the return frees it with the
+  function's other objects (`alloca_freed_on_return`). **Model
+  choice, as in the target profile** (`docs/PROFILE.md`, *`alloca`*):
+  storage allocated by `alloca` after a VLA's declaration also survives
+  leaving that VLA's scope. As a call, the builtin is a sequence point
+  (6.5.2.2p10): the result carries the operand's accesses, settled
+  (`alloca_settles`).
+* **`alloca(0)`** gives a block of its own of one byte (`vlaBytes`,
+  `alloca_zero_unique`). **Model choice:** the pointer is unique, not null,
+  with its own provenance and an address no other live object of positive
+  size has (`Mem.Consistent` lets a block of no bytes, a GNU `char z[0]`,
+  sit at the start of any object, this one included). The guarantee is
+  a distinct base, not a unique provenance for an integer round trip:
+  an object that ends exactly at the new block's address makes that
+  address also its one-past address, and `Mem.IntToPtr` may resolve the
+  two ambiguously, as for any two adjacent objects. Blocks of no bytes
+  would also let several `alloca(0)` results share one address, which
+  makes more than the two candidates `Mem.IntToPtr` resolves. GCC returns equal pointers for two
+  `alloca(0)` calls in a row; lean-cc reserves the byte. The byte is
+  indeterminate, and an access to it is defined, more than GCC
+  promises.
+* **Too large** (`Step.allocaUB`). An `alloca` that no placement can hold
+  is undefined (*Restrictions*, 1; `alloca_huge_ub`), as is one of an
+  indeterminate size (`alloca_indet_ub`). As for VLAs, the C side has no
+  other stack bound, and stack exhaustion is the target's permitted
+  fault.
+* **The stack-bound certificate is compiler side.** PLAN.md (*Finite
+  stack*) asks for a certificate bounding the stack of programs without
+  unbounded recursion whose VLAs and `alloca` sizes are bounded. The
+  certificate discharges the exhaustion case of the refinement for
+  them. It is a statement about the compiled code's frames and belongs
+  to the compiler and the target, not to the C semantics. The semantics
+  deliberately has no stack size, so it is not part of this section.
+
+Not covered, stuck:
+
+* a variable length array type name inside an expression that
+  introduces bounds (`sizeof(int[n])`, a cast to `int (*)[n]`; not a
+  typedef name such as `sizeof(Row)` for `typedef int Row[n];`, whose
+  bound the typedef's declaration saved, which is a plain `vlaSizeof`).
+  The frontend sets its bounds in a GNU statement expression it
+  synthesises, the first operand of a comma (`frontend_vla_typename`).
+  Statement expressions have no semantics yet (`vla_typename_stuck`);
+  the case follows once they do;
+* a compound literal of a variably modified type (`(int (*)[n]){ 0 }`;
+  one whose type is itself a VLA violates a constraint, C17 6.5.2.5p1,
+  and the frontend rejects it): its bounds are set in a statement
+  expression as above, and the compound literal itself is stuck, as
+  every `.compoundLit` node is (no evaluation rule yet), so it needs
+  both;
+* `++*q`, `*q += 1` and the like on an lvalue of pointer-to-VLA type
+  that is not a plain variable: the frontend saves the lvalue's address
+  in a synthesised compound literal, which has no semantics yet either;
+* `__builtin_alloca_with_align`, like any embedder builtin other than
+  `__builtin_alloca`;
+
+Excluded, wrong until the frontend is fixed:
+
+* the `sizeof` operands of VLA type that read a pointer and that the
+  frontend does not evaluate (`trivialSizeofOperand`, a syntactic
+  check): `*p`, `p[0]` and chains of them where `p` is a named pointer
+  variable read by lvalue conversion (`sizeof *p`, `sizeof p[0][0]`).
+  (A bare VLA name, `sizeof a`, is also not evaluated, which is right:
+  designating `a` reads nothing, and its size is the saved bounds'.) For
+  these the frontend gives only the size computation, although 6.5.3.4p2
+  evaluates the operand. So the semantics makes no read of `p`: no volatile event if `p` is `volatile` (an
+observable difference, 5.1.2.3p6), and no undefined behaviour if `p` is
+null, dangling or indeterminate (6.5.3.2p4). Any other operand, such as
+`*(0, p)`, is evaluated, volatile reads included;
+* a `register` VLA: `register int a[n]; a[0] = 1;` decays `a`, which
+  6.3.2.1p3 makes undefined. The frontend rejects an explicit `&a` but
+  keeps no `register` mark in `LocalVar`, so the decay is an ordinary
+  one here (as for a fixed `register` array);
+* a jump into the scope of a typedef name of variably modified type that
+  sets no bound (`typedef int Row[n]; goto l; typedef Row Alias; l:
+  ...`). C17 forbids it (6.8.6.1p1, 6.8.4.2p2: the constraint is on
+  every identifier of variably modified type), and the semantics relies
+  on the frontend's rejection. The frontend rejects jumps over the
+  declarations it marks in the AST: those that set bounds or allocate,
+  and the declarations of other variably modified objects (`vmDecl`,
+  `vmStatic`: `typedef int Row[n]; goto l; Row *p; l: ...` is rejected).
+  A typedef that sets no bound has no marker, so a jump over it is
+  accepted and runs as an ordinary jump (lean-c-frontend issue
+  [#150](https://github.com/kim-em/lean-c-frontend/issues/150)).
+
+Frontend issues are filed; until they are fixed, the intake must keep
+refusing such programs, as it refuses all VLAs.
+
+`alloca` through the libc name (a macro for `__builtin_alloca` in
+glibc's `<alloca.h>`) is the builtin once the embedder declares it.
+`IsAlloca` checks the declaration the frontend used, the first of the
+unit's embedder builtins named `__builtin_alloca`, so a unit elaborated
+with another declaration of that name first (one taking an `int`, say)
+does not get this rule.
 
 ## Calls (`CallStep`)
 
@@ -3986,7 +4274,8 @@ the one C asks for between declarations (6.2.7p2) and between a call and
 the function called (6.5.2.2p9) is compatibility (6.2.7p1):
 same integer kind (6.7.2p5), pointers to compatible types with identical
 qualifiers (6.7.6.1p2), arrays of compatible element types whose lengths
-agree when both are known (6.7.6.2p6), and functions with compatible
+agree when both are known (6.7.6.2p6; a variable length or `[*]` is
+compatible with any, *Variable length arrays and `alloca`*), and functions with compatible
 returns and, if both have prototypes, the same number of parameters,
 compatible unqualified parameter types and the same ellipsis; if only one
 has a prototype, it has no ellipsis and no parameter type that the
@@ -4269,10 +4558,11 @@ numbers here are C17's (unchanged from C11).
   the outermost bound of every array parameter (*Known imprecisions*).
   An inner bound (`int a[1][n]`) stays in the adjusted, variably
   modified type, and the frontend emits a `vlaBound` entry statement for
-  it, which the source steps do not handle: outside the supported
-  domain. The compiler's intake refuses variable length array parameters
-  and variably modified types (`profile.vla`), so no such program is
-  compiled.
+  it, which the source steps evaluate as for any VLA parameter
+  (*Variable length arrays and `alloca`*, *Parameters*): a non-positive
+  inner bound is undefined. The compiler's intake refuses variable
+  length array parameters and variably modified types (`profile.vla`),
+  so no such program is compiled.
 * **`envp`.** A third parameter `char **envp` (J.5.1, a common
   extension) is refused (`envp_main_not_booted`): it does not fall out of
   the two-parameter form, since the environment strings would need a
@@ -4518,7 +4808,9 @@ standard, listed here as PLAN.md requires (*Undefined behaviour must be
 justified*):
 
 1. **An object that no placement can hold** (block-scope object or
-   parameter): "object too large to place" (the spike's rule). Kept: such
+   parameter, variable length array, `alloca` storage): "object too
+   large to place" (the spike's rule; `Step.vlaAllocUB`, `Step.allocaUB`).
+   Nothing else bounds the stack on the C side. Kept: such
    an object has no address in any execution, and 5.2.4.1 only bounds
    what an implementation must support, so no clause covers it.
 2. **Passing or returning an indeterminate value** (`undef`, `mixed`) or
@@ -4963,20 +5255,27 @@ checked for compatibility (*Type compatibility*).
   {1};` with `extern _Alignas(4) int g[6];` in another unit passes the
   intake and the link check: a difference from C17 that reaches the
   compiler.
-* The decay of an empty flexible array member asks for one whole
-  element: for `struct S { long n; int r[]; } s;` (size 8, `r` at 8) or
-  `struct S { long n; char c; int rows[][3]; } s;` (size 16, `rows` at
-  12), `s.r` and `s.rows` have no decay step (`arrayExtent` asks the
-  element's size, 4 or 12 bytes, beyond the object), where C17
-  6.7.2.1p18 makes the member behave as an array of one element whose
-  pointer may be formed (only its access, and a pointer past it, are
-  undefined). Less defined than C, for one-dimensional members as for
-  rows; the intake refuses every structure with a flexible array member
-  (`Slice.compShallowOk`; tests/lean/StructsTests: `struct s { int n;
-  int a[]; } g;` and `struct S { long n; char c; int rows[][3]; } s;`
-  are `slice.type`). The fix is for `Red.member` to mark a
-  flexible array member's designator so that its decay asks nothing,
-  queued as its own trusted follow-up.
+* The decay of an empty flexible array member through a pointer asks
+  for one whole element. The member itself asks nothing (`decayExtent`:
+  a member of incomplete array type; `flex_member_decay_extent`,
+  `frontend_flex_and_incomplete_rows`), so for `struct S { long n; int
+  r[]; } s;` (size 8, `r` at 8) or `struct S { long n; char c; int
+  rows[][3]; } s;` (size 16, `rows` at 12), `s.r` and `s.rows` decay,
+  as C17 6.7.2.1p18 allows (the member behaves as an array of one
+  element whose pointer may be formed; only its access, and a pointer
+  past it, are undefined). But `*p` for `int (*p)[] = &s.r` is a `deref`
+  of incomplete array type, which the decay cannot tell from `*p` for
+  `int (*p)[] = &a + 1`, one past an object (which designates no array,
+  6.5.6p8), so it asks one element (`arrayExtent`) and has no step when
+  the member is empty. Less defined than C; the intake refuses every
+  structure with a flexible array member (`Slice.compShallowOk`;
+  tests/lean/StructsTests: `struct s { int n; int a[]; } g;`, `struct S
+  { long n; char c; int rows[][3]; } s;`, and the pointer decay itself,
+  `struct S { int tag; int data[]; } s; int f(void) { int (*p)[] =
+  &s.data; return *p != 0; }`, are `slice.type`), so the spurious
+  undefined behaviour is unreachable from accepted programs. The fix
+  needs a pointer value to remember that it points to a flexible array
+  member (its provenance), which no pointer value has; it is queued.
 * A conversion to a pointer to a structure or union, or to an array (of
   arrays) of them, checks no alignment: `(struct S *)((char *)&s + 1)`
   and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` with an
@@ -5036,10 +5335,10 @@ checked for compatibility (*Type compatibility*).
   an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
   resolves it to (`Resolve.amb`: the object after it), and to leave a
   pointer `Mem.norm` has already resolved (a candidate dead) as it is;
-  not to commit by the extent it checks, which can be 0 (an array whose
-  element type is outside the slice, `arrayExtent` with no `objSize`
-  for it: an array of length 0, or of arrays of an incomplete type), and
-  committing by 0 commits nothing. It needs the compiler's proof to know
+  not to commit by the extent it checks, which can be 0 (a flexible
+  array member, `decayExtent`; an array of length 0, or of fixed length
+  of rows whose size nothing gives here), and committing by 0 commits
+  nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
   ambiguous pointer.
 * A conversion from `void *` is not checked for alignment, and a pointer
@@ -5189,6 +5488,133 @@ checked for compatibility (*Type compatibility*).
   assigned to `unsigned a:8`, may store any byte). C17 makes both values
   wholly indeterminate, so neither is undefined where C is not. The
   per-bit determinacy above would give both precisely.
+* **Variable length arrays** (*Variable length arrays and `alloca`*)
+  are more defined than C17 in these places. An array type with a
+  variable length is compatible with any array type of compatible
+  elements, whatever the evaluated lengths (6.7.6.2p6 makes a mismatch
+  undefined in a context that needs the types compatible): a call or an
+  assignment between `int (*)[n]` and `int (*)[2]` with `n = 3` is not
+  checked, nor between two variable lengths, nor a pointer comparison
+  (`p == &a` for `int (*p)[n]` with `n = 2` and `int a[3]`: the frontend
+  converts `&a` to the type of `p`, so `Red.ptrEq` sees one pointee type
+  and gives equal, where 6.5.9p2 and 6.7.6.2p6 make the comparison
+  undefined; checking it needs the frontend to keep both operands'
+  types). A subtraction is checked (`SameVmSize`, `SameShape`:
+  `vmPtrDiff` asks the two pointee types' evaluated lengths to agree in
+  every dimension where both are known, so `int (*)[n][4]` with `n = 3`
+  and `int (*)[2][6]`, of one size, differ too, and so do lengths
+  behind pointers in the pointee, as in `int (*(*)[m])[n]` with `n = 3`
+  and `int (*(*)[m])[4]`, pointers to arrays of `m` pointers to rows;
+  `vm_ptr_diff_bounds_mismatch_ub`, `vm_ptr_diff_shape_mismatch_ub`,
+  `vla_shape_inner_mismatch`, `vla_shape_pointer_mismatch`). Only the
+  frontend's `vmPtrDiff` node is checked: a subtraction of pointers
+  whose pointee has a fixed size, with variable lengths only behind
+  pointers in it (`int (*(*)[2])[n]`, whose stride is the fixed size of
+  two pointers), is the ordinary `ptrDiff`, and the lengths behind the
+  pointers are not compared there.
+  Pointer arithmetic and
+  subtraction are bounded by the whole VLA object, not by the subarray
+  the operand points into (6.5.6p8, p9: in `int a[2][2][n]`,
+  `a[0] + 3` and `a[1] - a[0]` on `int (*)[n]` pointers are defined
+  here), and so is the decay of a row designator: `*p` for `int (*p)[n]
+  = a[0] + 2` is one past the inner array, which 6.5.6p8 forbids
+  dereferencing, but decays here, as a row fits at that offset in the
+  block. This is the same whole-object bounding as for the subobjects of
+  structures and character views (*Pointer operations*); a model choice.
+  It holds for a flexible array member too: for `struct S { int tag; int
+  data[]; } s = {5};`, `s.data` decays (it asks no size, *Known
+  imprecisions*), and `s.data[-1]` reads `s.tag` here, undefined in C
+  (6.5.6p8, 6.7.2.1p18); the intake refuses such structures.
+  Conversely, an array of unknown length of rows of size 0 (`int
+  (*p)[][0] = &a` for GNU's `int a[1][0]`) asks one byte at its decay,
+  so that a designator one past an object does not decay; `*p` there,
+  designating the zero-byte `a` at its start, has no step either, as the
+  two are the same address of a block with no bytes. Less defined than
+  GCC's extension, which C17 does not have (6.7.6.2p1 asks a positive
+  length); the intake refuses arrays of arrays.
+  The size expression of a parameter's outermost dimension (`int a[n]`,
+  adjusted to `int *`) is not checked positive, and the frontend
+  evaluates it only if it has side effects. A `static` in that
+  dimension (`int a[static n][n]`) is not checked either: 6.7.6.3p7
+  requires the argument to give access to at least `n` elements, and a
+  call with fewer is undefined even if the body does not use them, but
+  the adjustment drops the requirement (as it does for fixed lengths).
+  The size expressions of one full declarator (`int a[n++][n++]`) are
+  evaluated as sequenced statements, each settled before the next,
+  while C17 has a sequence point only at the end of the full declarator
+  (6.7.6p3), so two conflicting side effects in it are undefined in C
+  and defined here. The fixed order (GCC's: innermost dimension first)
+  also loses traces C allows: in `int a[f()][g()];` with positive results
+  and distinct observable events, C17 does not order the two calls
+  (they are unsequenced, and each call is indeterminately sequenced with
+  the other's evaluation), so either event may come first, while here
+  only `g`'s first is a trace. This admits fewer behaviours than C, so
+  the compiler is held to GCC's order; it is a model choice, separate
+  from the extra defined behaviour above. Likewise the `(void)` comma before a `sizeof`
+  operand of VLA type settles its side effects, so `i = sizeof a[i++]`
+  is defined here and undefined in C (6.5p2); both are model choices,
+  more defined than C. `p++`, `p--`, `p += n` and `p -= n` on a pointer
+  to a VLA are, from the frontend, an assignment of a `vmPtrAdd` to `p`:
+  a load, the addition and a store, with a call able to run between the
+  load and the store. C17 makes each one evaluation with respect to an
+  indeterminately sequenced call (6.5.2.4p2, 6.5.16.2p3, 6.5.2.2p10),
+  so here the semantics admits an extra outcome, that is, it is LESS
+  defined than C: in `(p++, 0) + (put(&p),
+  0)`, where `put` stores `a + 2` to `p` that pointed to `a[0]`, it
+  admits `p == a + 1` besides C's `a + 2` and `a + 3`. That is an extra
+  outcome of a defined program, not undefined behaviour: the semantics
+  has one more behaviour than C, so a compiled program refining it could
+  produce `a + 1`, which C forbids. The fix needs a
+  dedicated frontend node (lean-c-frontend issue
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)). The
+  compiler's intake refuses VLAs (*Restrictions of the supported domain*), so no compiled
+  program is affected. A conversion to a pointer to a VLA type checks
+  the alignment of the innermost element (`ptrAlign`, `innerAlign`;
+  `vm_ptr_conv_misaligned_ub`) when it is a scalar, of the slice or in
+  the frontend's layout (`long double`), and none when it is a
+  structure, union or enumeration, as for a pointer to one of fixed size
+  (*Structures and unions*, *Alignment checks*: `ptrAlign` has no unit,
+  so no composite or enumeration table, and an access through a member
+  checks the member's alignment). The queued conv-align change, in
+  which `Conv` takes the unit so that composite pointees get their
+  alignment, covers these VLA pointees too. An `aligned` attribute on a typedef (a
+  GCC extension: `typedef int Elem[8] __attribute__((aligned(32)));
+  typedef Elem Row[n];`, whose `_Alignof(Row)` the frontend gives as 32)
+  is kept by the frontend on the type (`Quals.align`,
+  `frontend_aligned_row`), and the VLA checks ask it at every depth: at a
+  conversion to `Row *` (`ptrAlign`, `innerAlign`) and at a decay
+  (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), except that a
+  member's decay asks the alignment of its innermost element type only,
+  without any kept `Quals.align` (`baseAlign`): its own placement, and
+  so its elements', is the structure layout's, which a packed structure
+  may place below the types' (`A a` and `A a[1]` for an aligned `A`;
+  `member_decay_layout_align`). A conversion to a
+  pointer to a type of fixed size asks `alignOf` of the type, without
+  `Quals.align` (`typedef int A __attribute__((aligned(32))); (A *)p`
+  asks 4): more defined than GCC's model, as before this change, and
+  outside the VLA rules. A VLA designator's decay asks its
+  exact size from the saved bounds (`decayExtent`, `vlaExact`;
+  `vla_decay_exact_extent`, `vla_decay_short_no_step`), and an array of
+  unknown length of VLA rows (`Row (*p)[]` for `typedef int Row[n]`)
+  asks one row's exact size (`vla_decay_incomplete_rows`). When no size
+  is known (a length `[*]` in a callee's parameter type) it falls back
+  on `arrayExtent`: one row (`rowSize`: 8
+  bytes for `int[n][2]`, in the frontend's layout for elements the slice
+  has no values of, `vla_ld_rows_extent`, `vla_enum_rows_extent`), and
+  for an array of fixed length whose rows have a run-time length
+  (`int[2][n]`) one byte, at the innermost element's alignment: enough
+  to make a designator one past the end of the object undefined
+  (`vla_rows_one_past_no_step`), not its whole size. Rows of fixed
+  length are asked in full (`int[2][3]` asks 24 bytes,
+  `fixed_rows_extent`). Every decay of an array of unknown length asks at
+  least one byte, also for rows of size 0 (`int[][0]`, a GNU extension,
+  `incomplete_zero_rows_extent`). A flexible array member (6.7.2.1p18;
+  outside the slice, *Structures and unions*) asks no size at its decay
+  (`flex_member_decay_extent`): with no room for a row it behaves as if
+  it had one element, so `int (*p)[3] = s.data;` is defined for `struct S
+  { long tag; char flag; int data[][3]; }`. The decay knows it from the
+  operand, a member of incomplete array type, which only a flexible
+  array member can be (6.7.2.1p3).
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
@@ -5336,3 +5762,20 @@ checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 `VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
 types' floating conversions at the boundaries of their ranges, in a
 compound assignment, and at the frontend.
+
+`VerifiedCC/C/SemTestsVla.lean` covers variable length arrays and
+`alloca` (*Variable length arrays and `alloca`*): bounds stored, and
+non-positive, too large and indeterminate ones undefined; exact sizes
+(wrapped products, `PTRDIFF_MAX`, the frontend's layout, unknown
+layouts stuck); the new block's size, alignment, binding and
+writability, unplaceable sizes; freeing at the block's end and on jumps
+out (`break`, `continue`, `goto` back, and `return` after its value);
+`sizeof` from the saved bounds; scaled pointer arithmetic and
+subtraction with their undefined cases; decay extents and alignment at
+conversions; compatibility of run-time lengths; and `alloca`'s
+allocation, lifetime to the function's return, size 0, unplaceable and
+indeterminate sizes and its dependence on the declaration;
+`SemTestsVlaFrontend.lean` checks the statements and nodes the frontend
+emits for them (bounds, size expressions, block locals, parameters),
+its rejection of jumps into a VLA's scope, and `__builtin_alloca` as an
+embedder builtin.

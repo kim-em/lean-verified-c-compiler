@@ -233,7 +233,7 @@ theorem one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
   intro h
   cases h with
   | arrayDecay hext hr =>
-    have : arrayExtent ctxA.L.target (ctxA.L.comps ctxA.act.unit) derefInc.ty.ty = (4, 4) := rfl
+    have : decayExtent ctxA.L ctxA.act intObj derefInc = (4, 4) := rfl
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [intObj, mem1] at hb; subst hb; exact absurd hle (by decide)

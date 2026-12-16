@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Varargs
+import CFrontend.Check.WellTyped
 import VerifiedCCSpec.C.FltCompound
 import VerifiedCCSpec.C.BitField
 
@@ -319,19 +320,60 @@ def accessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
   | some c, some al => some (c, al)
   | _, _ => none
 
+/-- The alignment of the innermost element of an array type, which is
+the array's (C11 6.2.5p20, 6.7.6.2): the slice's (`objAlign`), or the
+frontend's layout of the unit `P` for an element the slice has no values
+of (`alignOfTy`: `long double`, complex and enumerated types), and at
+least the alignment the frontend keeps on an element type at any depth
+(`Quals.align`, from an `aligned` attribute on a typedef, a GCC
+extension). -/
+def rowAlign (T : Target) (P : Program) : CType → Nat
+  | .array (.mk t q _) _ => max q.align (rowAlign T P t)
+  | t => ((objAlign T P.composites t).orElse fun _ => CFrontend.Check.alignOfTy T P t).getD 1
+  termination_by structural t => t
+
+/-- The alignment of the innermost element of an array type, without the
+alignments the frontend keeps on the element types (`Quals.align`): as
+`rowAlign`, for a designator whose placement the layout of a structure
+gives (`decayExtent`). -/
+def baseAlign (T : Target) (P : Program) : CType → Nat
+  | .array (.mk t _ _) _ => baseAlign T P t
+  | t => rowAlign T P t
+  termination_by structural t => t
+
+/-- The size of a row of an array: of an element (`objSize`, or the
+frontend's layout of the unit `P` for an element the slice has no values
+of, `sizeOfTy`: `long double[2]` is 32 bytes), or of an array of fixed
+length of such rows, at any depth (`int[2][3]` is 24 bytes); none for
+one with a run-time length. -/
+def rowSize (T : Target) (P : Program) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (rowSize T P t).map (n * ·)
+  | .array .. => none
+  | t => (objSize T P.composites t).orElse fun _ => CFrontend.Check.sizeOfTy T P t
+  termination_by structural t => t
+
 /-- The size and alignment that an array designator must have for its
-decay (`Red.arrayDecay`): those of the array type, or for an array of
-unknown length, the size of one element and the element's alignment
-(its length is unknown, but an array object has at least one element,
-C11 6.2.5p20, 6.7.6.2p1: a designator one past the end of an object, as
-`*p` for `int (*p)[] = &a + 1`, designates no array, 6.5.6p8; an element
-type outside the slice asks one byte); nothing is asked (size 0,
-alignment 1) for a type outside the slice. The elements may be
-structures or unions of the unit's table `cs`, or arrays themselves (a
-row `a[i]` of `int a[2][3]` asks the three `int`s of the row, `objSize`). -/
-def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
-  | .array (.mk t _ _) (.fixed n) => (n * (objSize T cs t).getD 0, (objAlign T cs t).getD 1)
-  | .array (.mk t _ _) _ => ((objSize T cs t).getD 1, (objAlign T cs t).getD 1)
+decay (`Red.arrayDecay`), at the alignment of the innermost element
+and of the element types' kept alignments (`rowAlign`, `Quals.align`): the size of the array type when its rows have a static
+size (`rowSize`: elements, structures or unions of the unit's table
+`cs`, or arrays of fixed length of them); for an array of variable or
+unknown length, the size of one row (its length is unknown here, but an
+array object has at least one element, C11 6.2.5p20, 6.7.6.2p1: a
+designator one past the end of an object, as `*p` for `int (*p)[] = &a +
+1`, designates no array, 6.5.6p8), and at least one byte, for rows of no
+static size or of size 0 (a GNU extension). An array of fixed length whose rows have a run-time length
+(`int[2][n]`) asks one byte (none for length 0): enough that a
+designator one past the end of the object, which designates no array,
+does not decay (docs/C-SEMANTICS.md, *Variable length arrays and
+`alloca`*). Nothing is asked (size 0) for an array of fixed length of a
+type nothing sizes, and (size 0, alignment 1) for a type that is no
+array. -/
+def arrayExtent (T : Target) (P : Program) : CType → Nat × Nat
+  | .array (.mk t q _) (.fixed n) => match rowSize T P t, t with
+    | some sz, _ => (n * sz, max q.align (rowAlign T P t))
+    | none, .array .. => (min n 1, max q.align (rowAlign T P t))
+    | none, _ => (0, (objAlign T P.composites t).getD 1)
+  | .array (.mk t q _) _ => (max ((rowSize T P t).getD 1) 1, max q.align (rowAlign T P t))
   | _ => (0, 1)
 
 /-- The bit-field member `i` of the structure or union of entry `c` of
@@ -393,7 +435,102 @@ is defined, `s.a += (s.a = 3, 4)` is not. -/
 def BFCompoundNoConflict (f₁ : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) (f₂ : Footprint) : Prop :=
   NoConflict [f₁, f₂] ∧ ¬ Conflict (bfFoot bf false b o) (f₂.filter (·.byCall = false))
 
+/-- The value held by the bound object `b` of a variable length array:
+its eight bytes, as `vlaBoundV` stores them, read as an unsigned integer
+without an access (the bound is a hidden object, and reading it here is
+no evaluation). -/
+def boundVal (m : Mem) (b : BlockId) : Option Nat := do
+  let blk ← m.blocks b
+  let bs ← (Mem.getBytes blk 0 8).mapM fun | .int v => some v | _ => none
+  pure (natOfBytes bs)
+
+/-- The exact size in bytes of an array type with variable lengths in
+the activation `a` of a function of the unit `P`: the product of the
+saved bounds and the constant lengths, and the size of the innermost
+element in the frontend's layout (`sizeOfTy`, which sizes every complete
+object type, `long double` included), computed in ℕ, without the wrap of
+the frontend's `size_t` size expression. -/
+def vlaExact (T : Target) (P : Program) (a : Act) (m : Mem) : CType → Option Nat
+  | .array (.mk e _ _) (.variable bnd) => do
+    let b ← a.locals bnd
+    let n ← boundVal m b
+    let s ← vlaExact T P a m e
+    pure (n * s)
+  | .array (.mk e _ _) (.fixed n) => (vlaExact T P a m e).map (n * ·)
+  | t => CFrontend.Check.sizeOfTy T P t
+  termination_by structural t => t
+
+
+/-- The extent a decay of the designator `e` checks in the activation
+`a` (`Red.arrayDecay`). A member of a structure of incomplete array type,
+the flexible array member (C11 6.7.2.1p3, p18), asks no size: it
+designates the array that the object it is in has room for, possibly of
+no element, and it behaves then as if it had one, so that a pointer to
+its first element may be formed; the member's start is checked by
+`Red.member`, and an access of an element by the access. For an array
+type with a run-time length, its exact size from the saved bounds
+(`vlaExact`; C11 6.3.2.1p1: the designator must designate an object of
+that size), when known, and otherwise, for an array of incomplete or
+unknown length (`[]`, a callee's `[*]` or a bound not known here) whose
+rows have a run-time length, the exact size of one row when known (an
+array object has at least one element, 6.2.5p20, 6.7.6.2p1); in both, at least one byte,
+so that a designator one past the end of an object does not decay even
+when the size is 0 (rows of no size, a GNU extension; the block of such
+an array has a byte, `vlaBytes`). Otherwise `arrayExtent`. The
+alignment is `arrayExtent`'s, and at least the one the frontend keeps on
+the designator's type (`Quals.align`, an `aligned` typedef), in every
+case, except for a member: its alignment is the one the structure's
+layout gives it (a packed structure may place it, or its elements, below
+their types' kept alignments, GCC), which `Red.member` reached at its
+offset, so it asks only the innermost element type's own alignment
+(`baseAlign`, without any `Quals.align`). -/
+def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
+  let P := L.prog a.unit
+  let t := e.ty.ty
+  let al := match e.node with
+    | .member .. => baseAlign L.target P t
+    | _ => max e.ty.quals.align (arrayExtent L.target P t).2
+  match e.node, t with
+  | .member .., .array _ .incomplete => (0, al)
+  | _, _ =>
+    if runtimeArray t then
+      match vlaExact L.target P a m t, t with
+      | some s, _ => (max s 1, al)
+      | none, .array (.mk r _ _) _ => match vlaExact L.target P a m r with
+        | some s => (max s 1, al)
+        | none => ((arrayExtent L.target P t).1, al)
+      | none, _ => ((arrayExtent L.target P t).1, al)
+    else ((arrayExtent L.target P t).1, al)
+
 /-! ### Redexes -/
+
+/-- The length of an array, evaluated in the activation `a`: a constant
+one, or the value its bound holds (`boundVal`); none for an incomplete
+or unspecified one, or a bound the activation does not have. -/
+def lenVal (a : Act) (m : Mem) : ArrayLen → Option Nat
+  | .fixed n => some n
+  | .variable bnd => (a.locals bnd).bind (boundVal m)
+  | _ => none
+
+/-- Two array types have the same evaluated lengths, dimension by
+dimension, where both are known here, also behind pointers (`int
+(*[2])[n]` against `int (*[2])[3]`; C17 6.7.6.2p6: corresponding lengths
+that evaluate to unequal values make the types' use undefined where they
+must be compatible). -/
+def SameShape (a : Act) (m : Mem) : CType → CType → Prop
+  | .array (.mk t _ _) l, .array (.mk t' _ _) l' =>
+      (∀ x y, lenVal a m l = some x → lenVal a m l' = some y → x = y) ∧ SameShape a m t t'
+  | .pointer (.mk t _ _), .pointer (.mk t' _ _) => SameShape a m t t'
+  | _, _ => True
+
+/-- The pointee types of two pointer types have the same evaluated
+lengths, dimension by dimension (`SameShape`): the subtraction of
+pointers to `int[3]` and to `int[n]` with `n = 2`, or to `int[2][6]`
+and to `int[n][4]` with `n = 3` (of one size, 48 bytes), is undefined
+(C17 6.5.6p3 asks compatible pointee types, and 6.7.6.2p6 makes the
+evaluated lengths' mismatch undefined there). -/
+def SameVmSize (X : Ctx) (m : Mem) (ta tb : CType) : Prop :=
+  ∀ qa qb, ta = .pointer qa → tb = .pointer qb → SameShape X.act m qa.ty qb.ty
 
 /-- One step of a redex. Silent; it may change memory. -/
 inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
@@ -435,11 +572,11 @@ format has no rule). -/
   element, which has the array's address. The array must be an object:
   the designator of an evaluated `*e` of array type (as in `*p` for
   `int (*p)[2]`) is not checked by any access, so the decay checks it
-  (`arrayExtent`, `Mem.Resolve`): a null, dangling, out-of-bounds or
+  (`decayExtent`, `arrayExtent`, `Mem.Resolve`): a null, dangling, out-of-bounds or
   misaligned designator is an invalid indirection (6.5.3.2p4, 6.5.6p8: a
   pointer one past the end is not the operand of an evaluated `*`).
   `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
-  | arrayDecay {e cst fe ty p fp m n al b off} : arrayExtent X.L.target (X.L.comps X.act.unit) e.ty.ty = (n, al) →
+  | arrayDecay {e cst fe ty p fp m n al b off} : decayExtent X.L X.act m e = (n, al) →
       m.Resolve (m.norm p) n al b off →
       Red X (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- Function-to-pointer decay (C11 6.3.2.1p4). -/
@@ -1048,6 +1185,51 @@ format has no rule). -/
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
 
 
+  -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable
+  -- length arrays and `alloca`*).
+  /-- Start evaluating a node of a variable length array (`vmKids`): its
+  operands, all evaluated before it, become runtime expressions. -/
+  | vmUnfold {n ty cat loc es m} : vmKids n = some es →
+      Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
+  /-- Start evaluating a call of `__builtin_alloca` in a unit elaborated
+  with its declaration (`IsAlloca`): its argument, the size, is
+  evaluated; the allocation is `Step.alloca`. -/
+  | allocaUnfold {args nm fe ty cat loc m P} : X.L.units[X.act.unit]? = some P → IsAlloca P nm →
+      Red X (.src (.mk (.builtin .embedder args nm fe) ty cat loc)) m
+        (.op (.builtin .embedder args nm fe) ty (args.toList.map .src)) m
+  /-- `sizeof` of a variable length array type (C11 6.5.3.4p2: the operand
+  is evaluated and the result is not an integer constant): the value of
+  the frontend's canonical size expression, which reads the saved bounds
+  (lean-c-frontend `docs/AST.md`, *Variably modified types*), computed in
+  `size_t`. An operand expression that is evaluated is a comma before the
+  node. -/
+  | vlaSizeof {t e ty v fp m} : Red X (.op (.vlaSizeof t e) ty [.val v fp]) m (.val v fp) m
+  /-- Pointer plus or minus an integer, on a pointer to a variable length
+  array (C11 6.5.6p8), scaled by the element size computed at run time
+  (the third operand, from the saved bounds): as `ptrAdd`, defined in the
+  object and one past its end, undefined beyond. A pointer one past the
+  end of the whole block is not dereferenced or decayed (`Mem.Resolve`,
+  `arrayExtent`); one past the end of an inner array that the block
+  extends beyond (`a[0] + 2` in `int a[2][2][n]`) may decay, as the
+  bounds are the whole object's (docs/C-SEMANTICS.md, *Known
+  imprecisions*). The stride is the computed `size_t` value, wrapped or
+  not (a model choice, docs/C-SEMANTICS.md, *Variable length arrays and
+  `alloca`*). The three operands are unsequenced. -/
+  | vmPtrAdd {a i e sub ty p n sz f₁ f₂ f₃ m p'} : NoConflict [f₁, f₂, f₃] →
+      m.PtrAdd (m.norm p) ((if sub then -n else n) * sz) p' →
+      Red X (.op (.vmPtrAdd a i e sub) ty [.val (.ptr p) f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
+        (.val (.ptr p') (f₁ ++ f₂ ++ f₃)) (m.commitAdd p ((if sub then -n else n) * sz))
+  /-- Pointer difference of pointers to a variable length array (C11
+  6.5.6p9), with the element size computed at run time: as `ptrDiff`;
+  and undefined when the two pointee types' evaluated lengths differ in
+  some dimension (`SameVmSize`, 6.5.6p3, 6.7.6.2p6). -/
+  | vmPtrDiff {a b e ty p q f₁ f₂ f₃ m m' bk k sz} {o₁ o₂ : Nat} : NoConflict [f₁, f₂, f₃] →
+      m.SameObj (m.norm p) (m.norm q) m' bk o₁ o₂ → 0 < sz → ((o₁ : Int) - o₂) % sz = 0 →
+      ty.ty = .int k → InRange X.L.target k (((o₁ : Int) - o₂) / sz) →
+      SameVmSize X m a.ty.ty b.ty.ty →
+      Red X (.op (.vmPtrDiff a b e) ty [.val (.ptr p) f₁, .val (.ptr q) f₂, .val (.int sz) f₃]) m
+        (.val (.int (((o₁ : Int) - o₂) / sz)) (f₁ ++ f₂ ++ f₃)) m'
+
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
 `bfIncDec`, `bfFCompound`, with the types `NodeInSlice` asks of their
@@ -1067,7 +1249,6 @@ inductive BFRedex (T : Target) : RExpr → Prop
   | fcompound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
       FltCompoundInSlice T op k l.ty.ty ct.ty tc fc →
       BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
-
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
@@ -1110,6 +1291,9 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .intPtrAddAssign l r _ fc, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (∃ kl, l.ty.ty = .int kl) ∧
         (fc = .pointerToInt ∨ fc = .toBool) ∧ ∃ q, r.ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f
+  -- Variable length arrays (`Red.vlaSizeof`, `Red.vmPtrAdd`,
+  -- `Red.vmPtrDiff`; with no step they are undefined).
+  | .vlaSizeof .., _ | .vmPtrAdd .., _ | .vmPtrDiff .., _ => True
   | _, _ => False
 
 /-- A redex of the slice with every operand evaluated. If it has no `Red`

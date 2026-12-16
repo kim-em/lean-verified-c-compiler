@@ -465,6 +465,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
     exact .op ⟨cat, loc, hs⟩ fun k hk' => by
       obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
       exact .src (srcT_kids hs hk e he)
+  | vmUnfold hk => exact absurd (tr_src hr) (not_srcT_vm hk)
+  | allocaUnfold => exact absurd (tr_src hr) not_srcT_embedder
   | logAndL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     split
@@ -489,6 +491,7 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
     exact .val
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/

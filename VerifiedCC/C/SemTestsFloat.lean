@@ -329,11 +329,13 @@ theorem floatConst_double (X : Ctx) (hX : X.L.target = T) (n : BitVec 64) (b : B
       cases hty
       rw [hX, e] at hf; cases hf; cases hv; rfl
     | unfold hk => simp [kidsOf] at hk
+    | vmUnfold hk => cases hk
   · cases h with
     | floatConst hty hf hv =>
       cases hty
       rw [hX, e] at hf; cases hf; cases hv
     | unfold hk => simp [kidsOf] at hk
+    | vmUnfold hk => cases hk
 
 /-- An unsequenced write and read of the same `double` object in the two
 operands of `+` are undefined (6.5p2), as for integers. -/
@@ -693,15 +695,18 @@ theorem not_fltCallOut_unit (L : Linked) (E : EnvSpec) (log : List Event) (u₀ 
 
 /-- **No undefined behaviour at a call outside the domain**: an
 expression whose redexes are all calls outside the domain
-(`FltCallOut`), with no other undefined behaviour in it, has no step to
-`.wrong`; it is stuck. Not as an operand of an `asm` block, whose
-operands may be undefined together (`Step.asmConflictUB`, `Step.asmUB`). -/
+(`FltCallOut`), with no other undefined behaviour in it (and no call of
+`__builtin_alloca`, `Step.allocaUB`), has no step to `.wrong`; it is
+stuck. Not as an operand of an `asm` block, whose operands may be
+undefined together (`Step.asmConflictUB`, `Step.asmUB`). -/
 theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
     (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
     (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target r)
     (hc : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ KidsConflict kids)
     (hout : ∀ fn args fty ty kids r' e', Plug e (.op (.call fn args fty) ty kids) r' e' →
-      FltCallOut L E log a.unit m args fty kids) :
+      FltCallOut L E log a.unit m args fty kids)
+    (hal : ∀ args nm fe ty kids r' e', Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' →
+      ∀ P, L.units[a.unit]? = some P → ¬ IsAlloca P nm) :
     ¬ Step L E log (.expr e c k a stk m) none .wrong := by
   intro h
   generalize hs : State.expr e c k a stk m = s at h
@@ -714,6 +719,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ hp)
   | call _ hcs => subst hw; cases hcs
   | asmConflictUB | asmUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | allocaUB hu hi hp _ _ => cases hs; exact hal _ _ _ _ _ _ _ hp _ hu hi
   | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
 
 /-- **No call to the environment with a `long double` result**: if

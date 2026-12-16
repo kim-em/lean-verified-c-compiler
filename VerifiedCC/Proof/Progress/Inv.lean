@@ -141,6 +141,8 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .switchCond body => GoodS P a B body
   | .asmOp .. => False
   | .initBF .. => False
+  -- Variable length arrays are outside the slice: no such context arises.
+  | .vlaBound .. | .vlaAlloc .. => False
 
 /-! ### Activations, frames and scopes -/
 

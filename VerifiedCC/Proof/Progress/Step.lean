@@ -123,6 +123,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
           · exact ⟨_, _, .initUB hca hst⟩
         | asmOp => exact hc.elim
         | initBF _ _ _ _ => exact hc.elim
+        | vlaBound | vlaAlloc => exact hc.elim
       | loc p fp =>
         cases c with
         | discard => exact ⟨_, _, .discardL⟩

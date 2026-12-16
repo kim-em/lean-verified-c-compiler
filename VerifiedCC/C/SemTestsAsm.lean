@@ -445,6 +445,8 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.2.2 (by decide)
   cases h with
+  | alloca _ _ _ hp _ => cases hp
+  | allocaUB _ _ hp _ _ => cases hp
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
@@ -846,6 +848,8 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   cases h with
+  | alloca _ _ _ hp _ => cases hp
+  | allocaUB _ _ hp _ _ => cases hp
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
@@ -904,6 +908,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl, rfl⟩ := hh; rfl
   cases h with
+  | allocaUB _ _ hp _ _ => cases hp
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
@@ -1089,6 +1094,7 @@ theorem asm_bitfield_output_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i 
   refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice] at h, ?_⟩
   intro h
   cases h
+  all_goals cases ‹vmKids _ = some _›
 
 /-- **An array of arrays is a memory operand**: `"m"(*p)` for
 `int (*p)[2][2]` has a layout (16 bytes), so the block's operands have
@@ -1369,6 +1375,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
   intro h
   cases h with
+  | allocaUB _ _ hp _ _ => cases hp
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
@@ -1666,6 +1673,8 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.1 (by decide)
   cases h with
+  | alloca _ _ _ hp _ => cases hp
+  | allocaUB _ _ hp _ _ => cases hp
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *

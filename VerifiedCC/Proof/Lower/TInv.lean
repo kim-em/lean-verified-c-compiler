@@ -67,6 +67,8 @@ def TypedC (Y : Typed.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
   | .forCond cond step body i | .forStep cond step body i => Typed.stmt Y ret (.for cond step body i) = true
   | .switchCond body => Typed.stmt Y ret body = true
   | .asmOp .. => False
+  -- Variable length arrays are outside the slice: no such context is typed.
+  | .vlaBound .. | .vlaAlloc .. => False
 
 /-- A property of the typing context of activation `a`, in its unit. -/
 def ActT (ps : List Program) (a : C.Act) (f : Typed.Ctx → QualType → Prop) : Prop :=

@@ -197,6 +197,7 @@ theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualTy
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- A byte swap or bit count at a width outside this slice's set
 (`bitWidthOk`; here a 128-bit byte swap, which the frontend never gives)
@@ -212,6 +213,7 @@ theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : 
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- A bit count at a width outside the slice's set (`.clz 16`) is stuck
 too: `kidsOf` does not unfold it, and with an evaluated operand it is not
@@ -225,6 +227,7 @@ theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : Val
   intro h
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-! ### Arrays (`int table[4]`, as in the shared two-unit fixture) -/
 

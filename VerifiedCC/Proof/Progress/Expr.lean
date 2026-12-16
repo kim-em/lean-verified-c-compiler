@@ -34,6 +34,10 @@ theorem notLv_op_of_src {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPo
     (h : NotLv (.src (.mk n ty c l))) : NotLv (.op n ty ks) := by
   cases n <;> simp_all [NotLv]
 
+/-- The nodes of variably modified types are not `kidsOf`'s (`Red.vmUnfold`). -/
+theorem kidsOf_of_vmKids {n : ExprNode} {es : List Ast.Expr} (h : vmKids n = some es) : kidsOf n = none := by
+  cases n <;> simp [vmKids, kidsOf] at h ⊢
+
 theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : GR L a r) : GR L a r' := by
   cases h with
   | unfold hk =>
@@ -51,6 +55,15 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
         · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
           exact .src (hes e he)
         · subst h; simp [kidsOf, builtinKids] at hk; subst hk; rfl
+  | vmUnfold hk =>
+    cases hr with
+    | src he =>
+      cases he with
+      | node hk' => rw [kidsOf_of_vmKids hk] at hk'; cases hk'
+      | _ => simp [vmKids] at hk
+  | allocaUnfold =>
+    cases hr with
+    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
   | logAndL =>
     cases hr with
     | op _ hseq _ =>
@@ -80,10 +93,12 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
   cases h with
   | unfold => simp only [RExpr.holes, holesL_map_src]
+  | vmUnfold | allocaUnfold => simp only [RExpr.holes, holesL_map_src]
   | logAndL => split <;> rfl
   | logOrL => split <;> rfl
   | _ => rfl
@@ -96,6 +111,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | deref => simp [NotLv] at hr
   | member => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
+  | vmUnfold => exact notLv_op_of_src hr
   | logAndL => split <;> trivial
   | logOrL => split <;> trivial
   | _ => trivial
@@ -110,6 +126,8 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | member => exact commitAdd_pres _ _ _
   | ptrDiff _ hs => exact sameObj_pres hs
   | assign _ _ _ hs => exact store_pres hs
+  | vmPtrAdd => exact commitAdd_pres _ _ _
+  | vmPtrDiff _ hs => exact sameObj_pres hs
   | overflow _ _ _ _ hs => exact store_pres hs
   | memcpy _ _ _ _ hb => exact copy_pres _ _ _ hb _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs =>
@@ -193,6 +211,13 @@ theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target r) : 
   · exact hv
 
 /-! ### `Plug` -/
+
+/-- No embedder builtin has a rule of the slice (`__builtin_alloca` is
+outside it, `Step.alloca`). -/
+theorem not_GR_embedder {args nm fe ty kids} : ¬ GR L a (.op (.builtin .embedder args nm fe) ty kids) := by
+  intro h
+  cases h with
+  | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ <;> simp [NodeInSlice, bitWidthOk] at hn
 
 theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by
   induction h with

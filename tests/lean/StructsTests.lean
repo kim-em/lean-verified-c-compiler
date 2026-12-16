@@ -119,6 +119,13 @@ def accepted (src : String) : Bool :=
 -- semantics' decay of an empty one (docs/C-SEMANTICS.md, *Known
 -- imprecisions*) is unreachable from compiled programs.
 #guard (ids? "struct S { long n; char c; int rows[][3]; } s;").map (fun l => !l.isEmpty && l.all (· == "slice.type")) == some true
+-- The decay of an empty flexible array member through a pointer (`*p` for
+-- `int (*p)[] = &s.data`), less defined in the semantics than in C
+-- (docs/C-SEMANTICS.md, *Known imprecisions*), is unreachable from compiled
+-- programs: the intake refuses the structure (`slice.type`, among the
+-- program's other refusals).
+#guard (ids? "struct S { int tag; int data[]; } s; int f(void) { int (*p)[] = &s.data; return *p != 0; }").map
+  (·.contains "slice.type") == some true
 #guard ids? "struct __attribute__((packed)) s { char c; int a; } g;" == some ["slice.type"]
 #guard (ids? "struct s { int a; } _Alignas(32) g;").map (·.all (· == "slice.align")) == some true
 -- Arrays of arrays (semantics first, PR #173): an automatic initialiser

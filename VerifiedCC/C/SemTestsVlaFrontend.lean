@@ -1,0 +1,388 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+import CFrontend.Frontend
+import Lean.Elab.Tactic
+
+/-!
+# Variable length arrays and `alloca` at the frontend boundary
+
+The C semantics' rules for variably modified types (docs/C-SEMANTICS.md,
+*Variable length arrays and `alloca`*) follow the statements and nodes
+the frontend gives for them. These tests run the pinned frontend on C
+source and check that it gives them:
+
+* `int a[n];` is a `vlaBound` of a hidden `size_t` bound, then a
+  `vlaAlloc` of `a` with the element's alignment, which `vlaAlign` raises
+  to 16; the block ends with a `vlaFree` of `a`, and a `return` out of it
+  is wrapped in a `vlaExit` of `a`; `sizeof a` is a `vlaSizeof` node
+  (`frontend_vla_stmts`); for `int a[n][3]` the allocation's size and
+  `sizeof a` are both the saved bound times 12 (`frontend_vla_sizes`);
+  `int a[f()][g()]` calls `g` first, into two saved bounds that the size
+  reads (`frontend_vla_two_bounds`);
+* a `break` out of a loop body with a variable length array is wrapped in
+  a `vlaExit` of it (`frontend_vla_break`), and a `continue` in a `for`
+  frees the body's array and not the first clause's
+  (`frontend_vla_continue`);
+* a `goto` back before the declaration is wrapped in a `vlaExit`, one
+  inside the scope is not (`frontend_vla_goto_back`); a type name
+  `sizeof(int[n])` sets its bound in a synthesised statement expression
+  (`frontend_vla_typename`); a compound literal of VLA type is rejected,
+  one of pointer-to-VLA type is not (`frontend_vla_compound_literal`);
+* a `goto` or `switch` into the scope of a variable length array is
+  rejected (C17 6.8.6.1p1, 6.8.4.2p2; `frontend_jump_into_vla`): the
+  semantics' `gotoS` and `switchV` do not check the constraint and rely
+  on this (a jump over a typedef that sets no bound is not rejected,
+  lean-c-frontend#150);
+* `__builtin_alloca` is rejected unless the embedder declares it; with
+  `allocaDecl` declared it is an embedder builtin of that name, with its
+  operand converted to `unsigned long` and a `void *` result
+  (`frontend_alloca`);
+* a variably modified parameter is `[*]` in the function's type and has a
+  variable bound in its body, whose first statement sets the bound; the
+  two types are compatible (`qtCompat`, C17 6.7.6.2p6), and indexing it is
+  a `vmPtrAdd` (`frontend_vm_param`).
+
+The checks run in the interpreter when the file is elaborated
+(`run_tac`), so a failure is an error inside the test.
+-/
+
+namespace VerifiedCC.C.SemTestsVlaFrontend
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast VerifiedCC.C
+
+/-- Parse and elaborate a C source with the options `opts`: its program,
+or the identifiers of its error diagnostics. -/
+def parseWith (opts : CFrontend.Options) (src : String) : Except (List String) Ast.Program :=
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+/-- The function `f` of a C source. -/
+def fnOf (opts : CFrontend.Options) (name src : String) : Except String (FunctionDecl × FunctionBody) :=
+  match parseWith opts src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (fun f => f.name == name && f.body.isSome) with
+    | some f => match f.body with
+      | some b => .ok (f, b)
+      | none => .error "no body"
+    | none => .error s!"no function {name}"
+
+/-- The statements of a block body. -/
+def blockOf : Stmt → Except String (Array Stmt)
+  | .block _ ss => .ok ss
+  | _ => .error "not a block"
+
+def check (b : Bool) (what : String) : Except String Unit := if b then .ok () else .error what
+
+def expectOk (r : Except String Unit) : TacticM Unit :=
+  match r with
+  | .ok () => pure ()
+  | .error e => throwError m!"{e}"
+
+def expectRejected (opts : CFrontend.Options) (src id : String) : TacticM Unit :=
+  match parseWith opts src with
+  | .error ids => unless ids.contains id do throwError m!"rejected with {ids}, want {id}"
+  | .ok _ => throwError m!"accepted, want {id}"
+
+def ulongQ : QualType := .mk (.int .ulong) {} none
+
+/-- `int a[n]`: the bound, listed among the block's objects (allocated at
+its entry, so that `vlaBoundS` has a block to write) while the array is
+not (`vlaAlloc` allocates it), the allocation with alignment 4 (16 once
+raised), the free at the block's end, the `vlaExit` around the
+`return`, and `sizeof a` a `vlaSizeof` of `a`'s type. -/
+theorem frontend_vla_stmts : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(int n) { int a[n]; a[0] = 1; return (int)sizeof a; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.vlaBound bnd _) := ss[0]? | .error "first: not a vlaBound"
+    let some (Stmt.vlaAlloc "a" _ al) := ss[1]? | .error "second: not a vlaAlloc of a"
+    check (al == 4 && vlaAlign al == 16) s!"alignment {al}"
+    -- the block allocates the bound at its entry, and not the array, which `vlaAlloc` allocates
+    let .block names _ := b.body | .error "the body is not a block"
+    check (names.contains bnd) "the block does not list the bound"
+    check (!names.contains "a") "the block lists the array"
+    let some lvB := b.locals.find? (·.name == bnd) | .error "no bound local"
+    check (lvB.type == ulongQ) "the bound is not size_t"
+    let some lvA := b.locals.find? (·.name == "a") | .error "no local a"
+    check (lvA.type.ty == .array (.mk (.int .int) {} none) (.variable bnd)) "a's type"
+    check (ss.back? == some (.vlaFree #["a"])) "last: not a vlaFree of a"
+    let some (Stmt.vlaExit #["a"] (.ret (some e))) := ss[ss.size - 2]? | .error "no vlaExit around the return"
+    let .conv .cast (.mk (.vlaSizeof t _) _ _ _) _ _ := e.node | .error "not a sizeof of a VLA"
+    check (t == lvA.type) "sizeof's type"
+  trivial
+
+/-- The canonical size expression `len * elemSize` (lean-c-frontend
+`docs/AST.md`, *Variably modified types*): a `size_t` product of the
+lvalue conversion of the bound `bnd` and the constant `sz`. -/
+def isSizeOf (bnd : String) (sz : Int) (e : Ast.Expr) : Bool :=
+  match e.node with
+  | .arith .mul _ l r _ =>
+    (match l.node with
+     | .conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ => x == bnd
+     | _ => false) &&
+    (match r.node with
+     | .intConst v => v == sz
+     | _ => false) &&
+    e.ty.ty == .int .ulong
+  | _ => false
+
+/-- `int a[n][3]`: the allocation's size and `sizeof a` are the same
+canonical expression, the saved bound times the row's 12 bytes, so the
+semantics, which evaluates them as given, computes `n * 12` from the
+bound for both (`vla_sizeof_saved_bound`, `vla_goto_back_reads_bound`). -/
+theorem frontend_vla_sizes : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(int n) { int a[n][3]; a[0][0] = 1; return (int)sizeof a; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.vlaBound bnd _) := ss[0]? | .error "first: not a vlaBound"
+    let some (Stmt.vlaAlloc "a" sz _) := ss[1]? | .error "second: not a vlaAlloc of a"
+    check (isSizeOf bnd 12 sz) s!"the allocation's size is not bound * 12: {repr sz.node}"
+    let some (Stmt.vlaExit #["a"] (.ret (some e))) := ss[ss.size - 2]? | .error "no vlaExit around the return"
+    let .conv .cast (.mk (.vlaSizeof _ so) _ _ _) _ _ := e.node | .error "not a sizeof of a VLA"
+    check (isSizeOf bnd 12 so) s!"sizeof's size is not bound * 12: {repr so.node}"
+  trivial
+
+/-- `int a[f()][g()]`: two bounds, set innermost first (GCC's order, the
+frontend's `docs/AST.md`), so `g`'s call before `f`'s, each in its own
+`vlaBound` of a distinct saved bound; the allocation's size is `f`'s
+bound times `g`'s bound times 4 (`frontend_vla_sizes` has one bound only). -/
+theorem frontend_vla_two_bounds : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "h"
+      "int f(void); int g(void); int h(void) { int a[f()][g()]; a[0][0] = 1; return a[0][0]; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.vlaBound b₁ e₁) := ss[0]? | .error "first: not a vlaBound"
+    let some (Stmt.vlaBound b₂ e₂) := ss[1]? | .error "second: not a vlaBound"
+    check (b₁ != b₂) "the two bounds share a saved bound"
+    check ((reprStr e₁).contains "VarRef.global \"g\"") "the first bound does not call g"
+    check ((reprStr e₂).contains "VarRef.global \"f\"") "the second bound does not call f"
+    let some (Stmt.vlaAlloc "a" sz _) := ss[2]? | .error "third: not a vlaAlloc of a"
+    -- `len * elemSize`: `f`'s bound times the row's size, `g`'s bound times 4
+    let .arith .mul _ l r _ := sz.node | .error "the size is not a product"
+    let .conv .lvalue (.mk (.var (.local x)) _ _ _) _ _ := l.node | .error "the length is not a bound's value"
+    check (x == b₂) "the outer length is not f's bound"
+    check (isSizeOf b₁ 4 r) s!"the row size is not g's bound times 4: {repr r.node}"
+    check (sz.ty.ty == .int .ulong) "the size is not a size_t"
+  trivial
+
+/-- `break` out of a loop body with `int b[n]` frees `b`. -/
+theorem frontend_vla_break : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(int n) { for (;;) { int b[n]; if (n) break; } return 0; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.for _ _ body _) := ss[0]? | .error "not a for"
+    let bs : Array Stmt ← blockOf body
+    check (bs.back? == some (.vlaFree #["b"])) "no vlaFree of b"
+    check (bs.any fun s => match s with
+      | .ite _ (.vlaExit #["b"] .break) .null => true
+      | _ => false) "no vlaExit around the break"
+  trivial
+
+/-- `continue` in a `for` with `int a[n]` in its first clause and `int
+b[n]` in its body frees only `b` (`vla_exit_continue_frees`): it is
+wrapped in a `vlaExit` of `b`, the body ends with a `vlaFree` of `b`, and
+the loop's own block, which holds `a`, ends with a `vlaFree` of `a`. -/
+theorem frontend_vla_continue : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f"
+      "int f(int n) { int s = 0; for (int a[n], i = 0; i < n; i += a[0]) { int b[n]; a[0] = 1; if (i) continue; s++; } return s; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some loopBlk := ss.find? (fun s => match s with | .block _ _ => true | _ => false) | .error "no loop block"
+    let ls : Array Stmt ← blockOf loopBlk
+    check (ls.any fun s => match s with | .vlaAlloc "a" _ _ => true | _ => false) "no vlaAlloc of a in the loop's block"
+    check (ls.back? == some (.vlaFree #["a"])) "the loop's block does not end with a vlaFree of a"
+    let some (Stmt.for _ (some _) body _) := ls.find? (fun s => match s with | .for .. => true | _ => false)
+      | .error "no for with a step"
+    let bs : Array Stmt ← blockOf body
+    check (bs.back? == some (.vlaFree #["b"])) "no vlaFree of b"
+    check (bs.any fun s => match s with
+      | .ite _ (.vlaExit #["b"] .continue) .null => true
+      | _ => false) "no vlaExit of b alone around the continue"
+  trivial
+
+/-- A `goto` back to a label before `int a[n]` leaves `a`'s scope and is
+wrapped in a `vlaExit` of `a`; one to a label after the declaration stays
+in the scope and is not. -/
+theorem frontend_vla_goto_back : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(int n) { l: ; int a[n]; a[0] = n; if (n--) goto l; return 0; }"
+    let ss : Array Stmt ← blockOf b.body
+    check (ss.any fun s => match s with
+      | .ite _ (.vlaExit #["a"] (.goto "l")) _ => true
+      | _ => false) "the goto back is not wrapped"
+    let (_, b) ← fnOf {} "f" "int f(int n) { int a[n]; l: a[0] = n; if (n--) goto l; return 0; }"
+    let ss : Array Stmt ← blockOf b.body
+    check (ss.any fun s => match s with
+      | .ite _ (.goto "l") _ => true
+      | _ => false) "the goto inside the scope is wrapped"
+  trivial
+
+/-- `sizeof(int[n])`: the bound is set by a statement expression the
+frontend synthesises, the first operand of a comma (`vla_typename_stuck`). -/
+theorem frontend_vla_typename : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "unsigned long f(int n) { return sizeof(int[n]); }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.ret (some e)) := ss[0]? | .error "not a return"
+    let .comma (.mk (.stmtExpr #[] #[.vlaBound _ _] none) _ _ _) (.mk (.vlaSizeof _ _) _ _ _) := e.node
+      | .error "not a comma of a statement expression and a vlaSizeof"
+  trivial
+
+/-- A `goto` or a `switch` into the scope of a variable length array is a
+constraint violation. -/
+theorem frontend_jump_into_vla : True := by
+  run_tac do
+    expectRejected {} "int f(int n) { goto l; { int a[n]; l: a[0] = 1; } return 0; }" "stmt.jump-into-vm-scope"
+    expectRejected {} "int f(int n) { switch (n) { int a[n]; case 1: return 0; } return 0; }"
+      "stmt.jump-into-vm-scope"
+  trivial
+
+/-- A compound literal whose type is a VLA is a constraint violation
+(C17 6.5.2.5p1); one of pointer-to-VLA type is accepted (and stuck in
+the semantics, docs/C-SEMANTICS.md). -/
+theorem frontend_vla_compound_literal : True := by
+  run_tac do
+    expectRejected {} "int g(int n) { int *q = (int[n]){ 0 }; return q[0]; }" "expr.compound-literal-vla"
+    expectOk do
+      let _ ← fnOf {} "g" "int g(int n) { int (*p)[n] = (int (*)[n]){ 0 }; return p == 0; }"
+  trivial
+
+/-- The operand of an array decay, under the conversions around it. -/
+partial def decayOperand (e : Ast.Expr) : Option Ast.Expr :=
+  match e.node with
+  | .conv .arrayDecay x _ _ => some x
+  | .conv _ x _ _ => decayOperand x
+  | _ => none
+
+/-- A flexible array member (`int data[]`) is a member of type
+`.array _ .incomplete`, and its decay asks no size (`decayExtent`, C17
+6.7.2.1p18), so `s->data` is defined even with no room for an element;
+`Row (*p)[]` for `typedef int Row[n]` points to an `.incomplete` array of
+VLA rows, whose decay asks one row (`vla_decay_incomplete_rows`). -/
+theorem frontend_flex_and_incomplete_rows : True := by
+  run_tac expectOk do
+    let src := "struct S { int tag; int data[]; }; int *f(struct S *s) { return s->data; }"
+    let p ← match parseWith {} src with
+      | .ok p => pure p
+      | .error ids => .error s!"rejected: {ids}"
+    let (fd, b) ← fnOf {} "f" src
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.ret (some e)) := ss[0]? | .error "not a return"
+    let some x := decayOperand e | .error "no decay"
+    let .member .. := x.node | .error "the decay's operand is no member"
+    let .array _ .incomplete := x.ty.ty | .error "the member is not of incomplete array type"
+    let a : Act := { unit := 0, fn := fd, body := b, locals := fun _ => none, va := none }
+    check (decayExtent { target := Target.x86_64_linux, units := [p] } a Mem.empty x == (0, 4))
+      "the flexible member's decay asks a size"
+    let (_, b) ← fnOf {} "g" "int g(int n) { typedef int Row[n]; Row (*p)[] = 0; return p == 0; }"
+    let some lv := b.locals.find? (·.name == "p") | .error "no local p"
+    let .pointer (.mk (.array (.mk (.array _ (.variable _)) _ _) .incomplete) _ _) := lv.type.ty
+      | .error s!"p's type: {repr lv.type.ty}"
+  trivial
+
+/-- The `vmPtrDiff` under conversions: its operands and element size. -/
+partial def findPtrDiff (e : Ast.Expr) : Option (Ast.Expr × Ast.Expr × Ast.Expr) :=
+  match e.node with
+  | .vmPtrDiff a b sz => some (a, b, sz)
+  | .conv _ x _ _ => findPtrDiff x
+  | _ => none
+
+/-- `&a[0] - &a[2]` for `int a[3][n]`: a `vmPtrDiff` whose left operand
+is the row of index 0 and right the row of index 2, its element size the
+saved bound times 4 (`vm_ptr_diff_negative` gives -2). -/
+theorem frontend_vm_ptr_diff : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "long f(int n) { int a[3][n]; return &a[0] - &a[2]; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.vlaBound bnd _) := ss[0]? | .error "first: not a vlaBound"
+    let some (Stmt.vlaExit _ (.ret (some e))) := ss[ss.size - 2]? | .error "no vlaExit around the return"
+    let some (l, r, sz) := findPtrDiff e | .error s!"no vmPtrDiff: {repr e.node}"
+    check ((reprStr l).contains "intConst 0" && !(reprStr l).contains "intConst 2") "the left operand is not a[0]"
+    check ((reprStr r).contains "intConst 2") "the right operand is not a[2]"
+    check (isSizeOf bnd 4 sz) s!"the element size is not bound * 4: {repr sz.node}"
+  trivial
+
+/-- `typedef int Elem[8] __attribute__((aligned(32))); typedef Elem
+Row[n];`: the frontend keeps the alignment on the element type of `Row`
+(`Quals.align`), which `ptrAlign` asks (`vm_ptr_align_typedef`). -/
+theorem frontend_aligned_row : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" ("typedef int Elem[8] __attribute__((aligned(32)));\n" ++
+      "int f(int n) { typedef Elem Row[n]; Row *p = 0; return p == 0; }")
+    let some lv := b.locals.find? (·.name == "p") | .error "no local p"
+    let .pointer row := lv.type.ty | .error "p is no pointer"
+    let .array (.mk (.array _ (.fixed 8)) q _) (.variable _) := row.ty | .error s!"Row's type: {repr row.ty}"
+    check (q.align == 32) s!"the element's alignment: {q.align}"
+    check (ptrAlign Target.x86_64_linux row == 32) "ptrAlign"
+  trivial
+
+/-- `__builtin_alloca`: rejected without its declaration; with it, an
+embedder builtin of its name, of type `void *`, with one operand of type
+`unsigned long`. -/
+theorem frontend_alloca : True := by
+  run_tac do
+    let src := "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
+    expectRejected {} src "unsupported.builtin"
+    expectOk do
+      let (_, b) ← fnOf { builtins := #[allocaDecl] } "f" src
+      let ss : Array Stmt ← blockOf b.body
+      let some (Stmt.init "p" steps) := ss[0]? | .error "not the init of p"
+      let some (InitStep.store _ e) := steps[0]? | .error "not a store"
+      let .builtin .embedder args nm _ := e.node | .error "not an embedder builtin"
+      check (nm == allocaName) s!"name {nm}"
+      check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) "result type"
+      check (args.map (·.ty) == #[ulongQ]) "operand type"
+  trivial
+
+/-- A caller and a callee with `int a[n][n]` as a parameter. -/
+def paramSrc : String :=
+  "int sum(int n, int a[n][n]);\n" ++
+  "int sum(int n, int a[n][n]) { return a[1][0]; }\n" ++
+  "int g(int n) { int b[n][n]; b[1][0] = 5; return sum(n, b); }"
+
+/-- `int a[n][n]` as a parameter: `int (*)[*]` in the function's type,
+`int (*)[__vla_bound.N]` in its body, which sets the bound first from the
+parameter `n`; compatible; `a[1]` scales by the row's run-time size (a
+`vmPtrAdd`, its element size reading the bound). The call in `g` passes
+`b`, of type `int (*)[__vla_bound.M]`: the definition's type is
+compatible with the call's (`Linked.CompatTy` within one unit, which is
+`tyCompat` without composites), and each argument's type, converted to the
+prototype's `int (*)[*]`, with the definition's incoming parameter type,
+as `CallStep.internal`'s `ArgsOK` checks (6.5.2.2p6, p9, 6.7.6.2p6;
+`vla_param_args_ok`). -/
+theorem frontend_vm_param : True := by
+  run_tac expectOk do
+    let (f, b) ← fnOf {} "sum" paramSrc
+    let some pt := f.type.params[1]? | .error "no second parameter type"
+    let some pv := b.params[1]? | .error "no second parameter"
+    let row := QualType.mk (.int .int) {} none
+    check (pt == .mk (.pointer (.mk (.array row .unspecified) {} none)) {} none) "prototype type"
+    let .pointer (.mk (.array _ (.variable bnd)) _ _) := pv.var.type.ty | .error "body type"
+    check (qtCompat pt pv.var.type) "not compatible"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.vlaBound bnd' e) := ss[0]? | .error "first: not a vlaBound"
+    check (bnd == bnd') "another bound"
+    check ((reprStr e).contains "VarRef.local \"n\"") "the bound is not read from n"
+    check (((reprStr b.body).splitOn "vmPtrAdd").length == 2) "not one vmPtrAdd"
+    check ((reprStr b.body).contains s!"VarRef.local \"{bnd}\"") "the row size does not read the bound"
+    let (_, gb) ← fnOf {} "g" paramSrc
+    let gs : Array Stmt ← blockOf gb.body
+    let some (Stmt.vlaExit _ (.ret (some r))) := gs.back? >>= fun _ => gs[gs.size - 2]?
+      | .error "no vlaExit around the return in g"
+    let .call _ args fty := r.node | .error "not a call"
+    check (funCompat f.type fty) "the definition's type is not compatible with the call's"
+    check (args.size == 2 && (fty.params.zip args.toList).all fun (q, x) => tyCompat x.ty.ty q.ty)
+      "an argument's type is not compatible with its parameter's in the call's type"
+    -- `CallStep.internal`'s `ArgsOK`: against the definition's parameters as it receives them
+    check (b.params.size == 2 && (b.params.toList.zip args.toList).all fun (q, x) => tyCompat x.ty.ty q.incoming.ty)
+      "an argument's type is not compatible with the definition's incoming parameter type"
+    check (args.toList.any fun x => x.ty == pt) "the argument is not converted to the prototype's int (*)[*]"
+  trivial
+
+end VerifiedCC.C.SemTestsVlaFrontend

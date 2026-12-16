@@ -62,6 +62,19 @@ theorem builtinKids_eq {b : Builtin} {args : Array Ast.Expr} {es : List Ast.Expr
     (h : C.builtinKids b args = some es) : es = args.toList := by
   cases b <;> simp [C.builtinKids] at h <;> first | exact h.symm | exact h.2.symm
 
+/-- No node of a variably modified type is typed (they are outside the
+slice, `Red.vmUnfold`). -/
+theorem not_srcT_vm {Y : Typed.Ctx} {n ty c l es} (hk : C.vmKids n = some es) : ¬ SrcT Y (.mk n ty c l) := by
+  cases n <;> simp [C.vmKids] at hk <;> simp [SrcT, Typed.expr, Typed.node', Typed.lvalue, Typed.callee]
+
+/-- No embedder builtin is typed (`__builtin_alloca` is outside the slice,
+`Red.allocaUnfold`). -/
+theorem not_srcT_embedder {Y : Typed.Ctx} {args nm fe ty c l} :
+    ¬ SrcT Y (.mk (.builtin .embedder args nm fe) ty c l) := by
+  rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩ <;>
+    simp [SrcT, Typed.expr, Typed.node', Typed.lvalue, Typed.callee, Typed.bitBuiltinOk,
+      show (Builtin.embedder == Builtin.unreachable) = false from rfl, show (Builtin.embedder == Builtin.trap) = false from rfl]
+
 /-- The operands of a typed node are typed. -/
 theorem srcT_kids {Y : Typed.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk : C.kidsOf n = some es) :
     ∀ e ∈ es, SrcT Y e := by

@@ -719,6 +719,7 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
     · cases hr
   | call _ hc =>
     cases hc <;> rcases popSeqE_pos ‹Plug _ _ _ _› with h | h | h | h | h <;> cases h
+  | alloca _ hP hA _ _ => cases hP; exact absurd hA.2 (by simp [unitA])
 
 /-- `x += (x = 3) + __builtin_popcount(15u)`: as with a call
 (`sibling_before_call_ub`), the builtin's value does not settle an

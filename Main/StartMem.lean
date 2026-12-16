@@ -99,10 +99,11 @@ theorem sizeOf_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (
       rename_i a b
       obtain ⟨⟨-, hc⟩, hk⟩ := h
       have hab : a = b := by
-        rcases hk with (hk | hk) | hk
+        rcases hk with (((hk | hk) | hk) | hk) | hk
         · exact arrayLen_beq hk
         · simp only [BEq.beq, instBEqArrayLen.beq] at hk; cases hk
         · simp only [BEq.beq, instBEqArrayLen.beq] at hk; cases hk
+        all_goals cases hk
       obtain ⟨x, hx, rfl⟩ := hn; obtain ⟨y, hy, rfl⟩ := hn'
       rw [scalarSize_compat hc hx hy, hab]
     | _ => simp [tyCompatIn] at h

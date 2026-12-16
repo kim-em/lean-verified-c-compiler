@@ -240,6 +240,8 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | member => exact funBack_commitAdd _ _ _
   | ptrDiff _ hs => exact funBack_sameObj hs
   | assign _ _ _ hs _ => exact funBack_store hs
+  | vmPtrAdd => exact funBack_commitAdd _ _ _
+  | vmPtrDiff _ hs => exact funBack_sameObj hs
   | overflow _ _ _ _ hs => exact funBack_store hs
   | memcpy _ _ _ _ hb =>
     exact ((funBack_commit _ _ _).trans (funBack_commit _ _ _)).trans
@@ -488,6 +490,22 @@ theorem ScopeObjs.leave {m : Mem} {bs rest : List BlockId} (h : ScopeObjs m (bs 
     ScopeObjs (m.freeAll bs') rest :=
   (h.sub fun _ hb => List.mem_append_right _ hb).back (funBack_freeAll bs' m)
 
+/-- The scopes after an `alloca` adds its block to the outermost frame. -/
+theorem mem_scopes_addBase {b x : BlockId} {k : Cont} (h : x ∈ (k.addBase b).scopes) : x ∈ k.scopes ∨ x = b := by
+  induction k with
+  | stop => simp [Cont.addBase, Cont.scopes] at h
+  | endBlock bs k ih =>
+    cases k with
+    | stop => simpa [Cont.addBase, Cont.scopes] using h
+    | _ =>
+      simp only [Cont.addBase, Cont.scopes, List.mem_append] at h ih ⊢
+      rcases h with h | h
+      · exact .inl (.inl h)
+      · rcases ih h with h | h
+        · exact .inl (.inr h)
+        · exact .inr h
+  | _ => rename_i ih; simp only [Cont.addBase, Cont.scopes] at h ⊢; exact ih h
+
 variable {L : Linked} {E : EnvSpec} {log : List Event}
 
 /-- Entering a variadic function (`CallStep.internalVa`): the parameters'
@@ -614,6 +632,22 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     obtain ⟨hb, new, hsc, hn⟩ := enter_objs hen
     rw [hsc, List.append_assoc]
     exact hn.append (by simpa [Cont.scopes] using hs.back hb)
+  | vlaBoundV _ _ _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
+  | vlaAllocV => exact ScopeObjs.back hs (funBack_alloc _ _ _ _ _)
+  | vlaFreeS => exact ScopeObjs.back hs (funBack_freeAll _ _)
+  | vlaExitS _ hl =>
+    simp only [StateObjs, Cont.scopes, List.append_assoc] at hs ⊢
+    refine ScopeObjs.append (fun b hb blk hblk => ?_) hs
+    obtain ⟨blk', h₁, -, h₂⟩ := hl b hb
+    rw [h₁] at hblk; cases hblk; exact h₂
+  | alloca =>
+    simp only [StateObjs] at hs ⊢
+    intro x hx blk hblk
+    rcases List.mem_append.1 hx with hx | hx
+    · rcases mem_scopes_addBase hx with hx | rfl
+      · exact (hs.back (funBack_alloc _ _ _ true .unit)) x (List.mem_append_left _ hx) blk hblk
+      · rw [alloc_blocks, ite_eq_left (by simp)] at hblk; cases hblk; rfl
+    · exact (hs.back (funBack_alloc _ _ _ true .unit)) x (List.mem_append_right _ hx) blk hblk
   | _ => first | trivial | exact hs | (simpa [StateObjs, Cont.scopes] using hs)
 
 end VerifiedCC.Proof.Lower
