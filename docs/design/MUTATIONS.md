@@ -56,8 +56,12 @@ replaces a short distinctive piece of text in one definition, runs
   `tests/mutation_check_test.py`, which checks every mutation's hunks,
   the repository's against the checkout and a package's against its
   Git blob at the manifest's pin, so without a build and without
-  fetching (`GIT_NO_LAZY_FETCH`, Git 2.45 or later; with an older Git no
-  package file is read); a package with no checkout, as in a fresh
+  fetching (`GIT_NO_LAZY_FETCH`, Git 2.45 or later; with Git 2.25 to
+  2.44 no package file is read, but each package's metadata is still
+  checked without reading an object: its `.git`, its object format, the
+  pin as a full object ID of that format, the refs that could collide
+  with it; Git 2.24 or older cannot run the check, and every package
+  fails); a package with no checkout, as in a fresh
   clone, is skipped and named on the PASS line (merge CI builds first,
   so it has one); any other failure to read the pinned file (a missing
   object, a checkout that is no Git repository) fails, with Git's

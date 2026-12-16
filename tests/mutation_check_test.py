@@ -596,7 +596,10 @@ try:
                                  env=mc.git_env())
     # The fixture's Git ignores the user's and the system's configuration
     # (a signing or hook setting there must not break the suite).
-    genv = dict(mc.git_env(), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    # SHA-1 fixtures and the files ref backend, whatever the defaults (a
+    # Git without either setting ignores it).
+    genv = dict(mc.git_env(), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                GIT_DEFAULT_HASH="sha1", GIT_DEFAULT_REF_FORMAT="files")
     pk = os.path.join(hdir, ".lake", "packages")
     prepo = os.path.join(pk, "R")
     os.makedirs(prepo)
@@ -685,10 +688,9 @@ try:
         os.makedirs(os.path.join(pk, "E", ".git"))
         # A checkout whose packed-refs Git rejects.
         prc = os.path.join(pk, "PR")
-        # The files ref backend (a packed-refs file), whatever the default;
-        # a Git without reftable ignores the variable. Ambiguity warnings
-        # are off in its configuration; the probe turns them on.
-        subprocess.run(["git", "init", "-q", prc], check=True, env=dict(genv, GIT_DEFAULT_REF_FORMAT="files"))
+        # A packed-refs file (genv: the files ref backend). Ambiguity
+        # warnings are off in its configuration; the probe turns them on.
+        subprocess.run(["git", "init", "-q", prc], check=True, env=genv)
         g(prc, "config", "core.warnAmbiguousRefs", "false")
         g(prc, "commit", "-q", "--allow-empty", "-m", "pin")
         prrev = g(prc, "rev-parse", "HEAD")
@@ -703,10 +705,24 @@ try:
         oerrs = mc.hunk_errors(hdir, [pm("old-pin", ".lake/packages/R/A.lean")],
                                source=mc.pinned_source(dict(pins, R="a" * 64), osk, set()))
         pin_refused = pin_refused and any("not a full sha1 object ID" in e for e in oerrs) and not osk
-        # Upper-case digits are a full object ID.
-        mc.hunk_errors(hdir, [pm("old-r", ".lake/packages/R/A.lean")],
-                       source=mc.pinned_source(dict(pins, R=rev.upper()), osk, set()))
-        pin_refused = pin_refused and "Git older" in osk.get(".lake/packages/R/A.lean", "")
+        # Upper-case digits are a full object ID. Every Git call on this
+        # path is a metadata probe (rev-parse), never an object read.
+        calls = []
+        real_run = mc.subprocess.run
+
+        def logged_run(cmd, *a, **k):
+            calls.append(list(cmd))
+            return real_run(cmd, *a, **k)
+        mc.subprocess.run = logged_run
+        try:
+            mc.hunk_errors(hdir, [pm("old-r", ".lake/packages/R/A.lean")],
+                           source=mc.pinned_source(dict(pins, R=rev.upper()), osk, set()))
+        finally:
+            mc.subprocess.run = real_run
+        subcmds = [next(a for a in c[1:] if not a.startswith("-") and "=" not in a and "/" not in a)
+                   for c in calls if c[0] == "git"]
+        pin_refused = (pin_refused and "Git older" in osk.get(".lake/packages/R/A.lean", "")
+                       and subcmds and set(subcmds) == {"rev-parse"})
         osk.clear()
         oerrs = mc.hunk_errors(hdir, [pm("old-nogit", ".lake/packages/N/X.lean"),
                                       pm("old-broken", ".lake/packages/E/X.lean"),
@@ -716,7 +732,7 @@ try:
     finally:
         mc.git_no_fetch_ok = real_ok
     check("pinned_source: with an old Git, a pin that is no full object ID of the checkout's format is refused "
-          "(upper-case digits accepted)", pin_refused)
+          "(upper-case digits accepted; only rev-parse probes run)", pin_refused)
     check("pinned_source: with an old Git, no .git, a broken one or corrupt packed-refs still fails, a checkout is skipped",
           any(e.startswith("old-nogit:") and "not a Git checkout" in e for e in oerrs)
           and any(e.startswith("old-broken:") and "rev-parse" in e for e in oerrs)
