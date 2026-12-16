@@ -60,9 +60,10 @@ which the semantics without attributes checks.
   internal copy under a fresh name (`LinkChoice.copy`), and each direct
   call of the function in its unit calls the copy or the external
   definition, as the choice says, per call position
-  (`LinkChoice.inlineAt`). A variadic inline-only definition is never
-  called (so `__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`,
-  which only occur in such definitions, are never evaluated). An inline
+  (`LinkChoice.inlineAt`). An inline-only definition that uses
+  `__builtin_va_arg_pack` or `__builtin_va_arg_pack_len` is never called
+  (so those builtins are never evaluated); a variadic one without them
+  is called as any other. An inline
   definition that breaks 6.7.4p3 (it refers to an identifier with
   internal linkage or defines a modifiable static object, used or not)
   is refused, and so is one without a prototype. Only direct calls may
@@ -357,11 +358,89 @@ def Linked.funAliasDef (L : Linked) (s : String) : Bool :=
 def Linked.nullSym (LE : LinkEnv) (L : Linked) (s : String) : Bool :=
   LE.undefined s && !LE.overrides s && !L.anyDef s
 
+mutual
+/-- An expression uses `__builtin_va_arg_pack()` or
+`__builtin_va_arg_pack_len()` (`Builtin.vaArgPack`, `vaArgPackLen`). -/
+def exprPacks : Ast.Expr → Bool
+  | .mk n _ _ _ => nodePacks n
+
+def nodePacks : ExprNode → Bool
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => exprPacks e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+      exprPacks a || exprPacks b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+      exprPacks a || exprPacks b || exprPacks c
+  | .call f args _ => exprPacks f || exprArrPacks args
+  | .builtin .vaArgPack _ _ _ | .builtin .vaArgPackLen _ _ _ => true
+  | .builtin _ args _ _ => exprArrPacks args
+  | .compoundLit _ steps => stepArrPacks steps
+  | .stmtExpr _ body v => stmtArrPacks body || optPacks v
+  | _ => false
+
+def exprArrPacks : Array Ast.Expr → Bool
+  | ⟨es⟩ => exprListPacks es
+
+def exprListPacks : List Ast.Expr → Bool
+  | [] => false
+  | e :: es => exprPacks e || exprListPacks es
+
+def optPacks : Option Ast.Expr → Bool
+  | none => false
+  | some e => exprPacks e
+
+def stepArrPacks : Array InitStep → Bool
+  | ⟨st⟩ => stepListPacks st
+
+def stepListPacks : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => exprPacks e || stepListPacks st
+  | _ :: st => stepListPacks st
+
+/-- A statement uses `__builtin_va_arg_pack()` or
+`__builtin_va_arg_pack_len()`. -/
+def stmtPacks : Stmt → Bool
+  | .expr e => exprPacks e
+  | .init _ steps => stepArrPacks steps
+  | .block _ body => stmtArrPacks body
+  | .ite c t e => exprPacks c || stmtPacks t || stmtPacks e
+  | .while c b | .switch c b => exprPacks c || stmtPacks b
+  | .doWhile b c => stmtPacks b || exprPacks c
+  | .for c st b _ => optPacks c || optPacks st || stmtPacks b
+  | .case _ _ b | .default b | .label _ b => stmtPacks b
+  | .ret e => optPacks e
+  | .vlaBound _ e | .vlaAlloc _ e _ => exprPacks e
+  | .vlaExit _ j => stmtPacks j
+  | .asm _ outs ins => exprArrPacks outs || exprArrPacks ins
+  | _ => false
+
+def stmtArrPacks : Array Stmt → Bool
+  | ⟨ss⟩ => stmtListPacks ss
+
+def stmtListPacks : List Stmt → Bool
+  | [] => false
+  | st :: ss => stmtPacks st || stmtListPacks ss
+end
+
+/-- The definition `g` uses `__builtin_va_arg_pack()` or
+`__builtin_va_arg_pack_len()` in its body. -/
+def usesVaPack (g : FunctionDecl) : Bool :=
+  match g.body with
+  | some b => stmtPacks b.body
+  | none => false
+
 /-- Unit `P` has an inline-only definition of `f` that a call may use:
-one that is not variadic (a variadic one, where `__builtin_va_arg_pack`
-may occur, is never used: every call uses the external definition). -/
+one whose body uses neither `__builtin_va_arg_pack()` nor
+`__builtin_va_arg_pack_len()` (`usesVaPack`). Those stand for the
+variadic arguments of the call being inlined, which a call of the copy
+does not have, so a definition with them is never used: every call uses
+the external definition, as GCC does when it does not inline. A
+variadic one without them is used as any other (`CallStep.internalVa`). -/
 def inlineUsable (P : Program) (f : String) : Bool :=
-  P.functions.toList.any fun g => g.symbol == f && g.definition == .inlineOnly && !g.type.variadic
+  P.functions.toList.any fun g => g.symbol == f && g.definition == .inlineOnly && !usesVaPack g
 
 /-- A scalar of a typed static initialiser that may refer to a null
 symbol: `&w`, the decay of an undefined weak function or array
@@ -425,11 +504,11 @@ def callMark : RefMap := ⟨id, fun _ => false, fun _ f => some (f ++ "()")⟩
 definition's) calls `f` directly (`directCallee`, the calls whose callee
 a resolution may make a copy, `Linked.refMap`), not through a pointer: a
 reference to `f` that is no direct call (`p = f`) is not one. The body
-of a variadic inline-only definition is not counted: no call uses it
-(`inlineUsable`), so its calls never run. -/
+of an inline-only definition that uses `__builtin_va_arg_pack` is not
+counted: no call uses it (`inlineUsable`), so its calls never run. -/
 def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
   P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs &&
-    !(g.definition == .inlineOnly && g.type.variadic) && match g.body with
+    !(g.definition == .inlineOnly && usesVaPack g) && match g.body with
     | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
     | none => false
 
@@ -959,6 +1038,14 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   copyInj : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, ∀ f' ∈ P.functions.toList,
     f.definition = .inlineOnly → f'.definition = .inlineOnly → ch.copy u f.symbol = ch.copy u f'.symbol →
     f.symbol = f'.symbol
+  /-- No entity has a symbol that begins with `.` (an assembler name such
+  as `__asm__(".text")`): GNU as predefines section symbols (`.text`,
+  `.data`, `.bss`) and keeps `.L` names local, so such a symbol may
+  collide with one the AST does not show, which resolution could then
+  erase (an alias named `.text`) (**model restriction**; units with
+  nothing to resolve are as without attributes). -/
+  dotSyms : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, (g.symbol.front == '.') = false) ∧
+    ∀ f ∈ P.functions.toList, (f.symbol.front == '.') = false
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1160,6 +1247,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
   · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro u P hP f hf' _ _ hi; exact absurd hi (hf P (hu u P hP) f hf').2
+  · intro hn; rw [h0] at hn; cases hn
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined

@@ -27,8 +27,8 @@ the forms resolution relies on and its results on them:
   reference in `sizeof`, or in a parameter's array bound, is erased,
   and not seen;
 * `frontend_va_arg_pack_variadic`: `__builtin_va_arg_pack` is accepted
-  only in a variadic inline-only definition, which resolution never
-  calls (`inlineUsable`);
+  only in a variadic inline-only definition, which resolution then never
+  calls (`inlineUsable`); a variadic one without it is called;
 * `frontend_weak_override`: a weak definition and a strong one in two
   units resolve to the strong one;
 * `frontend_weak_inline`: the frontend records `weak` on an external
@@ -140,6 +140,9 @@ theorem frontend_va_arg_pack_variadic : True := by
       { return f(a, __builtin_va_arg_pack()); } int h(void) { return g(1, 2); }")
     check "variadic inline-only" ((fun? p "g").any fun f => f.definition == .inlineOnly && f.type.variadic)
     check "never used" (!inlineUsable p "g")
+    -- A variadic inline-only definition without the builtins is used.
+    let p ← parseOk "inline int v(int n, ...) { return 1; } int h(void) { return v(1, 2); }"
+    check "variadic without pack: usable" ((fun? p "v").any (·.type.variadic) && inlineUsable p "v")
     match parse ("int f(int, ...); " ++ kE ++ " inline __attribute__((gnu_inline)) int g(int a)
       { return f(a, __builtin_va_arg_pack()); }") with
     | .ok _ => throwError "va_arg_pack accepted in a non-variadic function"

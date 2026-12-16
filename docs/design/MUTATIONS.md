@@ -2830,7 +2830,7 @@ not look at other declarations).
 | `la-alias-dup` | C/LinkAttrs | Linked.AliasOK: an alias may meet another strong definition of its symbol | C/SemTestsLinkAttrs `alias_dup_refused` | not measured |
 | `la-inline-decl` | C/LinkAttrs | Linked.resolveFun: an inline-only definition stays a definition | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
 | `la-inline-choice` | C/LinkAttrs | Linked.refMap: every call uses the inline definition, whatever the choice | C/SemTestsLinkAttrs `inline_external_called` | not measured |
-| `la-inline-variadic` | C/LinkAttrs | inlineUsable: a variadic inline-only definition may be called | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
+| `la-inline-variadic` | C/LinkAttrs | inlineUsable: an inline-only definition using __builtin_va_arg_pack may be called | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
 | `la-inline-internal` | C/LinkAttrs | inlineCopy: the copy has external linkage | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
 | `la-inline-static-ref` | C/LinkAttrs | InlineRefsOK: an inline definition may refer to an identifier with internal linkage | C/SemTestsLinkAttrs `inline_static_ref_refused` | not measured |
 | `la-inline-static-mod` | C/LinkAttrs | InlineRefsOK: an inline definition may define a modifiable static object | C/SemTestsLinkAttrs `inline_static_modifiable_refused` | not measured |
@@ -2902,7 +2902,7 @@ not look at other declarations).
 | `la-block-obj` | C/LinkAttrs | ResolveOK.blockAttrs: an object with a block-scope declaration may have a section | C/SemTestsLinkAttrs `block_attrs_refused` | not measured |
 | `la-block-fun` | C/LinkAttrs | ResolveOK.blockAttrs: a function with a block-scope declaration may be an alias | C/SemTestsLinkAttrs `block_attrs_refused` | not measured |
 | `la-section-syms` | C/LinkAttrs | ResolveOK.sectionSyms: an object of a unit may have the name of one of its sections | C/SemTestsLinkAttrs `section_sym_refused` | not measured |
-| `la-called-variadic` | C/LinkAttrs | Linked.directlyCalled: a variadic inline-only body's calls count | C/SemTestsLinkAttrs `variadic_inline_not_caller` | not measured |
+| `la-called-variadic` | C/LinkAttrs | Linked.directlyCalled: the calls of an inline-only body using __builtin_va_arg_pack count | C/SemTestsLinkAttrs `variadic_inline_not_caller` | not measured |
 | `la-null-ptr-int` | C/LinkAttrs | nullInitOK: a conversion of &w to an integer is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-null-fun-deref` | C/LinkAttrs | nullInitOK: the decay of *f is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-bound-defined` | C/LinkAttrs | Linked.boundRef: a bound name that a unit defines is the linker's bound | C/SemTestsLinkAttrs `bound_defined_not_ref` | not measured |
@@ -2910,6 +2910,9 @@ not look at other declarations).
 | `la-null-conv-ptr` | C/LinkAttrs | nullInitOK: a pointer-to-pointer conversion of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-null-conv-cast` | C/LinkAttrs | nullInitOK: a same-type cast of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-section-merge` | C/LinkAttrs | sectionOK: an object may be placed in a mergeable .rodata.str or .rodata.cst section | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-pack-len` | C/LinkAttrs | nodePacks: __builtin_va_arg_pack_len() is not a use of the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
+| `la-pack-variadic` | C/LinkAttrs | inlineUsable: every variadic inline-only definition counts as using the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
+| `la-dot-syms` | C/LinkAttrs | ResolveOK.dotSyms: a function's symbol may begin with '.' | C/SemTestsLinkAttrs `dot_sym_refused` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

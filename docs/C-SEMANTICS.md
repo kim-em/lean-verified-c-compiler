@@ -4740,6 +4740,13 @@ another unit's `int s = 7;`), and a definition of `s` in that unit does
 not assemble. Every entity of that symbol in the unit is refused, used
 or not (**model restriction**).
 
+In a unit with attributes or inline-only definitions, no entity may
+have a symbol that begins with `.` (`ResolveOK.dotSyms`,
+`dot_sym_refused`): GNU as predefines the section symbols `.text`,
+`.data` and `.bss` and keeps `.L` names local, so `int h(void)
+__asm__(".text") __attribute__((alias("g")));` does not assemble, though
+resolution would erase the alias (**model restriction**).
+
 The rest is refused (*Refusals*, below).
 
 **Model choice**: an object alias and its target are one object, so a
@@ -4905,15 +4912,18 @@ A compiler that inlines one evaluation of a call and not another (by
 loop peeling, say) is covered only where the two definitions behave
 alike. This restricts the compiler, never the program.
 
-A **variadic** inline-only definition is never used: every call of it
-calls the external definition (`inlineUsable`). This keeps
-`__builtin_va_arg_pack()` and `__builtin_va_arg_pack_len()` outside the
-semantics. The frontend accepts them only in such definitions
-(`frontend_va_arg_pack_variadic`), and they stand for the variadic
-arguments of the call being inlined, which a call of the copy does not
-have. GCC's own fallback, when it does not inline, is the external
-definition. This restricts the compiler (it must not inline them when
-the definitions differ), never the program.
+An inline-only definition that uses `__builtin_va_arg_pack()` or
+`__builtin_va_arg_pack_len()` is never used: every call of it calls the
+external definition (`inlineUsable`, `usesVaPack`). This keeps those
+builtins outside the semantics. The frontend accepts them only in
+variadic inline-only definitions (`frontend_va_arg_pack_variadic`), and
+they stand for the variadic arguments of the call being inlined, which
+a call of the copy does not have. GCC's own fallback, when it does not
+inline, is the external definition. This restricts the compiler (it
+must not inline them when the definitions differ), never the program. A
+variadic inline-only definition without them is used as any other
+(6.7.4p7 makes no exception; its copy is called by
+`CallStep.internalVa`; `inline_variadic_never`).
 
 An inline definition must keep the constraints of 6.7.4p3: no reference
 to an identifier with internal linkage, and no definition of a
@@ -4948,10 +4958,13 @@ not evaluated before resolution sees the unit:
   external-definition check; `frontend_generic_control_erased`);
 * the arm of a conditional that constant folding discards, as in
   `1 ? (int *)0 : &s`;
-* a parameter's array bound (`int f(int a[static n])`), which the
-  adjustment of the parameter to a pointer type drops (6.7.6.3p7),
-  although 6.9.1p10 evaluates it on entry
-  (`frontend_inline_constraints_unchecked`).
+* a parameter's outer array bound without side effects (`int f(int
+  a[static n])`), which the adjustment of the parameter to a pointer
+  type drops (6.7.6.3p7), although 6.9.1p10 evaluates it on entry
+  (`frontend_inline_constraints_unchecked`). A bound the adjusted type
+  still needs, or one with a side effect (`int a[static ++n]`, whose
+  effect the frontend keeps in the function's entry statements), keeps
+  its references.
 
 A reference to a `static` identifier there is not seen, and the
 definition is not refused. Likewise a use of an inline-only function
@@ -5067,7 +5080,7 @@ would resume its caller instead.
 An inline-only definition that its unit calls directly, in a body that
 resolution keeps (`Linked.directlyCalled`: not a call through a pointer,
 `addr_only_not_called`, nor one in a dropped weak body,
-`dropped_caller_not_called`, nor one in a variadic inline-only body,
+`dropped_caller_not_called`, nor one in an inline-only body using `__builtin_va_arg_pack`,
 which no call uses, `variadic_inline_not_caller`), needs an external
 definition in the units that the environment does not override
 (`ResolveOK.inlineExt`, `inline_foreign_refused`): a call of the
@@ -5113,6 +5126,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
+| an entity whose symbol begins with `.`, in a unit that is not plain | `dotSyms` | `dot_sym_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
