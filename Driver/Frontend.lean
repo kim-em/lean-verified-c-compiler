@@ -242,7 +242,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let macros := frontendMacros ++ pieMacros (o.codegen.pie.getD (if o.hostPie then 2 else 0))
+  let macros := frontendMacros ++ pieMacros o.pieLevel
   let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 

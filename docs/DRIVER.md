@@ -386,9 +386,12 @@ conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
 treated as links; so are `--target-help` and the other options that
 print something; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
-`-I`, `-include`, `-std=`, `-w`, `-pthread`, given to `--check-image`, which replays
+`-I`, `-include`, `-std=`, `-w`, `-pthread`, and `-fpie`, `-fPIE` or
+`-fno-pie`, given to `--check-image`, which replays
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
-`-DVAL=2`), and with the foreign functions the units call declared with
+`-DVAL=2`; without a code-model flag the units are elaborated with the
+host gcc's default's PIE macros, as the driver compiles them, and
+`--emit-c-unit` too; #187's first review), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review). Like
@@ -716,7 +719,7 @@ appended to the assembly after the verified printer's output
 type 1; its descriptor is NUL-separated text (`Record.encode`,
 `decode`), the `--c-unit` data of the unit:
 
-* a format word (`vcc-unit-2`);
+* a format word (`vcc-unit-3`);
 * the source path as given, its canonical path (`CUnit.canonical`), and
   the working directory of the compile (only when the source path, an
   `-I` directory, an `-include` file, or a directory of `CPATH` or
@@ -727,6 +730,10 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
 * the unit tag (`ob.tag`, which the anchors carry);
 * a 64-bit FNV-1a hash of the unit's printed assembly (`Obj.asm.print`);
 * `-std=`, `-w`;
+* the PIE level the compile predefined (`Options.pieLevel`: 0, 1 or 2,
+  from `-fpie`, `-fPIE` or `-fno-pie`, or else the host gcc's default
+  then), which the replay predefines again, whatever the host's default
+  at the check (#187's first review);
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's
   environment: the replay sets them so, whatever the link's environment
@@ -1015,7 +1022,7 @@ nothing written) and in an unused archive member (nothing run); a
 discarded note of `0xb.o`; an output naming a header read only under
 the frontend's `__has_feature`; a relative `CPATH`; a 32-bit `-l`
 candidate skipped, and an archive of 32- and 64-bit members refused; two
-members of one name; a `-pie` link whose recorded source is gone; units
+members of one name; a `-Wl,-z,lazy` link whose recorded source is gone; units
 of declarations alone, linked and under `--check-image`; 3000 members of
 one archive in the map; `--check-image=FILE` from records on the
 fixtures linked by `ld`; and from PR 61's third review, a definition
@@ -1036,7 +1043,7 @@ script loads, an owner that is both an object and a member, checked
 links under `LC_ALL=fr_BE.utf8` (when installed) and the link's
 `LC_ALL=C`, a time report after a failed probe, a dependency file that
 is the time report, a header `a\ b.h`, a map that cannot be written
-(the existing output kept), and `-pie -Wl,-M`. The build-system harness
+(the existing output kept), and `-Wl,-z,lazy -Wl,-M`. The build-system harness
 asserts that the build's own link of each program ran the check (a
 `check-image` pass in its `--time-report`). In
 `tests/lean/DriverTests.lean`, `unit_records` covers the record's

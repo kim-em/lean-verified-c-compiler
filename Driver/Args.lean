@@ -138,6 +138,11 @@ structure Options where
   hostPie : Bool := true
   deriving Repr, Inhabited
 
+/-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
+of `-fpie` (1), `-fPIE` (2) and `-fno-pie` (0), or else the host gcc's
+default (`hostPie`: 2 on a host that links PIEs by default, else 0). -/
+def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD (if o.hostPie then 2 else 0)
+
 def Options.inputs (o : Options) : Array Input :=
   o.items.filterMap fun | .input i => some i | .arg _ => none
 

@@ -42,9 +42,12 @@ check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
 # The host gcc's code-model default, which lean-cc follows
-# (Driver.hostPieDefault): its planned link passes -pie.
-host_link=$(gcc -### -x c /dev/null -o /dev/null 2>&1 | tail -n 1)
-case "$host_link" in *'"-pie"'*) host_pie=1 ;; *) host_pie=0 ;; esac
+# (Driver.hostPieDefault), read independently of the driver's probe: the
+# ELF type of a program gcc links given neither -pie nor -no-pie.
+printf 'int main(void) { return 0; }\n' > "$out/hostpie.c"
+gcc "$out/hostpie.c" -o "$out/hostpie" && LC_ALL=C readelf -h "$out/hostpie" > "$out/hostpie.h" \
+  || { echo "cannot link with the host gcc" >&2; exit 1; }
+if grep -q 'Type: *DYN' "$out/hostpie.h"; then host_pie=1 host_kind=DYN; else host_pie=0 host_kind=EXEC; fi
 for dir in "$root"/tests/fixtures/*/; do
   name=$(basename "$dir"); fx="$dir"
   exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
@@ -164,6 +167,32 @@ for m in -pie -no-pie; do
     pass "code model: a host gcc defaulting to $m gives its macros and a checked $kind link"
   else fail "code model: a host gcc defaulting to $m: $(head -3 "$out/fakepie/err")"; fi
 done
+#     The level a unit was compiled with is replayed (#187's first
+#     review): a unit branching on __PIE__, compiled with -c and linked
+#     apart, is checked from its record whatever the default at the check;
+#     --check-image --c-unit and --emit-c-unit follow the default, or
+#     -fPIE/-fno-pie; informational queries need no host gcc.
+printf 'int main(void) {\n#ifdef __PIE__\n  return 3;\n#else\n  return 4;\n#endif\n}\n' > "$out/fakepie/pm.c"
+fp() { PATH="$out/fakepie:$PATH" FAKE_PIE=$1 "${@:2}"; }
+for m in -pie -no-pie; do
+  if [ "$m" = -pie ]; then other=-no-pie flag=-fPIE want=3; else other=-pie flag=-fno-pie want=4; fi
+  app="$out/fakepie/pm$m"
+  if fp $m "$cc" -c "$out/fakepie/pm.c" -o "$app.o" 2>"$out/fakepie/err" \
+     && fp $m "$cc" -fvcc-require-image-check "$app.o" -o "$app" 2>>"$out/fakepie/err" \
+     && fp $other "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+     && fp $m "$cc" --check-image="$app" --c-unit="$out/fakepie/pm.c" 2>>"$out/fakepie/err" \
+     && fp $other "$cc" --check-image="$app" --c-unit="$out/fakepie/pm.c" $flag 2>>"$out/fakepie/err" \
+     && ! fp $other "$cc" --check-image="$app" --c-unit="$out/fakepie/pm.c" 2>/dev/null \
+     && fp $m "$cc" -S "$out/fakepie/pm.c" -o "$app.s" 2>>"$out/fakepie/err" \
+     && fp $m "$cc" --emit-c-unit="$out/fakepie/pm.c" -o "$app.e.s" 2>>"$out/fakepie/err" \
+     && python3 -I -c 'import sys; e=open(sys.argv[1]).read(); assert e and open(sys.argv[2]).read().startswith(e)' "$app.e.s" "$app.s" \
+     && { "$app"; [ $? = "$want" ]; }; then
+    pass "code model: a __PIE__-dependent unit compiled under a $m default is replayed at its level (records, --c-unit, --emit-c-unit)"
+  else fail "code model: the replay of a unit compiled under a $m default: $(head -3 "$out/fakepie/err")"; fi
+done
+if PATH=/nonexistent "$cc" -dumpmachine > "$out/fakepie/dm" 2>&1 && PATH=/nonexistent "$cc" --help > /dev/null 2>&1; then
+  pass "code model: -dumpmachine and --help answer without a host gcc (no probe)"
+else fail "code model: -dumpmachine or --help needed the host gcc: $(head -3 "$out/fakepie/dm")"; fi
 
 # --- A freestanding image that does not match the compiled program makes
 #     lean-cc fail: a linker wrapper corrupts one byte of main's code after
@@ -229,11 +258,14 @@ if "$cc" --check-image="$out/stage/wab-ld" --c-unit="$out/stage/wa.c" --c-unit="
 else grep -q "the C units do not link" "$out/stage.err" && pass "--check-image: units that do not link as C are refused" \
   || fail "--check-image int a[4]/int a[1]: $(head -3 "$out/stage.err")"; fi
 #     Opposing link flags: the last wins, so these links are checked.
-for flags in "-pie -no-pie" "-no-pie -pie" "-Wl,-z,lazy,-z,now"; do
+#     The ELF type is the last code-model flag's.
+for flags in "-pie -no-pie:EXEC" "-no-pie -pie:DYN" "-Wl,-z,lazy,-z,now:$host_kind"; do
+  kind=${flags##*:}; flags=${flags%:*}
   # shellcheck disable=SC2086
   "$cc" -fvcc-require-image-check $flags "$fx/a.c" "$fx/b.c" -o "$out/stage/opp" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
-    && check_run "link flags '$flags': the effective (last) one wins, the image checked" "$out/stage/opp" \
-    || fail "link flags '$flags': $(head -3 "$out/stage.err")"
+    && LC_ALL=C readelf -h "$out/stage/opp" > "$out/stage/opp.h" && grep -q "Type: *$kind" "$out/stage/opp.h" \
+    && check_run "link flags '$flags': the effective (last) one wins ($kind), the image checked" "$out/stage/opp" \
+    || fail "link flags '$flags': not a checked $kind link: $(head -3 "$out/stage.err")"
 done
 #     A partial link (-r) of C: an object, no startup code and no check.
 if "$cc" -fvcc-require-image-check -r "$fx/a.c" "$fx/b.c" -o "$out/stage/comb.o" 2>"$out/stage.err" \
@@ -923,7 +955,7 @@ if (cd "$r5" && VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check
   fail "delivery: -Wl,-Map,-r skipped the linked-image check"
 else pass "delivery: -Wl,-Map,-r (a map named -r) is checked, not taken for a partial link"; fi
 (cd "$r5" && "$cc" -fvcc-require-image-check -Wl,-Map,-r "$fx/a.c" "$fx/b.c" -o mapr 2>"$r5/err") \
-  && readelf -h "$r5/mapr" | has "Type: *EXEC" && [ -s "$r5/-r" ] \
+  && readelf -h "$r5/mapr" | has "Type: *$host_kind" && [ -s "$r5/-r" ] \
   && check_run "delivery: -Wl,-Map,-r links a checked executable and writes the map" "$r5/mapr" \
   || fail "delivery: -Wl,-Map,-r: $(head -3 "$r5/err")"
 #     Forwarded partial links are GCC's -r (no startup files, no -lc).
