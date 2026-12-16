@@ -167,9 +167,9 @@ theorem emitFunc_from (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : 
 
 /-! ## In the linked image -/
 
-/-- The emission context of the function `f`, number `fi` of unit `u`
-(milestone 3: `spillAll`). -/
-def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) fi f (spillAll f)
+/-- The emission context of the function `f`, number `fi` of unit `u`,
+under the context's assignment. -/
+def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) fi f (E.al f)
 
 /-- The code of a call before its result's store (`callRet`): the
 argument moves and the `call` (for an indirect call, the target into
@@ -193,12 +193,12 @@ structure Placed (E : ECtx) : Prop where
   noVol : NoVol E.I
   /-- Each function's code at its entry index. -/
   func : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
-    PlacedAt E.I.base (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (spillAll f)))
+    PlacedAt E.I.base (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (E.al f)))
   /-- Each instruction of it is runnable and not intercepted: inside
   the code, executable, not at a foreign function's address and not in
   foreign code. -/
   plain : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
-    ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (spillAll f)))[m]? = some c →
+    ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (E.al f)))[m]? = some c →
       ∀ i, c.directive = .instr i →
       InstrAt E.I.base (E.pl.entry u fi + m) i ∧
       (∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (E.I.base.exe.addrOf (E.pl.entry u fi + m))) ∧
@@ -206,12 +206,12 @@ structure Placed (E : ECtx) : Prop where
   /-- Every directive of a function's code is an instruction or of size
   zero (labels). -/
   kinds : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
-    ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (spillAll f)))[m]? = some c →
+    ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (E.al f)))[m]? = some c →
       (∃ i, c.directive = .instr i) ∨ c.size = 0
   /-- The body positions are the offsets of `instrOff`. -/
   body : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
-    E.pl.body u fi l k = E.pl.entry u fi + instrOff (E.opts u) fi f (spillAll f) l b k
+    E.pl.body u fi l k = E.pl.entry u fi + instrOff (E.opts u) fi f (E.al f) l b k
   /-- The position just after a call's `call` instruction: after its
 `callPre`. -/
   cont : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat) (i : Mx.Instr),
@@ -225,6 +225,8 @@ structure Placed (E : ECtx) : Prop where
   their labels. -/
   sym : ∀ (u : Nat) (g : IR.SymRef) (A : Nat), E.FL.symAddr (IR.Cfg.symOfRef u g) = some A →
     ∃ ad, E.I.base.addr (symLabel (E.opts u) g) = some ad ∧ ad.toBitVec = BitVec.ofNat 64 A
+  /-- The assignment is valid for every function of the units. -/
+  valid : AlValid E
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=
@@ -260,7 +262,7 @@ theorem placed_from {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : 
       (sized ((b.body.drop k).flatMap (ectxOf E u fi f).instr ++
         ((ectxOf E u fi f).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++ post)) := by
   simp only [ectxOf]
-  obtain ⟨post, hcode, hlen⟩ := emitFunc_from (E.opts u) fi f (spillAll f) hb k
+  obtain ⟨post, hcode, hlen⟩ := emitFunc_from (E.opts u) fi f (E.al f) hb k
   have hpl := hP.func u un fi f hu hf
   rw [hcode, sized_append] at hpl
   have hpl2 := hpl.append.2
@@ -272,13 +274,13 @@ theorem placed_from {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : 
     have hd := hpl2 m hm
     rw [hc] at hd
     -- `c` is directive `instrOff + m` of the function's code
-    have hm' : (sized (emitFunc (E.opts u) fi f (spillAll f)))[instrOff (E.opts u) fi f (spillAll f) l b k + m]? = some c := by
+    have hm' : (sized (emitFunc (E.opts u) fi f (E.al f)))[instrOff (E.opts u) fi f (E.al f) l b k + m]? = some c := by
       rw [hcode, sized_append, List.getElem?_append_right (by rw [sized_length, hlen]; omega), sized_length, hlen,
         Nat.add_sub_cancel_left]
       exact hc
     rcases hP.kinds u un fi f hu hf _ c hm' with ⟨i, hdc⟩ | hz'
     · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf _ c hm' i hdc
-      have hidx : E.pl.entry u fi + (instrOff (E.opts u) fi f (spillAll f) l b k + m) = E.pl.body u fi l k + m := by
+      have hidx : E.pl.entry u fi + (instrOff (E.opts u) fi f (E.al f) l b k + m) = E.pl.body u fi l k + m := by
         rw [hP.body u un fi f l b k hu hf hb]; omega
       rw [hidx] at hat hext hfor
       refine ⟨i, hdc, hat, ?_, hP.noVol⟩

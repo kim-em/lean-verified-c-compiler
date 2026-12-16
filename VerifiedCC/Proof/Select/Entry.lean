@@ -25,12 +25,15 @@ namespace VerifiedCC.Backend.X64.Select
 
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 open VerifiedCC.Bridge.Flat (touches writeBytes)
+open Rules (bytesOf_low width_bytes)
+
+variable {opt : List Rules.Rule}
 
 /-- The parameter registers of the parameters `ps`, numbered from `k`. -/
 def pparams (ps : List (SlotId × Sty)) (k : Nat) : List (Bits × VReg) :=
   (ps.zipIdx k).map fun p => (Mx.width p.1.2, paramReg p.2)
 
-theorem selFunc_params (f : Cfg.Func) : (selFunc f).params = pparams f.params 0 := rfl
+theorem selFunc_params (f : Cfg.Func) : (selFunc opt f).params = pparams f.params 0 := rfl
 
 theorem argsIn_head {t : Sty} {r : VReg} {ρ : Regs} {x : BitVec t.width} :
     (∃ h : t.width = (Mx.width t).n, low (Mx.width t) (ρ r) = h ▸ x) ↔ low (Mx.width t) (ρ r) = toW x := by
@@ -83,6 +86,7 @@ theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : Li
   | [], _, _ :: _, _, h => by simp [pparams, argsFit] at h
   | _ :: _, _, [], _, h => by simp [pparams, argsFit] at h
   | _ :: _, _, .sse .. :: _, _, h => by simp [pparams, argsFit] at h
+  | _ :: _, _, .agg _ :: _, _, h => by simp [pparams, argsFit] at h
   | (s, t) :: ps, k, .mk n x :: args, hF, h => by
       simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
       simp only [pparams, List.zipIdx_cons, List.map_cons, argsFit, Bool.and_eq_true, beq_iff_eq] at h
@@ -103,6 +107,7 @@ theorem ArgsIn.congr : ∀ {ps : List (Bits × VReg)} {vs : List C.AbiVal} {ρ �
     (∀ p ∈ ps, ρ' p.2 = ρ p.2) → ArgsIn ps vs ρ → ArgsIn ps vs ρ'
   | [], [], _, _, _, h => h
   | _ :: _, .sse .. :: _, _, _, _, h => h.elim
+  | _ :: _, .agg _ :: _, _, _, _, h => h.elim
   | (w, r) :: ps, .mk n x :: vs, ρ, ρ', he, ⟨h1, h2, h3⟩ => by
       refine ⟨h1, ?_, ArgsIn.congr (fun p hp => he p (List.mem_cons_of_mem _ hp)) h3⟩
       rw [he (w, r) (List.mem_cons_self ..)]; exact h2
@@ -285,11 +290,11 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
 /-- The entry block's code: the temporaries' registers zero, the
 arguments in their parameter slots, as `bindParams` stores them. -/
 theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
-    {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc fn) (hfr : a.frame = fl)
+    {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc opt fn) (hfr : a.frame = fl)
     (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base) (hstk : ∀ x, stkR x = true → a.base ≤ x)
     (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true)
     (hpar : ∀ p ∈ fn.params, paramOkB fn p = true)
-    (hin : ArgsIn (selFunc fn).params (vs.map Cfg.FVal.abi) a.regs)
+    (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) a.regs)
     (hb : Cfg.bindParams (Cfg.slotAddrAt fl a.base) m fn.params vs = some m') :
     ∃ ρ', execs P FL (fun x => a.reserved x || stkR x) a m (entryBlock fn).body = .ok (ρ', m') ∧
       RegsOn (funcTemps fn) (ofFTemps FTemps.zero) ρ' := by

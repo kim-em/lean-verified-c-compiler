@@ -23,10 +23,12 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
+variable {al : Mx.Func → Assignment}
+
 /-- **A defined object's label is aligned** in the linked program. -/
 theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
@@ -52,7 +54,7 @@ theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {b
 /-- The address of a defined object's symbol is its label's. -/
 theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
     {st : Link.Linked.Stack}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
     {items : Array CFrontend.Ast.DataItem} (hi : g.init = some items) :
     (Emit.layout L objs st).symAddr (Cfg.symOfRef u g.name) = symNat L (symLabel (optsOf os u) g.name) := by
@@ -65,7 +67,7 @@ address, is aligned. -/
 theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
@@ -77,7 +79,7 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {
   intro u g x hg hx a ha
   have hwf := hld.link.wf
   have hu : ((gs.map select).map prepare)[u]? = some (prepare (select g)) := by simp [hg]
-  have hx' : x ∈ (prepare (select g)).globals := by simpa [select] using hx
+  have hx' : x ∈ (prepare (select g)).globals := by simpa [select, selectWith] using hx
   -- A definition `y` (unit `u'`) of `x`'s symbol.
   have viaDef : ∀ u' un' (y : Lc.Global) items, ((gs.map select).map prepare)[u']? = some un' → y ∈ un'.globals →
       y.init = some items → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name → 0 < x.align ∧ a % x.align = 0 := by

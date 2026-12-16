@@ -590,10 +590,14 @@ open:
    from a copy relocation (section 2). The resulting refusals are
    documented where they arise: an address-only reference to a shared
    library's object with no copy in the link (`LinkError.undefinedRef`),
-   a weak or `SHN_ABS` copy, and a symbolic `R_X86_64_64` bias
-   relocation whose definition glibc's lookup does not find in the PIE
-   (`lookupFinds`; a PIE whose address words have only
-   `R_X86_64_RELATIVE` relocations needs no lookup table). The PIC
+   a weak or `SHN_ABS` copy, and a symbolic `R_X86_64_64` relocation
+   of one of our address words whose definition glibc's lookup does not
+   find in the PIE, even with the symbol in `.dynsym`: it is then no
+   bias relocation (`Elf.File.selfObjectIn` requires the lookup,
+   `lookupFinds`), so it stays among `symbolicTargets` and is refused
+   where its field meets our pieces (#169's eighteenth review; a PIE
+   whose address words have only `R_X86_64_RELATIVE` relocations needs
+   no lookup table). The PIC
    slice needs the GOT for every preemptible symbol, so the GOT is
    designed once, there.
 3. **Read-only objects holding addresses go in `.data`** for every code

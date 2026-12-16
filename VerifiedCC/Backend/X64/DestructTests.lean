@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare
+import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.Emit
 
 /-!
@@ -276,7 +277,7 @@ def dxAsm : Except String String := do
 it, under other names. -/
 def dxAllocAsm : Except String String := do
   let m := { dxUnit with funcs := dxUnit.funcs.map fun f => { f with name := { name := f.name.name ++ "_ra" } } }
-  match emit { unitTag := "dxra" } (prepare m) spillAll with
+  match emit { unitTag := "dxra" } (prepare m) place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 

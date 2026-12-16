@@ -464,6 +464,9 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     | fcompoundBack _ hv =>
       rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
       exact absurd hv (by decide)
+  | exprAggUB hp _ hn _ _ =>
+    rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    simp [AggNodeIn, addN] at hn
   | exprConflictUB hp hk =>
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     obtain ⟨i, j, ki, kj, -, hi, -, x, hx, -⟩ := hk
@@ -477,6 +480,8 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | volUB hp hvr =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [VolRedex, vadd, addN] at hvr
   | callUB hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | stmtExprS _ hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | stmtExprUB _ hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | volRMW _ hp hv =>
     rcases plug_vadd hp.plug with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step

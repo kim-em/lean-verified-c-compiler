@@ -125,6 +125,7 @@ theorem CUm.loadClash {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} 
     | mk hres _ _ => cases hl' with
       | mk hres' _ _ => obtain ⟨rfl, rfl⟩ := resolve_det hres hres'; exact hwc' hc
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+  | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
 /-- **A load**: the lowered `load` of the address is C's lvalue
 conversion. -/
@@ -365,6 +366,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
         obtain ⟨rfl, rfl⟩ := store_resolve hst hst'
         exact hc ⟨hnc', hwc'⟩
       | assignNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+      | assignAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
 /-! ### The lowered `ite` of `&&`, `||` and `?:`
 
@@ -454,6 +456,10 @@ end Ite
 
 /-! ### The typing facts of runtime expressions are kept by C's steps -/
 
+/-- A compound literal is not typed (the intake refuses it). -/
+theorem not_srcT_compoundLit {Y : Typed.Ctx} {x s ty c l} : ¬ SrcT Y (.mk (.compoundLit x s) ty c l) := by
+  simp [SrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node']
+
 /-- A redex step keeps `TR`: the operands of an unfolded node are typed
 (`srcT_kids`), and so are the operands a sequenced operator evaluates
 later (`srcT_seqRest`). -/
@@ -487,8 +493,14 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr =>
     exact .val
+  | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
+  | litPick | litZero | litZeroSplit | litString | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
+  | litStore => exact .val
+  | litPickBF | litZeroBF => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
+  | litStoreBF | litBFIndet => exact .val
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/

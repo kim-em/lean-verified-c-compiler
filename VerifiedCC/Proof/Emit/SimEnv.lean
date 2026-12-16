@@ -106,7 +106,7 @@ theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : Wai
   exact ⟨⟨this.2.1, by omega, this.2.2⟩, hMA.mapped y this.1 this.2.2⟩
 
 /-- **The `extRet` field**, from `envMirror`. -/
-theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
+theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
     ∀ s g sv ra w ctl h stk m sp hp v ops t',
       Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
       E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.extRet v ops)) t' →
@@ -132,7 +132,7 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
   -- the result
   have hfits : Mx.resultFits ret (Open.retVal (w.map .int) d') = true := by
     cases ret with
-    | none => rfl
+    | none => cases w <;> simp [Open.retVal, Open.abiOf, Mx.resultFits]
     | some p =>
       obtain ⟨w0, r⟩ := p
       rw [Open.retVal_int, hw _ rfl]; simp [Open.abiOf, Mx.resultFits]
@@ -175,23 +175,21 @@ theorem emitSim_extRet {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : 
       cases ret with
       | none => rfl
       | some p => obtain ⟨w0, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w0, r) rfl).symm]
-    show HomeIn (fctx c) _ _ c.sp v' (retRegs c.regs (d'.regs.get64 .rax) ret v')
+    show HomeIn (fctx E c) _ _ c.sp v' (retRegs c.regs (d'.regs.get64 .rax) ret v')
     rw [hrv, hd1]
-    exact homeIn_regs (ρ := savedView sv) (actHomes_congrR (ρ' := savedView sv) hok (fun y hy => hkeep y (by simp [Mx.stkReserved, hy])) hh v' hv')
-  · rw [callerView_eq]
-    apply Rest.withRegsHeap
-    rw [callerView_eq] at hr
-    show Rest E d'.dmem c d'.regs.get64 stk' ctl
+    exact actHomes_congrR hV hok (fun y hy => hkeep y (by simp [Mx.stkReserved, hy])) hregs hh v' hv'
+  · apply Rest.withRegsHeap
     rw [hd1]
-    exact hr.congrR hN (fun y hy => hkeep y (by
+    exact hr.congrR hV hN (fun y hy => hkeep y (by
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
-      rcases hy with hy | hy <;> simp [hy])) hregs
+      rcases hy with hy | hy <;> simp [hy]))
+      (callerView_congr (fun y hy => hkeep y (by simp [Mx.stkReserved, hy.reserved hok])) fun r hr' _ => hregs r hr')
 
 /-- **The `envStep` field**: the environment's operations during a
 pending external call, from `envMirror`; the call stays pending on both
 sides, so the pending frames read only reserved bytes, which the
 environment keeps (`Pend.congrR`). -/
-theorem emitSim_envStep {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
+theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
     ∀ s g sv ra w ctl h stk m sp hp ops t',
       Match E (.wait s (.ext g sv ra w :: ctl) h) (.wait stk m sp hp) →
       E.tgt.step (.wait s (.ext g sv ra w :: ctl) h) (some (.envStep ops)) t' →
@@ -210,7 +208,7 @@ theorem emitSim_envStep {E : ECtx} (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF :
       trivial⟩
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   refine ⟨_, plus_one (L := E.src) (l := some _) (Mx.Step.envStep hresp), ?_⟩
-  exact ⟨Pend.congrR hN hpend hkeep, hMA'.wait _, (bound_ext _ _ _ _ _ _).symm, hheap.symm⟩
+  exact ⟨Pend.congrR hV hN hpend hkeep, hMA'.wait _, (bound_ext _ _ _ _ _ _).symm, hheap.symm⟩
 
 /-- **The `envEnd` field**: `exit` and `abort`, after the environment's
 operations, from `envMirror`. -/
