@@ -32,10 +32,11 @@ read not clash with an unsettled write in the designator's footprint
   `nullptr_t` and volatile loads with a settled footprint
   (`nullptr_load_settled_ok`, `vol_load_settled_ok`).
 
-The step-level test `load_clash_steps` starts from the designator of
-`a[a[0]++]` (the decayed `a` and the increment's value, with its
-footprint) and checks that the addition and the indirection carry the
-footprint to the load, which is then undefined (`Step.exprUB`).
+Two step-level traces start from the increment, `a[0]++` with `a[0]`
+zero and `a` decayed: in `a[a[0]++]` the increment's footprint reaches
+the load, which is undefined (`load_clash_steps`, `Step.exprUB`); in
+`a[(a[0]++, 0)]` the comma settles it and the load reads 1
+(`load_comma_steps`).
 Bit-field loads are outside this slice: the semantics has no bit-field
 access rule yet, and the intake refuses them.
 -/
@@ -190,18 +191,27 @@ theorem vol_load_clash_ub :
     | mk hr _ _ => cases hr with
       | blk => exact hc (by unfold WriteClash Touch.Same; decide)
 
-/-! ### The whole designator -/
+/-! ### Traces from the increment -/
 
 /-- `int *`. -/
 def ptrQT : QualType := .mk (.pointer intTy) {} none
 
-/-- `a[a[0]++]` once `a` has decayed and `a[0]++` has given 0, with its
-footprint: the lvalue conversion of `*(a + 0)`. -/
-def fullE : RExpr :=
+/-- `*(a + x)`, read: `a` decayed to the pointer to `a[0]` (block 0), and
+the index `x`. -/
+def wrapE (x : RExpr) : RExpr :=
   .op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy
-    [.op (.ptrAdd (ex (.intConst 0)) (ex (.intConst 0)) 4 false) ptrQT [.val (.ptr (.blk 0 0)) [], .val (.int 0) incA0]]]
+    [.op (.ptrAdd (ex (.intConst 0)) (ex (.intConst 0)) 4 false) ptrQT [.val (.ptr (.blk 0 0)) [], x]]]
 
-/-- A single operand has no other to conflict with. -/
+/-- The read of `*p`, its designator evaluated to `p`. -/
+def derefE (p : Ptr) (fp : Footprint) : RExpr :=
+  .op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy [.val (.ptr p) fp]]
+
+/-- `a[0]++`, its operand designating `a[0]`. -/
+def incE : RExpr := .op (.incDec false true aE (.signed 32) intTy false) intTy [.loc (.blk 0 0) []]
+
+/-- The comma of `(a[0]++, 0)`. -/
+def commaN : ExprNode := .comma (ex (.intConst 0)) (ex (.intConst 0))
+
 theorem one {k ki kj : RExpr} {i j : Nat} (hij : i ≠ j) (hi : [k][i]? = some ki) (hj : [k][j]? = some kj) : False := by
   match i, j, hi, hj with
   | 0, 0, _, _ => exact hij rfl
@@ -219,53 +229,84 @@ theorem get_pair {a b k' : RExpr} {i : Nat} (h : [a, b][i]? = some k') : k' = a 
   | 1, h => cases h; exact .inr rfl
   | _ + 2, h => simp at h
 
-/-- The redexes of `fullE` with at most one operand: only the addition
-has two, and its pointer operand touched nothing. -/
-theorem fullE_no_conflict : ¬ ExprConflict fullE := by
-  rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
-  unfold fullE at hp
+/-! No unsequenced conflict in the traces' states: every node has one
+operand, except the addition, whose pointer operand touched nothing. -/
+
+theorem nc_val {v : Val} {fp : Footprint} : ¬ ExprConflict (.val v fp) := by
+  rintro ⟨_, _, _, _, _, hp, -⟩; cases hp
+
+theorem nc_loc {p : Ptr} {fp : Footprint} : ¬ ExprConflict (.loc p fp) := by
+  rintro ⟨_, _, _, _, _, hp, -⟩; cases hp
+
+theorem nc_src {e : Ast.Expr} : ¬ ExprConflict (.src e) := by
+  rintro ⟨_, _, _, _, _, hp, -⟩; cases hp
+
+theorem nc_one {n : ExprNode} {ty : QualType} {k : RExpr} (h : ¬ ExprConflict k) : ¬ ExprConflict (.op n ty [k]) := by
+  rintro ⟨n', ty', kids, r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
   cases hp with
   | here => exact one hij hi hj
-  | kid hk hp =>
-    obtain rfl := get_single hk
-    cases hp with
-    | here => exact one hij hi hj
-    | kid hk hp =>
-      obtain rfl := get_single hk
-      cases hp with
-      | here =>
-        obtain ⟨x, hx, y, hy, -⟩ := hc
-        match i, j, hi, hj with
-        | 0, _, hi, _ => cases hi; simp [RExpr.touched] at hx
-        | 1, 0, _, hj => cases hj; simp [RExpr.touched] at hy
-        | 1, 1, _, _ => exact hij rfl
-        | _ + 2, _, hi, _ => simp at hi
-      | kid hk hp => rcases get_pair hk with rfl | rfl <;> cases hp
+  | kid hk hp => obtain rfl := get_single hk; exact h ⟨_, _, _, _, _, hp, i, j, ki, kj, hij, hi, hj, hc⟩
 
-/-- **`a[a[0]++]` with `a[0]` zero, from its designator**: the addition
-and the indirection carry the increment's footprint to the load
-(`Red.ptrAdd`, `Red.deref`), which then has no step: undefined
-(`Step.exprUB`). -/
+theorem nc_seqd {n : ExprNode} {ty : QualType} {fp : Footprint} {k : RExpr} (h : ¬ ExprConflict k) :
+    ¬ ExprConflict (.seqd n ty fp k) := by
+  rintro ⟨n', ty', kids, r', e', hp, hc⟩
+  cases hp with
+  | seqd hp => exact h ⟨_, _, _, _, _, hp, hc⟩
+
+theorem nc_pair {n : ExprNode} {ty : QualType} {v : Val} {k : RExpr} (h : ¬ ExprConflict k) :
+    ¬ ExprConflict (.op n ty [.val v [], k]) := by
+  rintro ⟨n', ty', kids, r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
+  cases hp with
+  | here =>
+    obtain ⟨x, hx, y, hy, -⟩ := hc
+    rcases get_pair hi with rfl | rfl
+    · simp [RExpr.touched] at hx
+    · rcases get_pair hj with rfl | rfl
+      · simp [RExpr.touched] at hy
+      · match i, j, hi, hj with
+        | 1, 1, _, _ => exact hij rfl
+        | 0, _, hi, _ => cases hi; simp [RExpr.touched] at hx
+        | _, 0, _, hj => cases hj; simp [RExpr.touched] at hy
+        | _ + 2, _, hi, _ => simp at hi
+  | kid hk hp =>
+    rcases get_pair hk with rfl | rfl
+    · cases hp
+    · exact h ⟨_, _, _, _, _, hp, i, j, ki, kj, hij, hi, hj, hc⟩
+
+theorem nc_wrap {x : RExpr} (h : ¬ ExprConflict x) : ¬ ExprConflict (wrapE x) := nc_one (nc_one (nc_pair h))
+
+theorem nc_inc : ¬ ExprConflict incE := by
+  rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
+  cases hp with
+  | here => exact one hij hi hj
+  | kid hk hp => obtain rfl := get_single hk; cases hp
+
+/-- **`a[a[0]++]` with `a[0]` zero, from the increment**: `a[0]++`
+gives 0 and the footprint `incA0` (`Red.incDec`, storing 1), the
+addition and the indirection carry the footprint to the load
+(`Red.ptrAdd`, `Red.deref`), and the load of `a[0]` then has no step:
+undefined (`Step.exprUB`). -/
 theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ∃ m₁, Step L2 E log (.expr fullE c k actA stk intObj) none
-        (.expr (.op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy
-          [.val (.ptr (.blk 0 0)) incA0]]) c k actA stk m₁) ∧
-      Step L2 E log (.expr (.op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy
-          [.val (.ptr (.blk 0 0)) incA0]]) c k actA stk m₁) none
-        (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₁) ∧
-      Step L2 E log (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₁) none .wrong := by
-  refine ⟨_, .exprStep fullE_no_conflict (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
-    (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl rfl (by decide) (by decide) (by decide))), ?_, ?_⟩
-  · refine .exprStep (fun ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, _⟩ => ?_)
-      (.kid (i := 0) rfl .here) .deref
-    cases hp with
-    | here => exact one hij hi hj
-    | kid hk hp =>
-      obtain rfl := get_single hk
-      cases hp with
-      | here => exact one hij hi hj
-      | kid hk hp => obtain rfl := get_single hk; cases hp
-  · refine .exprUB (r' := loadAt (.blk 0 0) incA0) (e' := loadAt (.blk 0 0) incA0) .here ⟨by simp [RExpr.done], rfl, rfl⟩ ?_
+    ∃ m₁ m₂, Step L2 E log (.expr (wrapE incE) c k actA stk intObj) none
+        (.expr (wrapE (.val (.int 0) incA0)) c k actA stk m₁) ∧
+      Step L2 E log (.expr (wrapE (.val (.int 0) incA0)) c k actA stk m₁) none
+        (.expr (derefE (.blk 0 0) incA0) c k actA stk m₂) ∧
+      Step L2 E log (.expr (derefE (.blk 0 0) incA0) c k actA stk m₂) none
+        (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₂) ∧
+      Step L2 E log (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₂) none .wrong := by
+  refine ⟨_, _, .exprStep (nc_wrap nc_inc) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
+      (.incDec (pre := false) (inc := true) (r := 1) (c := .int 4 true) (al := 4) (b := 0) (off := 0) (kl := .int)
+        (kc := .int) rfl rfl rfl rfl rfl
+        (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
+          (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) rfl
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl rfl rfl)
+        (by simp [WriteClash])),
+    .exprStep (nc_wrap nc_val) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+      (.ptrAdd (noConflict_nil_left _) ?_),
+    .exprStep (nc_one (nc_one nc_val)) (.kid (i := 0) rfl .here) .deref, ?_⟩
+  · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
+  · refine .exprUB (r' := loadAt (.blk 0 0) incA0) (e' := loadAt (.blk 0 0) incA0) .here
+      ⟨by simp [RExpr.done], rfl, rfl⟩ ?_
     rintro ⟨r', m', h⟩
     cases h with
     | load _ hacc hl hc =>
@@ -274,6 +315,51 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       | mk hr _ _ => cases hr with
         | blk => exact hc (by unfold WriteClash Touch.Same; decide)
     | loadNullptr _ ht => cases ht
+
+/-- **`a[(a[0]++, 0)]` with `a[0]` zero, from the increment, is
+defined, and reads 1**: the increment stores 1 (`Red.incDec`), the comma
+settles its footprint (`Red.commaL`) and passes it on with the value 0
+(`Red.intConst`, `Red.valR`), the addition and the indirection carry it
+to the load (`Red.ptrAdd`, `Red.deref`), and the load of `a[0]` does not
+clash with the settled write. -/
+theorem load_comma_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    ∃ m₁ m₂ m₃ fp, Step L2 E log (.expr (wrapE (.op commaN intTy [incE])) c k actA stk intObj) none
+        (.expr (wrapE (.op commaN intTy [.val (.int 0) incA0])) c k actA stk m₁) ∧
+      Step L2 E log (.expr (wrapE (.op commaN intTy [.val (.int 0) incA0])) c k actA stk m₁) none
+        (.expr (wrapE (.seqd commaN intTy incA0.settle (.src (ex (.intConst 0))))) c k actA stk m₁) ∧
+      Step L2 E log (.expr (wrapE (.seqd commaN intTy incA0.settle (.src (ex (.intConst 0))))) c k actA stk m₁) none
+        (.expr (wrapE (.seqd commaN intTy incA0.settle (.val (.int 0) []))) c k actA stk m₁) ∧
+      Step L2 E log (.expr (wrapE (.seqd commaN intTy incA0.settle (.val (.int 0) []))) c k actA stk m₁) none
+        (.expr (wrapE (.val (.int 0) (incA0.settle ++ []))) c k actA stk m₁) ∧
+      Step L2 E log (.expr (wrapE (.val (.int 0) (incA0.settle ++ []))) c k actA stk m₁) none
+        (.expr (derefE (.blk 0 0) (incA0.settle ++ [])) c k actA stk m₂) ∧
+      Step L2 E log (.expr (derefE (.blk 0 0) (incA0.settle ++ [])) c k actA stk m₂) none
+        (.expr (loadAt (.blk 0 0) (incA0.settle ++ [])) c k actA stk m₂) ∧
+      Step L2 E log (.expr (loadAt (.blk 0 0) (incA0.settle ++ [])) c k actA stk m₂) none
+        (.expr (.val (.int 1) fp) c k actA stk m₃) := by
+  refine ⟨_, _, _, _,
+    .exprStep (nc_wrap (nc_one nc_inc))
+      (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.kid (i := 0) rfl .here))))
+      (.incDec (pre := false) (inc := true) (r := 1) (c := .int 4 true) (al := 4) (b := 0) (off := 0) (kl := .int)
+        (kc := .int) rfl rfl rfl rfl rfl
+        (.mk (resolveAt _ 0 rfl rfl rfl (by decide) (by decide) (by decide)) rfl
+          (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) rfl
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl rfl rfl)
+        (by simp [WriteClash])),
+    .exprStep (nc_wrap (nc_one nc_val)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
+      (.commaL rfl),
+    .exprStep (nc_wrap (nc_seqd nc_src)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl (.seqd .here))))
+      .intConst,
+    .exprStep (nc_wrap (nc_seqd nc_val)) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here)))
+      (.valR (.inr ⟨_, _, rfl⟩)),
+    .exprStep (nc_wrap nc_val) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+      (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl rfl (by decide) (by decide) (by decide))),
+    .exprStep (nc_one (nc_one nc_val)) (.kid (i := 0) rfl .here) .deref,
+    .exprStep (nc_one nc_loc) .here
+      (.load (c := .int 4 true) (al := 4) rfl rfl
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (by decide))) rfl
+          (.int (ints := [1, 0, 0, 0]) (exposeInts _ [1, 0, 0, 0]) rfl))
+        (by simp [WriteClash, Touch.Same, Footprint.settle, incA0]))⟩
 
 /-! ### Defined -/
 

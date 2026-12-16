@@ -1424,9 +1424,10 @@ defined (`load_settled_ok`). In `(a[0]++, a[a[0]])` the increment is in
 the comma's first operand: `Red.commaL` keeps its footprint, settled,
 on the `.seqd` node (merged into the comma's value by `Red.valR`), outside
 the load's designator, so the load does not see it
-(`load_after_comma_ok`). From the evaluated designator of `a[a[0]++]`,
-the addition and the indirection carry the increment's footprint to the
-load, which is undefined (`load_clash_steps`). Byte accesses count as for
+(`load_after_comma_ok`). Traced from the increment (`a[0]` zero), the
+increment's footprint reaches the load of `a[a[0]++]`, which is
+undefined (`load_clash_steps`), and the comma of `a[(a[0]++, 0)]`
+settles it, so the load reads 1 (`load_comma_steps`). Byte accesses count as for
 stores (`Touch.Same`): `((unsigned char *)&x)[x++]` with `x` zero is
 undefined (`load_byte_clash_ub`). The `nullptr_t` and volatile loads
 have the same check (`nullptr_load_clash_ub`, `vol_load_clash_ub`). A
