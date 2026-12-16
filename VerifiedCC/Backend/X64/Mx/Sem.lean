@@ -247,8 +247,11 @@ def ResultIn (ρ ρ' : Regs) : Option (Bits × VReg) → Option C.AbiVal → Pro
   | none, _ => ρ' = ρ
   | some (w, r), v => ∃ y, ρ' = ρ.set r y ∧ ∀ x : BitVec w.n, v = some (.mk w.n x) → low w y = x
 
-/-- A result fits the expected one (external calls). -/
+/-- A result fits the expected one (external calls). A structure or
+union result has no ABI here (Mx has no aggregate slots), with or
+without a destination. -/
 def resultFits : Option (Bits × VReg) → Option C.AbiVal → Bool
+  | _, some (.agg _) => false
   | none, _ => true
   | some (w, _), some (.mk n _) => n == w.n
   | some _, some (.sse ..) => false
