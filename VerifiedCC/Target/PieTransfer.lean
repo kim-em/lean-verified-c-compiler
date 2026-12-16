@@ -17,12 +17,18 @@ docs/TRUST.md, *Position-independent executables*), and the linked
 program the theorems are about is the model placed at its run-time
 addresses: every piece moved by `β` (`Linked.rebase`).
 `checkFile_nil_at` proves that a passing check of a PIE gives, at every
-such bias, what `checkFile_nil` gives at the link addresses (`AtBias`):
+such bias, the facts `AtBias` lists, the conclusions of `checkFile_nil`
+about the program at its addresses, moved by the bias:
 the link of the moved components, the well-formedness and initial data
 of `Link.LinkLoaded`, the code bytes, the unmapped code, the segments'
 permissions over the code and read-only ranges, the boundary's
 addresses, the exports' fetches, the entry point, the pieces above 0,
 the alignment of our sections, and the fit of the foreign definitions.
+Not restated at the bias are the checker's own results at the link
+addresses (`check L R = []`, `imageProblems … = []` and the like, which
+`checkFile_nil` turns into the facts above) and the foreign contracts'
+arities agreeing with the declarations, which does not depend on the
+placement and is `checkFile_nil`'s (#169's seventh review).
 An `ET_EXEC` file is loaded at its link addresses: `checkFile_nil`.
 
 The four rules of a PIE (`ImageCheck.pieProblems`) carry it: our code's
@@ -43,8 +49,10 @@ namespace VerifiedCC.Target.PieTransfer
 open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck VerifiedCC.Target.ImageCheck
 
 /-- **What a passing check gives at the bias `β`** (see the module
-documentation): the facts of `checkFile_nil`, for the model moved by `β`
-(`Linked.rebase`) and the loader's memory at `β`. -/
+documentation): `checkFile_nil`'s conclusions about the program at its
+addresses (not the checker's results, nor the placement-independent
+arity agreement), for the model moved by `β` (`Linked.rebase`) and the
+loader's memory at `β`. -/
 structure AtBias (f : Elf.File) (R : RawImage) (L : Linked) (units : List CompiledUnit) (ours : List Component)
     (fc : Component) (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (β : Nat) : Prop where
   link : Link.link ((ours ++ [fc]).map (·.rebase β)) envRet = .ok (L.rebase β)
@@ -147,8 +155,8 @@ theorem mem_placements {units : List CompiledUnit} {ours : List Component} {x : 
 /-- **A passing check of a PIE holds at every load bias** (see the module
 documentation): the file, its loader view, the model and its components
 are `checkFile_nil`'s, and at every bias `β` the kernel may choose
-(`Elf.File.BiasOk`) the model moved by `β` has the facts `checkFile_nil`
-gives at the link addresses (`AtBias`), for the loader's memory at `β`
+(`Elf.File.BiasOk`) the model moved by `β` has the facts `AtBias` lists,
+those `checkFile_nil` gives about the program at the link addresses, for the loader's memory at `β`
 (`Elf.dataByteAt`, `Elf.codeByteAt`). -/
 theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}

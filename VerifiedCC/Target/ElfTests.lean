@@ -1139,11 +1139,12 @@ theorem dyn_phdr_unique : True := by
   run_tac expectEq ((twoLoadF 0x100 0x110).phdrAddr) (some 0x400000)
   trivial
 
-/-- `lkF` with a version-definition table (one entry, index 2, one
-auxiliary entry) in place of the version-needed one. -/
-def verdefF (vdHash : Nat := 0x1234) (vdFlags : Nat := 0) : Elf.File :=
-  let d := le 2 1 ++ le 2 vdFlags ++ le 2 2 ++ le 2 1 ++ le 4 vdHash ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
-  lkF (bytes := pad ((lkBytes).take 0x48 ++ d) 0x68)
+/-- `lkF` with a version-definition table (one entry, index `vdNdx`, 2 by
+default, one auxiliary entry) in place of the version-needed one, and the
+symbols' version indices `versym`. -/
+def verdefF (vdHash : Nat := 0x1234) (vdFlags : Nat := 0) (vdNdx : Nat := 2) (versym : List Nat := [0, 2, 1]) : Elf.File :=
+  let d := le 2 1 ++ le 2 vdFlags ++ le 2 vdNdx ++ le 2 1 ++ le 4 vdHash ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
+  lkF (bytes := pad ((lkBytes (versym := versym)).take 0x48 ++ d) 0x68)
     (sections := dynSections ++ lkSections.filter (·.index != 13) ++ [dsec 13 ".gnu.version_d" 0x6ffffffd 2 0x400258 28 5 1 0])
     (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe) ++ [(0x6ffffffc, 0x400258), (0x6ffffffd, 1)])
 
@@ -1159,6 +1160,12 @@ theorem dyn_versym_needed : True := by
   -- Flagged `VER_FLG_BASE`, the entry defines no index (#169's sixth review).
   run_tac expectEq (dynErr (verdefF (vdFlags := 1))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
   run_tac expectEq (dynErr (verdefF (vdFlags := 2))) none
+  -- Index 1 needs glibc's version array, which some entry's index above
+  -- 0 makes it allocate, a `VER_FLG_BASE` one too (#169's seventh review).
+  run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 1, 1]))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
+  run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 0, 0]))) none
+  run_tac expectEq (dynErr (verdefF (vdFlags := 1) (vdNdx := 1) (versym := [0, 1, 1]))) none
+  run_tac expectEq (dynErr (verdefF (versym := [0, 1, 1]))) none
   run_tac (expectEq (dynErr { (verdefF) with dynamic := (verdefF).dynamic.filter (·.1 != 0x6ffffff0) })
     (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")))
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter fun t => t.1 < 0x6ffffff0))) none

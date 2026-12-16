@@ -465,6 +465,7 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
 "$cc" -c "$fxa/a.c" -o "$out/ad-a.o" && "$cc" -c "$fxa/b.c" -o "$out/ad-b.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie" \
   && pie -Wl,-z,ibtplt "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-ibt" \
+  && pie -Wl,-z,max-page-size=0x200000 "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-2m" \
   && gcc -pie -Wl,-z,now "$out/ad-a.o" "$out/ad-b.o" -o "$out/adpie-norel" \
   && pie "$out/dynMain.o" -o "$out/dynm-pie" \
   && "$cc" -c "$out/opt.c" -o "$out/opt.o" && pie "$out/opt.o" -o "$out/optpie" \
@@ -530,6 +531,25 @@ pie_runs() {
 if checka "$out/adpie" 2>"$out/err"; then pass "addr-data's units as a PIE pass"
 else fail "addr-data's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "addr-data's PIE (relative relocations)" "$out/adpie" ad_ok
+# Segments aligned to 2 MiB (#169's seventh review): the check passes,
+# and at each run the kernel's bias (AT_ENTRY - e_entry) is a multiple
+# of the alignment, as BiasOk (rule 3) assumes.
+LC_ALL=C readelf -lW "$out/adpie-2m" > "$out/2m.l" 2>&1; LC_ALL=C readelf -hW "$out/adpie-2m" > "$out/2m.h" 2>&1
+e2m=$(awk '/Entry point address:/ { print $4 }' "$out/2m.h")
+if ! awk '/^ *LOAD/ { n++; if ($NF != "0x200000") bad = 1 } END { exit !(n > 0 && !bad) }' "$out/2m.l"; then
+  fail "addr-data's PIE with -z max-page-size=0x200000 must align every PT_LOAD to 2 MiB"
+elif ! checka "$out/adpie-2m" 2>"$out/err"; then fail "addr-data's 2 MiB-aligned PIE must pass: $(head -5 "$out/err")"
+else
+  ok2m=1
+  for run in 1 2; do
+    biasrun "$out/adpie-2m" && ad_ok || { ok2m=0; break; }
+    e=$(cat "$out/run.entry")
+    case "$e" in 0x[0-9a-f]*) ;; *) ok2m=0; break ;; esac
+    (( (e - e2m) % 0x200000 == 0 && e > e2m )) || { ok2m=0; break; }
+  done
+  if [ "$ok2m" = 1 ]; then pass "addr-data's 2 MiB-aligned PIE passes and runs at biases that are multiples of 2 MiB"
+  else fail "addr-data's 2 MiB-aligned PIE: a run failed or its bias ($e - $e2m) is not a multiple of 2 MiB"; fi
+fi
 if checka "$out/adpie-ibt" 2>"$out/err" && runad "$out/adpie-ibt"; then pass "addr-data's PIE with IBT PLT entries passes (and runs)"
 else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err")"; fi
 # Without --emit-relocs (#169's third review): no retained relocations,

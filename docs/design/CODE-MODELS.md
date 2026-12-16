@@ -386,7 +386,10 @@ each with its own `ImageCheck.Problem` and its own mutant:
 **The proved transfer** (`PieTransfer.checkFile_nil_at`): if
 `checkFile` passes on a PIE, then for every `β` that `BiasOk` admits (a
 multiple of `loadAlign`, with every loadable segment ending at most at
-`2 ^ 47` after the shift), `checkFile_nil`'s conclusions hold at `β`.
+`2 ^ 47` after the shift), the conclusions of `checkFile_nil` about the
+program at its addresses hold at `β` (`AtBias`; not the checker's own
+results at the link addresses, nor the foreign arities' agreement with
+the declarations, which does not depend on the placement).
 Here the model is `L.rebase β`, every piece placed at its link-time base
 plus `β`, ours and foreign alike, and the memory is `Elf.dataByteAt` and
 `Elf.codeByteAt` at `β`. Each conclusion is a lemma:

@@ -958,9 +958,6 @@ symbol table as the array `syms`. -/
 def isBiasRelocIn (syms : Array Symbol) (r : Reloc) : Bool :=
   f.isPie && (r.type == R_X86_64_RELATIVE || (f.selfObjectIn syms r).isSome)
 
-/-- `isBiasRelocIn` of the dynamic symbol table. -/
-def isBiasReloc (r : Reloc) : Bool := f.isBiasRelocIn f.dynsyms.toArray r
-
 /-- The fields the dynamic relocations other than the bias relocations
 write (`dynTargets` without `biasRelocs`): the bias relocations of our
 pieces are `ImageCheck.relativeProblems`'s. -/
@@ -1006,6 +1003,8 @@ def relaCountOk : Bool :=
 /-- The dynamic relocations (see the section documentation). -/
 def dynRelocErrors : R Unit := do
   let jmp := (f.jmprel.map (·.index)).getD 0
+  -- The symbol table as an array, once (#169's seventh review).
+  let syms := f.dynsyms.toArray
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
       unless [1, 5, 6, 7].contains r.type || (f.isPie && r.type == R_X86_64_RELATIVE) do
@@ -1024,7 +1023,7 @@ def dynRelocErrors : R Unit := do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
       -- A bias relocation's field has bytes the reader's view holds its
       -- link-time value in (`RawSection.withBias`): not `@nobits`.
-      if f.sections.any (fun s => s.alloc && s.nobits && s.addr < r.offset + n && r.offset < s.addr + s.size) && f.isBiasReloc r then
+      if f.sections.any (fun s => s.alloc && s.nobits && s.addr < r.offset + n && r.offset < s.addr + s.size) && f.isBiasRelocIn syms r then
         throw (.dynReloc rs.index i s!"a bias relocation's field at {hex r.offset} in a @nobits section")
       -- Not into the loader's metadata (PR 21's sixth review).
       if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then
@@ -1166,10 +1165,12 @@ def lookupTableErrors (strs : Section) : R Unit := do
     if t == 1 then (str f.bytes strs.index strs v).toOption else none
   -- The version-needed and version-definition tables, walked as their
   -- counts say; the version indices each defines, each with a nonzero
-  -- hash (glibc treats a zero hash as no version; #169's fifth review).
+  -- hash (glibc treats a zero hash as no version; #169's fifth review),
+  -- and the highest index any entry names, `VER_FLG_BASE` ones too,
+  -- which bounds glibc's version array (#169's seventh review).
   let walk (tag numTag ty entSz auxSz : Nat) (nm : String) (ndx : Section → Nat → Nat)
       (fileOff : Option Nat) (cntOff auxOff nextOff auxNameOff auxNextOff : Nat)
-      (auxNdx : Option Nat) (hashOff : Option Nat) (auxHashOff : Option Nat) : R (Option (List Nat)) := do
+      (auxNdx : Option Nat) (hashOff : Option Nat) (auxHashOff : Option Nat) : R (Option (List Nat × Nat)) := do
     let some _ := f.tag tag
       | if (f.tag numTag).isSome then throw (.dynamic s!"{nm}NUM without {nm}") else return none
     let some s := f.tagSection tag ty | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
@@ -1181,11 +1182,13 @@ def lookupTableErrors (strs : Section) : R Unit := do
     unless n ≤ s.size do throw (.dynamic s!"{nm}NUM is larger than the table")
     let mut p := 0
     let mut defs : List Nat := []
+    let mut high := 0
     for i in List.range n do
       unless p + entSz ≤ s.size do throw (.dynamic s!"{nm}: entry {i} is outside the table")
       unless f.secWord s p 2 == 1 do throw (.dynamic s!"{nm}: entry {i}'s version is not 1")
       if let some k := hashOff then
         if f.secWord s (p + k) 4 == 0 then throw (.dynamic s!"{nm}: entry {i}'s version hash is 0 (glibc then looks its symbols up unversioned)")
+        high := max high (ndx s p)
         -- glibc's `_dl_check_map_versions` skips an entry flagged
         -- `VER_FLG_BASE` (the file's own name, `vd_flags` bit 0): it
         -- defines no index, so a symbol given only its index is looked up
@@ -1222,14 +1225,16 @@ def lookupTableErrors (strs : Section) : R Unit := do
           if let some h := auxHashOff then
             if f.secWord s (q + h) 4 == 0 then
               throw (.dynamic s!"{nm}: an auxiliary entry of entry {i} has version hash 0 (glibc then looks its symbols up unversioned)")
-          defs := f.secWord s (q + k) 2 % 0x8000 :: defs
+          let v := f.secWord s (q + k) 2 % 0x8000
+          high := max high v
+          defs := v :: defs
         let nx := f.secWord s (q + auxNextOff) 4
         if (j + 1 == cnt) != (nx == 0) then throw (.dynamic s!"{nm}: entry {i}'s auxiliary chain is not its count long")
         q := q + nx
       let nx := f.secWord s (p + nextOff) 4
       if (i + 1 == n) != (nx == 0) then throw (.dynamic s!"{nm}: the chain of entries is not {nm}NUM long")
       p := p + nx
-    pure (some defs)
+    pure (some (defs, high))
   -- `Elf64_Verneed`: version, `vn_cnt`, `vn_file`, `vn_aux`, `vn_next`;
   -- `Elf64_Vernaux`: hash, flags, `vna_other` (the index), `vna_name`, `vna_next`.
   let need ← walk 0x6ffffffe 0x6fffffff SHT_GNU_VERNEED 16 16 "DT_VERNEED" (fun _ _ => 0) (some 4) 2 8 12 8 12 (some 6)
@@ -1247,17 +1252,22 @@ def lookupTableErrors (strs : Section) : R Unit := do
   if (need.isSome || defn.isSome) && (f.tag 0x6ffffff0).isNone then
     throw (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")
   if let some s := f.tagSection 0x6ffffff0 SHT_GNU_VERSYM then
-    let some defs := (match need, defn with
-      | some a, some b => some (a ++ b) | some a, none => some a | none, b => b)
+    let some (defs, high) := (match need, defn with
+      | some a, some b => some (a.1 ++ b.1, max a.2 b.2) | some a, none => some a | none, b => b)
       | throw (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF")
     unless s.size == 2 * nsyms do throw (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol")
     -- Each index above 1 names a version an entry defines (#169's fifth
     -- review: glibc gives an index no entry defines a zero hash, and looks
     -- the symbol up unversioned, passing over a definition at that index).
+    -- Index 1 (`VER_NDX_GLOBAL`) is read from glibc's version array too,
+    -- which `_dl_check_map_versions` allocates only when some entry names
+    -- an index above 0 (`ndx_high`, `VER_FLG_BASE` entries included), so
+    -- it needs one (#169's seventh review); index 0 is not read.
     let defined := Std.HashSet.ofList defs
     for i in List.range nsyms do
       let v := f.secWord s (2 * i) 2 % 0x8000
-      unless v ≤ 1 || defined.contains v do throw (.dynamic s!"DT_VERSYM: symbol {i}'s version index is not defined")
+      unless v == 0 || (v == 1 && high ≥ 1) || defined.contains v do
+        throw (.dynamic s!"DT_VERSYM: symbol {i}'s version index is not defined")
 
 /-- **The relocation ranges glibc's loader applies as they are** (PR 21's
 ninth review): `DT_RELA` `[r, r + rs)` and `DT_JMPREL` `[j, j + js)`.
