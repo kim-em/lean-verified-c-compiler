@@ -20,7 +20,8 @@ checked in `SemTestsCompLitFrontend.lean`.
 Compound literals:
 
 * a run: `lit_int_runs` (`(int){7}`: the object is initialised, with the
-  write in the footprint, and the literal designates it),
+  write, settled, in the footprint, and the literal designates it),
+  `lit_incr_defined` (`++(int){1}` is defined),
   `lit_ptr_runs` (the frontend's `(T **){&*q}`, a pointer stored);
 * `lit_any_order` (6.7.9p23: any pending store may go first);
 * `lit_agg_zeroes` (a structure literal is first zeroed whole, and only
@@ -39,12 +40,14 @@ Statement expressions:
 
 * `stmt_expr_enters` (the enclosing expression waits with a hole),
   `stmt_expr_value` (the value fills it after the objects end, without
-  its footprint), `stmt_expr_no_leak` (`i++ + ({ i; })` is defined),
+  its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })` is defined),
   `stmt_expr_lvalue`, `stmt_expr_void_comma` (the VLA bound shape);
 * `stmt_expr_break_outer`, `stmt_expr_continue_outer` (a `break` or
   `continue` in a loop's condition is the enclosing loop's, GCC),
   `stmt_expr_return_frees` (a `return` ends the objects);
 * `stmt_expr_goto_inside`, `stmt_expr_goto_inside_leave` (`Cont.seekIn`),
+  `stmt_expr_goto_back_from_value` (from the value back into the
+  statements, whose value is kept),
   `stmt_expr_goto_out` (a jump out ends its objects);
 * `stmt_expr_alloc_ub`, `stmt_expr_goto_inside_ub` (objects that cannot
   be placed, on entry and by a `goto` inside).
@@ -104,13 +107,44 @@ theorem lit_int_runs :
       Red (XL intTy) (.op (litN #[.store #[] seven]) intTy [.val .void []]) (litMem)
         (.op (litN ⟨[]⟩) intTy [.seqd (litN ⟨[.store #[] seven]⟩) intTy [] (.src seven)]) (litMem) ∧
       (∃ m', Red (XL intTy) (.seqd (litN ⟨[.store #[] seven]⟩) intTy [] (.val (.int 7) [])) (litMem)
-        (.val .void [⟨true, 0, 0, 4, false⟩]) m') ∧
-      ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, false⟩]]) m
-        (.loc (.blk 0 0) [⟨true, 0, 0, 4, false⟩]) m :=
+        (.val .void [⟨true, 0, 0, 4, true⟩]) m') ∧
+      ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true⟩]]) m
+        (.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]) m :=
   ⟨.litStart rfl rfl rfl, .litPick (i := 0) rfl rfl rfl rfl,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl)⟩,
     fun _ => .litDone rfl⟩
+
+/-- The memory after `(int){1}` is initialised. -/
+def init1 : Mem :=
+  ((litMem).commit (.blk 0 0) true).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int))
+
+def litLv : Ast.Expr := .mk (litN #[.store #[] (ex (.intConst 1))]) intTy .lvalue default
+def incLit : ExprNode := .incDec true true litLv (.signed 32) intTy false
+
+/-- `++(int){1}` is defined (it is 2): the literal's initialisation is
+sequenced before its value computation, so its write is settled in the
+footprint the literal designates its object with (`Red.litStore`), and
+the increment's store does not clash with it (`WriteClash`). -/
+theorem lit_incr_defined :
+    Red (XL intTy) (.seqd (litN ⟨[.store #[] (ex (.intConst 1))]⟩) intTy [] (.val (.int 1) [])) (litMem)
+        (.val .void [⟨true, 0, 0, 4, true⟩]) init1 ∧
+    ∃ m', Red (XL intTy) (.op incLit intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]]) init1
+      (.val (.int 2) [⟨true, 0, 0, 4, true⟩, ⟨false, 0, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩]) m' := by
+  refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl), ?_⟩
+  have hb : init1.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
+    simp [init1, Mem.update, Mem.commit]
+  have hal : Mem.Aligned init1 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
+  refine ⟨_, .incDec (c := .int 4 true) (al := 4) (p := .blk 0 0) (b := 0) (off := 0) (m₁ := init1) (x := 1) (r := 2) (kl := .int) (kc := .int) rfl rfl rfl rfl rfl
+    (.mk (.blk hb rfl rfl (by decide) hal) hb ?_) rfl (.mk (.blk hb rfl rfl (by decide) hal) hb rfl rfl) ?_⟩
+  · have e : Mem.getBytes (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) 0
+        (Chunk.int 4 true).size = [.int 1, .int 0, .int 0, .int 0] := by decide
+    have hv : (Val.int 1) = .int (intOfBytes true [1, 0, 0, 0]) := by decide
+    rw [e, hv]
+    exact .int (.other (fun _ _ h => nomatch h) (.other (fun _ _ h => nomatch h) (.other (fun _ _ h => nomatch h)
+      (.other (fun _ _ h => nomatch h) .nil)))) rfl
+  · unfold WriteClash; simp
 
 /-- The frontend's compound literal `(T **){&*q}` (`++*q` with `q` a
 pointer to a pointer to a VLA): the pointer value is stored, an 8-byte
@@ -118,7 +152,7 @@ write. -/
 theorem lit_ptr_runs :
     ∃ m', Red (XL ptrPtrTy) (.seqd (litN ⟨[.store #[] seven]⟩) ptrPtrTy [⟨false, 1, 0, 8, false⟩]
         (.val (.ptr (.blk 1 0)) [])) (litMem)
-      (.val .void [⟨false, 1, 0, 8, false⟩, ⟨true, 0, 0, 8, false⟩]) m' :=
+      (.val .void [⟨false, 1, 0, 8, false⟩, ⟨true, 0, 0, 8, true⟩]) m' :=
   ⟨_, .litStore (c := .ptr) (al := 8) rfl rfl rfl rfl rfl
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
       (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
@@ -140,7 +174,7 @@ unspecified values, 6.2.6.1p6, zero is the model's choice), a write of
 the whole object: its only start. -/
 theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
     (h : Red (XL ptTy) (litSrc ptTy steps) (litMem) r' m') :
-    r' = .op (litN steps) ptTy [.val .void [⟨true, 0, 0, 16, false⟩]] ∧
+    r' = .op (litN steps) ptTy [.val .void [⟨true, 0, 0, 16, true⟩]] ∧
       m' = (litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0))) := by
   cases h with
   | unfold hk => cases hk
@@ -161,7 +195,7 @@ theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
 7), with the write in the footprint. -/
 theorem lit_zero_step :
     Red (XL int2Ty) (.op (litN #[.zero #[.element 1]]) int2Ty [.val .void []]) (litMem)
-      (.op (litN ⟨[]⟩) int2Ty [.val .void [⟨true, 0, 4, 4, false⟩]])
+      (.op (litN ⟨[]⟩) int2Ty [.val .void [⟨true, 0, 4, 4, true⟩]])
       ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
   .litZero (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide)
 
@@ -176,7 +210,7 @@ store into it has no step (`Mem.Store` needs a writable block), so is
 undefined. -/
 theorem lit_const_init :
     Red (XL constIntTy) (.seqd (litN ⟨[.store #[] seven]⟩) constIntTy [] (.val (.int 7) [])) (litMem false)
-        (.val .void [⟨true, 0, 0, 4, false⟩]) constInit ∧
+        (.val .void [⟨true, 0, 0, 4, true⟩]) constInit ∧
       ∀ v b off m'', ¬ Mem.Store constInit (.int 4 true) 4 (.blk 0 0) v b off m'' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (al4 false)) rfl rfl), ?_⟩
@@ -203,10 +237,10 @@ theorem lit_init_conflict_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
 store, conflicts with nothing and the literal's second store is made. -/
 theorem lit_inits_no_conflict (e : Ast.Expr) :
     ¬ ExprConflict (.op (litN ⟨[]⟩) int2Ty [.seqd (litN ⟨[.store #[.element 1] e]⟩) int2Ty
-        [⟨true, 1, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩] (.val (.int 1) [⟨true, 1, 0, 4, false⟩])]) ∧
+        [⟨true, 1, 0, 4, false⟩, ⟨true, 0, 0, 4, true⟩] (.val (.int 1) [⟨true, 1, 0, 4, false⟩])]) ∧
       ∃ m', Red (XL int2Ty) (.seqd (litN ⟨[.store #[.element 1] e]⟩) int2Ty
-          [⟨true, 1, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩] (.val (.int 1) [⟨true, 1, 0, 4, false⟩])) (litMem)
-        (.val .void [⟨true, 1, 0, 4, false⟩, ⟨true, 0, 0, 4, false⟩, ⟨true, 1, 0, 4, false⟩, ⟨true, 0, 4, 4, false⟩])
+          [⟨true, 1, 0, 4, false⟩, ⟨true, 0, 0, 4, true⟩] (.val (.int 1) [⟨true, 1, 0, 4, false⟩])) (litMem)
+        (.val .void [⟨true, 1, 0, 4, false⟩, ⟨true, 0, 0, 4, true⟩, ⟨true, 1, 0, 4, false⟩, ⟨true, 0, 4, 4, true⟩])
         m' := by
   refine ⟨?_, ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
@@ -302,13 +336,13 @@ theorem stmt_expr_value (E : EnvSpec) (log : List Event) (body : List Stmt) (c :
     Step LS E log (.stmt .null
         (.stmtExpr [5] (some three) body (.op plusNode intTy [.hole [], .val (.int 1) []]) c k) a stk m) none
       (.expr (.src three) .stmtVal
-        (.stmtExpr [5] none body (.op plusNode intTy [.hole [], .val (.int 1) []]) c k) a stk m) ∧
+        (.stmtExpr [5] (some three) body (.op plusNode intTy [.hole [], .val (.int 1) []]) c k) a stk m) ∧
     Step LS E log (.expr (.val (.int 3) [⟨false, 1, 0, 4, false⟩]) .stmtVal
-        (.stmtExpr [5] none body (.op plusNode intTy [.hole [], .val (.int 1) []]) c k) a stk m) none
+        (.stmtExpr [5] (some three) body (.op plusNode intTy [.hole [], .val (.int 1) []]) c k) a stk m) none
       (.expr (.op plusNode intTy [.val (.int 3) [], .val (.int 1) []]) c k a stk (m.freeAll [5])) :=
   ⟨.stmtExprEnd, .stmtExprVal (.kid (i := 0) rfl .here)⟩
 
-/-- `i++ + ({ i; })`: the statement expression's read of `i` is not
+/-- `i++ + ({ +i; })`: the statement expression's read of `i` is not
 interleaved with the increment (GCC), and is in no footprint of the
 enclosing expression, so the addition is defined; `i++ + i` is not. -/
 theorem stmt_expr_no_leak (E : EnvSpec) (log : List Event) (body : List Stmt) (c : ExprCont) (k : Cont) (a : Act)
@@ -371,6 +405,18 @@ def seBody : List Stmt := [.label "L" sx, .ite cn (.goto "L") .null]
 theorem stmt_expr_goto_inside (E : EnvSpec) (log : List Event) (e : RExpr) (c : ExprCont) (stk : List Frame)
     (m : Mem) :
     Step LS E log (.stmt (.goto "L") (.seq [] (.stmtExpr [] (some three) seBody e c kOuter)) actF stk m) none
+      (.stmt (.label "L" sx) (.seq [.ite cn (.goto "L") .null] (.stmtExpr [] (some three) seBody e c kOuter))
+        actF stk m) :=
+  .gotoInS rfl rfl (fun b hb => by simpa [Cont.scopes] using hb) .nil
+
+/-- `({ L: s; if (c) goto L; ({ if (c) goto L; 1; }); })`, the jump
+made from a statement expression inside the value: the label is in the
+enclosing statement expression's statements, whose value is still there
+when they run again (`Step.stmtExprEnd` keeps it). -/
+theorem stmt_expr_goto_back_from_value (E : EnvSpec) (log : List Event) (e e₂ : RExpr) (c : ExprCont)
+    (stk : List Frame) (m : Mem) :
+    Step LS E log (.stmt (.goto "L") (.seq [] (.stmtExpr [] (some cn) [.ite cn (.goto "L") .null] e₂ .stmtVal
+        (.stmtExpr [] (some three) seBody e c kOuter))) actF stk m) none
       (.stmt (.label "L" sx) (.seq [.ite cn (.goto "L") .null] (.stmtExpr [] (some three) seBody e c kOuter))
         actF stk m) :=
   .gotoInS rfl rfl (fun b hb => by simpa [Cont.scopes] using hb) .nil

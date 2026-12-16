@@ -536,16 +536,18 @@ format has no rule). -/
   frontend makes a local of the enclosing block (6.5.2.5p5: its lifetime
   is the enclosing block's), allocated on entry to that block like any
   other of its objects (`AllocLocals`). Evaluating the literal
-  initialises it (6.5.2.5p4: "the value of the compound literal is that
-  of an unnamed object initialized by the initializer list") and
-  designates it. Its initialisers are not full expressions (6.8p4), so
+  initialises it (6.5.2.5p5: "the value of the compound literal is that
+  of an unnamed object initialized by the initializer list", with the
+  rules of 6.7.9, p6) and designates it, an lvalue (p4). Its initialisers are not full expressions (6.8p4), so
   their accesses are in the enclosing expression's footprint and are
   unsequenced with its other operands (6.5p2); among themselves they are
   indeterminately sequenced (6.7.9p23), so they are evaluated one at a
   time, in any order: `.op (.compoundLit x pending) ty [k]` holds the
   steps not yet taken and one operand `k`, either `.val .void fp` (no
   step in progress; `fp` is the footprint so far, with the writes of the
-  initialisation) or `.seqd (.compoundLit x [st]) ty fp e`, the store
+  initialisation, which are settled: the object is initialised before
+  the literal's value computation, so `++(int){1}` is defined, while
+  the writes still conflict with unsequenced siblings, `Conflict`) or `.seqd (.compoundLit x [st]) ty fp e`, the store
   `st` evaluating its value `e`, sequenced after the steps before it. A
   subobject with a volatile part is never initialised here: such a
   literal is stuck (outside the domain), not undefined. -/
@@ -564,7 +566,7 @@ format has no rule). -/
       objSize X.L.target (X.L.comps X.act.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive →
       n ≤ blk.size →
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m
-        (.op (.compoundLit x steps) ty [.val .void [⟨true, b, 0, n, false⟩]])
+        (.op (.compoundLit x steps) ty [.val .void [⟨true, b, 0, n, true⟩]])
         (m.update b (Mem.setBytes blk 0 (List.replicate n (.int 0))))
   /-- Choose any pending store and evaluate its value (6.7.9p23: the
   initialisers are indeterminately sequenced, so in any order, one at a
@@ -586,7 +588,7 @@ format has no rule). -/
       accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →
       m.Initialise c al (.blk b off) v b off m' →
       Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
-        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, false⟩])) m'
+        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, true⟩])) m'
   /-- Zero any pending zero step's subobject (6.7.9p10, p21: every byte
   zero, which is arithmetic zero and the null pointer), with the write in
   the footprint. -/
@@ -596,7 +598,7 @@ format has no rule). -/
       objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
-        (.op (.compoundLit x ⟨steps.toList.eraseIdx i⟩) ty [.val .void (fp ++ [⟨true, b, off, n, false⟩])])
+        (.op (.compoundLit x ⟨steps.toList.eraseIdx i⟩) ty [.val .void (fp ++ [⟨true, b, off, n, true⟩])])
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
   /-- Every step taken: the literal designates its object (an lvalue,
   6.5.2.5p4), with the footprint of its initialisation. -/

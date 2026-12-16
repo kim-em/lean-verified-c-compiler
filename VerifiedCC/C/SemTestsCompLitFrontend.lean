@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.Frontend.Slice
 import CFrontend.Frontend
 import Lean.Elab.Tactic
 
@@ -25,6 +26,8 @@ representation:
   linkage and a static initialiser, which the program's start
   initialises as any other object of static storage duration
   (`frontend_lit_file_scope`, 6.5.2.5p5);
+* a GNU range designator with side effects in a literal uses the
+  temporary the intake refuses (`frontend_lit_range_temp`);
 * the frontend's own compound literal, in `++*q` with `q` a pointer to a
   pointer to a VLA (`frontend_lit_vla_incr`), and the statement
   expression that a VLA type name in an expression becomes
@@ -110,17 +113,22 @@ theorem frontend_lit_goto_same_block : True := by
 /-- A file-scope compound literal is an object of static storage duration
 (6.5.2.5p5): a global with no linkage, a definition, and a static
 initialiser, which the program's start writes (`InitMem`) as for any
-global; the global initialised with its address refers to it by name. -/
+global: here the data `1, 2`; `p`'s data is the address of the literal's
+global. -/
 theorem frontend_lit_file_scope : True := by
   run_tac do
     match parse "int *p = (int[]){1, 2}; int f(void) { return p[1]; }" with
     | .error ids => throwError m!"rejected: {ids}"
     | .ok p =>
-      match p.globals.toList.find? (·.name == "__compound_literal.0") with
-      | some g =>
-        unless g.linkage == .none && g.status == .definition && g.init.isSome do
-          throwError m!"the literal's global: {repr g.linkage}, {repr g.status}, {g.init.isSome}"
-      | none => throwError "no global for the literal"
+      match p.globals.toList.find? (·.name == "__compound_literal.0"), p.globals.toList.find? (·.name == "p") with
+      | some g, some gp =>
+        unless g.linkage == .none && g.status == .definition do
+          throwError m!"the literal's global: {repr g.linkage}, {repr g.status}"
+        unless (g.init.map (·.flat.toList)) == some [.int 4 1, .int 4 2] do
+          throwError m!"the literal's data: {repr (g.init.map (·.flat))}"
+        unless (gp.init.map (·.flat.toList)) == some [.addr "__compound_literal.0" 0] do
+          throwError m!"p's data: {repr (gp.init.map (·.flat))}"
+      | _, _ => throwError "no global for the literal or for p"
   trivial
 
 /-- `++*q`, `q` a pointer to a pointer to a VLA: the frontend makes the
@@ -218,6 +226,24 @@ theorem frontend_stmt_expr_jump_into : True := by
       match parse src with
       | .error ids => unless ids.contains "stmt.jump-into-stmt-expr" do throwError m!"{src}: {ids}"
       | .ok _ => throwError m!"{src}: the jump into is accepted"
+  trivial
+
+/-- A GNU range designator with side effects in a compound literal,
+`(int[2]){[0 ... 1] = ++i}`: the frontend evaluates `++i` once into an
+unnamed temporary `__range.N`, assigned by the first store and read by
+the second. The semantics may take the stores in any order
+(`Red.litPick`), as for a declared object (`Step.initStore`), so the
+intake refuses the temporary (`Slice.isRangeTemp`, `slice.range`) for
+literals as for declarations. -/
+theorem frontend_lit_range_temp : True := by
+  run_tac do
+    match parse "int f(void) { int i = 0; int *p = (int[2]){[0 ... 1] = ++i}; return p[1]; }" with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p => match p.functions.toList.find? (·.name == "f") with
+      | some { body := some fb, .. } =>
+        unless fb.locals.toList.any VerifiedCC.Frontend.Slice.isRangeTemp do
+          throwError m!"no range temporary among {fb.locals.toList.map (·.name)}"
+      | _ => throwError "no function f"
   trivial
 
 end VerifiedCC.C.SemTestsCompLitFrontend

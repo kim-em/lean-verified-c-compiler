@@ -2777,11 +2777,13 @@ still refuses both.
 | `cl-pick-volatile` | C/Expr | Red.litPick: a store into a volatile subobject is picked | VerifiedCC/C/SemTestsCompLit `lit_volatile_stuck` | not measured |
 | `cl-pick-order` | C/Expr | Red.litPick: only the first pending step may be evaluated | VerifiedCC/C/SemTestsCompLit `lit_any_order` | not measured |
 | `cl-store-write` | C/Expr | Red.litStore: the initialisation's write is not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
+| `cl-store-settled` | C/Expr | Red.litStore: the initialisation's write is not sequenced before the literal's value computation | VerifiedCC/C/SemTestsCompLit `lit_incr_defined` | not measured |
 | `cl-zero-offset` | C/Expr | Red.litZero: a zero step zeroes the start of the object, not its subobject | VerifiedCC/C/SemTestsCompLit `lit_zero_step` | not measured |
 | `cl-done-footprint` | C/Expr | Red.litDone: the literal designates its object without the initialisation's footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
 | `se-enter-hole` | C/Step | Step.stmtExprS: the enclosing expression keeps the statement expression instead of a hole | VerifiedCC/C/SemTestsCompLit `stmt_expr_enters` | not measured |
 | `se-alloc-ub` | C/Step | Step.stmtExprUB: undefined only when no object at all can be placed | VerifiedCC/C/SemTestsCompLit `stmt_expr_alloc_ub` | not measured |
 | `se-end-objects` | C/Step | Step.stmtExprEnd: the statement expression's objects are forgotten, never ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
+| `se-end-value` | C/Step | Step.stmtExprEnd: the value is dropped from the continuation while it is evaluated | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
 | `se-val-footprint` | C/Step | Step.stmtExprVal: the value's footprint leaks into the enclosing expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_no_leak` | not measured |
 | `se-loc-free` | C/Step | Step.stmtExprLoc: an lvalue result does not end the objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue` | not measured |
 | `se-void-value` | C/Step | Step.stmtExprVoid: a statement expression without a value gives 0, not void | VerifiedCC/C/SemTestsCompLit `stmt_expr_void_comma` | not measured |

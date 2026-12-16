@@ -1313,9 +1313,11 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   static initialiser (`frontend_lit_file_scope`). The startup memory
   initialises it like any other object of static storage duration
   (`InitMem`, *The startup state*), so no rule is needed for it.
-* **Evaluation** (6.5.2.5p4). Evaluating the literal initialises its
-  object with the frontend's steps, then designates it (`.loc`, an
-  lvalue; `lit_int_runs`). An rvalue use is the lvalue conversion the
+* **Evaluation** (6.5.2.5p5: "the value of the compound literal is that
+  of an unnamed object initialized by the initializer list", with the
+  rules of 6.7.9, p6). Evaluating the literal initialises its object
+  with the frontend's steps, then designates it (`.loc`, an lvalue, p4;
+  `lit_int_runs`). An rvalue use is the lvalue conversion the
   frontend puts around it, and `&(T){...}` is its address. The runtime
   form is `.op (.compoundLit x pending) ty [k]`. Here `k` is
   `.val .void fp` when no step is in progress (`fp` holds the
@@ -1324,7 +1326,11 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   are indeterminately sequenced (6.7.9p23), so any pending step may go
   next (`Red.litPick`, `Red.litZero`; `lit_any_order`). Each store's
   value is evaluated in full before the next step begins, as for an
-  `init` (*Statements*).
+  `init` (*Statements*). A GNU range designator with side effects
+  (`[0 ... 1] = ++i`) makes the frontend assign a temporary in the first
+  store and read it in the later ones, a dependency these rules do not
+  keep (as `Step.initStore` does not); the intake refuses that temporary
+  (`slice.range`; `frontend_lit_range_temp`).
 * **Stores and zeroing.** A store converts nothing, because the frontend
   has already converted the value. It writes the value into its
   subobject as an initialisation (`Mem.Initialise`). A value that cannot
@@ -1340,7 +1346,13 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   compound literal's are not among them). So their accesses, and the
   writes of the initialisation, are in the footprint of the literal's
   node, and that node is unsequenced with its siblings (6.5p2).
-  `(int){i++} + i` is undefined (`lit_init_conflict_ub`). Among
+  `(int){i++} + i` is undefined (`lit_init_conflict_ub`). The
+  initialisation's own writes are sequenced before the literal's value
+  computation (the value is that of the initialised object, p5), so they
+  are settled in that footprint: they still conflict with an unsequenced
+  sibling (`Conflict` counts settled accesses), but not with an update
+  of the literal itself, so `++(int){1}` is defined, 2
+  (`lit_incr_defined`). Among
   themselves, the initialisers are indeterminately sequenced, not
   unsequenced: the footprint of the steps already taken sits in the
   `.seqd` node, which `KidsConflict` does not compare with the store in
@@ -1368,9 +1380,7 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
 * **Re-evaluation of an aggregate literal.** The whole-object zeroing
   comes before every store, so an initialiser that reads the literal's
   previous value (a backward `goto` that reaches the literal again)
-  reads zeros. This is the order issue of the declared aggregate
-  (*`switch`, labels and `goto`*, `slice.goto-reinit`, issue #78). gcc
-  may read the old value there instead.
+  reads zeros, where gcc reads the old value (*Known imprecisions*).
 
 ### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
 
@@ -1390,20 +1400,28 @@ only) and `SemTestsCompLitFrontend.lean` (the frontend's representation).
   full expressions of their own (6.8p4), with sequence points between
   them. None of its accesses are in the enclosing expression's
   footprint: the value fills the hole with an empty footprint. So
-  `i++ + ({ i; })` is defined (`stmt_expr_no_leak`), as `i++ + f()` is
-  when `f` reads `i` (6.5.2.2p10).
+  `i++ + ({ +i; })` is defined (`stmt_expr_no_leak`), as `i++ + f()` is
+  when `f` reads `i` (6.5.2.2p10). An lvalue result is different:
+  `({ i; })` designates `i` (below), and the enclosing expression's
+  lvalue conversion reads it, in its own footprint, so `i++ + ({ i; })`
+  is undefined as `i++ + i` is.
 * **The value.** After the statements, the last expression statement
   is evaluated (`Step.stmtExprEnd`, a full expression, with the objects
   still alive). Then the objects end, and the value fills the hole
-  (`Step.stmtExprVal`; `stmt_expr_value`). An lvalue result, a body
+  (`Step.stmtExprVal`; `stmt_expr_value`). The value stays in the
+  continuation while it is evaluated, so that a `goto` from a statement
+  expression inside it back to a label in the statements runs them and
+  then the value again (`stmt_expr_goto_back_from_value`). An lvalue result, a body
   that is only an lvalue expression, designates its object
   (`Step.stmtExprLoc`; `frontend_stmt_expr_lvalue`, `stmt_expr_lvalue`).
   The value of a statement expression whose last statement is not an
   expression statement is `.void` (GCC: its type is `void`;
   `Step.stmtExprVoid`). Only a discarding use accepts that value, like
-  the VLA bound `(({ __vla_bound.0 = n; }), rest)` the frontend emits
-  for a VLA type name (`frontend_stmt_expr_vla_sizeof`,
-  `stmt_expr_void_comma`).
+  the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
+  frontend emits for a VLA type name (`frontend_stmt_expr_vla_sizeof`):
+  `stmt_expr_void_comma` runs that comma for any statements, while the
+  VLA statements and nodes themselves (`vlaBound`, `vlaSizeof`) have
+  their rules in the VLA semantics, not here.
 * **Jumping out** (GCC: permitted). `return`, `break`, `continue` and a
   `goto` to a label outside leave the statement expression. Its objects
   end with the blocks the jump leaves (`Cont.scopes`, `Cont.breakOut`,
@@ -2413,6 +2431,16 @@ not identical to, its definition's" is gone: calls and declarations are
 checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
+
+* An aggregate compound literal reached again by a backward `goto` in its
+  block is zeroed whole (`Red.litStartAgg`) before its initialisers are
+  evaluated, so an initialiser that reads the literal's previous value
+  through a pointer reads zero; gcc evaluates the initialiser first and
+  reads the old value, and C17 does not order the zeroing before it
+  (*Compound literals and statement expressions*). This is the order
+  issue of a declared aggregate (issue #78, `slice.goto-reinit`); the
+  intake refuses compound literals, and must refuse this case as it does
+  for declarations when it accepts them.
 
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value

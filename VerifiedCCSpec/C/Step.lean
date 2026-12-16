@@ -90,11 +90,13 @@ inductive Cont where
   | endSwitch (k : Cont)
   -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
   /-- After the statements `body` of a statement expression, whose objects
-  are the blocks `bs`: evaluate its value, if any (`value`, `none` once it
-  is being evaluated or if there is none), end the blocks, and fill the
-  hole of the enclosing full expression `e`, which waits, as for a call,
-  with its own continuation `c` and `k`. `body` is kept for the jumps
-  inside it (`Cont.seekIn`). -/
+  are the blocks `bs`: evaluate its value, if any (`value`, its last
+  expression statement), end the blocks, and fill the hole of the
+  enclosing full expression `e`, which waits, as for a call, with its own
+  continuation `c` and `k`. `body` and `value` are kept while the value
+  is evaluated (under `ExprCont.stmtVal`), for the jumps back into the
+  statements (`Cont.seekIn`) from a statement expression inside the
+  value. -/
   | stmtExpr (bs : List BlockId) (value : Option Ast.Expr) (body : List Stmt) (e : RExpr) (c : ExprCont)
       (k : Cont)
 
@@ -1153,18 +1155,18 @@ inductive Step : State → Option Event → State → Prop
   its objects are alive. -/
   | stmtExprEnd {bs v body e c k a stk m} :
       Step (.stmt .null (.stmtExpr bs (some v) body e c k) a stk m) none
-        (.expr (.src v) .stmtVal (.stmtExpr bs none body e c k) a stk m)
+        (.expr (.src v) .stmtVal (.stmtExpr bs (some v) body e c k) a stk m)
   /-- The value fills the hole of the enclosing expression, after the
   statement expression's objects end. Its accesses are in no footprint of
   the enclosing expression: they were made in full expressions of their
   own, not interleaved with the rest of it. -/
-  | stmtExprVal {v fp bs body e c k a stk m e'} : Plug e (.hole []) (.val v []) e' →
-      Step (.expr (.val v fp) .stmtVal (.stmtExpr bs none body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
+  | stmtExprVal {v fp bs ov body e c k a stk m e'} : Plug e (.hole []) (.val v []) e' →
+      Step (.expr (.val v fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- An lvalue result (GCC, and the frontend, give a statement expression
   whose body is only an lvalue expression of a type other than an array,
   function or bit-field that lvalue) designates its object. -/
-  | stmtExprLoc {p fp bs body e c k a stk m e'} : Plug e (.hole []) (.loc p []) e' →
-      Step (.expr (.loc p fp) .stmtVal (.stmtExpr bs none body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
+  | stmtExprLoc {p fp bs ov body e c k a stk m e'} : Plug e (.hole []) (.loc p []) e' →
+      Step (.expr (.loc p fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
   /-- A statement expression whose last statement is not an expression
   statement has type `void` (GCC's manual): its value is `.void`, which
   only a discarding use accepts. -/
