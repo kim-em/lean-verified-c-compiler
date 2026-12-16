@@ -384,7 +384,8 @@ the object's rendered assembly text. The interval ends when
 pass that changes code size changes rendering time too. The frontend,
 the unit record and the external assembler that writes the ELF object
 measured for `.text` are outside it) and of the whole invocation's wall time on a monotonic
-clock (the mean of the two middle readings for an even `--reps`). The
+clock (the mean of the two middle readings for an even `--reps`,
+rounded down to a whole nanosecond). The
 status is `ok`, `rejected` (every repetition exits 1 with the driver's
 rejection, *outside the slice*, *rejected by lean-c-frontend*, a
 deliberate refusal *outside the verified subset* or a constraint
@@ -402,7 +403,10 @@ limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
 parser's `[parse.too-deeply-nested]`, the elaborator's
 `[init.too-deep]`, or a size limit (`[unsupported.init-size]`,
 `[unsupported.json-depth]`, `[decl.array-too-large]`,
-`[decl.type-too-large]`, the backend's `[bounds.size]` (which the
+`[decl.type-too-large]`, the slice's member-offset bound (a
+`[slice.member]` error saying *a member at an offset of 2^62 bytes or
+more*; its other refusals stay rejections), the backend's
+`[bounds.size]` (which, like the member bound, the
 driver reports as *outside the slice*: counting it as a failure is this
 benchmark's choice, so that a corpus file at the size limit is looked
 at, not filed with the slice's refusals); not

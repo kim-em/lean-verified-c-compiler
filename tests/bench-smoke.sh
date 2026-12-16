@@ -469,6 +469,8 @@ if [ -x "$cc" ]; then
   printf '#include "link-only.h"\nint main(void) { return eight(); }\n' > "$rc_/tests/hdr2.c"
   # A bound that overflows (C17 6.6p4) is a rejection, not a size limit.
   printf 'int a[2147483647 + 1];\nint main(void) { return 0; }\n' > "$rc_/tests/ovf.c"
+  # A member past the slice's offset bound is a failure (a limit).
+  printf 'struct s { char pad[4611686018427387904ULL]; int m; };\nint f(struct s *p) { return p->m; }\n' > "$rc_/tests/memoff.c"
   # An object past the backend's size bound is a failure (a limit).
   printf 'char big[4611686018427387904ULL];\nint main(void) { return 0; }\n' > "$rc_/tests/big.c"
   # An assembler selected through a relative COMPILER_PATH is the one used.
@@ -497,7 +499,7 @@ if [ -x "$cc" ]; then
   [ $rc -eq 1 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
-    && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" \
+    && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
     && [ -e "$rc_/as.used" ] \
     && pass "codegen-baseline with lean-cc: a compiled row, a rejected row, a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
@@ -712,6 +714,15 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/sep.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a time report with U+2028 in a path is read as one record" \
     || fail "codegen-baseline split a time report at U+2028 (rc=$rc)"
+  # The median of two readings, 5 and 8 ns: their mean 6.5, rounded down.
+  stub med2 "n=\$(cat '$cb/m2count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/m2count'
+case \$((n % 2)) in 0) v=5 ;; *) v=8 ;; esac
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$v'}]}' > \"\$r\""
+  rm -f "$cb/m2count"
+  rc=0; cbrun med2 --seeds 0 --reps 2 --out "$cb/med2.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/med2.tsv" | cut -f4 | sort -u)" = 6 ] \
+    && pass "codegen-baseline: an even-sample median is rounded down to a whole nanosecond" \
+    || fail "codegen-baseline's even-sample median (rc=$rc): $(cut -f1,4 "$cb/med2.tsv" | tr '\n' ' ')"
   # The median of three unsorted, unevenly spaced readings (100, 5, 7 ns
   # in that order) is the middle one, 7, not the mean, 37.
   stub med3 "n=\$(cat '$cb/m3count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/m3count'
@@ -1091,7 +1102,7 @@ for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2
 done
 # GNUTARGET=binary would make ld take the malformed symbol table as raw
 # bytes: the check pins the input format, so badsym still fails.
-if [ -n "${have_as-}" ]; then
+if [ "${have_as-}" = 1 ]; then
   rc=0; GNUTARGET=binary cbrun badsym --seeds 0 --reps 1 --out "$cb/gnutarget.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/gnutarget.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && pass "codegen-baseline: GNUTARGET does not change the object check" \

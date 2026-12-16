@@ -374,8 +374,10 @@ rows="$work/rows"
 # (`cpp.expansion-limit`, `cpp.expansion-depth`, `cpp.include-depth`,
 # `cpp.if-depth`, and the parser's `parse.too-deeply-nested`, the elaborator's `init.too-deep`, and the
 # frontend's size limits `unsupported.init-size`, `unsupported.json-depth`,
-# `decl.array-too-large`, `decl.type-too-large` and the backend's
-# `bounds.size` (VerifiedCCSpec/Frontend/Bounds.lean), but not
+# `decl.array-too-large`, `decl.type-too-large`, the backend's
+# `bounds.size` (VerifiedCCSpec/Frontend/Bounds.lean) and the slice's
+# member-offset bound (a `slice.member` error with Slice.checkMember's
+# offset message; the other `slice.member` refusals stay rejections), but not
 # `decl.array-size-overflow`, a bound whose constant expression
 # overflows, C17 6.6p4: the source's error, a rejection. These are
 # implementation limits, which C17 5.2.4.1 allows: it sets only minimums
@@ -388,7 +390,7 @@ rows="$work/rows"
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or
