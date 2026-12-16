@@ -26,7 +26,7 @@ start), itself an array for an array of arrays (6.5.2.1p3: the path
 elements from the start), or a member of a structure or union, at
 the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
 of that. A bit-field member is not a subobject here: its initialisation
-is a bit-field write, outside the slice. -/
+is a bit-field write (`bfSubobject`, `Step.initStoreBF`). -/
 def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × QualType)
   | ty, [] => some (0, ty)
   | .mk (.array q (.fixed n)) _ _, .element i :: rest =>

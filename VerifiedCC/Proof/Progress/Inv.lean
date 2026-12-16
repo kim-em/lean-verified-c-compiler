@@ -145,6 +145,7 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .switchCond body => GoodS P a B body
   | .stmtVal => False
   | .asmOp .. => False
+  | .initBF .. => False
 
 /-! ### Activations, frames and scopes -/
 

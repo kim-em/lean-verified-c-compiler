@@ -83,6 +83,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | litStore => exact .val
   | litZeroSplit | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr => exact .val
+  | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
   cases h with
@@ -133,6 +134,14 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
     exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans ((conv_pres hc).trans (store_pres hs)))
   | loadNullptr _ _ hl => exact load_pres hl
   | assignNullptr _ _ _ _ hs => exact store_pres hs
+  | bfLoad _ _ _ hr => exact (commit_pres _ _ _).trans (bfRead_pres hr)
+  | bfAssign _ _ _ _ _ _ hw => exact (commit_pres _ _ _).trans (bfWrite_pres hw)
+  | bfAssignIndet _ _ _ _ _ _ _ hw => exact (commit_pres _ _ _).trans (bfWrite_pres hw)
+  | bfCompound _ _ _ _ _ hr hc₁ _ _ hc₂ hw =>
+    exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (bfWrite_pres hw))))
+  | bfIncDec _ _ _ _ _ _ _ hr _ hw => exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans (bfWrite_pres hw))
+  | bfFCompound _ _ _ _ _ hr hc₁ _ _ hc₂ _ hw =>
+    exact (commit_pres _ _ _).trans ((bfRead_pres hr).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (bfWrite_pres hw))))
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses

@@ -1256,7 +1256,7 @@ theorem stmt_expr_volatile_lvalue_stuck (E : EnvSpec) (log : List Event) (n : Ex
   intro h
   cases h <;> (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
-    (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
+    (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
     (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *)
   all_goals simp_all [vLval, volIntTy, Expr.ty, QualType.quals]
 
@@ -1283,7 +1283,7 @@ theorem stmt_expr_own_lvalue_stuck (E : EnvSpec) (log : List Event) (n : ExprNod
   intro h
   cases h <;> (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
-    (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
+    (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
     (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *)
 
 /-- A statement expression with no value (the frontend's VLA bound,

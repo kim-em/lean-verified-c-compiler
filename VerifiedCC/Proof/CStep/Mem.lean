@@ -332,6 +332,19 @@ theorem copy_pres (m : Mem) (d s : Ptr) {bd : BlockId} {blkd : Block} (hb : m.bl
     (pres_update (blk := blkd) (blk' := setBytes blkd od bs) (by rw [commit_blocks, commit_blocks]; exact hb)
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
 
+/-- A bit-field read keeps the invariant: it only exposes (`Mem.BFRead`). -/
+theorem bfRead_pres {m m' : Mem} {bf : BitFieldLayout} {b : BlockId} {o : Nat} {v : Val}
+    (h : BFRead m bf b o m' v) : Pres m m' := by
+  cases h with
+  | mk _ he => exact exposeFrags_pres he
+
+/-- A bit-field write keeps the invariant: it exposes, then rewrites the
+bytes of one block (`Mem.BFWrite`). -/
+theorem bfWrite_pres {m m' : Mem} {bf : BitFieldLayout} {b : BlockId} {o : Nat} {x : Int}
+    (h : BFWrite m bf b o x m') : Pres m m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact (exposeFrags_pres he).trans (pres_update hb₁ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+
 theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {p : Ptr} {a : Nat}
     (h : m.ptrAddr p = some a) : locOf pl p = a := by
   cases p with
