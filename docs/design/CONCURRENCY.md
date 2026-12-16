@@ -268,7 +268,8 @@ anyway; section 5.3 and 7.2 give the argument.
    The same holds for the write to `*expected` after a failed
    compare-exchange through the helper. **The helpers also read
    caller-provided buffers**: the generic `__atomic_store` reads
-   `*val`, `__atomic_exchange` reads `*val` and writes `*ret`, and the
+   `*val`, `__atomic_exchange` reads `*val` and writes `*ret` (the two
+   must not overlap, item 17), and the
    generic compare-exchange reads `*expected` and, on the paths that use
    it, `*desired`. Each read is an ordinary access with origin `prog`
    (journalled as any `EnvOp`) and a `readRep` into the copy register,
@@ -424,6 +425,17 @@ anyway; section 5.3 and 7.2 give the argument.
    case C17 does not define clearly, and records it in
    `docs/PROFILE.md` (PR C1). A driver test checks that the AST adds one
    byte, and a source-level test the value read back.
+17. **Overlapping exchange buffers are undefined (restriction).** On
+   the lock path the pinned `__atomic_exchange`, given distinct `val`
+   and `ret`, copies the old object into `*ret` before it reads `*val`,
+   so with partially overlapping buffers the bytes it installs depend
+   on the overlap, and taking `*val` into a copy register first would
+   install other bytes. C17's `atomic_exchange` passes its operand by
+   value, and GCC 11's header passes distinct temporaries, so only the
+   raw GNU builtin reaches this. The contract's precondition requires
+   `val` and `ret` to be disjoint, and its failure is the program's
+   undefined behaviour (`wrong`). A regression uses a 24-byte object
+   with buffers one byte apart.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -725,11 +737,18 @@ The contracts use them like this:
   deallocated"). glibc returns a null pointer and frees `p`. The
   contract does exactly that: the end of the old block's lifetime and
   `syncRel` on every byte of the old region, with no `syncAcq`, no
-  `readRep` and no `writeRep`, and the result is null. A test calls
-  `realloc(p, 0)`, checks the null result, and then has another thread
-  obtain the region from `malloc` and write it without a race; a second
-  test checks that a later access through `p` is a use after its
-  lifetime (`wrong`). This goes into `docs/PROFILE.md` with the other
+  `readRep` and no `writeRep`, and the result is null. This is for a
+  non-null `p`. `realloc(NULL, 0)` is `malloc(0)` (7.22.3.5p3), which
+  on glibc returns a unique non-null pointer to a zero-size block: the
+  allocation path, with its `syncAcq`, and a block that may not be used
+  to access an object (7.22.3p1) but may be freed. A test has thread A
+  write a separate plain payload and then call `realloc(p, 0)`, checks
+  the null result, and has thread C obtain the region from `malloc` and
+  then read the payload: that read is race-free only through the
+  release of the zero-size branch, so a contract that omits it fails
+  the test. A second test checks that a later access through `p` is a
+  use after its lifetime (`wrong`), and a third frees the result of
+  `realloc(NULL, 0)` without dereferencing it. This goes into `docs/PROFILE.md` with the other
   implementation-defined choices (PR C1).
 
 POSIX's synchronisation rules for the `pthread_*` functions are not a
@@ -782,8 +801,15 @@ thread is started". So:
   without synchronisation while A's `strtol` overflows, the race is the
   program's (`wrong`), not the environment's. A test runs that program
   and expects `wrong`; with a release/acquire hand-off after the call it
-  expects `ERANGE` and no race. Writes before the slot is shared are
-  bookkeeping of the library-owned part (2.4) and race with nothing;
+  expects `ERANGE` and no race. **Writes made before the slot is
+  shared keep their race records**: sharing the address supplies no
+  happens-before edge. The contract keeps, for each `errno` slot, the
+  owning thread's clock at the library's last write to it, and
+  `tlsShare` creates the block with the slot's bytes and with that
+  write record (origin `prog`). So if A overflows `strtol` before it
+  first takes `&errno`, and then publishes the pointer with a relaxed
+  store, B's read races with the library's write; with a
+  release/acquire hand-off it does not. Tests check both;
 - a use of a thread-local name resolves through the current thread's
   map (`Linked.resolveIn`, from the TLS PR; section 4.3 says how
   milestone 10 completes it);
@@ -952,7 +978,15 @@ fragment's bits are its pointer's address bits, revealed for the
 comparison as any read of a pointer's representation reveals it. The
 write-back on failure copies the abstract bytes, so provenance is
 kept. A regression compares a stored null pointer with a zeroed
-buffer. `ok` must be the result: true exactly when the bits are equal.
+buffer. **Bytes with no bits.** A padding byte that was never written
+is `AByte.undef`, and its value is unspecified (6.2.6.1p6), while the
+pinned helper compares whatever bits the target holds there. The
+comparison treats each such byte, on either side, as unknown: `ok`
+may be true only if every byte that has bits matches, and may be
+false whenever some byte differs or has none; the source chooses, and
+the target's concrete padding makes one of the allowed choices. A
+test compares a heap structure whose members are all assigned and
+whose padding was never written, and allows both outcomes. `ok` must be the result: true exactly when the bits are equal.
 **The generic helper is strong**: its ABI has no `weak` argument, the
 frontend sends weak and strong fallbacks to the same entry point, and
 the pinned helper does not fail spuriously, so the contract rejects a
@@ -976,24 +1010,34 @@ if the snapshot matched, and it can then still fail, with `*pd` read;
 on the lock path it compares first and reads `*pd` only on success.
 The contract classifies the placement by this dispatch, allows
 exactly that path's access sequences, and the source takes the one
-the execution takes. **A matched-then-failed partial-word call
-observes the object twice.** Its operation list is performed in one
-environment step, so no other thread's store can come between the
-snapshot and the locked instruction in the source. The list therefore
-carries the snapshot as its own observation: an `aload a n bs
-relaxed` that reads an entry of `a`'s history equal to `*pe`, then
-the `*pd` read, then the failing `acas`, whose failure read chooses a
-**later** entry of the same history that differs (coherence, 3.4,
-allows both, since the acting thread has not seen the later entry).
-The contract rejects a `*pd` read on a failure without such a matching
-earlier observation. The target's interfering store, which in fact
-came between the two, is ordered before the call in the source; the
-C4e simulation supplies that reordering, as for any relaxed read of
-an older entry. The relaxed snapshot adds no happens-before edge, and
-on the target it is the helper's plain load of the word (5.2).
-Regressions cover the partial word's immediate mismatch (no `*pd`
-read), its matched-then-failed retry (a snapshot, a `*pd` read and a
-failure, with the two entries), a misaligned mismatch on a 4-byte
+the execution takes. **A partial-word call takes two environment
+steps**, as `cnd_wait` does (2.2), because another thread can store
+between its snapshot and its locked instruction. The pinned helper
+drains, loads the word, and compares the snapshot with `*pe`; on a
+match it reads `*pd` and attempts the `lock cmpxchg`, which a store
+of another thread to the word can make fail. So the contract's first
+`envStep` is the snapshot, an observation of an entry of `a`'s
+history. On a mismatch that observation is the failing `acas`'s read,
+with no `*pd` read, and the call ends. On a match the call continues,
+other threads may step, and the second `envStep` reads `*pd` and
+performs the `acas` against the history as it then is: a success, or
+a failure that reads an entry differing from `*pe` and
+coherence-after the snapshot (3.4). The contract rejects a `*pd` read
+on a failure without a matching snapshot step before it. On the
+target the two are two environment steps of the thread (5.2), the
+drain and the plain load of the word in the first, the locked
+instruction in the second. **The snapshot is not a C17 read.** It
+joins no clock and does not enter `acqPend` (3.5); it only advances
+the thread's coherence view of `a`. C17 sees the compare-exchange's
+read alone (7.17.4p4), so if A writes a payload and release-stores 1,
+B breaks the release sequence with a relaxed store of 2, and the
+helper's snapshot reads 1 and its attempt fails against 2, a payload
+read after the caller's acquire fence still races. A test checks
+that case. Regressions cover the partial word's immediate mismatch
+(no `*pd` read); its matched-then-failed retry, as a scheduled
+target and source test in which another thread changes the object
+between the two steps (a snapshot, then a `*pd` read and a failure);
+a misaligned mismatch on a 4-byte
 object at offset 1 of an 8-byte word (the partial-word path, so no
 `*pd` read), and the lock path's mismatch. On success it writes the `*pd` register as
 an RMW with order `s`. On failure it reads with order `f` and writes
@@ -1987,7 +2031,11 @@ Steps:
     an exchange, an RMW and a compare-exchange are locked whatever the
     order**: the pinned `libatomic.so.1.2.0` implements `__atomic_store_4` as `xchg %esi,(%rdi)`, and
     the generic `__atomic_store` with `xchg` or a `lock cmpxchg` loop
-    for a partial word (observed by disassembly). So they drain, unlike
+    for a partial word (observed by disassembly). The partial-word
+    compare-exchange is two environment steps of the thread (2.6): the
+    drain, the plain load of the word and the comparison, then, after
+    a match and any steps of other threads, the `*pd` read and the
+    locked attempt. So they drain, unlike
     the units' inline relaxed and release stores (7.1). The helper
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
@@ -2419,13 +2467,18 @@ the same answer, as 7.17.5.1p3 requires. The raw GNU builtin on a
 pointer that is not naturally aligned is still address-sensitive: for
 width 4, the pinned runtime answers true at offset 1 of an aligned
 8-byte word (inside one aligned word, the word path) and false at
-offset 7 (across the word, the lock path). Such a pointer cannot point
+offset 15 of a 16-byte-aligned buffer (across the 16-byte boundary,
+the lock path). At offset 7 it answers false too, but that placement
+is inside an aligned 16-byte word and in no aligned 8-byte word, the
+mixed placement of 1.2.13, whose operations are undefined. Such a pointer cannot point
 to an `_Atomic int` (6.3.2.3p7), so this is a GNU contract outside
 C17, and the contract returns the runtime's answer there too. Tests
 query two elements of that array (offsets 0 and 15) and expect the
 runtime's two answers, query an `_Atomic int` twice, and call
-`__atomic_is_lock_free(4, p)` with `p` at offsets 1 and 7 of an
-aligned buffer, expecting true and false. Without it,
+`__atomic_is_lock_free(4, p)` with `p` at offsets 1, 7 and 15 of a
+16-byte-aligned buffer, expecting true, false and false; only the
+offset-15 object is then also used with the lock-path operations, and
+the offset-7 one only with the query. Without it,
 `E` could give those entry points `Contract.any`.
 
 **`Tso.MainTls L s₀`** is the initial thread's counterpart of the
@@ -2471,7 +2524,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | fetch-add/sub, any order | `lock xadd`; `lock add`/`sub` when the result is unused | locked |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
-| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; any operator on a floating, pointer-scaled or `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop (for floating types inside `feholdexcept`/`feupdateenv`, 6.5.16.2p3) | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
+| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; any operator on a floating, pointer-scaled or `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop; for floating types the loop does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
 | compare-exchange, strong or weak, any orders | `lock cmpxchg`; on failure, a plain store of the observed value to `expected` | locked; `expected` is not atomic |
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
 | fence `seq_cst` | `mfence` (the asm library); GCC 11 emits `lock or $0, (%rsp)` | both drain the buffer and are totally ordered |
@@ -2789,8 +2842,9 @@ each one costs, the recommendation, and where the document argues it.
   object is undefined, `atexit` handlers run without the last thread's
   TLS, the end of a lifetime counts as a conflicting access, and
   `libatomic` placements whose operations take mixed paths are
-  unsupported, and a lock-free query whose argument has side effects
-  is outside the fragment. Each strengthening defines more than C17 and binds only
+  unsupported, a lock-free query whose argument has side effects
+  is outside the fragment, and overlapping `val` and `ret` buffers of
+  the generic exchange are undefined. Each strengthening defines more than C17 and binds only
   the compiler, which x86 and the mapping of 7.1 meet. Each restriction
   refuses programs C17 defines.
   (a) Accept all of them.
@@ -2799,7 +2853,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a).* Section 1.2 (items 1–16).
+  *Recommended: (a).* Section 1.2 (items 1–17).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
