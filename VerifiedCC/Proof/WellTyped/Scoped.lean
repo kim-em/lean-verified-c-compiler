@@ -19,8 +19,10 @@ import VerifiedCCSpec.Frontend.Scoped
   (`Slice.checkConv`, `intToIntConv`), and refuses the identity pointer
   cast the frontend emits as one.
 
-Both come from the slice's checks of the expressions `scS` visits
-(`Slice.checkExpr`): a call's callee is a named function's decayed
+The walk (`scE_of`, `scS_of`) follows the slice's checks of the
+expressions `scS` visits (`Slice.checkExpr`), which rule out the
+conversions; the slice does not check scopes, so that every local is in
+`B` is a separate premise, from `Typed`'s `stmtScoped`. A call's callee is a named function's decayed
 designator (`Slice.checkCallee`), and `__builtin_memcpy`'s operands are
 checked pointers and a constant size (`Slice.checkMemcpyPtr`,
 `Slice.memcpyLen?`). So `WellTyped ∧ InSlice → Scoped` (`scoped_of_wt`).

@@ -255,9 +255,11 @@ calls too and which accepts exactly the units of
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
 for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
-**not proved yet** (`scripts/main-unproved.txt`): it owes `WellTyped ∧
+**not proved yet** (`scripts/main-unproved.txt`). It owes `WellTyped ∧
 InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
-from `TotalIntakeStatement`. The one conjunct of `Typed` the judgement
+from `TotalIntakeStatement`; that implication is now proved, from
+`WellTyped` and `InSlice` alone (`Proof.WellTyped.typed_of`,
+`scoped_of_wt`, below), and what is left is the composition. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
 nothing of alignments), is now `Bounds`'s (`bounds.align`). Proved so
 far (issue #28): `WellTyped ∧ InSlice → Typed`
