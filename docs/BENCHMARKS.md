@@ -529,7 +529,7 @@ one directory on the shared development host:
 | PR | Base | `.text` bytes, base → PR | `compileUnit`, base → PR | Status changes |
 |---|---|---|---|---|
 | SSA destruction (SSA.md 10, PR 4) | `58b175cd` | 7 043 287 → 7 036 161 (−7 126, −0.10 %; 117 files smaller, none larger; `tests/` 254 401 → 252 903, generated 6 788 886 → 6 783 258) | 8.26 s → 8.36 s (+1.2 %, within the host's noise) | none (182 ok, 28 rejected in both) |
-| Emission with registers (SSA.md 10, PR 3) | `0105c58e` | 7 036 161 → 5 877 756 (−1 158 405, −16.46 %; of the 177 files with code, 149 smaller, 26 larger, 2 unchanged, and 5 with no `.text` in either run; `tests/` 252 903 → 214 491, generated 6 783 258 → 5 663 265) | 8.17 s → 7.27 s (−11 %) | none (182 ok, 28 rejected in both) |
+| Emission with registers (SSA.md 10, PR 3; its `lean-cc` at `67c6f407`) | `0105c58e` | 7 036 161 → 5 877 756 (−1 158 405, −16.46 %; of the 177 files with code, 149 smaller, 26 larger, 2 unchanged, and 5 with no `.text` in either run; `tests/` 252 903 → 214 491, generated 6 783 258 → 5 663 265) | 8.17 s → 7.43 s (−9 %) | none (182 ok, 28 rejected in both) |
 
 Destruction's saving is the 64-bit self-moves the coalescing leaves,
 which it drops; `Linearise` produces no block parameters yet, so no
