@@ -288,14 +288,16 @@ theorem startup_mem : InitMem (LAV) m₀ := by
   have hg : Grid m₀ := by
     intro b blk hb
     rcases b with _ | b <;> simp [m₀, mainBlk] at hb <;> subst hb <;> simp
-  refine ⟨by rw [hs]; decide, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
+  have hst : (LAV).strs = [] := rfl
+  refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨_, consistent_grid _ hg rfl⟩⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
     · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     · simp at h
-  · intro b h1 h2; rw [hs] at h1; rcases b with _ | b <;> simp [m₀] at h1 h2
+  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [m₀] at h1 h2
   · intro b h; rcases b with _ | b <;> simp [m₀] at h ⊢
   · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> simp
   · intro b blk h
