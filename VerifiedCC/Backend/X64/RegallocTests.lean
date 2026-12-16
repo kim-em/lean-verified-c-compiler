@@ -705,9 +705,11 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
           let m := select (Compile.linearise lc)
           let m' := Regalloc.unit m
           unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
-          -- What `compileUnit` emits: the allocated unit, destructed.
-          unless (prepare m).check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
-          unless (emit { unitTag := "u1" } (prepare m) spillAll).isOk do
+          -- What `compileUnit` emits: the allocated unit, destructed
+          -- (`prepare m`, by `prepare_eq`, without allocating again).
+          let m'' := Destruct.unit m'
+          unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
+          unless (emit { unitTag := "u1" } m'' spillAll).isOk do
             throw (IO.userError s!"{f.path}: the allocated, destructed unit does not emit")
           for (fn, fn') in m.funcs.zip m'.funcs do
             let n := regCount fn

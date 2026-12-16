@@ -23,6 +23,14 @@ long brEdge(long c, long a, long b) {
   return 10 * a + b;
 }
 
+/* brBoth: both edges pass arguments to one block: (b, a) if c < 1, else
+   (b, c), then 10 x + y. */
+long brBoth(long c, long a, long b) {
+  long x, y;
+  if (c < 1) { x = b; y = a; } else { x = b; y = c; }
+  return 10 * x + y;
+}
+
 /* selfMoves: a 32-bit move of a to itself clears its upper half. */
 long selfMoves(long a, long b, long c) {
   (void)c;
@@ -32,4 +40,5 @@ long selfMoves(long a, long b, long c) {
 long swap2_ra(long n, long a, long b) { return swap2(n, a, b); }
 long acyc_ra(long p, long q, long r) { return acyc(p, q, r); }
 long brEdge_ra(long c, long a, long b) { return brEdge(c, a, b); }
+long brBoth_ra(long c, long a, long b) { return brBoth(c, a, b); }
 long selfMoves_ra(long a, long b, long c) { return selfMoves(a, b, c); }

@@ -551,12 +551,13 @@ like every other register against the replayed prefix, so once a move
 has saved a value into `t` the relation fixes it, and in `t ← a;
 a ← b; b ← t` the last move must reproduce the swap. Halfway through a swap
 the output's registers match neither the source's before the edge nor
-its after, which is why the relation names the prefix. The index is the
-number of moves left, plus one if the output has still to enter a
-split edge's copy block, so the index at the source's branch, before
-the output's branch to a split edge's block, is `|ms| + 1`. The output's
-branch into the copy block (`|ms| + 1` to `|ms|`, no move run yet) and
-each move lower it by one, with no source step. The output's **last
+its after, which is why the relation names the prefix. The index
+bounds the output's steps before the source's next one: at a `br`,
+before the branch decides, it is `|ms₁| + |ms₂| + 1` for the two edges'
+move sequences (neither edge is chosen yet, so it covers both); the
+output's branch into a split edge's copy block lowers it to that edge's
+`|ms|` (no move run yet, and by at least one), and each move lowers it
+by one, with no source step. The output's **last
 step of the edge**, the copy block's `jmp` for a split edge, the
 predecessor's own `jmp` for an edge that is not split (its moves at
 the end of the predecessor), is matched with the source's edge
@@ -583,9 +584,8 @@ pending copy is free, every source is a destination (the destinations
 are distinct and as many as the copies), and `t` is no destination, so
 no pending copy reads `t`. The parallel copy of
 the filtered pairs equals `Mx.takeEdge`'s assignment except at `t`
-(`par_copies`, which uses the distinct parameters). The index is the
-number of moves the output may still run before the source's edge
-transfer (`idx`): `|seq e|` at a `jmp` with edge `e`, and `|seq e₁| +
+(`par_copies`, which uses the distinct parameters). The index is
+`Proof.Destruct.idx`: `|seq e|` at a `jmp` with edge `e`, and `|seq e₁| +
 |seq e₂| + 1` at a `br`, before the branch decides; during an edge, `k`
 moves in, `|seq e| − k`. The relation's edge case starts once the
 source's body is done and the output's remaining code is the edge's

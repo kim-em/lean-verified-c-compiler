@@ -68,14 +68,22 @@ those the colouring coalesced. -/
 def copies (ps : List VReg) (e : Edge) : List (VReg × VReg) :=
   (ps.zip e.args).filter fun p => p.1 != p.2
 
+/-- Whether copy `p` is free in the pending copies `ps`: no copy of `ps`
+reads its destination. The sources are collected in a set once per call,
+so a step's search is linear in the number of pending copies. -/
+def free (ps : List (VReg × VReg)) : VReg × VReg → Bool :=
+  let s := Std.HashSet.ofList (ps.map (·.2.id))
+  fun p => !s.contains p.1.id
+
 /-- **Sequentialisation of a parallel copy** (pairs `(destination,
 source)`, the destinations distinct), with the scratch register `t`:
 a copy whose destination no pending copy reads is emitted; when there is
 none, the first pending copy `a ← b` is emitted after `t ← a`, and the
 pending copies that read `a` read `t`. Each step lowers the number of
-pending copies by one. -/
+pending copies by one and is linear in it, so an edge of `n` copies
+takes time quadratic in `n`. -/
 def seq (t : VReg) (ps : List (VReg × VReg)) : List (VReg × VReg) :=
-  match _h : ps.find? (fun p => !ps.any (·.2 == p.1)) with
+  match _h : ps.find? (free ps) with
   | some p => p :: seq t (ps.erase p)
   | none =>
     match ps with

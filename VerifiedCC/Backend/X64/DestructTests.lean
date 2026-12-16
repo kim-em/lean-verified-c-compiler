@@ -17,8 +17,8 @@ tests:
 * the sequentialiser (`seq`): a swap needs the scratch register, an
   acyclic dependency `p ← q, r ← p` emits `r ← p` first (in list order
   `r` would get the new `p`), a free copy that reads a cycle's register
-  goes first, and the moves, run, give the parallel copy (`runMoves`,
-  `parallel`);
+  goes first, a chain of 800 copies is sequentialised in quadratic time,
+  and the moves, run, give the parallel copy (`runMoves`, `parallel`);
 * `swap2`: a loop's back edge exchanges two parameters, a cycle through
   the scratch colour, which is above every register of the function;
 * `acyc`: the entry edge's copies `p ← q, r ← p` with distinct initial
@@ -26,6 +26,8 @@ tests:
 * `brEdge`: a branch whose true edge alone passes arguments (a cycle):
   only that edge gets a block of moves, the other goes straight to its
   target, so the copies run only when their edge is taken;
+* `brBoth`: a branch both of whose edges pass different arguments to one
+  block: two split blocks, under distinct labels;
 * `selfMoves`: 64-bit self-moves are dropped, a 32-bit one is not (it
   clears the upper half);
 * `dupParams`: a block whose parameters are `[p, p]` fails `Mx.Func.check`
@@ -35,8 +37,8 @@ tests:
 * every destructed function has no block parameters and passes
   `Mx.Func.check`, also after allocation;
 * runs (by tests/regalloc-corpus.sh), against the host compiler's build
-  of tests/regalloc/host/dx-ref.c (driver dx-main.c): `swap2`, `acyc`, `brEdge` and
-  `selfMoves` destructed directly (`dxAsm`), and after allocation
+  of tests/regalloc/host/dx-ref.c (driver dx-main.c): `swap2`, `acyc`, `brEdge`,
+  `brBoth` and `selfMoves` destructed directly (`dxAsm`), and after allocation
   (`dxAllocAsm`, as `compileUnit` emits).
 -/
 
@@ -86,6 +88,14 @@ def seqOk (t : VReg) (ps : List (VReg × VReg)) (xs : List VReg) : Bool :=
 #guard seqOk (r 99) [(r 1, r 2), (r 2, r 1), (r 3, r 4), (r 4, r 5), (r 5, r 3), (r 6, r 7), (r 7, r 8)]
   ((List.range 12).map r)
 #guard ((seq (r 99) [(r 1, r 2), (r 2, r 1), (r 3, r 4), (r 4, r 5), (r 5, r 3)]).filter (·.1 == r 99)).length == 2
+
+/- A chain of 800 copies `r(i+1) ← r i`, listed so that only the last is
+free at every step: in time quadratic in its length (a search for a free
+copy that rescanned the sources for every candidate would be cubic). -/
+#guard let ps := (List.range 800).map fun i => (r (i + 1), r i)
+  let ms := seq (r 1000) ps
+  ms.length == 800 && ms.head? == some (r 800, r 799) &&
+    [r 1, r 400, r 800].all fun x => runMoves init ms x == parallel init ps x
 
 /- A reversal of 40 registers: 20 swaps. -/
 #guard let ps := (List.range 40).map fun k => (r k, r (39 - k))
@@ -157,6 +167,28 @@ edge goes straight to block 2. -/
 #guard (func brEdge).block 3 == some { params := [], body := [mv (r 5) (r 1), mv (r 1) (r 2), mv (r 2) (r 5)], term := .jmp ⟨1, []⟩ }
 #guard (func brEdge).blocks.length == 4
 
+/-- A branch both of whose edges pass arguments to the same block, neither
+coalesced: the true edge exchanges `a` and `b` (a cycle), the false edge
+passes `b` and `c` (a chain). `brBoth(c, a, b)` is `10 b + a` if `c < 1`,
+else `10 b + c`. -/
+def brBoth : Mx.Func where
+  name := { name := "brBoth" }
+  sig := sig3
+  slots := []
+  params := [(.b64, r 0), (.b64, r 1), (.b64, r 2)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .br .b64 .l (r 0) (.imm 1) ⟨1, [r 2, r 1]⟩ ⟨1, [r 2, r 0]⟩ }),
+    (1, { params := [r 1, r 2], body := [.alu .imul .b64 (r 3) (r 1) (.imm 10), .alu .add .b64 (r 4) (r 3) (.reg (r 2))],
+          term := .ret (some (.b64, r 4)) })]
+
+/- Each edge gets its own block, under distinct labels above every label. -/
+#guard splitBase brBoth == 2
+#guard (func brBoth).block 0 == some { params := [], body := [], term := .br .b64 .l (r 0) (.imm 1) ⟨2, []⟩ ⟨3, []⟩ }
+#guard (func brBoth).block 2 == some { params := [], body := [mv (r 5) (r 1), mv (r 1) (r 2), mv (r 2) (r 5)], term := .jmp ⟨1, []⟩ }
+#guard (func brBoth).block 3 == some { params := [], body := [mv (r 1) (r 2), mv (r 2) (r 0)], term := .jmp ⟨1, []⟩ }
+#guard (func brBoth).blocks.length == 4
+
 /-- 64-bit self-moves, which the coalescing leaves, are dropped; a 32-bit
 one clears the upper half and stays. `selfMoves(a, b, c)` is
 `(a & 0xffffffff) + b`. -/
@@ -193,7 +225,7 @@ def dupParams : Mx.Func where
 
 /-! ## Well-formedness, with and without allocation -/
 
-def funcs : List Mx.Func := [swap2, acyc, brEdge, selfMoves]
+def funcs : List Mx.Func := [swap2, acyc, brEdge, brBoth, selfMoves]
 
 /-- The hand-built functions, for tests/regalloc-corpus.sh. -/
 def dxUnit : Mx.Unit where

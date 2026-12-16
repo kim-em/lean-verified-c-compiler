@@ -216,16 +216,35 @@ theorem srcs_dsts {ps : List (VReg × VReg)} (hn : (ps.map (·.1)).Nodup)
 
 /-! ### The algorithm -/
 
-theorem find_none {ps : List (VReg × VReg)} (h : ps.find? (fun p => !ps.any (·.2 == p.1)) = none) :
+theorem elem_ids (x : VReg) : ∀ ps : List (VReg × VReg), (ps.map (·.2.id)).contains x.id = ps.any (·.2 == x)
+  | [] => rfl
+  | q :: ps => by
+    rw [List.map_cons, List.contains_cons, List.any_cons, elem_ids x ps]
+    congr 1
+    obtain ⟨y⟩ := q.2
+    obtain ⟨x⟩ := x
+    by_cases h : y = x
+    · subst h; simp
+    · have h1 : (x == y) = false := beq_eq_false_iff_ne.mpr (Ne.symm h)
+      have h2 : ((⟨y⟩ : VReg) == ⟨x⟩) = false := beq_eq_false_iff_ne.mpr fun e => h (VReg.mk.inj e)
+      rw [h1, h2]
+
+theorem free_eq (ps : List (VReg × VReg)) : free ps = fun p => !ps.any (·.2 == p.1) := by
+  funext p
+  simp only [free, Std.HashSet.contains_ofList, elem_ids]
+
+theorem find_none {ps : List (VReg × VReg)} (h : ps.find? (free ps) = none) :
     ∀ p ∈ ps, p.1 ∈ ps.map (·.2) := by
+  rw [free_eq] at h
   intro p hp
   have := List.find?_eq_none.mp h p hp
   simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true, beq_iff_eq] at this
   obtain ⟨q, hq, he⟩ := this
   exact List.mem_map.mpr ⟨q, hq, he⟩
 
-theorem find_some {ps : List (VReg × VReg)} {p : VReg × VReg} (h : ps.find? (fun p => !ps.any (·.2 == p.1)) = some p) :
+theorem find_some {ps : List (VReg × VReg)} {p : VReg × VReg} (h : ps.find? (free ps) = some p) :
     p ∈ ps ∧ ∀ q ∈ ps, q.2 ≠ p.1 := by
+  rw [free_eq] at h
   refine ⟨List.mem_of_find?_eq_some h, fun q hq he => ?_⟩
   have := List.find?_some h
   simp only [Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false, beq_iff_eq] at this
