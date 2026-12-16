@@ -670,9 +670,15 @@ printf 'int g(void) { return 4; }\n' > "$sl/lto/g.c"; printf 'int g(void);\nint 
 #     (libiberty's choose_tmpdir), and so does the driver's expectation
 #     of them (Codex round 6 on PR 61).
 mkdir -p "$sl/lto/ro"; chmod 0500 "$sl/lto/ro"
-(cd "$sl/lto" && env -u TMPDIR -u TEMP TMP="$sl/lto/ro" "$cc" -fvcc-require-image-check m.o g.o -o app-ro 2>"$out/stage.err") && "$sl/lto/app-ro"; rc=$?
-[ "$rc" -eq 4 ] && pass "separate link: gcc -flto with an unwritable TMP (gcc's temporaries in /tmp) is checked" \
-  || fail "separate link: gcc -flto with an unwritable TMP: exit $rc, $(head -3 "$out/stage.err")"
+if [ -w "$sl/lto/ro" ]; then
+  # Root (or CAP_DAC_OVERRIDE) may still write there, so the fallback
+  # would not be exercised (Codex round 5 on PR #128).
+  pass "separate link: gcc -flto with an unwritable TMP: skipped, this process can write a 0500 directory"
+else
+  (cd "$sl/lto" && env -u TMPDIR -u TEMP TMP="$sl/lto/ro" "$cc" -fvcc-require-image-check m.o g.o -o app-ro 2>"$out/stage.err") && "$sl/lto/app-ro"; rc=$?
+  [ "$rc" -eq 4 ] && pass "separate link: gcc -flto with an unwritable TMP (gcc's temporaries in /tmp) is checked" \
+    || fail "separate link: gcc -flto with an unwritable TMP: exit $rc, $(head -3 "$out/stage.err")"
+fi
 chmod 0700 "$sl/lto/ro"
 #     A link that fails before the members' probes writes no time report
 #     over a member's header (the reads are not all known yet).

@@ -732,24 +732,37 @@ found there refuses a link with records rather than guessing
 (`ownLinkScript`; Codex round 1 on PR #128): with a script of the link's
 own, ld would look for it in that script's `SEARCH_DIR`s, which the scan
 does not model; under `-Wl,-nostdlib`, ld ignores the `SEARCH_DIR`s of
-every script, a `-T` one too, and searches the command line's
-directories alone (Codex round 2). What makes the search one the scan
+a script it reads after it, a `-T` one too, and searches the command
+line's directories alone (Codex round 2), but keeps those of a script
+read before it (`-Wl,-T,s.ld,-nostdlib`). Nor is the order modelled in
+which ld adds a script's `SEARCH_DIR`s among the `-L` directories: a
+script's directory can come before a later `-Wl,-L`, so that ld finds
+another copy of a library than the scan does. Neither is a gap in the
+check: a library the link loaded that the scan did not read is found in
+the map, and a link with records in it is refused then (Codex round 5
+on PR #128). What makes the search one the scan
 does not model is refused for a link with records, not guessed at (Codex
 rounds 2 to 4 on PR #128): the linker's `-Y` path; a sysroot forwarded
 in another spelling than `--sysroot=DIR` (`-Wl,--sysroot,DIR`,
-`-Wl,-sysroot=DIR`, which GNU ld does not honour as its sysroot); a
+`-Wl,-sysroot=DIR`, which GNU ld does not honour as its sysroot), and a
+`--sysroot=DIR` word that is another option's operand
+(`-Wl,-u,--sysroot=DIR`), which GNU ld still takes for its sysroot; a
 default script of the link's own (`-Wl,-dT`, with which ld still
-searches its built-in directories; `ldUnmodelled`); a `-T` script with
-an `INSERT AFTER` or `INSERT BEFORE` command, which augments the default
-script instead of replacing it (`scriptInserts`; an `INSERT` that is a
-file name, `INPUT(INSERT)`, is not one), with an `INCLUDE`, which the
-scan does not follow, or that is not a file as named, which ld would
-look for in the `-L` directories (`scriptWhy`); a `-fuse-ld=X` for
+searches its built-in directories); a linker selector given to collect2
+(`-Wl,-fuse-ld=X`; `ldUnmodelled`); a `-T` script with an `INSERT AFTER`
+or `INSERT BEFORE` command, which augments the default script instead of
+replacing it (`scriptInserts`), or with an `INCLUDE`, which the scan
+does not follow (commands are read outside parentheses:
+`INPUT(INCLUDE)` and `INPUT(INSERT AFTER)` name files), or that is not a
+file as named, which ld would look for in the `-L` directories, or not
+a regular file (a FIFO, which the scan does not open, as reading it
+would consume it; `scriptWhy`); a `-fuse-ld=X` for
 which gcc names a linker other than `ld.X` (GCC 11's `-fuse-ld=lld`,
 `linkerSelectionProblem`); an executable `real-ld` or `collect-ld`
 where collect2 looks for its linker, which it runs in preference: gcc's
 program prefixes (`-B`, `COMPILER_PATH` and its own, as `gcc
--print-search-dirs` gives them) and `PATH` (`linkerOverride`). The
+-print-search-dirs` gives them; not `PATH`, where collect2 looks for
+`ld` alone; `linkerOverride`). The
 search is in the
 link's effective state: static from the start for a freestanding link
 (the `-static` that `freestandingLink` adds) or the driver's `-static`,

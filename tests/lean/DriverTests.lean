@@ -2175,7 +2175,11 @@ which gcc names a linker other than `ld.X` (`linkerSelectionProblem`:
 GCC 11's `-fuse-ld=lld`); an executable `real-ld` or `collect-ld` where
 collect2 looks for its linker (`linkerOverride`; a non-executable one
 is not run, and gcc's `programs:` prefixes include `-B`'s and
-`COMPILER_PATH`'s: `linkerPrefixes`). -/
+`COMPILER_PATH`'s, not `PATH`'s: `linkerPrefixes`). Codex round 5: a
+`-T` script that is a FIFO is refused without being opened; `INCLUDE`
+and `INSERT AFTER` inside an `INPUT` or `GROUP` list are file names; a
+forwarded `-Wl,-fuse-ld=`, and a `--sysroot=` that is another option's
+operand (`-Wl,-u,--sysroot=DIR`), are refused. -/
 def refusalCases : IO (List Bool) := do
   let un (ws : List String) : Option Bool :=
     (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map fun o => (UnitRecord.ldUnmodelled (ldArgs o.items)).isSome
@@ -2189,6 +2193,8 @@ def refusalCases : IO (List Bool) := do
       let w := fun (n t : String) => IO.FS.writeFile (d ++ "/s/" ++ n) t
       w "plain.ld" "SECTIONS { .text : { *(.text) } }\n"; w "ins.ld" "SECTIONS { .x : { *(.x) } } INSERT AFTER .text;\n"
       w "inc.ld" "INCLUDE other.ld\n"; w "file.ld" "INPUT ( INSERT )\n"
+      w "files.ld" "INPUT ( INCLUDE )\nGROUP ( INSERT AFTER )\n"
+      discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/s/fifo.ld"] }
       let sw := fun (n : String) => do return (← UnitRecord.scriptWhy UnitRecord.plainRead (d ++ "/s/" ++ n)).isSome
       let progs ← UnitRecord.linkerPrefixes #["-B" ++ d ++ "/c/"]
       pure [(← UnitRecord.linkerOverride [d ++ "/b/"]) == some (d ++ "/b/real-ld"),
@@ -2196,10 +2202,13 @@ def refusalCases : IO (List Bool) := do
         (← UnitRecord.linkerOverride [d ++ "/e/"]) == some (d ++ "/e/collect-ld"),
         (← UnitRecord.linkerOverride [d ++ "/c/", d ++ "/s/"]) == none,
         progs.contains (d ++ "/c/"),
-        !(← sw "plain.ld"), !(← sw "file.ld"), ← sw "ins.ld", ← sw "inc.ld", ← sw "missing.ld", ← sw ""]
+        !progs.contains "/usr/bin/",
+        !(← sw "plain.ld"), !(← sw "file.ld"), !(← sw "files.ld"), ← sw "ins.ld", ← sw "inc.ld", ← sw "missing.ld", ← sw "",
+        ← sw "fifo.ld"]
     finally IO.FS.removeDirAll d
   return [un ["-Wl,-Y,/y"] == some true, un ["-Wl,--sysroot,/o"] == some true, un ["-Wl,-sysroot=/p"] == some true,
       un ["-Wl,-dT,/d.ld"] == some true, un ["-Wl,--default-script=/d.ld"] == some true,
+      un ["-Wl,-fuse-ld=bfd"] == some true, un ["-Wl,-u,--sysroot=/r"] == some true,
       un ["-Wl,--sysroot=/a"] == some false, un [] == some false,
       UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT AFTER .text;",
       UnitRecord.scriptInserts "SECTIONS { .x : { *(.x) } } INSERT BEFORE .data;",
@@ -2213,5 +2222,5 @@ def refusalCases : IO (List Bool) := do
       (UnitRecord.linkerSelectionProblem none "ld").isNone] ++ real
 
 theorem prescan_refusals : True := by
-  run_tac do expectEq (← refusalCases) (List.replicate 27 true)
+  run_tac do expectEq (← refusalCases) (List.replicate 32 true)
   trivial

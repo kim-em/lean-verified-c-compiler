@@ -410,13 +410,26 @@ def scriptFormatsCompat (fs : List (List String)) (littleEndian : Bool) : Option
   if littleEndian && fs.any (·.length == 3) then none
   else some (fs.all fun args => args.head? == some "elf64-x86-64")
 
+/-- A linker script's tokens (`scriptTokens`) outside parentheses, where
+its commands are: inside them are operands, file names among them
+(`INPUT(INCLUDE)`, `INPUT(INSERT AFTER)`; Codex round 5 on PR #128). -/
+def scriptTopTokens (t : String) : List (String × Bool) :=
+  let rec go : List (String × Bool) → Nat → List (String × Bool) → List (String × Bool)
+    | [], _, acc => acc.reverse
+    | ("(", false) :: r, d, acc => go r (d + 1) acc
+    | (")", false) :: r, d, acc => go r (d - 1) acc
+    | tok :: r, 0, acc => go r 0 (tok :: acc)
+    | _ :: r, d, acc => go r d acc
+  go (scriptTokens t) 0 []
+
 /-- Whether a linker script has an `INSERT` command (`scriptTokens`):
 given with `-T`, it augments ld's default script instead of replacing
 it, which the scan does not model (Codex round 3 on PR #128). The
 command is `INSERT AFTER` or `INSERT BEFORE`; an `INSERT` otherwise is a
-file name, as in `INPUT(INSERT)` (Codex round 4 on PR #128). -/
+file name, as in `INPUT(INSERT)` (Codex round 4 on PR #128), as is a
+word inside parentheses (`scriptTopTokens`; round 5). -/
 def scriptInserts (t : String) : Bool :=
-  let ts := scriptTokens t
+  let ts := scriptTopTokens t
   (ts.zip (ts.drop 1)).any fun (a, b) =>
     a == ("INSERT", false) && (b == ("AFTER", false) || b == ("BEFORE", false))
 
@@ -427,7 +440,7 @@ the scan does not model: it has `INSERT` (`scriptInserts`), or an
 def scriptUnmodelled (s t : String) : Option String :=
   if scriptInserts t then
     some s!"the linker script '{s}' has INSERT, so it augments ld's default script, which the scan does not model with it"
-  else if (scriptTokens t).any (· == ("INCLUDE", false)) then
+  else if (scriptTopTokens t).any (· == ("INCLUDE", false)) then
     some s!"the linker script '{s}' has INCLUDE, whose script the scan does not follow"
   else none
 
@@ -593,11 +606,16 @@ def linkerSelectionProblem (fuseLd : Option String) (prog : String) : Option Str
 /-- Why the linker script `s` given with `-T` makes the link's search for
 `-l` one the scan does not model, read through `rd`: it is not a file as
 named, so that ld looks for it in the `-L` directories, which is not
-modelled (Codex round 4 on PR #128), it is not text, or its text is one
-the scan does not model (`scriptUnmodelled`). -/
+modelled (Codex round 4 on PR #128), it is not a regular file (a FIFO,
+which reading would drain before ld opens it: it is not opened; round
+5), it is not text, or its text is one the scan does not model
+(`scriptUnmodelled`). -/
 def scriptWhy (rd : Reader) (s : String) : IO (Option String) := do
   if !(← System.FilePath.pathExists s) || (← System.FilePath.isDir s) then
     return some s!"the linker script '{s}' is not a file as named, and ld's search for it through the -L directories is not modelled"
+  let regular ← try pure ((← System.FilePath.metadata s).type == .file) catch _ => pure false
+  if !regular then
+    return some s!"the linker script '{s}' is not a regular file, so the scan cannot read it without consuming it"
   let text ← try pure (String.fromUTF8? (← rd s)) catch _ => pure none
   match text with
   | some x => return scriptUnmodelled s x
@@ -606,16 +624,16 @@ def scriptWhy (rd : Reader) (s : String) : IO (Option String) := do
 /-- The prefixes collect2 searches for the linker it runs: gcc's program
 prefixes (`gcc -print-search-dirs`, its `programs: =` line, with the
 user's `-B`, `--sysroot=` and `-fuse-ld=`, `tools`: the `-B` prefixes,
-`COMPILER_PATH`'s and gcc's own), then `PATH`'s directories (Codex round
-4 on PR #128). -/
+`COMPILER_PATH`'s and gcc's own; Codex round 4 on PR #128). Not `PATH`,
+where collect2 looks for `ld` itself but not for `real-ld` or
+`collect-ld` (round 5). -/
 def linkerPrefixes (tools : Array String := #[]) : IO (List String) := do
   let out ← IO.Process.output { cmd := "gcc", args := tools ++ #["-print-search-dirs"], env := #[("LC_ALL", some "C")] }
   let progs := if out.exitCode != 0 then [] else
     match (out.stdout.splitOn "\n").find? (·.startsWith "programs: =") with
     | some l => ((dropS l "programs: =".length).splitOn ":").filter (· != "")
     | none => []
-  let path := ((← IO.getEnv "PATH").getD "").splitOn ":" |>.filter (· != "")
-  return progs ++ path
+  return progs
 
 /-- A `real-ld` or `collect-ld` under one of `prefixes`
 (`linkerPrefixes`) that collect2 can run (a regular file this process
@@ -717,7 +735,9 @@ rather than guessed at (Codex rounds 2 and 3 on PR #128): a `-Y` path
 sysroot spelled otherwise than `--sysroot=DIR` (which GNU ld does not
 honour as its sysroot), or a default script of the link's own (`-dT`,
 with which ld still searches its built-in directories; Codex round 4 on
-PR #128). -/
+PR #128); a linker selector given to collect2 (`-Wl,-fuse-ld=`), and a
+`--sysroot=` word that is not the option itself (another option's
+operand), which GNU ld still takes for its sysroot (round 5). -/
 def ldUnmodelled (ld : List Arg) : Option String :=
   ld.findSome? fun a => match a.name? with
     | some "-Y" => some s!"the linker's '{" ".intercalate a.words}' (a path ld searches before its default directories) is not modelled"
@@ -728,7 +748,12 @@ def ldUnmodelled (ld : List Arg) : Option String :=
       | [w] => if w.startsWith "--sysroot=" then none
         else some s!"the linker's sysroot spelled '{w}' is not modelled (only --sysroot=DIR is)"
       | ws => some s!"the linker's sysroot spelled '{" ".intercalate ws}' is not modelled (only --sysroot=DIR is)"
-    | _ => none
+    | _ =>
+      if a.words.any fun w => w.startsWith "-fuse-ld" || w.startsWith "--fuse-ld" then
+        some s!"the linker selector '{" ".intercalate a.words}' given to collect2 (which linker it runs is then not known to the scan) is not modelled"
+      else if a.words.any (·.startsWith "--sysroot=") then
+        some s!"'{" ".intercalate a.words}' has a --sysroot= word, which GNU ld takes for its sysroot wherever it is among its arguments, and the scan does not model"
+      else none
 
 /-- The linker scripts the link gives ld (`-T` of the driver or of the
 linker, `--script`): those whose `INSERT` the scan reads
