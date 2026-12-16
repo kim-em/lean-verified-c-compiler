@@ -387,11 +387,13 @@ anyway; section 5.3 and 7.2 give the argument.
    undefined. A driver-level test checks that a runtime relaxed fence
    becomes a `seq_cst` fence in the AST, with the `seq_cst` litmus
    expectation, and that a runtime-acquire flag clear is accepted as a
-   `seq_cst` clear. The same holds for a runtime `memory_order_consume`
-   clear, which 7.17.8.2p2 forbids too ("shall not be
-   `memory_order_acquire`, `memory_order_consume`, nor
-   `memory_order_acq_rel`"), while the frontend rejects the constant
-   forms as C17 requires; a test checks both forms.
+   `seq_cst` clear. **`consume` is different**: 7.17.8.2p2 forbids
+   only `memory_order_acquire` and `memory_order_acq_rel` for a clear,
+   so a clear with `memory_order_consume` is valid C17. The frontend
+   rejects the constant form (its `isStoreOrder` check, frontend
+   policy, a refusal and so a restriction of the fragment), and makes a
+   runtime `consume` a `seq_cst` clear, as for any runtime order. A
+   test checks both forms.
    **The order expression's own read is dropped too.** `memOrderOf`
    keeps a runtime order expression only if it has side effects
    (`hasSideEffects`), so in `atomic_thread_fence(o)` the ordinary read
@@ -608,7 +610,19 @@ and the model allows it. The TSO tests include this case (8).
   initialisation's releases. The same holds for a new mutex at the
   address of a dead one. A test destroys and re-initialises a mutex in
   place and checks that a lock after it orders nothing the old mutex
-  protected;
+  protected. **The channels are not accesses to the `mtx_t` object**,
+  so the contracts give the synchronisation objects a race-checked
+  footprint of their own: `mtx_init` and `cnd_init` write the object
+  (non-atomic writes, origin `prog`), `mtx_destroy` and `cnd_destroy`
+  are non-atomic writes too, and `mtx_lock`, `mtx_trylock`,
+  `mtx_timedlock`, `mtx_unlock` and the condition-variable operations
+  are atomic accesses of the whole object for race detection (7.26.4p1:
+  "For purposes of determining the existence of a data race, lock and
+  unlock operations behave as atomic operations"), recorded as race
+  records only, with no history entry, since the bytes are the
+  library's. So a mutex initialised by `mtx_init` and published with a
+  relaxed store races with another thread's first lock, and does not
+  with a release/acquire hand-off. A test checks both;
 - `byte a`, for the allocator, by address (below). Ordering across
   lifetimes is the allocator's purpose (7.22.3p2), so these keys
   survive the objects.
@@ -739,9 +753,21 @@ The contracts use them like this:
   `syncRel` on every byte of the old region, with no `syncAcq`, no
   `readRep` and no `writeRep`, and the result is null. This is for a
   non-null `p`. `realloc(NULL, 0)` is `malloc(0)` (7.22.3.5p3), which
-  on glibc returns a unique non-null pointer to a zero-size block: the
-  allocation path, with its `syncAcq`, and a block that may not be used
-  to access an object (7.22.3p1) but may be freed. A test has thread A
+  on glibc returns a unique non-null pointer: the allocation path,
+  with its `syncAcq`, and a block that may not be used to access an
+  object (7.22.3p1) but may be freed. `EnvOps.alloc` requires a
+  positive size, and a block of size 0 would let two live results
+  share an address under `Mem.ValidAddr`, make `free` by address
+  ambiguous, and leave the per-byte acquire empty. So **a zero-size
+  request reserves a block of one byte**, for identity and for the
+  allocator's channels, as for `malloc(0)` itself. An access through
+  the result is then defined in the semantics, a strengthening of
+  7.22.3p1 that restricts only the environment, which must back the
+  byte with memory it does not hand out elsewhere while the block
+  lives (glibc's smallest chunk has usable space). Tests: two
+  simultaneously live `malloc(0)` results are distinct and both
+  freeable, and a `malloc(0)` that reuses a freed region acquires its
+  last deallocation. A test has thread A
   write a separate plain payload and then call `realloc(p, 0)`, checks
   the null result, and has thread C obtain the region from `malloc` and
   then read the payload: that read is race-free only through the
@@ -1022,7 +1048,19 @@ with no `*pd` read, and the call ends. On a match the call continues,
 other threads may step, and the second `envStep` reads `*pd` and
 performs the `acas` against the history as it then is: a success, or
 a failure that reads an entry differing from `*pe` and
-coherence-after the snapshot (3.4). The contract rejects a `*pd` read
+coherence-after the snapshot (3.4), **or a retry**. The pinned helper
+loops when its locked attempt on the containing word fails: it
+compares the word it got back with `*pe` again and, if the object's
+bytes still match, reads `*pd` again and attempts again. Another
+thread's store to a neighbouring byte, which is not part of `a`'s
+location and does not race with the call, can cause that. So a retry
+step re-observes an entry of `a`'s history that still equals `*pe`
+(coherence-at-or-after the last observation), reads `*pd`, and
+continues the call with another attempt step; like the snapshot, a
+re-observation is not a C17 read. A fixed-schedule test changes only
+the neighbouring byte between the snapshot and the attempt, and
+checks that the strong compare-exchange succeeds on the next
+attempt. The contract rejects a `*pd` read
 on a failure without a matching snapshot step before it. On the
 target the two are two environment steps of the thread (5.2), the
 drain and the plain load of the word in the first, the locked
@@ -1633,7 +1671,8 @@ made: which bytes, read or written, atomic or not, and with which order.
 (slug `atomics`, `VerifiedCCSpec/C/Atomic.lean`) gives every atomic
 operation and fence one step of a labelled relation,
 `AtomicStep X r m acc r' m'`, which `Step.atomic` (a silent step) and
-`Step.atomicUB` consume. The label `acc : AtomicAcc` is one of:
+`Step.atomicUB` consume (`Step.atomicUB` without a label today; R12
+below). The label `acc : AtomicAcc` is one of:
 - `access o blk off size read written`: one indivisible access to the
   location `(blk, off, size)` with order `o`, with the value read
   (`some v` for a load, an RMW, an exchange and either outcome of a
@@ -1778,6 +1817,27 @@ choices:
   one `Step` to carry an ordered list of events, which a shared PR will
   provide. The concurrent machine inherits the refusal and needs nothing
   more: the step is tagged with its thread as any event step is.
+
+One requirement is new:
+- **R12. Undefined behaviour of an atomic operation is checked against
+  the history entry the operation reads.** `Step.atomicUB` has no
+  `AtomicAcc` label today: it holds when some `AtomicStep` from the
+  given memory is undefined (`x += 1` on an `_Atomic int` that holds
+  `INT_MAX`, 6.5.16.2p3). In the concurrent machine the memory is the
+  view memory, and the value an atomic read sees is chosen from the
+  history (3.4), not taken from the latest bytes. So `Step.atomicUB`
+  must carry the label of the access whose value makes it undefined
+  (location, order, and the value read), and the concurrent rule
+  chooses the location and an eligible history entry first, plugs the
+  entry's bytes into the view memory as for a load (R3), and goes to
+  `wrong` when the operation is undefined for that entry. Since
+  undefined behaviour of one execution is enough (4p2), the source goes
+  `wrong` if any eligible entry makes the operation undefined. A
+  fixed-schedule regression: `x` starts at `INT_MAX`, another thread
+  stores 0 with a relaxed store, and `x += 1` may still read
+  `INT_MAX`, so the source goes `wrong` even though the operation is
+  defined against the latest bytes. This goes to the coordinator for
+  the `atomics` PR.
 
 ### 4.3 The TLS PR (slug `tls`), as it stands
 
@@ -2385,23 +2445,23 @@ execution races, the target is unconstrained. -/
 def ConcRefinesStatement (compile : Compiler) : Prop :=
   ∀ (E : C.Conc.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
-    (st : Link.Linked.Stack) (s₀ : MachineState),
+    (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      Refines (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀)
+      Refines (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ tls)
         (C.Conc.lts (srcOf units) E) c₀
 
 /-- **No unexpected stuck states, concurrent.** As `NoStuckStatement`. -/
 def ConcNoStuckStatement (compile : Compiler) : Prop :=
-  ∀ E units bases foreign envRet L st s₀,
+  ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀) bt →
+      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ tls) bt →
         ∃ bs, Behaves (C.Conc.lts (srcOf units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The theorem for data-race-free programs** (PLAN.md, *Concurrency*).
@@ -2412,13 +2472,13 @@ source behaviour, or extends a prefix after which the environment broke
 its contract (a race of the environment's among them), or is a
 stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeStatement (compile : Compiler) : Prop :=
-  ∀ E units bases foreign envRet L st s₀,
+  ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀) bt →
+      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ tls) bt →
         ∃ bs, Behaves (C.Conc.lts (srcOf units) E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨
             ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
@@ -2481,7 +2541,7 @@ offset-15 object is then also used with the lock-path operations, and
 the offset-7 one only with the query. Without it,
 `E` could give those entry points `Contract.any`.
 
-**`Tso.MainTls L s₀`** is the initial thread's counterpart of the
+**`Tso.MainTls L st s₀ tls`** is the initial thread's counterpart of the
 `spawn` checks (2.4). `Open.LinkLoaded` checks the image and the stack
 but not `fsBase` or the TLS area, so without it even a single-threaded
 program could read through `%fs` a value other than the source's
@@ -2489,8 +2549,14 @@ program could read through `%fs` a value other than the source's
 area is mapped and writable, disjoint from the image, the stack and the
 guard, holds each thread-local symbol's initial image at its offset
 from `s₀`'s `fsBase`, at an address that satisfies the symbol's
-alignment, and is reserved for the thread's lifetime. It is a
+alignment, and is reserved for the thread's lifetime. **The TLS area
+is a concrete layout, `tls : Tso.TlsArea`**, passed both to the check
+and to `Tso.init s₀ tls`, which reserves it for the later operations
+(2.4), and the check takes the stack `st` as well, since neither `L`
+nor `s₀` holds the stack's and the guard's bounds. It is a
 loader assumption, listed in `docs/TRUST.md` with `Open.LinkLoaded`. A
+test checks that a TLS area with valid bytes and alignment that
+overlaps the supplied initial stack does not satisfy it. A
 test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
@@ -2720,7 +2786,10 @@ simulation proof, not of a particular pass:
   generic helper, on the source machine (by enumeration) and on the
   hardware. Every load must return one complete pattern. The scalar
   litmus shapes cannot catch a helper contract that splits one object
-  into independently visible parts.
+  into independently visible parts. It is run twice: with a naturally
+  aligned 16-byte object, which takes the AVX and `cmpxchg16b` path,
+  and with a 24-byte object, which forces the lock path and its locked
+  copy.
 - **Channels are not barriers**: store buffering with `call_once` on
   a completed flag between each thread's relaxed store and load, on the
   TSO model and on the hardware: `r1 == r2 == 0` is allowed and
