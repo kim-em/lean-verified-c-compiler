@@ -72,7 +72,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | deref => exact .loc
   | member => exact .loc
   | intConst | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd
-  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | builtin | overflow => exact .val
+  | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | builtin | overflow | memcpy | memcpyZero => exact .val
 
 theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : r'.holes = 0 := by
   cases h with
@@ -103,6 +103,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrDiff _ hs => exact sameObj_pres hs
   | assign _ _ _ hs => exact store_pres hs
   | overflow _ _ _ _ hs => exact store_pres hs
+  | memcpy _ _ _ _ hb => exact copy_pres _ _ _ hb _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs =>
     exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
   | ptrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))

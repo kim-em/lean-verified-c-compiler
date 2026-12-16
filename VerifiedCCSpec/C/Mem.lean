@@ -487,6 +487,19 @@ inductive Resolve (m : Mem) : Ptr → Nat → Nat → BlockId → Nat → Prop
   | amb {b₁ b₂ i n al blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → n ≤ blk.size →
       Aligned m (.blk b₂ 0) al → Resolve m (.amb b₁ b₂ i) n al b₂ 0
 
+/-- A valid pointer argument of a library function that accesses no byte
+through it (C17 7.24.1p2: a pointer into, or just past, a live object;
+`__builtin_memcpy` of 0 bytes, `Red.memcpyZero`), and an object `b` it
+may point into or just past. Unlike `Resolve`, an unresolved ambiguous
+pointer may be taken as either of its blocks, just past the lower one
+(`ambLo`) or at the start of the upper one (`ambHi`): no access tells
+them apart, so neither is picked. -/
+inductive ZeroArg (m : Mem) : Ptr → BlockId → Prop
+  | blk {b off blk} : m.blocks b = some blk → blk.alive → blk.isObject → off ≤ blk.size →
+      ZeroArg m (.blk b off) b
+  | ambLo {b₁ b₂ i blk} : m.blocks b₁ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₁
+  | ambHi {b₁ b₂ i blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₂
+
 /-! ### Bytes, chunks, loads and stores -/
 
 def getBytes (blk : Block) (off n : Nat) : List AByte := (List.range n).map fun i => blk.contents (off + i)
