@@ -2118,7 +2118,8 @@ byte-overlap reading.
 **Byte accesses through a member** (`Touch.repr`, `lvRepr`; tests in
 `C/SemTestsCharMember.lean`). Each access records whether its lvalue may
 access the representation of another object, from the lvalue's syntax
-(`lvRepr`): a variable designates its own object (6.5.1p2), a member
+(`lvRepr`): a variable designates its own object (6.5.1p2), a compound
+literal its unnamed object (6.5.2.5p4), a member
 access (`.` or `->`) the member (6.5.2.3p3, p4), unless its structure
 or union is reached through a pointer converted from another type
 (`((union u *)&x)->c`, through conditionals, comma expressions, pointer

@@ -3638,6 +3638,8 @@ a member*).
 | `cm-ptrcast-add` | C/Expr | ptrCast: pointer arithmetic is not looked through | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-volstep-load-clash-member` | C/Step | VolStep.load: the read checked against the designator's side effects is a representation access whatever its lvalue | C/SemTestsCharMember `vol_member_pending_wide_ok` | not measured |
 | `cm-volstep-store-clash-member` | C/Step | VolStep.store: the store checked against the operands' side effects is a representation access whatever its lvalue | C/SemTestsCharMember `vol_member_pending_wide_ok` | not measured |
+| `cm-lvrepr-complit` | C/Expr | lvRepr: a compound literal may be accessed as a representation | C/SemTestsCompLit `lit_incr_defined` | not measured |
+| `cm-bytewrites-repr` | C/Expr | byteWrites: a compound literal's zero or string writes are member accesses, so they do not meet a wider scalar | C/SemTestsCompLit `lit_zero_array_alias` | not measured |
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
 | `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
 | `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |

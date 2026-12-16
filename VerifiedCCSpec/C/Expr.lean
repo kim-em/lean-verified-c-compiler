@@ -84,7 +84,8 @@ mutual
 /-- Whether an access through the lvalue `e` may be an access to the
 representation of an object of another type (`Touch.repr`): it is not
 known, from the syntax, to designate a declared object. A variable
-designates its object (6.5.1p2), a member access (`.`, `->`) that member
+designates its object (6.5.1p2), a compound literal its unnamed object
+(6.5.2.5p4), a member access (`.`, `->`) that member
 (C17 6.5.2.3p3, p4), unless its structure or union is reached through a
 pointer converted from another type (`memberBaseCast`), and an element of an array one of these designates
 (`u.b[1]`, `*u.b`) that element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), and
@@ -94,7 +95,7 @@ member of a union it overlaps (6.2.5p20, 6.7.2.1p6). Any other lvalue
 may be such an access: a dereferenced pointer (`*(unsigned char *)&x`,
 6.3.2.3p7, 6.5p7), and the rest, conservatively. -/
 def lvRepr : Ast.Expr → Bool
-  | .mk (.var _) .. => false
+  | .mk (.var _) .. | .mk (.compoundLit ..) .. => false
   | .mk (.member e ..) .. => memberBaseCast e
   | .mk (.deref q _) .. => elemRepr q
   | _ => true
@@ -429,9 +430,10 @@ def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
 settled: a compound literal's zero step (`Red.litZero`) or string step
 (`Red.litString`), which writes every scalar subobject it covers, so that
 an access to any of them conflicts with it (`Touch.Same` matches a byte
-with the scalar holding it). -/
+with the scalar holding it: the writes are of the representation,
+`Touch.repr`). -/
 def byteWrites (b : BlockId) (off n : Nat) : Footprint :=
-  (List.range n).map fun j => ⟨true, b, off + j, 1, true, false⟩
+  (List.range n).map fun j => ⟨true, b, off + j, 1, true, false, true⟩
 /-- The bit-field member `i` of the structure or union of entry `c` of
 `cs`, at the object `p` designates (C17 6.5.2.3p3, p4): its layout `bf`,
 and the block `b` and offset `o` of the whole structure or union, which
@@ -990,7 +992,7 @@ format has no rule). -/
       accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →
       m.Initialise c al (.blk b off) v b off m' →
       Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
-        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, true, false⟩])) m'
+        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, true, false, false⟩])) m'
   /-- Zero the subobject of the first pending step, a zero step (6.7.9p10,
   p21: every byte zero, which is arithmetic zero and the null pointer),
   of a scalar or an array of them, with the writes in the footprint,
