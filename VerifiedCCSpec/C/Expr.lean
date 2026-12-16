@@ -513,14 +513,17 @@ def lenVal (a : Act) (m : Mem) : ArrayLen → Option Nat
   | _ => none
 
 /-- Two array types have the same evaluated lengths, dimension by
-dimension, where both are known here, also behind pointers (`int
-(*[2])[n]` against `int (*[2])[3]`; C17 6.7.6.2p6: corresponding lengths
-that evaluate to unequal values make the types' use undefined where they
-must be compatible). -/
+dimension, where both are known here, also behind pointers, atomic types
+and function return types (`int (*[2])[n]` against `int (*[2])[3]`), but
+not in parameter types (C17 6.7.6.2p6: corresponding lengths that
+evaluate to unequal values make the types' use undefined where they must
+be compatible). -/
 def SameShape (a : Act) (m : Mem) : CType → CType → Prop
   | .array (.mk t _ _) l, .array (.mk t' _ _) l' =>
       (∀ x y, lenVal a m l = some x → lenVal a m l' = some y → x = y) ∧ SameShape a m t t'
   | .pointer (.mk t _ _), .pointer (.mk t' _ _) => SameShape a m t t'
+  | .atomic t _ _, .atomic t' _ _ => SameShape a m t t'
+  | .function (.mk (.mk t _ _) _ _ _), .function (.mk (.mk t' _ _) _ _ _) => SameShape a m t t'
   | _, _ => True
 
 /-- The pointee types of two pointer types have the same evaluated

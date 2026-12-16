@@ -5504,14 +5504,21 @@ checked for compatibility (*Type compatibility*).
   every dimension where both are known, so `int (*)[n][4]` with `n = 3`
   and `int (*)[2][6]`, of one size, differ too, and so do lengths
   behind pointers in the pointee, as in `int (*(*)[m])[n]` with `n = 3`
-  and `int (*(*)[m])[4]`, pointers to arrays of `m` pointers to rows;
+  and `int (*(*)[m])[4]`, pointers to arrays of `m` pointers to rows,
+  and lengths behind `_Atomic` types and function return types;
   `vm_ptr_diff_bounds_mismatch_ub`, `vm_ptr_diff_shape_mismatch_ub`,
-  `vla_shape_inner_mismatch`, `vla_shape_pointer_mismatch`). Only the
+  `vla_shape_inner_mismatch`, `vla_shape_pointer_mismatch`,
+  `vla_shape_atomic_function_mismatch`). Lengths in function parameter
+  types are not compared: there too the semantics is more defined than
+  C (6.7.6.2p6, 6.7.6.3p15), with the same intake refusal. Only the
   frontend's `vmPtrDiff` node is checked: a subtraction of pointers
   whose pointee has a fixed size, with variable lengths only behind
   pointers in it (`int (*(*)[2])[n]`, whose stride is the fixed size of
   two pointers), is the ordinary `ptrDiff`, and the lengths behind the
-  pointers are not compared there.
+  pointers are not compared there: there the semantics is more defined
+  than C (6.7.6.2p6). The compiler's intake refuses VLAs, so no compiled
+  program is affected; checking it needs a premise on `Red.ptrDiff`,
+  which the lowering proofs use (a queued follow-up).
   Pointer arithmetic and
   subtraction are bounded by the whole VLA object, not by the subarray
   the operand points into (6.5.6p8, p9: in `int a[2][2][n]`,
@@ -5588,7 +5595,15 @@ checked for compatibility (*Type compatibility*).
   without any kept `Quals.align` (`baseAlign`): its own placement, and
   so its elements', is the structure layout's, which a packed structure
   may place below the types' (`A a` and `A a[1]` for an aligned `A`;
-  `member_decay_layout_align`). A conversion to a
+  `member_decay_layout_align`). The rows of such a member are not
+  members: `s.a[0]` for `A a[1]` in a packed structure decays through
+  `*`, and that decay asks `A`'s kept 32 though GCC places the row at
+  offset 4, so `s.a[0][0]` is undefined here and defined with GCC:
+  spurious undefined behaviour, a Known imprecision of the source
+  semantics. No program the intake accepts reaches it: the intake
+  refuses packed structures (tests/lean/StructsTests.lean, `struct
+  __attribute__((packed)) s { char c; int a; } g;` is `slice.type`), as
+  well as VLAs. A conversion to a
   pointer to a type of fixed size asks `alignOf` of the type, without
   `Quals.align` (`typedef int A __attribute__((aligned(32))); (A *)p`
   asks 4): more defined than GCC's model, as before this change, and

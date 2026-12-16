@@ -3503,6 +3503,8 @@ constructs, so no proof rejects the mutants: each is killed by its test.
 | `vla-ptrdiff-samesize` | C/Expr | SameShape: the evaluated lengths of a dimension need not agree | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
 | `vla-shape-depth` | C/Expr | SameShape: only the outermost lengths are compared | VerifiedCC/C/SemTestsVla `vla_shape_inner_mismatch` | not measured |
 | `vla-shape-pointer` | C/Expr | SameShape: lengths behind pointers are not compared | VerifiedCC/C/SemTestsVla `vla_shape_pointer_mismatch` | not measured |
+| `vla-shape-atomic` | C/Expr | SameShape: lengths behind atomic types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
+| `vla-shape-function` | C/Expr | SameShape: lengths behind function return types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
 | `vla-lenval-bound` | C/Expr | lenVal: a variable length is never known | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
 | `vla-decay-member-align` | C/Expr | decayExtent: a member asks its type's kept alignment, not its layout's | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |
 | `vla-basealign-quals` | C/Expr | baseAlign: a member's elements ask their types' kept alignments | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |

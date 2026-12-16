@@ -961,6 +961,18 @@ theorem vla_shape_pointer_mismatch :
       (.array (.mk (.pointer (.mk (.array intTy (.fixed 4)) {} none)) {} none) (.fixed 2)) :=
   fun h => absurd (h.2.1 3 4 rfl rfl) (by decide)
 
+/-- And behind atomic types and function return types: arrays of two
+`_Atomic` pointers to rows of `n == 3` and of 4 `int`s, and arrays of two
+pointers to functions returning pointers to such rows, differ. -/
+theorem vla_shape_atomic_function_mismatch :
+    ¬ SameShape actA mDiff3
+      (.array (.mk (.atomic (.pointer (.mk (.array intTy (.variable bnd)) {} none)) 8 8) {} none) (.fixed 2))
+      (.array (.mk (.atomic (.pointer (.mk (.array intTy (.fixed 4)) {} none)) 8 8) {} none) (.fixed 2)) ∧
+    ¬ SameShape actA mDiff3
+      (.array (.mk (.pointer (.mk (.function (.mk (.mk (.pointer (.mk (.array intTy (.variable bnd)) {} none)) {} none) [] false true)) {} none)) {} none) (.fixed 2))
+      (.array (.mk (.pointer (.mk (.function (.mk (.mk (.pointer (.mk (.array intTy (.fixed 4)) {} none)) {} none) [] false true)) {} none)) {} none) (.fixed 2)) :=
+  ⟨fun h => absurd (h.2.1 3 4 rfl rfl) (by decide), fun h => absurd (h.2.1 3 4 rfl rfl) (by decide)⟩
+
 /-- The subtraction of a VLA pointer starts by evaluating its two
 pointer operands and its run-time stride, in that order of kids
 (`Red.vmUnfold`, `vmKids`). -/
@@ -1015,10 +1027,12 @@ def rowsTy : QualType := .mk (.array (.mk (.array intTy (.variable bnd)) {} none
 
 /-- `sizeof a[1]` for `int a[1][2][n]` (`a[1]` one past the whole
 object, 24 bytes for `n = 3`): the decay of the designator, which the
-frontend evaluates for the `sizeof`, asks one byte, aligned as `int`
-(`vla_rows_extent`),
-so one past the end has no step and is undefined (C17 6.5.6p8,
-6.5.3.4p2; `vla_rows_one_past_no_step`). -/
+frontend evaluates for the `sizeof`, asks its exact 24 bytes when the
+saved bound is there (`decayExtent`, `vlaExact`; `vla_decay_ok`), and
+one byte, aligned as `int`, as the fallback without one (`arrayExtent`,
+this theorem). Either way one past the end has no step and is undefined
+(C17 6.5.6p8, 6.5.3.4p2; `vla_rows_one_past_no_step`, on the fallback
+fixture, which has no saved bound). -/
 theorem vla_rows_extent : arrayExtent T default rowsTy.ty = (1, 4) := rfl
 
 /-- Fixed rows reached through a VLA, `int a[n][2][3]`: the row type
@@ -1133,7 +1147,8 @@ theorem flex_member_decay_extent :
 alignment of the innermost element at a conversion (6.3.2.3p7), which
 needs no run-time length (`innerAlign`), in the frontend's layout for
 `long double` (16). -/
-theorem vm_ptr_align : ptrAlign T vlaTy = 4 ∧ ptrAlign T rowsTy = 4 ∧ ptrAlign T ldTy = 16 := ⟨rfl, rfl, rfl⟩
+theorem vm_ptr_align : ptrAlign T vlaTy = 4 ∧ ptrAlign T rowsTy = 4 ∧ ptrAlign T ldTy = 16 ∧
+    ptrAlign T (.mk (.array (.mk ldTy.ty {} none) (.fixed 2)) {} none) = 16 := ⟨rfl, rfl, rfl, rfl⟩
 
 /-- `typedef int Elem[8] __attribute__((aligned(32))); typedef Elem
 Row[n];` (a GCC extension): the frontend keeps the alignment on `Elem`
