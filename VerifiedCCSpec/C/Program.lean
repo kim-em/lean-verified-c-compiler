@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.Strings
 
 /-!
 # Linked programs, symbols and the startup state
@@ -38,6 +39,24 @@ def Linked.comps (L : Linked) (u : Nat) : Array Composite :=
   match L.units[u]? with
   | some P => P.composites
   | none => #[]
+
+/-- The enum table of unit `u` (its enumerated types, which its types
+name by index). -/
+def Linked.enums (L : Linked) (u : Nat) : Array EnumInfo :=
+  match L.units[u]? with
+  | some P => P.enums
+  | none => #[]
+
+/-- The compatible enumerated types of unit `u₁` and unit `u₂` (C11
+6.2.7p1): within one unit, an entry only with itself (a unit's table has
+one entry per enumerated type, so two entries are two types, 6.7.2.2p4
+and 6.7.2.3p5); across units, entries with the same tag and constants
+(`enumMatch`). -/
+def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) (a b : Nat) : Bool :=
+  if u₁ = u₂ then a == b else
+    match (L.enums u₁)[a]?, (L.enums u₂)[b]? with
+    | some e, some e' => enumMatch e e'
+    | _, _ => false
 
 /-- A symbol of the linked program: one with external linkage is global
 (`unit = none`); one with internal or no linkage belongs to its unit (C11
@@ -168,10 +187,38 @@ def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P,
 def Linked.blockOf (L : Linked) (s : Sym) : Option BlockId :=
   if s ∈ L.syms then some (L.syms.idxOf s) else none
 
-/-- The block the global `name` denotes in unit `u` (C11 6.2.2). -/
+/-! ### String literals (the strings slice)
+
+The array objects of string literals (C11 6.4.5p6: static storage
+duration) are no symbols of the program: they have no linkage, the
+units never declare them, and the linking checks say nothing of them.
+Their blocks follow the symbols' in the startup memory, one per
+`StringData` of each unit, in unit order (`Linked.strs`, `InitMem.strs`).
+Each literal has its own object: the frontend gives every occurrence of
+a literal its own `StringData`, and the semantics never merges two of
+them (C11 6.4.5p7 leaves unspecified whether arrays with the same
+elements are distinct; docs/C-SEMANTICS.md, *String literals*). -/
+
+/-- The string-literal objects of the linked units, each with its unit,
+in unit order: block `L.syms.length + i` of the startup memory is the
+`i`-th. -/
+def Linked.strs (L : Linked) : List (Nat × StringData) :=
+  L.units.zipIdx.flatMap fun (P, u) => P.strings.toList.map (u, ·)
+
+/-- The block of the string literal `name` of unit `u` (the first of
+that symbol, which the frontend makes unique in its unit). -/
+def Linked.strBlock (L : Linked) (u : Nat) (name : String) : Option BlockId :=
+  (L.strs.findIdx? fun x => x.1 == u && x.2.symbol == name).map (L.syms.length + ·)
+
+/-- The block the global `name` denotes in unit `u` (C11 6.2.2), or,
+for a name that is no global or function of the unit, the string literal
+of that symbol (`Linked.strBlock`: an address in a static initialiser,
+`const char *s = "x";`, names the literal's object by its symbol). -/
 def Linked.resolve (L : Linked) (u : Nat) (name : String) : Option BlockId :=
   match L.units[u]? with
-  | some P => (declLinkage P name).bind fun l => L.blockOf (symOf u name l)
+  | some P => match declLinkage P name with
+    | some l => L.blockOf (symOf u name l)
+    | none => L.strBlock u name
   | none => none
 
 /-- The units, with their indices, that may declare symbol `s`. -/
@@ -248,7 +295,8 @@ member (`compMatch`, C11 6.2.7p1), with `R` for the entries their members
 name: compatibility of recursive types (`struct node { struct node
 *next; }`) is the largest such relation, so any one shows it. -/
 def Linked.CompRel (L : Linked) (u₁ u₂ : Nat) (R : Nat → Nat → Bool) : Prop :=
-  ∀ a b, R a b = true → ∃ c c', (L.comps u₁)[a]? = some c ∧ (L.comps u₂)[b]? = some c' ∧ compMatch R c c' = true
+  ∀ a b, R a b = true → ∃ c c', (L.comps u₁)[a]? = some c ∧ (L.comps u₂)[b]? = some c' ∧
+    compMatch R (L.enumRel u₁ u₂) c c' = true
 
 /-- A compatibility check `P` of the types of unit `u₁` against those of
 unit `u₂` holds for a relation of their composite tables' entries
@@ -260,10 +308,11 @@ def Linked.CompatBy (L : Linked) (u₁ u₂ : Nat) (P : (Nat → Nat → Bool) �
 
 /-- `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it, are
 compatible types (C11 6.2.7p1; `tyCompatIn`): typedef spellings ignored,
-qualifiers of nested types compared, and structures and unions compared
-member by member through the units' tables (`CompatBy`). -/
+qualifiers of nested types compared, structures and unions compared
+member by member through the units' tables (`CompatBy`), and enumerated
+types by their constants (`enumRel`). -/
 def Linked.CompatTy (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
-  L.CompatBy u₁ u₂ (tyCompatIn · t₁ t₂)
+  L.CompatBy u₁ u₂ (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
 
 /-- A compatibility check that relates no entries (of types naming no
 structure or union) holds. -/
@@ -274,7 +323,7 @@ theorem Linked.compatBy_none {L : Linked} {u₁ u₂ : Nat} {P : (Nat → Nat �
 /-- Types naming no structure or union are compatible if they are with
 the empty relation (`decide` shows it). -/
 theorem Linked.compatTy_none {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
-    (h : tyCompatIn (fun _ _ => false) t₁ t₂ = true) : L.CompatTy u₁ u₂ t₁ t₂ :=
+    (h : tyCompatIn (fun _ _ => false) (L.enumRel u₁ u₂) t₁ t₂ = true) : L.CompatTy u₁ u₂ t₁ t₂ :=
   Linked.compatBy_none h
 
 /-- A type an object may be declared with: one of the slice (with a
@@ -321,14 +370,16 @@ structure Linked.WF (L : Linked) : Prop where
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
       d'.2.type.variadic = false ∧
-        L.CompatBy d'.1 d.1 (paramsCompatIn · d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+        L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
   /-- A symbol with internal (or no) linkage that the program uses is
   defined in its own unit (C11 6.9p3): the environment cannot define it,
   so `static int f(void);` called but never defined does not link. -/
   localDef : ∀ s ∈ L.syms, s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1
   /-- Objects are declared with a type of the slice: a scalar, a
-  structure or union, or a one-dimensional array of either, of fixed
-  length, or (for a declaration) an array of scalars of unknown length;
+  structure or union, or an array of fixed length of any of these, arrays
+  of arrays included (`objSize`; the compiler's intake still refuses
+  arrays of arrays), or (for a declaration) an array of scalars of
+  unknown length;
   a definition's type is complete. A declaration its unit does not use
   (`Linked.DeclUsed`) need not have such a type: a unit that declares
   `g` of the incomplete type `struct s`, with no definition, and never
@@ -362,10 +413,13 @@ structure Linked.WF (L : Linked) : Prop where
 /-! ### The startup state -/
 
 /-- An object of type `t` is `const`: its type is `const`-qualified, or,
-for an array (of the slice: one-dimensional), its element type is (C11
-6.7.3p9: the qualifiers of an array type are those of its elements). -/
+for an array, its element type is, to any depth (C17 6.7.3p9: qualifiers
+in the specification of an array type qualify the element type, not the
+array type, so those of `const int a[2][3]` are on `int`, and the
+frontend keeps them there; an array object of such a type is still not
+modifiable, 6.3.2.1p1). -/
 def constObj : QualType → Bool
-  | .mk (.array (.mk _ q' _) _) q _ => q.const || q'.const
+  | .mk (.array q' _) q _ => q.const || constObj q'
   | .mk _ q _ => q.const
 
 /-- The kind of the block of an object of type `t`, of any storage
@@ -451,17 +505,23 @@ def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
       (if tb.isObject then off ≤ tb.size else off = 0)
 
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
-live block per symbol, in `L.syms` order, born at time 0, then any number
+live block per symbol, in `L.syms` order, born at time 0, then one per
+string literal of the units (`Linked.strs`), then any number
 of blocks of the environment's own static storage (`EnvStatic`); the
 blocks the environment can reach (`ExportReach`) are shared, exposed and
 at their load addresses, and the others are unrevealed and unexposed;
 some placement of all of them is consistent. -/
 structure InitMem (L : Linked) (m : Mem) : Prop where
-  next : L.syms.length ≤ m.next
+  next : L.syms.length + L.strs.length ≤ m.next
   clock : m.clock = 1
   blocks : ∀ b s, L.syms[b]? = some s → ∃ blk, m.blocks b = some blk ∧ InitBlock L s blk ∧
     blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
-  envStatic : ∀ b, L.syms.length ≤ b → b < m.next → ∃ blk, m.blocks b = some blk ∧ EnvStatic blk
+  /-- The string literals' objects (the strings slice), after the
+  symbols' blocks: live from time 0, holding their code units, read-only
+  (`StrBlock`; C11 6.4.5p6, p7). -/
+  strs : ∀ i x, L.strs[i]? = some x → ∃ blk, m.blocks (L.syms.length + i) = some blk ∧
+    StrBlock L.target x.2 blk ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
+  envStatic : ∀ b, L.syms.length + L.strs.length ≤ b → b < m.next → ∃ blk, m.blocks b = some blk ∧ EnvStatic blk
   noOther : ∀ b, m.next ≤ b → m.blocks b = none
   /-- The environment's objects hold integers and whole pointers. -/
   envBytes : ∀ b blk, m.blocks b = some blk → blk.owner = .env → blk.isObject = true → EnvBytes L m blk
@@ -473,6 +533,12 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   constraints : m.constraints = []
   extDefs : ∀ f, m.extDefs f = none
   placed : ∃ pl, Mem.Consistent m pl
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- No variadic argument slot and no initialised `va_list` yet: they come
+  only from a call to a variadic definition and from `va_start` or
+  `va_copy` (a `static va_list` starts uninitialised, C11 7.16.1.3p2). -/
+  vaSlots : ∀ b o, m.vaSlots b o = none
+  vaLive : ∀ b o, m.vaLive b o = false
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

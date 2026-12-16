@@ -71,11 +71,13 @@ theorem chunk_size (t : Sty) : (Cfg.chunkOf t).size = t.width / 8 := by
   cases t with
   | int w s => cases w <;> rfl
   | ptr => rfl
+  | flt f => cases f <;> rfl
 
 theorem width_eq (t : Sty) : t.width = 8 * (Cfg.chunkOf t).size := by
   cases t with
   | int w s => cases w <;> rfl
   | ptr => rfl
+  | flt f => cases f <;> rfl
 
 theorem chunk_ne_bool (t : Sty) : Cfg.chunkOf t ≠ .bool := by
   cases t <;> simp [Cfg.chunkOf]
@@ -136,13 +138,27 @@ theorem load_int_not_ptr {w : Bits} {s : Bool} {al : Nat} {p : Ptr} {b : BlockId
     | int => cases hv
     | indet _ _ _ => split at hv <;> cases hv
 
-/-- The source never loads a floating value at a temporary's type. -/
-theorem load_noFlt {t : Sty} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
-    (h : Mem.Load m (Cfg.chunkOf t) al p b off m' v) : NoFlt v := by
+/-- The source loads a floating value only at a floating type, of its
+format. -/
+theorem load_fltOk {t : Sty} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : Mem.Load m (Cfg.chunkOf t) al p b off m' v) : FltOk t v := by
   cases h with
   | mk _ _ hD =>
-    cases t <;> simp only [Cfg.chunkOf] at hD
-    all_goals (cases hD <;> first | trivial | (split <;> trivial))
+    cases t with
+    | flt fm =>
+      simp only [Cfg.chunkOf] at hD
+      cases fm <;> cases hD <;> first | rfl | trivial | (split <;> trivial)
+    | _ => simp only [Cfg.chunkOf] at hD; (cases hD <;> first | trivial | (split <;> trivial))
+
+/-- The source never loads an integer or a pointer at a floating type. -/
+theorem load_flt_val {fm : FFmt} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : Mem.Load m (Cfg.chunkOf (.flt fm)) al p b off m' v) : (∀ i, v ≠ .int i) ∧ ∀ q, v ≠ .ptr q := by
+  change Mem.Load m (.flt fm) al p b off m' v at h
+  cases h with
+  | mk _ _ hD =>
+    cases hD with
+    | flt => cases fm <;> simp [fltOfBytes]
+    | indet => split <;> simp
 
 theorem valRel_cast {n n' : Nat} (h : n = n') {v : Val} {ws : List (BitVec 8)}
     (hv : ValRel ta m n v (ofBytes n ws)) : ValRel ta m n' v (ofBytes n' ws) := by subst h; exact hv
@@ -156,12 +172,16 @@ theorem load_trel {t : Sty} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' :
     (hv : ValRel ta m' (8 * (Cfg.chunkOf t).size) v (ofBytes (8 * (Cfg.chunkOf t).size) ws)) :
     TRel ta m' t v (ofBytes t.width ws) := by
   cases t with
-  | ptr => exact ⟨hv, (fun i e => by subst e; exact (load_ptr_not_int hL).elim), fun _ _ => rfl, load_noFlt hL⟩
+  | ptr => exact ⟨hv, (fun i e => by subst e; exact (load_ptr_not_int hL).elim), fun _ _ => rfl, load_fltOk hL⟩
+  | flt fm =>
+    obtain ⟨hi, hq⟩ := load_flt_val hL
+    exact ⟨valRel_cast (width_eq (.flt fm)).symm hv, (fun i e => (hi i e).elim), (fun q e => (hq q e).elim),
+      load_fltOk hL⟩
   | int w s =>
     have hf : ∀ i, v = .int i → Sty.IntFits w s i := fun i e => by subst e; exact load_int_fits hL
     have e8 := width_eq (.int w s)
     refine ⟨valRel_cast e8.symm hv, fun i e => ?_, (fun q e => by subst e; exact (load_int_not_ptr hL).elim),
-      load_noFlt hL⟩
+      load_fltOk hL⟩
     have hfi := hf i e; subst e
     show ival s (ofBytes (Sty.int w s).width ws) = i
     rw [ofBytes_cast e8.symm hv]; exact ival_ofInt hfi
@@ -262,7 +282,168 @@ theorem Cfg.ptrCmpB_rel {a o₁ o₂ : Nat} (h₁ : a + o₁ < 2 ^ 64) (h₂ : a
     simp only [Cfg.ptrCmpB, Cmp.op, cmpNum, l _ _ h₁ h₂, l _ _ h₂ h₁, le _ _ h₁ h₂, le _ _ h₂ h₁] <;>
     simp only [decide_eq_decide] <;> omega
 
+/-! ### Copies
+
+The flat copy (`Cfg.copyPieces`) runs piece by piece; the source's
+ranges are disjoint, so each piece reads the original bytes, and the
+result is the original bytes of the source at the destination. -/
+
+theorem add_ofNat_toNat {x o : Nat} (h : x + o < 2 ^ 64) :
+    (BitVec.ofNat 64 x + BitVec.ofNat 64 o).toNat = x + o := by
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : x < 2 ^ 64),
+    Nat.mod_eq_of_lt (by omega : o < 2 ^ 64), Nat.mod_eq_of_lt h]
+
+/-- One piece of `k` bytes of a copy from `s + o` to `d + o`. -/
+theorem copyPiece_spec {R W : Nat → Bool} {d s o k : Nat} {f f₀ : FMem} (hd : d + o + k < 2 ^ 64)
+    (hs : s + o + k < 2 ^ 64)
+    (hok : ∀ i < k, R (s + o + i) = false ∧ R (d + o + i) = false ∧ W (d + o + i) = false ∧
+      (f (d + o + i)).isSome)
+    (hsrc : ∀ i < k, ∃ w, f (s + o + i) = some w ∧ f₀ (s + o + i) = some w) :
+    ∃ bs f₁, Cfg.loadBytes R f (BitVec.ofNat 64 s + BitVec.ofNat 64 o).toNat k = some bs ∧
+      Cfg.storeBytes R W f (BitVec.ofNat 64 d + BitVec.ofNat 64 o).toNat bs = some f₁ ∧
+      ∀ x, f₁ x = if d + o ≤ x ∧ x < d + o + k then f₀ (s + (x - d)) else f x := by
+  rw [add_ofNat_toNat (by omega), add_ofNat_toNat (by omega)]
+  obtain ⟨bs, hb⟩ := readBytes_some (f := f) (a := s + o) (n := k) fun i hi => by
+    obtain ⟨w, hw, -⟩ := hsrc i hi; rw [hw]; rfl
+  obtain ⟨hl, hall⟩ := readBytes_spec hb
+  have tR : Flat.touches R (s + o) k = false := by
+    simp only [Flat.touches, List.any_eq_false, List.mem_range]
+    intro i hi; rw [(hok i hi).1]; simp
+  have tR' : Flat.touches R (d + o) bs.length = false := by
+    simp only [Flat.touches, List.any_eq_false, List.mem_range, hl]
+    intro i hi; rw [(hok i hi).2.1]; simp
+  have tW' : Flat.touches W (d + o) bs.length = false := by
+    simp only [Flat.touches, List.any_eq_false, List.mem_range, hl]
+    intro i hi; rw [(hok i hi).2.2.1]; simp
+  obtain ⟨f₁, hw⟩ := writeBytes_some (f := f) (a := d + o) (ws := bs) fun i hi => (hok i (hl ▸ hi)).2.2.2
+  refine ⟨bs, f₁, by simp [Cfg.loadBytes, tR, hb], by simp [Cfg.storeBytes, tR', tW', hw], fun x => ?_⟩
+  rw [writeBytes_eq hw x, hl]
+  by_cases hx : d + o ≤ x ∧ x < d + o + k
+  · rw [ite_eq_left hx, ite_eq_left hx]
+    have hi : x - (d + o) < k := by omega
+    obtain ⟨w, h1, h2⟩ := hsrc _ hi
+    have e := hall _ hi
+    rw [h1] at e
+    rw [show s + (x - d) = s + o + (x - (d + o)) by omega, h2, List.getElem?_eq_getElem (by omega)]
+    exact e.symm
+  · rw [ite_eq_right hx, ite_eq_right hx]
+
+/-- `q` pieces of `k` bytes of a copy from `s + o` to `d + o` and up, the
+source's range disjoint from the destination's. -/
+theorem copyPieces_spec {R W : Nat → Bool} {d s k : Nat} {f₀ : FMem} : ∀ (q o : Nat) (f : FMem),
+    d + o + k * q < 2 ^ 64 → s + o + k * q < 2 ^ 64 →
+    (∀ i < k * q, R (s + o + i) = false ∧ R (d + o + i) = false ∧ W (d + o + i) = false ∧
+      (f (d + o + i)).isSome) →
+    (∀ i < k * q, ∃ w, f (s + o + i) = some w ∧ f₀ (s + o + i) = some w) →
+    (∀ i < k * q, ∀ j < k * q, s + o + i ≠ d + o + j) →
+    ∃ f', Cfg.copyPieces R W (BitVec.ofNat 64 d) (BitVec.ofNat 64 s) k o q f = some f' ∧
+      ∀ x, f' x = if d + o ≤ x ∧ x < d + o + k * q then f₀ (s + (x - d)) else f x
+  | 0, o, f, _, _, _, _, _ => ⟨f, rfl, fun x => by rw [ite_eq_right (by omega)]⟩
+  | q + 1, o, f, hd, hs, hok, hsrc, hdisj => by
+    have hkq : k * (q + 1) = k + k * q := by rw [Nat.mul_succ]; omega
+    obtain ⟨bs, f₁, hb, hm, hf₁⟩ := copyPiece_spec (R := R) (W := W) (f := f) (f₀ := f₀) (o := o) (k := k)
+      (by omega) (by omega) (fun i hi => hok i (by omega)) (fun i hi => hsrc i (by omega))
+    have hf₁o : ∀ x, ¬ (d + o ≤ x ∧ x < d + o + k) → f₁ x = f x := fun x hx => by rw [hf₁ x, ite_eq_right hx]
+    obtain ⟨f', hc, hf'⟩ := copyPieces_spec (R := R) (W := W) (d := d) (s := s) (k := k) (f₀ := f₀) q (o + k) f₁
+      (by omega) (by omega)
+      (fun i hi => by
+        have := hok (k + i) (by omega)
+        rw [show s + (o + k) + i = s + o + (k + i) by omega, show d + (o + k) + i = d + o + (k + i) by omega,
+          hf₁o _ (by omega)]
+        exact this)
+      (fun i hi => by
+        rw [show s + (o + k) + i = s + o + (k + i) by omega, hf₁o _ ?_]
+        · exact hsrc (k + i) (by omega)
+        · rintro ⟨h1, h2⟩
+          exact hdisj (k + i) (by omega) (s + o + (k + i) - (d + o)) (by omega) (by omega))
+      (fun i hi j hj => by
+        have := hdisj (k + i) (by omega) (k + j) (by omega); omega)
+    refine ⟨f', ?_, fun x => ?_⟩
+    · simp only [Cfg.copyPieces, hb, hm, Option.bind_eq_bind, Option.bind_some]; exact hc
+    · rw [hf' x, hf₁ x]
+      by_cases h1 : d + (o + k) ≤ x ∧ x < d + (o + k) + k * q
+      · rw [ite_eq_left h1, ite_eq_left (by omega)]
+      · rw [ite_eq_right h1]
+        by_cases h2 : d + o ≤ x ∧ x < d + o + k
+        · rw [ite_eq_left h2, ite_eq_left (by omega)]
+        · rw [ite_eq_right h2, ite_eq_right (by omega)]
+
+/-- **The flat copy**: `n` bytes from `s` to `d`, the ranges disjoint,
+none reserved, the destination's writable and mapped, the source's
+mapped: the result holds the source's bytes at the destination. -/
+theorem copyBytes_spec {R W : Nat → Bool} {d s n : Nat} {f : FMem} (hd : d + n < 2 ^ 64) (hs : s + n < 2 ^ 64)
+    (hok : ∀ i < n, R (s + i) = false ∧ R (d + i) = false ∧ W (d + i) = false ∧ (f (d + i)).isSome ∧
+      (f (s + i)).isSome)
+    (hdisj : ∀ i < n, ∀ j < n, s + i ≠ d + j) :
+    ∃ f', Cfg.copyBytes R W (BitVec.ofNat 64 d) (BitVec.ofNat 64 s) n f = some f' ∧
+      ∀ x, f' x = if d ≤ x ∧ x < d + n then f (s + (x - d)) else f x := by
+  have hn := Nat.div_add_mod n 8
+  obtain ⟨f₁, h₁, hf₁⟩ := copyPieces_spec (R := R) (W := W) (d := d) (s := s) (k := 8) (f₀ := f) (n / 8) 0 f
+    (by omega) (by omega) (fun i hi => by
+      obtain ⟨a1, a2, a3, a4, -⟩ := hok i (by omega); exact ⟨by simpa using a1, by simpa using a2, by simpa using a3,
+        by simpa using a4⟩)
+    (fun i hi => by
+      obtain ⟨-, -, -, -, a5⟩ := hok i (by omega)
+      obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 a5
+      exact ⟨w, by simpa using hw, by simpa using hw⟩)
+    (fun i hi j hj => by simpa using hdisj i (by omega) j (by omega))
+  have hf₁o : ∀ x, ¬ (d ≤ x ∧ x < d + 8 * (n / 8)) → f₁ x = f x := fun x hx => by
+    rw [hf₁ x, ite_eq_right (by simpa using hx)]
+  obtain ⟨f', h₂, hf'⟩ := copyPieces_spec (R := R) (W := W) (d := d) (s := s) (k := 1) (f₀ := f) (n % 8)
+    (8 * (n / 8)) f₁ (by omega) (by omega)
+    (fun i hi => by
+      obtain ⟨a1, a2, a3, a4, -⟩ := hok (8 * (n / 8) + i) (by omega)
+      rw [Nat.add_assoc, Nat.add_assoc, hf₁o _ (by omega)]
+      exact ⟨a1, a2, a3, a4⟩)
+    (fun i hi => by
+      obtain ⟨-, -, -, -, a5⟩ := hok (8 * (n / 8) + i) (by omega)
+      obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 a5
+      rw [Nat.add_assoc, hf₁o _ ?_]
+      · exact ⟨w, hw, hw⟩
+      · rintro ⟨h1, h2⟩
+        exact hdisj (8 * (n / 8) + i) (by omega) (s + (8 * (n / 8) + i) - d) (by omega) (by omega))
+    (fun i hi j hj => by
+      have := hdisj (8 * (n / 8) + i) (by omega) (8 * (n / 8) + j) (by omega); omega)
+  refine ⟨f', ?_, fun x => ?_⟩
+  · simp only [Cfg.copyBytes, h₁, Option.bind_eq_bind, Option.bind_some]; exact h₂
+  · rw [hf' x]
+    by_cases h1 : d + 8 * (n / 8) ≤ x ∧ x < d + 8 * (n / 8) + 1 * (n % 8)
+    · rw [ite_eq_left h1, ite_eq_left (by omega)]
+    · rw [ite_eq_right h1, hf₁ x]
+      by_cases h2 : d + 0 ≤ x ∧ x < d + 0 + 8 * (n / 8)
+      · rw [ite_eq_left h2, ite_eq_left (by omega)]
+      · rw [ite_eq_right h2, ite_eq_right (by omega)]
+
 /-! ### Instructions -/
+
+/-! ### Floating operations
+
+The flat machine computes the x86 result of a floating operation
+(`farithBits`, `fconvBits`), which is one of the results the source
+permits (`X86Float.C.BinOp.eval_permitted`, `convertEval_permitted`,
+`IEEEFloat.C.convertPermitted_self`). -/
+
+theorem farith_permitted (op : FBin) (fm : FFmt) (x y : BitVec fm.bits) :
+    FltArith fm op.op (fltVal fm x) (fltVal fm y) (fltVal fm (farithBits op fm x y)) := by
+  have hop : fltBinOp op.op = some op.cop := by cases op <;> rfl
+  cases fm
+  · exact .f32 hop (X86Float.C.BinOp.eval_permitted IEEEFloat.Format.binary32_wf op.cop x y)
+  · exact .f64 hop (X86Float.C.BinOp.eval_permitted IEEEFloat.Format.binary64_wf op.cop x y)
+
+theorem fconv_permitted (fm fm' : FFmt) (x : BitVec fm.bits) :
+    FltConv fm fm' (fltVal fm x) (fltVal fm' (fconvBits fm fm' x)) := by
+  cases fm <;> cases fm'
+  · exact .f32f32 (IEEEFloat.C.convertPermitted_self _)
+  · exact .f32f64 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary32 _ IEEEFloat.Format.binary64_wf (by decide) x)
+  · exact .f64f32 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary64 _ IEEEFloat.Format.binary32_wf (by decide) x)
+  · exact .f64f64 (IEEEFloat.C.convertPermitted_self _)
+
+theorem fltArith_fmt {fm : FFmt} {o : CFrontend.Ast.ArithOp} {a b r : Val} (h : FltArith fm o a b r) :
+    isFltOf fm a = true ∧ isFltOf fm b = true := by
+  cases h <;> exact ⟨rfl, rfl⟩
+
+theorem fltConv_fmt {fm fm' : FFmt} {a r : Val} (h : FltConv fm fm' a r) : isFltOf fm a = true := by
+  cases h <;> rfl
 
 /-- **Instructions.** Whenever the source can execute an instruction
 other than a call, the flat machine executes it, and the source can make
@@ -325,14 +506,14 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw]
     rfl
-  | @ptrAdd x p k _ q n q' scale hp hk hA =>
+  | @ptrAdd x p k _ q n q' whole scale hp hk hW hA =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
     obtain ⟨xk, hxk, hrk⟩ := ev k hk
     have hxk' : xk = BitVec.ofInt 64 n := hrk.1
     obtain ⟨t', ht', he⟩ := hI.ptrAdd_tgt htt.norm hA
-    have hm : (m.commitAdd q (n * scale)).blocks = m.blocks := by simp
-    refine ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAdd hp hk hA, hI.commitAdd _ _,
+    have hm : (m.commitAdd q (ptrAddCommit whole (n * scale))).blocks = m.blocks := by simp
+    refine ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAdd hp hk hW hA, hI.commitAdd _ _,
       MemExt.ofBlocks hm, Keeps.ofBlocks hm,
       (hρ.ext (MemExt.ofBlocks hm)).set x (trel_ptr (PtrTgt.congr hm ht'))⟩
     have e2 : BitVec.ofNat 64 tt + (show BitVec 64 from xk) * BitVec.ofNat 64 scale = BitVec.ofNat 64 t' := by
@@ -429,14 +610,99 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
           simp only [h0, ne_eq, decide_false, decide_not, Bool.not_false, bne_iff_ne]
           exact this
       | int i => exact (hra.2.1 i rfl).elim
-      | f32 _ => exact hra.2.2.2.elim
-      | f64 _ => exact hra.2.2.2.elim
+      | f32 _ => exact absurd hra.2.2.2 (by simp [FltOk])
+      | f64 _ => exact absurd hra.2.2.2 (by simp [FltOk])
       | undef => simp [truth] at ht
       | mixed => simp [truth] at ht
       | void => simp [truth] at ht
+      | agg => simp [truth] at ht
     refine ⟨_, m, a.temps.set x (boolBits b), f, ?_, .ptrTruth hp ht, hI, MemExt.refl _ _,
       Keeps.refl _, hρ.set x (trel_bool b)⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, key]
     rfl
+  | @copy d s _ pd ps bd od bs os blkd blks n hpos hpd hps hRd hRs hbd hwr hbs hov =>
+    obtain ⟨xd, hxd, hrd⟩ := ev d hpd
+    obtain ⟨td, htd, rfl⟩ := ptr_of_trel hrd
+    obtain ⟨xs, hxs, hrs⟩ := ev s hps
+    obtain ⟨ts, hts, rfl⟩ := ptr_of_trel hrs
+    obtain ⟨blkd', ad, hbd', hald, hod, htad, hoffd, rfl⟩ := hI.resolve htd.norm hRd
+    rw [hbd] at hbd'; cases hbd'
+    obtain ⟨blks', as, hbs', hals, hos, htas, hoffs, rfl⟩ := hI.resolve hts.norm hRs
+    rw [hbs] at hbs'; cases hbs'
+    have hB : Mem.addrBound < 2 ^ 64 := by unfold Mem.addrBound; decide
+    obtain ⟨ad', htad', -, -, hbndd⟩ := hI.placed bd blkd hbd
+    rw [htad] at htad'; cases htad'
+    obtain ⟨as', htas', -, -, hbnds⟩ := hI.placed bs blks hbs
+    rw [htas] at htas'; cases htas'
+    have hdisj : ∀ i < n, ∀ j < n, as + os + i ≠ ad + od + j := by
+      by_cases hbb : bd = bs
+      · subst hbb; rw [htad] at htas; cases htas
+        rcases hov with h | h | h
+        · exact absurd rfl h
+        · intro i hi j hj; omega
+        · intro i hi j hj; omega
+      · have := hI.disjoint bd bs blkd blks ad as hbb hbd hbs htad htas
+          (overlap_of_alive ((hI.aliveIff bd blkd hbd).1 hald) ((hI.aliveIff bs blks hbs).1 hals))
+        intro i hi j hj; omega
+    have hok : ∀ i < n, R (as + os + i) = false ∧ R (ad + od + i) = false ∧ W (ad + od + i) = false ∧
+        (f (ad + od + i)).isSome ∧ (f (as + os + i)).isSome := by
+      intro i hi
+      obtain ⟨w₁, hw₁, -⟩ := hI.contents bd blkd ad (od + i) hbd hald hod htad (by omega)
+      obtain ⟨w₂, hw₂, -⟩ := hI.contents bs blks as (os + i) hbs hals hos htas (by omega)
+      rw [Nat.add_assoc, Nat.add_assoc]
+      exact ⟨hR bs blks as (os + i) hbs hals hos rfl htas (by omega),
+        hR bd blkd ad (od + i) hbd hald hod rfl htad (by omega),
+        hW bd blkd ad (od + i) hbd hald hod (by rw [← isWritable_eq]; exact hwr) htad (by omega),
+        by rw [hw₁]; rfl, by rw [hw₂]; rfl⟩
+    obtain ⟨f', hc, hf'⟩ := copyBytes_spec (R := R) (W := W) (f := f) (by omega) (by omega) hok hdisj
+    obtain ⟨ws, hread⟩ := hI.read_some hbs hals hos htas hoffs
+    obtain ⟨hl, hrel⟩ := hI.read_rel hbs hals hos htas hoffs hread
+    obtain ⟨hl', hall⟩ := readBytes_spec hread
+    let mc := (m.commit pd true).commit ps true
+    have hmc : mc.blocks = m.blocks := by simp [mc]
+    have hlec : MemExt ta ta m mc := MemExt.ofBlocks hmc
+    have hbc : mc.blocks bd = some blkd := by rw [hmc]; exact hbd
+    have hIc : MemInv ta mc f := (hI.commit pd true).commit ps true
+    have hlen : (Mem.getBytes blks os n).length = n := by simp [Mem.getBytes]
+    have hI' := hIc.setBytes (bs := Mem.getBytes blks os n) (ws := ws) hbc hald hod htad (by rw [hl, hlen])
+      (by rw [hlen]; exact hoffd)
+      (fun i hi => by
+        rw [hlen] at hi
+        have e : (Mem.getBytes blks os n)[i] = blks.contents (os + i) := by simp [Mem.getBytes]
+        rw [e]; exact hlec.byteRel (hrel i hi))
+      (f' := f') (fun j => by
+        rw [hf' j, hl]
+        by_cases hj : ad + od ≤ j ∧ j < ad + od + n
+        · rw [ite_eq_left hj, ite_eq_left hj, hall _ (by omega), List.getElem?_eq_getElem (by omega)]
+        · rw [ite_eq_right hj, ite_eq_right hj])
+    have hext : MemExt ta ta m (mc.update bd (Mem.setBytes blkd od (Mem.getBytes blks os n))) :=
+      hlec.trans (memExt_update hbc rfl id)
+    refine ⟨ρ, _, a.temps, f', ?_, .copy hpos hpd hps hRd hRs hbd hwr hbs hov, hI', hext,
+      (Keeps.ofBlocks hmc).trans (Keeps.setBytes hbc od _), hρ.ext hext⟩
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxd, hxs, Option.bind_eq_bind, Option.bind_some, hc]
+    rfl
+  | @copyZero d s _ pd ps bd bs blkd hpd hps hZd hZs hbd hwr =>
+    obtain ⟨xd, hxd, -⟩ := ev d hpd
+    obtain ⟨xs, hxs, -⟩ := ev s hps
+    refine ⟨ρ, m, a.temps, f, ?_, .copyZero hpd hps hZd hZs hbd hwr, hI, MemExt.refl _ _, Keeps.refl _, hρ⟩
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxd, hxs, Option.bind_eq_bind, Option.bind_some, Cfg.copyBytes,
+      Cfg.copyPieces]
+    rfl
+  | @farith fm x op pa pb _ va vb r ha hb hA =>
+    obtain ⟨xa, hxa, hra⟩ := ev pa ha
+    obtain ⟨xb, hxb, hrb⟩ := ev pb hb
+    have hf := fltArith_fmt hA
+    have hA' : FltArith fm op.op va vb (fltVal fm (farithBits op fm xa xb)) := by
+      rw [trel_flt_eq hra hf.1, trel_flt_eq hrb hf.2]; exact farith_permitted op fm xa xb
+    exact ⟨_, m, a.temps.set x (farithBits op fm xa xb), f,
+      by simp [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxb], .farith ha hb hA', hI, MemExt.refl _ _,
+      Keeps.refl _, hρ.set x (trel_fltVal fm _)⟩
+  | @fconv fm fm' x pa _ va r ha hC =>
+    obtain ⟨xa, hxa, hra⟩ := ev pa ha
+    have hC' : FltConv fm fm' va (fltVal fm' (fconvBits fm fm' xa)) := by
+      rw [trel_flt_eq hra (fltConv_fmt hC)]; exact fconv_permitted fm fm' xa
+    exact ⟨_, m, a.temps.set x (fconvBits fm fm' xa), f,
+      by simp [Cfg.FAct.instr, Cfg.FAct.eval, hxa], .fconv ha hC', hI, MemExt.refl _ _,
+      Keeps.refl _, hρ.set x (trel_fltVal fm' _)⟩
 
 end VerifiedCC.Bridge

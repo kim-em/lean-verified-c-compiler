@@ -204,12 +204,25 @@ def resolveCallee (gs : List Unit) (FL : FlatLayout) (a : FAct) : Callee → Opt
   | .indirect p => (a.eval FL p).bind fun v =>
       ((symsOf gs).find? fun (s, _) => isFuncSym gs s && FL.symAddr s == some v.toNat).map (·.1)
 
-/-- A flat value as an ABI value. -/
-def FVal.abi (v : FVal) : C.AbiVal := .mk v.1.width v.2
+/-- A flat value as an ABI value: of class SSE for a floating value
+(`Cfg.ToAbi.f32`, `f64`), else INTEGER. -/
+def FVal.abi : FVal → C.AbiVal
+  | ⟨.flt f, v⟩ => .sse f.bits v
+  | v => .mk v.1.width v.2
 
-/-- An ABI value as a flat value of type `t`, if it has `t`'s width. -/
-def ofAbi (t : Sty) : C.AbiVal → Option (BitVec t.width)
-  | .mk w v => if h : w = t.width then some (h ▸ v) else none
+theorem FVal.abi_nf {t : Sty} (h : t.isFlt = false) (v : BitVec t.width) :
+    FVal.abi ⟨t, v⟩ = .mk t.width v := by
+  cases t with
+  | flt => cases h
+  | _ => rfl
+
+/-- An ABI value as a flat value of type `t`, if it has `t`'s class and
+width. -/
+def ofAbi : (t : Sty) → C.AbiVal → Option (BitVec t.width)
+  | .int w s, .mk n v => if h : n = (Sty.int w s).width then some (h ▸ v) else none
+  | .ptr, .mk n v => if h : n = Sty.ptr.width then some (h ▸ v) else none
+  | .flt f, .sse n v => if h : n = (Sty.flt f).width then some (h ▸ v) else none
+  | _, _ => none
 
 def ofAbiList : List Sty → List C.AbiVal → Option (List FVal)
   | [], [] => some []
@@ -274,6 +287,23 @@ def ptrCmpB (op : Cmp) (p q : BitVec 64) : Bool :=
   match op with
   | .eq => p == q | .ne => p != q | .lt => p.ult q | .le => p.ule q | .gt => q.ult p | .ge => q.ule p
 
+/-- Copy `q` pieces of `k` bytes from `s + o` to `d + o` and up, in
+order; each piece is a program load and a program store. -/
+def copyPieces (R W : Nat → Bool) (d s : BitVec 64) (k : Nat) : Nat → Nat → FMem → Option FMem
+  | _, 0, m => some m
+  | o, q + 1, m => do
+      let bs ← loadBytes R m (s + BitVec.ofNat 64 o).toNat k
+      let m' ← storeBytes R W m (d + BitVec.ofNat 64 o).toNat bs
+      copyPieces R W d s k (o + k) q m'
+
+/-- Copy `n` bytes from `s` to `d`: eight bytes at a time while at least
+eight remain, then one at a time (the order selection's tile copies them
+in). The source's ranges never overlap, so the order does not change the
+result there (`Bridge.copyPieces_spec`). -/
+def copyBytes (R W : Nat → Bool) (d s : BitVec 64) (n : Nat) (m : FMem) : Option FMem := do
+  let m' ← copyPieces R W d s 8 0 (n / 8) m
+  copyPieces R W d s 1 (8 * (n / 8)) (n % 8) m'
+
 /-- One instruction other than a call, with reserved bytes `R` and
 bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
 undefined. -/
@@ -303,7 +333,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let x ← a.eval FL v
       let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
       pure (a.temps, m')
-  | .ptrAdd x p k scale => do
+  | .ptrAdd x p k scale _ => do
       let v ← a.eval FL p
       let n ← a.eval FL k
       pure (a.temps.set x (v + (show BitVec 64 from n) * BitVec.ofNat 64 scale), m)
@@ -327,7 +357,19 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | .ptrTruth x p => do
       let v ← a.eval FL p
       pure (a.temps.set x (boolBits (v != 0)), m)
+  | .copy d s n => do
+      let dv ← a.eval FL d
+      let sv ← a.eval FL s
+      let m' ← copyBytes R W dv sv n m
+      pure (a.temps, m')
   | .call .. => none
+  | @Instr.farith f x op p q => do
+      let v ← a.eval FL p
+      let w ← a.eval FL q
+      pure (a.temps.set x (farithBits op f v w), m)
+  | @Instr.fconv f f' x p => do
+      let v ← a.eval FL p
+      pure (a.temps.set x (fconvBits f f' v), m)
 
 /-! ### States and steps -/
 

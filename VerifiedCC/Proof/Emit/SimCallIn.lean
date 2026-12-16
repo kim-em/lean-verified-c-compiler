@@ -243,7 +243,7 @@ decreasing_by unfold guardSize at *; omega
 call in returns to foreign code. -/
 theorem placed_func_runnable {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
     {ctl : List Open.Ctl} (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) (henv : EnvForeign E.I ctl) :
-    ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (spillAll f))) := by
+    ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) fi f (E.al f))) := by
   intro m c hm hc
   rcases hP.kinds u un fi f hu hf m c hc with ⟨i, hdc⟩ | hz
   · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
@@ -259,19 +259,19 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
     ∀ s ctl h, OInv E.I (.run s ctl h) → PFault E s ctl → SimAtI E (.run s ctl h) .fault := by
   intro s ctl h hi hpf
   obtain ⟨u, un, fi, f, hu, hf, hpc, henv, hlo, htop, hlt⟩ := hpf
-  refine .inr (evI_fault_of_oreach (n := (grow ((Frame.ofFunc f (spillAll f)).size - 8)).length) ?_)
+  refine .inr (evI_fault_of_oreach (n := (grow ((Frame.ofFunc f (E.al f)).size - 8)).length) ?_)
   have hpl := hP.func u un fi f hu hf
   have hrun := placed_func_runnable hP hu hf henv
-  have hcode : sized (emitFunc (E.opts u) fi f (spillAll f)) =
+  have hcode : sized (emitFunc (E.opts u) fi f (E.al f)) =
       ⟨.label (symLabel (E.opts u) f.name), 0⟩ ::
-        (sized (grow ((Frame.ofFunc f (spillAll f)).size - 8)) ++
-          sized ((sctxOf (E.opts u) fi f (spillAll f)).fr.saves.flatMap
-              (fun (r, o) => stRsp ((sctxOf (E.opts u) fi f (spillAll f)).fr.rspOff o) r) ++
+        (sized (grow ((Frame.ofFunc f (E.al f)).size - 8)) ++
+          sized ((sctxOf (E.opts u) fi f (E.al f)).fr.saves.flatMap
+              (fun (r, o) => stRsp ((sctxOf (E.opts u) fi f (E.al f)).fr.rspOff o) r) ++
             (f.params.zip argRegs).flatMap (fun ((w, v), r) =>
-              movReg .rax r :: zext w .rax ++ (sctxOf (E.opts u) fi f (spillAll f)).toFCtx.stV v .rax) ++
+              movReg .rax r :: zext w .rax ++ (sctxOf (E.opts u) fi f (E.al f)).toFCtx.stV v .rax) ++
             jumpTo (blockLabel (E.opts u) fi f.entry) ++
-            blocksCode (sctxOf (E.opts u) fi f (spillAll f)) 0 f.blocks ++
-            trampsCode (sctxOf (E.opts u) fi f (spillAll f)) 0 f.blocks ++ [.label (endLabel (E.opts u) fi)])) := by
+            blocksCode (sctxOf (E.opts u) fi f (E.al f)) 0 f.blocks ++
+            trampsCode (sctxOf (E.opts u) fi f (E.al f)) 0 f.blocks ++ [.label (endLabel (E.opts u) fi)])) := by
     rw [emitFunc_eq]
     simp only [prologue, sized, List.map_append, List.map_cons, List.map_nil, List.append_assoc, List.cons_append,
       List.nil_append]
@@ -281,10 +281,26 @@ theorem emitSim_pfault {E : ECtx} (hP : Placed E) (hGB : GuardBig E) :
   have hrun1 := hrun.cons.2
   have hpc1 : s.pc = E.I.base.exe.addrOf (E.pl.entry u fi + 1) := by
     rw [← addrOf_succ_eq hc0, hpc]; simp; rfl
-  have h16 := size_ge16 f
+  have h16 := size_ge16 f (E.al f)
   exact grow_fault hP.good hGB _ _ _ s hpl1 hrun1 hpc1 hi.1 (by omega) (by omega) (by omega)
 
 /-! ## The registers of a new activation of a call in -/
+
+/-- The callee's other registers: what their homes hold, the registers
+`ρr` or the spill slots of the frame at `sp`. -/
+def homeRegs (fn : Mx.Func) (al : Assignment) (ρr : Reg64 → BitVec 64) (M : DataMem) (sp : Nat) : Mx.Regs :=
+  fun v => match al.loc v with
+  | .reg S => ρr S
+  | .spill k => (load64 M (sp + (Frame.ofFunc fn al).spillOff k)).getD 0
+
+theorem homeIn_of {c : FCtx} {ρ : Reg64 → BitVec 64} {M : DataMem} {sp : Nat} {v : Mx.VReg} {x : BitVec 64}
+    (hr : ∀ S, c.a.loc v = .reg S → ρ S = x)
+    (hs : ∀ k, c.a.loc v = .spill k → load64 M (sp + c.fr.spillOff k) = some x) : HomeIn c ρ M sp v x := by
+  unfold HomeIn
+  cases h : c.a.loc v with
+  | reg S => exact hr S h
+  | spill k => exact hs k h
+
 
 /-- The registers of an activation entered with argument registers `xs`:
 each parameter its argument zero-extended from its width, every other
@@ -371,10 +387,10 @@ structure EntryIface (E : ECtx) : Prop where
   parameters' widths and the result's width. -/
   entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧ E.P[u]? = some un ∧
     fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
-    e.sig.args = fn.params.map (·.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+    e.sig.args = fn.params.map (fun p => .int p.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n)
   /-- The flat layout's frame of a function is emission's (`Emit.layout`). -/
   frame : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
-    E.FL.frame (Cfg.symOfRef u fn.name) = some (frameOf fn (spillAll fn))
+    E.FL.frame (Cfg.symOfRef u fn.name) = some (frameOf fn (E.al fn))
   /-- A function's entry block exists (`Mx.Ok`). -/
   entryBlock : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → ∃ b, fn.block fn.entry = some b
   /-- A function's parameters are distinct registers (`Mx.Ok`). -/
@@ -446,17 +462,19 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     · have : (byte M' (2 ^ 64 - 1)).isSome := hsh'.2.1 _ (by omega) (by omega)
       rw [hsh'.2.2] at this; cases this
   have hlen' : fn.params.length ≤ (X64.argRegs d'.regs).length := by
-    have : e.sig.args.length = fn.params.length := by rw [hargs]; simp
-    simp [X64.argRegs]; omega
-  have hvals : Open.argVals e.sig.args d'.regs = entryArgs fn.params (X64.argRegs d'.regs) := by
-    rw [hargs]; rfl
+    have : (fn.params.map (·.1.n)).length ≤ 6 :=
+      Open.length_le_of_fitsRegs hlen (by rw [hargs, List.map_map]; rfl)
+    simp [X64.argRegs] at this ⊢; omega
+  have hvals : Open.argVals e.sig.args d' = entryArgs fn.params (X64.argRegs d'.regs) := by
+    rw [hargs, show fn.params.map (fun p => Open.AbiSlot.int p.1.n) = (fn.params.map (·.1.n)).map .int by
+      rw [List.map_map]; rfl, Open.argVals_int]; rfl
   rw [hvals]
   have hfit := argsFit_entry fn.params _ hlen'
   have henvsp : Mx.EnvSP E.FL stk (Open.bound E.I ctl) (r + 8) :=
     ⟨by omega, by omega, by rw [pend_envTop hpend]; exact hbnd⟩
-  have hsz : (frameOf fn (spillAll fn)).size = (Frame.ofFunc fn (spillAll fn)).size := rfl
-  have h16f := size_ge16 fn
-  by_cases hfits : E.FL.stackLo + (frameOf fn (spillAll fn)).size ≤ r + 8
+  have hsz : (frameOf fn (E.al fn)).size = (Frame.ofFunc fn (E.al fn)).size := rfl
+  have h16f := size_ge16 fn (E.al fn)
+  by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ r + 8
   case neg =>
     refine ⟨.fault, plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hfit hfrm henvsp
       (by omega)), ?_⟩
@@ -467,17 +485,16 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     · show d'.regs.rsp.toNat + 8 ≤ _; omega
     · show d'.regs.rsp.toNat + 8 < _; rw [← hsz]; omega
   obtain ⟨b, hb⟩ := hEI.entryBlock u un fn hu hfm
-  let fr := frameOf fn (spillAll fn)
-  let dflt : Mx.VReg → BitVec 64 := fun v =>
-    (load64 M' (r + 8 - fr.size + (Frame.ofFunc fn (spillAll fn)).spillOff v.id)).getD 0
+  let fr := frameOf fn (E.al fn)
+  let dflt : Mx.VReg → BitVec 64 := homeRegs fn (E.al fn) d'.regs.get64 M' (r + 8 - fr.size)
   let ρ := entryRegs fn.params (X64.argRegs d'.regs) dflt
   let a : Mx.Act := Mx.enter u fn fr (r + 8) (Open.bound E.I ctl) ρ (Bridge.Flat.heapAfter hp ops)
   refine ⟨.run a b.body b.term stk m', plus_one (L := E.src) (l := some _)
     (Mx.Step.callIn hresp hfind hfit hfrm henvsp hfits hb
       (argsIn_entry dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) hlen')), ?_⟩
   have hok : FrameOK E a := ⟨⟨un, hu, hfm⟩, rfl, by show (r + 8) % 16 = 0; omega,
-    by show E.I.base.stackLo ≤ r + 8 - (frameOf fn (spillAll fn)).size; omega,
-    by show (frameOf fn (spillAll fn)).size ≤ r + 8; omega,
+    by show E.I.base.stackLo ≤ r + 8 - (frameOf fn (E.al fn)).size; omega,
+    by show (frameOf fn (E.al fn)).size ≤ r + 8; omega,
     by show r + 8 ≤ _; omega, hP.topLe⟩
   have hasp : a.sp = r + 8 - fr.size := rfl
   refine ⟨hheap.symm, hdf, hMA'.mono fun x hx => ?_, fn.entry, b, 0, hb, rfl, rfl, Nat.zero_le _, .inr (.inl ?_)⟩
@@ -487,20 +504,29 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   refine ⟨rfl, rfl, by show pc = _; rw [hpcE, hfidx]; rfl, by show d'.regs.rsp.toNat + 8 = r + 8; omega,
     fun j p R hj hR => ?_, fun v hv hnp => ?_, ?_⟩
   · exact entryRegs_param dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) j p _ hj (argRegs_get _ j R hR)
-  · rw [homeIn_spill]
-    show load64 d'.dmem (a.sp + (fctx a).fr.spillOff v.id) = some (entryRegs fn.params (X64.argRegs d'.regs) dflt v)
-    rw [entryRegs_other dflt fn.params _ hnp, hdm]
-    obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp
-      (readBytes_isSome (m := byte M') (a := a.sp + (fctx a).fr.spillOff v.id) (n := 8) fun i hi8 => by
-        have hres := spill_reserved hok hok.frameIn hv (x := a.sp + (fctx a).fr.spillOff v.id + i)
-          (by omega) (by omega)
-        simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hres
-        exact hsh'.2.1 _ (by have := hok.frameIn.1; omega) (by have := hok.frameIn.2.2.1; omega))
-    have hd : dflt v = ofBytes bs := by
-      show (load64 M' (a.sp + (fctx a).fr.spillOff v.id)).getD 0 = _
-      rw [load64_cat8, hbs]; rfl
-    rw [load64_cat8, hbs, hd]; rfl
-  · refine .env hok ?_ (pend_not_internal hpend) ?_ ?_ rfl ⟨?_, fun l b' w' r' hb' ht => ?_⟩ hfr hbnd ?_
+  · have hρv : entryRegs fn.params (X64.argRegs d'.regs) dflt v = dflt v := entryRegs_other dflt fn.params _ hnp
+    refine homeIn_of (fun S hS => ?_) (fun k hk => ?_)
+    · have hS' : (E.al fn).loc v = .reg S := hS
+      show _ = entryRegs fn.params (X64.argRegs d'.regs) dflt v
+      rw [hρv]; simp only [dflt, homeRegs, hS']
+    · have hk' : (E.al a.fn).loc v = .spill k := hk
+      show load64 d'.dmem (a.sp + (fctx E a).fr.spillOff k) = some (entryRegs fn.params (X64.argRegs d'.regs) dflt v)
+      rw [hρv, hdm]
+      obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp
+        (readBytes_isSome (m := byte M') (a := a.sp + (fctx E a).fr.spillOff k) (n := 8) fun i hi8 => by
+          have hres := spill_reserved hok hok.frameIn hv hk' (x := a.sp + (fctx E a).fr.spillOff k + i)
+            (by omega) (by omega)
+          simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hres
+          exact hsh'.2.1 _ (by have := hok.frameIn.1; omega) (by have := hok.frameIn.2.2.1; omega))
+      have hd : dflt v = ofBytes bs := by
+        have hk'' : (E.al fn).loc v = .spill k := hk
+        have : dflt v = (load64 M' (a.sp + (fctx E a).fr.spillOff k)).getD 0 := by
+          simp only [dflt, homeRegs, hk'']; rfl
+        rw [this, load64_cat8, hbs]; rfl
+      rw [load64_cat8, hbs, hd]; rfl
+  · rw [hret, show fn.sig.ret.map (fun t => Open.AbiSlot.int (Mx.width t).n) =
+      (fn.sig.ret.map fun t => (Mx.width t).n).map .int by cases fn.sig.ret <;> rfl]
+    refine .env hok ?_ (pend_not_internal hpend) ?_ ?_ rfl ⟨?_, fun l b' w' r' hb' ht => ?_⟩ hfr hbnd ?_
     · show load64 d'.dmem (r + 8 - 8) = some ra
       rw [Nat.add_sub_cancel, hdm]; exact hra
     · intro R hR
@@ -508,8 +534,8 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · show (d'.regs.rsp + 8).toNat = r + 8
       rw [UInt64.toNat_add, hr]; exact Nat.mod_eq_of_lt (by simpa using htop2)
-    · rw [hret]; rfl
-    · rw [hret]; exact hEI.retW u un fn hu hfm l b' w' r' hb' ht
-    · rw [hdm]; exact Pend.congrR hN hpend fun y hy => hkeep y hy
+    · rfl
+    · exact hEI.retW u un fn hu hfm l b' w' r' hb' ht
+    · rw [hdm]; exact Pend.congrR hP.valid hN hpend fun y hy => hkeep y hy
 
 end VerifiedCC.Proof.Emit

@@ -361,16 +361,19 @@ compatible prototyped types lower to one signature
 interface's declared foreign functions (`ExtDecl`, `extIndirect_of`). -/
 structure ExtIntercepted (E : ECtx) : Prop where
   direct : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
-    E.I.ext f.name = some ⟨args.map (·.w.n), ret.map (·.1.n)⟩ ∧ args.length ≤ 6 ∧
+    E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧ args.length ≤ 6 ∧
       ∃ pc, E.I.base.addr f.name = some pc
   indirect : ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
     Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
     Mx.declFits E.P sym.name args ret = true →
-    ∃ r, E.I.ext sym.name = some ⟨args.map (·.w.n), r⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧ args.length ≤ 6 ∧
-      E.I.base.addr sym.name = some (Int64.ofBitVec x)
+    ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧
+      args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x)
   /-- No two foreign functions share an address (`Open.Boundary.extInj`). -/
   extInj : ∀ g g' sig sig' pc, E.I.ext g = some sig → E.I.ext g' = some sig' →
     E.I.base.addr g = some pc → E.I.base.addr g' = some pc → g = g'
+  /-- Every foreign function's signature fits the argument registers
+  (`Open.Boundary.arity`). -/
+  fits : ∀ g sig, E.I.ext g = some sig → sig.fitsRegs = true
 
 /-- **What the call obligations assume of the link and of `Mx.Ok`** (owed
 by `placed_ctxOf`). -/
@@ -390,7 +393,7 @@ structure CallPlaced (E : ECtx) : Prop where
   noUndefInternal : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false
   /-- The layout's frames are emission's (`Emit.layout`). -/
   frame : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
-    E.FL.frame (Cfg.symOfRef u fn.name) = some (frameOf fn (spillAll fn))
+    E.FL.frame (Cfg.symOfRef u fn.name) = some (frameOf fn (E.al fn))
   /-- Every function has its entry block, and distinct parameters
   (`Mx.Ok`). -/
   entry : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → ∃ b, fn.block fn.entry = some b
@@ -448,9 +451,15 @@ def argVal (d : MachineData) (a : Mx.Act) (args : List Mx.Arg) (j : Nat) (w : Bi
   | some R => Val.zext w (d.regs.get64 R)
   | none => ((args[j]?).map fun x => a.regs x.reg).getD 0
 
-/-- The callee's other registers: what its spill slots hold. -/
-def slotRegs (fn : Mx.Func) (M : DataMem) (sp : Nat) : Mx.Regs := fun v =>
-  (load64 M (sp + (Frame.ofFunc fn (spillAll fn)).spillOff v.id)).getD 0
+/-- A home outside registers `rs` that are neither `rsp` nor
+allocatable. -/
+theorem homeOut_nonAlloc {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {v : Mx.VReg}
+    (hv : v ∈ a.fn.vregs) {rs : List Reg64} (hrs : ∀ r ∈ rs, r ≠ .rsp ∧ r ∉ allocatable) :
+    HomeOut (fctx E a) v rs := by
+  unfold HomeOut
+  split
+  · rename_i S hS; exact fun hm => (hrs S hm).2 ((hV.of hok).regs v hv S hS)
+  · exact fun hm => (hrs _ hm).1 rfl
 
 theorem mem_zip_of_getElem? {α β : Type _} {xs : List α} {ys : List β} {j : Nat} {x : α} {y : β}
     (hx : xs[j]? = some x) (hy : ys[j]? = some y) : (x, y) ∈ xs.zip ys := by
@@ -469,15 +478,15 @@ theorem argRegs_not_allocatable {R : Reg64} (h : R ∈ allocatable) : R ∉ Back
 /-- **The callee's entry matches**: after the push of `RA` (the
 continuation's address) at a call of an internal function, at its entry
 `T`. -/
-theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) {d : MachineData}
+theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlValid E) {d : MachineData}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {k : Nat} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
     {u : Nat} {un : Mx.Unit} {fn : Mx.Func} {fr : Bridge.FrameLayout} {b' : Mx.Block} {args : List Mx.Arg}
     {RA : BitVec 64} {T : Int64}
     (hshape : MemShape E.I d.dmem) (hdf : d.df = false) (hhp : a.heap = h)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
-    (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes a d.regs.get64 d.dmem)
-    (hrest : Rest E d.dmem a d.regs.get64 stk ctl)
+    (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes E a d.regs.get64 d.dmem)
+    (hrest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl)
     (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k)
     (hu : E.P[u]? = some un) (hfn : fn ∈ un.funcs) (hfr : E.FL.frame (Cfg.symOfRef u fn.name) = some fr)
     (hfit : E.FL.stackLo + fr.size ≤ Bridge.Flat.frameBase a.sp) (hb' : fn.block fn.entry = some b')
@@ -491,16 +500,16 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) {d : Mach
   have hok := hrest.frameOK
   have hin := hok.frameIn
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
-  have hfr' : fr = frameOf fn (spillAll fn) := Option.some.inj ((hfr.symm.trans (hC.frame u un fn hu hfn)))
-  have hsz : fr.size = (Frame.ofFunc fn (spillAll fn)).size := by rw [hfr']; rfl
-  have h16 := size_ge16 fn
+  have hfr' : fr = frameOf fn (E.al fn) := Option.some.inj ((hfr.symm.trans (hC.frame u un fn hu hfn)))
+  have hsz : fr.size = (Frame.ofFunc fn (E.al fn)).size := by rw [hfr']; rfl
+  have h16 := size_ge16 fn (E.al fn)
   have hlo := hC.stackLo
   have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by rw [hB] at hfit; omega
   have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
   have hnd := hC.paramsNodup u un fn hu hfn
   generalize hM' : (pushed d RA).dmem = M'
   let sp' := a.sp - fr.size
-  let ρ := paramRegs fn.params (argVal d a args) (slotRegs fn M' sp')
+  let ρ := paramRegs fn.params (argVal d a args) (homeRegs fn (E.al fn) (pushed d RA).regs.get64 M' sp')
   -- the callee
   generalize ha' : Mx.enter u fn fr (Bridge.Flat.frameBase a.sp) 0 ρ a.heap = a'
   have ha'b : a'.base = a.sp := by rw [← ha']; exact hB
@@ -514,20 +523,22 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) {d : Mach
       · rw [ha'b]; rw [← ha']; simp only [Mx.enter]; rw [hB] at hfit; omega
       · rw [ha'b]; exact htop
   -- the callee's spill slots are mapped
-  have hslot : ∀ v ∈ fn.vregs,
-      load64 M' (sp' + (Frame.ofFunc fn (spillAll fn)).spillOff v.id) = some (slotRegs fn M' sp' v) := by
-    intro v hv
-    have hlt : v.id < (Frame.ofFunc fn (spillAll fn)).spills := spill_lt (a := spillAll fn) hv rfl
-    have hin8 := spill_in (a := spillAll fn) hlt
-    have hmap : ∀ i < 8, (byte M' (sp' + (Frame.ofFunc fn (spillAll fn)).spillOff v.id + i)).isSome := by
+  have hslot : ∀ v ∈ fn.vregs, ∀ k, (E.al fn).loc v = .spill k →
+      load64 M' (sp' + (Frame.ofFunc fn (E.al fn)).spillOff k) =
+        some (homeRegs fn (E.al fn) (pushed d RA).regs.get64 M' sp' v) := by
+    intro v hv k hk
+    have hlt : k < (Frame.ofFunc fn (E.al fn)).spills := spill_lt (a := E.al fn) hv hk
+    have hin8 := spill_in (a := E.al fn) hlt
+    have hmap : ∀ i < 8, (byte M' (sp' + (Frame.ofFunc fn (E.al fn)).spillOff k + i)).isSome := by
       intro i hi
       rw [← hM']
       refine pushed_isSome d RA hsp8 (hshape.2.1 _ ?_ ?_)
       · simp only [sp']; rw [hB] at hfit; omega
       · simp only [sp', Frame.spillOff, Frame.rspOff]; rw [hB] at hfit; omega
     obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp (readBytes_isSome (m := byte M') hmap)
-    unfold slotRegs
-    rw [load64_cat8, hbs]; rfl
+    have : homeRegs fn (E.al fn) (pushed d RA).regs.get64 M' sp' v =
+        (load64 M' (sp' + (Frame.ofFunc fn (E.al fn)).spillOff k)).getD 0 := by simp only [homeRegs, hk]
+    rw [this, load64_cat8, hbs]; rfl
   refine ⟨ρ, argsIn_of fn.params _ ρ hargs fun j w r n x h1 h2 => ?_, ?_⟩
   · obtain ⟨y, hy, he⟩ : ∃ y, args[j]? = some y ∧
         C.AbiVal.mk y.w.n (Mx.low y.w (a.regs y.reg)) = C.AbiVal.mk n x := by
@@ -565,20 +576,25 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) {d : Mach
     rw [paramRegs_param _ _ _ j w v hnd hp, pushed_reg _ _ (argRegs_ne_rsp hr)]
     simp [argVal, hr]
   · intro v hv hne
-    rw [homeIn_spill, ha'sp, hM']
-    show load64 M' (sp' + (Frame.ofFunc fn (spillAll fn)).spillOff v.id) = some (ρ v)
-    simp only [ρ]
-    rw [paramRegs_other fn.params _ _ v hne]
-    exact hslot v hv
+    have hρv : ρ v = homeRegs fn (E.al fn) (pushed d RA).regs.get64 M' sp' v := paramRegs_other fn.params _ _ v hne
+    refine homeIn_of (fun S hS => ?_) (fun k hk => ?_)
+    · have hS' : (E.al fn).loc v = .reg S := hS
+      show (pushed d RA).regs.get64 S = ρ v
+      rw [hρv]; simp only [homeRegs, hS']
+    · rw [ha'sp, hM']
+      show load64 M' (sp' + (Frame.ofFunc fn (E.al fn)).spillOff k) = some (ρ v)
+      rw [hρv]; exact hslot v hv k hk
   · rw [hM']
     refine .internal hok' ?_ hcs hRA rfl ?_ ?_
     · rw [ha'b, ← hM']; exact pushed_load d RA hsp8
     · rw [← hM']
-      exact actHomes_congr (fun y hy => pushed_out d RA hsp8 (by omega)) hhomes
-    · rw [callerView_eq, ← hM']
+      exact actHomes_congr (hV.of hok) (fun y hy => pushed_out d RA hsp8 (by omega))
+        (fun r hr => pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)) hhomes
+    · rw [← hM']
       have := sp_le_ra hok
-      exact hrest.congr (fun y hy => pushed_out d RA hsp8 (by omega))
-        (fun r hr => pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr))
+      exact hrest.step hV (fun y hy => pushed_out d RA hsp8 (by omega))
+        (fun y hy => pushed_out d RA hsp8 (by have := hy.range hok; omega))
+        (fun r hr _ => pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr))
 
 theorem savedView_of (r : Reg64s) : ∀ R ∈ allocatable, savedView (Saved.of r) R = r.get64 R := by
   intro R hR
@@ -587,17 +603,17 @@ theorem savedView_of (r : Reg64s) : ∀ R ∈ allocatable, savedView (Saved.of r
 
 /-- **The pending foreign call matches**: after the push of `RA` at a
 call of a foreign function, the environment has control. -/
-theorem pend_match {E : ECtx} {d : MachineData}
+theorem pend_match {E : ECtx} (hV : AlValid E) {d : MachineData}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {k : Nat} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
     {g : _root_.Label} {RA : BitVec 64} {T : Int64}
     (hshape : MemShape E.I d.dmem) (hhp : a.heap = h)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
     (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp)
-    (hhomes : ActHomes a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a d.regs.get64 stk ctl)
+    (hhomes : ActHomes E a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl)
     (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) {w : Option Nat}
     (hw : ∀ p ∈ ret, w = some p.1.n) :
-    Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA w :: ctl) h)
+    Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA (w.map .int) :: ctl) h)
       (.wait (.pending a ret is t :: stk) m a.sp a.heap) := by
   have hok := hrest.frameOK
   have hin := hok.frameIn
@@ -606,11 +622,12 @@ theorem pend_match {E : ECtx} {d : MachineData}
   have hrsp : (Saved.of (pushed d RA).regs).rsp.toNat = a.sp - 8 := pushed_rsp d RA hsp8
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
   refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) hw ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp⟩
-  · exact actHomes_congr (fun y hy => pushed_out d RA hsp8 (by omega)) hhomes
-  · rw [callerView_eq]
-    have := sp_le_ra hok
-    exact hrest.congr (fun y hy => pushed_out d RA hsp8 (by omega)) fun r hr => by
-      rw [savedView_of _ r hr, pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)]
+  · exact actHomes_congr (hV.of hok) (fun y hy => pushed_out d RA hsp8 (by omega)) (fun r hr => by
+      rw [savedView_of _ r hr, pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)]) hhomes
+  · have := sp_le_ra hok
+    exact hrest.step hV (fun y hy => pushed_out d RA hsp8 (by omega))
+      (fun y hy => pushed_out d RA hsp8 (by have := hy.range hok; omega)) fun r hr _ => by
+        rw [savedView_of _ r hr, pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)]
   · refine ⟨fun x hx => ?_, hMA.mapped⟩
     simp only [Mx.stkReserved, Bool.or_eq_false_iff] at hx
     have hm : byte d.dmem x = m x := hMA x (by simp [hx.1.1, hx.2])
@@ -628,7 +645,7 @@ theorem pfault_match {E : ECtx} {d : MachineData} {ctl : List Open.Ctl} {a : Mx.
     (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp) (htop : a.sp ≤ E.I.base.top)
     (hrest : Rest E d.dmem a ρ stk ctl)
     (hu : E.P[u]? = some un) (hfn : fn ∈ un.funcs)
-    (hnofit : a.sp < E.I.base.stackLo + (Frame.ofFunc fn (spillAll fn)).size)
+    (hnofit : a.sp < E.I.base.stackLo + (Frame.ofFunc fn (E.al fn)).size)
     (hT : T = E.addr (E.pl.entry u (un.funcs.idxOf fn))) :
     PFault E ⟨pushed d RA, T⟩ ctl := by
   have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by omega
@@ -696,12 +713,12 @@ source's foreign call. -/
 theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) (hRX : RetNotExt E) {t : MachineState}
     {ctl : List Open.Ctl} {h : Open.Heap} {g : _root_.Label} {sig : Open.AbiSig} {ra : BitVec 64}
     {s₀ s' : Mx.State}
-    (hg : E.I.ext g = some sig) (hlen : sig.args.length ≤ 6) (haddr : E.I.base.addr g = some t.pc)
+    (hg : E.I.ext g = some sig) (hlen : sig.fitsRegs = true) (haddr : E.I.base.addr g = some t.pc)
     (halign : (t.data.regs.rsp.toNat + 8) % 16 = 0) (hdf : t.data.df = false)
     (hra : load64 t.data.dmem t.data.regs.rsp.toNat = some ra)
     (hlo : E.I.base.stackLo ≤ t.data.regs.rsp.toNat) (hhi : t.data.regs.rsp.toNat + 8 ≤ E.I.base.top)
     (henv : EnvForeign E.I ctl)
-    (hsrc : Plus E.src s₀ [.extCall g (Open.argVals sig.args t.data.regs)] s')
+    (hsrc : Plus E.src s₀ [.extCall g (Open.argVals sig.args t.data)] s')
     (hm : Match E (.wait t (.ext g (Saved.of t.data.regs) ra sig.ret :: ctl) h) s') :
     Ev (Open.lts E.I) E.src (Match E) s₀ 1 (.run t ctl h) := by
   have hint : Open.Intercepted E.I ctl t.pc := .inl ⟨g, sig, hg, haddr⟩
@@ -741,10 +758,12 @@ theorem abi_zip (ρ : Mx.Regs) (r : Reg64s) : ∀ (args : List Mx.Arg) (rs : Lis
     exact congrArg _ this
 
 /-- The arguments the boundary reads are the source's. -/
-theorem argVals_eq (ρ : Mx.Regs) (r : Reg64s) (args : List Mx.Arg) (hl : args.length ≤ 6)
-    (hq : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (r.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) :
-    Open.argVals (args.map (·.w.n)) r = Mx.abiArgs ρ args :=
-  abi_zip ρ r args Backend.X64.argRegs hl hq
+theorem argVals_eq (ρ : Mx.Regs) (d : MachineData) (args : List Mx.Arg) (hl : args.length ≤ 6)
+    (hq : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) :
+    Open.argVals (args.map (fun a => .int a.w.n)) d = Mx.abiArgs ρ args := by
+  rw [show args.map (fun a => Open.AbiSlot.int a.w.n) = (args.map (·.w.n)).map .int by rw [List.map_map]; rfl,
+    Open.argVals_int]
+  exact abi_zip ρ d.regs args Backend.X64.argRegs hl hq
 
 /-- **Straight-line code, then a call instruction**: if every state at the
 call instruction (after `pre`, in `Q`) runs the source step in two more
@@ -782,8 +801,8 @@ structure CallState (E : ECtx) (h : Open.Heap) (a : Mx.Act) (stk : List Mx.Frame
   shape : MemShape E.I d.dmem
   df : d.df = false
   agree : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m
-  homes : ActHomes a d.regs.get64 d.dmem
-  rest : Rest E d.dmem a d.regs.get64 stk ctl
+  homes : ActHomes E a d.regs.get64 d.dmem
+  rest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl
   low : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)
 
 /-- The push succeeds: the bytes below `rsp` are the stack's. -/
@@ -845,9 +864,10 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     have hlab : @Kraken.label! E.I.base.exe.labels f.name = pc0 := Kraken.Labels.label!_of_label? haddr
     rw [hlab]
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
-    refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩) (sig := ⟨args.map (·.w.n), ret.map (·.1.n)⟩) (ra := RA)
+    refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩)
+      (sig := ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
-      hX hRX hext (by simpa using hlen) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
+      hX hRX hext (hX.fits _ _ hext) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
       ?_ ?_ ?_ henv ?_ ?_)
     · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
       rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
@@ -858,16 +878,20 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     · rw [argVals_eq a.regs _ args hlen fun q hq => by
         rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq]
       exact plus_one (L := E.src) (l := some _) (Mx.Step.callExt hint hfd)
-    · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA fun p hp => by rw [Option.mem_def.mp hp]; rfl
+    · have hret : ret.map (fun p => Open.AbiSlot.int p.1.n) = (ret.map (·.1.n)).map .int := by
+        rw [Option.map_map]; rfl
+      show Match E (.wait _ (.ext _ _ RA (ret.map (fun p => Open.AbiSlot.int p.1.n)) :: ctl) h) _
+      rw [hret]
+      exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA fun p hp => by rw [Option.mem_def.mp hp]; rfl
   · -- internal
     have hargs := hfit u fn hfd
     obtain ⟨un, hu, hfn, hlab⟩ := hC.direct _ _ _ _ hfd
     rw [hL] at hlab
     rw [Kraken.Labels.label!_of_label? hlab]
     have hfr := hC.frame u un fn hu hfn
-    by_cases hfits : E.FL.stackLo + (frameOf fn (spillAll fn)).size ≤ Bridge.Flat.frameBase a.sp
+    by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ Bridge.Flat.frameBase a.sp
     · obtain ⟨b', hb'⟩ := hC.entry u un fn hu hfn
-      obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
+      obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hP.valid hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
         hRA hu hfn hfr hfits hb' hargs hst.low rfl
       exact .inl ⟨_, plus_one (L := E.src) (Mx.Step.callInt hfd hfr hargs hfits hb' hρ), hm⟩
     · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callFault hfd hfr hargs (by omega)), ?_⟩
@@ -892,13 +916,13 @@ theorem zip_snd_sublist {α β : Type _} : ∀ (xs : List α) (ys : List β), ((
 theorem argRegs_nodup : Backend.X64.argRegs.Nodup := by decide
 
 /-- **The argument moves at a body position.** -/
-theorem seq_argMoves_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
+theorem seq_argMoves_body {E : ECtx} (hV : AlValid E) {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
     {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) {args : List Mx.Arg}
     (hargs : ∀ x ∈ args, x.reg ∈ a.fn.vregs) {pc : Int64} {Q : MachineData → Prop}
-    (hS : Spans E.I.base pc (sized (argMoves (fctx a) args)))
+    (hS : Spans E.I.base pc (sized (argMoves (fctx E a) args)))
     (hQ : ∀ d, RegEffect s.data d Backend.X64.argRegs →
       (∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) → Q d) :
-    SeqWp E.I.base (fun _ => False) Q pc (sized (argMoves (fctx a) args)) s.data := by
+    SeqWp E.I.base (fun _ => False) Q pc (sized (argMoves (fctx E a) args)) s.data := by
   rw [argMoves_eq] at hS ⊢
   have hsub : ∀ q ∈ args.zip Backend.X64.argRegs, q.2 ∈ Backend.X64.argRegs := fun q hq => (List.of_mem_zip hq).2
   have hmap : ∀ r ∈ (args.zip Backend.X64.argRegs).map (·.2), r ∈ Backend.X64.argRegs := by
@@ -907,12 +931,11 @@ theorem seq_argMoves_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Lab
     fun d he hl => hQ d (he.widen hmap) hl
   · exact List.Nodup.sublist (zip_snd_sublist _ _) argRegs_nodup
   · exact homeVal_of_body hbody (hargs _ (List.of_mem_zip hq).1)
-  · show HomeOut (fctx a) q.1.reg _
-    simp only [HomeOut, fctx, spillAll]
-    intro hr; exact argRegs_ne_rsp' (hmap _ hr) rfl
+  · exact homeOut_nonAlloc hV hbody.2.2.2.frameOK (hargs _ (List.of_mem_zip hq).1) fun r hr =>
+      ⟨argRegs_ne_rsp' (hmap _ hr), fun h' => argRegs_not_allocatable h' (hmap _ hr)⟩
 
 /-- The state after the argument moves (registers `rs` changed). -/
-theorem callState_of {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act}
+theorem callState_of {E : ECtx} (hV : AlValid E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act}
     {l : IR.Label} {k : Nat} {stk : List Mx.Frame} {m : Mx.FMem} {args : List Mx.Arg} {d : MachineData}
     {rs : List Reg64} (hrs : ∀ r ∈ rs, r ≠ .rsp ∧ r ∉ allocatable)
     (hi : OInv E.I (.run s ctl h)) (hdf : s.data.df = false)
@@ -921,11 +944,12 @@ theorem callState_of {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : Op
     (hlow : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) :
     CallState E h a stk ctl m args d := by
   obtain ⟨-, hsp, hhomes, hrest⟩ := hbody
-  rw [callerView_eq] at hrest
+  have hok := hrest.frameOK
   refine ⟨by rw [he.regs .rsp fun h' => (hrs _ h').1 rfl]; exact hsp, by rw [he.dmem]; exact hi.1,
     by rw [he.df]; exact hdf, by rw [he.dmem]; exact hMA,
-    actHomes_congr (fun y _ => by rw [he.dmem]) hhomes,
-    hrest.congr (fun y _ => by rw [he.dmem]) fun r hr => he.regs r fun h' => (hrs _ h').2 hr, hlow⟩
+    actHomes_congr (hV.of hok) (fun y _ => by rw [he.dmem]) (fun r hr => he.regs r fun h' => (hrs _ h').2 hr) hhomes,
+    hrest.step hV (fun y _ => by rw [he.dmem]) (fun y _ => by rw [he.dmem])
+      (fun r hr _ => he.regs r fun h' => (hrs _ h').2 hr), hlow⟩
 
 theorem drop_succ_of {α : Type _} {xs : List α} {k : Nat} {x : α} {rest : List α} (h : xs.drop k = x :: rest) :
     xs.drop (k + 1) = rest := by
@@ -959,10 +983,10 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
     fun u fn hfd => by cases h' : Mx.argsFit fn.params (Mx.abiArgs a.regs args) <;> simp_all
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
-  have hcfr : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
-      sized (argMoves (fctx a) args) ++ ⟨callRel (symLabel (E.opts a.unit) f), dirSize (callRel (symLabel (E.opts a.unit) f))⟩ ::
+      sized (argMoves (fctx E a) args) ++ ⟨callRel (symLabel (E.opts a.unit) f), dirSize (callRel (symLabel (E.opts a.unit) f))⟩ ::
         sized (callRet c.toFCtx ret ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
     rw [hcode, List.flatMap_cons, instr_call]
     simp only [callPre, hcfr, hco, sized_append, List.append_assoc]
@@ -970,16 +994,16 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
   rw [hsplit] at hpl hrun
   have hvr : ∀ x ∈ args, x.reg ∈ a.fn.vregs := fun x hx =>
     vregs_of_block hb (List.mem_of_getElem? hk) (by simp [Mx.Instr.vregs]; exact .inl ⟨x, hx, rfl⟩)
-  refine simAt_seqCall hP rfl hpl hrun hbody.1 (seq_argMoves_body hbody hvr
+  refine simAt_seqCall hP rfl hpl hrun hbody.1 (seq_argMoves_body hP.valid hbody hvr
     (Q := fun d => RegEffect s.data d Backend.X64.argRegs ∧ ∀ q ∈ args.zip Backend.X64.argRegs,
       Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg))
     (spans_of_allI hP.good (allI_argMoves _ _) hpl.append.1 hrun.append.1) fun d he hl => ⟨he, hl⟩) ?_
   rintro t hk' hc' htpc ⟨he, hl⟩
   refine ev_call_direct hP hC hX hRX hN hGB hk' hc' htpc ?_ hcs hcall hhp
-    (callState_of (fun r hr => ⟨argRegs_ne_rsp' hr, fun h' => argRegs_not_allocatable h' hr⟩) hi hdf hMA hbody he hl) hfit
+    (callState_of hP.valid (fun r hr => ⟨argRegs_ne_rsp' hr, fun h' => argRegs_not_allocatable h' hr⟩) hi hdf hMA hbody he hl) hfit
   -- the return address
   have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.call f args ret)).length =
-      (sized (argMoves (fctx a) args)).length + 1 := by
+      (sized (argMoves (fctx E a) args)).length + 1 := by
     rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton]
   rw [hP.cont _ _ _ _ _ _ _ _ hu hf hb hk, hpre, Nat.add_assoc]
 
@@ -1029,9 +1053,9 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     obtain ⟨un, hu, hfn, hT⟩ := hC.indirect _ _ _ _ hsym hfd
     rw [hT]
     have hfr := hC.frame u un fn hu hfn
-    by_cases hfits : E.FL.stackLo + (frameOf fn (spillAll fn)).size ≤ Bridge.Flat.frameBase a.sp
+    by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ Bridge.Flat.frameBase a.sp
     · obtain ⟨b', hb'⟩ := hC.entry u un fn hu hfn
-      obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
+      obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hP.valid hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
         hRA hu hfn hfr hfits hb' hargs hst.low rfl
       exact .inl ⟨_, plus_one (L := E.src) (Mx.Step.callIndInt hsym hfd hfr hargs hfits hb' hρ), hm⟩
     · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callIndFault hsym hfd hfr hargs (by omega)), ?_⟩
@@ -1042,9 +1066,9 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     obtain ⟨r, hext, hr, hlen, haddr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun hdf
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
     refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩)
-      (sig := ⟨args.map (·.w.n), r⟩) (ra := RA)
+      (sig := ⟨args.map (fun a => .int a.w.n), r.map .int⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
-      hX hRX hext (by simpa using hlen) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
+      hX hRX hext (hX.fits _ _ hext) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
       ?_ ?_ ?_ henv ?_ ?_)
     · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
       rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
@@ -1055,7 +1079,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     · rw [argVals_eq a.regs _ args hlen fun q hq => by
         rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq]
       exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun hdf)
-    · exact pend_match hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA hr
+    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA hr
 
 /-- **An indirect call at its body position.** -/
 theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
@@ -1095,9 +1119,9 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
       · exact absurd (.inl ⟨sym, u, fn, hsym, hfd, hfit⟩) hsrc
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
-  have hcfr : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
-      sized (argMoves (fctx a) args ++ (fctx a).ldV .r10 g) ++ ⟨callReg .r10, dirSize (callReg .r10)⟩ ::
+      sized (argMoves (fctx E a) args ++ (fctx E a).ldV .r10 g) ++ ⟨callReg .r10, dirSize (callReg .r10)⟩ ::
         sized (callRet c.toFCtx ret ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
     rw [hcode, List.flatMap_cons, instr_callInd]
     simp only [callPre, hcfr, sized_append, List.append_assoc]
@@ -1113,20 +1137,21 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
       Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) ∧ d.regs.get64 .r10 = a.regs g)
     (seq_then (P := fun d => RegEffect s.data d Backend.X64.argRegs ∧ ∀ q ∈ args.zip Backend.X64.argRegs,
       Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) hS
-      (fun hS1 hQ' => seq_argMoves_body hbody hvr hS1 fun d he hl => hQ' d ⟨he, hl⟩)
+      (fun hS1 hQ' => seq_argMoves_body hP.valid hbody hvr hS1 fun d he hl => hQ' d ⟨he, hl⟩)
       fun d ⟨he, hl⟩ hS2 => seq_ldV' hS2 (by decide)
-        ((homeVal_of_body hbody hvg).keep he (by simp [HomeOut, fctx, spillAll, Backend.X64.argRegs]))
+        ((homeVal_of_body hbody hvg).keep he (homeOut_nonAlloc hP.valid hbody.2.2.2.frameOK hvg fun r hr =>
+          ⟨argRegs_ne_rsp' hr, fun h' => argRegs_not_allocatable h' hr⟩))
         fun d' he' hd' => ⟨he.comp he' (fun r hr => by simp [hr]) (by simp), fun q hq => by
           rw [he'.regs q.2 (fun h' => hr10 (by rw [← (List.mem_singleton.mp h')]; exact (List.of_mem_zip hq).2))]; exact hl q hq, hd'⟩) ?_
   rintro t hk' hc' htpc ⟨he, hl, hr⟩
   refine ev_call_indirect hP hC hX hRX hN hGB hk' hc' htpc ?_ hcs hcall hhp
-    (callState_of (fun r hr' => by
+    (callState_of hP.valid (fun r hr' => by
       simp only [List.mem_append, List.mem_singleton] at hr'
       rcases hr' with hr' | rfl
       · exact ⟨argRegs_ne_rsp' hr', fun h' => argRegs_not_allocatable h' hr'⟩
       · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl) hr hsrc
   have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.callInd g args ret)).length =
-      (sized (argMoves (fctx a) args ++ (fctx a).ldV .r10 g)).length + 1 := by
+      (sized (argMoves (fctx E a) args ++ (fctx E a).ldV .r10 g)).length + 1 := by
     rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton]
   rw [hP.cont _ _ _ _ _ _ _ _ hu hf hb hk, hpre, Nat.add_assoc]
 

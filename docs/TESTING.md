@@ -145,7 +145,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 840 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops` and 120 with `+bits,+loops,+switch`), and the lexical check to
+quick mode applies it to 960 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch` and 120 with `+memcpy,+loops,+switch`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
@@ -197,9 +197,18 @@ harness's timeout (the check's call-target pass is quadratic, issue #70),
 so a unit has at most 16 of them (`BITS_CAP`; seed 27 at `--size large`
 with `+bits,+loops,+switch` had 29, and its checked link took over 125 s,
 issue #92). The lexical check admits the builtins only
-with `--allow bits` (`difftest.py` passes it for `+bits`). The quick mode runs the compiler
-under test on all four (`+loops`, `+switch,+loops`, `+goto,+switch,+loops`
-and `+bits,+loops,+switch`). `gen_slice.py --list-features` lists all
+with `--allow bits` (`difftest.py` passes it for `+bits`). The opt-in
+feature `+memcpy` adds `__builtin_memcpy` (in the first slice since
+milestone 4) of a literal size, whose ranges are disjoint and in bounds
+by construction: 4 bytes between two distinct `int` variables (the
+destination assignable, so never a loop counter), a multiple of 4 bytes
+within both of two distinct `int` arrays, or 0 bytes between any two
+pointers to live `int` objects. Its value is discarded, as a statement
+or the left operand of a comma. The lexical check admits it only with
+`--allow memcpy` (`difftest.py` passes it for `+memcpy`). The quick mode
+runs the compiler under test on all five (`+loops`, `+switch,+loops`,
+`+goto,+switch,+loops`, `+bits,+loops,+switch` and
+`+memcpy,+loops,+switch`). `gen_slice.py --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**

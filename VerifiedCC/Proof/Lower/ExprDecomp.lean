@@ -43,6 +43,7 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | cond {k n c r n'} : CondHead X G ρ m k n c r n' → Own k n c r n'
   | ptrConv {k n c r n'} : PtrConvHead X G ρ m k n c r n' → Own k n c r n'
   | ovf {k n c r n'} : OvfHead X G ρ m k n c r n' → Own k n c r n'
+  | copy {k n c r n'} : CopyHead X G ρ m k n c r n' → Own k n c r n'
   | valSet {v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       Own (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   | load {e ty k n a n₁ t al cf fe} : ML X G ρ m k n [] a n₁ → styOf? X.T ty.ty = some t →
@@ -92,9 +93,9 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ →
       ReadsBelow n₀ vp → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -j else j)) →
-      n₀ ≤ n₃ → WritesIn n₀ n₃ [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)] → ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
+      n₀ ≤ n₃ → WritesIn n₀ n₃ [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz none)] → ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
       Own (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
-        [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
+        [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz none)] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
   | ptrDiff {x y sz ty ka kb n pa n₁ pb n₂} : MR X G ρ m ka n [] (some ⟨.ptr, pa⟩) n₁ →
       MR X G ρ m kb n₁ [] (some ⟨.ptr, pb⟩) n₂ → styOf? X.T ty.ty = some .offset →
       Own (.op (.ptrDiff x y sz) ty [ka, kb]) n [.instr (.ptrDiff ⟨n₂⟩ pa pb sz)] (some ⟨.offset, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -129,7 +130,7 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       ML X G ρ m kl n [] a n₁ → C.alignOf X.T lv.ty.ty = some al →
       Own (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
         [.instr (.load (⟨n₁⟩ : Temp .ptr) a al),
-          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
   /-- A call, its operands' code all run: its own statement is the call,
@@ -144,8 +145,9 @@ whose result goes to the temporary `n₂` after the operands'
 own statement is the `ptrAdd` of the member's offset (C's `Red.member`). -/
 inductive OwnL : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
   | member {e c i ty k n p n₁ mb} : ML X G ρ m k n [] p n₁ → C.memberOf X.P.composites c i = some mb →
-      OwnL (.op (.member e c i) ty [k]) n [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)] (.temp ⟨n₁⟩)
-        (n₁ + 1)
+      OwnL (.op (.member e c i) ty [k]) n [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1
+        (memberWhole X.P.composites c))]
+        (.temp ⟨n₁⟩) (n₁ + 1)
 
 end
 
@@ -609,7 +611,7 @@ theorem dec_ptrIncDec {pre inc lv sz ty kl n cl p n₁ al} (hl : ML X G ρ m kl 
     (hg : GR L a (.op (.ptrIncDec pre inc lv sz) ty [kl])) (ht : TR Y (.op (.ptrIncDec pre inc lv sz) ty [kl])) :
     Decomp L a X G Y ρ m (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
       (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) p al),
-          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store p (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
       (MRP X G n (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)) :=
   dec_oneL d (fun _ _ _ _ h => .ptrIncDec h hal) (fun h0 => by subst h0; exact .ptrIncDec hl hal) hg ht
@@ -742,6 +744,28 @@ theorem dec_ovf {nm : String} {fe : Bool} {o x₁ x₂ x₃ ty ks n ca wa sa ea 
     have := Decomp.lift IsCtx.id (Nat.le_refl _) d (rest := Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
       (Q := MRP X G n (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length))
       fun _ _ _ _ hp _ => hp
+    simpa using this
+
+/-- `__builtin_memcpy`: the operands' code, then the `copy`. -/
+theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memcpyLen? k = some v)
+    (hargs : MArgs X G ρ m ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁)
+    (dargs : ca ≠ [] →
+      (∀ ρ' m' ks' c, MArgs X G ρ' m' ks' n c [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
+        AgreeBelow n ρ ρ' →
+        MR X G ρ' m' (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ([] ++ ks')) n
+          (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]) (some ⟨.ptr, pd⟩) n₁) →
+      Decomp L a X G Y ρ m (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ([] ++ ks)) n ca
+        (fun ρ' m' e c => MR X G ρ' m' e n (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+          (some ⟨.ptr, pd⟩) n₁))
+    (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
+    (ht : TR Y (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) :
+    Decomp L a X G Y ρ m (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
+      (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]) (MRP X G n (some ⟨.ptr, pd⟩) n₁) := by
+  by_cases h0 : ca = []
+  · subst h0; simpa using Decomp.own (.copy (.start hv hargs)) hg ht
+  · have d := dargs h0 fun ρ' m' ks' c h _ => by simpa using MR.memcpy hv h
+    have := Decomp.lift IsCtx.id (Nat.le_refl _) d (rest := [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+      (Q := MRP X G n (some ⟨.ptr, pd⟩) n₁) fun _ _ _ _ hp _ => hp
     simpa using this
 
 /-- A builtin the lowering computes unfolds to its operand. -/
@@ -885,6 +909,10 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
     dec_ptrIncDec (.src hl) hal (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .overflow hk hargs hs hal hes, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_ovf hk (LowArgs.toM hargs) hs hal hes
+      (fun h1 hf => LowArgs.decomp hargs (pre := []) h1
+        (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
+  | _, _, _, _, _, .memcpy hv hargs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_copy hv (LowArgs.toM hargs)
       (fun h1 hf => LowArgs.decomp hargs (pre := []) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
@@ -1065,6 +1093,10 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
       (fun h1 hf => MArgs.decomp hargs (pre := []) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
   | _, _, _, _, _, .ovfTail hk hs hal hot, _, hg, ht => Decomp.own (.ovf (.tail hk hs hal hot)) hg ht
+  | _, _, _, _, _, .memcpy hv hargs, _, hg, ht =>
+    dec_copy hv hargs
+      (fun h1 hf => MArgs.decomp hargs (pre := []) h1
+        (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
   | _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
     dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
       (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)

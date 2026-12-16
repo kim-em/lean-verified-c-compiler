@@ -41,7 +41,9 @@ def ESyms (G : SymRef → Prop) : {t : Sty} → IR.Expr t → Prop
   | _, .un _ a => ESyms G a
   | _, .lnot a => ESyms G a
   | _, .conv a => ESyms G a
-  | _, .temp _ | _, .const _ | _, .slot _ | _, .null => True
+  | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => ESyms G a
+  | _, .fcmp _ a b => ESyms G a ∧ ESyms G b
+  | _, .temp _ | _, .const _ | _, .slot _ | _, .null | _, .fconst _ => True
 
 section
 open BitOps
@@ -87,15 +89,18 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .load _ p _ => ESyms G p
   | .store p v _ => ESyms G p ∧ ESyms G v
   | .init p v _ => ESyms G p ∧ ESyms G v
-  | .ptrAdd _ p k _ => ESyms G p ∧ ESyms G k
+  | .ptrAdd _ p k _ _ => ESyms G p ∧ ESyms G k
   | .ptrCmp _ _ p q => ESyms G p ∧ ESyms G q
   | .ptrDiff _ p q _ => ESyms G p ∧ ESyms G q
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
+  | .copy d s _ => ESyms G d ∧ ESyms G s
   | .call _ f _ args => (match f with
       | .direct g => G g
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2
+  | .farith _ _ a b => ESyms G a ∧ ESyms G b
+  | .fconv _ a => ESyms G a
 
 /-- A symbol of unit `P` by its linkage, used by its definitions (`S`). -/
 def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=
@@ -350,6 +355,15 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     have g₃ := h2.2 ⟨_, ep⟩ (by simp)
     exact ⟨h2.1.append ((setsFrom_good _ _ (ovfSets_good hs g₁ g₂)).append
       (CodeGood.one ⟨⟨g₃, trivial⟩, trivial⟩)), RGood.temp⟩
+  case memcpyLen => intros; exact ⟨CodeGood.nil, RGood.of (esyms_constOf ▸ trivial)⟩
+  case memcpy =>
+    intro d s k ty c l n ca pd ps v n₁ _ _ _ hA iha ht hr
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, and_assoc] at ht
+    have h2 := iha (by simp [ht.1, ht.2.1, ht.2.2.1])
+      (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs] using hs))
+    have g₁ := h2.2 ⟨_, pd⟩ (by simp)
+    have g₂ := h2.2 ⟨_, ps⟩ (by simp)
+    exact ⟨h2.1.append (CodeGood.one ⟨⟨g₁, g₂⟩, trivial⟩), RGood.of g₁⟩
   case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case trap => intros; exact ⟨CodeGood.one trivial, RGood.none⟩
   case logNot =>
@@ -500,7 +514,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.none⟩
     simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1, hT ▸ hsig, hret.symm⟩
+    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1.2, hT ▸ hsig, hret.symm⟩
   case callVal =>
     intro fn args fty ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
@@ -511,7 +525,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
     subst hcc
     refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.temp⟩
     simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1, hT ▸ hsig, hret.symm⟩
+    exact ⟨s, ln, d, fty, rfl, hl, hs, hY ▸ hfd, hcomp, ht.1.1.1.1.2.1.1.2, hT ▸ hsig, hret.symm⟩
   case direct =>
     intro fn f n ln hd hl ht hr
     obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd

@@ -389,7 +389,7 @@ against `C.declLinkage`). -/
 theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
     (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
     {l : Linkage} (hl : C.declLinkage P sym = some l) (hs : C.symOf u sym l ∈ (srcL ps).syms) :
-    refInternal (select (linearise U)) sym = (l != .external) := by
+    refInternal (prepare (select (linearise U))) sym = (l != .external) := by
   have hU' := (lower_ok hU).2.2
   have hglob := pw_find? (p := fun g : GlobalVar => g.symbol == sym) (q := fun y : Lc.Global => y.name.name == sym)
     (fun g y h => by rw [(global_ok h).1]; rfl) (unit_globals hU')
@@ -413,15 +413,15 @@ theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = 
     have hf0m := List.mem_of_find?_eq_some hf0
     have hf0s : f0.symbol = sym := by simpa using List.find?_some hf0
     have hgn := hglob.2 hg0
-    have hfuncs : (select (linearise U)).funcs = U.funcs.map fun f => Select.selFunc (lineariseFunc f) :=
-      (select_linearise U).2.2
+    have hfuncs : (prepare (select (linearise U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc [] (lineariseFunc f)) :=
+      (unit_select_linearise U).2.2
     simp only [refInternal]
     show (match U.globals.find? (·.name.name == sym) with
       | some g => g.name.internal
       | none => _) = _
     rw [hgn]; dsimp only
     rw [hfuncs, List.find?_map]
-    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => Select.selFunc (lineariseFunc f)) with
+    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc [] (lineariseFunc f))) with
     | some fn =>
       have hm := List.mem_of_find?_eq_some hfn
       have hn : fn.name.name = f0.symbol := by
@@ -471,7 +471,7 @@ selected lowering (`Proof.Emit.DefIn`). -/
 theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
     (hwf : (srcL ps).WF) {sym : String} {l : Linkage} (hl : l ≠ .external)
     (hs : (⟨some u, sym⟩ : C.Sym) ∈ (srcL ps).syms) :
-    Proof.Emit.DefIn (select (linearise U)) (Lower.refOf sym l) := by
+    Proof.Emit.DefIn (prepare (select (linearise U))) (Lower.refOf sym l) := by
   have hU' := (lower_ok hU).2.2
   have hr : ∀ l', l' ≠ .external → Lower.refOf sym l' = Lower.refOf sym l := by
     intro l' hl'; cases l <;> cases l' <;> simp_all [Lower.refOf] <;> decide
@@ -481,8 +481,8 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 (hi.2 hst)
     exact .inr ⟨y, hy, items, hitems, by rw [hn, hgs, hr _ hgl]⟩
   · obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (unit_funcs hU') f hf b hb
-    refine .inl ⟨Select.selFunc (lineariseFunc fn), ?_, ?_⟩
-    · rw [(select_linearise U).2.2]; exact List.mem_map_of_mem hfn
+    refine .inl ⟨prepareFunc (Select.selFunc [] (lineariseFunc fn)), ?_, ?_⟩
+    · rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hfn
     · show fn.name = _
       rw [func_name hffn, hfs, hr _ hfl]
 
@@ -490,16 +490,20 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
 semantics resolves `sym` to in unit `u` is at the address of the label
 `refLabel` gives it. -/
 theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked} {st : Target.Link.Linked.Stack}
-    (he : (os.zip ((lcs.map linearise).map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
-    (hlen : os.length = ((lcs.map linearise).map select).length)
+    (he : (os.zip (((lcs.map linearise).map select).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
+    (hlen : os.length = (((lcs.map linearise).map select).map prepare).length)
     {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lcs[u]? = some U) (hPU : lower P = .ok U)
-    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
-    {b : Nat} (hb : (srcL ps).resolve u sym = some b) :
+    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) (hst : (srcL ps).strs = []) {sym : String}
+    (hused : (C.usedSyms P).contains sym = true) {b : Nat} (hb : (srcL ps).resolve u sym = some b) :
     ∃ s, (srcL ps).syms[b]? = some s ∧
-      (Emit.layout L objs st).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (select (linearise U)) sym) := by
+      (Emit.layout L objs st).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (prepare (select (linearise U))) sym) := by
   unfold C.Linked.resolve at hb
   rw [hP] at hb
-  obtain ⟨l, hl, hb⟩ := Option.bind_eq_some_iff.1 hb
+  -- No string literal resolves: the units have none (`hst`).
+  obtain ⟨l, hl, hb⟩ : ∃ l, C.declLinkage P sym = some l ∧ (srcL ps).blockOf (C.symOf u sym l) = some b := by
+    cases hl : C.declLinkage P sym with
+    | some l => simp only [hl] at hb; exact ⟨l, rfl, hb⟩
+    | none => simp [hl, C.Linked.strBlock, hst] at hb
   unfold C.Linked.blockOf at hb
   split at hb
   · rename_i hs
@@ -507,7 +511,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     refine ⟨C.symOf u sym l, by
       rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hs), List.getElem_idxOf], ?_⟩
     have hri := refInternal_eq hP hPU ht hwf hused hl hs
-    have hlab : refLabel (Proof.Emit.optsOf os u) (select (linearise U)) sym =
+    have hlab : refLabel (Proof.Emit.optsOf os u) (prepare (select (linearise U))) sym =
         symLabel (Proof.Emit.optsOf os u) (Lower.refOf sym l) := by
       simp only [refLabel, hri]; rfl
     rw [hlab, Proof.Emit.layout_symAddr, ← symOfRef_refOf',
@@ -625,7 +629,7 @@ theorem dataImagePiece : DataImagePiece := by
           (srcOf units).resolve u sy = some b' → 0 ≤ off ∧
           ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (lcs.map linearise) (Emit.layout L objs st) b' = some a ∧
             off.toNat ≤ blk.size ∧
-            Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) u) (select (linearise U)) sy) = some a := by
+            Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) u) (prepare (select (linearise U))) sy) = some a := by
         intro sy off b' hm hres
         cases hgi : g.init with
         | none => rw [hgi] at hm; simp at hm
@@ -635,13 +639,13 @@ theorem dataImagePiece : DataImagePiece := by
           obtain ⟨b'', blk'', hres', hblk, h0, hle⟩ := hok.1 s hsm (u, g) hdm ini hgi sy off hm
           rw [hres] at hres'; cases hres'
           have hused := used_of_addr hg hst hgi hm
-          obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf hused hres
+          obtain ⟨s'', hs'', hfl⟩ := refLabel_addr he hlen hPu hU hPU ht hwf (Proof.Lower.strs_nil_of_lower hlow) hused hres
           obtain ⟨S', hS'⟩ := Option.isSome_iff_exists.1 (hsome sy off (by rw [hgi]; simpa using hm))
           refine ⟨h0, blk'', S', hblk, ?_, by omega, hS'⟩
           rw [Bridge.startTa_eq (s := s'') (by unfold Bridge.symAt; rw [hsyms]; exact hs''), hfl, hS']
       obtain ⟨tl, htl, hrel⟩ := items_rel (Bridge.startTa (lcs.map linearise) (Emit.layout L objs st)) m₀ _ hcl haddr
       have hgb : Proof.Emit.globalBytes (Proof.Emit.symNat L) (Proof.Emit.optsOf (units.map (·.1)) u)
-          (select (linearise U)) y ((g.init.map (·.flat)).getD #[.zeros y.size]) =
+          (prepare (select (linearise U))) y ((g.init.map (·.flat)).getD #[.zeros y.size]) =
           some (tl.flatten ++ List.replicate (y.size - Proof.Emit.initLen ((g.init.map (·.flat)).getD #[.zeros y.size])) 0) := by
         simp only [Proof.Emit.globalBytes, htl, Option.map_some]
       have hfl := bytesRel_flatten _ _ hrel
@@ -654,9 +658,6 @@ theorem dataImagePiece : DataImagePiece := by
       have hmem := hnbss hk _ hgb i hgl
       refine ⟨x.toBitVec, ?_, by rw [hci]; exact hxr⟩
       show Target.X64.byte s₀.data.dmem (a + i) = _
-      rw [hmem]
-      congr 2
-      rw [List.getElem_append_left hxl]
-      exact (List.getElem?_eq_some_iff.1 hx).2
+      rw [hmem, List.getElem_append_left hxl, (List.getElem?_eq_some_iff.1 hx).2]
 
 end VerifiedCC.Main

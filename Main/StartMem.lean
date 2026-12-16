@@ -78,7 +78,7 @@ theorem arrayLen_beq {a b : Nat} (h : (ArrayLen.fixed a == ArrayLen.fixed b) = t
   simp only [instBEqArrayLen.beq] at h
   simpa using h
 
-theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
+theorem scalarSize_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
   cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
   · rw [← hn, ← hn', IntKind.eq_of_beq' h]
@@ -86,8 +86,9 @@ theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType}
     obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
   · rw [← hn, ← hn']
+  · rw [← hn, ← hn']
 
-theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R t t' = true) {n n' : Nat}
+theorem sizeOf_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : C.sizeOf T t = some n) (hn' : C.sizeOf T t' = some n') : n = n' := by
   cases t with
   | array e k =>
@@ -111,32 +112,32 @@ theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {t t' : CType} (h 
     | _ => exact scalarSize_compat (T := T) h hn hn'
 
 /-- A type compatible with a scalar has its scalar size as an element. -/
-theorem elemSize_compat {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R t t' = true) {n : Nat}
-    (hn : scalarSize T t = some n) : C.elemSize T cs t' = scalarSize T t' := by
-  cases t <;> cases t' <;> simp_all [C.elemSize, scalarSize, tyCompatIn]
+theorem objSize_compat {T : Target} {R E : Nat → Nat → Bool} {cs : Array Composite} {t t' : CType} (h : tyCompatIn R E t t' = true) {n : Nat}
+    (hn : scalarSize T t = some n) : C.objSize T cs t' = scalarSize T t' := by
+  cases t <;> cases t' <;> simp_all [C.objSize, scalarSize, tyCompatIn]
 
 /-- An incomplete array compatible with a type of a size: that size is a
 multiple of the element's. -/
-theorem objSize_incomplete {T : Target} {R : Nat → Nat → Bool} {cs : Array Composite} {e : QualType} {t' : CType}
-    (h : tyCompatIn R (.array e .incomplete) t' = true)
+theorem objSize_incomplete {T : Target} {R E : Nat → Nat → Bool} {cs : Array Composite} {e : QualType} {t' : CType}
+    (h : tyCompatIn R E (.array e .incomplete) t' = true)
     {n n' : Nat} (hn : scalarSize T e.ty = some n) (hn' : C.objSize T cs t' = some n') : n' % n = 0 := by
   obtain ⟨t, q, w⟩ := e
   cases t' with
   | array e' k' =>
     obtain ⟨t', q', w'⟩ := e'
     cases k' <;> simp [C.objSize, tyCompatIn, qtCompatIn] at hn' h
-    case incomplete => simp [C.elemSize, scalarSize] at hn'
-    case «variable» => simp [C.elemSize, scalarSize] at hn'
-    case unspecified => simp [C.elemSize, scalarSize] at hn'
+    case incomplete => simp [scalarSize] at hn'
+    case «variable» => simp [scalarSize] at hn'
+    case unspecified => simp [scalarSize] at hn'
     have hc := h.2
     obtain ⟨y, hy, rfl⟩ := hn'
-    rw [elemSize_compat hc hn] at hy
+    rw [objSize_compat hc hn] at hy
     rw [scalarSize_compat hc hn hy]; simp
   | _ => simp [tyCompatIn] at h
 
 /-- An incomplete array compatible with a complete type: the complete
 type's size is a multiple of the element's. -/
-theorem sizeOf_incomplete {T : Target} {R : Nat → Nat → Bool} {e : QualType} {t' : CType} (h : tyCompatIn R (.array e .incomplete) t' = true)
+theorem sizeOf_incomplete {T : Target} {R E : Nat → Nat → Bool} {e : QualType} {t' : CType} (h : tyCompatIn R E (.array e .incomplete) t' = true)
     {n n' : Nat} (hn : scalarSize T e.ty = some n) (hn' : C.sizeOf T t' = some n') : n' % n = 0 := by
   obtain ⟨t, q, w⟩ := e
   cases t' with
@@ -250,6 +251,8 @@ structure BlockFacts (S : Linked) : Prop where
   pow2 : ∀ s ∈ S.syms, ∀ d ∈ S.objDecls s, Pow2 d.2.align
   complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] → ∃ d ∈ S.objDecls s, ∃ n,
     C.objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n
+  /-- No string literals (the units lower: `Proof.Lower.strs_nil_of_lower`). -/
+  noStrs : S.strs = []
 
 theorem findSome_spec {α β : Type} {f : α → Option β} : ∀ {l : List α} {b : β}, l.findSome? f = some b →
     ∃ a ∈ l, f a = some b
@@ -438,14 +441,14 @@ noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ 
 
 /-- The startup memory, every block unshared. -/
 noncomputable def preMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
-  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1 }
+  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 open Classical in
 /-- **The startup memory**: one block per symbol, shared (and revealed at
 its address in the layout) if the environment can reach it. -/
 noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
   { blocks := fun b => (S.syms[b]?).map fun s => blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s,
-    next := S.syms.length, clock := 1 }
+    next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem similar_pre (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Similar (preMem S FL f₀) (startMem S FL f₀) := by
@@ -487,7 +490,8 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
     (hA : AddrFacts S FL f₀) : C.InitMem S (startMem S FL f₀) ∧ StartShape S FL f₀ (startMem S FL f₀) := by
   have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
-  refine ⟨⟨Nat.le_refl _, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_⟩, ⟨rfl, ?_, ?_⟩⟩
+  refine ⟨⟨by rw [hB.noStrs]; exact Nat.le_refl _, rfl, ?_, fun i x h => by simp [hB.noStrs] at h, ?_, ?_, ?_, ?_,
+    ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, hs, Option.map_some]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩
@@ -604,8 +608,9 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     (hpow : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList, Pow2 g.align)
     (hpos : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList,
       (g.status != .declaration || (usedSyms P).contains g.symbol) = true →
-      (C.objSize S.target P.composites g.type.ty).any (0 < ·) = true) : BlockFacts S where
+      (C.objSize S.target P.composites g.type.ty).any (0 < ·) = true) (hst : S.strs = []) : BlockFacts S where
   wf := hwf
+  noStrs := hst
   pow2 s _ d hd := by
     obtain ⟨P, hP, hg, -⟩ := mem_objDecls_iff hd
     exact hpow _ P hP _ hg
@@ -672,6 +677,7 @@ theorem startMemPiece_of
   have hB : BlockFacts (srcOf units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
     (fun _ _ hP g hg hk => (typed_of_units hp.2.2.2.1 hP).globalSize g hg hk)
+    (Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1))
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
@@ -793,6 +799,7 @@ theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases fore
   have hB : BlockFacts (srcOf units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
     (fun _ _ hP g hg hk => (typed_of_units hp.2.2.2.1 hP).globalSize g hg hk)
+    (Proof.Lower.strs_nil_of_lower (by rw [List.mapM_map]; exact hp.1))
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf

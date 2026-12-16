@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Expr
+import VerifiedCC.Proof.Lower.CodeRun
 
 /-!
 # The lowering of `Typed` expressions succeeds
@@ -129,6 +130,7 @@ theorem node_convNull {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
   match r with
   | some ⟨.ptr, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
   | some ⟨.int _ _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
+  | some ⟨.flt _, _⟩ => exact Succ.pure (valOk_ptr h.2 _)
   | none => exact Succ.pure (valOk_ptr h.2 _)
 
 theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
@@ -138,7 +140,10 @@ theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
   obtain ⟨he, hp, hty⟩ := h
   obtain ⟨τ, hτ⟩ := ptr_of hp
   rw [rvalueNode]
-  exact Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure (valOk_ptr hty _)
+  refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
+  rcases Bool.or_eq_true_iff.1 hty with hty | hty
+  · exact valOk_ptr hty _
+  · exact fun τ hτ => by rw [voidPtr_slice hty] at hτ; cases hτ
 
 theorem node_convInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk : Typed.intConv k = true)
     (h : Typed.node' Y ty (.conv k e cf fe) = true) : Succ (rvalueNode X ty (.conv k e cf fe)) (ValOk ty) := by
@@ -272,7 +277,7 @@ theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType
   obtain ⟨kb, hkb⟩ := intTy_of hib
   obtain ⟨τ, hτ⟩ := ptr_of hpp
   rw [rvalueNode]
-  case x_1 => intro e he; simp at he
+  case x_2 => intro e he; simp at he
   simp only [hov]
   refine Succ.bind (Q := fun vs => ∃ ea eb ep, vs = [⟨sty (.int ka), ea⟩, ⟨sty (.int kb), eb⟩, ⟨.ptr, ep⟩])
     ?_ fun vs hvs => ?_
@@ -312,12 +317,56 @@ theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType
   simp only [StateT.run_bind, StateT.run_get, pure_bind, hes, StateT.run_modify, hrun]
   rfl
 
+theorem memcpyPtrOk_eq {e : Ast.Expr} (h : Typed.memcpyPtrOk e = true) :
+    ∃ e' cf fe t c l, e = .mk (.conv .pointerToPointer e' cf fe) t c l := by
+  unfold Typed.memcpyPtrOk at h
+  split at h
+  · exact ⟨_, _, _, _, _, _, rfl⟩
+  · cases h
+
+/-- A pointer converted to `void *`, as an operand of `__builtin_memcpy`:
+its lowering's value is a pointer. -/
+theorem rvalue_ptrConv_out {e : Ast.Expr} {cf fe : Bool} {t c l s r s'}
+    (h : (rvalue X (.mk (.conv .pointerToPointer e cf fe) t c l)).run s = .ok (r, s')) : ∃ p, r = some ⟨.ptr, p⟩ := by
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨_, _, _, k₁⟩ := run_bind h
+  obtain ⟨_, _, _, k₂⟩ := run_bind k₁
+  obtain ⟨p, _, _, k₃⟩ := run_bind k₂
+  exact ⟨p, (run_pure k₃).1⟩
+
+theorem succ_memcpyPtr {a : Ast.Expr} (ih : IH X Y a) (ha : Typed.expr Y a = true)
+    (hm : Typed.memcpyPtrOk a = true) : Succ (rvalue X a) (fun r => ∃ p, r = some ⟨.ptr, p⟩) := by
+  obtain ⟨e, cf, fe, t, c, l, rfl⟩ := memcpyPtrOk_eq hm
+  intro s hs
+  obtain ⟨r, s', hr, ho, -⟩ := ih ha s hs
+  exact ⟨r, s', hr, ho, rvalue_ptrConv_out hr⟩
+
+theorem node_memcpy {nm : String} {fe : Bool} {ty : QualType} {a b k : Ast.Expr} (iha : IH X Y a) (ihb : IH X Y b)
+    (h : Typed.node' Y ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) = true) :
+    Succ (rvalueNode X ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
+  obtain ⟨ha, hb, -, hma, hmb, hlen, hty⟩ := h
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hlen
+  rw [rvalueNode]
+  simp only [hv]
+  refine Succ.bind (succ_memcpyPtr iha ha hma) fun r hr => ?_
+  obtain ⟨pd, rfl⟩ := hr
+  refine Succ.bind (Succ.pure (P := fun w : AExpr => w.1 = .ptr) rfl) fun w hw => ?_
+  refine Succ.bind (succ_asTy hw) fun _ _ => ?_
+  refine Succ.bind (succ_memcpyPtr ihb hb hmb) fun r hr => ?_
+  obtain ⟨ps, rfl⟩ := hr
+  refine Succ.bind (Succ.pure (P := fun w : AExpr => w.1 = .ptr) rfl) fun w hw => ?_
+  refine Succ.bind (succ_asTy hw) fun _ _ => ?_
+  exact Succ.bind (succ_emitI _) fun _ _ =>
+    Succ.pure fun τ hτ => by rw [voidPtr_slice hty] at hτ; cases hτ
+
 /-- A builtin with three operands: an overflow-checking one. -/
 theorem node_three {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {bi a b p} (iha : IH X Y a) (ihb : IH X Y b)
     (ihp : IH X Y p) (h : Typed.node' Y ty (.builtin bi ⟨[a, b, p]⟩ nm fe) = true) :
     Succ (rvalueNode X ty (.builtin bi ⟨[a, b, p]⟩ nm fe)) (ValOk ty) := by
   cases bi
   case overflow o => exact node_overflow hc iha ihb ihp h
+  case memcpy => exact node_memcpy iha ihb h
   all_goals simp [Typed.node'] at h
 
 theorem node_unreachable {nm : String} {fe : Bool} {ty : QualType} {b}

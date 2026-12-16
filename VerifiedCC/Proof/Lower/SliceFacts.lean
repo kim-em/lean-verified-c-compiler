@@ -304,7 +304,7 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     have hsz' : C.sizeOf Target.x86_64_linux p.var.type.ty = some dd.size := by
       have h1 := SliceCheck.slice_size hτ
       rw [CStep.objSize_of_sizeOf h1] at hsz; rw [h1, hsz]
-    refine ⟨?_, entryVal_slice hinc hτ, dd, hdd, hsz', hdal, ?_, ?_⟩
+    refine ⟨?_, entryVal_slice hinc hτ, ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, by cases τ <;> rfl⟩
     · exact findIdx_name hs.names (funcVars_param hp)
     · have hnb : τ ≠ .int .bool := by
         rintro rfl; have := hs.nobool p (List.mem_of_getElem? hp); simp [Typed.qIsBool, hτ] at this
@@ -403,7 +403,8 @@ theorem objDef_pos {ps : List Program} (ht : ∀ p ∈ ps, Frontend.Typed p ∧ 
 /-- **The objects of a startup memory have positive sizes**: the units'
 (`Typed`), the environment's external objects and its own static
 storage (`InitMem`, C17 6.2.6.1p2). -/
-theorem objPos_init {ps : List Program} {m₀ : C.Mem} (ht : ∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p)
+theorem objPos_init {ps : List Program} {us : List Lc.Unit} {m₀ : C.Mem} (hl : ps.mapM lower = .ok us)
+    (ht : ∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p)
     (hm : C.InitMem (srcL ps) m₀) : CStep.ObjPos m₀ := by
   intro b blk hb _ hob
   by_cases hs : b < (srcL ps).syms.length
@@ -414,14 +415,16 @@ theorem objPos_init {ps : List Program} {m₀ : C.Mem} (ht : ∀ p ∈ ps, Front
     | fnEnv _ _ hk => simp [C.Block.isObject, hk] at hob
     | objUnit hd hsz _ hsize => rw [hsize]; exact objDef_pos ht (by rw [hd]; exact List.mem_singleton_self _) hsz
     | objEnv _ _ _ _ _ _ _ _ hpos => exact hpos
-  · by_cases hn : b < m₀.next
-    · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hs) hn
+  · by_cases hss : b < (srcL ps).syms.length + (srcL ps).strs.length
+    · rw [strs_nil_of_lower hl] at hss; exact absurd hss hs
+    by_cases hn : b < m₀.next
+    · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hss) hn
       rw [hb] at hb'; cases hb'
       exact hst.2.2.2.2.2
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
 
 /-- **The facts of the first slice.** -/
 theorem sliceFacts : SliceFacts :=
-  ⟨fun hl _ => sliceFacts_setting hl, fun ht hm => objPos_init ht hm⟩
+  ⟨fun hl _ => sliceFacts_setting hl, fun hl ht hm => objPos_init hl ht hm⟩
 
 end VerifiedCC.Proof.Lower

@@ -26,8 +26,8 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 /-- The temporary an instruction sets, if any. -/
 def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
-  | .ptrTruth x _ => some x.idx
-  | .store .. | .init .. => none
+  | .ptrTruth x _ | .farith x .. | .fconv x _ => some x.idx
+  | .store .. | .init .. | .copy .. => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -163,6 +163,10 @@ theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
     have hl := ovfSets_length hs
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append ((ovfCode_writes _ _ _ _ _ _ _).mono (by omega) (by omega)),
       .some (.temp (by omega))⟩
+  | .memcpyLen _ => ⟨Nat.le_refl _, .nil, .some .const⟩
+  | .memcpy _ ha => by
+    obtain ⟨h₁, h₂, h₃⟩ := lowArgs_temps ha
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
   | .logNot h hc | .toBool h hc => by
     obtain ⟨h₁, h₂, h₃⟩ := lowR_temps h
     obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)
@@ -319,6 +323,14 @@ theorem eval_agree {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {hi : Nat} (h : AgreeBelow
     rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp])),
       eval_agree h b (fun p hp => hr p (by simp [Expr.temps, hp]))]
   | _, .un _ a, hr | _, .lnot a, hr | _, .conv a, hr => by
+    simp only [Expr.eval]
+    rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp]))]
+  | _, .fconst _, _ => rfl
+  | _, .fcmp _ a b, hr => by
+    simp only [Expr.eval]
+    rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp])),
+      eval_agree h b (fun p hp => hr p (by simp [Expr.temps, hp]))]
+  | _, .fneg a, hr | _, .ftruth a, hr | _, .itof a, hr | _, .ftoi a, hr => by
     simp only [Expr.eval]
     rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp]))]
 

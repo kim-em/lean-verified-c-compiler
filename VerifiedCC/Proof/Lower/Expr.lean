@@ -395,6 +395,60 @@ theorem int_of {e : Ast.Expr} (h : Typed.isInt e = true) : Slice.QualType.slice?
 theorem intTy_of {e : Ast.Expr} (h : Typed.isIntTy e = true) : ∃ k, Slice.QualType.slice? e.ty = some (.int k) :=
   tyOf_intTy h
 
+/-- A pointer to `void` is not a slice type. -/
+theorem voidPtr_slice {q : QualType} (h : Typed.qIsVoidPtr q = true) : Slice.QualType.slice? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t with
+  | pointer q' =>
+    obtain ⟨t', qs', w'⟩ := q'
+    cases t' with
+    | void => simp only [Slice.QualType.slice?, Slice.CType.slice?]; split <;> simp
+    | _ => simp [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty] at h
+  | _ => simp [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty] at h
+
+theorem memcpySize_some {ty : QualType} {v w : Int} (h : Slice.memcpySize? ty v = some w) :
+    w = v ∧ Slice.QualType.slice? ty = some (.int .ulong) ∧ 0 ≤ v ∧ v ≤ 4096 := by
+  unfold Slice.memcpySize? at h
+  split at h
+  · rename_i hc; cases h; simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+    exact ⟨rfl, hc.1.1, hc.1.2, hc.2⟩
+  · cases h
+
+/-- The three shapes of a size `Slice.memcpyLen?` admits: the constant
+itself, `sizeof`, or the constant under an assignment conversion or a
+cast; each of type `size_t`, from 0 to 4096. -/
+theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen? (.mk nd ty c l) = some v) :
+    (Slice.QualType.slice? ty = some (.int .ulong) ∧ 0 ≤ v ∧ v ≤ 4096) ∧
+    (nd = .intConst v ∨ (∃ t, ∃ n : Nat, nd = .sizeofType t n ∧ v = n) ∨
+      ∃ k ity ic il cf fe, nd = .conv k (.mk (.intConst v) ity ic il) cf fe ∧ (k = .assign ∨ k = .cast)) := by
+  cases nd with
+  | intConst w =>
+    obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
+    exact ⟨hs, .inl rfl⟩
+  | sizeofType t n =>
+    obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
+    exact ⟨hs, .inr (.inl ⟨t, n, rfl, rfl⟩)⟩
+  | conv k x cf fe =>
+    obtain ⟨nd', ity, ic, il⟩ := x
+    cases nd' with
+    | intConst w =>
+      simp only [Slice.memcpyLen?] at h
+      split at h
+      · rename_i hk
+        obtain ⟨rfl, hs⟩ := memcpySize_some h
+        refine ⟨hs, .inr (.inr ⟨k, ity, ic, il, cf, fe, rfl, ?_⟩)⟩
+        cases k <;> first | exact .inl rfl | exact .inr rfl | (exfalso; simp only [Bool.and_eq_true] at hk; exact absurd hk.1 (by decide))
+      · cases h
+    | _ => simp [Slice.memcpyLen?] at h
+  | _ => simp [Slice.memcpyLen?] at h
+
+/-- The size of `__builtin_memcpy` the slice admits (`Slice.memcpyLen?`)
+is a `size_t` from 0 to 4096. -/
+theorem memcpyLen_spec {e : Ast.Expr} {v : Int} (h : Slice.memcpyLen? e = some v) :
+    Slice.QualType.slice? e.ty = some (.int .ulong) ∧ 0 ≤ v ∧ v ≤ 4096 := by
+  obtain ⟨nd, ty, c, l⟩ := e
+  exact (memcpyLen_shape h).1
+
 theorem ptr_of {e : Ast.Expr} (h : Typed.isPtr e = true) : ∃ τ, Slice.QualType.slice? e.ty = some (.ptr τ) :=
   tyOf_ptr h
 

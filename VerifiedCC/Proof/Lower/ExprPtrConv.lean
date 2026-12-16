@@ -144,7 +144,7 @@ theorem ptrConv_conv {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {t
           have hvp : vp.eval G (ρ.set ⟨.offset, ⟨n₂⟩⟩ (.int z)) = some (.ptr q) := by
             rw [← eval_agree hag _ hrp']; exact hv₁.1
           obtain ⟨hpt, hn₃, hw, hxr⟩ := htail z hf.1 hf.2 q hvp
-          exact .inr ⟨_, hpre, .ptrAddTail hvp hn₁ hrp' hpt (by omega) (hw.mono hn₂ (Nat.le_refl _)) hxr⟩
+          exact .inr ⟨_, hpre.toB, .ptrAddTail hvp hn₁ hrp' hpt (by omega) (hw.mono hn₂ (Nat.le_refl _)) hxr⟩
         | _ => exact .inl ((ptrAdd_wrongs_of (.inl fun _ h => by cases h)).pre hpre)
   · obtain ⟨-, hno⟩ := h
     refine Wrongs.op2 hcp hci fun pv f₁ yv f₂ _ hv₂ => ptrAdd_wrongs_of (.inr fun z hz => ?_)
@@ -157,10 +157,10 @@ theorem ptrConv_neg {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q 
     (hv : vp.eval G ρ = some (.ptr q)) (h₀ : n ≤ n₀) (hr : ReadsBelow n₀ vp) (hsub : sub = true)
     (ho : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j)) (hf : C.FitsSigned 64 (-j)) (hn : n₀ ≤ n₃)
     (hw : WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
-        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)])
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)])
     (hxr : ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)))
     (hc : s :: rest = [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
-        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)]) :
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)]) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
       Adv X L a G ρ' (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m m' n
         (flatS s' ++ rest) (some ⟨.ptr, .temp ⟨x⟩⟩) n₃) ∧
@@ -182,7 +182,7 @@ theorem ptrConv_neg {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q 
         rw [hneg] at he; cases he
         subst hsub
         have hag : AgreeBelow n₀ ρ (ρ.set ⟨.offset, ⟨o + 1⟩⟩ (.int (-j))) := agree_set hwo.1 _
-        refine .inr ⟨_, .refl, .ptrAddTail (by rw [← eval_agree hag _ hr]; exact hv) h₀ hr
+        refine .inr ⟨_, RStar.toB .refl, .ptrAddTail (by rw [← eval_agree hag _ hr]; exact hv) h₀ hr
           (.last (by simpa using eval_temp_set)) hn ?_ hxr⟩
         exact fun c hc' => hw c (List.mem_cons_of_mem _ hc')
   · exact absurd ⟨_, _, .set hneg⟩ h.2

@@ -109,7 +109,7 @@ theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
         cases hi with
         | @ptrTruth _ _ _ v₀ b₀ he htr =>
           rw [hv.1] at he; cases he
-          refine .inr ⟨_, hs.ctx (isCtx_one nd ty), ?_⟩
+          refine .inr ⟨_, (hs.ctx (isCtx_one nd ty)).toB, ?_⟩
           exact hmrR _ w fp ⟨if b₀ then 1 else 0, b₀, eval_temp_set, by cases b₀ <;> rfl, htr⟩ (by omega)
     · obtain ⟨-, hno⟩ := h
       cases ht : C.truth m w with
@@ -139,6 +139,8 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
     | intToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToInt hk => rcases hk with h | h <;> cases h
     | fltToFlt hk => rcases hk with h | h | h | h <;> cases h
+    | wideToFlt hk => rcases hk with h | h | h <;> cases h
+    | fltToWide hk => rcases hk with h | h <;> cases h
 
 /-- **A conversion to `_Bool` at its `set`**, the truth value ready:
 the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17
@@ -189,8 +191,9 @@ theorem logR_wrongs {nd ty fp} {w : C.Val} {fp'} (hnd : (∃ x y, nd = .logAnd x
   rintro ⟨r', m', hr⟩
   cases hr with
   | logR _ h => rw [ht] at h; cases h
-  | valR h =>
+  | valR h _ =>
     rcases hnd with ⟨x, y, rfl⟩ | ⟨x, y, rfl⟩ <;> rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | litStore | litStoreBF | litBFIndet => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
 
 section
 variable (hA : AtomR X G L a)
@@ -211,7 +214,8 @@ theorem head_condValRight {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄} (hg : GR
       refine CUm.seqd hcu fun v fp' hv => ?_
       have hv1 : eb.eval G ρ = some v := hv.1
       rw [he] at hv1; cases hv1
-      exact CUm.red (.valR (.inl ⟨_, _, _, rfl⟩)) (valR_set hv.2)
+      obtain ⟨g, hg⟩ := tmpFp_exists (L.comps a.unit) ty.ty
+      exact CUm.red (.valR (.inl ⟨_, _, _, rfl⟩) hg) (valR_set hv.2)
   · rcases hcu with ⟨v, fp', hs, hv⟩ | hw
     · exact (h ⟨_, _, .set hv.1⟩).elim
     · exact hw.ctx (IsCtx.seqd _ _ _)
@@ -273,10 +277,10 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
     (ho : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -j else j))) (hn : n₀ ≤ n₃)
     (hxr : ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr))) :
     HeadOK L a X G ρ m (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
-      (.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz)) [] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃ := by
+      (.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz none)) [] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃ := by
   refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (.some hxr) (by omega) (fun h => ?_)
   · cases hi with
-    | @ptrAdd _ _ _ _ q₁ k q' _ hp hk hpa =>
+    | @ptrAdd _ _ _ _ q₁ k q' _ _ hp hk _ hpa =>
       rw [hv] at hp; cases hp
       rw [ho] at hk; cases hk
       by_cases hr : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m r' m''
@@ -290,7 +294,7 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
   · refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
     rintro ⟨r', m'', hr⟩
     cases hr with
-    | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho hpa⟩
+    | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho (fun _ h => by cases h) hpa⟩
     | _ => simp_all
 
 /-! ### A head matches its own code -/
@@ -316,12 +320,17 @@ theorem OvfHead.toMR {k n c r n'} (h : OvfHead X G ρ m k n c r n') : MR X G ρ 
   | start hk ha hs hal hes => simpa using MR.overflow hk ha hs hal hes
   | tail hk hs hal ht => exact .ovfTail hk hs hal ht
 
+theorem CopyHead.toMR {k n c r n'} (h : CopyHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+  cases h with
+  | start hv ha => simpa using MR.memcpy hv ha
+
 /-- **A head matches its own code.** -/
 theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
   cases h with
   | cond h => exact h.toMR
   | ptrConv h => exact h.toMR
   | ovf h => exact h.toMR
+  | copy h => exact h.toMR
   | valSet hv hty hx hx' => exact .valSet hv hty hx hx'
   | load hl hs hal => simpa using MR.load hl hs hal
   | ptrToInt h hs => simpa using MR.ptrToInt h hs
@@ -371,6 +380,7 @@ theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m)
   | cond h => subst hc; exact head_steps hP.cond henv hg ht h
   | ptrConv h => subst hc; exact head_steps hP.ptrConv henv hg ht h
   | ovf h => subst hc; exact head_steps hP.ovf henv hg ht h
+  | copy h => subst hc; exact head_steps hP.copy henv hg ht h
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
   | load hl hs hal =>

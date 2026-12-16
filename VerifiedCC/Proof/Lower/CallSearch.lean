@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.CallCatchUp
 import VerifiedCC.Proof.Lower.CallUniq
+import VerifiedCC.Proof.Lower.MatchSeqEq
 
 /-!
 # The call-node search
@@ -68,7 +69,7 @@ theorem argFits_of {G : Cfg.Ctx} {ρ : Cfg.Temps} :
     refine .cons ?_ (argFits_of hs)
     have ht : TyOK t w := h.2
     cases t with
-    | ptr => cases w <;> trivial
+    | ptr | flt _ => cases w <;> trivial
     | int b s =>
       cases w with
       | int z => exact ht.fits
@@ -200,17 +201,18 @@ theorem callSearch : CallSearch := by
     cases hP'
     exact hX
   · intro e' hp fp e'' v m'' hp2 hdok
-    obtain ⟨rfl, hp3⟩ := plug_hole hgood.1 hp hp2
+    obtain ⟨e₀, hp2', hse⟩ := hp2.plug
+    obtain ⟨rfl, hp3⟩ := plug_hole hgood.1 hp hp2'
     obtain ⟨-, rfl⟩ := hgood.2 _ _ _ _ _ hp3 (hK₁ h' _) hready hready
-    refine .inl ⟨n, rest, r, n', tail, ?_, hK, by rw [setDst_ctx, setDst_fn]; exact hf⟩
+    refine .inl ⟨n, rest, r, n', tail, MR.seqEq ?_ hse, hK, by rw [setDst_ctx, setDst_fn]; exact hf⟩
     rw [setDst_ctx]
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · have hv : v = .void := DstOK.none hdok
       subst hv
-      have := hmc a'.temps m'' (.val .void (C.Footprint.settle (fpf :: fps).flatten)) [] (.val rfl .none (by omega)) (AgreeBelow.refl _)
+      have := hmc a'.temps m'' (.val .void (C.Footprint.settleCall (fpf :: fps).flatten)) [] (.val rfl .none (by omega)) (AgreeBelow.refl _)
       simpa [MRP, Lc.Act.setDst] using this
     · have hv : TyOK t v := DstOK.some hdok
-      have := hmc (a'.temps.set ⟨t, ⟨n₂⟩⟩ v) m'' (.val v (C.Footprint.settle (fpf :: fps).flatten)) []
+      have := hmc (a'.temps.set ⟨t, ⟨n₂⟩⟩ v) m'' (.val v (C.Footprint.settleCall (fpf :: fps).flatten)) []
         (.val ⟨by simp [Expr.eval, Cfg.Temps.set], hv⟩ (.some (.temp (by omega))) (by omega))
         (AgreeBelow.set _ (by simp; omega) v)
       simpa [MRP, Lc.Act.setDst] using this

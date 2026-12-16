@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCCSpec.C.Mem
 
 /-!
 # Types shared by the intermediate languages
@@ -39,11 +40,27 @@ width and a signedness, so that the values the C semantics gives it (a
 mathematical integer representable in the type, `C.Val.int`) are its
 values unchanged: the target-neutral languages reuse the C semantics'
 values and memory (`C.Val`, `C.Mem`). Pointers are 64-bit, as on every
-planned target (x86-64, AArch64). Later slices add floating types. -/
+planned target (x86-64, AArch64). A floating type is a format of the C
+semantics (`C.FFmt`: binary32 for `float`, binary64 for `double`), whose
+values are the C semantics' bit patterns (`C.Val.f32`, `C.Val.f64`;
+docs/design/FLOATS.md, F14). -/
 inductive Sty where
   | int (w : Bits) (signed : Bool)
   | ptr
+  /-- A floating type of format `f` (the floats slice). -/
+  | flt (f : C.FFmt)
   deriving DecidableEq, Repr, Inhabited
+
+/-- The number of bits of a value of the floating format: its bit
+pattern's. -/
+@[reducible] def _root_.VerifiedCC.C.FFmt.bits : C.FFmt → Nat
+  | .f32 => 32
+  | .f64 => 64
+
+/-- A floating type (the floats slice). -/
+def Sty.isFlt : Sty → Bool
+  | .flt _ => true
+  | _ => false
 
 /-- C's `int` on the targets of this project. -/
 abbrev Sty.cint : Sty := .int .b32 true

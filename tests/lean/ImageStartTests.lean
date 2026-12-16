@@ -80,7 +80,7 @@ def bMain : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
     born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit }
 
-def mU : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1 }
+def mU : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mU_cases (b : BlockId) (blk : Block) (h : mU.blocks b = some blk) : b = 0 ∧ blk = bMain := by
   by_cases hb : b = 0
@@ -91,16 +91,17 @@ theorem syms_U : (Main.srcOf unitsU).syms = [⟨none, "main"⟩] := unused_decl_
 
 theorem mU_init : InitMem (Main.srcOf unitsU) mU := by
   have hfd : (Main.srcOf unitsU).funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
-  refine ⟨by rw [syms_U]; decide, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
+  have hst : (Main.srcOf unitsU).strs = [] := rfl
+  refine ⟨by rw [syms_U, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩⟩
+    ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_U] at h
     match b, h with
     | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
-  · rw [syms_U] at h₁
+  · rw [syms_U, hst] at h₁
     have : mU.next = 1 := rfl
-    rw [this] at h₂; simp only [List.length_singleton] at h₁; omega
+    rw [this] at h₂; simp only [List.length_singleton, List.length_nil] at h₁; omega
   · show (if b = 0 then some bMain else none) = none
     rw [if_neg]; intro hb; subst hb; exact absurd h (by decide)
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases ‹bMain.isObject = true›
@@ -150,7 +151,7 @@ theorem image_start_witness (s₀ : MachineState) :
   have h3 : Step (Main.srcOf unitsU) EnvSpec.any [.callIn 0x401000 [] []]
       (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) none
       (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=
-    .exprStep (fun ⟨_, _, _, _, _, h, _⟩ => by cases h) .here .intConst
+    .exprStep (fun ⟨_, _, _, _, _, h, _⟩ => by cases h) (.of_plug (by rfl) .here) .intConst
   have h4 : Step (Main.srcOf unitsU) EnvSpec.any [.callIn 0x401000 [] []]
       (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) none
       (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=
@@ -215,7 +216,7 @@ def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none }
 
-def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1 }
+def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- Without the image's placement, `b` may be right after `a` or apart. -/
 theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) false := by
@@ -301,7 +302,7 @@ def bY (b0 : BitVec 8) : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
     exposed := false, born := 0, died := none, shared := true, kind := .object true, owner := .env }
 
-def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1 }
+def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem addr_y : Target.Open.addrNat (Target.ImageTests.yL 4 0) "y" = some 0x403100 := by
   decide +kernel
@@ -345,7 +346,7 @@ def bMainY : Block :=
     born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit }
 
 def mYr (b0 : BitVec 8) : Mem :=
-  { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mYr_cases (b0 : BitVec 8) (b : BlockId) (blk : Block) (h : (mYr b0).blocks b = some blk) :
     (b = 0 ∧ blk = bYr b0) ∨ (b = 1 ∧ blk = bMainY) := by
@@ -366,9 +367,11 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf unitsY) (mYr b0) := by
         { params := #[], locals := #[], body := .ret (some yRead) })] := rfl
   have hod : (Main.srcOf unitsY).objDecls ⟨none, "y"⟩ = [(0, gv "y" .external .declaration)] := rfl
   have hdf : (Main.srcOf unitsY).objDefs ⟨none, "y"⟩ = [] := rfl
-  refine ⟨by rw [syms_Y]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
+  have hst : (Main.srcOf unitsY).strs = [] := rfl
+  refine ⟨by rw [syms_Y, hst]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h,
+    fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩⟩
+    ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_Y] at h
     match b, h with
     | 0, h =>
@@ -380,7 +383,7 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf unitsY) (mYr b0) := by
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
     | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
-  · rw [syms_Y] at h₁
+  · rw [syms_Y, hst] at h₁
     have : (mYr b0).next = 2 := rfl
     rw [this] at h₂; simp only [List.length_cons, List.length_nil] at h₁; omega
   · have h' : 2 ≤ b := h

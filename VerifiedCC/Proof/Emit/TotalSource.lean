@@ -61,136 +61,71 @@ theorem toReg_syms {t : Tile} (h : MxSyms G t.1) (ho : OpNoMem t.2.1) : MxSyms G
   | imm v => exact h.append (MxSyms.one (by simp [instrSyms, opndSyms]))
   | mem a => exact ho.elim
 
-theorem selExpr_syms : ∀ {t : Sty} (e : Expr t) (k : Nat), Proof.Lower.ESyms G e →
-    MxSyms G (selExpr e k).1 ∧ OpNoMem (selExpr e k).2.1
-  | _, .temp _, _, _ => ⟨MxSyms.nil, trivial⟩
-  | _, .const _, _, _ => ⟨MxSyms.nil, trivial⟩
-  | _, .slot _, _, _ => ⟨MxSyms.one (by simp [instrSyms, addrSyms]), trivial⟩
-  | _, .null, _, _ => ⟨MxSyms.nil, trivial⟩
-  | _, .sym g, _, h => ⟨MxSyms.one (by simpa [instrSyms, addrSyms, Proof.Lower.ESyms] using h), trivial⟩
-  | _, .bin op a b, k, h => by
-    have ha := selExpr_syms a k h.1
-    have ha' := toReg_syms ha.1 ha.2
-    simp only [selExpr]
-    cases aluOf op with
-    | some alu =>
-      have hb := selExpr_syms b (toReg (selExpr a k)).2.2 h.2
-      refine ⟨(ha'.append hb.1).append (MxSyms.one ?_), trivial⟩
-      simp [instrSyms, opndSyms_noMem hb.2]
-    | none =>
-      have hb := selExpr_syms b (toReg (selExpr a k)).2.2 h.2
-      exact ⟨(ha'.append (toReg_syms hb.1 hb.2)).append (MxSyms.one (by simp [instrSyms])), trivial⟩
-  | _, .shift op a b, k, h => by
-    have ha := selExpr_syms a k h.1
-    have hb := selExpr_syms b (toReg (selExpr a k)).2.2 h.2
-    simp only [selExpr]
-    exact ⟨((toReg_syms ha.1 ha.2).append hb.1).append (MxSyms.one (by simp [instrSyms, opndSyms_noMem hb.2])),
-      trivial⟩
-  | _, .cmp op a b, k, h => by
-    have ha := selExpr_syms a k h.1
-    have hb := selExpr_syms b (toReg (selExpr a k)).2.2 h.2
-    simp only [selExpr]
-    exact ⟨((toReg_syms ha.1 ha.2).append hb.1).append (MxSyms.one (by simp [instrSyms, opndSyms_noMem hb.2])),
-      trivial⟩
-  | _, .un op a, k, h => by
-    have ha := selExpr_syms a k h
-    simp only [selExpr]
-    refine ⟨(toReg_syms ha.1 ha.2).append (MxSyms.one ?_ ?_), trivial⟩
-    all_goals cases op <;> simp [instrSyms, NotCall]
-  | _, .lnot a, k, h => by
-    have ha := selExpr_syms a k h
-    simp only [selExpr]
-    exact ⟨(toReg_syms ha.1 ha.2).append (MxSyms.one (by simp [instrSyms, opndSyms])), trivial⟩
-  | _, .conv a, k, h => by
-    have ha := selExpr_syms a k h
-    simp only [selExpr]
-    split
-    · exact ha
-    · exact ⟨ha.1.append (MxSyms.one (by simp [instrSyms, opndSyms_noMem ha.2])), trivial⟩
+theorem opndSyms_eq (o : Mx.Opnd) : opndSyms o = o.refSyms := by
+  cases o <;> rfl
 
-theorem selAddr_syms (p : Expr .ptr) (k : Nat) (h : Proof.Lower.ESyms G p) :
-    MxSyms G (selAddr p k).1 ∧ ∀ g ∈ addrSyms (selAddr p k).2.1, G g := by
-  unfold selAddr
-  split
-  · exact ⟨MxSyms.nil, by simpa [addrSyms, Proof.Lower.ESyms] using h⟩
-  · exact ⟨MxSyms.nil, by simp [addrSyms]⟩
-  · have := selExpr_syms p k h
-    exact ⟨toReg_syms this.1 this.2, by simp [addrSyms]⟩
+theorem instrSyms_eq (i : Mx.Instr) : instrSyms i = i.refSyms := by
+  cases i <;> (try simp only [instrSyms, Mx.Instr.refSyms, opndSyms_eq, addrSyms, Mx.Addr.refSyms]) <;> rfl
 
-theorem selArgs_syms : ∀ (args : List AExpr) (k : Nat), (∀ a ∈ args, Proof.Lower.ESyms G a.2) →
-    MxSyms G (selArgs args k).1
-  | [], _, _ => MxSyms.nil
-  | ⟨t, e⟩ :: es, k, h => by
-    simp only [selArgs]
-    have he := selExpr_syms e k (h _ (List.mem_cons_self ..))
-    exact (toReg_syms he.1 he.2).append (selArgs_syms es _ fun a ha => h a (by simp [ha]))
+/-- Straight-line code naming symbols of `G`. -/
+theorem MxSyms.of_codeIn {is : List Mx.Instr} (h : CodeIn (fun _ => True) G is) : MxSyms G is := by
+  intro i hi
+  obtain ⟨hs, -, hg⟩ := h i hi
+  refine ⟨fun g hg' => hg g (by rwa [instrSyms_eq] at hg'), ?_⟩
+  cases i <;> simp_all [Mx.Instr.straight, NotCall]
 
-theorem selArgs_w : ∀ (args : List AExpr) (k : Nat), (selArgs args k).2.1.map (·.w) = args.map (Mx.width ·.1)
+theorem esyms_iff : ∀ {t : Sty} {e : Expr t}, Proof.Lower.ESyms G e ↔ ∀ g ∈ exprSyms e, G g := by
+  intro t e
+  induction e with
+  | sym g => simp [Proof.Lower.ESyms, exprSyms]
+  | bin _ a b iha ihb | shift _ a b iha ihb | cmp _ a b iha ihb | fcmp _ a b iha ihb =>
+    simp only [Proof.Lower.ESyms, exprSyms, List.mem_append, iha, ihb]
+    exact ⟨fun h g hg => hg.elim (h.1 g) (h.2 g), fun h => ⟨fun g hg => h g (.inl hg), fun g hg => h g (.inr hg)⟩⟩
+  | un _ a ih | lnot a ih | conv a ih | fneg a ih | ftruth a ih | itof a ih | ftoi a ih =>
+    simp only [Proof.Lower.ESyms, exprSyms, ih]
+  | temp | const | slot | null | fconst => simp [Proof.Lower.ESyms, exprSyms]
+
+theorem exprIn_syms {t : Sty} {e : Expr t} (h : Proof.Lower.ESyms G e) : ExprIn (fun _ => True) G e :=
+  ⟨fun _ _ => trivial, esyms_iff.1 h⟩
+
+theorem selExpr_syms (opt : List Rules.Rule) {t : Sty} (e : Expr t) (k : Nat) (h : Proof.Lower.ESyms G e) :
+    MxSyms G (selExpr opt e k).1 ∧ OpNoMem (selExpr opt e k).2.1 := by
+  refine ⟨MxSyms.of_codeIn (selExpr_in opt e k (exprIn_syms h)), ?_⟩
+  have := selExpr_resOK opt e k
+  revert this; cases (selExpr opt e k).2.1 <;> simp [ResOK, OpNoMem]
+
+theorem selArgs_syms (opt : List Rules.Rule) (args : List AExpr) (k : Nat)
+    (h : ∀ a ∈ args, Proof.Lower.ESyms G a.2) : MxSyms G (selArgs (ET opt) args k).1 :=
+  MxSyms.of_codeIn (selArgs_in opt args k fun a ha => exprIn_syms (h a ha))
+
+theorem selArgs_w (T : Rules.ETiler) : ∀ (args : List AExpr) (k : Nat),
+    (selArgs T args k).2.1.map (·.w) = args.map (Mx.width ·.1)
   | [], _ => rfl
-  | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.map_cons, selArgs_w es]
+  | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.map_cons, selArgs_w T es]
 
-theorem selArgs_length' (args : List AExpr) (k : Nat) : (selArgs args k).2.1.length = args.length := by
-  have := congrArg List.length (selArgs_w args k); simpa using this
+theorem selArgs_length' (T : Rules.ETiler) (args : List AExpr) (k : Nat) :
+    (selArgs T args k).2.1.length = args.length := by
+  have := congrArg List.length (selArgs_w T args k); simpa using this
 
 /-- The instruction is no call. -/
 def IRNotCall : IR.Instr → Prop
   | .call .. => False
   | _ => True
 
-theorem selInstr_syms (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) : MxSyms G (selInstr i) := by
-  cases i with
-  | set x e =>
-    have he := selExpr_syms e 0 h
-    exact he.1.append (MxSyms.one (by simp [instrSyms, opndSyms_noMem he.2]))
-  | load x p _ =>
-    have hp := selAddr_syms p 0 h
-    show MxSyms G ((selAddr p 0).1 ++ [.mov (Mx.width _) (tempReg x) (.mem (selAddr p 0).2.1)])
-    exact hp.1.append (MxSyms.one fun g hg => hp.2 g (by rwa [instrSyms, opndSyms] at hg))
-  | store p v _ =>
-    have hp := selAddr_syms p 0 h.1
-    have hv := selExpr_syms v (selAddr p 0).2.2 h.2
-    show MxSyms G ((selAddr p 0).1 ++ (selExpr v (selAddr p 0).2.2).1 ++
-      [.store (Mx.width _) (selAddr p 0).2.1 (selExpr v (selAddr p 0).2.2).2.1])
-    refine (hp.1.append hv.1).append (MxSyms.one fun g hg => hp.2 g ?_)
-    rwa [instrSyms, opndSyms_noMem hv.2, List.append_nil] at hg
-  | init p v _ =>
-    have hp := selAddr_syms p 0 h.1
-    have hv := selExpr_syms v (selAddr p 0).2.2 h.2
-    show MxSyms G ((selAddr p 0).1 ++ (selExpr v (selAddr p 0).2.2).1 ++
-      [.store (Mx.width _) (selAddr p 0).2.1 (selExpr v (selAddr p 0).2.2).2.1])
-    refine (hp.1.append hv.1).append (MxSyms.one fun g hg => hp.2 g ?_)
-    rwa [instrSyms, opndSyms_noMem hv.2, List.append_nil] at hg
-  | ptrAdd x p n _ =>
-    have hp := selExpr_syms p 0 h.1
-    have hn := selExpr_syms n (toReg (selExpr p 0)).2.2 h.2
-    exact ((toReg_syms hp.1 hp.2).append (toReg_syms hn.1 hn.2)).append
-      (by intro i hi; simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
-          rcases hi with rfl | rfl <;> exact ⟨by simp [instrSyms, opndSyms], trivial⟩)
-  | ptrCmp x _ p q =>
-    have hp := selExpr_syms p 0 h.1
-    have hq := selExpr_syms q (toReg (selExpr p 0)).2.2 h.2
-    show MxSyms G ((toReg (selExpr p 0)).1 ++ (selExpr q (toReg (selExpr p 0)).2.2).1 ++
-      [.setcc .b64 (cmpCond false _) (tempReg x) (toReg (selExpr p 0)).2.1 (selExpr q (toReg (selExpr p 0)).2.2).2.1])
-    refine ((toReg_syms hp.1 hp.2).append hq.1).append (MxSyms.one fun g hg => ?_)
-    rw [instrSyms, opndSyms_noMem hq.2] at hg; exact absurd hg List.not_mem_nil
-  | ptrDiff x p q _ =>
-    have hp := selExpr_syms p 0 h.1
-    have hq := selExpr_syms q (toReg (selExpr p 0)).2.2 h.2
-    refine ((toReg_syms hp.1 hp.2).append (toReg_syms hq.1 hq.2)).append ?_
-    intro i hi
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
-    rcases hi with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨by simp [instrSyms, opndSyms], trivial⟩
-  | ptrToInt x p =>
-    have hp := selExpr_syms p 0 h
-    exact hp.1.append (MxSyms.one (by simp [instrSyms, opndSyms_noMem hp.2]))
-  | intToPtr x e =>
-    have he := selExpr_syms e 0 h
-    refine he.1.append (MxSyms.one ?_ ?_)
-    all_goals split <;> simp [instrSyms, opndSyms_noMem he.2, NotCall]
-  | ptrTruth x p =>
-    have hp := selExpr_syms p 0 h
-    exact (toReg_syms hp.1 hp.2).append (MxSyms.one (by simp [instrSyms, opndSyms]))
-  | call _ _ _ _ => exact hc.elim
+theorem isyms_irSyms {i : IR.Instr} (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) :
+    ∀ g ∈ instrSymsIR i, G g := by
+  cases i <;> simp only [Proof.Lower.ISyms, instrSymsIR, List.mem_append] at h ⊢
+  all_goals first
+    | exact esyms_iff.1 h
+    | exact fun g hg => hg.elim (esyms_iff.1 h.1 g) (esyms_iff.1 h.2 g)
+    | exact hc.elim
+
+theorem selInstr_syms (opt : List Rules.Rule) (i : IR.Instr) (h : Proof.Lower.ISyms G i) (hc : IRNotCall i) :
+    MxSyms G (selInstr opt i) := by
+  have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by
+    rintro _ _ _ _ rfl; exact hc
+  rw [selInstr_tile opt hnc]
+  exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩)
 
 end
 
@@ -274,15 +209,17 @@ end
 
 section
 open CFrontend CFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program}
+variable {p : Ast.Program} {opt : List Rules.Rule}
 
-theorem selInstr_good {i : IR.Instr} (h : BI p i) : ∀ x ∈ selInstr i, MGood p (C.usedSyms p) x := by
+theorem selInstr_good {i : IR.Instr} (h : BI p i) : ∀ x ∈ selInstr opt i, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
     obtain ⟨⟨hs, s, ln, d, fty, hf, hl, hu, hd, hc, hpr, hsig, hdst⟩, hok⟩ := h
     subst hf
-    have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) args 0 hs.2)
-    show ∀ x ∈ (selArgs args 0).1 ++ [.call (refOf s ln) (selArgs args 0).2.1 (selDst dst)], _
+    have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args 0 hs.2)
+    cases hr : sig.ret.all (!·.isFlt)
+    case false => rw [selInstr_call_flt _ _ _ _ _ hr]; intro x hx; exact nomatch hx
+    rw [selInstr_direct _ _ _ _ _ hr]
     intro x hx
     rcases List.mem_append.1 hx with hx | hx
     · exact hpre x hx
@@ -292,45 +229,48 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) : ∀ x ∈ selInstr i, MGood 
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
       · rw [← hdst]; cases dst <;> rfl
   | _ =>
-    exact mGood_of_syms (selInstr_syms _ h.1.1 trivial)
+    exact mGood_of_syms (selInstr_syms opt _ h.1.1 trivial)
 
 theorem selInst_good {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) :
-    ∀ x ∈ selInst i, MGood p (C.usedSyms p) x := by
+    ∀ x ∈ selInst opt i, MGood p (C.usedSyms p) x := by
   cases i with
   | op i => exact selInstr_good h
   | alloc _ | free _ => intro x hx; exact nomatch hx
 
 /-- An edge without arguments: no code. -/
-theorem selEdge_nil {e : Cfg.Edge} (h : e.args = []) (k : Nat) : (selEdge e k).1 = [] := by
+theorem selEdge_nil (T : Rules.ETiler) {e : Cfg.Edge} (h : e.args = []) (k : Nat) : (selEdge T e k).1 = [] := by
   simp [selEdge, h, selArgs]
 
 theorem selTerm_good {ret : Option Sty} {t : Cfg.Term} (h : Linearise.TermEvery (BC p) (BR p ret) t) :
-    (∀ x ∈ (selTerm t).1, MGood p (C.usedSyms p) x) ∧
-      (∀ g ∈ termSyms (selTerm t).2, SymGood p (C.usedSyms p) g) ∧
-      (∀ w r, (selTerm t).2 = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+    (∀ x ∈ (selTerm opt t).1, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selTerm opt t).2, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selTerm opt t).2 = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
   cases t with
   | jump e =>
-    refine ⟨?_, by simp [selTerm, termSyms], by simp [selTerm]⟩
-    show ∀ x ∈ (selEdge e 0).1, _
-    rw [selEdge_nil h]; intro x hx; exact nomatch hx
+    rw [selTerm_jump]
+    refine ⟨?_, by simp [termSyms], by simp⟩
+    rw [selEdge_nil _ h]; intro x hx; exact nomatch hx
   | branch c t f =>
     obtain ⟨hc, ht, hf⟩ := h
-    have he := selExpr_syms (G := SymGood p (C.usedSyms p)) c 0 hc
-    refine ⟨?_, by simp [selTerm, termSyms, opndSyms], by simp [selTerm]⟩
-    show ∀ x ∈ (toReg (selExpr c 0)).1 ++ (selEdge t _).1 ++ (selEdge f _).1, _
-    rw [selEdge_nil ht, selEdge_nil hf, List.append_nil, List.append_nil]
+    have he := selExpr_syms (G := SymGood p (C.usedSyms p)) opt c 0 hc
+    rw [selTerm_branch]
+    refine ⟨?_, by simp [termSyms, opndSyms], by simp⟩
+    rw [selEdge_nil _ ht, selEdge_nil _ hf, List.append_nil, List.append_nil]
     exact mGood_of_syms (toReg_syms he.1 he.2)
   | ret v =>
     cases v with
-    | none => exact ⟨by simp [selTerm], by simp [selTerm, termSyms], by simp [selTerm]⟩
+    | none => rw [selTerm_retNone]; exact ⟨by simp, by simp [termSyms], by simp⟩
     | some v =>
       obtain ⟨t, e⟩ := v
-      have he := selExpr_syms (G := SymGood p (C.usedSyms p)) e 0 (h.1 _ rfl)
-      refine ⟨mGood_of_syms (toReg_syms he.1 he.2), by simp [selTerm, termSyms], ?_⟩
+      have he := selExpr_syms (G := SymGood p (C.usedSyms p)) opt e 0 (h.1 _ rfl)
+      cases ht : t.isFlt
+      case true => rw [selTerm_ret_flt _ _ ht]; exact ⟨by simp, by simp [termSyms], by simp⟩
+      rw [selTerm_ret _ _ ht]
+      refine ⟨mGood_of_syms (toReg_syms he.1 he.2), by simp [termSyms], ?_⟩
       intro w r hr
-      simp only [selTerm, Mx.Term.ret.injEq, Option.some.injEq, Prod.mk.injEq] at hr
+      simp only [Mx.Term.ret.injEq, Option.some.injEq, Prod.mk.injEq] at hr
       rw [← h.2 _ rfl, ← hr.1]; rfl
-  | trap => exact ⟨by simp [selTerm], by simp [selTerm, termSyms], by simp [selTerm]⟩
+  | trap => rw [selTerm_trap]; exact ⟨by simp, by simp [termSyms], by simp⟩
 
 end
 
@@ -338,7 +278,7 @@ end
 
 section
 open CFrontend CFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {q : Lc.Unit}
+variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule}
 
 theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p (C.usedSyms p) x := by
   intro x hx
@@ -348,13 +288,13 @@ theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p 
   · exact ⟨by simp [instrSyms, opndSyms, addrSyms], trivial⟩
 
 theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : Linearise.BlockEvery (BI p) (BC p) (BR p ret) b) :
-    (∀ x ∈ (selBlock b).body, MGood p (C.usedSyms p) x) ∧
-      (∀ g ∈ termSyms (selBlock b).term, SymGood p (C.usedSyms p) g) ∧
-      (∀ w r, (selBlock b).term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+    (∀ x ∈ (selBlock opt b).body, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selBlock opt b).term, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selBlock opt b).term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
   obtain ⟨-, hi, ht⟩ := h
-  have := selTerm_good ht
+  have := selTerm_good (opt := opt) ht
   refine ⟨?_, this.2.1, this.2.2⟩
-  show ∀ x ∈ b.body.flatMap selInst ++ (selTerm b.term).1, _
+  show ∀ x ∈ b.body.flatMap (selInst opt) ++ (selTerm opt b.term).1, _
   intro x hx
   rcases List.mem_append.1 hx with hx | hx
   · obtain ⟨i, hi', hx⟩ := List.mem_flatMap.1 hx
@@ -368,16 +308,16 @@ theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X6
     ∀ lb ∈ f.blocks, (∀ x ∈ lb.2.body, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms lb.2.term, SymGood p (C.usedSyms p) g) ∧ Backend.X64.retWidthOk f lb.2.term = true := by
   have hok := lower_lcOk hq
-  simp only [Backend.X64.select, Compile.linearise, List.map_map, List.mem_map, Function.comp_def] at hf
+  simp only [Backend.X64.select, Backend.X64.selectWith, Compile.linearise, List.map_map, List.mem_map, Function.comp_def] at hf
   obtain ⟨fn, hfn, rfl⟩ := hf
   have hb := lin_good hq hok hfn
   intro lb hlb
   simp only [selFunc, List.mem_cons, List.mem_map] at hlb
   rcases hlb with rfl | ⟨lb', hlb', rfl⟩
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
-  · have := selBlock_good (hb lb' hlb')
+  · have := selBlock_good (opt := []) (hb lb' hlb')
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock lb'.2).term with
+    cases hterm : (selBlock [] lb'.2).term with
     | ret v =>
       cases v with
       | some v =>
@@ -397,11 +337,17 @@ theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
     (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true)
     (ha : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true)
     (hdc : ∀ d ∈ m.decls, d.sig.params.length ≤ argRegs.length)
+    (hdf : ∀ d ∈ m.decls, (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt)) = true)
     (hg : ∀ g ∈ m.globals, globalAlignOk g = true)
-    (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true) :
+    (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true)
+    (hff : ∀ f ∈ m.funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true) :
     unitChecks m secs = true := by
+  have hff' := fun f hf => Bool.and_eq_true _ _ ▸ hff f hf
+  have hdf' := fun d hd => Bool.and_eq_true _ _ ▸ hdf d hd
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
-  exact ⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
-    by simpa [List.all_eq_true] using hd⟩, ha⟩, hdc⟩, hg⟩, hc⟩
+  exact ⟨⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
+    by simpa [List.all_eq_true] using hd⟩, ha⟩, fun d hd => ⟨hdc d hd, by
+      have := hdf' d hd; simp only [List.all_eq_true] at this; exact this⟩⟩, hg⟩, hc⟩, fun f hf => by
+      have := hff' f hf; simp only [List.all_eq_true] at this; exact this⟩
 
 end VerifiedCC.Proof.Emit

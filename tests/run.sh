@@ -55,6 +55,24 @@ for dir in "$root"/tests/fixtures/*/; do
     gcc "$o/$1-a.o" "$o/$2-b.o" -o "$o/$1-$2" || { fail "$name: link $1-$2"; continue; }
     check_run "$name: a by $1, b by $2" "$o/$1-$2"
   done
+  # A PIE of lean-cc's objects, linked by gcc (docs/design/CODE-MODELS.md):
+  # the code is PC-relative and the address words become R_X86_64_RELATIVE
+  # relocations of writable data, so no text relocation; with a gcc -fPIE
+  # unit too, either way round (gcc's code reading a relocated address
+  # word of ours, and ours reading gcc's).
+  gcc -fPIE -O0 -c "$fx/a.c" -o "$o/gcc-pie-a.o" && gcc -fPIE -O0 -c "$fx/b.c" -o "$o/gcc-pie-b.o" \
+    || fail "$name: gcc -fPIE -c"
+  for combo in "lean-a.o lean-b.o" "lean-a.o gcc-pie-b.o" "gcc-pie-a.o lean-b.o"; do
+    set -- $combo
+    # readelf's output (in the C locale, as it is parsed) goes to files
+    # first, so that readelf failing fails the test (a failing pipeline
+    # under `!` would pass it).
+    if gcc -pie -Wl,-z,now "$o/$1" "$o/$2" -o "$o/pie-$1-$2" 2>"$o/pie.err" && [ ! -s "$o/pie.err" ] \
+       && LC_ALL=C readelf -h "$o/pie-$1-$2" > "$o/pie.h" && has "Type: *DYN" < "$o/pie.h" \
+       && LC_ALL=C readelf -d "$o/pie-$1-$2" > "$o/pie.d" && ! has TEXTREL < "$o/pie.d"; then
+      check_run "$name: a PIE of $1 and $2, linked by gcc" "$o/pie-$1-$2"
+    else fail "$name: gcc -pie of $1 and $2: $(head -3 "$o/pie.err")"; fi
+  done
   # A default link with the C library (dynamic, non-PIE, -z now): the
   # driver runs the linked-image check (lane D's dynamic reader), which
   # must pass, also under -fvcc-require-image-check.
@@ -1849,6 +1867,14 @@ if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
   if "$root/tests/emit/smoke.sh" > "$out/emit-smoke.log" 2>&1; then pass "emit smoke: $(tail -1 "$out/emit-smoke.log")"
   else fail "emit smoke (tests/emit/smoke.sh): $(tail -3 "$out/emit-smoke.log")"; fi
 else echo "SKIP emit smoke: needs GNU as, objdump and gcc"; fi
+
+# --- The register allocator on the intake corpus as it is now, and a
+#     C program compiled with it, run (tests/regalloc-corpus.sh).
+if command -v as > /dev/null && command -v gcc > /dev/null; then
+  if "$root/tests/regalloc-corpus.sh" > "$out/regalloc-corpus.log" 2>&1; then
+    pass "$(tail -2 "$out/regalloc-corpus.log" | paste -sd ';' -)"
+  else fail "regalloc corpus (tests/regalloc-corpus.sh): $(tail -3 "$out/regalloc-corpus.log")"; fi
+else echo "SKIP regalloc corpus: needs GNU as and gcc"; fi
 
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?

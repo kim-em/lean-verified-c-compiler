@@ -92,7 +92,7 @@ theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B 
 or a combined redex is in between its lowered load and store (`MidM`). -/
 def exprMatch (us : List Lc.Unit) : EMatch where
   cur X e c k _ m mL code B a' := (FullM us X e c k m code B a' ∧ MemEq m mL) ∨ MidM us X e c k m mL code B a'
-  susp X e c k _ dst code B a' := ∀ fp e' v m, C.Plug e (.hole fp) (.val v fp.settle) e' → DstOK dst v →
+  susp X e c k _ dst code B a' := ∀ fp e' v m, C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → DstOK dst v →
     FullM us X e' c k m code B (a'.setDst dst v)
 
 theorem exprMatch_resumesExt (us : List Lc.Unit) : ResumesExt (exprMatch us) :=

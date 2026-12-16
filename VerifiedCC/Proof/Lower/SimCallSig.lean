@@ -170,9 +170,9 @@ theorem call_sig {Y : Typed.Ctx} {P : Program} {d : FunctionDecl} {body : Functi
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at htf
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hdft⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := htf
   have hdp : d.type.prototyped = true := by
-    simp only [Typed.funTypeOk, Bool.and_eq_true] at hdft; exact hdft.1.1
+    simp only [Typed.funTypeOk, Bool.and_eq_true] at hdft; exact hdft.1.1.2
   have hfp : fty.prototyped = true := by
-    simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1
+    simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1.2
   obtain ⟨R, -, -, hc⟩ := hc
   simp only [C.tyCompatIn] at hc
   have := VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux hc hdp hfp

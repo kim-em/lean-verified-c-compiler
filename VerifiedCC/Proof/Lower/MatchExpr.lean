@@ -62,11 +62,16 @@ or a floating value, and an integer in range of the type
 (`Sty.IntFits`); a pointer-typed one not an integer (the C semantics'
 operations, loads and conversions give an integer type integers of the
 type or indeterminate values, and a pointer type pointers or
-indeterminate values). -/
+indeterminate values; a floating type neither, nor a floating value of
+the other format: `ftruth` and the floating operators of the lowering
+check the format of their operand, so a `double` temporary must not hold
+a `float` value, as the bridge's `FltOk` says of the flat values). -/
 def TyOK : Sty → C.Val → Prop
   | .int w s, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v = .int z → Sty.IntFits w s z) ∧ (∀ x, v ≠ .f32 x) ∧
       ∀ x, v ≠ .f64 x
   | .ptr, v => ∀ z, v ≠ .int z
+  | .flt f, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v ≠ .int z) ∧ (∀ x, v = .f32 x → f = .f32) ∧
+      ∀ x, v = .f64 x → f = .f64
 
 /-- An integer in range of the type. -/
 theorem TyOK.int {w : Bits} {s : Bool} {z : Int} (h : Sty.IntFits w s z) : TyOK (.int w s) (.int z) := by
@@ -104,6 +109,17 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
       | ptrInts => cases hz
       | ptrIndet => cases hz
       | indet h₁ => exact absurd rfl h₁
+    | flt f =>
+      simp only [Cfg.chunkOf] at hd
+      cases hd with
+      | flt =>
+        unfold TyOK
+        cases f <;> exact ⟨fun _ h => by simp [C.fltOfBytes] at h, fun _ h => by simp [C.fltOfBytes] at h,
+          fun _ h => by simp [C.fltOfBytes] at h ⊢, fun _ h => by simp [C.fltOfBytes] at h ⊢⟩
+      | indet =>
+        unfold TyOK
+        exact ⟨fun p hp => (by split at hp <;> cases hp), (fun z hz => by split at hz <;> cases hz),
+          (fun _ hz => by split at hz <;> cases hz), fun _ hz => by split at hz <;> cases hz⟩
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
 an operand with no result (a `void` one: `Typed` gives a `void` `?:`
@@ -132,11 +148,11 @@ once the offset conversion has run: the negation still to run, or the
 inductive PtrTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (vp : Expr .ptr) (sc : Nat) (i : Int) (sub : Bool) :
     List St → Expr .ptr → Prop
   | last {o x : Nat} : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -i else i)) →
-      PtrTail G ρ vp sc i sub [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sc)] (.temp ⟨x⟩)
+      PtrTail G ρ vp sc i sub [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sc none)] (.temp ⟨x⟩)
   | neg {o x : Nat} : sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int i) →
       C.FitsSigned 64 (-i) →
       PtrTail G ρ vp sc i sub
-        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sc)]
+        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sc none)]
         (.temp ⟨x⟩)
 
 /-- The lowered overflow-checking builtin `o` (`Compile.Overflow`, its
@@ -347,7 +363,7 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       ML kl n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
       MR (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
         (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al),
-          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
   /-- An overflow-checking builtin: its operands, left to right, then its
@@ -369,6 +385,12 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
+  /-- `__builtin_memcpy(d, s, n)` of a constant size `v`: its operands, left
+  to right, then the `copy`. -/
+  | memcpy {d s k ty ks n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
+      MArgs ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
+      MR (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+        (some ⟨.ptr, pd⟩) n₁
   -- Calls: the callee, then the arguments, left to right.
   | callVoid {fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCallee kf n cc callee n₁ → MArgs ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
@@ -389,7 +411,8 @@ inductive ML : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
   /-- A member: its object's designator, then the `ptrAdd` of its offset
   (which runs with C's `Red.member`). -/
   | member {e c i ty k n code p n₁ mb} : ML k n code p n₁ → C.memberOf X.P.composites c i = some mb →
-      ML (.op (.member e c i) ty [k]) n (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)])
+      ML (.op (.member e c i) ty [k]) n (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1
+        (memberWhole X.P.composites c))])
         (.temp ⟨n₁⟩) (n₁ + 1)
 
 /-- The callee of a call. -/
@@ -462,7 +485,7 @@ theorem MR.done {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} :
   | _, _, _, _, _, .condVoid .., hc, _ | _, _, _, _, _, .condVal .., hc, _ | _, _, _, _, _, .assign .., hc, _
   | _, _, _, _, _, .compound .., hc, _ | _, _, _, _, _, .ptrCompound .., hc, _ | _, _, _, _, _, .incDec .., hc, _
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
-  | _, _, _, _, _, .ovfTail .., hc, _ => by
+  | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _ => by
     simp at hc
   | _, _, _, _, _, .overflow .., hc, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, .logNotReady .., hc, _ | _, _, _, _, _, .logAndReady .., hc, _
@@ -655,6 +678,9 @@ theorem MR.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     have := ht.i_le; have := ht.le
     unfold ovfLen at *
     exact ⟨by omega, (hw.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst])), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .memcpy _ ha => by
+    obtain ⟨h₁, h₂, h₃⟩ := MArgs.bounds ha
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
 
 theorem ML.bounds {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     ∀ {e n code a n'}, ML X G ρ m e n code a n' → n ≤ n' ∧ WritesIn n n' code ∧ ReadsBelow n' a
