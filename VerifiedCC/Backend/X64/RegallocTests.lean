@@ -49,16 +49,22 @@ is.
   need the preprocessor: a predefined macro, and a `//` comment spliced
   to the next line, by the GNU backslash-space-newline extension and by
   an ISO backslash-newline; the ISO one is also checked with
-  `-std=c17`);
+  `-std=c17`). It collects each function's spill slots before
+  allocation (the largest register id plus one), distinct registers and
+  colours (`FuncCounts`, SSA.md section 5.6), and the script prints the
+  corpus totals;
 * runs (by tests/regalloc-corpus.sh), against the host compiler's
-  builds: tests/regalloc/call.c, whose values are live across external
-  calls, compiled with the allocator (`allocAsm`);
+  builds: tests/regalloc/call.c, with external calls whose results are
+  used, compiled by `compileUnit` (`allocAsm`);
   tests/regalloc/c17/trigraph.c, compiled with `-std=c17`, whose `??/`
   trigraph splices a comment (in GNU mode it would not, and the source
   would define `g` twice); and `mxUnit`: `swapper`, whose allocated
   back edge exchanges two registers, `indy`, an indirect call (no C
   program of the slice makes one), and `brArgs`, with values passed on
-  one edge of a branch only;
+  one edge of a branch only; and, through the lean-cc executable,
+  tests/regalloc/cond-div.c, `d ? 100 / d : 210 / (5 - d)` at `d = 0`
+  and `d = 5` (42 and 20), where evaluating the arm not selected would
+  divide by zero (SSA.md section 10);
 * a jump chain in either storage order (`jumps`, `jumpsRev`) and
   unreachable (`deadJumps`), a block of 200 000 instructions
   (`longBlock`), a clique of 300 live registers (`clique`), one of 400
@@ -634,21 +640,41 @@ def mxUnit : Mx.Unit where
 
 /-! ## The corpus -/
 
+/-- One function's register counts (SSA.md section 5.6): the spill
+slots its frame had before allocation (the largest register id plus one,
+`spillCount` under `spillAll`), its distinct registers, and the
+colours after allocation (the slots it has now). -/
+structure FuncCounts where
+  file : String
+  name : String
+  maxId : Nat
+  distinct : Nat
+  colours : Nat
+  deriving Repr
+
+/-- The corpus totals of the three counts, and the number of functions. -/
+def countTotals (cs : List FuncCounts) : String :=
+  let t := cs.foldl (fun (a, b, c) x => (a + x.maxId, b + x.distinct, c + x.colours)) (0, 0, 0)
+  s!"{cs.length} functions: {t.1} spill slots before allocation (largest register id + 1), " ++
+    s!"{t.2.1} distinct registers, {t.2.2} colours after allocation"
+
 /-- The corpus check: every source of `dirs` (tests/intake/accept and
 tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
 lowered, selected and allocated; the allocated unit must pass
 `Mx.Unit.check` and emit, no function may use more registers than
-before, and the allocator must save some. Returns the sources checked.
+before, and the allocator must save some. Returns the sources checked
+and each function's counts (`FuncCounts`).
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
 def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Program))
     (dirs : List System.FilePath := ["tests/intake/accept", "tests/regalloc", "tests/regalloc/iso"])
-    (saves : Bool := true) : IO (List String) := do
+    (saves : Bool := true) : IO (List String × List FuncCounts) := do
   let mut before := 0
   let mut after := 0
   let mut checked := []
+  let mut counts : List FuncCounts := []
   for dir in dirs do
     let cs := ((← dir.readDir).filter (·.path.extension == some "c")).qsort (·.fileName < ·.fileName)
     if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
@@ -668,11 +694,19 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
             let n := regCount fn
             let n' := regCount fn'
             if n' > n then throw (IO.userError s!"{f.path}: {fn.name.name} uses {n'} registers, {n} before")
+            let k := spillCount fn (spillAll fn)
+            let k' := spillCount fn' (spillAll fn')
+            -- Colours are dense from 0, so they are the allocated frame's slots.
+            unless k' == n' do
+              throw (IO.userError s!"{f.path}: {fn.name.name} has {n'} colours in {k'} slots")
+            unless n ≤ k do
+              throw (IO.userError s!"{f.path}: {fn.name.name} has {n} registers in {k} slots")
             before := before + n
             after := after + n'
+            counts := counts ++ [{ file := f.path.toString, name := fn.name.name, maxId := k, distinct := n, colours := n' }]
           checked := checked ++ [f.path.toString]
   unless !saves || after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
-  return checked
+  return (checked, counts)
 
 /-- A source compiled by `Compile.compileUnit`, the compiler the main
 theorems are about (which runs the allocator between selection and

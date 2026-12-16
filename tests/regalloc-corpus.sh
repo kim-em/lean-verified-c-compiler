@@ -12,7 +12,10 @@
 # compiler's builds: tests/regalloc/call.c through Compile.compileUnit
 # (RegallocTests.allocAsm, the production path), the preprocessing
 # cases (RegallocTests.allocUseAsm, which checks that compileUnit gives
-# the same assembly) and RegallocTests.mxUnit allocated directly. The build
+# the same assembly) and RegallocTests.mxUnit allocated directly, and
+# tri2.c and cond-div.c through the lean-cc executable. It prints the
+# corpus totals of the spill slots before allocation, the distinct
+# registers and the colours after (RegallocTests.FuncCounts). The build
 # restores the artifacts from Lake's cache into .lake/build, where
 # `lake env lean` reads them (LAKE_RESTORE_ARTIFACTS; the cache stays
 # in use).
@@ -38,11 +41,13 @@ def loadWith (o : Driver.Options) (p : System.FilePath) : IO (Except String CFro
 def load := loadWith {}
 def main (args : List String) : IO Unit := do
   let dir := args.headD "."
-  let checked ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus load
+  let (checked, counts) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus load
   -- The ISO splice, in strict C17 mode too.
   let c17 := loadWith { std := some "c17" }
-  let iso ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus c17 ["tests/regalloc/iso", "tests/regalloc/c17"] (saves := false)
+  let (iso, _) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus c17 ["tests/regalloc/iso", "tests/regalloc/c17"] (saves := false)
   IO.println s!"regalloc corpus: ok ({checked.length} sources checked, preprocessed by the driver; {iso.length} also with -std=c17)"
+  -- The spill-slot savings (SSA.md section 5.6), summed over the functions.
+  IO.println s!"regalloc corpus: {VerifiedCC.Backend.X64.RegallocTests.countTotals counts}"
   match (← load "tests/regalloc/call.c").bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
   | .error e => throw (IO.userError s!"tests/regalloc/call.c: {e}")
   | .ok s => IO.FS.writeFile s!"{dir}/call.s" s
@@ -122,4 +127,11 @@ done <<'CASES'
 lcc-tri2-gnu||2 18 35
 lcc-tri2-c17|-std=c17|1 18 34
 CASES
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do; tri2.c through lean-cc in both modes"
+# A conditional whose unselected arm would divide by zero, at d = 0 and
+# d = 5 (cond-div.c; SSA.md section 10), through the lean-cc executable:
+# only the selected arm may be evaluated (C17 6.5.15p4).
+.lake/build/bin/lean-cc -c tests/regalloc/cond-div.c -o "$work/cond-div.o"
+gcc -no-pie -o "$work/cond-div" tests/regalloc/host/cond-main.c "$work/cond-div.o"
+timeout 10 "$work/cond-div" > "$work/cond-div.out" || { echo "regalloc corpus: cond-div failed or timed out (exit $?)" >&2; exit 1; }
+[ "$(cat "$work/cond-div.out")" = "42 20" ] || { echo "regalloc corpus: cond-div: expected '42 20', got '$(cat "$work/cond-div.out")'" >&2; exit 1; }
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c through lean-cc (42 20)"
