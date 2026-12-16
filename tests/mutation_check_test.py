@@ -682,13 +682,16 @@ try:
     try:
         mc.git_no_fetch_ok = lambda: False
         osk = {}
+        os.makedirs(os.path.join(pk, "E", ".git"))
         oerrs = mc.hunk_errors(hdir, [pm("old-nogit", ".lake/packages/N/X.lean"),
+                                      pm("old-broken", ".lake/packages/E/X.lean"),
                                       pm("old-r", ".lake/packages/R/A.lean")],
-                               source=mc.pinned_source(pins, osk, set()))
+                               source=mc.pinned_source(dict(pins, E=rev), osk, set()))
     finally:
         mc.git_no_fetch_ok = real_ok
-    check("pinned_source: with an old Git, a package directory with no .git still fails, a checkout is skipped",
+    check("pinned_source: with an old Git, no .git or a broken one still fails, a checkout is skipped",
           any(e.startswith("old-nogit:") and "not a Git checkout" in e for e in oerrs)
+          and any(e.startswith("old-broken:") and "rev-parse" in e for e in oerrs)
           and "Git older" in osk.get(".lake/packages/R/A.lean", ""))
     if mc.git_no_fetch_ok():
         check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
@@ -778,6 +781,26 @@ try:
     except SystemExit:
         badcfg_stops = True
     check("copied_files: a checkout Git cannot inspect (malformed configuration) stops the check", badcfg_stops)
+    # A nested tree whose .git is broken (an empty directory): Git would
+    # list the enclosing checkout; the check stops instead.
+    nested = os.path.join(trepo, "nested")
+    os.makedirs(os.path.join(nested, ".git"))
+    try:
+        mc.copied_files(nested, env=genv)
+        nested_stops = False
+    except SystemExit:
+        nested_stops = True
+    nested2 = os.path.join(trepo, "nested2")
+    os.makedirs(nested2)
+    os.symlink(os.path.join(trepo, "missing-gitdir"), os.path.join(nested2, ".git"))
+    try:
+        mc.copied_files(nested2, env=genv)
+    except SystemExit:
+        pass
+    else:
+        nested_stops = False
+    check("copied_files: a nested tree with a broken .git (empty directory, dangling link) stops the check",
+          nested_stops)
     # A checkout whose directory name ends in a newline is a checkout.
     nl = os.path.join(work, "nl\n")
     subprocess.run(["git", "init", "-q", nl], check=True, env=genv)

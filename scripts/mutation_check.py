@@ -5649,6 +5649,13 @@ def copied_files(root, env=None):
     distrusts) exits with Git's message."""
     if not os.path.lexists(os.path.join(root, ".git")):
         return None
+    # Git must be listing this checkout, not an enclosing one it falls back
+    # to past a broken .git (an empty directory, a dangling link).
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
+    out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
+    if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
+        sys.exit(f"mutation-check: {root} has a .git but is not a working Git checkout:\n"
+                 + top.stderr.decode("utf-8", "replace") + (f"(Git lists {os.fsdecode(out)})" if out else ""))
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
                        env=env)
     if r.returncode != 0:
@@ -6052,6 +6059,7 @@ def pinned_source(pins, skipped, unpinned, copied=None):
         gitdir = os.path.join(repo, ".git")
         if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
+        git(gitdir, "rev-parse", "--git-dir")  # a broken .git fails here, without reading objects
         if not fetch_safe:
             skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
             return ""
