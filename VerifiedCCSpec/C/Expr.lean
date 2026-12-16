@@ -108,7 +108,11 @@ sequenced after their value computations only, not after their side
 effects (C11 6.5.16p3, 6.5.2.4p2), so this is undefined (6.5p2). A
 settled side effect precedes a sequence point that precedes the
 operand's value computation, hence the store (`i = (i++, i)`,
-`i = f(i++)` are defined). -/
+`i = f(i++)` are defined). The same holds when `t` is the read of an
+lvalue conversion and `fp` its designator's footprint (`Red.load`,
+`Red.loadNullptr`, `VolStep.load`): the read is a value computation
+using the object's value, unsequenced with those side effects
+(`a[a[0]++]`). -/
 def WriteClash (fp : Footprint) (t : Touch) : Prop := ∃ x ∈ fp, x.write ∧ x.settled = false ∧ x.Same t
 
 /-- The conflict check of a compound assignment `l op= r` whose read of
@@ -235,8 +239,8 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
   | seqd {n ty fp e r r' e'} : Plug e r r' e' → Plug (.seqd n ty fp e) r r' (.seqd n ty fp e')
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
-/-- `PlugRet e r r' e'`: `Plug` for the value of a returning call, which
-also settles, as that call's (`Footprint.settleCall`), the evaluated
+/-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
+of a builtin, `PlugRed`), which also settles, as that call's (`Footprint.settleCall`), the evaluated
 first operand of each sequenced operator on the path from the root of
 `e` to `r` whose remaining operand is running (a `.seqd`). The call is
 evaluated within that remaining operand, after the sequence point that
@@ -255,6 +259,19 @@ inductive PlugRet : RExpr → RExpr → RExpr → RExpr → Prop
   | kid {n ty kids i k r r' k'} : kids[i]? = some k → PlugRet k r r' k' →
       PlugRet (.op n ty kids) r r' (.op n ty (kids.set i k'))
   | seqd {n ty fp e r r' e'} : PlugRet e r r' e' → PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp.settleCall e')
+
+/-- A builtin's redex: a builtin is sequenced as a call is (GCC documents
+the builtins as functions; *Builtins*), so its value fills its position
+as a returning call's does (`PlugRed`). -/
+def RExpr.isBuiltin : RExpr → Bool
+  | .op (.builtin _ _ _ _) _ _ => true
+  | _ => false
+
+/-- `PlugRed e r r' e'`: the result `r'` of the redex `r` fills its
+position in `e`: a builtin's value as a returning call's does
+(`PlugRet`: `x += (x = 3, __builtin_popcount(15u))` is defined), any
+other result by `Plug`. -/
+def PlugRed (e r r' e' : RExpr) : Prop := if r.isBuiltin then PlugRet e r r' e' else Plug e r r' e'
 
 /-- An integer comparison kind. -/
 def cmpIsInt : CmpKind → Bool
@@ -394,9 +411,14 @@ format has no rule). -/
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
   /-- Lvalue conversion (C11 6.3.2.1p2): read the object. Undefined if
   the access is (`Mem.Load`: dead object, out of bounds, misaligned,
-  empty provenance, a `_Bool` holding neither 0 nor 1). -/
+  empty provenance, a `_Bool` holding neither 0 nor 1). Undefined too if
+  the designator's evaluation has a side effect on the object read that
+  is not settled (`WriteClash`, C17 6.5p2): the read is a value
+  computation of the conversion, and an operand's side effects are not
+  sequenced before it (6.5p1, 6.5.2.4p2), so `a[a[0]++]` with `a[0]` zero
+  is undefined, and `a[i++]` or `a[(a[0]++, 0)]` is not. -/
   | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
-      m.Load c al p b off m' v →
+      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ →
       Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The array must be an object:
@@ -756,9 +778,12 @@ format has no rule). -/
   of a non-null pointer read as integers do (exposing the pointer, as an
   integer read does), while another representation, as an uninitialised
   object's or a nonzero byte written through a character type, makes the
-  conversion undefined (C23 7.21.2p3; `RedUB.nullptrAccess`). -/
+  conversion undefined (C23 7.21.2p3; `RedUB.nullptrAccess`). An unsettled
+  side effect on the object in the designator's evaluation is undefined,
+  as for `Red.load` (`WriteClash`, C17 6.5p2). -/
   | loadNullptr {e cst fe ty p fp m b off m'} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
+      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false⟩ →
       Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
         (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23

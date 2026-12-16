@@ -3152,9 +3152,9 @@ undefined behaviour, `knr_float_callIn_linked_no_ub`.
 by `Step.retInternal`, `Step.extRet` (`C/Step.lean`), and to a builtin's
 own operands by `Red.builtin`, `Red.overflow`, `Red.memcpy` and
 `Red.memcpyZero`; `PlugRet` (`C/Expr.lean`), which also settles the
-sequenced operators' first operands on the path to the hole, is used
-only by `Step.retInternal` and `Step.extRet` (a builtin's value is
-still plugged by `Plug`, in `Step.exprStep`). The markers are
+sequenced operators' first operands on the path to the hole, is used by
+`Step.retInternal` and `Step.extRet`, and by `Step.exprStep` for a
+builtin's value (`PlugRed`, `RExpr.isBuiltin`). The markers are
 used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 `VolRMW.compound` and `VolRMW.ptrCompound`; checked by
 `C/SemTestsCompoundCall.lean`, `C/SemTestsVolRMW.lean`,
@@ -3181,6 +3181,9 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 | `cc-plugret-seqd` | C/Expr | PlugRet: a call's return does not settle the first operand of a sequenced operator on the path to it (x += (x = 3, f()) is undefined) | C/SemTestsCompoundCall `comma_before_call_compound_ok` | not measured |
 | `cc-retinternal-plugret` | C/Step | Step.retInternal: the value fills the hole by Plug, settling no sequenced operator's first operand | C/SemTestsCompoundCall `and_before_call_compound_ok` | not measured |
 | `cc-extret-plugret` | C/Step | Step.extRet: the value fills the hole by Plug, settling no sequenced operator's first operand | C/SemTestsCompoundCall `ext_comma_before_call_ok` | not measured |
+| `cc-isbuiltin` | C/Expr | RExpr.isBuiltin: no redex is a builtin's, so a builtin's value fills its position by Plug (x += (x = 3, __builtin_popcount(15u)) is undefined) | C/SemTestsCompoundCall `popcount_after_seq_compound_ok` | not measured |
+| `cc-plugred-ret` | C/Expr | PlugRed: a builtin's value fills its position by Plug, settling no sequenced operator's first operand | C/SemTestsCompoundCall `memcpy_after_seq_compound_ok` | not measured |
+| `cc-exprstep-plugred` | C/Step | Step.exprStep: every redex's result fills its position by PlugRet, settling the sequenced operators' first operands on the path to it (x += (x = 3, 4) is defined) | C/SemTestsCompoundCall `const_after_seq_ub` | not measured |
 | `cc-builtin-bycall` | C/Expr | Red.builtin: the return settles the operand as a sequence point, not as a call's | C/SemTestsCompoundCall `builtin_call_compound_ok` | not measured |
 | `cc-ovf-bycall` | C/Expr | Red.overflow: the return settles the operands as a sequence point, not as a call's | C/SemTestsOverflow `ovf_add_step` | not measured |
 | `cc-mc-bycall` | C/Expr | Red.memcpy: the return settles the operands as a sequence point, not as a call's | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
@@ -3282,6 +3285,23 @@ The compiler's proofs were not run against the mutants.
 | `sg-slice-intptradd-fun` | C/Expr | NodeInSlice: `i += p` with a function pointer `p` in the slice | C/SemTestsSmallGaps `intPtrAdd_funPtr_out` | not measured |
 | `sg-intptradd-read` | C/Expr | Red.intPtrAdd: the read of `i` not in the conflict check | C/SemTestsSmallGaps `intPtrAdd_read_conflict_ub` | not measured |
 | `sg-intptradd-call` | C/Expr | Red.intPtrAdd: the read of `i` conflicts with a write a call settled | C/SemTestsSmallGaps `intPtrAdd_after_call` | not measured |
+
+## Loads against pending writes, C semantics
+
+One mutation per load rule given the check of its read against the
+unsettled writes in its designator's footprint (docs/C-SEMANTICS.md,
+*Unsequenced accesses*; `WriteClash`, C17 6.5p2), each killed by a
+definitions-only test of `VerifiedCC/C/SemTestsLoadClash.lean`. Each was
+run once and is killed in its named test. Splitting `VerifiedCCSpec/C/Step.lean`'s
+`VolStep.load` premises re-anchored `m4v-read-stored` (Codex round 1
+on PR #197); it was run again and is killed by `vol_read_only_stored`.
+The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lc-load-clash` | C/Expr | Red.load: the read not checked against the designator's side effects (`a[a[0]++]` defined) | C/SemTestsLoadClash `load_clash_ub` | not measured |
+| `lc-nullptr-load-clash` | C/Expr | Red.loadNullptr: the read not checked against the designator's side effects | C/SemTestsLoadClash `nullptr_load_clash_ub` | not measured |
+| `lc-vol-load-clash` | C/Step | VolStep.load: the read not checked against the designator's side effects | C/SemTestsLoadClash `vol_load_clash_ub` | not measured |
 
 ## Bit-fields in the C semantics
 

@@ -1685,8 +1685,8 @@ MUTATIONS += [
     dict(id="c-r4-conflict-red",
          what="Step.exprStep: redexes still step in a conflicting expression",
          file=C_STEP,
-         hunks=[("  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → Plug e r r' e' →",
-                 "  | exprStep {e r r' e' c k a stk m m'} : True → Plug e r r' e' →")],
+         hunks=[("  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → PlugRed e r r' e' →",
+                 "  | exprStep {e r r' e' c k a stk m m'} : True → PlugRed e r r' e' →")],
          test=(C_TESTS_R4, "conflict_only_ub")),
     dict(id="c-r4-conflict-call",
          what="Step.call: calls are still made in a conflicting expression, so a later exit ends normally",
@@ -4456,8 +4456,8 @@ MUTATIONS += [
     dict(id="m4v-read-stored",
          what="VolStep.load: a volatile read's value is not tied to the value stored",
          file=C_STEP,
-         hunks=[("      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →",
-                 "      accessOf L.target e.ty = some (c, al) → (∃ v', m.Load c al p b off m₁ v') → m₁.Reveal b m₂ base →")],
+         hunks=[("      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →\n",
+                 "      accessOf L.target e.ty = some (c, al) → (∃ v', m.Load c al p b off m₁ v') →\n")],
          test=(VOL_TESTS, "vol_read_only_stored")),
     dict(id="m4v-read-silent",
          what="Red.load: a volatile lvalue is read silently, without its event",
@@ -7463,6 +7463,27 @@ MUTATIONS += [
          hunks=[("PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp.settleCall e')",
                  "PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp e')")],
          test=(C_TESTS_CC, "comma_before_call_compound_ok")),
+    # A builtin's value fills its position as a returning call's does
+    # (`PlugRed`, `Step.exprStep`).
+    dict(id="cc-isbuiltin",
+         what="RExpr.isBuiltin: no redex is a builtin's, so a builtin's value fills its position by Plug "
+              "(x += (x = 3, __builtin_popcount(15u)) is undefined)",
+         file=C_EXPR,
+         hunks=[("  | .op (.builtin _ _ _ _) _ _ => true", "  | .op (.builtin _ _ _ _) _ _ => false")],
+         test=(C_TESTS_CC, "popcount_after_seq_compound_ok")),
+    dict(id="cc-plugred-ret",
+         what="PlugRed: a builtin's value fills its position by Plug, settling no sequenced operator's first operand",
+         file=C_EXPR,
+         hunks=[("if r.isBuiltin then PlugRet e r r' e' else Plug e r r' e'",
+                 "if r.isBuiltin then Plug e r r' e' else Plug e r r' e'")],
+         test=(C_TESTS_CC, "memcpy_after_seq_compound_ok")),
+    dict(id="cc-exprstep-plugred",
+         what="Step.exprStep: every redex's result fills its position by PlugRet, settling the sequenced "
+              "operators' first operands on the path to it (x += (x = 3, 4) is defined)",
+         file=C_STEP,
+         hunks=[("¬ ExprConflict e → PlugRed e r r' e' → Red ⟨L, a⟩ r m r' m' →",
+                 "¬ ExprConflict e → PlugRet e r r' e' → Red ⟨L, a⟩ r m r' m' →")],
+         test=(C_TESTS_CC, "const_after_seq_ub")),
     dict(id="cc-retinternal-plugret",
          what="Step.retInternal: the value fills the hole by Plug, settling no sequenced operator's first operand",
          file=C_STEP,
@@ -7770,6 +7791,29 @@ MUTATIONS += [
                  "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false⟩], f₂] →\n"
                  "      m.Load c al p b off m₁ (.int x)")],
          test=(C_TESTS_SG, "intPtrAdd_after_call")),
+]
+
+# A load against an unsettled write in its designator (C17 6.5p2;
+# docs/C-SEMANTICS.md, *Unsequenced accesses*): one mutation per load rule.
+C_TESTS_LC = "VerifiedCC/C/SemTestsLoadClash.lean"
+MUTATIONS += [
+    dict(id="lc-load-clash",
+         what="Red.load: the read is not checked against side effects in the designator (a[a[0]++] is defined)",
+         file=C_EXPR,
+         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ →\n",
+                 "      m.Load c al p b off m' v → True →\n")],
+         test=(C_TESTS_LC, "load_clash_ub")),
+    dict(id="lc-nullptr-load-clash",
+         what="Red.loadNullptr: the read is not checked against side effects in the designator",
+         file=C_EXPR,
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false⟩ →\n", "      True →\n")],
+         test=(C_TESTS_LC, "nullptr_load_clash_ub")),
+    dict(id="lc-vol-load-clash",
+         what="VolStep.load: the read is not checked against side effects in the designator",
+         file=C_STEP,
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →\n",
+                 "      True → m₁.Reveal b m₂ base →\n")],
+         test=(C_TESTS_LC, "vol_load_clash_ub")),
 ]
 
 # Bit-fields in the C semantics (docs/C-SEMANTICS.md, *Bit-fields*;

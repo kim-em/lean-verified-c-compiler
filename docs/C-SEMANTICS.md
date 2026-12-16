@@ -1330,7 +1330,9 @@ Each tagged conversion node of the frontend has one meaning:
 * `pointerToPointer`: the same value (6.3.2.3p1, p2, p7, p8), undefined
   if not aligned for the referenced type (6.3.2.3p7, *Alignment*);
 * `toVoid`: the value is discarded (6.3.2.2);
-* `lvalue`: reading the object (6.3.2.1p2), `Red.load`;
+* `lvalue`: reading the object (6.3.2.1p2), `Red.load`; undefined if a
+  side effect on it in the designator is unsettled (6.5p2, *Unsequenced
+  accesses*);
 * `arrayDecay`: a pointer to the initial element, which has the array's
   address (6.3.2.1p3). The array designator must be a live object, in
   bounds for the array's size (for an array of unknown length, one
@@ -1723,7 +1725,23 @@ still running, with the call in it (the outer comma of
 unsequenced node on the path is not marked either. It is only
 indeterminately sequenced with the call's body (6.5.2.2p10), not
 sequenced before it: in `x += (x = 3) + f()` the store to `x` may come
-after the call.
+after the call. A builtin's value marks the same first operands as a
+call's return does, those of the sequenced operators on the path to it
+whose remaining operand is running, and no operand of an unsequenced
+node (`x += (x = 3) + __builtin_popcount(15u)` stays undefined,
+`sibling_before_builtin_ub`), under
+the profile's reading of GCC's builtins as functions, sequenced as
+calls are (*Builtins*): `Step.exprStep` fills the position of a
+builtin's redex by `PlugRet`, and that of any other redex by `Plug`
+(`PlugRed`, `RExpr.isBuiltin`). So `x += (x = 3,
+__builtin_popcount(15u))` is defined, as GCC gives, and so are its
+forms with the other byte swaps and bit counts, with the overflow-checking
+builtins (`x += (x = 3, __builtin_add_overflow(a, b, &y))`), and with
+`__builtin_memcpy` with its value discarded (`x += (x = 3,
+(__builtin_memcpy(d, s, n), 1))`), and the forms with `&&`, `||` or
+`?:` in place of the comma when they evaluate the builtin. A builtin the
+operator skips settles nothing: `x += (x = 3) ||
+__builtin_popcount(15u)` stays undefined (`popcount_skipped_or_ub`).
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's
@@ -1738,7 +1756,47 @@ object they store is undefined too (`WriteClash`: `i = i++`, and
 operand's value, hence before the store (`i = (i++, i)` and
 `i = f(i++)` are defined: `assign_after_seq_ok`, `call_return_settles`).
 Reads never clash with the store: a read is a value computation of an
-operand. The read that compound assignment makes of its left operand
+operand.
+
+The read of an lvalue conversion is checked the same way against its
+designator's footprint (`Red.load`, `Red.loadNullptr`, `VolStep.load`:
+`¬ WriteClash fp t` with `t` the read). The read is a value computation
+using the value of the object, and 6.5p1 sequences only the operand's
+value computations before the conversion's, not its side effects
+(6.5.2.4p2: the update of `++` comes after its value), so an unsettled
+write to the object read is unsequenced with the read and undefined
+(6.5p2). So `a[a[0]++]` with `a[0]` zero, which reads `a[0]`, is
+undefined; with `a[0]` one it reads `a[1]` and is defined, and so is
+`a[i++]` (`load_clash_ub`, `load_other_elem_ok`,
+`load_other_object_ok`). The condition is on the object actually read,
+which is known only once the designator is evaluated, so it is checked
+by the load rule, not statically. A settled write is sequenced before
+the designator's value, hence before the read: `a[(a[0]++, 0)]` is
+defined (`load_settled_ok`). In `(a[0]++, a[a[0]])` the increment is in
+the comma's first operand: `Red.commaL` keeps its footprint, settled,
+on the `.seqd` node (merged into the comma's value by `Red.valR`), outside
+the load's designator, so the load does not see it
+(`load_after_comma_ok`). Traced from the increment (`a[0]` zero), the
+increment's footprint reaches the load of `a[a[0]++]`, which is
+undefined (`load_clash_steps`), and the comma of `a[(a[0]++, 0)]`
+settles it, so the load reads 1 (`load_comma_steps`). Byte accesses count as for
+stores (`Touch.Same`): `((unsigned char *)&x)[x++]` with `x` zero is
+undefined (`load_byte_clash_ub`). The `nullptr_t` and volatile loads
+have the same check (`nullptr_load_clash_ub`, `vol_load_clash_ub`), and
+a bit-field load makes it for each touch of its footprint (`Red.bfLoad`,
+`BFClash`, which is the same check whether stated with the store's
+footprint or the load's: `bfClash_read`; `bf_load_clash`, *Bit-fields*).
+A pending bit-field write is in a footprint as its bits and reads of its
+bytes (`bfFoot`), so an ordinary character read of such a byte does not
+clash with it (`((unsigned char *)&s)[s.a++ - 1]` with `s.a` one): more
+defined than C, as for an unsequenced character read of the byte
+(*Bit-fields*, *Known imprecisions*). A
+load with no step for this reason is undefined as any other
+(`Step.exprUB`, `RedUB.nullptrAccess`, `Step.volUB`). Tests are in
+`VerifiedCC/C/SemTestsLoadClash.lean`, with the frontend's shapes
+(`frontend_load_designator`: the increment of `a[a[0]++]`,
+`s[s[0].m++].m` and `*(p + (*p)++)` is inside the outer conversion's
+designator). The read that compound assignment makes of its left operand
 (6.5.16.2p3) is a value computation of that operand, unsequenced with
 the right operand's side effects, so it is added to the left operand's
 footprint for the conflict check (`Red.compound`, `Red.ptrCompound`,
@@ -4469,37 +4527,6 @@ checked for compatibility (*Type compatibility*).
   entry, undefined behaviour of the evaluation included, and check its
   value.
 
-* A compound assignment whose right operand writes the left operand's
-  object before a sequence point that precedes a builtin in the right
-  operand, with no call evaluated after that sequence point and before
-  the compound assignment to settle the write, is undefined in the
-  semantics (`x += (x = 3, id(__builtin_popcount(15u)))` is not affected:
-  `id`'s return marks the write). The affected forms are
-  `x += (x = 3, __builtin_popcount(15u))` and the other byte swaps and bit
-  counts (`Red.builtin`), `x += (x = 3, __builtin_add_overflow(a, b, &y))`
-  and its `sub` and `mul` forms (`Red.overflow`), and
-  `x += (x = 3, (__builtin_memcpy(d, s, n), 1))` (`Red.memcpy`, and
-  `Red.memcpyZero` for `n` zero), with `&&` or `?:` in place of the outer
-  comma too, and `||` when its first operand is 0 (`x += (x = 0) ||
-  __builtin_popcount(15u)`; with a nonzero first operand the builtin is
-  skipped, and the conflict is C17's undefined behaviour). They are
-  defined under the profile's reading of GCC's builtins as functions, so
-  sequenced as calls are (*Builtins*; C17 does not define these
-  spellings). By C17's sequencing rules applied to that
-  reading, the sequence point orders the write before the builtin
-  (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4), and the compound assignment
-  comes after it (6.5.2.2p10, 6.5.16.2p3), so its read sees the write. A
-  builtin's value fills its position by `Plug` (`Step.exprStep`), not
-  `PlugRet` as a call's return does. So the first operands of the
-  sequenced operators on the path to the builtin are not marked, and
-  `CompoundNoConflict` does not exempt the write
-  (`popcount_after_seq_ub_pinned`, `overflow_after_seq_ub_pinned`,
-  `memcpy_after_seq_ub_pinned`). The intake accepts these programs, and
-  lean-cc compiles them as GCC does, so this is a spurious undefined
-  behaviour. The theorems still constrain the trace up to it, but not the
-  compound assignment's result or anything after it. The fix, queued as
-  its own trusted PR, is for `Step.exprStep` to fill a builtin's position
-  by `PlugRet`.
 * Pointer arithmetic within a row of an array of arrays is bounded by the
   whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,
   where C17 6.5.6p8 (and J.2) make it undefined (*Arrays of arrays*).
@@ -4729,13 +4756,6 @@ checked for compatibility (*Type compatibility*).
   compiler must not interleave the field's read-modify-write with the
   other store, so it gives the result of one of the orders.
   Bit-level footprints for every access would give the clash.
-* An ordinary load's designator is not checked against the unsettled
-  writes in its own footprint: `a[a[0]++]` reads `a[0]` unsequenced with
-  its increment (6.5p2, 6.5.2.4p2), and is defined here (`Red.load`);
-  more defined than C. A bit-field load checks it (`Red.bfLoad` asks no
-  `BFClash`): `s[s[0].a++].a` with `s[0].a` zero is undefined, and
-  `s[(s[0].a++, 0)].a` defined (`bf_load_clash`); `++`/`--` and
-  assignment check it for both (`WriteClash`, `BFClash`).
 * An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
   `Step.initBFIndet`) gives the field an arbitrary determinate value of
   its width, where C leaves it indeterminate: more defined than C, as
@@ -4796,7 +4816,8 @@ divergence, and contracts and observable I/O.
 after a call (*Compound assignment after a call*): the read of the left
 operand comes after the calls of the right operand, internal, external
 and builtin, after a comma that follows them, and after the sequenced
-operators that precede a call (`PlugRet`), on integers and on pointers,
+operators that precede a call or a builtin (`PlugRet`, `PlugRed`), on
+integers and on pointers,
 while the left operand's own reads still conflict.
 `VerifiedCC/C/SemTestsR3.lean`
 covers the third review (*PR 10 review 3, C semantics*): the

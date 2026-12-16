@@ -833,7 +833,9 @@ trace; the object is not exposed by it), and the value as an ABI value.
 * `load`: the lvalue conversion of a volatile lvalue loads as `Red.load`
   does (`Mem.Load`: the value stored, with its provenance; the bytes do
   not change; dead, out of bounds, misaligned or empty provenance is
-  undefined, `Step.volUB`), and the event has the value as an ABI value
+  undefined, `Step.volUB`; so is an unsettled side effect on the object
+  in the designator's evaluation, `WriteClash`, C17 6.5p2), and the event
+  has the value as an ABI value
   (`VolAbi`: a pointer becomes its address, revealed, not exposed). Changes
   by factors unknown to the implementation (6.7.3p7: memory-mapped
   devices, other threads, signal handlers) are outside the model: a read
@@ -853,7 +855,8 @@ Compound assignment and `++`/`--` of a volatile lvalue make two events,
 a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
-      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v → m₁.Reveal b m₂ base →
+      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →
+      ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
         (.val v (fp ++ [⟨false, b, off, c.size, false, false⟩])) m₃
@@ -1110,8 +1113,9 @@ inductive Step : State → Option Event → State → Prop
       keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized L a rest →
       (¬ ∃ a' m' k', Enter L a m rest k₁ a' m' k') → Step (.stmt (.goto l) k a stk m) none .wrong
   -- Expressions.
-  /-- One redex step, at any evaluable position. -/
-  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → Plug e r r' e' → Red ⟨L, a⟩ r m r' m' →
+  /-- One redex step, at any evaluable position; a builtin's value fills
+  its position as a returning call's does (`PlugRed`). -/
+  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → PlugRed e r r' e' → Red ⟨L, a⟩ r m r' m' →
       Step (.expr e c k a stk m) none (.expr e' c k a stk m')
   /-- A redex of the slice with no step is undefined (see each `Red` rule). -/
   | exprUB {e r r' e' c k a stk m} : Plug e r r' e' → RedInSlice L.target r →

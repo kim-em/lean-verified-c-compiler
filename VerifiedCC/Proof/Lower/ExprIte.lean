@@ -33,7 +33,7 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m
 theorem Adv.pre {ρ' : Cfg.Temps} {k k₁ : C.RExpr} {m' : C.Mem} {n code r n'} (h : RStar L a k m k₁ m) :
     Adv X L a G ρ' k₁ m m' n code r n' → Adv X L a G ρ' k m m' n code r n'
   | .inl hw => .inl (hw.pre h)
-  | .inr ⟨k', hs, hm⟩ => .inr ⟨k', h.trans hs, hm⟩
+  | .inr ⟨k', hs, hm⟩ => .inr ⟨k', hs.pre h, hm⟩
 
 theorem Adv.ctx1 {ρ' : Cfg.Temps} {nd ty} {k k₁ : C.RExpr} {m' : C.Mem} {n code r n'} (h : RStar L a k m k₁ m) :
     Adv X L a G ρ' (.op nd ty [k₁]) m m' n code r n' → Adv X L a G ρ' (.op nd ty [k]) m m' n code r n' :=
@@ -86,7 +86,7 @@ theorem head_of_readyD {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
         cases hi with
         | @ptrTruth _ _ _ v₀ b₀ he htr =>
           rw [hv.1] at he; cases he
-          refine .inr ⟨_, hs.ctx (isCtx_one nd ty), ?_⟩
+          refine .inr ⟨_, (hs.ctx (isCtx_one nd ty)).toB, ?_⟩
           exact hmrR _ w fp ⟨if b₀ then 1 else 0, b₀, eval_temp_set, by cases b₀ <;> rfl, htr⟩ (by omega)
     · obtain ⟨-, hno⟩ := h
       cases ht : C.truth m w with
@@ -118,7 +118,7 @@ theorem logAnd_ready (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (
   cases h with
   | @ite _ _ _ _ _ _ b hv hb =>
     obtain ⟨hred, hm⟩ := ite_logAnd (L := L) (a := a) (m₀ := m) (x := x) (ty := ty) (fp := fp) hr hn hy hsb hv hb
-    refine .inr ⟨_, .single (RStep.red hred), ?_⟩
+    refine .inr ⟨_, RStarB.red hred, ?_⟩
     cases b <;> simpa [flatS, Atoms.seqList hat] using hm
 
 theorem logOr_ready (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
@@ -135,7 +135,7 @@ theorem logOr_ready (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n
   cases h with
   | @ite _ _ _ _ _ _ b hv hb =>
     obtain ⟨hred, hm⟩ := ite_logOr (L := L) (a := a) (m₀ := m) (x := x) (ty := ty) (fp := fp) hr hn hy hsb hv hb
-    refine .inr ⟨_, .single (RStep.red hred), ?_⟩
+    refine .inr ⟨_, RStarB.red hred, ?_⟩
     cases b <;> simpa [flatS, Atoms.seqList hat] using hm
 
 theorem condVoid_ready {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
@@ -149,7 +149,7 @@ theorem condVoid_ready {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPo
   cases h with
   | @ite _ _ _ _ _ _ b hv hb =>
     obtain ⟨hred, hm⟩ := ite_condVoid (L := L) (a := a) (m₀ := m) (fp := fp) hsrc hvt hr hn hx hy hv hb
-    refine .inr ⟨_, .single (RStep.red hred), ?_⟩
+    refine .inr ⟨_, RStarB.red hred, ?_⟩
     cases b <;> simpa [Atoms.seqList (lowR_atoms hx), Atoms.seqList (lowR_atoms hy)] using hm
 
 theorem condVal_ready {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr t} {n₄ : Nat} (hvt : ty.ty ≠ .void)
@@ -166,7 +166,7 @@ theorem condVal_ready {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr 
   cases h with
   | @ite _ _ _ _ _ _ b hv hb =>
     obtain ⟨hred, hm⟩ := ite_condVal (L := L) (a := a) (m₀ := m) (fp := fp) hvt hr hn hx hy hv hb
-    refine .inr ⟨_, .single (RStep.red hred), ?_⟩
+    refine .inr ⟨_, RStarB.red hred, ?_⟩
     have ha := Atoms.seqList ((lowR_atoms hx).append (.instr (.set (⟨n₂⟩ : Temp t) ea)))
     have hb' := Atoms.seqList ((lowR_atoms hy).append (.instr (.set (⟨n₂⟩ : Temp t) eb)))
     cases b <;> simpa [ha, hb'] using hm
