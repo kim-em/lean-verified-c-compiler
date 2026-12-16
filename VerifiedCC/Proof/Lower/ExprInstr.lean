@@ -217,6 +217,7 @@ theorem stuck_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty
     | builtin _ =>
       obtain ⟨z, -, -, -, hz, -, -⟩ := Proof.Lower.BitOps.eval_bitExpr hb hx.1
       exact hst ⟨_, _, .set hz⟩
+    | vaStart | vaEnd => simp [BitOps.bitExpr?, BitOps.widthOf] at hb
   · exact hw.ctx (isCtx_one _ _)
 
 /-! ### Comparisons -/
@@ -493,6 +494,7 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
   | litPick | litZero | litZeroSplit | litString | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | litStore => exact .val
+  | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back

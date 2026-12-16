@@ -2860,6 +2860,81 @@ still refuses both.
 | `cl-string-offset` | C/Expr | litString: the string's bytes are written at the start of the literal, not at the member's offset | VerifiedCC/C/SemTestsCompLit `lit_wstring_member_runs` | not measured |
 | `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
 
+## Varargs in the C semantics
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Variadic functions*
+(and for the `variadic = false` premise the rule adds to
+`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test
+that every `va_arg` step reads a slot holding an argument of an agreeing
+type; the tests of the undefined cases (`va_arg_past_last_no_step`,
+`va_arg_int_as_long_no_step`, ...) are built on it.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `va-words-int128` | C/Varargs | vaWords: a 16-byte integer takes one eightbyte | C/SemTestsVarargs `layout_int128_regs` | not measured |
+| `va-next-regs-left` | C/Varargs | vaNext: an argument passed in memory uses up the registers | C/SemTestsVarargs `layout_int128_then_long` | not measured |
+| `va-next-round` | C/Varargs | vaNext: a 16-byte argument in the overflow area is not aligned to 16 | C/SemTestsVarargs `layout_int128_rounded` | not measured |
+| `va-install-slots` | C/Varargs | Mem.vaInstall: the slots are not recorded | C/SemTestsVarargs `install_slots` | not measured |
+| `va-start-gp` | C/Varargs | vaListBytes: `gp_offset` starts at 0 | C/SemTestsVarargs `vaListBytes_frame` | not measured |
+| `va-exc-range` | C/Varargs | VaArgOK: the signed/unsigned exception does not ask the value representable in the signed type | C/SemTestsVarargs `not_ok_neg_as_uint` | not measured |
+| `va-exc-qual` | C/Varargs | isCharPtr: a pointer to a qualified character type counts (C23) | C/SemTestsVarargs `not_ok_cchar_void` | not measured |
+| `va-start-frame` | C/Expr | Red.vaStart: steps outside a variadic function | C/SemTestsVarargs `va_start_nonvariadic_no_step` | not measured |
+| `va-end-noop` | C/Expr | Red.vaEnd: the `va_list` stays usable | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-copy-bytes` | C/Expr | Red.vaCopy: `dest` becomes indeterminate instead of a copy | C/SemTestsVarargs `va_copy_same` | not measured |
+| `va-arg-reg-slot` | C/Expr | Red.vaArgReg: a register slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-reg-type` | C/Expr | Red.vaArgReg: no type check | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-reg-advance` | C/Expr | Red.vaArgReg: `gp_offset` does not advance | C/SemTestsVarargs `va_arg_first` | not measured |
+| `va-arg-ovf-slot` | C/Expr | Red.vaArgOvf: an overflow slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-arg-ovf-round` | C/Expr | Red.vaArgOvf: a 16-byte read is not rounded up to 16 | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
+| `va-arg-ovf-advance` | C/Expr | Red.vaArgOvf: `overflow_arg_area` does not advance | C/SemTestsVarargs `va_arg_overflow` | not measured |
+| `va-inslice` | C/Expr | NodeInSlice: `va_arg` is not of the slice (stuck, not undefined) | C/SemTestsVarargs `va_inSlice` | not measured |
+| `va-internal-variadic` | C/Step | CallStep.internal: may enter a variadic definition, without its frame | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-internalvol-variadic` | C/Step | CallStep.internalVol: the same | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-entry-gp` | C/Step | CallStep.internalVa: `gp_offset` ignores the named parameters | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-arg-order` | C/Expr | Red.vaArgReg: the slot read need not be the next argument | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
+| `va-start-ovfoff` | C/Varargs | vaListBytes: `overflow_arg_area` ignores the named stack parameters | C/SemTestsVarargs `vaListBytes_frame` | not measured |
+| `va-callub-out` | C/Step | Step.callUB: a variadic call with a floating argument is undefined | C/SemTestsVarargs `callUB_notVa` | not measured |
+| `va-entry-areas` | C/Step | CallStep.internalVa: the areas do not end when the function returns | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-cursor-amb` | C/Varargs | VaCursor: an ambiguous overflow pointer is not read as one past the overflow area's end | C/SemTestsVarargs `va_arg_after_ambiguous_ovf` | not measured |
+| `va-callout-void` | C/Step | VaCallOut: a missing value of floating type puts the call outside the domain | C/SemTestsVarargs `call_va_missing_not_out` | not measured |
+| `va-arg-enum` | C/Varargs | VaArgOK: the `VaInexact` fallback removed (pointers naming an enumerated type compared by `Linked.CompatTy` alone) | C/SemTestsVarargs `ok_enum_ptr` | not measured |
+| `va-osz-min` | C/Step | CallStep.internalVa: an empty overflow area is a zero-sized block (allocated and placed) | C/SemTestsVarargs `call_va_enters` | not measured |
+| `va-get-reg-prov` | C/Varargs | VaRegOK: a null pointer counts as having provenance | C/SemTestsVarargs `va_end_null_no_step` | not measured |
+| `va-end-started` | C/Expr | Red.vaEnd: a never-started list (two null pointers) may be ended | C/SemTestsVarargs `va_end_null_no_step` | not measured |
+| `va-field-unwritten` | C/Varargs | VaPtrField: an unwritten pointer member leaves no reading | C/SemTestsVarargs `va_arg_env_no_reg` | not measured |
+| `va-inexact-member-aligned` | C/Varargs | VaInexact: a member of an aligned typedef's type not covered | C/SemTestsVarargs `ok_struct_aligned_member_ptr` | not measured |
+| `va-inexact-flexible` | C/Varargs | VaInexact: a structure with a flexible array member not covered | C/SemTestsVarargs `ok_flexible_ptr` | not measured |
+| `va-end-live` | C/Expr | Red.vaEnd: an initialised va_list whose bytes no longer read as one cannot be ended | C/SemTestsVarargs `va_end_live` | not measured |
+| `va-end-unlive` | C/Expr | Red.vaEnd: the va_list stays recorded as initialised | C/SemTestsVarargs `va_arg_after_end_no_step` | not measured |
+| `va-start-live` | C/Expr | Red.vaStart: the va_list is not recorded as initialised | C/SemTestsVarargs `va_start_sets` | not measured |
+| `va-copy-live` | C/Expr | Red.vaCopy: dest is not recorded as initialised | C/SemTestsVarargs `va_copy_same` | not measured |
+| `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
+| `va-inexact-union` | C/Varargs | VaInexact: unions not covered | C/SemTestsVarargs `ok_union_ptr` | not measured |
+| `va-inexact-atomic` | C/Varargs | VaInexact: atomic types not covered | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
+| `va-inexact-complex` | C/Varargs | VaInexact: complex types not covered | C/SemTestsVarargs `ok_complex_ptr` | not measured |
+| `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
+| `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
+| `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
+| `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `vaCallOut_binds` | not measured |
+| `va-inexact-vla` | C/Varargs | VaInexact: `[*]` arrays not covered | C/SemTestsVarargs `ok_vla_fn_ptr` | not measured |
+| `va-inexact-aligned` | C/Varargs | VaInexact: aligned typedefs not covered | C/SemTestsVarargs `ok_aligned_ptr` | not measured |
+| `va-init-live` | C/Program | InitMem: a va_list may be initialised at startup | C/SemTestsVarargs `init_no_va` | not measured |
+| `va-init-slots` | C/Program | InitMem: variadic slots may exist at startup | C/SemTestsVarargs `init_no_va` | not measured |
+| `va-env-area` | C/Varargs | VaEnvArea: no area is the environment's | C/SemTestsVarargs `va_arg_env_area` | not measured |
+| `va-entry-ret` | C/Step | CallStep.internalVa: a structure result's hidden pointer ignored | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
+| `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
+| `va-copy-provenance` | C/Expr | Red.vaCopy: a source needs a pointer with provenance | C/SemTestsVarargs `va_copy_null_copies` | not measured |
+| `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
+| `va-target-entry` | C/Step | CallStep.internalVa: the System V layout on any target | C/SemTestsVarargs `call_va_sysv` | not measured |
+| `va-target-callout` | C/Step | VaCallOut: a call on a non-System V target is not outside the domain | C/SemTestsVarargs `call_va_aapcs64_out` | not measured |
+| `va-target-start` | C/Expr | Red.vaStart: writes the System V layout on any target | C/SemTestsVarargs `va_start_sysv` | not measured |
+| `va-target-end` | C/Expr | Red.vaEnd: steps on any target's va_list | C/SemTestsVarargs `va_end_sysv` | not measured |
+| `va-target-copy` | C/Expr | Red.vaCopy: steps on any target's va_list | C/SemTestsVarargs `va_copy_sysv` | not measured |
+| `va-target-arg-reg` | C/Expr | Red.vaArgReg: the System V register save area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
+| `va-target-arg-ovf` | C/Expr | Red.vaArgOvf: the System V overflow area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
+| `va-target-slice` | C/Expr | NodeInSlice: the va builtins of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+| `va-target-slice-arg` | C/Expr | NodeInSlice: va_arg of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+
 ## GNU extended inline assembly (the C semantics)
 
 One mutation per new trusted rule of *Inline assembly* in

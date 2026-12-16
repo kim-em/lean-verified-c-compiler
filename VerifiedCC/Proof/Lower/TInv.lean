@@ -154,6 +154,21 @@ theorem tinv_noVolParam {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Na
       obtain ⟨b, hfb, rfl, rfl⟩ := hd
       exact Typed.func_noVolParam (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
 
+/-- A definition of typed units is not variadic. -/
+theorem tinv_noVariadic {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
+    {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) : d.type.variadic = false := by
+  unfold C.Linked.funDefIn at hd
+  cases hP : ps[u]? with
+  | none => simp [hP] at hd
+  | some P =>
+    simp only [hP] at hd
+    cases hf : P.functions.toList.find? (·.symbol == sym) with
+    | none => simp [hf] at hd
+    | some f =>
+      simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
+      obtain ⟨b, hfb, rfl, rfl⟩ := hd
+      exact Typed.func_noVariadic (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
+
 /-! ### C's redex steps -/
 
 /-- An expression no longer unevaluated at its root. -/

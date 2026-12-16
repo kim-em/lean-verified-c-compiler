@@ -120,7 +120,7 @@ def iLv : LocalVar := { name := "i", type := intTy, align := 4, loc := default }
 /-- The activation: the literal's object in block 0, `i` in block 1. -/
 def actOf (ty : QualType) : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[lvOf ty, iLv], body := .null },
-    locals := fun x => if x = litName then some 0 else if x = "i" then some 1 else none }
+    locals := fun x => if x = litName then some 0 else if x = "i" then some 1 else none, va := none }
 
 /-- The unit has the structures of `SemTestsStructs` (`struct pt` at 0). -/
 def LS : Linked := { target := T, units := [SemTestsStructs.P] }
@@ -132,7 +132,7 @@ block 1, `i`. -/
 def litMem (w : Bool := true) : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .undef) w)
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2 }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 def litN (steps : Array InitStep) : ExprNode := .compoundLit litName steps
 def litSrc (ty : QualType) (steps : Array InitStep) : RExpr := .src (.mk (litN steps) ty .lvalue default)
@@ -440,7 +440,9 @@ def LT : Linked := { target := T, units := [{ SemTestsStructs.P with composites 
 def twTy : QualType := .mk (.composite 0) {} none
 def XT : Ctx := { L := LT, act := actOf twTy }
 def twBlk : Block := obj16 (fun j => if j = 0 then .int 120 else .undef)
-def twMem : Mem := { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1 }
+def twMem : Mem :=
+  { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `(struct tw){.tag = 'x', .w = L"a"}`, the string step of `w`: a wide
 string into an aligned member at a nonzero offset (4). It writes the
@@ -857,7 +859,7 @@ is indeterminate any more. -/
 def oldMem : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 1))
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2 }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A literal with more than one step evaluated again in its object's
 lifetime, as `(int[2]){a, b}` in a loop's controlling expression (the
@@ -1435,7 +1437,8 @@ def bigLv : LocalVar :=
     loc := default }
 
 def actBig : Act :=
-  { unit := 0, fn := default, body := { params := #[], locals := #[bigLv], body := .null }, locals := fun _ => none }
+  { unit := 0, fn := default, body := { params := #[], locals := #[bigLv], body := .null }, locals := fun _ => none,
+    va := none }
 
 /-- `big` cannot be placed: no consistent placement holds its block. -/
 theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"] a' m' bs := by
