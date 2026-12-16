@@ -953,7 +953,7 @@ on the whole list kills 171/171 mutants by their named tests.
 | `c-r2-and-settle` | C/Expr | Red.logAndL: a short-circuited && does not settle its left operand's accesses (x = (x++ && 1) is undefined) | C/SemTestsR2 `and_short_circuit_settles` | none |
 | `c-r2-or-settle` | C/Expr | Red.logOrL: a short-circuited \|\| does not settle its left operand's accesses | C/SemTestsR2 `or_short_circuit_settles` | none |
 | `c-r2-compound-read` | C/Expr | Red.compound: the read of the left operand is not in the conflict check (x += (x = 3, 4) is defined) | C/SemTestsR2 `compound_read_conflict_ub` | none |
-| `c-r2-ptrcompound-read` | C/Expr | Red.ptrCompound: the read of the left operand is not in the conflict check | C/SemTestsR2 `ptr_compound_read_conflict_ub` | none |
+| `c-r2-ptrcompound-read` | C/Expr | Red.ptrCompound: the read of the left operand is not in the conflict check | C/SemTestsCompoundCall `ptr_comma_compound_ub` (on a valid pointer, which `ptr_call_compound_ok` advances) | none |
 | `c-r2-callin-ub-event` | C/Step | Step.callInUB: a callback whose parameters cannot be placed is undefined before its event | C/SemTestsR2 `callIn_ub_has_event` | none |
 | `c-r2-static-typed` | C/Expr | InitExprsOK: the typed static initialisers are not evaluated, so (a + 3) - 2 for int a[2] is defined | C/SemTestsR2 `static_init_ops_ub` | none |
 | `c-r2-decay-check` | C/Expr | Red.arrayDecay: the designator is not checked, so the decay of *p for a null p is defined | C/SemTestsR2 `null_array_decay_ub` | none |
@@ -3033,3 +3033,36 @@ member `ptrAdd` commits the same way (`Instr.ptrAdd`'s `whole`).
 |---|---|---|---|---|
 | `mc-red-member-commit` | C/Expr | Red.member: an ambiguous base committed by the member's offset (nothing at offset 0) | C/SemTestsStructs `member_amb_sub_ub` | the Lower proofs (not measured) |
 | `mc-red-member-within` | C/Expr | Red.member: a member need not lie within its structure | C/SemTestsStructs `member_outside_struct_ub` | not measured |
+
+## Compound assignment after a call
+
+`Touch.byCall`, `Footprint.settleCall` and `CompoundNoConflict`
+(`C/Expr.lean`), set by `Step.retInternal`, `Step.extRet` (`C/Step.lean`),
+`Red.builtin`, `Red.overflow`, `Red.memcpy` and `Red.memcpyZero`, and
+used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
+`VolRMW.compound` and `VolRMW.ptrCompound`; checked by
+`C/SemTestsCompoundCall.lean`, `C/SemTestsVolRMW.lean`,
+`C/SemTestsFltCompound.lean` and the builtins' tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cc-compound-call-read` | C/Expr | Red.compound: the read of the left operand conflicts with a write a call settled (x += f(x = 4) is undefined) | C/SemTestsCompoundCall `assign_call_compound_ok` | not measured |
+| `cc-ptrcompound-call-read` | C/Expr | Red.ptrCompound: the read of the left operand conflicts with a write a call settled | C/SemTestsCompoundCall `ptr_call_compound_ok` | not measured |
+| `cc-volrmw-compound-call-read` | C/VolRMW | VolRMW.compound: the read of the volatile left operand conflicts with a write a call settled | C/SemTestsVolRMW `vol_add_after_call_ok` | not measured |
+| `cc-volrmw-ptrcompound-call-read` | C/VolRMW | VolRMW.ptrCompound: the read of the volatile left operand conflicts with a write a call settled | C/SemTestsVolRMW `vol_ptr_add_after_call_ok` | not measured |
+| `cc-fcompound-call-read` | C/Expr | Red.fcompound: the read of the left operand conflicts with a write a call settled | C/SemTestsFltCompound `fcompound_after_call_ok` | not measured |
+| `cc-volrmw-compound-read` | C/VolRMW | VolRMW.compound: the read of the volatile left operand is not in the conflict check | C/SemTestsVolRMW `vol_add_comma_ub` | not measured |
+| `cc-volrmw-ptrcompound-read` | C/VolRMW | VolRMW.ptrCompound: the read of the volatile left operand is not in the conflict check | C/SemTestsVolRMW `vol_ptr_add_comma_ub` | not measured |
+| `cc-nc-filter` | C/Expr | CompoundNoConflict: the read is checked against the accesses a call settled too | C/SemTestsCompoundCall `incr_call_compound_ok` | not measured |
+| `cc-nc-any-call` | C/Expr | CompoundNoConflict: a call in the right operand exempts all of its accesses | C/SemTestsCompoundCall `write_after_call_ub` | not measured |
+| `cc-nc-by-object` | C/Expr | CompoundNoConflict: a write a call settled exempts every access to its object | C/SemTestsCompoundCall `same_object_write_after_call_ub` | not measured |
+| `cc-call-entry-hole` | C/Step | CallStep.internal: the caller's hole does not keep the call's operands' accesses | C/SemTestsR2 `call_entry_saves_arg_fp` | not measured |
+| `cc-nc-operands` | C/Expr | CompoundNoConflict: the operands' own accesses are not checked (a[i] += f(i++) is defined) | C/SemTestsCompoundCall `lhs_read_call_write_ub` | not measured |
+| `cc-settle-clears-bycall` | C/Expr | Footprint.settle: a sequence point after a call drops the call's marker | C/SemTestsCompoundCall `comma_after_call_compound_ok` | not measured |
+| `cc-settlecall-unmarked` | C/Expr | Footprint.settleCall: the accesses are settled but not marked as the call's | C/SemTestsCompoundCall `incr_call_compound_ok` | not measured |
+| `cc-retinternal-bycall` | C/Step | Step.retInternal: the return settles the operands as a sequence point, not as the call's | C/SemTestsCompoundCall `incr_call_compound_ok` | not measured |
+| `cc-extret-bycall` | C/Step | Step.extRet: the return settles the operands as a sequence point, not as the call's | C/SemTestsCompoundCall `ext_call_settles_by_call` | not measured |
+| `cc-builtin-bycall` | C/Expr | Red.builtin: the return settles the operand as a sequence point, not as a call's | C/SemTestsCompoundCall `builtin_call_compound_ok` | not measured |
+| `cc-ovf-bycall` | C/Expr | Red.overflow: the return settles the operands as a sequence point, not as a call's | C/SemTestsOverflow `ovf_add_step` | not measured |
+| `cc-mc-bycall` | C/Expr | Red.memcpy: the return settles the operands as a sequence point, not as a call's | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
+| `cc-mczero-bycall` | C/Expr | Red.memcpyZero: the return settles the operands as a sequence point, not as a call's | C/SemTestsMemcpy `memcpy_zero_result` | not measured |

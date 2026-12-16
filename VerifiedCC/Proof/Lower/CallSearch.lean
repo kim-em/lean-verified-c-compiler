@@ -207,10 +207,10 @@ theorem callSearch : CallSearch := by
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · have hv : v = .void := DstOK.none hdok
       subst hv
-      have := hmc a'.temps m'' (.val .void (C.Footprint.settle (fpf :: fps).flatten)) [] (.val rfl .none (by omega)) (AgreeBelow.refl _)
+      have := hmc a'.temps m'' (.val .void (C.Footprint.settleCall (fpf :: fps).flatten)) [] (.val rfl .none (by omega)) (AgreeBelow.refl _)
       simpa [MRP, Lc.Act.setDst] using this
     · have hv : TyOK t v := DstOK.some hdok
-      have := hmc (a'.temps.set ⟨t, ⟨n₂⟩⟩ v) m'' (.val v (C.Footprint.settle (fpf :: fps).flatten)) []
+      have := hmc (a'.temps.set ⟨t, ⟨n₂⟩⟩ v) m'' (.val v (C.Footprint.settleCall (fpf :: fps).flatten)) []
         (.val ⟨by simp [Expr.eval, Cfg.Temps.set], hv⟩ (.some (.temp (by omega))) (by omega))
         (AgreeBelow.set _ (by simp; omega) v)
       simpa [MRP, Lc.Act.setDst] using this
