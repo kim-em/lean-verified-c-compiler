@@ -25,6 +25,12 @@ compatible types are the same up to typedef names (`fun_erase`), and so
 (not an object of function type, `ObjTy.not_fun`) and has a signature of
 the slice because the unit uses it (`Setting`, `SOk.refs`).
 
+An expression whose value is discarded (an operand of a cast to `void`,
+a comma's left operand) has `Typed.expr` (`res_disc`): its checks are
+those of its value, except for `__builtin_memcpy`, which the slice admits
+only there and whose `void *` value has no `Res` (`res_memcpy`; its
+pointer operands are conversions, whose operands `res_inners` reaches).
+
 Owner: lane T (totality).
 -/
 
@@ -99,14 +105,12 @@ theorem constOk_of {ty : QualType} {k : IntKind} {v : Int} (hk : Slice.QualType.
   simp only [Typed.qIsIntTy, Typed.constOk, hk, Bool.true_and, decide_eq_true_eq]
   exact inRange_of_representable h
 
-theorem res_intConst (hS : Setting Γ X) {v : Int} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (hw : ExprWT Γ (.mk (.intConst v) ty c loc)) (hs : SOk X (.mk (.intConst v) ty c loc)) :
-    Res X (.mk (.intConst v) ty c loc) := by
-  have hv := ValTy.of_mk hs.check (by simp [Desig])
+theorem typed_intConst (hS : Setting Γ X) {v : Int} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.intConst v) ty c loc)) (hv : ValTy ty) :
+    Typed.expr X (.mk (.intConst v) ty c loc) = true := by
   cases hw with
   | intConst hC hok =>
-    obtain ⟨hcat, hm⟩ := hok
-    refine Res.rv hcat ?_ hv
+    obtain ⟨-, hm⟩ := hok
     simp only [Typed.expr, Typed.node']
     rcases ValTy.cases hv with h | ⟨k, hk, hsk⟩ | ⟨p, τ, hp, -⟩
     · rw [h] at hm; simp [intKindOf] at hm
@@ -114,17 +118,33 @@ theorem res_intConst (hS : Setting Γ X) {v : Int} {ty : QualType} {c : ValueCat
       exact constOk_of hsk (hS.target ▸ hm)
     · rw [hp] at hm; simp [intKindOf] at hm
 
+theorem res_intConst (hS : Setting Γ X) {v : Int} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.intConst v) ty c loc)) (hs : SOk X (.mk (.intConst v) ty c loc)) :
+    Res X (.mk (.intConst v) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hcat : ExprWT Γ (.mk (.intConst v) ty c loc) → c = .rvalue := by
+    intro hw; cases hw with
+    | intConst hC hok => exact hok.1
+  exact Res.rv (hcat hw) (typed_intConst hS hw hv) hv
+
+theorem typed_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.sizeofType A v) ty c loc)) (hv : ValTy ty) :
+    Typed.expr X (.mk (.sizeofType A v) ty c loc) = true := by
+  cases hw with
+  | sizeofType hC hok =>
+    obtain ⟨-, hT, -, -, -, hr⟩ := hok
+    simp only [Typed.expr, Typed.node']
+    rw [hS.target] at hT hr
+    exact constOk_of (slice_int_of hv (P := Γ.prog) (by simp [hT, intKindOf])) hr
+
 theorem res_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.sizeofType A v) ty c loc)) (hs : SOk X (.mk (.sizeofType A v) ty c loc)) :
     Res X (.mk (.sizeofType A v) ty c loc) := by
   have hv := ValTy.of_mk hs.check (by simp [Desig])
-  cases hw with
-  | sizeofType hC hok =>
-    obtain ⟨hcat, hT, -, -, -, hr⟩ := hok
-    refine Res.rv hcat ?_ hv
-    simp only [Typed.expr, Typed.node']
-    rw [hS.target] at hT hr
-    exact constOk_of (slice_int_of hv (P := Γ.prog) (by simp [hT, intKindOf])) hr
+  have hcat : ExprWT Γ (.mk (.sizeofType A v) ty c loc) → c = .rvalue := by
+    intro hw; cases hw with
+    | sizeofType hC hok => exact hok.1
+  exact Res.rv (hcat hw) (typed_sizeofType hS hw hv) hv
 
 theorem res_alignofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.alignofType A v) ty c loc)) (hs : SOk X (.mk (.alignofType A v) ty c loc)) :
@@ -399,7 +419,8 @@ theorem res_assign (_hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueC
 
 theorem res_comma (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.comma a b) ty c loc)) (hs : SOk X (.mk (.comma a b) ty c loc))
-    (iha : ExprWT Γ a → SOk X a → Res X a) (ihb : ExprWT Γ b → SOk X b → Res X b) :
+    (iha : ExprWT Γ a → SOk X a true → a.cat = .rvalue → Typed.expr X a = true)
+    (ihb : ExprWT Γ b → SOk X b → Res X b) :
     Res X (.mk (.comma a b) ty c loc) := by
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
@@ -409,7 +430,7 @@ theorem res_comma (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCa
   cases hw with
   | comma hC hok ha hb =>
     obtain ⟨hcat, hbc, hTe⟩ := hok
-    obtain ⟨hae, -⟩ := (iha ha (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 (discarded_rvalue hn.1.1)
+    have hae := iha ha (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h])) (discarded_rvalue hn.1.1)
     obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
     refine Res.rv hcat ?_ hv
     obtain ⟨hte, hq⟩ := erase_parts hTe
@@ -686,21 +707,28 @@ theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType}
 theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {ty : QualType} {c : ValueCat}
     {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.conv k x fc fe) ty c loc)) (hs : SOk X (.mk (.conv k x fc fe) ty c loc))
-    (ih : ExprWT Γ x → SOk X x → Res X x) : Res X (.mk (.conv k x fc fe) ty c loc) := by
+    (ih : ExprWT Γ x → SOk X x → Res X x)
+    (ihd : ExprWT Γ x → SOk X x true → x.cat = .rvalue → Typed.expr X x = true) :
+    Res X (.mk (.conv k x fc fe) ty c loc) := by
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := hs.comp
-  simp only [checkNode, rej_append, isEmpty_append] at hn
+  have hn' : (Slice.checkConv loc k x.ty ty).rejections.isEmpty = true ∧
+      (checkExpr x (k == .toVoid)).rejections.isEmpty = true := by
+    cases k <;> (simp only [checkNode, rej_append, isEmpty_append] at hn; exact hn)
   simp only [compExpr, compNode] at hc
-  obtain ⟨hk, hxs⟩ := hn
+  obtain ⟨hk, hxs⟩ := hn'
+  have hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs (.mk (.conv k x fc fe) ty c loc) := by
+    intro s h; simp [C.exprRefs, C.nodeRefs, h]
   cases hw with
   | conv hC hcat hok hcf hx =>
     obtain ⟨-, hm⟩ := hok
-    have hr := ih hx (hs.child hxs hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))
+    have hr : (k == .toVoid) = false → Res X x := fun hk' =>
+      ih hx (hs.child (hk' ▸ hxs) hc hsub)
     refine Res.rv hcat ?_ hv
     have hint : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
-        x.cat = .rvalue → Typed.node' X ty (.conv k x fc fe) = true := by
-      intro hkk hxc
+        Res X x → x.cat = .rvalue → Typed.node' X ty (.conv k x fc fe) = true := by
+      intro hkk hr hxc
       obtain ⟨hxe, -⟩ := hr.1 hxc
       obtain ⟨⟨a, ha⟩, b, hb, hbb⟩ := intToInt_parts (intConv_ok hkk hk)
       have hT : Typed.qIsIntTy ty = true ∧ (!Typed.qIsBool ty) = true := by
@@ -711,7 +739,7 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
     cases k
     case lvalue =>
       obtain ⟨hxc, -, hTe, -⟩ := hm
-      obtain ⟨hxl, hxo⟩ := hr.2 hxc
+      obtain ⟨hxl, hxo⟩ := (hr rfl).2 hxc
       obtain ⟨h1, hsome⟩ := store_slice hv hxo hTe
       simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq, Typed.isScalar]
       exact ⟨⟨hxl, hsome⟩, h1⟩
@@ -721,9 +749,9 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
         cases hxc : x.cat
         · rfl
         · exfalso
-          obtain ⟨-, hxv⟩ := hr.1 hxc
+          obtain ⟨-, hxv⟩ := (hr rfl).1 hxc
           revert hm; rcases ValTy.cases hxv with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ <;> rw [h] <;> simp
-      obtain ⟨hxl, -⟩ := hr.2 hxc
+      obtain ⟨hxl, -⟩ := (hr rfl).2 hxc
       simp only [Typed.expr, Typed.node', Bool.and_eq_true]
       refine ⟨hxl, isPtr_of hv ?_⟩
       revert hm; split
@@ -731,17 +759,17 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
       · intro hm; cases hm
     case toVoid =>
       obtain ⟨hxc, hT⟩ := hm
-      obtain ⟨hxe, -⟩ := hr.1 hxc
+      have hxe := ihd hx (hs.child hxs hc hsub) hxc
       simp only [Typed.expr, Typed.node', Bool.and_eq_true]
       exact ⟨hxe, hv.void hT⟩
     case pointerToPointer =>
       obtain ⟨hxc, hxp, hTp⟩ := hm
-      obtain ⟨hxe, hxv⟩ := hr.1 hxc
+      obtain ⟨hxe, hxv⟩ := (hr rfl).1 hxc
       simp only [Typed.expr, Typed.node', Bool.and_eq_true]
-      exact ⟨⟨hxe, isPtr_of hxv hxp⟩, isPtr_of hv hTp⟩
+      exact ⟨⟨hxe, isPtr_of hxv hxp⟩, by rw [isPtr_of hv hTp]; rfl⟩
     case toBool =>
       obtain ⟨hxc, -⟩ := hm
-      obtain ⟨hxe, -⟩ := hr.1 hxc
+      obtain ⟨hxe, -⟩ := (hr rfl).1 hxc
       simp only [Slice.checkConv] at hk
       have hb := ite_ok hk
       simp only [Slice.toBoolConv, Bool.and_eq_true, beq_iff_eq] at hb
@@ -750,18 +778,18 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
     case nullToPointer =>
       obtain ⟨hnp, hTp⟩ := hm
       obtain ⟨hxc, hxnv⟩ := npc_parts hnp
-      obtain ⟨hxe, hxv⟩ := hr.1 hxc
+      obtain ⟨hxe, hxv⟩ := (hr rfl).1 hxc
       have hTp' : isPointerTy ty.ty = true := by
         rcases hTp with h | h
         · exact h
         · exfalso; rcases ValTy.cases hv with h' | ⟨_, h', -⟩ | ⟨_, _, h', -⟩ <;> rw [h'] at h <;> cases h
       simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.isScalar, Typed.tyOf]
       exact ⟨⟨hxe, hxv.slice hxnv⟩, isPtr_of hv hTp'⟩
-    case intPromotion => exact hint (.inl rfl) hm.1
-    case usualArith => exact hint (.inr (.inl rfl)) hm.1
-    case assign => exact hint (.inr (.inr (.inl rfl))) hm.1
-    case cast => exact hint (.inr (.inr (.inr (.inl rfl)))) hm.1
-    case defaultArgPromotion => exact hint (.inr (.inr (.inr (.inr rfl)))) hm.1
+    case intPromotion => exact hint (.inl rfl) (hr rfl) hm.1
+    case usualArith => exact hint (.inr (.inl rfl)) (hr rfl) hm.1
+    case assign => exact hint (.inr (.inr (.inl rfl))) (hr rfl) hm.1
+    case cast => exact hint (.inr (.inr (.inr (.inl rfl)))) (hr rfl) hm.1
+    case defaultArgPromotion => exact hint (.inr (.inr (.inr (.inr rfl)))) (hr rfl) hm.1
     case toTransparentUnion => exact hm.elim
     all_goals simp [Slice.checkConv, reject_ne] at hk
 
@@ -1238,6 +1266,15 @@ theorem ovf_ok {a b p : Expr} (hpv : ValTy p.ty)
     all_goals exact hm.2.elim
   all_goals exact hm.elim
 
+theorem not_memcpy_builtin {b : Builtin} {args : Array Expr} {nm : String} {fe : Bool}
+    (h : isMemcpyNode (.builtin b args nm fe) = false) : b ≠ .memcpy := by
+  rintro rfl; simp [isMemcpyNode] at h
+
+theorem checkNode_builtin {loc : SrcPos} {ty : QualType} {b : Builtin} {args : Array Expr} {nm : String}
+    {fe : Bool} (hb : b ≠ .memcpy) :
+    checkNode loc ty (.builtin b args nm fe) = Slice.checkBuiltinTy loc b args ty ++ Slice.checkArgs args := by
+  cases b <;> first | rfl | exact absurd rfl hb
+
 theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name : String} {fe : Bool}
     {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.builtin b args name fe) ty c loc)) (hs : SOk X (.mk (.builtin b args name fe) ty c loc))
@@ -1245,8 +1282,9 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
     Res X (.mk (.builtin b args name fe) ty c loc) := by
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   obtain ⟨hf, hn, -⟩ := checkExpr_mk hs.check
+  have hb := not_memcpy_builtin hs.not_memcpy
   have hc := hs.comp
-  simp only [checkNode, rej_append, isEmpty_append] at hn
+  rw [checkNode_builtin hb, rej_append, isEmpty_append] at hn
   simp only [compExpr, compNode] at hc
   obtain ⟨hbt, hargs⟩ := hn
   have hargs' : ∀ a ∈ args.toList, (checkExpr a).rejections.isEmpty = true := by
@@ -1293,6 +1331,7 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
     · cases b <;> (try simp only at hm) <;> first
         | exact hm.elim
         | (simp [Slice.ExprNode.forbidden?] at hf; done)
+        | exact absurd rfl hb
         | skip
       case overflow op =>
         obtain ⟨hai, hbi, hp, -, hT⟩ := hm
@@ -1308,59 +1347,229 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
         | exact hm.elim
         | (simp [Slice.ExprNode.forbidden?] at hf; done)
 
+/-! ### `__builtin_memcpy`, whose value is discarded -/
+
+theorem qIsVoidPtr_of {q : QualType} (h : Slice.isVoidPtrTy q = true) : Typed.qIsVoidPtr q = true := by
+  obtain ⟨t, qs, w⟩ := q
+  unfold Slice.isVoidPtrTy at h
+  split at h
+  · rename_i heq
+    cases heq
+    simpa [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty, QualType.quals] using h
+  · cases h
+
+/-- A pointer operand of `__builtin_memcpy` (`Slice.checkMemcpyPtr`): a
+pointer of the slice converted to `void *` or `const void *`. -/
+theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a).rejections.isEmpty = true)
+    (hw : ExprWT Γ a) (hm : (compExpr X.P.composites a).rejections.isEmpty = true)
+    (hrefs : ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P)
+    (ih : ∀ k p f g, a.node = .conv k p f g → ExprWT Γ p → SOk X p → Res X p) :
+    Typed.expr X a = true ∧ Typed.memcpyPtrOk a = true := by
+  obtain ⟨an, aty, ac, al⟩ := a
+  cases an
+  case conv k p f g =>
+    cases k
+    case pointerToPointer =>
+      unfold Slice.checkMemcpyPtr at hd
+      split at hd
+      · rename_i hvp
+        cases hw with
+        | conv hC hcat hok hcf hp =>
+          obtain ⟨-, hpc, hpp, -⟩ := hok
+          simp only [compExpr, compNode] at hm
+          have hr := ih _ p f g rfl hp ⟨hd, hm, fun s h => hrefs s (by simp [C.exprRefs, C.nodeRefs, h])⟩
+          obtain ⟨hpe, hpv⟩ := hr.1 hpc
+          simp only [Typed.expr, Typed.node', Typed.memcpyPtrOk, Bool.and_eq_true, Bool.or_eq_true]
+          exact ⟨⟨⟨hpe, isPtr_of hpv hpp⟩, .inr (qIsVoidPtr_of hvp)⟩, qIsVoidPtr_of hvp⟩
+      · simp [reject_ne] at hd
+    all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
+  all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
+
+theorem memcpyLen_conv_int {k : ConvKind} {v w : Int} {ity ty : QualType} {ic c : ValueCat} {il loc : SrcPos}
+    {cf fe : Bool} (h : Slice.memcpyLen? (.mk (.conv k (.mk (.intConst v) ity ic il) cf fe) ty c loc) = some w) :
+    Slice.isIntTy ity = true := by
+  simp only [Slice.memcpyLen?] at h
+  split at h
+  · rename_i hk; simp only [Bool.and_eq_true] at hk; exact hk.2
+  · cases h
+
+theorem valTy_of_int {q : QualType} {k : IntKind} (h : Slice.QualType.slice? q = some (.int k)) : ValTy q :=
+  .inr (by simp [h])
+
+/-- The size of `__builtin_memcpy` (`Slice.memcpyLen?`, which `Typed`
+asks for too): an integer constant, or `sizeof`, of type `size_t`, or an
+integer constant of an integer type of the slice converted to `size_t`. -/
+theorem memcpy_size (hS : Setting Γ X) {n : Expr} (hl : (Slice.memcpyLen? n).isSome = true) (hw : ExprWT Γ n) :
+    Typed.expr X n = true := by
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hl
+  obtain ⟨nd, nty, nc, nl⟩ := n
+  obtain ⟨⟨hsl, -, -⟩, hsh⟩ := Lower.memcpyLen_shape hv
+  rcases hsh with rfl | ⟨t, m, rfl, rfl⟩ | ⟨k, ity, ic, il, cf, fe, rfl, hk⟩
+  · exact typed_intConst hS hw (valTy_of_int hsl)
+  · exact typed_sizeofType hS hw (valTy_of_int hsl)
+  · obtain ⟨ik, hik⟩ := sliceIsInt (memcpyLen_conv_int hv)
+    cases hw with
+    | conv hC hcat hok hcf hx =>
+      have hxe := typed_intConst hS hx (valTy_of_int hik)
+      have hT : Typed.qIsIntTy nty = true ∧ (!Typed.qIsBool nty) = true := by
+        constructor <;> simp [Typed.qIsIntTy, Typed.qIsBool, hsl]
+      rcases hk with rfl | rfl <;> rw [Typed.expr] <;>
+        simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.true_and] <;>
+        exact ⟨⟨hxe, isIntTy_of_slice hik⟩, hT⟩
+
+/-- **`__builtin_memcpy`**, whose value is discarded: `Typed.node'`'s
+conditions, from the slice's (`Slice.checkNode`) and the judgement's. -/
+theorem res_memcpy (hS : Setting Γ X) {args : Array Expr} {nm : String} {fe : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.builtin .memcpy args nm fe) ty c loc))
+    (hs : SOk X (.mk (.builtin .memcpy args nm fe) ty c loc) true)
+    (ihm : ∀ a ∈ args.toList, ∀ k p f g, a.node = .conv k p f g → ExprWT Γ p → SOk X p → Res X p) :
+    Typed.expr X (.mk (.builtin .memcpy args nm fe) ty c loc) = true := by
+  have hn : (checkNode loc ty (.builtin .memcpy args nm fe)).rejections.isEmpty = true := by
+    have h := hs.check
+    unfold checkExpr at h
+    rw [forbidden_none hs.check] at h
+    exact h
+  have hc := hs.comp
+  simp only [compExpr, compNode] at hc
+  cases hw with
+  | builtin hC hok hwa =>
+    obtain ⟨es⟩ := args
+    have hcargs : ∀ a ∈ es, (compExpr X.P.composites a).rejections.isEmpty = true := compExprList_mem hc
+    have hrefs : ∀ a ∈ es, ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P := fun a h s hs' =>
+      hs.refs s (by simp only [C.exprRefs, C.nodeRefs]; exact exprListRefs_mem h s hs')
+    rcases es with _ | ⟨d, _ | ⟨s, _ | ⟨n, _ | ⟨w, rest⟩⟩⟩⟩
+    · simp [checkNode, reject_ne] at hn
+    · simp [checkNode, reject_ne] at hn
+    · simp [checkNode, reject_ne] at hn
+    · simp only [checkNode, rej_append, isEmpty_append] at hn
+      obtain ⟨⟨⟨hvp, hd⟩, hs'⟩, hl⟩ := hn
+      have hdd := memcpy_ptr hd (hwa d (by simp)) (hcargs d (by simp)) (hrefs d (by simp)) (ihm d (by simp))
+      have hss := memcpy_ptr hs' (hwa s (by simp)) (hcargs s (by simp)) (hrefs s (by simp)) (ihm s (by simp))
+      have hnn := memcpy_size hS (ite_ok hl) (hwa n (by simp))
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      exact ⟨⟨⟨⟨⟨⟨hdd.1, hss.1⟩, hnn⟩, hdd.2⟩, hss.2⟩, ite_ok hl⟩, qIsVoidPtr_of (ite_ok hvp)⟩
+    · simp [checkNode, reject_ne] at hn
+
+/-- A builtin whose value is discarded: `__builtin_memcpy`
+(`res_memcpy`), or another, whose checks are those of its value. -/
+theorem res_builtinD (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {nm : String} {fe : Bool}
+    {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.builtin b args nm fe) ty c loc)) (hs : SOk X (.mk (.builtin b args nm fe) ty c loc) true)
+    (hc : c = .rvalue)
+    (iha : ∀ a ∈ args.toList, ExprWT Γ a → SOk X a → Res X a)
+    (ihm : ∀ a ∈ args.toList, ∀ k p f g, a.node = .conv k p f g → ExprWT Γ p → SOk X p → Res X p) :
+    Typed.expr X (.mk (.builtin b args nm fe) ty c loc) = true := by
+  cases hb : isMemcpyNode (.builtin b args nm fe)
+  · exact ((res_builtin hS hw (hs.undisc hb) iha).1 hc).1
+  · cases b
+    case memcpy => exact res_memcpy hS hw hs ihm
+    all_goals simp [isMemcpyNode] at hb
+
 /-! ### Every expression -/
 
-theorem forbid {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (hs : SOk X (.mk n ty c loc)) (hf : Slice.ExprNode.forbidden? n ≠ none) : False :=
-  hf (checkExpr_mk hs.check).1
+/-- `Typed`'s facts of an expression (`Res`), and, where its value is
+discarded, `Typed.expr` (`__builtin_memcpy`, whose value can only be
+discarded, has no `Res`). -/
+def DRes (X : Typed.Ctx) (e : Expr) : Prop :=
+  (SOk X e → Res X e) ∧ (SOk X e true → e.cat = .rvalue → Typed.expr X e = true)
+
+theorem DRes.of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (hn : isMemcpyNode n = false)
+    (h : SOk X (.mk n ty c loc) → Res X (.mk n ty c loc)) : DRes X (.mk n ty c loc) :=
+  ⟨h, fun hs hc => ((h (hs.undisc hn)).1 hc).1⟩
+
+theorem forbid {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
+    (hs : SOk X (.mk n ty c loc) d) (hf : Slice.ExprNode.forbidden? n ≠ none) : False :=
+  hf (forbidden_none hs.check)
+
+theorem DRes.forbidden {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hf : Slice.ExprNode.forbidden? n ≠ none) : DRes X (.mk n ty c loc) :=
+  ⟨fun hs => (WellTyped.forbid hs hf).elim, fun hs _ => (WellTyped.forbid hs hf).elim⟩
 
 mutual
 /-- **`Typed`'s facts of a well-typed expression of the slice** (as a
 value or as a designator) in a function of a well-typed unit. -/
 theorem res_expr (hS : Setting Γ X) : ∀ e : Expr, ExprWT Γ e → SOk X e → Res X e
-  | .mk n ty c loc => res_node hS n ty c loc
+  | .mk n ty c loc, hw => (res_node hS n ty c loc hw).1
+
+/-- **`Typed.expr` of a well-typed expression of the slice whose value is
+discarded.** -/
+theorem res_disc (hS : Setting Γ X) : ∀ e : Expr, ExprWT Γ e → SOk X e true → e.cat = .rvalue →
+    Typed.expr X e = true
+  | .mk n ty c loc, hw => (res_node hS n ty c loc hw).2
 
 theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPos),
-    ExprWT Γ (.mk n ty c loc) → SOk X (.mk n ty c loc) → Res X (.mk n ty c loc)
-  | .var (.local _), _, _, _, hw, hs => res_varLocal hS hw hs
-  | .var (.global _), _, _, _, hw, hs => res_varGlobal hS hw hs
-  | .intConst _, _, _, _, hw, hs => res_intConst hS hw hs
-  | .sizeofType .., _, _, _, hw, hs => res_sizeofType hS hw hs
-  | .alignofType .., _, _, _, hw, hs => res_alignofType hS hw hs
-  | .conv _ x _ _, _, _, _, hw, hs => res_conv hS hw hs (res_expr hS x)
-  | .unary _ _ x, _, _, _, hw, hs => res_unary hS hw hs (res_expr hS x)
-  | .logNot x, _, _, _, hw, hs => res_logNot hS hw hs (res_expr hS x)
-  | .arith _ _ a b _, _, _, _, hw, hs => res_arith hS hw hs (res_expr hS a) (res_expr hS b)
-  | .cmp _ _ a b _, _, _, _, hw, hs => res_cmp hS hw hs (res_expr hS a) (res_expr hS b)
-  | .ptrAdd a b _ _, _, _, _, hw, hs => res_ptrAdd hS hw hs (res_expr hS a) (res_expr hS b)
-  | .logAnd a b, _, _, _, hw, hs => res_logic hS true hw hs (res_expr hS a) (res_expr hS b)
-  | .logOr a b, _, _, _, hw, hs => res_logic hS false hw hs (res_expr hS a) (res_expr hS b)
-  | .cond x a b, _, _, _, hw, hs => res_cond hS hw hs (res_expr hS x) (res_expr hS a) (res_expr hS b)
-  | .comma a b, _, _, _, hw, hs => res_comma hS hw hs (res_expr hS a) (res_expr hS b)
-  | .deref x _, _, _, _, hw, hs => res_deref hS hw hs (res_expr hS x)
-  | .addrOf x, _, _, _, hw, hs => res_addrOf hS hw hs (res_expr hS x)
-  | .member x _ _, _, _, _, hw, hs => res_member hS hw hs (res_expr hS x)
-  | .assign a b, _, _, _, hw, hs => res_assign hS hw hs (res_expr hS a) (res_expr hS b)
-  | .compoundAssign _ _ a b _ _ _ _, _, _, _, hw, hs =>
-    res_compoundAssign hS hw hs (res_expr hS a) (res_expr hS b)
-  | .ptrCompoundAssign a b _ _, _, _, _, hw, hs => res_ptrCompoundAssign hS hw hs (res_expr hS a) (res_expr hS b)
-  | .incDec _ _ a _ _ _, _, _, _, hw, hs => res_incDec hS hw hs (res_expr hS a)
-  | .ptrIncDec _ _ a _, _, _, _, hw, hs => res_ptrIncDec hS hw hs (res_expr hS a)
-  | .call _ ⟨args⟩ _, _, _, _, hw, hs => res_call hS hw hs (res_list hS args)
-  | .builtin _ ⟨args⟩ _ _, _, _, _, hw, hs => res_builtin hS hw hs (res_list hS args)
-  | .floatConst _, _, _, _, _, hs | .complexConst .., _, _, _, _, hs | .stringLit _, _, _, _, _, hs
-  | .vlaSizeof .., _, _, _, _, hs | .ptrDiff .., _, _, _, _, hs | .vmPtrAdd .., _, _, _, _, hs
-  | .vmPtrDiff .., _, _, _, _, hs | .bitField .., _, _, _, _, hs | .complexPart .., _, _, _, _, hs
-  | .intPtrAddAssign .., _, _, _, _, hs | .vaArg _, _, _, _, _, hs | .compoundLit .., _, _, _, _, hs
-  | .stmtExpr .., _, _, _, _, hs | .atomicLoad .., _, _, _, _, hs | .atomicStore .., _, _, _, _, hs
-  | .atomicExchange .., _, _, _, _, hs | .atomicRMW .., _, _, _, _, hs
-  | .atomicCompareExchange .., _, _, _, _, hs | .atomicFence _, _, _, _, _, hs
-  | .atomicSignalFence _, _, _, _, _, hs => (forbid hs (by simp [Slice.ExprNode.forbidden?])).elim
+    ExprWT Γ (.mk n ty c loc) → DRes X (.mk n ty c loc)
+  | .var (.local _), _, _, _, hw => .of rfl (res_varLocal hS hw)
+  | .var (.global _), _, _, _, hw => .of rfl (res_varGlobal hS hw)
+  | .intConst _, _, _, _, hw => .of rfl (res_intConst hS hw)
+  | .sizeofType .., _, _, _, hw => .of rfl (res_sizeofType hS hw)
+  | .alignofType .., _, _, _, hw => .of rfl (res_alignofType hS hw)
+  | .conv _ x _ _, _, _, _, hw => .of rfl (res_conv hS hw · (res_expr hS x) (res_disc hS x))
+  | .unary _ _ x, _, _, _, hw => .of rfl (res_unary hS hw · (res_expr hS x))
+  | .logNot x, _, _, _, hw => .of rfl (res_logNot hS hw · (res_expr hS x))
+  | .arith _ _ a b _, _, _, _, hw => .of rfl (res_arith hS hw · (res_expr hS a) (res_expr hS b))
+  | .cmp _ _ a b _, _, _, _, hw => .of rfl (res_cmp hS hw · (res_expr hS a) (res_expr hS b))
+  | .ptrAdd a b _ _, _, _, _, hw => .of rfl (res_ptrAdd hS hw · (res_expr hS a) (res_expr hS b))
+  | .logAnd a b, _, _, _, hw => .of rfl (res_logic hS true hw · (res_expr hS a) (res_expr hS b))
+  | .logOr a b, _, _, _, hw => .of rfl (res_logic hS false hw · (res_expr hS a) (res_expr hS b))
+  | .cond x a b, _, _, _, hw =>
+    .of rfl (res_cond hS hw · (res_expr hS x) (res_expr hS a) (res_expr hS b))
+  | .comma a b, _, _, _, hw => .of rfl (res_comma hS hw · (res_disc hS a) (res_expr hS b))
+  | .deref x _, _, _, _, hw => .of rfl (res_deref hS hw · (res_expr hS x))
+  | .addrOf x, _, _, _, hw => .of rfl (res_addrOf hS hw · (res_expr hS x))
+  | .member x _ _, _, _, _, hw => .of rfl (res_member hS hw · (res_expr hS x))
+  | .assign a b, _, _, _, hw => .of rfl (res_assign hS hw · (res_expr hS a) (res_expr hS b))
+  | .compoundAssign _ _ a b _ _ _ _, _, _, _, hw =>
+    .of rfl (res_compoundAssign hS hw · (res_expr hS a) (res_expr hS b))
+  | .ptrCompoundAssign a b _ _, _, _, _, hw =>
+    .of rfl (res_ptrCompoundAssign hS hw · (res_expr hS a) (res_expr hS b))
+  | .incDec _ _ a _ _ _, _, _, _, hw => .of rfl (res_incDec hS hw · (res_expr hS a))
+  | .ptrIncDec _ _ a _, _, _, _, hw => .of rfl (res_ptrIncDec hS hw · (res_expr hS a))
+  | .call _ ⟨args⟩ _, _, _, _, hw => .of rfl (res_call hS hw · (res_list hS args))
+  | .builtin _ ⟨args⟩ _ _, _, _, _, hw =>
+    ⟨fun hs => res_builtin hS hw hs (res_list hS args),
+      fun hs hc => res_builtinD hS hw hs hc (res_list hS args) (res_inners hS args)⟩
+  | .floatConst _, _, _, _, _ | .complexConst .., _, _, _, _ | .stringLit _, _, _, _, _
+  | .vlaSizeof .., _, _, _, _ | .ptrDiff .., _, _, _, _ | .vmPtrAdd .., _, _, _, _
+  | .vmPtrDiff .., _, _, _, _ | .bitField .., _, _, _, _ | .complexPart .., _, _, _, _
+  | .intPtrAddAssign .., _, _, _, _ | .vaArg _, _, _, _, _ | .compoundLit .., _, _, _, _
+  | .stmtExpr .., _, _, _, _ | .atomicLoad .., _, _, _, _ | .atomicStore .., _, _, _, _
+  | .atomicExchange .., _, _, _, _ | .atomicRMW .., _, _, _, _
+  | .atomicCompareExchange .., _, _, _, _ | .atomicFence _, _, _, _, _
+  | .atomicSignalFence _, _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?])
 
 theorem res_list (hS : Setting Γ X) : ∀ es : List Expr, ∀ a ∈ es, ExprWT Γ a → SOk X a → Res X a
   | [], _, h => by cases h
   | e :: es, a, h =>
     (List.mem_cons.1 h).elim (fun h' => h' ▸ res_expr hS e) (fun h' => res_list hS es a h')
+
+/-- The operand of a conversion among a builtin's operands (a pointer
+operand of `__builtin_memcpy`, `Slice.checkMemcpyPtr`). -/
+theorem res_inners (hS : Setting Γ X) : ∀ es : List Expr, ∀ a ∈ es, ∀ k p f g, a.node = .conv k p f g →
+    ExprWT Γ p → SOk X p → Res X p
+  | [], _, h => by cases h
+  | .mk n _ _ _ :: es, a, h =>
+    (List.mem_cons.1 h).elim (fun h' => by subst h'; exact res_inner hS n) (fun h' => res_inners hS es a h')
+
+theorem res_inner (hS : Setting Γ X) : ∀ n : ExprNode, ∀ k p f g, n = .conv k p f g →
+    ExprWT Γ p → SOk X p → Res X p
+  | .conv _ p _ _, _, _, _, _, h => by cases h; exact res_expr hS p
+  | .var _, _, _, _, _, h | .intConst _, _, _, _, _, h | .floatConst _, _, _, _, _, h
+  | .complexConst .., _, _, _, _, h | .stringLit _, _, _, _, _, h | .sizeofType .., _, _, _, _, h
+  | .alignofType .., _, _, _, _, h | .vlaSizeof .., _, _, _, _, h | .unary .., _, _, _, _, h
+  | .logNot _, _, _, _, _, h | .arith .., _, _, _, _, h | .cmp .., _, _, _, _, h
+  | .ptrAdd .., _, _, _, _, h | .ptrDiff .., _, _, _, _, h | .vmPtrAdd .., _, _, _, _, h
+  | .vmPtrDiff .., _, _, _, _, h | .logAnd .., _, _, _, _, h | .logOr .., _, _, _, _, h
+  | .cond .., _, _, _, _, h | .comma .., _, _, _, _, h | .deref .., _, _, _, _, h
+  | .addrOf _, _, _, _, _, h | .member .., _, _, _, _, h | .bitField .., _, _, _, _, h
+  | .complexPart .., _, _, _, _, h | .assign .., _, _, _, _, h | .compoundAssign .., _, _, _, _, h
+  | .ptrCompoundAssign .., _, _, _, _, h | .intPtrAddAssign .., _, _, _, _, h | .incDec .., _, _, _, _, h
+  | .ptrIncDec .., _, _, _, _, h | .call .., _, _, _, _, h | .builtin .., _, _, _, _, h
+  | .vaArg _, _, _, _, _, h | .compoundLit .., _, _, _, _, h | .stmtExpr .., _, _, _, _, h
+  | .atomicLoad .., _, _, _, _, h | .atomicStore .., _, _, _, _, h | .atomicExchange .., _, _, _, _, h
+  | .atomicRMW .., _, _, _, _, h | .atomicCompareExchange .., _, _, _, _, h
+  | .atomicFence _, _, _, _, _, h | .atomicSignalFence _, _, _, _, _, h => by cases h
 end
 
 end VerifiedCC.Proof.WellTyped

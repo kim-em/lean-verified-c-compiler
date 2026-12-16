@@ -2286,10 +2286,16 @@ the operator: the frontend picks the integer promotions for a shift and
 the usual arithmetic conversions otherwise, as C17 6.5.16.2p3 makes
 them, and the two lower alike),
 a byte swap whose result type is not its operand's (`checkBuiltinTy`;
-the judgement asks only an unsigned type of the width of each), and
+the judgement asks only an unsigned type of the width of each),
 `return e;` with a `void` `e` (`[slice.return-void]`; a constraint
 violation in a `void` function, C17 6.8.6.4p1, which the frontend
-refuses). TODO: lean-c-frontend#138 makes the judgement ask these,
+refuses), a `__builtin_memcpy` size that converts an integer constant
+whose type is not an unqualified integer type of the slice (an
+enumerated, `__int128` or qualified one; `memcpyLen?`: the frontend
+gives an integer literal an unqualified standard type), and a
+`__builtin_memcpy` whose own type is not an unqualified `void *`
+(`slice.expr`; the judgement asks only that it be `d`'s type up to
+typedef names, so `void * const` is admitted). TODO: lean-c-frontend#138 makes the judgement ask these,
 then a repin lifts them;
 constructs outside the slice.
 

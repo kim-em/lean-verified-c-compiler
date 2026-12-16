@@ -45,18 +45,19 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   globalChecked : ∀ g ∈ X.P.globals.toList, g.symbol ∈ C.usedSyms X.P →
     (Slice.checkGlobal g).rejections.isEmpty = true
 
-/-- The slice's checks of an expression find nothing. -/
-structure SOk (X : Typed.Ctx) (e : Expr) : Prop where
-  check : (checkExpr e).rejections.isEmpty = true
+/-- The slice's checks of an expression find nothing; `d` says that its
+value is discarded (`Slice.checkExpr`). -/
+structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
+  check : (checkExpr e d).rejections.isEmpty = true
   comp : (compExpr X.P.composites e).rejections.isEmpty = true
   /-- The symbols it refers to are the unit's used ones: it is part of a
   definition of the unit (`C.usedSyms`). -/
   refs : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P
 
 /-- The slice's checks of an operand of `e`, from `e`'s. -/
-theorem SOk.child {X : Typed.Ctx} {e x : Expr} (hs : SOk X e)
-    (hc : (checkExpr x).rejections.isEmpty = true) (hm : (compExpr X.P.composites x).rejections.isEmpty = true)
-    (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x :=
+theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' : Bool} (hs : SOk X e d)
+    (hc : (checkExpr x d').rejections.isEmpty = true) (hm : (compExpr X.P.composites x).rejections.isEmpty = true)
+    (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
   ⟨hc, hm, fun s h => hs.refs s (hsub s h)⟩
 
 /-- An object type of the slice: a scalar, structure or union, or an
@@ -160,6 +161,52 @@ def Desig : ExprNode → Prop
   | .var _ | .deref .. | .member .. => True
   | _ => False
 
+/-- `__builtin_memcpy`, the one node `Slice.checkExpr` admits only where
+its value is discarded. -/
+def isMemcpyNode : ExprNode → Bool
+  | .builtin .memcpy .. => true
+  | _ => false
+
+/-- Whether its value is discarded does not change the checks of a node
+other than `__builtin_memcpy`. -/
+theorem checkExpr_disc {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (d : Bool)
+    (hn : isMemcpyNode n = false) : checkExpr (.mk n ty c loc) d = checkExpr (.mk n ty c loc) := by
+  cases d
+  · rfl
+  · cases n
+    case builtin b args nm fe =>
+      cases b
+      all_goals first | rfl | simp [isMemcpyNode] at hn
+    all_goals rfl
+
+/-- The checks of a node other than `__builtin_memcpy` whose value is
+discarded are its checks. -/
+theorem SOk.undisc {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
+    (hs : SOk X (.mk n ty c loc) d) (hn : isMemcpyNode n = false) : SOk X (.mk n ty c loc) :=
+  ⟨checkExpr_disc d hn ▸ hs.check, hs.comp, hs.refs⟩
+
+/-- The slice admits `__builtin_memcpy` only where its value is discarded. -/
+theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hs : SOk X (.mk n ty c loc)) : isMemcpyNode n = false := by
+  have h := hs.check
+  cases n
+  case builtin b args nm fe =>
+    cases b
+    case memcpy =>
+      unfold checkExpr at h
+      split at h <;> simp [reject_ne] at h
+    all_goals rfl
+  all_goals rfl
+
+/-- The form of an expression the slice's checks admit is in the slice,
+whether or not its value is discarded. -/
+theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
+    (h : (checkExpr (.mk n ty c loc) d).rejections.isEmpty = true) : Slice.ExprNode.forbidden? n = none := by
+  unfold checkExpr at h
+  cases hf : Slice.ExprNode.forbidden? n with
+  | some r => rw [hf] at h; simp [reject_ne] at h
+  | none => rfl
+
 /-- **What `checkExpr` says of one node**: its form is in the slice, its
 operands' checks (`checkNode`) find nothing, and it has a slice type or
 `void`, or, a designator, an object type of the slice. -/
@@ -175,6 +222,7 @@ theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
     simp only at h
     split at h
     all_goals first
+      | (simp [reject_ne] at h; done)
       | (rw [rej_append, isEmpty_append] at h
          exact ⟨rfl, h.2, .inl ⟨trivial, checkObjTy_ok h.1⟩⟩)
       | (split at h

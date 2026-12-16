@@ -265,11 +265,15 @@ far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
 symbols, positive sizes of the objects it defines or uses, the prototypes
 and slice signatures of the declarations it uses), whose premise is
 that each function definition has the facts of `Typed.func`; and the
-facts of every expression of such a definition
-(`Proof.WellTyped.res_expr`: `Typed.expr` of a value, `Typed.lvalue` of
-a designator, from `ExprWT`, the slice's checks and the unit's used
-declarations; a call's callee is compatible with its declaration,
-`C.funCompat`, from the judgement's `Compatible`). What is left is
+facts of each well-typed expression (`ExprWT`) of a function of the unit
+that passes the slice's checks and refers only to the unit's used
+symbols (`Proof.WellTyped.SOk`): `Typed.expr` of a value, `Typed.lvalue`
+of a designator (`Proof.WellTyped.res_expr`), and `Typed.expr` of one
+whose value is discarded (`res_disc`; `__builtin_memcpy` is admitted
+only there). A call's direct callee, which is not an expression the
+slice checks on its own (`Slice.checkCallee`), is a case of the call's:
+it is compatible with the unit's declaration, `C.funCompat`, from the
+judgement's `Compatible` (`res_call`). What is left is
 `Typed.func` from these (statements, initialisation steps, labels and
 jumps), and `Scoped`. On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its

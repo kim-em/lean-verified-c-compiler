@@ -225,7 +225,7 @@ unless its pointers are converted to `void *` and its size is a constant
 are `unsigned int` zeros. -/
 theorem other_builtins_rejected :
     (idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
-      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] voidQ)]))) =
+      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] (.mk (.pointer voidQ) {} none))]))) =
       (["slice.expr"], ["slice.expr", "slice.expr", "slice.expr"]) := by
   decide +kernel
 
@@ -271,6 +271,26 @@ theorem memcpy_value_discarded :
       idsOf (check (inBody #[.ite mc .null .null])),
       idsOf (check (inBody #[.expr (bi .memcpy #[vp0, cvp mc, ulc 0] vpQ)]))] =
       [[], ["slice.expr"], ["slice.expr"]] := by
+  decide +kernel
+
+private def convOf (q : QualType) : Expr :=
+  .mk (.conv .cast (.mk (.intConst 16) q .rvalue (at_ "t.c")) true false) sizeQ .rvalue (at_ "t.c")
+
+/-- A size of `__builtin_memcpy` that converts a constant has it of an
+unqualified integer type of the slice (issue #28: the judgement also
+admits an enumerated, `__int128` or `const` one, which `Typed` does not
+and the frontend never gives a literal). -/
+theorem memcpy_size_const_type :
+    [memcpyLen? (convOf intQ), memcpyLen? (convOf (.mk (.enum 0) {} none)),
+      memcpyLen? (convOf (.mk (.int .int128) {} none)), memcpyLen? (convOf (.mk (.int .int) { const := true } none))] =
+      [some 16, none, none, none] := by
+  decide +kernel
+
+/-- `__builtin_memcpy` has an unqualified `void *` type (issue #28: the
+judgement admits a qualified one, `Typed` does not). -/
+theorem memcpy_type_unqualified :
+    idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { const := true } none))])) =
+      ["slice.expr"] := by
   decide +kernel
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
