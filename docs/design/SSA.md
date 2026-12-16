@@ -770,6 +770,8 @@ structure Rule where
   code : Binding → Dest → Nat → List Mx.Instr × Res × Nat
   /-- The rule's proof against `Mx`'s semantics. -/
   sound : RuleSound pat side code
+  /-- An instruction rule's code is never empty (below). -/
+  code_ne_nil : pat.isInstr → ∀ b d k, (code b d k).1 ≠ []
 ```
 
 A rule's pattern decides what it produces. An **expression** rule
@@ -782,9 +784,15 @@ decides whether it needs a register and materialises it only then
 (`toReg`), so a parent that accepts an immediate gets one without a
 move. A value-producing **instruction** rule (`set`, `load`, `ptrAdd`,
 ...) is given its destination (`Dest.reg d`) and writes it. An
-**effect-only** rule (`store`, `init`, which write memory and no
+**effect-only** rule (`store`, `init`, `copy`, which write memory and no
 register) has `Dest.none`, and its code writes scratch registers
-only. Below, "the destination" is an instruction rule's `d`, and for an
+only. An instruction rule's code is **never empty** (`Rule.code_ne_nil`,
+a field proved once per rule, as `Select.selInstr_ne_nil` is today):
+the simulation matches the source's instruction step with the tile's
+last `Mx` instruction, so an empty tile would leave the step with
+nothing to match. A zero-byte copy therefore keeps today's lowering,
+one scratch move (`selCopy` at size zero), and the selection tests
+include it. Below, "the destination" is an instruction rule's `d`, and for an
 expression rule the result operand's register when it is a scratch
 register the rule wrote. `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
 constructors, with holes `?e : Expr t` (any subexpression, tiled on its
@@ -960,11 +968,18 @@ of a terminator say, fails `sigs_complete` rather than passing
 unnoticed. `coverage` checks that some baseline rule covers each table
 signature (those of expressions and straight-line instructions) with no
 side condition. Calls, terminators and the lifetime erasures, outside
-the table, are proved for every argument list (their lowering's
-lemmas are stated over `List`, as `Select.correct`'s are today) and have their own check, `fixed_coverage : ∀ s ∈ Sigs.fixed,
-Fixed.covers s` (each has a case in the fixed lowering), and `Sigs.all
-= Sigs.table ++ Sigs.fixed`, so the two theorems together cover every
-IR operation at every type, PLAN.md's scope. A missing rule or case
+the table of tiles, are **fixed baseline rules**: a second kind of rule,
+`FixedRule`, whose lowering is a function of the operation and whose
+soundness is a simulation-step lemma (a call suspends the frame, a
+terminator transfers control: neither is a straight-line `Mx.exec`
+run, so `RuleSound` cannot state them), proved for every argument list
+(stated over `List`, as `Select.correct`'s are today). The baseline is
+`Rules.baseline` together with `Rules.fixed : List FixedRule`, and
+`fixed_coverage : ∀ s ∈ Sigs.fixed, Rules.fixed.any (·.covers s)`
+checks the second kind as `coverage` checks the first. With `Sigs.all
+= Sigs.table ++ Sigs.fixed`, the two theorems give every IR operation
+at every type a baseline rule, of one kind or the other, which is
+PLAN.md's *Coverage* requirement as written. A missing rule or case
 fails the build
 (PLAN.md, *Coverage*). The tiler has no separate fallback: its
 baseline case is a function `Rules.baselineFor : Sig → Rule` defined

@@ -46,11 +46,11 @@ semantics.
 
 Chapters are recorded here as they are used.
 
-| Work | Chapters used | Purpose |
+| Work (edition) | Chapters used | Purpose |
 |---|---|---|
-| Rastello and Bouchez Tichadou (eds.), *SSA-based Compiler Design* | *Standard construction and destruction algorithms* (placement, renaming, parallel-copy sequentialisation); *Liveness*; *Register allocation* (chordal interference of strict SSA, colouring in a perfect elimination order, spilling and coalescing in SSA-based allocation) | milestone 7: docs/design/SSA.md, sections 3 to 5 and 7 |
-| Appel, *Modern Compiler Implementation* | *Liveness analysis*, *Register allocation* (interference, the copy rule, colouring), *Static single-assignment form* (dominators) | milestone 7: docs/design/SSA.md, sections 2, 5 and 7 |
-| Cooper and Torczon, *Engineering a Compiler* | *Data-flow analysis* (iterative dominators and liveness), *Instruction selection* (tiling, maximal munch) | milestone 7: docs/design/SSA.md, sections 2, 6 and 7 |
+| Rastello and Bouchez Tichadou (eds.), *SSA-based Compiler Design* (Springer, 2022, first edition) | *Standard construction and destruction algorithms* (placement, renaming, parallel-copy sequentialisation); *Liveness*; *Register allocation* (chordal interference of strict SSA, colouring in a perfect elimination order, spilling and coalescing in SSA-based allocation) | milestone 7: docs/design/SSA.md, sections 3 to 5 and 7 |
+| Appel, *Modern Compiler Implementation in ML* (Cambridge University Press, 1998) | *Liveness analysis*, *Register allocation* (interference, the copy rule, colouring), *Static single-assignment form* (dominators) | milestone 7: docs/design/SSA.md, sections 2, 5 and 7 |
+| Cooper and Torczon, *Engineering a Compiler* (Morgan Kaufmann, 2012, second edition) | *Data-flow analysis* (iterative dominators and liveness), *Instruction selection* (tiling, maximal munch) | milestone 7: docs/design/SSA.md, sections 2, 6 and 7 |
 
 ## Additions
 

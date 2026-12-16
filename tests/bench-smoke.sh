@@ -665,20 +665,23 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     || fail "codegen-baseline accepted a missing include with exit 0 (rc=$rc)"
   # A compiler that hangs on one source is killed, with its process group,
   # and the run goes on to the others.
-  stub hang "case \$PWD in */sub) sleep 60 ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rm -f "$cb/hang.pid"
+  stub hang "case \$PWD in */sub) bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/hang.pid' ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; start=$SECONDS
   cbrun hang --seeds 0 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 30 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
     && grep -q $'^tests/sub/b.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/a.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
+    && [ -s "$cb/hang.pid" ] && ! kill -0 "$(cat "$cb/hang.pid")" 2> /dev/null \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
   # Interrupted like Ctrl-C (SIGINT to the run's process group) while a
   # compilation runs: the compiler, in a group of its own, is killed too.
   stub sleeper "echo \$\$ > '$cb/sleeper.pid'; exec sleep 60"
-  rm -f "$cb/sleeper.pid"
-  rc=0; python3 -I - "$root" "$cb/cc-sleeper" "$rel/codegen/corpus" "$cb/sleeper.pid" "$cb/int.tsv" <<'PY' || rc=$?
+  for mode in group script; do
+    rm -f "$cb/sleeper.pid"
+    rc=0; python3 -I - "$root" "$cb/cc-sleeper" "$rel/codegen/corpus" "$cb/sleeper.pid" "$cb/int.tsv" "$mode" <<'PY' || rc=$?
 import os, signal, subprocess, sys, time
-root, cc, corpus, pidf, out = sys.argv[1:]
+root, cc, corpus, pidf, out, mode = sys.argv[1:]
 s = subprocess.Popen(["bash", "scripts/codegen-baseline.sh", "--cc", cc, "--corpus", corpus, "--seeds", "0",
                       "--reps", "1", "--out", out], cwd=root, start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -688,7 +691,10 @@ while not (os.path.exists(pidf) and open(pidf).read().strip()):
         os.killpg(s.pid, signal.SIGKILL); sys.exit("the stub never started")
     time.sleep(0.05)
 pid = int(open(pidf).read())
-os.killpg(s.pid, signal.SIGINT)
+if mode == "group":
+    os.killpg(s.pid, signal.SIGINT)  # Ctrl-C
+else:
+    os.kill(s.pid, signal.SIGTERM)   # the script alone
 try:
     s.wait(timeout=20)
 except subprocess.TimeoutExpired:
@@ -702,8 +708,9 @@ for _ in range(100):
 os.kill(pid, signal.SIGKILL)
 sys.exit("the compiler outlived the interrupted run")
 PY
-  [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run leaves no compiler running" \
-    || fail "codegen-baseline left a compiler running after an interrupt (rc=$rc)"
+    [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($mode) leaves no compiler running" \
+      || fail "codegen-baseline left a compiler running after an interrupt ($mode, rc=$rc)"
+  done
   # A diagnostic whose file name reads like the timeout note is not a timeout.
   stub warntime "echo 'codegen-baseline: timed out after 1 s.c:1:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun warntime --seeds 0 --reps 1 --out "$cb/warnt.tsv" 2> /dev/null || rc=$?

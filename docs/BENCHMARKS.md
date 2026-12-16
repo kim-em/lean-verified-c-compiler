@@ -406,7 +406,8 @@ its end, or that `ld -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
 reading; timing medians that cannot be computed; a compilation still
 running after `--timeout` seconds (default 600; the compiler's process
-group is killed and the run goes on); repetitions that disagree). A
+group is killed and the run goes on; an interrupted run, by Ctrl-C or a
+signal to the script alone, kills it too); repetitions that disagree). A
 missing include fails a file whatever the exit status. A corpus whose
 `tests/` is a symbolic link is refused (exit 2). An object must also have the ELF64 header size, 64. The compiler runs with an empty
 standard input, so a compiler wrapper that reads it cannot consume the

@@ -109,6 +109,19 @@ corpus=$(cd "$corpus" && pwd)   # absolute: each compilation runs in its source'
 
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/codegen-baseline.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# Cancellation: the runner (run.py, below) is waited for in the
+# background, so that a signal to this script alone runs the trap at
+# once rather than after the compilation; the trap forwards it as
+# SIGTERM to the runner, which kills the compiler's process group, and
+# exits with the signal's status.
+runner=
+cancel() {
+  if [ -n "$runner" ]; then kill -TERM "$runner" 2> /dev/null || true; wait "$runner" 2> /dev/null || true; fi
+  exit "$1"
+}
+trap 'cancel 129' HUP
+trap 'cancel 130' INT
+trap 'cancel 143' TERM
 work=$(cd "$work" && pwd)   # absolute (TMPDIR may be relative): compilations run elsewhere
 mkdir -p "$work/gen" "$work/tmp"
 export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's directory
@@ -296,7 +309,10 @@ while IFS= read -r f; do
     rc=0
     rm -f "$work/timedout"
     python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$work/timedout" "$timeout" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
-      > "$work/ns" || rc=$?
+      > "$work/ns" &
+    runner=$!
+    wait "$runner" || rc=$?
+    runner=
     D="$diagline" awk '/^((INTERNAL )?PANIC at |uncaught exception)/ && $0 !~ ENVIRON["D"] && n < 5 { print; n++ }' \
       "$work/err" > "$work/panics"
     if [ -s "$work/panics" ]; then
