@@ -404,8 +404,10 @@ def BFCompoundNoConflict (f₁ : Footprint) (bf : BitFieldLayout) (b : BlockId) 
 /-- The footprint of the initialisation of the bit-field `bf` of a
 compound literal (`Red.litStoreBF` to `Red.litZeroBF`), settled: a store's
 (`bfFoot`), and a write of each byte that the field fills, every bit of
-it the field's (`bfByteMask`). No other field shares such a byte, so the
-writes add no conflict between fields, while an unsequenced character
+it the field's (`bfByteMask`). No other field of the same structure
+shares such a byte, so the writes add no conflict between its fields (an
+overlapping member of a union does, and conflicts with them as
+overlapping union members do), while an unsequenced character
 read of the byte, through a pointer to an earlier instance of the
 literal, conflicts with them (C17 6.5p2). -/
 def bfInitFoot (bf : BitFieldLayout) (b : BlockId) (o : Nat) : Footprint :=

@@ -47,7 +47,8 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
 * `lit_bf_volatile_stuck` (a volatile bit-field: outside the domain);
 * `lit_bf_full_byte_conflict` (a byte the field fills is written, so a
   character read of it conflicts), `frontend_lit_bf_float` (the frontend's
-  floating initialisers, implicit and cast);
+  floating initialisers, implicit and cast), `frontend_lit_bf_union_array`
+  (a union literal's steps under its initialised array member);
 * `lit_bf_settled` (the initialisation's writes do not clash with an
   update of the literal's own field, `++((struct bfs){.a = 1}).a`, and
   still conflict with an unsequenced read of the field, 6.5p2).
@@ -568,6 +569,30 @@ theorem frontend_lit_bf_float : True := by
       match litStoreAt0 src with
       | .error e => throwError m!"{src}: {e}"
       | .ok e => unless bfFromFloat e == want do throwError m!"{src}: bfFromFloat is {bfFromFloat e}"
+  trivial
+
+/-- **A union literal's steps are its initialised member's, recursively**:
+for `union U { struct T { int a : 3; int b; } items[2]; long l; }`,
+`(union U){.items[1].a = 1}` has steps only under `items` (none for
+`l`): `items[0]` is zeroed, and the store of `a` is at element 1's path,
+next to the zero step of its `b`. -/
+theorem frontend_lit_bf_union_array : True := by
+  run_tac do
+    let src := "union U { struct T { int a : 3; int b; } items[2]; long l; }; " ++
+      "int f(void) { union U *p = &(union U){.items[1].a = 1}; return 0; }"
+    let some p := (SemTestsCompLitFrontend.parse src).toOption | throwError m!"rejected"
+    let some u := p.composites.findIdx? (·.tag == some "U") | throwError m!"no union U"
+    let some t := p.composites.findIdx? (·.tag == some "T") | throwError m!"no struct T"
+    match SemTestsCompLitFrontend.bodyOf src with
+    | .error e => throwError m!"{e}"
+    | .ok b => match SemTestsCompLitFrontend.stmtLitSteps b with
+      | [steps] =>
+        let paths := steps.toList.map fun | .store p _ => (true, p) | .zero p => (false, p) | .string p _ _ => (false, p)
+        unless paths.all (fun (_, p) => p[0]? == some (.member u 0)) do throwError m!"a step outside items: {repr paths}"
+        unless paths.contains (true, #[.member u 0, .element 1, .member t 0]) do throwError m!"no store at items[1].a: {repr paths}"
+        unless paths.any (fun (s, p) => !s && p.toList.take 2 == [.member u 0, .element 0]) do
+          throwError m!"items[0] not zeroed: {repr paths}"
+      | ls => throwError m!"{ls.length} literals"
   trivial
 
 end VerifiedCC.C.SemTestsCompLitBF

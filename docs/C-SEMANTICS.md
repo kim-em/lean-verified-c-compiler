@@ -2217,8 +2217,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   object's (*Bit-fields*). For a structure the frontend gives a step for
   every named member, a bit-field's among them, none for an unnamed
   bit-field (`frontend_lit_bf_steps`); for a union, steps for the member
-  initialised only (6.7.9p17, p10): one, or one for each named member of
-  that member when it is a structure, as for a structure. A store at a bit-field is picked as any
+  initialised only (6.7.9p17, p10): one, or, when that member is a
+  structure or an array, the steps of its members or elements, as for a
+  declared object of its type (`frontend_lit_bf_union_array`). A store at a bit-field is picked as any
   store, from any place among the pending ones, the steps taken settled
   (`Red.litPickBF`; `lit_bf_any_order`). Its value, already converted to
   the field's declared type, is written in the field's width
@@ -2241,8 +2242,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   footprint as a bit-field store's (`bfFoot`: the field's bits and a
   read of each byte holding them) with a write of each byte the field
   fills (`bfInitFoot`), settled as `Red.litStore`'s write is. No other
-  field shares such a byte, so those writes add no conflict between
-  fields, and a character read of the byte, unsequenced with a literal
+  field of the same structure shares such a byte, so those writes add no
+  conflict between its fields; an overlapping member of a union does,
+  and conflicts with them as overlapping members of a union do. And a character read of the byte, unsequenced with a literal
   evaluated again, conflicts (6.5p2; `lit_bf_full_byte_conflict`), but
   not one of a byte the field shares (*Known imprecisions*). So
   `++((struct S){.a = 1}).a` is defined, and an unsequenced read of the
@@ -2263,7 +2265,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
   object's lifetime: `while (((struct F){.a = ++n}).a < 2)` starts again,
   the start keeping the earlier instance's bytes, and stores the new
   value (`lit_bf_reeval_full`, 6.5.2.5p15). Any other literal with a
-  bit-field step evaluated again is refused (*Order*): stuck. A volatile bit-field, or
+  bit-field step evaluated again is refused (*Order*): stuck. That
+  includes one whose single store is at a narrow field, `(struct S){.a =
+  j++}` with `struct S { unsigned a : 3; }` reached again by a backward
+  `goto`, which C17 defines. Its start would zero the field's byte
+  before the initialiser is evaluated, which an alias to the earlier
+  instance could see. The general fix is the queued initialiser
+  store-order pull request (*Order*), which will lift this refusal. A volatile bit-field, or
   one in a volatile structure, gives no `bfSubobject` (its store would be
   a volatile access, *Volatile accesses*), and a literal with one has no
   start (`VolPart`): stuck (`lit_bf_volatile_stuck`). A bit-field of an
