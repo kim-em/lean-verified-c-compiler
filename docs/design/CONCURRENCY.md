@@ -533,7 +533,9 @@ call into the units at `start` with argument `arg`. So:
      `abort`, or `exit` (undefined, 7.22.4.4p2, as now). These are
      external calls under their existing contracts, which end the
      process with their own status. **Only when every handler has
-     returned** does the environment perform `Event.exit 0 ops`. The
+     returned** does the environment perform `Event.exit 0 ops` (0, as
+     for `exit(EXIT_SUCCESS)`; an `exit` call or a return from `main`
+     carries its own status, 5.2). The
      handler order is a **live list** (7.22.4.4p3: reverse order of
      registration, "except that a function is called after any
      previously registered functions that had already been called at
@@ -667,7 +669,14 @@ the path the call takes, not to the function's name**, so a contract
 can give one function several operation lists. glibc's (the build pinned in `docs/SOURCES.md`) mutex lock and
 unlock take a locked compare-exchange or an exchange on first
 acquisition and final release, and their lists have the barrier,
-**once the process has more than one thread**. Before the first thread
+**once the process has more than one thread**, and with **lock elision
+disabled**: on RTM-capable hardware with the tunable
+`glibc.elision.enable` set, this binary's `pthread_mutex_lock` can take
+`__lll_lock_elision` and return inside a transaction without writing
+the lock word, a path the contracts do not describe. Elision is off by
+default; the premise that it is off is recorded in `docs/TRUST.md`
+with the pinned glibc, and the hardware harness checks that the
+tunable is unset at startup. Before the first thread
 creation, an uncontended process-private default mutex is locked and
 unlocked with plain stores (`pthread_mutex_lock` at `0x8e5f8`,
 `__pthread_mutex_unlock_usercnt` at `0x90084`, on glibc's
@@ -729,7 +738,16 @@ and the model allows it. The TSO tests include this case (8).
   an ordinary access, racing with an unordered lock or unlock and
   seeing the bytes of the last one ordered before it. A test reads a
   mutex's bytes after `mtx_lock` on one thread and checks that the
-  source allows the bytes the target shows. So a mutex initialised by `mtx_init` and published with a
+  source allows the bytes the target shows. **The contended path writes
+  before it acquires**: glibc's `__lll_lock_wait` exchanges 2 into the
+  lock word (at `0x884d3` in the pinned build) while another thread
+  still holds the mutex. So a lock that finds the mutex held has a
+  separate `objAcc` update with a `drain`, and no `syncAcq`, before it
+  waits; the acquiring update and the `syncAcq` come after the wake-up.
+  That write is unordered with the owner's accesses before its unlock,
+  so an ordinary read of the lock word by the owner before unlocking
+  races with it; a test has a waiter reach that path while the owner
+  reads the lock word, and expects the race. So a mutex initialised by `mtx_init` and published with a
   relaxed store races with another thread's first lock, and does not
   with a release/acquire hand-off. A test checks both. **Once flags
   likewise**: initialising a `once_flag` with `ONCE_FLAG_INIT` is an
@@ -737,7 +755,13 @@ and the model allows it. The TSO tests include this case (8).
   accesses of the whole flag for race detection (C17 does not say so
   in words, but concurrent `call_once` calls on one flag must not race,
   7.26.2.1p2), `objAcc` accesses as for the mutexes: a read on the
-  completed path, an update for the effective call's completion. An automatic `once_flag`
+  completed path; on the effective path, **an update to "in progress"
+  before the initialiser is called** (`__pthread_once_slow` sets it
+  with a locked `cmpxchg` at `0x90419` in the pinned glibc, so with a
+  `drain` on the target), then an update at completion, which carries
+  the release. A single-threaded initialiser that reads its own flag
+  through `unsigned char` then sees the in-progress bytes on both
+  sides; a test checks that. An automatic `once_flag`
   published with a relaxed store races with another thread's
   `call_once` through the pointer, and with a release/acquire hand-off
   does not; a test checks both;
@@ -802,6 +826,12 @@ The contracts use them like this:
   including the completion's release. A scheduled test has the second
   caller enter before the initialiser finishes, and read the
   initialiser's non-atomic payload after it returns, without a race;
+- **`cnd_broadcast` wakes every waiter registered before it**
+  (7.26.3.1p2: it "unblocks all of the threads that are blocked on the
+  condition variable"): the contract's history marks every registered
+  waiter woken. A fixed-schedule test registers two waiters, allows no
+  spurious wake-ups, broadcasts, and checks that both return, so a
+  broadcast implemented as one signal fails it;
 - **condition variables do not synchronise by themselves.** C17 gives
   `cnd_signal` and `cnd_broadcast` no synchronizes-with edge, and
   `cnd_wait` unlocks the mutex, blocks until it is woken, and locks the
@@ -904,15 +934,22 @@ The contracts use them like this:
   object (7.22.3p1) but may be freed. `EnvOps.alloc` requires a
   positive size, and a block of size 0 would let two live results
   share an address under `Mem.ValidAddr`, make `free` by address
-  ambiguous, and leave the per-byte acquire empty. So **a zero-size
-  request reserves a block of one byte**, for identity and for the
+  ambiguous, and leave the per-byte acquire empty. So **a successful
+  zero-size request reserves a block of one byte**, for identity and for the
   allocator's channels, as for `malloc(0)` itself. An access through
   the result is then defined in the semantics, where 7.22.3p1 forbids
   it ("the returned pointer shall not be used to access an object"):
   a strengthening (1.2 item 19) that restricts only the environment,
   which must back the byte with memory it does not hand out elsewhere
   while the block lives (glibc's smallest chunk has usable space).
-  The C17 corollary (3.1) excludes executions with such an access. Tests: two
+  The C17 corollary (3.1) excludes executions with such an access.
+  **A zero-size request may also fail**: if glibc cannot allocate its
+  minimum chunk, `malloc(0)`, and `realloc(NULL, 0)` through the same
+  path, return null (7.22.3p1, 7.22.3.5p3), with no block created and
+  no region acquired. The contract allows that outcome; a test makes the
+  allocation fail and checks the null result with no acquire, apart
+  from `realloc(p, 0)` with a non-null `p`, which frees the old block
+  on this runtime (above). Tests: two
   simultaneously live `malloc(0)` results are distinct and both
   freeable, `aligned_alloc(64, 0)` returns a non-null pointer that is
   64-byte aligned and can be freed, and a `malloc(0)` that reuses a freed region acquires its
@@ -1054,6 +1091,13 @@ assumption:
   at an aligned position (`C/Mem.lean`, the placement rules), so a
   misaligned instance would give the target an address the source
   cannot have;
+- **the stack region and the TLS area lie inside the source's address
+  space**: every byte of each is below `Mem.addrBound` (and above the
+  null page), which `Mem.ValidAddr` requires of every source block
+  (`VerifiedCCSpec/C/Mem.lean`, the placement rules), so every address
+  of a thread's automatic or thread-local object that the target can
+  reveal is one the source can have. A regression rejects a `spawn`
+  with a mapped, aligned TLS instance at or above `2^47`;
 - the guard page is unmapped;
 - `rsp` is aligned as the psABI requires at a call;
 - **no thread's buffer holds a store to the new stack, guard or TLS
@@ -1279,14 +1323,19 @@ step re-observes an entry of `a`'s history that still equals `*pe`
 continues the call with another attempt step; like the snapshot, a
 re-observation is not a C17 read. **Each retry reads `*pe` again**,
 an ordinary access with origin `prog`: the pinned helper goes back
-through its `memcmp` of the returned word with `*pe`. If the object's
+through its `memcmp` of the returned word with `*pe`. **On the
+partial-word path the snapshot comes before the `*pe` read**: the
+helper loads the containing word (at `0x2717`) before `memcmp` reads
+`*pe` (at `0x2737`), and on a retry the failed `cmpxchg` supplies the
+new snapshot before the next `*pe` read; the contract orders the two
+that way, unlike the exact-width path's `*pe` read first. If the object's
 bytes then differ, the call fails with that `*pe` read and no new
 `*pd` read; if they match, it reads `*pd` and attempts again. A
 fixed-schedule test changes only the neighbouring byte between the
 snapshot and the attempt, and checks that the strong compare-exchange
-succeeds on the next attempt and that the access list is: `*pe`,
-snapshot, `*pd`, failed attempt, `*pe`, re-observation, `*pd`,
-successful attempt. The contract rejects a `*pd` read
+succeeds on the next attempt and that the access list is: snapshot,
+`*pe`, `*pd`, failed attempt (whose returned word is the
+re-observation), `*pe`, `*pd`, successful attempt. The contract rejects a `*pd` read
 on a failure without a matching snapshot step before it. On the
 target the two are two environment steps of the thread (5.2), the
 drain and the plain load of the word in the first, the locked
@@ -1300,7 +1349,7 @@ read after the caller's acquire fence still races. A test checks
 that case. Regressions cover the partial word's immediate mismatch
 (no `*pd` read); its matched-then-failed retry, as a scheduled
 target and source test in which another thread changes the object
-between the two steps (`*pe`, a snapshot, a `*pd` read, a failed
+between the two steps (a snapshot, `*pe`, a `*pd` read, a failed
 attempt, `*pe` again, and the failure), checking the access list;
 a misaligned mismatch on a 4-byte
 object at offset 1 of an 8-byte word (the partial-word path, so no
@@ -2103,6 +2152,19 @@ One requirement is new:
   the RMW cannot be inserted before the published 0 (3.4), so it reads
   0 or later and `x += 1` must not go `wrong`. This goes to the coordinator for the `atomics`
   PR.
+- **R13. `_Atomic` aggregates reach the helper contracts.** On the
+  `atomics` branch the sequential layer refuses atomic objects that
+  are not scalars (`atomicScalarOk`), so `objSize` cannot size their
+  storage, and a 16- or 24-byte `_Atomic struct` never reaches a
+  `libatomic` call. GCC's public `atomic_flag` is an atomic structure
+  too. So object layout and intake for `_Atomic` structures and unions
+  (sized as their non-atomic type, at least as aligned) are a
+  prerequisite of the aggregate tests of 8 and of the `atomic_flag`
+  tests through the public macros. Until R13 lands, the helper
+  contracts are tested on ordinary storage through the GNU builtins
+  (`__atomic_load(24, p, ...)` on a `char` buffer of the right size and
+  alignment), which reach the same entry points. This goes to the
+  coordinator for the `atomics` PR.
 
 ### 4.3 The TLS PR (slug `tls`), as it stands
 
@@ -2527,7 +2589,12 @@ Steps:
   live is the same on the target: the call stays pending on its
   thread while the handlers run, the other threads keep their steps,
   and `Event.exit` halts them all. Only when every handler has returned does the environment
-  perform `Event.exit 0 ops`, which halts. The `_Exit(7)` test (2.1)
+  perform `Event.exit s ops`, which halts, with `s` **the requested
+  status**: the argument of `exit`, the value `main` returned
+  (5.1.2.2.3, 7.22.4.4p5), or 0 when the last thread ended
+  (7.26.5.5p5: as if `exit(EXIT_SUCCESS)`). A test calls `exit(7)`
+  with a handler registered and another returns 7 from `main`, and both
+  check status 7 after the handlers ran. The `_Exit(7)` test (2.1)
   runs on both machines. A race-free program that
   registers a handler and ends its last thread with `thrd_exit` runs
   the handler on both sides. A test checks it (8). The environment is
@@ -2857,7 +2924,8 @@ but not `fsBase` or the TLS area, so without it even a single-threaded
 program could read through `%fs` a value other than the source's
 `Linked.mainTls` initialiser. It states that the initial thread's TLS
 area is mapped and writable, disjoint from the image, the stack and the
-guard, holds each thread-local symbol's initial image at its offset
+guard, lies below `Mem.addrBound` as a spawned thread's does (2.4),
+holds each thread-local symbol's initial image at its offset
 from `s₀`'s `fsBase`, at an address that satisfies the symbol's
 alignment, and is reserved for the thread's lifetime. **The TLS area
 is a concrete layout, `tls : Tso.TlsArea`**, passed both to the check
@@ -2866,7 +2934,8 @@ and to `Tso.init s₀ tls`, which reserves it for the later operations
 nor `s₀` holds the stack's and the guard's bounds. It is a
 loader assumption, listed in `docs/TRUST.md` with `Open.LinkLoaded`. A
 test checks that a TLS area with valid bytes and alignment that
-overlaps the supplied initial stack does not satisfy it. A
+overlaps the supplied initial stack does not satisfy it, and another
+that one above `Mem.addrBound` does not either. A
 test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
@@ -3106,7 +3175,8 @@ simulation proof, not of a particular pass:
   combination over the two threads. `r1 == r2 == 0` must never be
   observed. The same is done for message passing with release and
   acquire.
-- **Whole-object atomics through `libatomic`**: a structure of 16 or
+- **Whole-object atomics through `libatomic`** (needs R13, 4.2; until
+  then on ordinary storage through the GNU builtins): a structure of 16 or
   more bytes, `_Atomic` and not lock-free, with a writer that stores two
   distinct byte patterns alternately and a reader that loads it with the
   generic helper, on the source machine (by enumeration) and on the
