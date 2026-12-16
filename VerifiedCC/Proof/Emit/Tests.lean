@@ -603,4 +603,25 @@ def placeFn : Mx.Func where
 #guard (List.range 9).map (fun k => (place placeFn).loc (v k)) ==
   [.reg .rbp, .reg .r13, .reg .r14, .reg .r15, .spill 0, .spill 1, .spill 2, .reg .r12, .reg .rbx]
 
+/-! A back edge's span ends at its source. In `spanFn` (0 → 1 → 2, 2
+back to 1 or on to 4, 4 to itself or on to 3; reverse postorder
+0, 1, 2, 4, 3) the loop of `2 → 1` is blocks 1 and 2. Block 4, after
+that span, has depth 1 from its own self-loop only, and block 3, after
+both spans, depth 0: a count that never ended would give both 2. -/
+
+def spanFn : Mx.Func where
+  name := { name := "spanFn" }
+  sig := { params := [.int .b64 true], ret := none }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
+    (1, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨2, []⟩ ⟨2, []⟩ }),
+    (2, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨1, []⟩ ⟨4, []⟩ }),
+    (4, { params := [], body := [], term := .br .b64 .e (v 0) (.imm 0) ⟨4, []⟩ ⟨3, []⟩ }),
+    (3, { params := [], body := [], term := .ret none })]
+
+#guard Place.depths spanFn == [0, 1, 1, 1, 0]
+
 end VerifiedCC.Proof.Emit.Tests

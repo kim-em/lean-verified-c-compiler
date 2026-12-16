@@ -21,11 +21,16 @@ block's parameter, instruction operand or terminator operand) adds
 `8 ^ d`, where `d` approximates the loop depth of its block: the number
 of back edges whose span contains it, capped at `maxDepth`. The back
 edges are those of the depth-first walk liveness uses (`Mx.blockOrder`):
-an edge to a block at or before its source in reverse postorder, so the
-blocks' storage order plays no part. A back edge's span is the blocks
-from its target to its source in reverse postorder; this contains the
-loop's blocks of a reducible loop whose body is contiguous in that order,
-and may also contain blocks outside it. The function's parameters count once. Ties are broken by the
+an edge to a block at or before its source in reverse postorder. For the
+blocks reachable from the entry, storage order plays no part; the walk
+then starts again from each block not yet entered, in storage order, so
+the depths of unreachable blocks can depend on it. A back edge's span is
+the blocks from its target to its source in reverse postorder. A loop's
+blocks need not lie in that span: with edges `1 → 2`, `2 → 3`, `2 → 1`
+and `3 → 2`, the order can be `1, 2, 3`, and block 3, inside the loop of
+`2 → 1`, is outside its span (it still counts for `3 → 2`). Blocks
+outside a loop can also lie in a span. It is a heuristic: the weight
+only orders the colours. The function's parameters count once. Ties are broken by the
 colour, so the ranking is deterministic (PLAN.md, *Reproducibility*).
 The weight only orders the colours; no proof depends on it.
 -/

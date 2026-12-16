@@ -638,8 +638,10 @@ totality would have to prove unreachable, which is the same proof again.
    without a dominator tree, as the number of back edges of the
    depth-first walk liveness uses (`Mx.blockOrder`; an edge to a block at
    or before its source in reverse postorder, so storage order plays no
-   part) whose span in reverse postorder contains the block, capped at
-   6, computed in one sweep over the spans' endpoints; a function parameter
+   part for the blocks reachable from the entry) whose span in reverse
+   postorder contains the block, capped at 6, computed in one sweep over
+   the spans' endpoints. A span can miss some of a loop's blocks and
+   include blocks outside it (Place.lean's docstring has an example); a function parameter
    counts once; the spill slots are numbered by rank after the
    registers, so the frame has one slot per spilled colour. The weight
    only orders the colours, so the approximation costs registers, never

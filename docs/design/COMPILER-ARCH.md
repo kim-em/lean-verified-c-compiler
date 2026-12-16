@@ -519,12 +519,15 @@ the target of its simulation).
   the instruction's sequence, the callee-saved registers and the
   pending boundary crossings (`ctl`) are related as in the spike; index
   = Kraken instructions left in the current sequence.
-* **Statements** *(to prove)*: `Emit.correct`: if `emit` succeeds on
-  every unit, the objects link with foreign components into `L`, and
-  `LinkLoaded L st s₀`, then with `FL := Emit.layout L objs st`,
-  `FL.WF gs` and `Refines (Open.lts (L.toImage st) (sigsOf …)) (.wait s₀
-  []) (Mx.lts ms FL) (Mx.init FL (flatOf s₀))` for every valid
-  assignment; `Emit.data` (our data bytes are the `DataItem`s'
+* **Statements.** `Emit.correct` (`EmitCorrectStatement`,
+  Proof/Emit/Correct.lean; proved, `emitCorrect` in Proof/Emit/Gaps.lean):
+  for every assignment `al` valid for each function of the units, if
+  `emit` succeeds on every unit (`Mx.Ok`), the objects, placed at their
+  bases, link with foreign components into `L`, `Open.LinkLoaded L st F
+  s₀`, and the interface matches the units (`IfaceMx`), then
+  `Refines (Open.lts (Open.image L st F)) (Open.init s₀) (Mx.lts ms FL)
+  (Mx.init FL (flatOf s₀))` with `FL := Emit.layout L objs st`; the
+  layout's well-formedness is not part of it. `Emit.data` (our data bytes are the `DataItem`s'
   encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
   `Assignment.Valid (place f)` (`place_valid`).
 * **Totality.** `Emit.total'` (Proof/Emit/TotalText.lean): from the

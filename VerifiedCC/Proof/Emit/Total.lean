@@ -9,13 +9,13 @@ import VerifiedCC.Backend.X64
 
 `emit` fails exactly when the asm library's checker rejects the emitted
 program or the unit fails emission's checks (`unitChecks`; `emit_ok_iff`), and on success its artifact is the emitted
-program and model (`emit_ok_eq`). So `Emit.total` (COMPILER-ARCH.md,
-section 3.5) reduces to `emit_check`: the checker accepts
-`(emitUnit o u alloc).asm` for every `Mx.Ok` unit whose names satisfy
-the asm library's name rules. `emit_check` is owed: `Program.check` is
-written imperatively (hash maps, loops), and its proof waits for the
-asm library's specification of the checker (`docs/ASM.md`, *Checking*:
-"its correctness theorems are later work").
+program and model (`emit_ok_eq`). Totality therefore needs both: the
+checker's acceptance of `(emitUnit o u alloc).asm` and `unitChecks`,
+which can refuse a unit the checker accepts (seven parameters, say).
+`Emit.total'` (Proof/Emit/TotalText.lean; COMPILER-ARCH.md, section 3.5)
+states it with all its premises, from `checkSpec`
+(Proof/Asm/CheckSpec.lean), the checker's specification on emission's
+fragment, for every assignment.
 -/
 
 namespace VerifiedCC.Proof.Emit
