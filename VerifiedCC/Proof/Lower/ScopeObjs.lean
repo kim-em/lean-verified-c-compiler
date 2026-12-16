@@ -35,6 +35,7 @@ def ScopeObjs (m : Mem) (bs : List BlockId) : Prop := ∀ b ∈ bs, ∀ blk, m.b
 def StateObjs : State → Prop
   | .stmt _ k _ stk m | .expr _ _ k _ stk m | .ret _ k _ stk m => ScopeObjs m (k.scopes ++ stkScopes stk)
   | .wait stk m => ScopeObjs m (stkScopes stk)
+  | .emit _ s => StateObjs s
   | _ => True
 
 /-- Every block of `m'` that is not an object is one of `m`. -/

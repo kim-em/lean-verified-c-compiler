@@ -275,6 +275,12 @@ inductive State where
   /-- The program has trapped (`__builtin_trap()`): abnormal termination,
   observable as `Beh.trap`. -/
   | trapped
+  /-- Events of one evaluation step not yet in the trace, the first
+  first, before the state `s` the step reached (a volatile compound
+  assignment's read and write; docs/C-SEMANTICS.md, *Multi-event steps*).
+  `Step.emitCons` makes them one per step, so that every step still has
+  at most one event. -/
+  | emit (evs : List Event) (s : State)
 
 /-- Record an event in the history of the innermost pending external
 call, if any (for its contract), past the frames of internal calls above
@@ -1131,6 +1137,11 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+  -- Multi-event steps (docs/C-SEMANTICS.md, *Multi-event steps*).
+  /-- The next of the pending events of a step (`State.emit`). -/
+  | emitCons {ev evs s} : Step (.emit (ev :: evs) s) (some ev) (.emit evs s)
+  /-- Once they are all in the trace, the state the step reached. -/
+  | emitNil {s} : Step (.emit [] s) none s
 
 end Semantics
 

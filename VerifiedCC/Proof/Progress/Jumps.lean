@@ -66,6 +66,7 @@ def JInv : State → Prop
   | .expr _ c k _ stk _ => JC k.inBrk k.inLoop c ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, JF f
   | .wrong | .envWrong | .halted | .trapped => True
+  | .emit _ s => JInv s
 
 theorem jumps_null {brk lp : Bool} : Typed.jumps brk lp .null = true := by simp [Typed.jumps]
 
@@ -377,6 +378,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     · have := hj _ (List.mem_cons_self ..); exact this
     · exact hj f (List.mem_cons_of_mem _ hf)
   | envBad => trivial
+  | emitCons | emitNil => exact hj
 
 /-- Every state reachable from one satisfying both invariants satisfies
 them. -/
