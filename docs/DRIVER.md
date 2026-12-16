@@ -86,7 +86,11 @@ link). This is checked before any step runs, in every mode (`-c`, `-S`,
 What a build *reads* is protected the same way, not only its positional
 inputs: the files named by the words forwarded to the assembler and the
 linker (an assembler source given with `-Xassembler`, a version script,
-a linker script given with `-T`), `-include` and `-imacros` files, and,
+a linker script given with `-T`; only the operands of the options that
+read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
+a linker script named by a relative path also in each `-L` directory,
+where ld looks for it when it is not in the current directory),
+`-include` and `-imacros` files, and,
 when some file the build writes exists already (as in a rebuild), the
 files the host tools read for each input, found by running the reading
 part of each step on its own in a private directory: a `-M` pass of the
@@ -619,7 +623,17 @@ compiler, not the host gcc's under the same flags. `-ffreestanding`
 changes a standard macro (`__STDC_HOSTED__`, C17 6.10.8.1) that the
 frontend predefines as `1`, so it is refused with C input wherever the
 slice is checked (`-fsyntax-only`, `-c`, `-S`, linking); `-E` and
-assembly inputs keep it, through the host preprocessor. The GCC-specific
+assembly inputs keep it, through the host preprocessor. The frontend's
+preprocessor does not apply `-fmacro-prefix-map=` (nor that part of
+`-ffile-prefix-map=`) either, so C input is refused under one when its
+old prefix starts a file name that `__FILE__` or `__BASE_FILE__`
+expands to in the unit (a line marker's name that the preprocessed code
+also has as a string literal); a map that changes no expanded name, as
+of a build directory with sources named by relative paths, is accepted
+(issue #19). `-H` is refused under `-fsyntax-only`, which prints no
+include tree. An assembler option that prints and exits without
+assembling (`-Wa,--version`, `--help`, `--target-help`,
+`--dump-config`) is refused. The GCC-specific
 macros that reflect the host compiler's own code-generation state
 (`__OPTIMIZE__`, `__OPTIMIZE_SIZE__` and `__NO_INLINE__` under `-O…`,
 `__pie__`/`__PIE__` under `-fpie`, `__EXCEPTIONS` under `-fexceptions`,

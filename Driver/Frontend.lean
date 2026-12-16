@@ -469,6 +469,62 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
+/-- The old prefixes of the maps that GCC applies to the file names
+`__FILE__`, `__BASE_FILE__` and `__builtin_FILE ()` expand to: those of
+`-fmacro-prefix-map=OLD=NEW` and `-ffile-prefix-map=OLD=NEW` (GCC splits
+the operand at its first `=`), among the code-generation flags `maps`
+(`Codegen.prefixMaps`). `-fdebug-prefix-map` maps only debug
+information. -/
+def macroPrefixOlds (maps : Array String) : List String :=
+  maps.toList.filterMap fun a =>
+    let body := if a.startsWith "-fmacro-prefix-map=" then some (dropS a "-fmacro-prefix-map=".length)
+      else if a.startsWith "-ffile-prefix-map=" then some (dropS a "-ffile-prefix-map=".length) else none
+    body.map fun b => String.ofList (b.toList.takeWhile (· != '='))
+
+/-- The file name of a line marker `# N "name" ...` of preprocessed text,
+as written (escaped), with the name its escapes (`\\`, `\"` and octal
+`\ooo`, as GCC writes them) decode to. -/
+def lineMarkerName? (l : String) : Option (String × String) := do
+  let cs := l.toList
+  let cs ← match cs with | '#' :: ' ' :: r => some r | _ => none
+  let ds := cs.takeWhile Char.isDigit
+  guard !ds.isEmpty
+  let cs := cs.drop ds.length
+  let cs ← match cs with | ' ' :: '"' :: r => some r | _ => none
+  let rec go : List Char → List Char → List Char → Option (List Char × List Char)
+    | raw, acc, '"' :: _ => some (raw.reverse, acc.reverse)
+    | raw, acc, '\\' :: a :: b :: c :: r =>
+      if a.isDigit && b.isDigit && c.isDigit then
+        go (c :: b :: a :: '\\' :: raw) (Char.ofNat ((a.toNat - 48) * 64 + (b.toNat - 48) * 8 + (c.toNat - 48)) :: acc) r
+      else go (a :: '\\' :: raw) (a :: acc) (b :: c :: r)
+    | raw, acc, '\\' :: a :: r => go (a :: '\\' :: raw) (a :: acc) r
+    | raw, acc, c :: r => go (c :: raw) (c :: acc) r
+    | _, _, [] => none
+  (go [] [] cs).map fun (r, d) => (String.ofList r, String.ofList d)
+
+/-- The decoded file name of a line marker (`lineMarkerName?`). -/
+def lineMarkerFile? (l : String) : Option String := (lineMarkerName? l).map (·.2)
+
+/-- Issue #19: the first file name of a line marker of the preprocessed
+`text` (the names `__FILE__` and `__BASE_FILE__` can expand to) that one
+of `olds` (`macroPrefixOlds`) is a prefix of, with that prefix, if the
+text also has that name as a string literal outside the line markers
+(where one of them expanded to it). The frontend's preprocessor does not
+apply `-fmacro-prefix-map`/`-ffile-prefix-map`, so the driver refuses a
+unit where the map would change an expanded name, and accepts one where
+it changes none: a map of the build directory with the sources named by
+relative paths, or a unit whose code does not use the names (`assert`
+does). A literal equal to such a name that is not an expansion is
+refused too, conservatively. -/
+def prefixMapHit? (olds : List String) (text : String) : Option (String × String) :=
+  if olds.isEmpty then none else
+  let lines := text.splitOn "\n"
+  let code := lines.filter fun l => (lineMarkerName? l).isNone
+  lines.findSome? fun l => (lineMarkerName? l).bind fun (raw, f) =>
+    let lit := "\"" ++ raw ++ "\""
+    (olds.find? (f.startsWith ·)).bind fun o =>
+      if code.any (fun c => (c.splitOn lit).length > 1) then some (o, f) else none
+
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names. -/
 def depEnvVars : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
@@ -495,7 +551,7 @@ caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). -/
 def frontendSlice (fo : CFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
     IO (Except String Ast.Program) := do
   if let some v ← depEnvSet getEnv then
     return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
@@ -511,6 +567,10 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- remainders (`FoldedRem.foldedRemsIn`).
   let (pdiags, text?) ← preprocessFile checked fo' path
   if let some text := text? then
+    -- A file-name map the frontend's preprocessor would not apply
+    -- (`prefixMapHit?`, issue #19).
+    if let some (old, f) := prefixMapHit? macroMaps text then
+      return .error s!"lean-cc: {path}: -fmacro-prefix-map or -ffile-prefix-map with the prefix '{old}' would change the file name '{f}' that __FILE__ may expand to, and lean-c-frontend's preprocessor does not apply it; not supported with C input"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,

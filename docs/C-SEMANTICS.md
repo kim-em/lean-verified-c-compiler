@@ -1884,8 +1884,14 @@ type is compared by index too, and the link check does not refuse it (a
 prototype returning `enum e { A }` passes against a definition returning
 `enum d { B, C }` at the same index): the intake refuses it in a
 declaration the unit uses or defines, as an enumerated type is not a
-type of the slice; an unused declaration is not refused, and changes
-nothing, as every unit that uses or defines the symbol is. A caller
+type of the slice; an unused declaration is not refused, and admits no
+link C forbids, as every unit that uses or defines the symbol is. It can
+still make the link fail where C allows it (a restriction, issue #130):
+`tyCompatIn` relates an enumerated type to no integer type, so `enum e
+{ M = -1 }; enum e f(void);`, unused in one unit, refuses the link of
+another unit's `int f(void)` definition, although the frontend gives
+`enum e` the compatible type `int` (C17 6.7.2.2p4;
+`link_enum_signature_gap`). A caller
 with elaborated units that have not passed the intake (`Slice.check`)
 must not rely on the link check for them (issues #111, #121). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
@@ -2255,7 +2261,9 @@ that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units are
 compatible only with the same table index (TODO with the milestone-4
 type identity; the intake keeps them out, of structures and unions
-too), and unions of different units only with their members in the
+too), and with no integer type, even their compatible one (6.7.2.2p4),
+so an unused enumerated prototype can refuse a link C allows (issue
+#130), and unions of different units only with their members in the
 same order (*Type compatibility*); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does

@@ -53,6 +53,10 @@ structure Spec where
   arity : Arity
   /-- The operand is a file the tool writes. -/
   writes : Bool := false
+  /-- The operand is a file the tool reads (a linker script, a version
+  script), not a name of another kind (a symbol, an address, a library
+  to search for). Issue #19: `-Wl,-e,main -o main` names no file read. -/
+  reads : Bool := false
   /-- May the user forward it? (`-o` given to the assembler or linker
   behind gcc's back, for example, may not.) -/
   forward : Bool := true
@@ -257,6 +261,10 @@ def asListing (w : String) : Option Arg :=
 def asPre (w : String) (_ : List String) : Option (Except String (Arg × Nat)) :=
   (asListing w).map fun a => pure (a, 1)
 
+/-- The assembler's options that print and exit without assembling. -/
+def asInfoOnly : List String :=
+  ["help", "target-help", "version", "dump-config"].flatMap fun n => ["-" ++ n, "--" ++ n]
+
 /-- Read the words forwarded to the assembler (`-Wa,`, `-Xassembler`),
 with the argument each came from: a target switch (at an option position:
 an operand is not an option), a response file and any word the model does
@@ -269,7 +277,13 @@ def parseAsmForwarded (ws : List (String × String)) : Except String (List Arg) 
   let pre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
     if asmChangesTarget w then some (throw (rejectMsg (srcOf w) whyAbi)) else asPre w rest
   match parseArgs (asTable.filter (·.forward)) .refuse pre (ws.map (·.1)) with
-  | .ok as => pure as
+  | .ok as =>
+    -- Issue #19: these print and exit without assembling, so the build's
+    -- steps (and its pre-pass for the files the assembler reads) would not
+    -- produce the outputs they plan.
+    if let some (.opt s _ (w :: _)) := as.find? fun a => (asInfoOnly.contains (a.name?.getD "")) then
+      throw (rejectMsg (srcOf w) s!"'{s.name}' makes the assembler print and exit without assembling")
+    pure as
   | .error w =>
     if w.startsWith "lean-cc: " then throw w
     else throw s!"lean-cc: unsupported assembler option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
@@ -378,11 +392,30 @@ only (as `ldLongOperand2`: `-undefined-version` is `-u ndefined-version`;
 def ldLongFlags2 : List String :=
   ["map-whole-files", "ld-generated-unwind-info", "no-omagic", "undefined-version"]
 
+/-- GNU ld's options whose operand is a file it reads (`Spec.reads`): the
+linker scripts (`-T`, `--script`, `-dT`, `--default-script`, `-c`,
+`--mri-script`), `-R`/`--just-symbols` (a file of symbols; as a directory,
+an rpath, which reads nothing), and the version, dynamic, symbol-list,
+remapping, ordering and error-handling files. -/
+def ldReadOperands : List String :=
+  ["-T", "-R", "-c"] ++
+  (["script", "default-script", "dT", "just-symbols", "remap-inputs-file", "retain-symbols-file",
+    "section-ordering-file", "version-script", "dynamic-list", "error-handling-script"].flatMap
+    fun n => ["-" ++ n, "--" ++ n]) ++
+  ["--mri-script", "--export-dynamic-symbol-list"]
+
+/-- GNU ld's options whose operand names a linker script that ld looks
+for in the `-L` directories when it is not in the current directory
+(`-T`, `--script`, `-dT`, `--default-script`). -/
+def ldScriptOperands : List String := ["-T", "-script", "--script", "-dT", "--dT", "-default-script", "--default-script"]
+
 /-- GNU ld's table. The output (`-o`, `--output`), the plugin and its
 options come from gcc only. ld's options beginning with `o` have two
 dashes only (`-omagic` is `-o magic`). Each entry is checked against the
-host's linker by `tests/driver/tooltables.sh`. -/
-def ldTable : List Spec :=
+host's linker by `tests/driver/tooltables.sh`. The options of
+`ldReadOperands` read their operand (`Spec.reads`). -/
+def ldTable : List Spec := ldTableAll.map fun s => { s with reads := ldReadOperands.contains s.name }
+where ldTableAll : List Spec :=
   let writes : List (String × String) :=
     [("Map", "map"), ("dependency-file", "deps"), ("out-implib", "implib")]
   let fwd (n : String) := n != "plugin" && n != "plugin-opt"

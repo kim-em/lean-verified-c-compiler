@@ -747,6 +747,26 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   || fail "-ffreestanding -fhosted"
 same_as_gcc "-E -ffreestanding (the host preprocessor's __STDC_HOSTED__)" -E -ffreestanding fs.c
 rm -f "$tmpl/fs.c"
+# Issue #19: the frontend's preprocessor does not apply the macro prefix
+# maps, so C whose __FILE__ names a mapped file is refused; a map that
+# changes no file name of the unit is accepted. -H prints no include tree
+# under -fsyntax-only, so it is refused there.
+printf 'int f(void) { return sizeof __FILE__; }\n' > "$tmpl/pm.c"
+printf 'int y;\n' > "$tmpl/pu.c"
+refused_with "-fmacro-prefix-map applying to the source" "__FILE__ may expand to" -fsyntax-only -fmacro-prefix-map="$work"=/src "$work/pm.c"
+refused_with "-ffile-prefix-map applying to the source" "__FILE__ may expand to" -c -ffile-prefix-map="$work"=/src "$work/pm.c" -o pm.o
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -c -ffile-prefix-map="$work"=/src pm.c -o pm.o) && pass "-ffile-prefix-map changing no name: compiled" \
+  || fail "-ffile-prefix-map changing no name"
+(cd "$work" && "$cc" -c -ffile-prefix-map="$work"=/src "$work/pu.c" -o pu.o) && pass "-ffile-prefix-map of a unit not using __FILE__: compiled" \
+  || fail "-ffile-prefix-map of a unit not using __FILE__"
+refused_with "-fsyntax-only -H" "'-H' is not supported with -fsyntax-only" -fsyntax-only -H pm.c
+rm -f "$tmpl/pm.c" "$tmpl/pu.c"
+# Issue #19: a symbol operand names no file read: the output 'main' may
+# exist already.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -o f && "$cc" -nostdlib -Wl,-e,f f.s -o f) \
+  && pass "-Wl,-e,f -o f rebuilt" || fail "-Wl,-e,f -o f rebuilt"
 # Files the host tools read count as inputs: a header, an assembler
 # source given with -Xassembler, a file an assembly input .includes.
 printf '#include "a.i"\nint y;\n' > "$tmpl/a.c"; printf 'int x;\n' > "$tmpl/a.i"

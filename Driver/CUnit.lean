@@ -117,7 +117,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
-  match ← frontendSlice fo path with
+  match ← frontendSlice fo path (macroMaps := macroPrefixOlds o.codegen.prefixMaps) with
   | .error e => return .error e
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) p).map (p, ·)
 

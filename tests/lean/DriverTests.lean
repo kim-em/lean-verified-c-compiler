@@ -1598,6 +1598,8 @@ theorem link_align_c17_gap : True := by
     let r := ([decl, alignArrDef].mapM (elabUnitIn? ⟨.c17, false⟩)).map fun ps =>
       (ps.all fun p => (VerifiedCC.Frontend.Slice.check p).isEmpty, (CLinkCheck.problem ps).isNone)
     expectEq r (some (true, true))
+    -- Issue #130: the declaration is used, so the intake checks it.
+    expectEq ((elabUnitIn? ⟨.c17, false⟩ decl).map fun p => (VerifiedCC.C.usedSyms p).contains "a") (some true)
   trivial
 
 /-- Issue #121: `coreProblem` names the link's own target, not a fixed
@@ -1740,25 +1742,51 @@ keeps it out of the driver's links. -/
 def enumRetCall : String := "enum e { A }; enum e f(void); int main(void) { return f(); }"
 def enumRetDef : String := "enum d { B, C }; enum d f(void) { return C; }"
 
-/-- The intake's refusals of `u`, as (id, message). -/
-def sliceMsgs? (u : String) : Option (List (String × String)) :=
-  (elabUnit? u).map fun p => (VerifiedCC.Frontend.Slice.check p).toList.map fun r => (r.id, r.message)
-
-/-- Whether some refusal of `u` has the id `id` and a message starting
-with `pre`. -/
-def refusedWith? (u id pre : String) : Option Bool :=
-  (sliceMsgs? u).map (·.any fun (i, m) => i == id && m.startsWith pre)
+/-- The ids of the intake's refusals of `u`. -/
+def sliceIds? (u : String) : Option (List String) :=
+  (elabUnit? u).map fun p => (VerifiedCC.Frontend.Slice.check p).toList.map (·.id)
 
 theorem link_enum_signature_gap : True := by
   run_tac expectEq (wfLinks? [enumRetCall, enumRetDef]) (some (true, true))
   -- Issue #121: the refusals for the enumerated types themselves, not
   -- only the id, which `return C;` (a conversion of an enumerated
-  -- value) also produces: the call's type, and `f`'s result type.
-  run_tac expectEq (refusedWith? enumRetCall "slice.type" "a call has type 'an enumerated type'") (some true)
-  run_tac expectEq (refusedWith? enumRetDef "slice.type" "the result of 'f' has type 'an enumerated type'") (some true)
+  -- value) also produces. Issue #130: each fixture has one enumerated
+  -- type and nothing else to refuse, so one refusal each, by id: the
+  -- call's type (discarded, so no value is converted), and `f`'s result
+  -- type (a body that never returns).
+  run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { (void)f(); return 0; }") (some ["slice.type"])
+  run_tac expectEq (sliceIds? "enum d { B, C }; enum d f(void) { for (;;) ; }") (some ["slice.type"])
   -- Unused, the prototype is not refused: it is left to the link check,
   -- and the definition it links with is refused.
-  run_tac expectEq (sliceMsgs? "enum e { A }; enum e f(void); int main(void) { return 0; }") (some [])
+  run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { return 0; }") (some [])
+  -- Issue #130: such an unused prototype still takes part in the
+  -- compatibility check, which relates no enumerated type to an integer
+  -- type, so it refuses a link C allows (6.7.2.2p4: `enum e` is
+  -- compatible with `int` here), a documented restriction.
+  run_tac expectEq (links? ["enum e { M = -1 }; enum e f(void); int main(void) { return 0; }", "int f(void) { return 0; }"]) (some false)
+  trivial
+
+/-- Issue #19: `-fmacro-prefix-map` and `-ffile-prefix-map` (not
+`-fdebug-prefix-map`) map the names `__FILE__` expands to, which the
+frontend's preprocessor would not; the driver refuses a unit only where
+an old prefix starts the file name of one of its line markers. -/
+def prefixText : String :=
+  "# 0 \"m.c\"\n# 0 \"<built-in>\"\n# 1 \"/usr/include/stdio.h\" 1 3 4\nchar *h = \"/usr/include/stdio.h\";\n# 2 \"m.c\" 2\nchar *f = \"m.c\";\n"
+/-- `prefixText` without the expansions of `__FILE__`. -/
+def prefixTextUnused : String :=
+  "# 0 \"m.c\"\n# 0 \"<built-in>\"\n# 1 \"/usr/include/stdio.h\" 1 3 4\nint x;\n# 2 \"m.c\" 2\nchar *f = \"m\";\n"
+
+theorem prefix_map_hits : True := by
+  run_tac expectEq (macroPrefixOlds #["-fmacro-prefix-map=/a=/b", "-fdebug-prefix-map=/c=/d", "-ffile-prefix-map=/e=f=g", "-ffile-prefix-map==x"]) ["/a", "/e", ""]
+  run_tac expectEq (lineMarkerFile? "# 12 \"/w/s p\\\\x\\\"q\\101.c\" 1 3") (some "/w/s p\\x\"qA.c")
+  run_tac expectEq (lineMarkerFile? "#pragma once") none
+  run_tac expectEq (lineMarkerFile? "# 3") none
+  run_tac expectEq (prefixMapHit? ["/build"] prefixText) none
+  run_tac expectEq (prefixMapHit? [] prefixText) none
+  run_tac expectEq (prefixMapHit? ["/build", "/usr/"] prefixText) (some ("/usr/", "/usr/include/stdio.h"))
+  run_tac expectEq (prefixMapHit? ["m"] prefixText) (some ("m", "m.c"))
+  run_tac expectEq (prefixMapHit? ["/usr/", "m"] prefixTextUnused) none
+  run_tac expectEq (prefixMapHit? ["/w"] "# 1 \"/w/a\\\"b.c\"\nchar *s = \"/w/a\\\"b.c\";\n") (some ("/w", "/w/a\"b.c"))
   trivial
 
 /-! Separate links (#57): a unit record reads back as written

@@ -269,12 +269,27 @@ file name of `a.out` without its suffix), as for `a.c` alone. (`-M` and
 def linkAuxDefault (o : Options) (i : Input) : String :=
   if o.inputs.size == 1 && stem i.path == "a" then "a" else "a-" ++ stem i.path
 
+/-- A path's last component. -/
+def fileNameOf (p : String) : String := (System.FilePath.mk p).fileName.getD p
+
+/-- `p` with the suffix of its file name replaced by `.d`, as GCC names a
+dependency file after `-o`: the suffix starts at the file name's last
+`.`, which may be its first character (issue #19: `-o .out` gives `.d`,
+`-o dir/.out` gives `dir/.d`, where `withExt` would keep the name of a
+hidden file whole). -/
+def depWithExt (p : String) : String :=
+  let name := fileNameOf p
+  let dir := (p.dropEnd name.length).toString
+  match (name.splitOn ".").dropLast with
+  | [] => p ++ ".d"
+  | parts => dir ++ ".".intercalate parts ++ ".d"
+
 /-- The dependency file GCC names for an input when the user names none:
-`OUT.d` with `-o OUT`, else `STEM.d`, or when linking `a-STEM.d`
-(`linkAuxDefault`). -/
+`OUT.d` with `-o OUT` (`depWithExt`), else `STEM.d`, or when linking
+`a-STEM.d` (`linkAuxDefault`). -/
 def depFileDefault (o : Options) (i : Input) : String :=
   match o.output with
-  | some out => withExt out "d"
+  | some out => depWithExt out
   | none => if o.mode == .link then linkAuxDefault o i ++ ".d" else s!"{stem i.path}.d"
 
 /-- The dependency file of compiled C: the user's last direct `-MF`, else
@@ -302,9 +317,6 @@ through `-Wp,`/`-Xpreprocessor`, is kept. -/
 def depDefaults (o : Options) (i : Input) : Array String :=
   if !hasDepFile o then #[] else
     (if userDepOpt o "-MF" then #[] else #["-MF", depFileDefault o i]) ++ depTargetDefault o i
-
-/-- A path's last component. -/
-def fileNameOf (p : String) : String := (System.FilePath.mk p).fileName.getD p
 
 /-- `p` without a final `.exe`, the only suffix GCC 11 removes from a
 link output to name the auxiliary files. -/
@@ -772,21 +784,35 @@ def asReadWords (o : Options) : Array String :=
     | .operand _ => true).toArray.flatMap fun a => a.words.toArray.flatMap (#["-Xassembler", ·])
 
 /-- Files named by the words forwarded to the assembler and the linker
-(their inputs, and the operands of their options that do not write, such
-as a linker script or a version script), and by `-T`, `-include` and
-`-imacros`: all are files a host tool may read. (Names that are not
-files, such as a symbol, are dropped when they do not exist.) -/
+(their inputs, and the operands of their options that read a file,
+`Spec.reads`, such as a linker script or a version script, but not a
+symbol: issue #19, `-Wl,-e,main -o main`), and by `-T`, `-include` and
+`-imacros`: all are files a host tool may read. A linker script named by
+a relative path is also listed in each `-L` directory (the driver's and
+the linker's), where ld looks for it when it is not in the current
+directory (issue #19: `-Lscripts -T layout.ld`). Names that do not exist
+are dropped. -/
 def forwardedReads (o : Options) : List String :=
   let fromArgs (as : List Arg) : List String := as.filterMap fun
-    | .opt s (some v) _ => if s.writes then none else some v
+    | .opt s (some v) _ => if s.reads && !s.writes then some v else none
     | .opt _ none _ => none
     | .operand w => some w
   let asm := fromArgs ((parseAsmForwarded (asmWordsSrc o.asmArgs)).toOption.getD [])
-  let ld := fromArgs ((parseLdForwarded (linkerWords o.items)).toOption.getD [])
+  let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  let ld := fromArgs ldArgs
   let after (flag : String) (l : List String) : List String :=
     (l.zip (l.drop 1)).filterMap fun (a, v) => if a == flag then some v else none
   let items := o.items.toList.filterMap fun | .arg a => some a | .input _ => none
-  asm ++ ld ++ after "-T" items ++ after "-include" o.cppArgs.toList ++ after "-imacros" o.cppArgs.toList
+  let scripts := after "-T" items ++ ldArgs.filterMap fun
+    | .opt s (some v) _ => if ldScriptOperands.contains s.name then some v else none
+    | _ => none
+  let libDirs := items.filterMap (fun a => if a.startsWith "-L" && a.length > 2 then some (a.drop 2).toString else none) ++
+    ldArgs.filterMap fun
+      | .opt s (some v) _ => if s.name == "-L" || s.name == "--library-path" then some v else none
+      | _ => none
+  let searched := (scripts.filter fun f => !(System.FilePath.mk f).isAbsolute).flatMap fun (f : String) =>
+    libDirs.map fun d => (System.FilePath.mk d / System.FilePath.mk f).toString
+  asm ++ ld ++ after "-T" items ++ searched ++ after "-include" o.cppArgs.toList ++ after "-imacros" o.cppArgs.toList
 
 /-- Run a pre-pass command, failing with its diagnostics. -/
 def runPrePass (what : String) (args : Array String) : IO Unit := do

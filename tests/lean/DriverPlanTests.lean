@@ -238,6 +238,14 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard withExt "sub/x.o" "d" == "sub/x.d"
 #guard withExt "prog" "d" == "prog.d"
 #guard withExt "a.b/prog" "d" == "a.b/prog.d"
+-- Issue #19: a dependency file after `-o` drops the suffix from the last
+-- `.` of the file name, the first character of a hidden file's included.
+#guard depWithExt ".out" == ".d"
+#guard depWithExt "sub/.out" == "sub/.d"
+#guard depWithExt "a.b/prog" == "a.b/prog.d"
+#guard depWithExt "x.tar.gz" == "x.tar.d"
+#guard depWithExt "sub/x.o" == "sub/x.d"
+#guard (ok ["-E", "-MD", "x.c", "-o", ".out"]).map (depFileDefault · ⟨"x.c", .c⟩) == some ".d"
 #guard dropExt "sub/y.o" == "sub/y"
 #guard dropExt "a.b/y" == "a.b/y"
 #guard quoteWord "a \"b\"\\" == "\"a \\\"b\\\"\\\\\""
@@ -509,3 +517,20 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- Files named by forwarded assembler and linker words are read.
 #guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
     "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]
+-- Issue #19: an operand that names no file (a symbol) is not listed, so
+-- `-Wl,-e,main -o main` can be rebuilt; a linker script given by a
+-- relative path is also listed in each -L directory, the driver's and the
+-- linker's, where ld looks for it.
+#guard (ok ["-Wl,-e,main", "a.o", "-o", "main"]).map forwardedReads == some ["a.o"]
+#guard (ok ["-Wl,--entry=main,--defsym=x=1,-u,y", "a.o"]).map forwardedReads == some ["a.o"]
+#guard (ok ["-Lscripts", "-T", "layout.ld", "a.o"]).map forwardedReads ==
+  some ["a.o", "layout.ld", "scripts/layout.ld"]
+#guard (ok ["-L", "s", "-Wl,-L,t,--script=l.ld", "-T", "/abs/m.ld", "a.o"]).map forwardedReads ==
+  some ["l.ld", "a.o", "/abs/m.ld", "s/l.ld", "t/l.ld"]
+#guard (ok ["-Wl,--dynamic-list=d.lst,-R,syms.o,--library-path=q", "-Wl,-dT,x.ld", "a.o"]).map forwardedReads ==
+  some ["d.lst", "syms.o", "x.ld", "a.o", "q/x.ld"]
+-- Issue #19: an assembler option that prints and exits is refused.
+#guard rejected ["-c", "-Wa,--version", "a.s"]
+#guard rejected ["-c", "-Xassembler", "-help", "a.s"]
+#guard rejected ["-c", "-Wa,--dump-config", "a.s"]
+#guard (msg ["-c", "-Wa,--target-help", "a.s"]).startsWith "lean-cc: '-Wa,--target-help' is not supported"
