@@ -21,6 +21,9 @@ fail() { fails=$((fails+1)); echo "FAIL bench: $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# running PID: the process exists and is not a zombie (killed but not
+# yet reaped, as under an init that reaps orphans late).
+running() { local st; st=$(cat "/proc/$1/stat" 2> /dev/null) || return 1; st=${st##*) }; [ "${st%% *}" != Z ]; }
 py() { python3 -I "$@"; }
 json_has() { # file python-expression-over-d
   py -c 'import json,sys
@@ -663,6 +666,14 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/incl0.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'missing include' < "$cb/incl0.err" \
     && pass "codegen-baseline: a missing include fails the file even when the compiler exits 0" \
     || fail "codegen-baseline accepted a missing include with exit 0 (rc=$rc)"
+  # A compiler that exits 0 with a valid object but says it could not
+  # write the time report: the row fails and keeps the driver's reason.
+  stub norep "echo \"lean-cc: \$r: the time report is not written: permission denied\" >&2; cp '$cb/tiny.o' \"\$o\""
+  rc=0; cbrun norep --seeds 0 --reps 1 --out "$cb/norep.tsv" 2> "$cb/norep.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/norep.tsv" | sed '1d;$d' | sort -u)" = failed ] \
+    && has 'the time report is not written: permission denied' < "$cb/norep.err" \
+    && pass "codegen-baseline: a missing time report fails the row and keeps the driver's reason" \
+    || fail "codegen-baseline lost the driver's reason for a missing time report (rc=$rc)"
   # A compiler that hangs on one source (the first, tests/a.c) is killed,
   # with its process group, and the run goes on to the next.
   rm -f "$cb/hang.pid"
@@ -671,7 +682,7 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   cbrun hang --seeds 0 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 30 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
     && grep -q $'^tests/a.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/sub/b.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
-    && [ -s "$cb/hang.pid" ] && ! kill -0 "$(cat "$cb/hang.pid")" 2> /dev/null \
+    && [ -s "$cb/hang.pid" ] && ! running "$(cat "$cb/hang.pid")" \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
   # Interrupted like Ctrl-C (SIGINT to the run's process group) while a
@@ -699,10 +710,14 @@ try:
     s.wait(timeout=20)
 except subprocess.TimeoutExpired:
     os.killpg(s.pid, signal.SIGKILL); sys.exit("the run did not stop")
-for _ in range(100):
+def running(pid):  # a zombie (killed, not yet reaped) is not running
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+for _ in range(100):
+    if not running(pid):
         sys.exit(0)
     time.sleep(0.05)
 os.kill(pid, signal.SIGKILL)

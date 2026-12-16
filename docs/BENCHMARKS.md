@@ -431,9 +431,11 @@ outcome, a source crafted so that a diagnostic's text or file name
 reads like one of the driver's bug, panic or rejection lines, or a
 malformed object that `ld -r` accepts. The cases listed above that go
 beyond that assumption are kept, but no more are sought. Signal and
-interrupt robustness covers SIGINT and SIGTERM (and SIGHUP) to the
-script's process group or to the script alone; other ways of stopping
-the run are out of scope.
+interrupt robustness covers SIGINT and SIGTERM to the script's process
+group only; other ways of stopping the run are out of scope (a SIGTERM
+or SIGHUP to the script alone is forwarded as well). A run started in
+the background by a non-interactive shell inherits SIGINT ignored,
+which bash cannot trap: stop such a run with SIGTERM.
 
 The baseline, at the base of the milestone-7 series (origin/main
 `8460710b`), is `bench/results/codegen-baseline.tsv`, measured on the

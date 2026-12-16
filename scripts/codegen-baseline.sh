@@ -65,8 +65,11 @@
 # panic or rejection lines, or a malformed object that `ld -r` accepts;
 # the cases above that go beyond that assumption are kept, but more are
 # not sought. Signal and interrupt robustness covers SIGINT and SIGTERM
-# (and SIGHUP) to the script's process group or to the script alone;
-# other ways of stopping the run are out of scope.
+# to the script's process group only; other ways of stopping the run are
+# out of scope (a SIGTERM or SIGHUP to the script alone is forwarded as
+# well). A run started in the background by a non-interactive shell
+# inherits SIGINT ignored, which bash cannot trap: stop such a run with
+# SIGTERM.
 set -euo pipefail
 unset CDPATH   # `cd` would print the directory it found through CDPATH
 
@@ -119,10 +122,16 @@ trap 'rm -rf "$work"' EXIT
 # background, so that a signal to this script alone runs the trap at
 # once rather than after the compilation; the trap forwards it as
 # SIGTERM to the runner, which kills the compiler's process group, and
-# exits with the signal's status.
+# exits with the signal's status. A signal that arrives while the
+# runner is being launched, before its PID is known, is held (`pending`)
+# and acted on as soon as `runner` is set.
 runner=
+launching=
+pending=
 cancel() {
-  if [ -n "$runner" ]; then kill -TERM "$runner" 2> /dev/null || true; wait "$runner" 2> /dev/null || true; fi
+  if [ -n "$runner" ]; then kill -TERM "$runner" 2> /dev/null || true; wait "$runner" 2> /dev/null || true
+  elif [ -n "$launching" ]; then pending=$1; return 0
+  fi
   exit "$1"
 }
 trap 'cancel 129' HUP
@@ -322,9 +331,12 @@ while IFS= read -r f; do
     rm -f "$obj" "$rep"
     rc=0
     rm -f "$work/timedout"
+    launching=1
     python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$work/timedout" "$timeout" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" &
     runner=$!
+    launching=
+    if [ -n "$pending" ]; then cancel "$pending"; fi
     wait "$runner" || rc=$?
     runner=
     D="$diagline" awk '/^((INTERNAL )?PANIC at |uncaught exception)/ && $0 !~ ENVIRON["D"] && n < 5 { print; n++ }' \
@@ -369,7 +381,8 @@ while IFS= read -r f; do
       fi
       text=${t:-0}
       if ! python3 -I "$work/report.py" "$rep" >> "$work/cu" 2> "$work/perr"; then
-        fail "$(cat "$work/perr")"; break
+        # The driver says why when it could not write the report.
+        fail "$(cat "$work/perr")"; tail -n 20 "$work/err" >> "$work/failures"; break
       fi
       cat "$work/ns" >> "$work/wall"
     fi
