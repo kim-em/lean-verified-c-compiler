@@ -205,6 +205,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | member => exact funBack_commitAdd _ _ _
   | ptrDiff _ hs => exact funBack_sameObj hs
   | assign _ _ _ hs _ => exact funBack_store hs
+  | overflow _ _ _ _ hs => exact funBack_store hs
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))

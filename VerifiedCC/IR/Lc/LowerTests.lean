@@ -585,7 +585,9 @@ theorem lower_fnptr_ret :
 The byte swaps and bit counts are in the slice, each lowered to one `set`
 of a tree of `unsigned long` operations (`Compile.BitOps`); so is
 `__builtin_unreachable`, lowered to no code (C's node has no step: it is
-undefined). `__builtin_expect`, `__builtin_constant_p` and offsetof are
+undefined); so are `__builtin_add_overflow` and `__builtin_sub_overflow`,
+lowered to eleven `set`s of two-word `unsigned long` arithmetic and the
+store (`Compile.Overflow`). `__builtin_expect`, `__builtin_constant_p` and offsetof are
 elaborated away by the frontend. The other builtins are rejected. -/
 
 #guard bodyTags "int f(unsigned x) { return __builtin_popcount(x); }" "f" =
@@ -600,7 +602,15 @@ elaborated away by the frontend. The other builtins are rejected. -/
 #guard bodyTags "void f(int x) { if (x) __builtin_trap(); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "trap", "else", "fi", "end"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = ["slice.expr"]
-#guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = ["slice.expr"]
+#guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
+#guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
+  ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv", "set VerifiedCC.IR.IntBin.sub", "set conv",
+   "set VerifiedCC.IR.IntBin.sub", "set VerifiedCC.IR.IntBin.add", "set conv", "set VerifiedCC.IR.IntBin.add",
+   "set conv", "set conv", "set VerifiedCC.IR.IntBin.sub", "set conv",
+   "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv", "ret value", "end"]
+#guard rejections "int f(long a, unsigned char b) { short r; return __builtin_sub_overflow(a, b, &r); }" = []
+#guard rejections "int f(int a, int b) { int r; return __builtin_mul_overflow(a, b, &r); }" = ["slice.expr"]
 #guard (rejections "int f(double x) { return __builtin_fabs(x) > 1; }").contains "slice.expr"
 
 /-- `unsigned int`. -/
@@ -627,6 +637,45 @@ theorem typed_bit_builtins :
     ((typed (bi (.ctz 32) #[uZero] uintTy), typed (bi (.bswap 16) #[uZero] uintTy),
         (typed (bi .trap #[] intT))) = (false, false, false)) ∧
     (typed (bi .trap #[] voidTy) = true) := by
+  decide
+
+/-- `_Bool`. -/
+def boolT : Ast.QualType := .mk (.int .bool) {} none
+
+-- An overflow-checking addition or subtraction of two integers into `*p`,
+-- `p` a pointer to `int`, of type `_Bool`, is `Typed`; a multiplication
+-- (not lowered yet), another result type, or an integer for `p` is not.
+theorem typed_overflow_builtins :
+    ((typed (bi (.overflow .add) #[iZero, uZero, readP] boolT), (typed (bi (.overflow .sub) #[uZero, iZero, readP] boolT))) =
+      (true, true)) ∧
+    ((typed (bi (.overflow .mul) #[iZero, iZero, readP] boolT), typed (bi (.overflow .add) #[iZero, iZero, readP] intT),
+        (typed (bi (.overflow .add) #[iZero, iZero, iZero] boolT))) = (false, false, false)) := by
+  decide
+
+/-- `_Bool *` and `volatile int *`. -/
+def boolPtrTy : Ast.QualType := .mk (.pointer boolT) {} none
+def vintPtrTy : Ast.QualType := .mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none
+
+/-- A function whose objects are `p` (`int *`), `bp` (`_Bool *`) and `vp`
+(`volatile int *`). -/
+def ctxOvf : Frontend.Typed.Ctx :=
+  { P := default, vars := [{ name := "p", type := intPtrTy, align := 8, loc := pos0 },
+    { name := "bp", type := boolPtrTy, align := 8, loc := pos0 },
+    { name := "vp", type := vintPtrTy, align := 8, loc := pos0 }] }
+
+/-- The value of the pointer `x` of type `t`. -/
+def readQ (x : String) (t : Ast.QualType) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue pos0)) t .rvalue pos0
+
+-- The object of an overflow-checking builtin is of an unqualified
+-- integer type of the slice other than `_Bool`: `int *` is `Typed`, but
+-- `_Bool *` (which GCC also refuses) and `volatile int *` (which GCC
+-- accepts, but whose store would be a volatile access) are not.
+theorem typed_overflow_targets :
+    ((Frontend.Typed.expr ctxOvf (bi (.overflow .add) #[iZero, iZero, readQ "p" intPtrTy] boolT)),
+      (Frontend.Typed.expr ctxOvf (bi (.overflow .add) #[iZero, iZero, readQ "bp" boolPtrTy] boolT)),
+      (Frontend.Typed.expr ctxOvf (bi (.overflow .sub) #[iZero, iZero, readQ "vp" vintPtrTy] boolT))) =
+      (true, false, false) := by
   decide
 
 /-! ### `__builtin_trap()`
@@ -670,6 +719,49 @@ def bitVals : List (Option Int) :=
 theorem lower_bit_values :
     bitVals = [some 31, some 3, some 63, some 3, some 63, some 0, some 13, some 64, some 0x3412, some 0x78563412,
       some 0x0807060504030201] := by
+  decide +kernel
+
+/-! ### The lowered overflow-checking builtins
+
+The stored value and the result of the lowered `set`s
+(`Compile.Overflow.sets`) on constant operands, run in turn from
+temporary 0: at each width and signedness of the object, across the
+64-bit cases that need the high word. -/
+
+/-- Run `x := e` for each `⟨t, e⟩`, into the temporaries from `n`. -/
+def runSets : Nat → List AExpr → Cfg.Temps → Option Cfg.Temps
+  | _, [], ρ => some ρ
+  | n, ⟨t, e⟩ :: es, ρ => (e.eval X0 ρ).bind fun v => runSets (n + 1) es (ρ.set ⟨t, ⟨n⟩⟩ v)
+
+/-- The stored value and the result of `o` on `x` and `y` into `.int wk sk`. -/
+def ovfRun (o : Ast.OverflowOp) {wa : Bits} (sa : Bool) (x : BitVec wa.n) {wb : Bits} (sb : Bool) (y : BitVec wb.n)
+    (wk : Bits) (sk : Bool) : Option (Int × Int) :=
+  match Overflow.sets o (Expr.const (s := sa) x) (Expr.const (s := sb) y) wk sk 0 with
+  | some es => match runSets 0 es Cfg.Temps.init with
+    | some ρ => match ρ ⟨.int wk sk, ⟨7⟩⟩, ρ ⟨.int .b8 false, ⟨10⟩⟩ with
+      | .int r, .int f => some (r, f)
+      | _, _ => none
+    | none => none
+  | none => none
+
+theorem lower_ovf_values :
+    [ovfRun .add (wa := .b32) true 0x7fffffff (wb := .b32) true 1 .b32 true,
+      ovfRun .add (wa := .b32) true 5 (wb := .b32) true 1 .b32 true,
+      ovfRun .sub (wa := .b32) false 0 (wb := .b32) false 1 .b32 false,
+      ovfRun .sub (wa := .b32) true 1 (wb := .b32) true 2 .b32 false,
+      ovfRun .add (wa := .b64) false (2 ^ 64 - 1) (wb := .b64) false (2 ^ 64 - 1) .b64 false,
+      ovfRun .add (wa := .b64) false (2 ^ 64 - 1) (wb := .b64) true (2 ^ 64 - 1) .b64 false,
+      ovfRun .add (wa := .b64) false (2 ^ 64 - 1) (wb := .b64) true (2 ^ 63) .b64 true,
+      ovfRun .add (wa := .b64) false (2 ^ 64 - 1) (wb := .b32) false 0 .b64 true,
+      ovfRun .sub (wa := .b64) true (2 ^ 63) (wb := .b64) false (2 ^ 64 - 1) .b64 false,
+      ovfRun .sub (wa := .b64) true (2 ^ 63) (wb := .b64) true (2 ^ 63) .b64 false,
+      ovfRun .sub (wa := .b64) true 1 (wb := .b64) false (2 ^ 64 - 1) .b64 true,
+      ovfRun .add (wa := .b32) true 32767 (wb := .b32) true 1 .b16 true,
+      ovfRun .add (wa := .b32) true 250 (wb := .b32) true 6 .b8 false,
+      ovfRun .sub (wa := .b32) true 255 (wb := .b32) true 0 .b8 false] =
+    [some (-2147483648, 1), some (6, 0), some (4294967295, 1), some (4294967295, 1),
+      some (2 ^ 64 - 2, 1), some (2 ^ 64 - 2, 0), some (2 ^ 63 - 1, 0), some (-1, 1),
+      some (2 ^ 63 + 1, 1), some (0, 0), some (2, 1), some (-32768, 1), some (0, 1), some (255, 0)] := by
   decide +kernel
 
 /-! ### Loops, `break` and `continue` (`Typed`)

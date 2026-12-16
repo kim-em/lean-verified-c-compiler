@@ -285,6 +285,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
         ((enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm).2 hn)).wrongs
   | cond hc => cases hc <;> exact hcomb.elim
   | ptrConv hc => cases hc <;> exact hcomb.elim
+  | ovf hc => cases hc <;> exact hcomb.elim
   | _ => exact hcomb.elim
 
 end

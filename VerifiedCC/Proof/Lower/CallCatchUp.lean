@@ -29,6 +29,16 @@ open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
+/-- The code of an overflow-checking builtin starts with a `set` or its store. -/
+theorem setsFrom_append_head {n : Nat} {es : List AExpr} {st : St} {tail : List St} {i : Instr} {tl : List St}
+    (h : Overflow.setsFrom n es ++ [st] ++ tail = .instr i :: tl) : Cfg.isCall i = false ∨ st = .instr i := by
+  cases es with
+  | nil => simp only [Overflow.setsFrom, List.nil_append, List.singleton_append, List.cons.injEq] at h; exact .inr h.1
+  | cons e es =>
+    obtain ⟨t, e⟩ := e
+    simp only [Overflow.setsFrom, List.cons_append, List.cons.injEq, Lc.Stmt.instr.injEq] at h
+    obtain ⟨rfl, -⟩ := h; exact .inl rfl
+
 /-- **The head whose own code starts with a call is a call node.** -/
 theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r₀ n₀') {tail : List St} {i : Instr}
     {tl : List St} (he : c₀ ++ tail = .instr i :: tl) (hi : Cfg.isCall i = true) :
@@ -55,6 +65,12 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
       simp at he; obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi
     case conv =>
       cases ‹PtrAddR _ _ _ _ _ _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi
+  case ovf hp =>
+    exfalso
+    cases hp <;>
+    · rcases setsFrom_append_head (by simpa only [Overflow.code] using he) with h | h
+      · rw [h] at hi; cases hi
+      · cases h; simp [Cfg.isCall] at hi
   case logRight =>
     exfalso
     cases ‹TruthR _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi

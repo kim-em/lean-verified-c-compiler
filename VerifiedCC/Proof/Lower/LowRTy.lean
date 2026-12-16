@@ -115,6 +115,8 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht
       obtain ⟨hb, hv⟩ := ht
       exact valOk_none (slice_void hv)
+    | overflow =>
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_bool ht.2 _
     | logNot _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_int ht.2 _
     | toBool _ _ =>

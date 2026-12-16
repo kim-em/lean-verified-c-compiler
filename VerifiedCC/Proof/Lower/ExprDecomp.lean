@@ -42,6 +42,7 @@ to run starts with the node's own statements. -/
 inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | cond {k n c r n'} : CondHead X G ρ m k n c r n' → Own k n c r n'
   | ptrConv {k n c r n'} : PtrConvHead X G ρ m k n c r n' → Own k n c r n'
+  | ovf {k n c r n'} : OvfHead X G ρ m k n c r n' → Own k n c r n'
   | valSet {v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       Own (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   | load {e ty k n a n₁ t al} : ML X G ρ m k n [] a n₁ → styOf? X.T ty.ty = some t →
@@ -715,6 +716,34 @@ theorem dec_call {nd ty kf ks n cc callee n₁ ca vs n₂ s r n'} (hcal : MCalle
         simpa using hmk ρ' m' e ks c ca h (hargs.src_any hsrc) (.inr hsrc)
     simpa using this
 
+/-- An overflow-checking builtin: the operands' code, then its own. -/
+theorem dec_ovf {o x₁ x₂ x₃ ty ks n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es}
+    (hk : C.ovfTarget [x₁, x₂, x₃] = some (k, pq))
+    (hargs : MArgs X G ρ m ks n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
+    (hs : styOf? X.T pq.ty = some (.int wk sk)) (hal : C.alignOf X.T pq.ty = some al)
+    (hes : Overflow.sets o ea eb wk sk n₁ = some es)
+    (dargs : ca ≠ [] →
+      (∀ ρ' m' ks' c, MArgs X G ρ' m' ks' n c [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
+        AgreeBelow n ρ ρ' →
+        MR X G ρ' m' (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩) ty ([] ++ ks')) n
+          (c ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+          (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)) →
+      Decomp L a X G Y ρ m (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩) ty ([] ++ ks)) n ca
+        (fun ρ' m' e c => MR X G ρ' m' e n (c ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+          (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)))
+    (hg : GR L a (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩) ty ks))
+    (ht : TR Y (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩) ty ks)) :
+    Decomp L a X G Y ρ m (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩) ty ks) n
+      (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+      (MRP X G n (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)) := by
+  by_cases h0 : ca = []
+  · subst h0; simpa using Decomp.own (.ovf (.start hk hargs hs hal hes)) hg ht
+  · have d := dargs h0 fun ρ' m' ks' c h _ => by simpa using MR.overflow hk h hs hal hes
+    have := Decomp.lift IsCtx.id (Nat.le_refl _) d (rest := Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+      (Q := MRP X G n (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length))
+      fun _ _ _ _ hp _ => hp
+    simpa using this
+
 /-- A builtin the lowering computes unfolds to its operand. -/
 theorem kidsOf_bitExpr {b : Builtin} {e : Ast.Expr} {w : Bits} {s : Bool} {v : Expr (.int w s)} {r : AExpr}
     (hb : BitOps.bitExpr? b v = some r) : C.kidsOf (.builtin b ⟨[e]⟩) = some [e] := by
@@ -854,6 +883,10 @@ theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] 
     dec_incDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, .ptrIncDec hl hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_ptrIncDec (.src hl) hal (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, .overflow hk hargs hs hal hes, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_ovf hk (LowArgs.toM hargs) hs hal hes
+      (fun h1 hf => LowArgs.decomp hargs (pre := []) h1
+        (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
     have hvo := lowArgs_valOk hA.T hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
@@ -1027,6 +1060,11 @@ theorem MR.decomp : ∀ {k n code r n'}, MR X G ρ m k n code r n' → code ≠ 
     dec_incDec hl h₁ h₂ hal hk (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) hg ht
   | _, _, _, _, _, .ptrIncDec hl hal, _, hg, ht =>
     dec_ptrIncDec hl hal (fun h1 h2 h3 => ML.decomp hl h1 h2 h3) hg ht
+  | _, _, _, _, _, .overflow hk hargs hs hal hes, _, hg, ht =>
+    dec_ovf hk hargs hs hal hes
+      (fun h1 hf => MArgs.decomp hargs (pre := []) h1
+        (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
+  | _, _, _, _, _, .ovfTail hk hs hal hot, _, hg, ht => Decomp.own (.ovf (.tail hk hs hal hot)) hg ht
   | _, _, _, _, _, .callVoid (kf := kf) hcal hargs hq hsig hret hvo, _, hg, ht =>
     dec_call hcal hargs hq (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
       (fun h0 h1 => by subst h0 h1; exact .call hcal hargs hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)
