@@ -615,7 +615,8 @@ for v in optpie optpie-sysv; do
 done
 # Linked with --hash-style=gnu (#169's twelfth review), so that the
 # reader's walk is the DT_GNU_HASH one whatever ld's default style.
-if ! LC_ALL=C readelf -d "$out/optpie" 2>&1 | grep -q '(GNU_HASH)'; then
+LC_ALL=C readelf -d "$out/optpie" > "$out/optpie.d" 2>&1
+if ! grep -q '(GNU_HASH)' "$out/optpie.d"; then
   fail "opt.c's --hash-style=gnu PIE must have DT_GNU_HASH"
 elif "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
   pass "the address of a copied object (optind) in a PIE with DT_GNU_HASH passes"
