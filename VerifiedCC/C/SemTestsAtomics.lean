@@ -1465,7 +1465,7 @@ theorem atomic_enum_ret_unreadable (L' : Linked) (cs : Array Composite) (m : Mem
 /-- **An `_Atomic struct S` result of the environment is read as a
 `struct S` one** (`OfAbiRet` of `CType.nonAtomic`, the structure ABI):
 4 bytes for unit 1's 4-byte structure of `SemTestsStructAbi.L2u` are
-its value, so a return from `extern _Atomic(struct S) get(void);` is
+its value, so a return from an external `_Atomic(struct S) get(void)` is
 not the environment's violation. -/
 theorem ext_atomic_struct_ret (m : Mem) :
     OfAbiRet SemTestsStructAbi.L2u (SemTestsStructAbi.L2u.comps 1) m (CType.atomic (.composite 0) 4 4).nonAtomic
