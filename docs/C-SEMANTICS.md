@@ -5665,6 +5665,16 @@ checked for compatibility (*Type compatibility*).
   semantics does, which may be a spurious undefined behaviour (the unsafe
   direction). Telling the members apart would need the touch to record
   which member it went through. Model choice, kept for now.
+* **The frontend interpreter's unsequenced-access check is stricter.**
+  lean-c-frontend's interpreter (`checkUnseq`, pinned in
+  `lake-manifest.json`) reports any two unsequenced accesses with
+  overlapping bytes, one a store, as undefined, so it rejects
+  `((g.i = 2) != 0) + g.c`, which the semantics defines (*Byte accesses
+  through a member*); it already did so for an `int` and a `short`
+  member. The interpreter is not yet tied to the semantics (no soundness
+  proof, last item of this list), so nothing relies on the two agreeing;
+  its check is to be aligned upstream, with `Touch.Same`, before that
+  proof.
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,

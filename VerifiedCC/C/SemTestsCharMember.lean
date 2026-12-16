@@ -29,8 +29,9 @@ from the other members it overlaps (C17 6.2.5p20, 6.5.2.3p3), so with
   (`repr_byte_read_ub`), as does `g.i = (*q = 1)` with `q` pointing to
   `g` (`repr_byte_clash`), and `(g.c = 1) + g.c`, the same byte through
   the same member (`same_member_byte_ub`);
-* the load of `g.c` records a member access, that of `*q` one that may
-  be to a representation (`load_member_touch`, `load_deref_touch`), and
+* the loads of `g.c` and `g.b[1]` record member accesses, that of `*q`
+  one that may be to a representation (`load_member_touch`,
+  `load_index_touch`, `load_deref_touch`), and
   so does the store to `g.c` (`assign_member_touch`): `g.c = (g.i = 2)`
   steps, `*q = (g.i = 2)` clashes (`assign_member_over_wide_ok`,
   `assign_repr_over_wide_ub`), and `(*q)++` reads and writes as
@@ -40,7 +41,10 @@ from the other members it overlaps (C17 6.2.5p20, 6.5.2.3p3), so with
   for a volatile byte (`vol_compound_repr_over_wide_ub`); volatile and
   floating byte accesses through `q` record the flag too
   (`vol_deref_load_touch`, `vol_deref_store_touch`,
-  `fcompound_deref_touch`).
+  `fcompound_deref_touch`);
+* `asm("" : "+r"(g.c) : "r"(g.i = 2))` enters the block
+  (`asm_rw_byte_member_enter`), while `"+r"(*q)` with `q` pointing to `g`
+  is undefined (`asm_rw_byte_repr_conflict_ub`).
 -/
 
 namespace VerifiedCC.C.SemTestsCharMember
@@ -264,6 +268,28 @@ theorem load_deref_touch :
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, true⟩]) unionObj :=
   .load rfl rfl union_pun_low_byte
 
+/-- `g.b[1]`: the subscript of the member array, decayed, is a byte
+member access too, recorded at offset 1, where the stored `g.i` has 3. -/
+def gB1 : Ast.Expr :=
+  let pc : QualType := .mk (.pointer charTy) {} none
+  ex (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (ex (.member (ex (.var (.global "g")) uTy) 3 1)
+    (.mk (.array charTy (.fixed 4)) {} none)) false false) pc .rvalue default)
+    (.mk (.intConst 1) intTy .rvalue default) 1 false) pc .rvalue default) true) charTy
+
+theorem load_index_byte : Mem.Load unionObj (.int 1 true) 1 (.blk 0 1) 0 1 unionObj (.int 3) := by
+  refine .mk (blk := Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0
+    ((bytesOfInt 4 0x01020304).map .int)) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+  have hb : Mem.getBytes (Mem.setBytes (SemTests.blk0 4 4 (.object true) .unit none false .undef) 0
+      ((bytesOfInt 4 0x01020304).map .int)) 1 (Chunk.int 1 true).size = [.int 3] := by decide
+  have hv : (Val.int 3) = .int (intOfBytes true [3]) := by decide
+  rw [hb, hv]
+  exact .int (.other (fun _ _ h => nomatch h) .nil) rfl
+
+theorem load_index_touch :
+    Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 1) []]) unionObj
+      (.val (.int 3) [⟨false, 0, 1, 1, false, false, false⟩]) unionObj :=
+  .load rfl rfl load_index_byte
+
 theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
   intro i j f g' hij hf hg ⟨x, hx, y, hy, _⟩
   match i, j with
@@ -466,6 +492,15 @@ theorem addInfoQ_ok (p : Ptr) (fp : Footprint) (v : Val) (fp' : Footprint) :
       fun ⟨h, _⟩ => by simp only [AsmItem.regOut] at h; exact absurd h (by decide)⟩
   · exact ⟨fun h => by simp [AsmItem.regOut] at h, fun _ => rfl, fun ⟨_, h⟩ => by simp at h⟩
 
+theorem addInfoM_ok (p : Ptr) (fp : Footprint) (v : Val) (fp' : Footprint) :
+    AsmItemsOK T #[] (asmItems SemTestsAsm.addInfo #[gMemberC] #[SemTestsAsm.rv intTy] [.loc p fp, .val v fp']) := by
+  intro it hit
+  simp [asmItems, SemTestsAsm.addInfo, SemTestsAsm.mkInfo, SemTestsAsm.oR] at hit
+  rcases hit with rfl | rfl
+  · exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => by simp at h,
+      fun ⟨h, _⟩ => by simp only [AsmItem.regOut] at h; exact absurd h (by decide)⟩
+  · exact ⟨fun h => by simp [AsmItem.regOut] at h, fun _ => rfl, fun ⟨_, h⟩ => by simp at h⟩
+
 /-- `asm ("" : "+r"(*q) : "r"(x = 1))` with `q` pointing to the first
 byte of the `int` `x`: the block's read of the byte output may be of the
 representation of `x`, unsequenced with the input's write to it, so the
@@ -500,5 +535,32 @@ theorem asm_rw_byte_repr_conflict_ub (log : List Event) (k : Cont) (a : Act) (st
     | outMem _ h => exact absurd h (by decide)
     | inVal h => exact absurd h (by decide)
     | inMem h => exact absurd h (by decide)
+
+/-- `"+r"(g.c)` against an input writing `g.i` (4 bytes at the same
+place): the block's read of the byte member does not conflict, so the
+block starts (`Step.asmEnter`), where `"+r"(*q)` with `q` into the
+representation is undefined (`asm_rw_byte_repr_conflict_ub`). -/
+theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
+    ∃ ev s', Step SemTestsAsm.L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩])
+      (.asmOp SemTestsAsm.addInfo #[gMemberC] #[SemTestsAsm.rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk
+      (SemTestsAsm.mem)) ev s' ∧ s' ≠ .wrong := by
+  have nc : NoConflict [[⟨false, 0, 0, 1, false, false, false⟩], [⟨true, 0, 0, 4, false, false, false⟩]] := by
+    intro i j f g hij hf hg hc
+    match i, j with
+    | 0, 1 | 1, 0 =>
+      simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hf hg
+      subst hf hg; revert hc; unfold Conflict Touch.Same; decide
+    | 0, 0 | 1, 1 => exact hij rfl
+    | _ + 2, _ | _, _ + 2 => simp at hf hg
+  refine ⟨_, _, .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩]]) rfl rfl
+    (addInfoM_ok _ _ _ _) .refl (SemTestsAsm.mem_placed _ _)
+    (.outRW (c := .int 1 true) (al := 1) rfl rfl rfl rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+        (.int (ints := [7]) (SemTestsAsm.exposeInts _ [7]) rfl))
+      (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
+    (by simpa [asmFootprints, asmItems, SemTestsAsm.addInfo, SemTestsAsm.mkInfo, RExpr.touched, Chunk.size,
+      gMemberC, ex, lvRepr] using nc)
+    (SemTestsAsm.disj_single _) (SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.addInfo, SemTestsAsm.mkInfo]))
+    trivial, by simp⟩
 
 end VerifiedCC.C.SemTestsCharMember
