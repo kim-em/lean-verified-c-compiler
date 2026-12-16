@@ -496,6 +496,31 @@ def sectionUses (P : Program) : List (String × Nat) :=
 /-- The section names that unit `Q` gives its definitions. -/
 def sectionNames (Q : Program) : List String := (sectionUses Q).map (·.1)
 
+/-- A name that is a C identifier: GNU ld makes the bounds `__start_S`
+and `__stop_S` only of a section `S` named so. -/
+def cIdent (n : String) : Bool :=
+  !n.isEmpty && n.toList.all (fun c => c.isAlphanum || c == '_') && !(n.toList.head?.any Char.isDigit)
+
+/-- The bounds symbols that the linker makes for unit `Q`'s sections. -/
+def boundSyms (Q : Program) : List String :=
+  ((sectionNames Q).filter cIdent).flatMap fun n => ["__start_" ++ n, "__stop_" ++ n]
+
+/-- A unit's body refers to `s` as its external identifier (not a
+`static` of that unit with the same name, another entity, 6.2.2). -/
+def Linked.usedExt (L : Linked) (s : String) : Bool :=
+  L.units.any fun Q => (usedSyms Q).contains s && declLinkage Q s == some .external
+
+/-- A unit's typed initialiser refers to `s` as its external identifier. -/
+def Linked.typedRefExt (L : Linked) (s : String) : Bool :=
+  L.units.any fun Q => (typedRefs Q).contains s && declLinkage Q s == some .external
+
+/-- The unit `P` defines `t`, other than inline-only, as a function
+(`fn`) or as an object: GCC refuses, unit by unit, an alias whose target
+it does not define or is of the other kind. -/
+def aliasDefIn (P : Program) (t : String) (fn : Bool) : Bool :=
+  if fn then P.functions.toList.any fun h => h.symbol == t && (h.definition == .external || h.definition == .internal)
+  else P.globals.toList.any fun h => h.symbol == t && h.status != .declaration
+
 /-- A visibility other than the default. -/
 def nonDefaultVis (a : SymbolAttrs) : Bool :=
   match a.visibility with
@@ -591,6 +616,12 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- Aliases only as modelled (`AliasOK`). -/
   objAlias : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, L.AliasOK LE u P g.symbol g.linkage g.attrs
   funAlias : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, L.AliasOK LE u P f.symbol f.linkage f.attrs
+  /-- Every alias, kept or dropped, has a target its unit defines, of
+  its own kind (`aliasDefIn`): GCC refuses the unit otherwise, before
+  any link. -/
+  aliasLocal : ∀ P ∈ L.units,
+    (∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t → aliasDefIn P t false = true) ∧
+    (∀ f ∈ P.functions.toList, ∀ t, f.attrs.aliasOf = some t → aliasDefIn P t true = true)
   /-- The environment's definition does not meet a strong one of the
   units (two strong definitions do not link). -/
   envStrong : ∀ s, LE.overrides s = true → L.strongDef s = false
@@ -601,8 +632,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- No reference to the bounds the linker makes for a section of the
   units (`__start_S`, `__stop_S`), whose addresses the semantics does
   not place. -/
-  noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, ∀ Q ∈ L.units, ∀ n ∈ sectionNames Q,
-    s ≠ "__start_" ++ n ∧ s ≠ "__stop_" ++ n
+  noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, ∀ Q ∈ L.units, s ∉ boundSyms Q
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
   component defines the symbol (an object file or a shared library),
@@ -613,11 +643,12 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     (∀ f ∈ P.functions.toList, L.inertFun u P f = false → nonDefaultVis f.attrs = true → f.linkage = .external →
       L.anyDef f.symbol = true)
   /-- An external thread-local symbol that the link refers to (in any
-  unit: its other declarations, used or not, are removed with it) is
+  unit, as its external identifier, `Linked.typedRefExt`: its other
+  declarations, used or not, are removed with it) is
   not null (`Linked.nullSym`): the semantics has no thread-local storage
   (`Linked.WF.noTls`), and an undefined weak one is not null with GCC. -/
   nullTls : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.threadLocal = true → g.linkage = .external →
-    (⟨none, g.symbol⟩ ∈ L.syms ∨ ∃ Q ∈ L.units, g.symbol ∈ typedRefs Q) → L.nullSym LE g.symbol = false
+    (⟨none, g.symbol⟩ ∈ L.syms ∨ L.typedRefExt g.symbol = true) → L.nullSym LE g.symbol = false
   /-- An alias's target is not the symbol of a string literal of any
   unit (`.str.0` as an assembler name): resolution renames the alias's
   declarations in every unit to the target, and a unit's relocation to
@@ -683,9 +714,11 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   (`p = f`, called as `p()` by a unit) would have none to point to.
   An inline-only body that nothing refers to is not a definition of the
   symbol (6.9p5 needs none for an unused function), so it does not count:
-  the symbol has a unit's external definition, or a reference. -/
+  the symbol has a unit's external definition, or a reference as an
+  external identifier (`Linked.usedExt`: a unit's `static` of that name is
+  another entity). -/
   extKept : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) →
-    (L.anyDef s = true ∨ ∃ Q ∈ L.units, s ∈ usedSyms Q) → L.nullSym LE s = false → L.aliasOf? LE s = none →
+    (L.anyDef s = true ∨ L.usedExt s = true) → L.nullSym LE s = false → L.aliasOf? LE s = none →
     ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
   /-- An inline-only definition is not `_Noreturn`: a call of its copy
   that returns would resume the caller (`Step.retInternal`), where
@@ -862,10 +895,13 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P hP x hx; rw [hsu P hP] at hx; cases hx
   · intro u P hP g hg' t ht; rw [hga P (hu u P hP) g hg'] at ht; cases ht
   · intro u P hP f hf' t ht; rw [hfa P (hu u P hP) f hf'] at ht; cases ht
+  · intro P hP
+    exact ⟨fun g hg' t ht => (by rw [hga P hP g hg'] at ht; cases ht),
+      fun f hf' t ht => (by rw [hfa P hP f hf'] at ht; cases ht)⟩
   · intro s hs; exact absurd hs Bool.false_ne_true
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro P _ s _ Q hQ n hn
-    simp only [sectionNames, hsu Q hQ] at hn; cases hn
+  · intro P _ s _ Q hQ hn
+    simp [boundSyms, sectionNames, hsu Q hQ] at hn
   · intro u P hP
     refine ⟨fun g hg' hi hv => ?_, fun f hf' hi hv => ?_⟩
     · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)

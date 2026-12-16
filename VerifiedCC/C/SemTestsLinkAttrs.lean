@@ -737,7 +737,7 @@ theorem foreign_kept_refused :
           type := mainTy, attrs := weakA }],
       unitOf #[] #[{ fDef 2 false with name := "w", symbol := "w" }]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.extKept "f" (by decide) (.inr ⟨_, List.mem_cons_self, by decide⟩) (by decide) (by decide)) (of_decide_eq_true rfl)
+  exact absurd (h.extKept "f" (by decide) (.inr (by decide)) (by decide) (by decide)) (of_decide_eq_true rfl)
 
 /-- `int h(int);` in one unit, and in another a weak, unreferenced
 alias `int h(void)` that the environment overrides: the alias puts `h`
@@ -968,10 +968,13 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
+  · intro P hP
+    exact ⟨fun g hg => (mix_glob (mix_unit hP) hg).elim, fun f hf t ht => (by
+      rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases ht)⟩
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> intro s hs Q hQ <;> rcases mix_unit hQ with rfl | rfl <;>
@@ -1041,7 +1044,7 @@ theorem inline_env_decl_refused :
     ¬ (LOf [U0, unitOf #[] #[{ fd "sq" .external .none none with type := mainTy }]]).ResolveOK
       LinkEnv.plain allInl := by
   intro h
-  exact absurd (h.extKept "sq" (.inl (by decide)) (.inr ⟨_, List.mem_cons_self, by decide⟩) (by decide) (by decide)) (by decide)
+  exact absurd (h.extKept "sq" (.inl (by decide)) (.inr (by decide)) (by decide) (by decide)) (by decide)
 
 /-- The same when the units' only external definition is a weak one that
 the environment overrides. -/
@@ -1222,8 +1225,7 @@ def LBounds : Linked :=
 is refused: the semantics does not place the section's contents. -/
 theorem section_bounds_refused : ¬ ∃ ch, LBounds.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact (h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide) _ List.mem_cons_self "my_sec"
-    (by decide)).1 rfl
+  exact h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide) _ List.mem_cons_self (by decide)
 
 /-- A hidden reference to a symbol no unit defines is refused: whether it
 binds to the environment's definition depends on which component has it. -/
@@ -1250,7 +1252,9 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   have hu : ∀ {u : Nat} {P : Program}, LHidden.units[u]? = some P → P ∈ LHidden.units :=
     fun h => List.mem_of_getElem? h
   refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, fun P hP f h => (hf hP h).elim, ?_, ?_,
-    fun u P hP f h => (hf (hu hP) h).elim, fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun u P hP f h => (hf (hu hP) h).elim,
+    fun P hP => ⟨fun g h t ht => (by obtain rfl := hg hP h; cases ht), fun f h => (hf hP h).elim⟩,
+    fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
@@ -1330,8 +1334,7 @@ def LTypedBounds : Linked :=
 /-- The same for a section's bounds (`_Bool b = __start_my_sec;`). -/
 theorem typed_bounds_refused : ¬ ∃ ch, LTypedBounds.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact (h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide) _ List.mem_cons_self "my_sec"
-    (by decide)).1 rfl
+  exact h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide) _ List.mem_cons_self (by decide)
 
 def noopA : SymbolAttrs := { sectionName := some "my_sec", used := true, visibility := some .hidden }
 
@@ -1359,7 +1362,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1368,6 +1371,9 @@ theorem noop_attrs_dropped :
   · intro P hP; obtain rfl := noop_unit hP; decide
   · intro u P hP g hg t ht; obtain rfl := noop_unit' hP; obtain rfl := noop_glob hg; cases ht
   · intro u P hP f hf t ht; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases ht
+  · intro P hP; obtain rfl := noop_unit hP
+    exact ⟨fun g hg t ht => (by obtain rfl := noop_glob hg; cases ht),
+      fun f hf t ht => (by obtain rfl := noop_fun hf; cases ht)⟩
   · intro s hs; cases hs
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; obtain rfl := noop_unit hP; intro s hs Q hQ; obtain rfl := noop_unit hQ; revert s; decide
@@ -1410,5 +1416,110 @@ theorem noop_attrs_dropped :
   · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
   · intro u P hP f hf hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
   · intro u P hP f hf _ _ hi; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf; cases hi
+
+/-! ### Unit-local alias checks, external references, bounds, and the
+resolution the state carries -/
+
+/-- `int t = 1; int f(void) __attribute__((weak, alias("t")));`, with a
+strong `f` in another unit. -/
+def fAlT : FunctionDecl :=
+  { fd "f" .external .external none with type := mainTy, attrs := { weak := true, aliasOf := some "t" } }
+
+def LCross : Linked := LOf [unitOf #[tDef] #[fAlT], unitOf #[] #[fDef 2 false]]
+
+/-- **An alias between a function and an object is refused, even when
+resolution drops it**: the weak alias `f` loses to unit 1's `f`, yet
+GCC rejects the unit ("alias between function and variable"). -/
+theorem alias_cross_kind_refused :
+    LCross.dropped LinkEnv.plain 0 "f" .external fAlT.attrs = true ∧
+      ¬ ∃ ch, LCross.ResolveOK LinkEnv.plain ch := by
+  refine ⟨by decide, ?_⟩
+  rintro ⟨ch, h⟩
+  exact absurd ((h.aliasLocal _ List.mem_cons_self).2 fAlT List.mem_cons_self "t" rfl) (by decide)
+
+/-- `extern int t; int a __attribute__((weak, alias("t")));`, with a
+strong `int a = 2;` in another unit. -/
+def aWeakUndef : GlobalVar := { gv "a" .external .definition with attrs := { weak := true, aliasOf := some "t" } }
+
+def LUndefAl : Linked :=
+  LOf [unitOf #[aWeakUndef, gv "t" .external .declaration] #[], unitOf #[{ tStrong2 with name := "a", symbol := "a" }] #[]]
+
+/-- **An alias of a target its unit does not define is refused, even
+when resolution drops it** (GCC: "aliased to undefined symbol"). -/
+theorem alias_undefined_dropped_refused :
+    LUndefAl.dropped LinkEnv.plain 0 "a" .external aWeakUndef.attrs = true ∧
+      ¬ ∃ ch, LUndefAl.ResolveOK LinkEnv.plain ch := by
+  refine ⟨by decide, ?_⟩
+  rintro ⟨ch, h⟩
+  exact absurd ((h.aliasLocal _ List.mem_cons_self).1 aWeakUndef List.mem_cons_self "t" rfl) (by decide)
+
+/-- An unused inline-only `sq` in one unit, and in another a `static sq`
+that its `main` calls. -/
+def LStaticRef : Linked :=
+  LOf [unitOf #[] #[sqInl], unitOf #[] #[{ sqExt with linkage := .internal, definition := .internal }, mainSq]]
+
+/-- **A call of a unit's `static` is no reference to the external
+symbol of that name** (6.2.2: they are distinct entities), so it does
+not make `extKept` keep the unused inline-only `sq`: `Linked.usedExt`
+is false although `sq` is a used name of unit 1. -/
+theorem static_ref_not_ext :
+    LStaticRef.usedExt "sq" = false ∧ LStaticRef.units.any (fun Q => (usedSyms Q).contains "sq") = true := by
+  decide
+
+/-- `extern _Thread_local int w;` in one unit; `static int w; _Bool b = &w;`
+in another. -/
+def LTlsStatic : Linked :=
+  LOf [unitOf #[{ gv "w" .external .declaration with threadLocal := true }] #[],
+    unitOf #[gv "w" .internal .tentative, { gv "b" .external .definition with
+      init := some { typed := .scalar addrW, flat := #[.addr "w" 0] } }] #[]]
+
+/-- **A typed initialiser's reference to a unit's `static` is no
+reference to the external thread-local `w`** (`Linked.typedRefExt`), so
+`nullTls` does not require that `w` be defined. -/
+theorem static_typed_ref_not_ext :
+    LTlsStatic.typedRefExt "w" = false ∧ LTlsStatic.units.any (fun Q => (typedRefs Q).contains "w") = true := by
+  decide
+
+/-- **The linker makes bounds only for a section named by a C
+identifier**: none for `.data`, whose `__start_.data` is an ordinary
+symbol; `__start_my_sec` and `__stop_my_sec` for `my_sec`. -/
+theorem bound_syms_ident :
+    boundSyms (unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some ".data" } }] #[]) = [] ∧
+      boundSyms (unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } }] #[]) =
+        ["__start_my_sec", "__stop_my_sec"] ∧
+      cIdent "9x" = false ∧ cIdent "" = false ∧ cIdent "_x9" = true := by
+  decide
+
+/-- **The steps of the closed semantics are those of the resolution the
+state carries, which they keep.** -/
+theorem closed_step_carries (E : EnvSpec) (L L' : Linked) (s s' : CState) (l : Option Event) :
+    (closedLTSA E).step (L, s) l (L', s') ↔ L' = L ∧ CStep L E s l s' := Iff.rfl
+
+/-- The same for the open semantics. -/
+theorem open_step_carries (E : EnvSpec) (L L' : Linked) (c c' : State × List Event) (l : Option Event) :
+    (openLTSA E).step (L, c) l (L', c') ↔ L' = L ∧ (openLTS L E).step c l c' := Iff.rfl
+
+/-- From a state of either resolution of `LMix`, the closed semantics
+takes a step (the end of a compound statement), keeping the resolution. -/
+theorem mix_closed_steps (E : EnvSpec) (ch : LinkChoice) (a : Act) (stk : List Frame) (m : Mem) :
+    (closedLTSA E).step (LMix.resolveWith LinkEnv.plain ch, .run (.stmt .null (.seq [] .stop) a stk m) []) none
+      (LMix.resolveWith LinkEnv.plain ch, .run (.stmt .null .stop a stk m) []) :=
+  ⟨rfl, .step .nullSeqEnd (by simp) (by simp) (by simp) (by simp)⟩
+
+/-- No step of either semantics changes the resolution: in particular
+none goes from the one calling the copy to the one calling the external
+`sq`. -/
+theorem mix_resolution_kept (E : EnvSpec) :
+    (∀ s l s', ¬ (closedLTSA E).step (LMix.resolveWith LinkEnv.plain allInl, s) l
+      (LMix.resolveWith LinkEnv.plain noInl, s')) ∧
+    (∀ c l c', ¬ (openLTSA E).step (LMix.resolveWith LinkEnv.plain allInl, c) l
+      (LMix.resolveWith LinkEnv.plain noInl, c')) := by
+  have h1 : refsOf (((LMix.resolveWith LinkEnv.plain noInl).funDefIn 0 "main").map (·.2.body)) = ["sq"] := by
+    decide
+  have h2 : refsOf (((LMix.resolveWith LinkEnv.plain allInl).funDefIn 0 "main").map (·.2.body)) = ["sq@inline"] := by
+    decide
+  refine ⟨fun s l s' h => ?_, fun c l c' h => ?_⟩ <;>
+    · have e : LMix.resolveWith LinkEnv.plain noInl = LMix.resolveWith LinkEnv.plain allInl := h.1
+      rw [e, h2] at h1; exact absurd h1 (by decide)
 
 end VerifiedCC.C.SemTestsLinkAttrs

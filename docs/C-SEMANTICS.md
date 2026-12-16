@@ -4455,7 +4455,9 @@ rewriting of the units' declarations and references, not new rules of
 
 **The semantics** of units `L` is the union of the semantics of their
 resolutions. `openLTSA E` and `closedLTSA E` are the open and closed
-semantics of the resolution that the state carries, and `openInitA LE L`
+semantics of the resolution that the state carries, which no step
+changes (`closed_step_carries`, `open_step_carries`, `mix_closed_steps`,
+`mix_resolution_kept`), and `openInitA LE L`
 and `closedInitA LE L` start from the initial states of any resolution
 of `L`. `closedInitA` also requires that the environment does not
 override `main`. A foreign strong `main` prevailing over the units' weak
@@ -4520,7 +4522,8 @@ symbol of the environment is in the startup memory only if a unit
 still names it, so an external symbol of the units must still be one
 after resolution, unless it is null or an alias renamed to its target
 (`ResolveOK.extKept`; a symbol counts when a unit defines it or refers
-to it, not for an inline-only body alone, which 6.9p5 does not ask to
+to it as its external identifier, `Linked.usedExt`, a unit's `static` of
+that name being another entity, 6.2.2, `static_ref_not_ext`; not for an inline-only body alone, which 6.9p5 does not ask to
 have an external definition when unused, `inline_unused_not_kept`; a
 weak definition overridden with a surviving reference stays the
 environment's, `weak_env_override_kept`; also a function defined only by an unreferenced
@@ -4604,8 +4607,9 @@ meets.
   weak and undefined in the unit is no constant initialiser for GCC or
   the frontend (its value is known only at link time), so
   no AST reaches `ResolveOK`. Declared weak only after the initialiser,
-  both fold it to `1`; `ResolveOK.nullTyped` refuses that initialiser
-  when `w` is null (**model restriction**). Resolution removes a null
+  both fold it to `1`, the frontend in the typed initialiser too, which
+  then no longer refers to `w`: `b` starts as 1 even when `&w` is null
+  elsewhere in the program, as with GCC. Resolution removes a null
   symbol, so `Linked.WF` of the resolved units no longer checks its
   declarations; `ResolveOK` makes the same checks of them first: one
   kind, object or function (`ResolveOK.goneKind`, `null_kind_refused`),
@@ -4617,7 +4621,9 @@ meets.
   (`Linked.funAliasDef`, `alias_gone_decls_refused`). The symbol is then no symbol of the
   program, and has no block. An undefined weak *thread-local* reference is
   refused: an external thread-local declaration of a symbol that the link
-  refers to, in any unit, since resolution removes the symbol with all
+  refers to (as its external identifier: a typed initialiser's `&w` of
+  a unit's own `static int w` does not count, `Linked.typedRefExt`,
+  `static_typed_ref_not_ext`), in any unit, since resolution removes the symbol with all
   its declarations (6.7.1p3: they must agree on `_Thread_local`;
   `null_tls_other_refused`); a declaration of a symbol nothing refers to
   is not
@@ -4658,7 +4664,12 @@ alias would then have its relocation to its own literal resolve to the
 target. A weak alias (glibc's `weak_alias`) is a
 weak definition and may be dropped. References to it then resolve to
 the definition that prevails, not to its target
-(`alias_weak_overridden`). Only this case is modelled (`Linked.AliasOK`):
+(`alias_weak_overridden`). Every alias, kept or dropped, has a target
+that its unit defines (not inline-only), of the alias's own kind,
+function or object: GCC refuses the unit otherwise, before any link
+("aliased to undefined symbol", "alias between function and variable";
+`ResolveOK.aliasLocal`, `aliasDefIn`; `alias_cross_kind_refused`,
+`alias_undefined_dropped_refused`). Only this case is modelled (`Linked.AliasOK`):
 
 * an alias with external linkage;
 * a target with external linkage, other than the alias;
@@ -4728,9 +4739,11 @@ resolution drops them.
   modifiable object there would fault on a write that C allows. The
   rest is refused (`.init_array` and `.ctors`, whose function
   pointers the runtime calls; `.bss`, `.tdata` and `.tbss`; a function
-  in a data section, and so on). A user section `S` also gets the
-  linker's `__start_S` and `__stop_S`, the bounds of its contents, which
-  the semantics does not place. A reference from the units to the
+  in a data section, and so on). A user section `S` named by a C
+  identifier also gets the linker's `__start_S` and `__stop_S`, the
+  bounds of its contents, which the semantics does not place
+  (`boundSyms`, `cIdent`: GNU ld makes none for `.data` or `.text.f`,
+  whose `__start_.data` is an ordinary symbol; `bound_syms_ident`). A reference from the units to the
   bounds of a section of the units is refused (`ResolveOK.noBounds`,
   `section_bounds_refused`), in code or in a typed static initialiser
   (`typed_bounds_refused`). One section of a unit holds one kind of
@@ -4839,7 +4852,11 @@ not evaluated before resolution sees the unit:
 * the operand of `sizeof` and `_Alignof`;
 * the branches of `_Generic` that are not selected;
 * the arm of a conditional that constant folding discards, as in
-  `1 ? (int *)0 : &s`.
+  `1 ? (int *)0 : &s`;
+* a parameter's array bound (`int f(int a[static n])`), which the
+  adjustment of the parameter to a pointer type drops (6.7.6.3p7),
+  although 6.9.1p10 evaluates it on entry
+  (`frontend_inline_constraints_unchecked`).
 
 A reference to a `static` identifier there is not seen, and the
 definition is not refused. Likewise a use of an inline-only function
@@ -4945,12 +4962,13 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias with internal linkage | `funAlias` (`AliasOK`) | `alias_fun_internal_refused` |
 | an alias of a target with internal linkage | `objAlias` (`AliasOK`) | `alias_internal_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
+| an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
 | an alias with a section of its own | `AliasOK` | `alias_section_refused` |
 | an alias named `main` | `AliasOK` | `alias_main_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
-| a reference to `__start_S` or `__stop_S` for a section `S` of the units | `noBounds` | `section_bounds_refused`, `typed_bounds_refused` |
+| a reference to `__start_S` or `__stop_S` for a section `S` of the units named by a C identifier | `noBounds` (`boundSyms`) | `section_bounds_refused`, `typed_bounds_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused` |
 | a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |

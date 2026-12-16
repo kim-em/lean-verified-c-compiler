@@ -24,7 +24,8 @@ the forms resolution relies on and its results on them:
   diagnose C17 6.7.4p3 (an inline definition referring to a `static`
   object, or defining a modifiable `static` one, used or not), so the
   semantics refuses it (`Linked.ResolveOK.inlineRefs`, `ownedBy`); a
-  reference in `sizeof` is erased, and not seen;
+  reference in `sizeof`, or in a parameter's array bound, is erased,
+  and not seen;
 * `frontend_va_arg_pack_variadic`: `__builtin_va_arg_pack` is accepted
   only in a variadic inline-only definition, which resolution never
   calls (`inlineUsable`);
@@ -125,6 +126,9 @@ theorem frontend_inline_constraints_unchecked : True := by
     -- `sizeof s` is erased by the frontend: the reference is not seen.
     let p ← parseOk "static int s; inline unsigned long bad4(void) { return sizeof s; }"
     check "sizeof reference erased" (stmtRefs ((fun? p "bad4").bind (·.body)).get!.body == [])
+    -- So is a parameter's array bound: `n` is not seen.
+    let p ← parseOk "static int n = 2; inline int bad5(int a[static n]) { return a[0]; }"
+    check "parameter bound erased" (stmtRefs ((fun? p "bad5").bind (·.body)).get!.body == [])
   trivial
 
 theorem frontend_va_arg_pack_variadic : True := by

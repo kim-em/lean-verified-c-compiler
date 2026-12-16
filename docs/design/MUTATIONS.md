@@ -2806,6 +2806,14 @@ not look at other declarations).
 | `la-alias-target-ext` | C/LinkAttrs | Linked.AliasOK: an alias's target may have internal linkage | C/SemTestsLinkAttrs `alias_internal_refused` | not measured |
 | `la-alias-target-def` | C/LinkAttrs | Linked.AliasOK: an alias's target need not be defined in its unit | C/SemTestsLinkAttrs `alias_undefined_target_refused` | not measured |
 | `la-alias-target-kept` | C/LinkAttrs | Linked.aliasable: an alias's object target may be a dropped weak definition | C/SemTestsLinkAttrs `alias_overridden_target_refused` | not measured |
+| `la-alias-local-obj` | C/LinkAttrs | ResolveOK.aliasLocal: a dropped object alias need not have a target its unit defines | C/SemTestsLinkAttrs `alias_undefined_dropped_refused` | not measured |
+| `la-alias-local-fun` | C/LinkAttrs | ResolveOK.aliasLocal: a dropped function alias may name an object | C/SemTestsLinkAttrs `alias_cross_kind_refused` | not measured |
+| `la-used-ext` | C/LinkAttrs | Linked.usedExt: a call of a unit's static counts as a reference to the external symbol | C/SemTestsLinkAttrs `static_ref_not_ext` | not measured |
+| `la-typed-ref-ext` | C/LinkAttrs | Linked.typedRefExt: a typed reference to a unit's static counts as one to the external symbol | C/SemTestsLinkAttrs `static_typed_ref_not_ext` | not measured |
+| `la-bounds-ident` | C/LinkAttrs | boundSyms: the linker makes bounds for every section name | C/SemTestsLinkAttrs `bound_syms_ident` | not measured |
+| `la-closed-carry` | C/LinkAttrs | closedLTSA: a step may change the resolution | C/SemTestsLinkAttrs `mix_resolution_kept` | not measured |
+| `la-open-carry` | C/LinkAttrs | openLTSA: a step may change the resolution | C/SemTestsLinkAttrs `mix_resolution_kept` | not measured |
+| `la-closed-step` | C/LinkAttrs | closedLTSA: no step | C/SemTestsLinkAttrs `mix_closed_steps` | not measured |
 | `la-alias-dup` | C/LinkAttrs | Linked.AliasOK: an alias may meet another strong definition of its symbol | C/SemTestsLinkAttrs `alias_dup_refused` | not measured |
 | `la-inline-decl` | C/LinkAttrs | Linked.resolveFun: an inline-only definition stays a definition | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
 | `la-inline-choice` | C/LinkAttrs | Linked.refMap: every call uses the inline definition, whatever the choice | C/SemTestsLinkAttrs `inline_external_called` | not measured |
