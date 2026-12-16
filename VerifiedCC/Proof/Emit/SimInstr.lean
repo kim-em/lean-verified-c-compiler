@@ -12,10 +12,13 @@ import VerifiedCC.Proof.Emit.SeqDiv
 * **What the frames below read** (`Rest.congr`, `Pend.congr`): the frames
   and calls below an activation `a` read memory at `a.base - 8` and above
   only (the return address, then the callers' frames and the stack above
-  the environment's calls in), and registers only through the
-  callee-saved ones. Under `spillAll` no register is a home, so the save
-  area is empty and `callerView` is the identity (`callerView_eq`), and
-  homes do not depend on the registers (`homeIn_regs`).
+  the environment's calls in), and the callee-saved registers as the
+  activation's epilogue would give them back (`callerView`: a register the
+  frame saves is read from its save slot, `SaveByte`, the others from the
+  machine). A step that keeps the bytes from `a.base - 8` up, the save
+  slots, and the callee-saved registers the frame does not save keeps
+  them (`Rest.step`); a home's value survives any step that keeps its
+  register or its spill slot (`homeIn_congr`, `actHomes_congr`).
 * **An instruction at a body position** (`simAt_body_run`): from a
   matched state before the code of instruction `k`, the code of the
   instruction, placed (`Placed`), runs to the next body position; if
@@ -41,36 +44,170 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
-/-! ## Homes and saved registers under `spillAll` -/
+/-! ## Homes and saved registers -/
 
-theorem usedSaved_spillAll (f : Mx.Func) : usedSaved f (spillAll f) = [] := by
-  simp [usedSaved, spillAll]
+theorem reg64_beq_iff (x y : Reg64) : (x == y) = true ↔ x = y := by
+  cases x <;> cases y <;> decide
 
-theorem saves_spillAll (f : Mx.Func) : (Frame.ofFunc f (spillAll f)).saves = [] := by
-  simp [Frame.ofFunc, usedSaved_spillAll]
+theorem saves_lookup_mem : ∀ {l : List (Reg64 × Nat)} {x : Reg64} {y : Nat}, l.lookup x = some y → (x, y) ∈ l
+  | [], _, _, h => by cases h
+  | (p, q) :: l, x, y, h => by
+    simp only [List.lookup] at h
+    split at h
+    · rename_i hb
+      cases h; rw [reg64_beq_iff] at hb; subst hb; exact List.mem_cons_self ..
+    · exact List.mem_cons_of_mem _ (saves_lookup_mem h)
 
-theorem callerView_eq (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : callerView a ρ M = ρ := by
-  funext r
-  simp [callerView, fctx, saves_spillAll]
+theorem saves_lookup_isSome : ∀ {l : List (Reg64 × Nat)} {x : Reg64} {y : Nat}, (x, y) ∈ l → (l.lookup x).isSome
+  | [], _, _, h => by cases h
+  | (p, q) :: l, x, y, h => by
+    simp only [List.lookup]
+    split
+    · rfl
+    · rename_i hb
+      rcases List.mem_cons.mp h with h | h
+      · cases h; exact absurd ((reg64_beq_iff _ _).mpr rfl) (by simpa using hb)
+      · exact saves_lookup_isSome h
 
-theorem homeIn_spill (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) (sp : Nat) (v : Mx.VReg) (x : BitVec 64) :
-    HomeIn (fctx a) ρ M sp v x ↔ load64 M (sp + (fctx a).fr.spillOff v.id) = some x := by
-  simp [HomeIn, fctx, spillAll]
+theorem map_fst_zipIdx_pair {α : Type} (g : Nat → Nat) : ∀ (l : List α) (n : Nat),
+    ((l.zipIdx n).map (fun x => (x.1, g x.2))).map Prod.fst = l
+  | [], _ => rfl
+  | x :: l, n => by simp only [List.zipIdx_cons, List.map_cons]; rw [map_fst_zipIdx_pair g l (n + 1)]
 
-theorem homeIn_regs {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64} {M : DataMem} {sp : Nat} {v : Mx.VReg}
-    {x : BitVec 64} (h : HomeIn (fctx a) ρ M sp v x) : HomeIn (fctx a) ρ' M sp v x := by
-  rw [homeIn_spill] at h ⊢; exact h
+theorem saves_fst (f : Mx.Func) (al : Assignment) : (Frame.ofFunc f al).saves.map Prod.fst = usedSaved f al := by
+  simp only [Frame.ofFunc]
+  exact map_fst_zipIdx_pair (fun i => roundUp (layoutSlots 8 f.slots).snd 8 + 8 * (i + 1)) (usedSaved f al) 0
 
-/-- The bytes of a home are at or above the stack pointer. -/
-theorem homeIn_mem {a : Mx.Act} {ρ : Reg64 → BitVec 64} {M M' : DataMem} {sp : Nat} {v : Mx.VReg}
-    {x : BitVec 64} (hM : ∀ y, sp ≤ y → byte M' y = byte M y) (h : HomeIn (fctx a) ρ M sp v x) :
-    HomeIn (fctx a) ρ M' sp v x := by
-  rw [homeIn_spill] at h ⊢
-  rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact h
+theorem usedSaved_nodup (f : Mx.Func) (al : Assignment) : (usedSaved f al).Nodup :=
+  (show allocatable.Nodup by decide).sublist (List.filter_sublist)
 
-theorem actHomes_congr {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64} {M M' : DataMem}
-    (hM : ∀ y, a.sp ≤ y → byte M' y = byte M y) (h : ActHomes a ρ M) : ActHomes a ρ' M' :=
-  fun v hv => homeIn_regs (homeIn_mem hM (h v hv))
+theorem saves_allocatable {f : Mx.Func} {al : Assignment} {r : Reg64} {o : Nat}
+    (h : (r, o) ∈ (Frame.ofFunc f al).saves) : r ∈ allocatable := by
+  have : r ∈ (Frame.ofFunc f al).saves.map Prod.fst := List.mem_map.mpr ⟨_, h, rfl⟩
+  rw [saves_fst] at this
+  exact (List.mem_filter.mp this).1
+
+theorem lookup_of_mem_nodup : ∀ {l : List (Reg64 × Nat)} {r : Reg64} {o : Nat}, (l.map Prod.fst).Nodup →
+    (r, o) ∈ l → l.lookup r = some o
+  | [], _, _, _, h => by cases h
+  | (p, q) :: l, r, o, hnd, h => by
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    simp only [List.lookup]
+    rcases List.mem_cons.mp h with h1 | h1
+    · cases h1; simp [(reg64_beq_iff p p).mpr rfl]
+    · have hne : (r == p) = false := by
+        cases hb : (r == p)
+        · rfl
+        · rw [reg64_beq_iff] at hb
+          exact absurd (hb ▸ List.mem_map.mpr ⟨(r, o), h1, rfl⟩ : p ∈ l.map Prod.fst) hnd.1
+      simp only [hne]; exact lookup_of_mem_nodup hnd.2 h1
+
+theorem saves_lookup {f : Mx.Func} {al : Assignment} {r : Reg64} {o : Nat}
+    (h : (r, o) ∈ (Frame.ofFunc f al).saves) : (Frame.ofFunc f al).saves.lookup r = some o :=
+  lookup_of_mem_nodup (by rw [saves_fst]; exact usedSaved_nodup f al) h
+
+/-- What the caller sees in a saved register: its save slot. -/
+theorem callerView_saved {E : ECtx} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {M : DataMem} {r : Reg64} {o : Nat}
+    (h : (r, o) ∈ (fctx E a).fr.saves) : callerView E a ρ M r = (load64 M (a.base - o)).getD 0 := by
+  unfold callerView; rw [show (fctx E a).fr.saves.lookup r = some o from saves_lookup h]
+
+/-- A register that is the home of a virtual register is saved by the
+frame (`usedSaved`). -/
+theorem saves_of_home {f : Mx.Func} {al : Assignment} (hV : al.Valid f) {v : Mx.VReg} (hv : v ∈ f.vregs)
+    {S : Reg64} (hS : al.loc v = .reg S) : ((Frame.ofFunc f al).saves.lookup S).isSome := by
+  have hu : S ∈ usedSaved f al := by
+    unfold usedSaved
+    refine List.mem_filter.mpr ⟨hV.regs v hv S hS, List.any_eq_true.mpr ⟨v, hv, by simp [hS]⟩⟩
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hu
+  refine saves_lookup_isSome (y := Frame.saveBase f + 8 * (i + 1)) ?_
+  simp only [Frame.ofFunc, List.mem_map]
+  exact ⟨(S, i), List.mem_zipIdx_iff_getElem?.mpr hi, rfl⟩
+
+/-- The byte `y` is in a save slot of the activation's frame. -/
+def SaveByte (E : ECtx) (a : Mx.Act) (y : Nat) : Prop :=
+  ∃ r o, (r, o) ∈ (fctx E a).fr.saves ∧ a.base - o ≤ y ∧ y < a.base - o + 8
+
+/-- The save slots lie in the frame, below the return address. -/
+theorem SaveByte.range {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat} (h : SaveByte E a y) :
+    a.sp ≤ y ∧ y < a.base - 8 := by
+  obtain ⟨r, o, ho, h1, h2⟩ := h
+  have hs := save_at ho
+  have hb := save_below_ret ho
+  have L := ofFunc_layout a.fn (E.al a.fn)
+  have := L.edgeEnd; rw [L.edgeBase] at this
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+  have hin := hok.2.2.2.2.1
+  unfold Mx.Act.sp; omega
+
+/-- A save slot is apart from every spill slot. -/
+theorem SaveByte.not_spill {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat} (h : SaveByte E a y) {k : Nat}
+    (hk : k < (fctx E a).fr.spills) :
+    ¬ (a.sp + (fctx E a).fr.spillOff k ≤ y ∧ y < a.sp + (fctx E a).fr.spillOff k + 8) := by
+  obtain ⟨r, o, ho, h1, h2⟩ := h
+  have hd := spill_disjoint_save (k := k) ho
+  have hs := save_at ho
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+  have hin := hok.2.2.2.2.1
+  have L := ofFunc_layout a.fn (E.al a.fn)
+  have := L.edgeEnd; rw [L.edgeBase] at this
+  have := spill_in (a := E.al a.fn) hk
+  unfold Mx.Act.sp; simp only [fctx, Frame.spillOff, Frame.rspOff] at hd hs ⊢
+  omega
+
+/-- A save slot is reserved (not in a slot of the frame). -/
+theorem SaveByte.reserved {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat} (h : SaveByte E a y) :
+    a.reserved y = true := by
+  have hr := h.range hok
+  obtain ⟨r, o, ho, h1, h2⟩ := h
+  have hs := save_at ho
+  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
+  refine ⟨⟨hr.1, by omega⟩, ?_⟩
+  simp only [Mx.Act.inSlot, List.any_eq_false]
+  intro d _
+  split
+  · rename_i off hoff
+    rw [hok.2.1] at hoff
+    obtain ⟨sd, -, h8, hle, -⟩ := slotOff_at hoff
+    simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Nat.not_lt]
+    intro hx
+    have hb := hok.2.2.2.2.1
+    have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+    have L := ofFunc_layout a.fn (E.al a.fn)
+    have := L.edgeEnd; rw [L.edgeBase] at this
+    omega
+  · simp
+
+/-- **What the caller sees is kept** when the save slots' bytes are, and
+every callee-saved register the frame does not save. -/
+theorem callerView_congr {E : ECtx} {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64} {M M' : DataMem}
+    (hM : ∀ y, SaveByte E a y → byte M' y = byte M y)
+    (hρ : ∀ r ∈ allocatable, (fctx E a).fr.saves.lookup r = none → ρ' r = ρ r) :
+    ∀ r ∈ allocatable, callerView E a ρ' M' r = callerView E a ρ M r := by
+  intro r hr
+  unfold callerView
+  cases h : (fctx E a).fr.saves.lookup r with
+  | none => exact hρ r hr h
+  | some o =>
+    simp only []
+    rw [load64_congr (m' := M) (fun i hi => hM _ ⟨r, o, saves_lookup_mem h, by omega, by omega⟩)]
+
+theorem homeIn_congr {c : FCtx} {ρ ρ' : Reg64 → BitVec 64} {M M' : DataMem} {sp : Nat} {v : Mx.VReg}
+    {x : BitVec 64} (hρ : ∀ S, c.a.loc v = .reg S → ρ' S = ρ S)
+    (hM : ∀ k, c.a.loc v = .spill k → ∀ i < 8, byte M' (sp + c.fr.spillOff k + i) = byte M (sp + c.fr.spillOff k + i))
+    (h : HomeIn c ρ M sp v x) : HomeIn c ρ' M' sp v x := by
+  unfold HomeIn at h ⊢
+  cases hl : c.a.loc v with
+  | reg S => rw [hl] at h; simp only []; rw [hρ S hl]; exact h
+  | spill k =>
+    rw [hl] at h; simp only []
+    rw [load64_congr (m' := M) (hM k hl)]; exact h
+
+/-- The homes of a valid assignment are read through the callee-saved
+registers and the bytes at or above the stack pointer. -/
+theorem actHomes_congr {E : ECtx} {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64} {M M' : DataMem}
+    (hV : (E.al a.fn).Valid a.fn) (hM : ∀ y, a.sp ≤ y → byte M' y = byte M y)
+    (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) (h : ActHomes E a ρ M) : ActHomes E a ρ' M' :=
+  fun v hv => homeIn_congr (fun S hS => hρ S (hV.regs v hv S hS)) (fun k _ i _ => hM _ (by omega)) (h v hv)
 
 /-! ## What the frames below read -/
 
@@ -90,10 +227,16 @@ theorem Rest.frameOK {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVe
 theorem bound_ext (I : Open.Image) (g : _root_.Label) (sv : Saved) (ra : BitVec 64) (w : Option Open.AbiSlot)
     (ctl : List Open.Ctl) : Open.bound I (.ext g sv ra w :: ctl) = sv.rsp.toNat + 8 := rfl
 
+/-- The saves of a caller `c` of `a` (`a.base = frameBase c.sp`) are at
+`a.base` or above. -/
+theorem SaveByte.above {E : ECtx} {a c : Mx.Act} (hok : FrameOK E c) (hb : a.base = Bridge.Flat.frameBase c.sp)
+    {y : Nat} (h : SaveByte E c y) : a.base - 8 ≤ y := by
+  have := h.range hok; have := frameBase_le c.sp; omega
+
 mutual
 /-- The frames below `a` read memory at `a.base - 8` and above, and the
 callee-saved registers. -/
-theorem Rest.congr {E : ECtx} {M M' : DataMem} {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64}
+theorem Rest.congr {E : ECtx} (hV : AlValid E) {M M' : DataMem} {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64}
     {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Rest E M a ρ stk ctl) (hM : ∀ y, a.base - 8 ≤ y → byte M' y = byte M y)
     (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) : Rest E M' a ρ' stk ctl := by
@@ -101,28 +244,39 @@ theorem Rest.congr {E : ECtx} {M M' : DataMem} {a : Mx.Act} {ρ ρ' : Reg64 → 
   | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
     have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hr.frameOK
-    refine .internal hok ?_ hcs hra' hb (actHomes_congr (fun y hy => hM y (by omega)) hh) ?_
+    refine .internal hok ?_ hcs hra' hb (actHomes_congr (hV.of hr.frameOK) (fun y hy => hM y (by omega)) hρ hh) ?_
     · rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact hra
-    · rw [callerView_eq] at hr ⊢
-      exact Rest.congr hr (fun y hy => hM y (by omega)) hρ
+    · refine Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
+        (fun y hy => hM y (hy.above hr.frameOK hb)) (fun r hr' _ => hρ r hr'))
   | env hok hra hni hsv hsp hout hw hfr hbo hp =>
     refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hw hfr hbo
-      (Pend.congr hp (fun y hy => hM y (by rw [← hout] at hy; omega)))
+      (Pend.congr hV hp (fun y hy => hM y (by rw [← hout] at hy; omega)))
     rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact hra
 
 /-- The pending calls and the frames below them read memory at the
 bound of the boundary's calls and above. -/
-theorem Pend.congr {E : ECtx} {M M' : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+theorem Pend.congr {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) (hM : ∀ y, Open.bound E.I ctl ≤ y → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
   | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     rw [bound_ext] at hM
-    refine .pending hok hcs hra hsp hw (actHomes_congr (fun y hy => hM y (by omega)) hh) ?_
-    rw [callerView_eq] at hr ⊢
-    exact Rest.congr hr (fun y hy => hM y (by omega)) (fun _ _ => rfl)
+    refine .pending hok hcs hra hsp hw (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
+    exact Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
+      (fun y hy => hM y (by have := hy.range hok; omega)) (fun _ _ _ => rfl))
 end
+
+/-- **The frames below an activation, after a step of its code** that
+changes no memory at its return address or above, nor its save slots, and
+no callee-saved register it does not save. -/
+theorem Rest.step {E : ECtx} (hV : AlValid E) {M M' : DataMem} {a : Mx.Act} {ρ ρ' : Reg64 → BitVec 64}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Rest E M a (callerView E a ρ M) stk ctl) (hM : ∀ y, a.base - 8 ≤ y → byte M' y = byte M y)
+    (hS : ∀ y, SaveByte E a y → byte M' y = byte M y)
+    (hρ : ∀ r ∈ allocatable, (fctx E a).fr.saves.lookup r = none → ρ' r = ρ r) :
+    Rest E M' a (callerView E a ρ' M') stk ctl :=
+  h.congr hV hM (callerView_congr hS hρ)
 
 /-! ## An instruction at a body position -/
 
@@ -178,12 +332,13 @@ theorem vregs_of_block {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : f.block
 
 /-- The bytes of a spill slot of the activation are reserved. -/
 theorem spill_reserved {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (hin : FrameIn E a) {v : Mx.VReg}
-    (hv : v ∈ a.fn.vregs) {x : Nat} (h1 : a.sp + (fctx a).fr.spillOff v.id ≤ x)
-    (h2 : x < a.sp + (fctx a).fr.spillOff v.id + 8) : a.reserved x = true := by
-  have hlt : v.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hv rfl
-  have hin8 := spill_in (a := spillAll a.fn) hlt
+    (hv : v ∈ a.fn.vregs) {k : Nat} (hk : (E.al a.fn).loc v = .spill k) {x : Nat}
+    (h1 : a.sp + (fctx E a).fr.spillOff k ≤ x) (h2 : x < a.sp + (fctx E a).fr.spillOff k + 8) :
+    a.reserved x = true := by
+  have hlt : k < (Frame.ofFunc a.fn (E.al a.fn)).spills := spill_lt hv hk
+  have hin8 := spill_in (a := E.al a.fn) hlt
   have hfr := hok.2.1
-  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hfr]; rfl
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hfr]; rfl
   simp only [fctx, Frame.spillOff, Frame.rspOff] at h1 h2
   have hb := hin.2.1
   simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
@@ -194,10 +349,32 @@ theorem spill_reserved {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (hin : FrameI
   split
   · rename_i off hoff
     rw [hfr] at hoff
-    have := spill_disjoint_slot (k := v.id) (a := spillAll a.fn) hoff
+    have := spill_disjoint_slot (k := k) (a := E.al a.fn) hoff
     simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, Nat.not_lt]
     intro hx; omega
   · simp
+
+/-- The bytes of a spill slot of the activation are below its return
+address, and apart from its saves. -/
+theorem spill_below {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {v : Mx.VReg}
+    (hv : v ∈ a.fn.vregs) {k : Nat} (hk : (E.al a.fn).loc v = .spill k) {x : Nat}
+    (h1 : a.sp + (fctx E a).fr.spillOff k ≤ x) (h2 : x < a.sp + (fctx E a).fr.spillOff k + 8) :
+    x < a.base - 8 ∧ ¬ SaveByte E a x := by
+  have hlt : k < (Frame.ofFunc a.fn (E.al a.fn)).spills := spill_lt hv hk
+  have hin8 := spill_in (a := E.al a.fn) hlt
+  have h8 := spill_below_ret (f := a.fn) (a := E.al a.fn) k
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+  have hb := hok.2.2.2.2.1
+  refine ⟨?_, fun hs => hs.not_spill hok hlt ⟨h1, h2⟩⟩
+  simp only [fctx, Frame.spillOff, Frame.rspOff] at h1 h2
+  unfold Mx.Act.sp at h1 h2; omega
+
+/-- A home register of the activation's function is saved by its frame. -/
+theorem saved_of_home {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {v : Mx.VReg}
+    (hv : v ∈ a.fn.vregs) {S : Reg64} (hS : (E.al a.fn).loc v = .reg S) :
+    (fctx E a).fr.saves.lookup S ≠ none := by
+  have := saves_of_home (hV.of hok) hv hS
+  intro h; simp only [fctx] at h; rw [h] at this; cases this
 
 theorem Rest.withRegs {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} (r : Mx.Regs) (h : Rest E M a ρ stk ctl) : Rest E M { a with regs := r } ρ stk ctl := by
@@ -219,38 +396,35 @@ theorem not_mem_scratchRegs_of_allocatable {r : Reg64} (h : r ∈ allocatable) :
 /-- **The match after an instruction that writes `X` to `dst`** (and
 memory only in `dst`'s spill slot): the next body position, with the
 source's registers `a.regs.set dst X` and the same memory. -/
-theorem match_after_dst {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act}
-    {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+theorem match_after_dst {E : ECtx} (hV : AlValid E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat} {e : MachineData} {dst : Mx.VReg} {X : BitVec 64}
     (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hin : FrameIn E a) (hdst : dst ∈ a.fn.vregs)
-    (hpost : InstrPost (fctx a) s.data e dst X) :
+    (hpost : InstrPost (fctx E a) s.data e dst X) :
     Match E (.run ⟨e, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ ctl h)
       (.run { a with regs := a.regs.set dst X } is term stk m) := by
   obtain ⟨hpc, hsp, hhomes, hrest⟩ := hbody
   have hok := hrest.frameOK
-  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hok.2.1]; rfl
-  have hfit : HomesFit (fctx a) (s.data.regs.get64 .rsp) a.fn.vregs := by
-    refine homesFit_of_valid (spillAll_valid a.fn) ?_
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+  have hfit : HomesFit (fctx E a) (s.data.regs.get64 .rsp) a.fn.vregs := by
+    refine homesFit_of_valid (hV.of hok) ?_
     rw [hsp, ← hsz]; unfold Mx.Act.sp; have := hin.2.1; have := hin.2.2; omega
   have hrsp : e.regs.get64 .rsp = s.data.regs.get64 .rsp := hpost.rsp hfit.safe hdst
   -- the bytes `e` changed are in `dst`'s spill slot
-  have hout : ∀ x, ¬ (a.sp + (fctx a).fr.spillOff dst.id ≤ x ∧ x < a.sp + (fctx a).fr.spillOff dst.id + 8) →
+  have hout : ∀ x, (∀ j, (E.al a.fn).loc dst = .spill j →
+      ¬ (a.sp + (fctx E a).fr.spillOff j ≤ x ∧ x < a.sp + (fctx E a).fr.spillOff j + 8)) →
       byte e.dmem x = byte s.data.dmem x := by
     intro x hx
-    refine hpost.byte_out hfit hdst x fun k hk => ?_
-    have : k = dst.id := by simp [fctx, spillAll] at hk; exact hk.symm
-    subst this; rw [hsp]; exact hx
-  have hlt : dst.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hdst rfl
-  have h8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) dst.id
-  have hin8 := spill_in (a := spillAll a.fn) hlt
+    refine hpost.byte_out hfit hdst x fun j hj => ?_
+    rw [hsp]; exact hx j hj
   refine ⟨hhp, by rw [hpost.df]; exact hdf, hmem.mono fun x hx => ?_, l, b, k + 1, hb, ?_, hterm, ?_, .inl ⟨rfl, ?_, ?_, ?_⟩⟩
   · rw [hout x ?_]
     · exact hmem x hx
-    · intro hxs
-      have := spill_reserved hok hin hdst hxs.1 hxs.2
+    · intro j hj hxs
+      have := spill_reserved hok hin hdst hj hxs.1 hxs.2
       simp only [Bool.or_eq_false_iff] at hx
       have h1 : a.reserved x = false := hx.1
       rw [h1] at this; exact Bool.false_ne_true this
@@ -260,23 +434,22 @@ theorem match_after_dst {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h :
   · show (e.regs.get64 .rsp).toNat = a.sp
     rw [hrsp, hsp]
   · intro v hv
-    show HomeIn (fctx a) e.regs.get64 e.dmem a.sp v ((a.regs.set dst X) v)
+    show HomeIn (fctx E a) e.regs.get64 e.dmem a.sp v ((a.regs.set dst X) v)
     have hsp' : (e.regs.get64 .rsp).toNat = a.sp := by rw [hrsp, hsp]
     by_cases hvd : v = dst
     · subst hvd
       have := hpost.homeVal hfit hv
       rw [homeVal_iff, hsp'] at this
       simpa [Mx.Regs.set] using this
-    · have hy : HomeVal (fctx a) s.data v (a.regs v) := by rw [homeVal_iff, hsp]; exact hhomes v hv
+    · have hy : HomeVal (fctx E a) s.data v (a.regs v) := by rw [homeVal_iff, hsp]; exact hhomes v hv
       have := hpost.homeVal_other hfit hdst hv hvd hy
       rw [homeVal_iff, hsp'] at this
       simpa [Mx.Regs.set, hvd] using this
-  · rw [callerView_eq] at hrest ⊢
-    refine (Rest.withRegs _ hrest).congr (fun y hy => hout y ?_) (fun r hr => ?_)
-    · have hy' : a.base - 8 ≤ y := hy
-      simp only [fctx, Frame.spillOff, Frame.rspOff]
-      unfold Mx.Act.sp; have := hin.2.1; rw [hsz] at this ⊢; omega
-    · exact hpost.regs_keep r (not_mem_scratchRegs_of_allocatable hr) (fun S hS => by simp [fctx, spillAll] at hS)
+  · refine (Rest.withRegs (a.regs.set dst X) hrest).step hV (fun y hy => hout y fun j hj hys => ?_)
+      (fun y hy => hout y fun j hj hys => (spill_below hok hdst hj hys.1 hys.2).2 hy) (fun r hr hn => ?_)
+    · have := (spill_below hok hdst hj hys.1 hys.2).1; have hy' : a.base - 8 ≤ y := hy; omega
+    · exact hpost.regs_keep r (not_mem_scratchRegs_of_allocatable hr)
+        (fun S hS e' => saved_of_home hV hok hdst hS (e' ▸ hn))
 
 /-! ## Instruction code is instructions only -/
 
@@ -410,25 +583,24 @@ theorem fidx_spec {E : ECtx} {a : Mx.Act} {un : Mx.Unit} (hu : E.P[a.unit]? = so
 /-- At a body position, every virtual register's home holds its value. -/
 theorem homeVal_of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
     {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) {v : Mx.VReg}
-    (hv : v ∈ a.fn.vregs) : HomeVal (fctx a) s.data v (a.regs v) := by
+    (hv : v ∈ a.fn.vregs) : HomeVal (fctx E a) s.data v (a.regs v) := by
   rw [homeVal_iff, hbody.2.1]; exact hbody.2.2.1 v hv
 
 /-- At a body position, every virtual register's home is writable. -/
 theorem homeWritable_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label}
     {k : Nat} {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl)
-    (hin : FrameIn E a) {v : Mx.VReg} (hv : v ∈ a.fn.vregs) : HomeWritable (fctx a) E.I.base s.data v := by
+    (hin : FrameIn E a) {v : Mx.VReg} (hv : v ∈ a.fn.vregs) : HomeWritable (fctx E a) E.I.base s.data v := by
   intro j hj
-  have : j = v.id := by simp [fctx, spillAll] at hj; exact hj.symm
-  subst this
   have hok := hbody.2.2.2.frameOK
   rw [hbody.2.1]
   refine ⟨?_, fun x h1 h2 => ?_⟩
   · have hh := hbody.2.2.1 v hv
-    rw [homeIn_spill, load64_cat8] at hh
-    cases hr : readBytes (byte s.data.dmem) (a.sp + (fctx a).fr.spillOff v.id) 8 with
+    unfold HomeIn at hh; rw [hj] at hh; simp only [] at hh
+    rw [load64_cat8] at hh
+    cases hr : readBytes (byte s.data.dmem) (a.sp + (fctx E a).fr.spillOff j) 8 with
     | none => rw [hr] at hh; exact absurd hh (by simp)
     | some _ => rfl
-  · have hres := spill_reserved hok hin hv h1 h2
+  · have hres := spill_reserved hok hin hv hj h1 h2
     simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hres
     exact hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)
 
@@ -449,7 +621,7 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
     (hexec : Mx.exec E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m i = .ok (a.regs.set dst X, m))
     (hw : ∀ Q : MachineData → Prop,
       Spans E.I.base (E.addr (E.pl.body a.unit (fidx E a) l k)) (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) →
-      (∀ e, InstrPost (fctx a) s.data e dst X → Q e) →
+      (∀ e, InstrPost (fctx E a) s.data e dst X → Q e) →
       SeqWp E.I.base (fun _ => False) Q (E.addr (E.pl.body a.unit (fidx E a) l k))
         (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) s.data) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
@@ -467,9 +639,9 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
     obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
     exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hne'
-    (hw (fun e => InstrPost (fctx a) s.data e dst X) hS fun _ h => h) fun e he => ?_
+    (hw (fun e => InstrPost (fctx E a) s.data e dst X) hS fun _ h => h) fun e he => ?_
   refine ⟨_, Plus.step (l := none) (Mx.Step.exec hexec) (Star.refl _), ?_⟩
-  exact match_after_dst hhp hdf hmem hb hdrop hterm hbody hin hdst' he
+  exact match_after_dst hP.valid hhp hdf hmem hb hdrop hterm hbody hin hdst' he
 
 /-! ## The straight-line instructions -/
 
@@ -501,7 +673,7 @@ theorem readOp_noMem (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bo
 
 theorem opVal_of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
     {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl) (c : SCtx)
-    (hc : c.toFCtx = fctx a) (w : Bits) {o : Mx.Opnd} (ho : NoMem o) (hv : ∀ v ∈ o.vregs, v ∈ a.fn.vregs) :
+    (hc : c.toFCtx = fctx E a) (w : Bits) {o : Mx.Opnd} (ho : NoMem o) (hv : ∀ v ∈ o.vregs, v ∈ a.fn.vregs) :
     OpVal c E.I.base s.data w o (opv a o) := by
   cases o with
   | reg r => show HomeVal c.toFCtx s.data r (a.regs r); rw [hc]; exact homeVal_of_body hbody (hv r (by simp [Mx.Opnd.vregs]))
@@ -542,7 +714,7 @@ theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   have hvs : ∀ v ∈ i.vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
-  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hbody.2.2.2.frameOK)
   have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr i) :=
     allI_instr _ i (fun f args ret he => by subst he; exact hi) (fun g args ret he => by subst he; exact hi)
       (fun sg w q r x y he => by subst he; exact hi)
@@ -623,14 +795,14 @@ theorem addrVal_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Ac
       have hok := hbody.2.2.2.frameOK
       rw [hok.2.1] at hoff
       obtain ⟨sd, -, -, hle, -⟩ := slotOff_at hoff
-      have hlk : (Frame.ofFunc a.fn (spillAll a.fn)).slots.lookup sl = some off := hoff
-      have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hok.2.1]; rfl
-      have hsb : Frame.saveBase a.fn ≤ (Frame.ofFunc a.fn (spillAll a.fn)).size := by
-        have L := ofFunc_layout a.fn (spillAll a.fn)
+      have hlk : (Frame.ofFunc a.fn (E.al a.fn)).slots.lookup sl = some off := hoff
+      have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+      have hsb : Frame.saveBase a.fn ≤ (Frame.ofFunc a.fn (E.al a.fn)).size := by
+        have L := ofFunc_layout a.fn (E.al a.fn)
         have := L.spillBase; have := L.edgeBase; have := L.edgeEnd; omega
       show BitVec.ofNat 64 (a.base - off) = s.data.regs.get64 .rsp +
-        BitVec.ofNat 64 ((Frame.ofFunc a.fn (spillAll a.fn)).rspOff
-          (((Frame.ofFunc a.fn (spillAll a.fn)).slots.lookup sl).getD 0))
+        BitVec.ofNat 64 ((Frame.ofFunc a.fn (E.al a.fn)).rspOff
+          (((Frame.ofFunc a.fn (E.al a.fn)).slots.lookup sl).getD 0))
       rw [hlk, Option.getD_some, Frame.rspOff]
       have hrsp : s.data.regs.get64 .rsp = BitVec.ofNat 64 a.sp := by
         rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
@@ -665,7 +837,7 @@ theorem simAt_lea {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
   obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp hA
   have hib : Mx.Instr.lea dst x ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
   have hvs : ∀ v ∈ (Mx.Instr.lea dst x).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
-  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hbody.2.2.2.frameOK)
   refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv
     (allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h))
     (List.append_ne_nil_of_right_ne_nil _ (stV_ne_nil _ _ _)) (dst := dst) (X := BitVec.ofNat 64 p)
@@ -686,8 +858,8 @@ structure Inv (E : ECtx) (d : MachineData) (a : Mx.Act) (stk : List Mx.Frame) (c
   df : d.df = false
   mem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m
   rsp : (d.regs.get64 .rsp).toNat = a.sp
-  homes : ActHomes a d.regs.get64 d.dmem
-  rest : Rest E d.dmem a (callerView a d.regs.get64 d.dmem) stk ctl
+  homes : ActHomes E a d.regs.get64 d.dmem
+  rest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl
 
 theorem Inv.of_body {E : ECtx} {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hhp : a.heap = h) (hdf : s.data.df = false)
@@ -707,88 +879,82 @@ theorem Inv.toMatch {E : ECtx} {d : MachineData} {a : Mx.Act} {stk : List Mx.Fra
     rw [hdrop] at this; simp at this; omega
 
 /-- Changing only scratch registers keeps the invariant. -/
-theorem Inv.regEffect {E : ECtx} {d d' : MachineData} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
-    {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (he : RegEffect d d' scratchRegs) :
-    Inv E d' a stk ctl h m := by
+theorem Inv.regEffect {E : ECtx} (hV : AlValid E) {d d' : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m)
+    (he : RegEffect d d' scratchRegs) : Inv E d' a stk ctl h m := by
   have hrsp : d'.regs.get64 .rsp = d.regs.get64 .rsp := he.regs .rsp (by simp [scratchRegs])
+  have hok := hv.rest.frameOK
   refine ⟨by rw [he.df]; exact hv.df, by rw [he.dmem]; exact hv.mem, by rw [hrsp]; exact hv.rsp,
-    actHomes_congr (fun y _ => by rw [he.dmem]) hv.homes, ?_⟩
-  have hr := hv.rest
-  rw [callerView_eq] at hr ⊢
-  exact hr.congr (fun y _ => by rw [he.dmem])
-    (fun r hr => he.regs r (not_mem_scratchRegs_of_allocatable hr))
+    actHomes_congr (hV.of hok) (fun y _ => by rw [he.dmem])
+      (fun r hr => he.regs r (not_mem_scratchRegs_of_allocatable hr)) hv.homes, ?_⟩
+  exact hv.rest.step hV (fun y _ => by rw [he.dmem]) (fun y _ => by rw [he.dmem])
+    (fun r hr _ => he.regs r (not_mem_scratchRegs_of_allocatable hr))
 
 /-- Storing `X` to `dst`'s home keeps the invariant, for the source's
 registers with `dst` set to `X`. -/
-theorem Inv.stored {E : ECtx} {d e : MachineData} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
-    {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
-    {dst : Mx.VReg} {X : BitVec 64} (hdst : dst ∈ a.fn.vregs) (hst : StoredHome (fctx a) d e dst X) :
+theorem Inv.stored {E : ECtx} (hV : AlValid E) {d e : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
+    {dst : Mx.VReg} {X : BitVec 64} (hdst : dst ∈ a.fn.vregs) (hst : StoredHome (fctx E a) d e dst X) :
     Inv E e { a with regs := a.regs.set dst X } stk ctl h m := by
-  have hpost : InstrPost (fctx a) d e dst X := ⟨d, RegEffect.rfl', hst⟩
+  have hpost : InstrPost (fctx E a) d e dst X := ⟨d, RegEffect.rfl', hst⟩
   have hok := hv.rest.frameOK
-  have hsz : a.frame.size = (Frame.ofFunc a.fn (spillAll a.fn)).size := by rw [hok.2.1]; rfl
-  have hfit : HomesFit (fctx a) (d.regs.get64 .rsp) a.fn.vregs := by
-    refine homesFit_of_valid (spillAll_valid a.fn) ?_
+  have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
+  have hfit : HomesFit (fctx E a) (d.regs.get64 .rsp) a.fn.vregs := by
+    refine homesFit_of_valid (hV.of hok) ?_
     rw [hv.rsp, ← hsz]; unfold Mx.Act.sp; have := hin.2.1; have := hin.2.2; omega
   have hrsp : e.regs.get64 .rsp = d.regs.get64 .rsp := hpost.rsp hfit.safe hdst
-  have hout : ∀ x, ¬ (a.sp + (fctx a).fr.spillOff dst.id ≤ x ∧ x < a.sp + (fctx a).fr.spillOff dst.id + 8) →
+  have hout : ∀ x, (∀ j, (E.al a.fn).loc dst = .spill j →
+      ¬ (a.sp + (fctx E a).fr.spillOff j ≤ x ∧ x < a.sp + (fctx E a).fr.spillOff j + 8)) →
       byte e.dmem x = byte d.dmem x := by
     intro x hx
-    refine hpost.byte_out hfit hdst x fun k hk => ?_
-    have : k = dst.id := by simp [fctx, spillAll] at hk; exact hk.symm
-    subst this; rw [hv.rsp]; exact hx
+    refine hpost.byte_out hfit hdst x fun j hj => ?_
+    rw [hv.rsp]; exact hx j hj
   have hsp' : (e.regs.get64 .rsp).toNat = a.sp := by rw [hrsp, hv.rsp]
   refine ⟨by rw [hpost.df]; exact hv.df, hv.mem.mono fun x hx => ?_, hsp', fun v hvv => ?_, ?_⟩
   · rw [hout x ?_]
     · exact hv.mem x hx
-    · intro hxs
-      have := spill_reserved hok hin hdst hxs.1 hxs.2
+    · intro j hj hxs
+      have := spill_reserved hok hin hdst hj hxs.1 hxs.2
       simp only [Bool.or_eq_false_iff] at hx
       have h1 : a.reserved x = false := hx.1
       rw [h1] at this; exact Bool.false_ne_true this
-  · show HomeIn (fctx a) e.regs.get64 e.dmem a.sp v ((a.regs.set dst X) v)
+  · show HomeIn (fctx E a) e.regs.get64 e.dmem a.sp v ((a.regs.set dst X) v)
     by_cases hvd : v = dst
     · subst hvd
       have := hpost.homeVal hfit hvv
       rw [homeVal_iff, hsp'] at this
       simpa [Mx.Regs.set] using this
-    · have hy : HomeVal (fctx a) d v (a.regs v) := by rw [homeVal_iff, hv.rsp]; exact hv.homes v hvv
+    · have hy : HomeVal (fctx E a) d v (a.regs v) := by rw [homeVal_iff, hv.rsp]; exact hv.homes v hvv
       have := hpost.homeVal_other hfit hdst hvv hvd hy
       rw [homeVal_iff, hsp'] at this
       simpa [Mx.Regs.set, hvd] using this
-  · have hrest := hv.rest
-    rw [callerView_eq] at hrest ⊢
-    refine (Rest.withRegs _ hrest).congr (fun y hy => hout y ?_) (fun r hr => ?_)
-    · have hy' : a.base - 8 ≤ y := hy
-      simp only [fctx, Frame.spillOff, Frame.rspOff]
-      have hlt : dst.id < (Frame.ofFunc a.fn (spillAll a.fn)).spills := spill_lt (a := spillAll a.fn) hdst rfl
-      have h8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) dst.id
-      have hin8 := spill_in (a := spillAll a.fn) hlt
-      have e1 : a.sp = a.base - a.frame.size := rfl; have := hin.2.1; omega
-    · exact hpost.regs_keep r (not_mem_scratchRegs_of_allocatable hr) (fun S hS => by simp [fctx, spillAll] at hS)
+  · refine (Rest.withRegs (a.regs.set dst X) hv.rest).step hV (fun y hy => hout y fun j hj hys => ?_)
+      (fun y hy => hout y fun j hj hys => (spill_below hok hdst hj hys.1 hys.2).2 hy) (fun r hr hn => ?_)
+    · have := (spill_below hok hdst hj hys.1 hys.2).1; have hy' : a.base - 8 ≤ y := hy; omega
+    · exact hpost.regs_keep r (not_mem_scratchRegs_of_allocatable hr)
+        (fun S hS e' => saved_of_home hV hok hdst hS (e' ▸ hn))
 
 /-- Every home is writable under the invariant. -/
 theorem Inv.homeWritable {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
-    {v : Mx.VReg} (hvv : v ∈ a.fn.vregs) : HomeWritable (fctx a) E.I.base d v := by
+    {v : Mx.VReg} (hvv : v ∈ a.fn.vregs) : HomeWritable (fctx E a) E.I.base d v := by
   intro j hj
-  have : j = v.id := by simp [fctx, spillAll] at hj; exact hj.symm
-  subst this
   have hok := hv.rest.frameOK
   rw [hv.rsp]
   refine ⟨?_, fun x h1 h2 => ?_⟩
   · have hh := hv.homes v hvv
-    rw [homeIn_spill, load64_cat8] at hh
-    cases hr : readBytes (byte d.dmem) (a.sp + (fctx a).fr.spillOff v.id) 8 with
+    unfold HomeIn at hh; rw [hj] at hh; simp only [] at hh
+    rw [load64_cat8] at hh
+    cases hr : readBytes (byte d.dmem) (a.sp + (fctx E a).fr.spillOff j) 8 with
     | none => rw [hr] at hh; exact absurd hh (by simp)
     | some _ => rfl
-  · have hres := spill_reserved hok hin hvv h1 h2
+  · have hres := spill_reserved hok hin hvv hj h1 h2
     simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hres
     exact hP.stackRW x (by have := hin.1; omega) (by have := hin.2.2.1; omega)
 
 theorem Inv.homeVal {E : ECtx} {d : MachineData} {a : Mx.Act} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m)
-    {v : Mx.VReg} (hvv : v ∈ a.fn.vregs) : HomeVal (fctx a) d v (a.regs v) := by
+    {v : Mx.VReg} (hvv : v ∈ a.fn.vregs) : HomeVal (fctx E a) d v (a.regs v) := by
   rw [homeVal_iff, hv.rsp]; exact hv.homes v hvv
 
 
@@ -879,19 +1045,24 @@ theorem seq_optSt {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk
     {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hv : Inv E d a stk ctl h m) (hin : FrameIn E a)
     (q : Option Mx.VReg) (hq : ∀ q', q = some q' → q' ∈ a.fn.vregs) {R : Reg64} (hR : R ≠ .r11)
     {X : BitVec 64} (hX : d.regs.get64 R = X) {pc : Int64} {Q : MachineData → Prop}
-    (hS : Spans E.I.base pc (sized (optStV (fctx a) q R)))
-    (hQ : ∀ e, Inv E e { a with regs := optSet a.regs q X } stk ctl h m → RegsKeep d e [.r11] → Q e) :
-    SeqWp E.I.base (fun _ => False) Q pc (sized (optStV (fctx a) q R)) d := by
+    (hS : Spans E.I.base pc (sized (optStV (fctx E a) q R)))
+    (hQ : ∀ e, Inv E e { a with regs := optSet a.regs q X } stk ctl h m →
+      (∀ r ∈ scratchRegs, r ≠ .r11 → e.regs.get64 r = d.regs.get64 r) → Q e) :
+    SeqWp E.I.base (fun _ => False) Q pc (sized (optStV (fctx E a) q R)) d := by
   cases q with
-  | none => exact SeqWp.nil (hQ d hv (RegsKeep.refl _ _))
+  | none => exact SeqWp.nil (hQ d hv fun _ _ _ => rfl)
   | some q =>
     have hqv := hq q rfl
     refine seq_stV hS hR (hv.homeWritable hP hin hqv) fun e hst => ?_
     rw [hX] at hst
-    refine hQ e (hv.stored hin hqv hst) ?_
+    refine hQ e (hv.stored hP.valid hin hqv hst) fun r hr h11 => ?_
     have := hst.2
-    simp only [fctx, spillAll] at this
-    exact this.1
+    split at this
+    · rename_i S hS'
+      rw [this.1, get64_set64_other _ ?_]
+      intro e'; subst e'
+      exact (Assignment.Valid.homesSafe (hP.valid.of hv.rest.frameOK)) q hqv _ hS' (mem_scratch_of_regs hr)
+    · exact this.1 r (by simpa using h11)
 
 /-- The registers after `div`: the quotient to `q`, then the remainder to
 `r`. -/
@@ -916,7 +1087,7 @@ theorem seq_div {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk :
   let X := Val.quotW sg w (a.regs x) (a.regs y)
   let Y := Val.remW sg w (a.regs x) (a.regs y)
   have heq : c.instr (.div sg w q r x y) = c.ldV .rax x ++ c.ldV .rcx y ++ divCore sg w ++
-      optStV (fctx a) q .rax ++ optStV (fctx a) r .rdx := by
+      optStV (fctx E a) q .rax ++ optStV (fctx E a) r .rdx := by
     cases q <;> cases r <;> rfl
   rw [heq] at hS ⊢
   refine seq_then (P := fun e => Inv E e { a with regs := optSet a.regs q X } stk ctl h m ∧ e.regs.get64 .rdx = Y)
@@ -924,16 +1095,16 @@ theorem seq_div {E : ECtx} (hP : Placed E) {d : MachineData} {a : Mx.Act} {stk :
   refine seq_then (P := fun e => Inv E e a stk ctl h m ∧ e.regs.get64 .rax = X ∧ e.regs.get64 .rdx = Y)
     hS1 (fun hS2 hk3 => ?_) fun e ⟨hve, hrax, hrdx⟩ hSQ =>
       seq_optSt hP hve hin q hq (by decide) hrax hSQ fun e1 he1 hk1 =>
-        hk e1 ⟨he1, by rw [hk1 .rdx (by simp)]; exact hrdx⟩
+        hk e1 ⟨he1, by rw [hk1 .rdx (by simp [scratchRegs]) (by decide)]; exact hrdx⟩
   refine seq_then (P := fun e => RegEffect d e [.rax, .rcx] ∧ e.regs.get64 .rax = a.regs x ∧
       e.regs.get64 .rcx = a.regs y) hS2 (fun hS3 hk2 => ?_) fun e ⟨he, hex, hey⟩ hSd =>
-    SeqWp.mono (fun f ⟨h1, h2, h3⟩ => hk3 f ⟨hv.regEffect
+    SeqWp.mono (fun f ⟨h1, h2, h3⟩ => hk3 f ⟨hv.regEffect hP.valid
       (RegEffect.comp he h3 (mem_scratchRegs_of (by simp)) (mem_scratchRegs_of (by simp))), h1, h2⟩)
       (divCore_ok sg w _ _ e _ hex hey h0 hov hSd)
   refine seq_then (P := fun e => RegEffect d e [.rax] ∧ e.regs.get64 .rax = a.regs x) hS3
     (fun hS4 hk4 => seq_ldV' hS4 (by decide) (hv.homeVal hx) fun e h1 h2 => hk4 e ⟨h1, h2⟩)
     fun e ⟨h1, h2⟩ hS5 => seq_ldV' hS5 (by decide)
-      ((hv.regEffect (h1.widen (mem_scratchRegs_of (by simp)))).homeVal hy) fun f g1 g2 =>
+      ((hv.regEffect hP.valid (h1.widen (mem_scratchRegs_of (by simp)))).homeVal hy) fun f g1 g2 =>
         hk2 f ⟨RegEffect.comp h1 g1 (by simp) (by simp), by rw [g1.regs .rax (by simp)]; exact h2, g2⟩
 
 theorem ldV_ne_nil (c : FCtx) (R : Reg64) (v : Mx.VReg) : c.ldV R v ≠ [] := by

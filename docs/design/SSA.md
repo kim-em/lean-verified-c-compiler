@@ -90,10 +90,9 @@ PR named in section 10.
   function (`Mx.Func.rename σ`) and is proved as an `Mx → Mx` refinement
   on `Mx`'s semantics (section 5). Emission then places the colours with
   an injective assignment, so `Assignment.Valid` stays as it is and
-  emission's proof never reasons about liveness. The existing emission
-  theorem covers the spill-only phase (`spillAll` on colours) unchanged;
-  placing colours in registers generalises it to every
-  `Assignment.Valid` assignment (section 5.6, PR 3). This replaces COMPILER-ARCH.md's plan of weakening
+  emission's proof never reasons about liveness. The emission theorem
+  holds for every `Assignment.Valid` assignment (section 5.6, PR 3,
+  proved), so it covers `place` on colours. This replaces COMPILER-ARCH.md's plan of weakening
   `Assignment.Valid` to "distinct when simultaneously live" inside
   emission's Kraken-level proof: interference is reasoned about once, on
   `Mx`'s small register file of 64-bit values, not on Kraken states.
@@ -601,7 +600,7 @@ sees edges without arguments; it stays, unchanged, so that emission's
 proof is untouched, and can be removed later.
 
 Destruction is in the pipeline (PR 4): `Backend.x64.emit` emits
-`prepare m = Destruct.unit (Regalloc.unit m)` (`Backend/X64/Prepare.lean`),
+`prepare m = Destruct.unit (Regalloc.unit m)` (`Backend/X64/Prepare.lean`) placed by `place`,
 so emission's edge buffer only sees edges without arguments. Its
 totality premises are kept by destruction: `Mx.Ok`
 (`Proof.Destruct.unit_ok`), `NamesOk'` (`Proof.Destruct.namesOk'_destruct`)
@@ -684,7 +683,19 @@ totality would have to prove unreachable, which is the same proof again.
    `allocatable`, every other colour in its own spill slot: an injective
    `Assignment` using only `allocatable`, which is `Assignment.Valid`
    as it stands. Ties are broken by colour, so the output is
-   deterministic (PLAN.md, *Reproducibility*).
+   deterministic (PLAN.md, *Reproducibility*). As built (`place`,
+   `Backend/X64/Place.lean`, PR 3): the loop depth is approximated
+   without a dominator tree, as the number of back edges of the
+   depth-first walk liveness uses (`Mx.blockOrder`; an edge to a block at
+   or before its source in reverse postorder, so storage order plays no
+   part for the blocks reachable from the entry) whose span in reverse
+   postorder contains the block, capped at 6, computed in one sweep over
+   the spans' endpoints. A span can miss some of a loop's blocks and
+   include blocks outside it (Place.lean's docstring has an example); a function parameter
+   counts 1 as such, whatever the entry block's depth; the spill slots are numbered by rank after the
+   registers, so the frame has one slot per spilled colour. The weight
+   only orders the colours, so the approximation costs registers, never
+   correctness: `place_valid` holds for any ranking.
 
 ### 5.3 PLAN.md's constraints, one by one
 
@@ -847,14 +858,14 @@ greedy colouring is merely a heuristic; correctness does not change.
 
 ### 5.6 Emission with registers
 
-`EmitCorrectStatement` (`Proof/Emit/Correct.lean`) is proved for any
-`Mx.Ok` units and the assignment `spillAll`: every register in its own
-spill slot. Applied to the allocator's output, that is "every colour in
+*The spill-only stage (before PR 3; history).* `EmitCorrectStatement`
+(`Proof/Emit/Correct.lean`) was first proved for any `Mx.Ok` units and
+the assignment `spillAll`: every register in its own spill slot. Applied to the allocator's output, that is "every colour in
 its own spill slot", already a valid use of the allocator: frames shrink
 from one slot per virtual register to one per colour, and the theorem
 needs no change. The spill area is sized by the largest spill index plus
 one (`Frame.spillCount`), and `spillAll` uses the register's id, so
-today's frames are sized by the largest virtual-register id, not by the
+frames under `spillAll` are sized by the largest virtual-register id, not by the
 number of registers. Selection's ids are sparse, so many slots go
 unused. The allocator's colours are dense, from 0, so the first saving
 is the compact renumbering, and coalescing adds to it. The baseline
@@ -864,16 +875,46 @@ of the baseline table (section 9 records acceptance, `.text` and
 timings). PR 2b collects them per function in RegallocTests'
 corpus check (`checkCorpus`, which already compares register counts
 before and after allocation), and reports them in its description.
-Putting colours in callee-saved registers needs
+
+*Now (PR 3).* `compileUnit` emits with `place`: the colours in registers
+get save slots, and only the spilled colours get spill slots, numbered
+densely by rank (section 5.2, step 5). Putting colours in callee-saved
+registers needed
 emission's proof generalised from `spillAll` to every `Assignment.Valid`
-assignment *(to prove, PR 3)*: `FCtx.ldV`/`stV` already emit register
-moves for `Loc.reg`, and the prologue already saves the registers of
-`Frame.saves`; the proof must show a register location's value survives
-an internal call (the callee's prologue saves and its returns restore
-it) and an external call (callee-saved registers are preserved by the
-target lifting's ABI conformance, TARGET-SEMANTICS.md), and that the
-frame's other contents are unchanged. This is the largest single proof of
-the milestone, and it is independent of the allocator's.
+assignment *(proved, PR 3)*. `FCtx.ldV`/`stV` emit register moves for
+`Loc.reg`, and the prologue saves the registers of `Frame.saves`. The
+settled details:
+
+* **The assignment is part of the context.** `ECtx.al` is the assignment
+  emission used for each function, `EmitCorrectStatement` quantifies over
+  it with the hypothesis that it is valid for every function of the units
+  (`(al f).Valid f`), and `Placed.valid` carries that to the obligations.
+  `Main.Chain.refines` instantiates it with `place` and `place_valid`.
+* **What a caller sees** (`callerView`): the frames below an activation
+  read the callee-saved registers as its epilogue will give them back, a
+  register its frame saves (`Frame.saves`, the registers that are homes)
+  from its save slot, any other from the machine. `Rest` and `Pend` are
+  stated over that view, so a step of the activation that keeps the bytes
+  from its return address up, its save slots (`SaveByte`), and the
+  callee-saved registers its frame does not save keeps them (`Rest.step`).
+  At an entry the view is the machine's registers (`EntryAt`); the
+  prologue stores them in the save slots before the parameters' moves,
+  and `entry_reach` shows the view unchanged across it.
+* **Across an internal call** the caller's register homes are those
+  registers at the callee's entry, and the callee's view of the
+  registers below it is exactly them (`Rest.internal` with the caller's
+  `ActHomes`); its epilogue restores them (`seq_restore`, `seq_retL`).
+  The callee's non-parameter homes start from what its locations hold
+  (`homeRegs`).
+* **Across an external call** the pending call records the registers at
+  the call (`Saved.of`), the caller's homes are read through that record
+  (`savedView`), and the open semantics' return (`extRet`) restores
+  exactly those callee-saved registers (TARGET-SEMANTICS.md).
+* **The frame's other contents** are unchanged because a home store
+  writes only its register or its own spill slot (`StoredHome`,
+  `InstrPost`), spill slots and save slots are disjoint
+  (`SaveByte.not_spill`, `spill_below`), and both lie below the return
+  address.
 
 ## 6. Instruction selection from proved rules
 
@@ -1404,7 +1445,7 @@ With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`,
 `place`:
 
 ```
-Open.lts (L.toImage st)     ⊑  Mx.lts ms₂ FL          Emit.correct  (for place, PR 3; spillAll until then)
+Open.lts (L.toImage st)     ⊑  Mx.lts ms₂ FL          Emit.correct  (any valid assignment, place: PR 3)
 Mx.lts ms₂ FL               ⊑  Mx.lts ms₁ FL          Destruct.correct                  (PR 4)
 Mx.lts ms₁ FL               ⊑  Mx.lts ms FL           Alloc.correct                     (PR 2)
 Mx.lts ms FL                ⊑  Cfg.flatLTS gs' FL     Select.correct, over rules        (PR 6)
@@ -1523,7 +1564,7 @@ generalisation is the largest proof, so the order is:
    fit shorter displacements: `Backend/X64/Frame.lean`), though every
    register is still spilled; the baseline table is remeasured. (Split from PR 2 because the generalisation touches about
    a hundred lemma statements.)
-3. **Emission with registers**: `EmitCorrectStatement` and emission's
+3. **Emission with registers** *(proved)*: `EmitCorrectStatement` and emission's
    totality for every `Assignment.Valid` assignment; `place` (A5). In
    the pipeline: colours in callee-saved registers. The first large
    code-size change. Its tests include an emitted `Mx` fixture with

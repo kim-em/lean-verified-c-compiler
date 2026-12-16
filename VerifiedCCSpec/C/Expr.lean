@@ -478,6 +478,19 @@ an array member in `u.b`), else nothing. -/
 def TmpFp (cs : Array Composite) (t : CType) (g : Footprint) : Prop :=
   (ArrIn cs t ∧ g = [tmpMark]) ∨ (¬ ArrIn cs t ∧ g = [])
 
+/-- The footprint of the initialisation of the bit-field `bf` of a
+compound literal (`Red.litStoreBF` to `Red.litZeroBF`), settled: a store's
+(`bfFoot`), and a write of each byte that the field fills, every bit of
+it the field's (`bfByteMask`). No other field of the same structure
+shares such a byte, so the writes add no conflict between its fields (an
+overlapping member of a union does, and conflicts with them as
+overlapping union members do), while an unsequenced character
+read of the byte, through a pointer to an earlier instance of the
+literal, conflicts with them (C17 6.5p2). -/
+def bfInitFoot (bf : BitFieldLayout) (b : BlockId) (o : Nat) : Footprint :=
+  (bfFoot bf true b o ++ ((List.range (bfCoverLen bf)).filter fun j => bfByteMask bf j == 255).map
+    fun j => (⟨true, b, o + bfCoverOff bf + j, 1, false, false⟩ : Touch)).settle
+
 /-! ### Redexes -/
 
 /-- One step of a redex. Silent; it may change memory. -/
@@ -827,8 +840,10 @@ format has no rule). -/
   instance hide that (a known imprecision).
   A literal with a volatile part, or a store the semantics cannot make
   (no access of the subobject's type, a misaligned packed member, stored,
-  zeroed or initialised from a string, a
-  bit-field, a flexible array member), is stuck (outside the domain), not undefined. -/
+  zeroed or initialised from a string, a flexible array member), is stuck
+  (outside the domain), not undefined. A named bit-field member is stored
+  or zeroed by the rules after `Red.litDone` (`Red.litPickBF` to
+  `Red.litZeroBF`). -/
   /-- Start evaluating a compound literal of a type that is not a
   structure or union (or an array of them): its steps are all pending.
   The object is fresh (every byte indeterminate, as `AllocLocals` leaves
@@ -951,6 +966,59 @@ format has no rule). -/
   6.5.2.5p4), with the footprint of its initialisation. -/
   | litDone {x ty fp m b} : X.act.locals x = some b →
       Red X (.op (.compoundLit x ⟨[]⟩) ty [.val .void fp]) m (.loc (.blk b 0) fp) m
+  /- Bit-fields of compound literals (C17 6.5.2.5, 6.7.9, 6.7.2.1p10;
+  docs/C-SEMANTICS.md, *Compound literals*, *Bit-fields*). The steps of
+  a literal at a path that ends at a named bit-field member
+  (`bfSubobject`: through elements and members, a non-volatile field of
+  an integer type), as `Step.initStoreBF` to `Step.initZeroBF` are for a
+  declared object, the writes in the footprint as a bit-field store's
+  (`bfFoot`), settled as `Red.litStore`'s write is. -/
+  /-- Evaluate the value of a pending store to a bit-field, any of the
+  pending stores (6.7.9p23), as `Red.litPick`. A bit-field is written
+  byte by byte (`Mem.BFWrite`), so no access or alignment is asked. -/
+  | litPickBF {x steps pre rest ty fp m lv path e off bf} : X.act.localVar x = some lv →
+      steps.toList = pre ++ .store path e :: rest →
+      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) →
+      Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
+        (.op (.compoundLit x ⟨pre ++ rest⟩) ty [.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e)]) m
+  /-- Store the value of the store being evaluated, already converted to
+  the field's declared type, into the bit-field (6.7.9p11, p17), in the
+  field's width (`Mem.BFWrite`, as `Step.initBFV`: also into a `const`
+  literal, initialisation being no modification, 6.7.3p6), with the
+  field's store footprint (`bfFoot`), settled. A floating initialiser
+  (`bfFromFloat`) must fit the field's width (6.3.1.4p1), and the unit
+  must lie within the object (`BFInit`). Otherwise, and for a value that
+  is neither an integer nor indeterminate (the missing value of a call,
+  6.9.1p12), the redex is in the slice and has no step: undefined, as
+  `Step.initBFUB`. -/
+  | litStoreBF {x path e ty fp z fp' m b lv off bf m'} : X.act.locals x = some b →
+      X.act.localVar x = some lv →
+      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      (bfFromFloat e = true → bfWrap bf z = z) → m.BFWrite bf b off z m' →
+      Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val (.int z) fp')) m
+        (.val .void (fp ++ fp' ++ bfInitFoot bf b off)) m'
+  /-- An indeterminate value of the store being evaluated (`bfIndetVal`),
+  which the frontend gives without a conversion when it has the field's
+  declared type, is copied into the bit-field, as `Step.initBFIndet`:
+  the field's bits take an arbitrary value of its width (a model choice,
+  more defined than C). -/
+  | litBFIndet {x path e ty fp v fp' m b lv off bf z m'} : X.act.locals x = some b →
+      X.act.localVar x = some lv →
+      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → bfIndetVal v = true →
+      BFInit m b off bf → bfWrap bf z = z → m.BFWrite bf b off z m' →
+      Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
+        (.val .void (fp ++ fp' ++ bfInitFoot bf b off)) m'
+  /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
+  a member not explicitly initialised, or a member of a zeroed subobject,
+  `zeroParts`), makes the field zero, as `Step.initZeroBF`, with the
+  field's store footprint, settled. A unit beyond the object (`BFInit`)
+  has no step, stuck as `Step.initZeroBF` is. -/
+  | litZeroBF {x steps rest ty fp m b lv path off bf m'} : X.act.locals x = some b →
+      X.act.localVar x = some lv → steps.toList = .zero path :: rest →
+      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      m.BFWrite bf b off 0 m' →
+      Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
+        (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ bfInitFoot bf b off)]) m'
   -- Floating compound assignment and `++`/`--` (docs/C-SEMANTICS.md,
   -- *Floating compound assignment and `++`/`--`*).
   /-- Compound assignment `l op= r` with a floating computation type `ct`

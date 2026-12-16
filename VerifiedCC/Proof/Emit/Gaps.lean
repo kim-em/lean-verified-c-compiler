@@ -20,6 +20,8 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64 VerifiedCC.Compile
 
+variable {al : Mx.Func → Assignment}
+
 section gaps
 
 variable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
@@ -36,7 +38,7 @@ theorem visible_of_ours {p : Link.Piece} (hp : p ∈ L.pieces) (hpf : p.foreign 
 pieces, a declared foreign object in its symbol's extent (`declsFit`,
 `objsFit`), a declared foreign function (one byte) in a foreign `.text`
 piece, so in the code. -/
-theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
@@ -103,7 +105,7 @@ private theorem mapM_ok_mem {α β ε : Type} {f : α → Except ε β} :
 
 /-- A link of emitted units with foreign components has no volatile
 access: an emitted unit lists none (`emit_vols`). -/
-theorem noVol_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+theorem noVol_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hI : IfaceMx os ms F) :
     NoVol (Open.image L st F) := by
@@ -122,7 +124,7 @@ theorem noVol_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok o
   · simp [Open.image, Open.volRangesOf, hI.noVol]
 
 /-- **`LinkGaps`** of a link of emitted units. -/
-theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
@@ -132,13 +134,13 @@ theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .o
 
 /-- **`EmitGaps`** of a link's context, for a placement with the
 functions at their labels (`FuncLabels`). -/
-theorem emitGaps_of {pl : Placement} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+theorem emitGaps_of {pl : Placement} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hI : IfaceMx os ms F) (hFL : FuncLabels (ctxOf os ms objs L st F pl)) :
-    EmitGaps (ctxOf os ms objs L st F pl) where
+    (hI : IfaceMx os ms F) (hFL : FuncLabels (ctxOf os ms al objs L st F pl)) :
+    EmitGaps (ctxOf os ms al objs L st F pl) where
   extDirect := extDirect_of_iface he hl hld hI
   extDecl := extDecl_of_iface hI
   entry := entry_of_iface he hl hI hFL (findByAddr_of he hl hb hbs hf hL hld.link.wf)
@@ -148,13 +150,13 @@ end gaps
 /-- **`Emit.correct`** (`EmitCorrectStatement`), with no premise beyond
 the statement's. -/
 theorem emitCorrect : EmitCorrectStatement :=
-  emitCorrect_of_hyps fun os ms objs _ _ _ L st F _ he hok hl hb hbs hf hL hld hif =>
+  emitCorrect_of_hyps fun os ms al objs _ _ _ L st F _ he hok hv hl hb hbs hf hL hld hif =>
     let hLG := linkGaps_of he hl hb hbs hf hL hld hif
     let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
-        (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs))
+        (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv
     ⟨pl, hP, emitHyps_of hP hok hLP hT hFP hEA rfl (guardBig_of hld.boundary)
-      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (extAddr_ctxOf os ms objs L st F pl)
+      (guardRW_of hld.link.loaded) (stackRW_of_loaded hld.link.loaded) hld.boundary hFL (extAddr_ctxOf os ms al objs L st F pl)
       (callIndArgs_of he hl)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
       (retW_of he hl) (paramsLe_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)

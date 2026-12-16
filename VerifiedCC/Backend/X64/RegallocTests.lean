@@ -717,7 +717,7 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
           -- (`prepare m`, by `prepare_eq`, without allocating again).
           let m'' := Destruct.unit m'
           unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
-          unless (emit { unitTag := "u1" } m'' spillAll).isOk do
+          unless (emit { unitTag := "u1" } m'' place).isOk do
             throw (IO.userError s!"{f.path}: the allocated, destructed unit does not emit")
           for (fn, fn') in m.funcs.zip m'.funcs do
             let n := regCount fn
@@ -793,11 +793,11 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
   let some f0 := m0.funcs.find? (·.name.name == "use") | throw "no function use before allocation"
   unless liveAcrossTwoCalls f do throw "no register of use is live across both calls"
-  -- `spillAll` puts colour `k` in slot `k`: fewer registers, fewer slots.
+  -- Fewer registers: fewer homes for `place` to fill.
   unless regCount f < regCount f0 do
     throw s!"use: the allocation reuses no register ({regCount f0} before, {regCount f} after)"
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "ra" } m spillAll with
+  match emit { unitTag := "ra" } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o =>
     -- The production path compiles to the same assembly.
@@ -807,10 +807,10 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
 
 /-! ### The allocator in `compileUnit`
 
-`compileUnit`'s frames are those of the allocated unit: smaller than
-emission's frames for the selected unit itself (`spillAll` gives every
-register its own slot), which is what `compileUnit` would give if the
-back end did not allocate. -/
+`compileUnit`'s frames are those of the allocated unit placed by `place`:
+smaller than emission's frames for the selected unit itself under
+`spillAll` (every register its own slot), which is what `compileUnit`
+would give if the back end neither allocated nor placed. -/
 
 /-- A frame table as the proofs read it: each entry's symbol, size and
 the offsets of its function's declared slots (`slotOff`, which the
@@ -832,7 +832,7 @@ def frameTables (src : String) : Except String
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
   let m := select (Compile.linearise lc)
-  let r ← (emit o (prepare m) spillAll).mapError reprStr
+  let r ← (emit o (prepare m) place).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)
 
@@ -862,7 +862,7 @@ it), as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
   let m := prepare mxUnit
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "mx" } m spillAll with
+  match emit { unitTag := "mx" } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 

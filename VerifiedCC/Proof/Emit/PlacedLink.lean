@@ -35,6 +35,8 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
+variable {al : Mx.Func → Assignment}
+
 /-! ## The units' objects -/
 
 theorem objs_get {f : Opts × Mx.Unit → Except CompileError Obj} :
@@ -246,38 +248,38 @@ theorem exe_split {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp :
 /-- Function `fi` of unit `u` is at executable index `j`: its code sits
 in the `.text` piece `p` of its unit, `j` directives into the executable
 (see `exe_split`). -/
-def FuncAt (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) (u fi j : Nat) : Prop :=
+def FuncAt (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (u fi j : Nat) : Prop :=
   ∃ (un : Mx.Unit) (f : Mx.Func) (p : Link.Piece) (pre post X Y : List Link.SDir),
     ms[u]? = some un ∧ un.funcs[fi]? = some f ∧ p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧
-    p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) fi f (spillAll f)) ++ post ∧
+    p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) fi f (al f)) ++ post ∧
     L.exe.program = X ++ p.dirs ++ Y ∧
     (∀ k, k ≤ p.dirs.length → L.exe.addrOf (X.length + k) = Int64.ofNat (p.base + sizeOf (p.dirs.take k))) ∧
     j = X.length + (1 + pre.length)
 
 open Classical in
 /-- The entry index of function `fi` of unit `u`. -/
-noncomputable def entryOf (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) (u fi : Nat) : Nat :=
-  if h : ∃ j, FuncAt L os ms u fi j then Classical.choose h else 0
+noncomputable def entryOf (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (u fi : Nat) : Nat :=
+  if h : ∃ j, FuncAt L os ms al u fi j then Classical.choose h else 0
 
 theorem entryOf_spec {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} {u fi : Nat}
-    (h : ∃ j, FuncAt L os ms u fi j) : FuncAt L os ms u fi (entryOf L os ms u fi) := by
+    (h : ∃ j, FuncAt L os ms al u fi j) : FuncAt L os ms al u fi (entryOf L os ms al u fi) := by
   unfold entryOf; rw [dif_pos h]; exact Classical.choose_spec h
 
 /-- The function `fi` of unit `u`. -/
 def funcOf (ms : List Mx.Unit) (u fi : Nat) : Option Mx.Func := ms[u]?.bind (·.funcs[fi]?)
 
 /-- **The placement** of the emitted code of a link. -/
-noncomputable def placementOf (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) : Placement where
-  entry := entryOf L os ms
+noncomputable def placementOf (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) : Placement where
+  entry := entryOf L os ms al
   body u fi l k := match funcOf ms u fi with
     | some f => match f.block l with
-      | some b => entryOf L os ms u fi + instrOff (optsOf os u) fi f (spillAll f) l b k
+      | some b => entryOf L os ms al u fi + instrOff (optsOf os u) fi f (al f) l b k
       | none => 0
     | none => 0
   cont u fi l k := match funcOf ms u fi with
     | some f => match f.block l with
-      | some b => entryOf L os ms u fi + instrOff (optsOf os u) fi f (spillAll f) l b k +
-          ((b.body[k]?).map fun i => (callPre (sctxOf (optsOf os u) fi f (spillAll f)) i).length).getD 0
+      | some b => entryOf L os ms al u fi + instrOff (optsOf os u) fi f (al f) l b k +
+          ((b.body[k]?).map fun i => (callPre (sctxOf (optsOf os u) fi f (al f)) i).length).getD 0
       | none => 0
     | none => 0
 
@@ -306,12 +308,12 @@ theorem comps_get {objs : List Obj} {bases : List (List Nat)} {foreign : List Li
 objects' sections are all placed (`hcover`). -/
 theorem funcAt_exists {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length)
     {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
-    ∃ j, FuncAt L os ms u fi j := by
+    ∃ j, FuncAt L os ms al u fi j := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨b, hbu, hc⟩ := comps_get (foreign := foreign) hb ho
   obtain ⟨p, hp, hpf, hpk, pre, post, hd⟩ := linked_func hL hc heo rfl (hcover u o b ho hbu) hf
@@ -330,13 +332,13 @@ variable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked
 /-- The context of the link with its placement. -/
 noncomputable abbrev ctxL (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked)
     (st : Link.Linked.Stack) (F : Open.Iface) : ECtx :=
-  ctxOf os ms objs L st F (placementOf L os ms)
+  ctxOf os ms al objs L st F (placementOf L os ms al)
 
 /-- `FuncAt` with the function named. -/
-theorem funcAt_of {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms u fi j)
+theorem funcAt_of {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
     ∃ (p : Link.Piece) (pre post X Y : List Link.SDir), p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧
-      p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) fi f (spillAll f)) ++ post ∧
+      p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) fi f (al f)) ++ post ∧
       L.exe.program = X ++ p.dirs ++ Y ∧
       (∀ k, k ≤ p.dirs.length → L.exe.addrOf (X.length + k) = Int64.ofNat (p.base + sizeOf (p.dirs.take k))) ∧
       j = X.length + (1 + pre.length) := by
@@ -352,28 +354,28 @@ theorem getElem?_mid {α : Type _} (X P C Q Y : List α) {m : Nat} (hm : m < C.l
     List.getElem?_append_left hm]
 
 /-- `Placed.func` from `FuncAt`. -/
-theorem placedAt_of_funcAt {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms u fi j)
+theorem placedAt_of_funcAt {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
-    PlacedAt (L.toImage st) j (sized (emitFunc (optsOf os u) fi f (spillAll f))) := by
+    PlacedAt (L.toImage st) j (sized (emitFunc (optsOf os u) fi f (al f))) := by
   obtain ⟨p, pre, post, X, Y, -, -, -, hd, hXY, -, rfl⟩ := funcAt_of h hu hf
   intro m hm
   show L.exe.program[_]? = _
   rw [hXY, hd, List.cons_append]
   have := getElem?_mid X (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre)
-    (sized (emitFunc (optsOf os u) fi f (spillAll f))) post Y hm
+    (sized (emitFunc (optsOf os u) fi f (al f))) post Y hm
   simp only [List.length_cons, List.cons_append] at this
   rw [← this]; congr 1; omega
 
 theorem placed_body {u : Nat} {un : Mx.Unit} {fi : Nat} {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (k : Nat)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) (hb : f.block l = some b) :
-    (placementOf L os ms).body u fi l k = (placementOf L os ms).entry u fi + instrOff (optsOf os u) fi f (spillAll f) l b k := by
+    (placementOf L os ms al).body u fi l k = (placementOf L os ms al).entry u fi + instrOff (optsOf os u) fi f (al f) l b k := by
   simp only [placementOf, funcOf_eq hu hf, hb]
 
 theorem placed_cont {u : Nat} {un : Mx.Unit} {fi : Nat} {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat}
     {i : Mx.Instr} (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) (hb : f.block l = some b)
     (hi : b.body[k]? = some i) :
-    (placementOf L os ms).cont u fi l k = (placementOf L os ms).body u fi l k +
-      (callPre (sctxOf (optsOf os u) fi f (spillAll f)) i).length := by
+    (placementOf L os ms al).cont u fi l k = (placementOf L os ms al).body u fi l k +
+      (callPre (sctxOf (optsOf os u) fi f (al f)) i).length := by
   simp only [placementOf, funcOf_eq hu hf, hb, hi, Option.map_some, Option.getD_some]
 
 theorem stackRW_of {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀) :
@@ -383,7 +385,7 @@ theorem stackRW_of {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀) :
   have := hld.loaded.order
   omega
 
-theorem sym_of {s₀ : MachineState} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+theorem sym_of {s₀ : MachineState} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ms.length) :
     ∀ (u : Nat) (g : IR.SymRef) (A : Nat), (Emit.layout L objs st).symAddr (IR.Cfg.symOfRef u g) = some A →
       ∃ ad, (L.toImage st).addr (symLabel (optsOf os u) g) = some ad ∧ ad.toBitVec = BitVec.ofNat 64 A := by
@@ -432,15 +434,15 @@ theorem label_addr {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp 
 
 /-- The function's label in the `FuncAt` piece. -/
 theorem funcAt_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf : L.wfErrors = [])
-    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms u fi j)
+    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
     L.addr (symLabel (optsOf os u) f.name) = some (L.exe.addrOf j) := by
   obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, rfl⟩ := funcAt_of h hu hf
-  have hcode : sized (emitFunc (optsOf os u) fi f (spillAll f)) =
-      ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: sized ((emitFunc (optsOf os u) fi f (spillAll f)).drop 1) := by
+  have hcode : sized (emitFunc (optsOf os u) fi f (al f)) =
+      ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: sized ((emitFunc (optsOf os u) fi f (al f)).drop 1) := by
     unfold emitFunc; simp [sized, dirSize]
   have hd' : p.dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
-      ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: (sized ((emitFunc (optsOf os u) fi f (spillAll f)).drop 1) ++ post) := by
+      ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: (sized ((emitFunc (optsOf os u) fi f (al f)).drop 1) ++ post) := by
     rw [hd, hcode]; simp
   rw [label_addr hwf hp hd', haddr (1 + pre.length) (by rw [hd']; simp; omega), hd']
   congr 3
@@ -504,7 +506,7 @@ def FuncLabelsDistinct (os : List Opts) (ms : List Mx.Unit) : Prop :=
 /-- The layout's frame of each function of the units is emission's. -/
 def FramesPlaced (E : ECtx) : Prop :=
   ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (fn : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some fn →
-    E.FL.frame (IR.Cfg.symOfRef u fn.name) = some (frameOf fn (spillAll fn))
+    E.FL.frame (IR.Cfg.symOfRef u fn.name) = some (frameOf fn (E.al fn))
 
 /-- Each function's label is at its entry (`Image.addr` is Kraken's label
 resolution, `Image.exe.labels.label?`). -/
@@ -513,16 +515,16 @@ def FuncLabels (E : ECtx) : Prop :=
     E.I.base.addr (symLabel (E.opts u) fn.name) = some (E.addr (E.pl.entry u fi))
 
 theorem frame_of_label {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hD : FuncLabelsDistinct os ms) {u : Nat} {un : Mx.Unit} {fi : Nat} {fn : Mx.Func} {o : Obj}
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some fn) (ho : objs[u]? = some o) :
-    o.frames.lookup (symLabel (optsOf os u) fn.name) = some (frameOf fn (spillAll fn)) := by
+    o.frames.lookup (symLabel (optsOf os u) fn.name) = some (frameOf fn (al fn)) := by
   obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu
   rw [ho] at ho'; cases ho'
   rw [(emit_ok_eq heo).2.2.2]
   simp only [emitUnit]
-  obtain ⟨fr, hfr⟩ := Option.isSome_iff_exists.mp (lookup_frames_some (optsOf os u) spillAll un.funcs hf)
-  obtain ⟨fi', f', h1, h2, h3⟩ := lookup_frames (optsOf os u) spillAll un.funcs _ fr hfr
+  obtain ⟨fr, hfr⟩ := Option.isSome_iff_exists.mp (lookup_frames_some (optsOf os u) al un.funcs hf)
+  obtain ⟨fi', f', h1, h2, h3⟩ := lookup_frames (optsOf os u) al un.funcs _ fr hfr
   obtain ⟨-, rfl⟩ := hD u u un un fi' fi f' fn hu hu h1 hf h2
   rw [hf] at h1; cases h1
   rw [hfr, h3]
@@ -530,8 +532,8 @@ theorem frame_of_label {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 /-- **`FramesPlaced`.** -/
 theorem framesPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
-    (hD : FuncLabelsDistinct os ms) : FramesPlaced (ctxOf os ms objs L st F pl) := by
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hD : FuncLabelsDistinct os ms) : FramesPlaced (ctxOf os ms al objs L st F pl) := by
   intro u un fi fn hu hf
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   show Emit.frameOfSym objs (IR.Cfg.symOfRef u fn.name) = _
@@ -549,22 +551,22 @@ theorem framesPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L :
     rw [hx] at hx'; cases hx'
     obtain ⟨fr, hfr⟩ := Option.isSome_iff_exists.mp hs
     rw [(emit_ok_eq hex).2.2.2] at hfr
-    obtain ⟨fi', f', h1, h2, -⟩ := lookup_frames (optsOf os j) spillAll ms[j].funcs _ fr hfr
+    obtain ⟨fi', f', h1, h2, -⟩ := lookup_frames (optsOf os j) al ms[j].funcs _ fr hfr
     exact (hD j u ms[j] un fi' fi f' fn (List.getElem?_eq_getElem hj) hu h1 hf (h2.trans hname)).1
   · simp only [IR.Cfg.symOfRef, hint, ite_true, Emit.frameOfSym, ho, Option.bind_some]
     rw [emit_tag heo]
     have : (optsOf os u).unitTag ++ "." ++ fn.name.name = symLabel (optsOf os u) fn.name := by simp [symLabel, hint]
-    rw [this, hlab]
+    rw [this, hlab]; rfl
 
 /-- **`FuncLabels`**, for the link's placement. -/
 theorem funcLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
-    FuncLabels (ctxOf os ms objs L st F (placementOf L os ms)) := by
+    FuncLabels (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
   intro u un fi fn hu hf
   have h := entryOf_spec (funcAt_exists he hl hb hL hwf hcover hu hf)
   show L.exe.labels.label? _ = some (L.exe.addrOf _)
@@ -621,20 +623,20 @@ theorem take_succ_mid {α : Type _} (D : List α) (x : α) (R : List α) :
 theorem labelsPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
-    LabelsPlaced (ctxOf os ms objs L st F (placementOf L os ms)) := by
+    LabelsPlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
   intro u un fi f l b hu hf hbl
   have hu' : ms[u]? = some un := hu
   have h := entryOf_spec (funcAt_exists he hl hb hL hwf hcover hu' hf)
   obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, hj⟩ := funcAt_of h hu' hf
-  show L.exe.labels.label? (blockLabel (optsOf os u) fi l) = some (L.exe.addrOf ((placementOf L os ms).body u fi l 0))
+  show L.exe.labels.label? (blockLabel (optsOf os u) fi l) = some (L.exe.addrOf ((placementOf L os ms al).body u fi l 0))
   rw [L.addr_eq, placed_body 0 hu' hf hbl]
-  show _ = some (L.exe.addrOf (entryOf L os ms u fi + _))
-  generalize hc : emitFunc (optsOf os u) fi f (spillAll f) = code at hd
-  obtain ⟨n, hn, hsplit, hlen⟩ := emitFunc_label (optsOf os u) fi f (spillAll f) hbl
+  show _ = some (L.exe.addrOf (entryOf L os ms al u fi + _))
+  generalize hc : emitFunc (optsOf os u) fi f (al f) = code at hd
+  obtain ⟨n, hn, hsplit, hlen⟩ := emitFunc_label (optsOf os u) fi f (al f) hbl
   rw [hc] at hsplit hlen
   rw [hn]
   generalize hD : (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (code.take n) : List Link.SDir) = D
@@ -810,20 +812,20 @@ theorem text_hull {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp :
 /-- The `m`-th directive of a placed function: its index, its address and
 the next one, inside its piece. -/
 theorem funcAt_dir {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} {u fi j : Nat} {un : Mx.Unit}
-    {f : Mx.Func} (h : FuncAt L os ms u fi j) (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {m : Nat}
-    {c : Link.SDir} (hc : (sized (emitFunc (optsOf os u) fi f (spillAll f)))[m]? = some c) :
+    {f : Mx.Func} (h : FuncAt L os ms al u fi j) (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {m : Nat}
+    {c : Link.SDir} (hc : (sized (emitFunc (optsOf os u) fi f (al f)))[m]? = some c) :
     ∃ (p : Link.Piece) (a : Nat), p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧ c ∈ p.dirs ∧
       L.exe.program[j + m]? = some c ∧ L.exe.addrOf (j + m) = Int64.ofNat a ∧
       L.exe.addrOf (j + m + 1) = Int64.ofNat (a + c.size) ∧ p.base ≤ a ∧ a + c.size ≤ p.hi := by
   obtain ⟨p, pre, post, X, Y, hp, hpf, hpk, hd, hXY, haddr, rfl⟩ := funcAt_of h hu hf
-  have hm : m < (sized (emitFunc (optsOf os u) fi f (spillAll f))).length := by
-    rcases Nat.lt_or_ge m (sized (emitFunc (optsOf os u) fi f (spillAll f))).length with h' | h'
+  have hm : m < (sized (emitFunc (optsOf os u) fi f (al f))).length := by
+    rcases Nat.lt_or_ge m (sized (emitFunc (optsOf os u) fi f (al f))).length with h' | h'
     · exact h'
     · rw [List.getElem?_eq_none h'] at hc; cases hc
   have hpt : p.dirs[1 + pre.length + m]? = some c := by
     rw [hd, List.cons_append, List.cons_append]
     have := getElem?_mid [] (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre)
-      (sized (emitFunc (optsOf os u) fi f (spillAll f))) post [] hm
+      (sized (emitFunc (optsOf os u) fi f (al f))) post [] hm
     simp only [List.nil_append, List.append_nil, List.length_cons, List.cons_append, List.length_nil,
       Nat.zero_add] at this
     rw [show 1 + pre.length + m = pre.length + 1 + m by omega, this, hc]
@@ -980,18 +982,18 @@ theorem instr_in_dirsAt {I : Image} (hG : ExeGood I) {k : Nat} {c : Link.SDir} (
 theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
     (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
-    let E := ctxOf os ms objs L st F (placementOf L os ms)
+    let E := ctxOf os ms al objs L st F (placementOf L os ms al)
     ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
-      ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (spillAll f)))[m]? = some c →
+      ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (E.al f)))[m]? = some c →
         ∀ i, c.directive = .instr i →
         InstrAt E.I.base (E.pl.entry u fi + m) i ∧
         (∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (E.I.base.exe.addrOf (E.pl.entry u fi + m))) ∧
         ¬ Open.InRanges E.I.foreignCode (E.I.base.exe.addrOf (E.pl.entry u fi + m)).toBitVec.toNat := by
   intro E u un fi f hu hf m c hc i hi
-  have hent : E.pl.entry u fi = entryOf L os ms u fi := rfl
+  have hent : E.pl.entry u fi = entryOf L os ms al u fi := rfl
   rw [hent]
   have hu' : ms[u]? = some un := hu
   have hwf := hld.link.wf
@@ -1003,9 +1005,9 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   have hhull := text_hull hwf hp hpk
   have hat : (Int64.ofNat a).toBitVec.toNat = a := toNat_ofNat_lt (by omega)
   have hat' : (Int64.ofNat (a + c.size)).toBitVec.toNat = a + c.size := toNat_ofNat_lt (by omega)
-  have hk' : (L.toImage st).exe.program[entryOf L os ms u fi + m]? = some c := hk
+  have hk' : (L.toImage st).exe.program[entryOf L os ms al u fi + m]? = some c := hk
   have hdir := instr_in_dirsAt hG hk' hz
-  have hnoint : ∀ (P : Prop), (∀ d ∈ (L.toImage st).exe.directivesAtAddress ((L.toImage st).exe.addrOf (entryOf L os ms u fi + m)),
+  have hnoint : ∀ (P : Prop), (∀ d ∈ (L.toImage st).exe.directivesAtAddress ((L.toImage st).exe.addrOf (entryOf L os ms al u fi + m)),
       ∀ i, d.directive ≠ .instr i) → P := fun P hno => absurd hi (hno c hdir i)
   refine ⟨⟨⟨c, hk', hi, hz, ?_, ?_⟩, ?_, ?_⟩, ?_, ?_⟩
   · show (L.hull .text).1 ≤ (L.exe.addrOf _).toBitVec.toNat
@@ -1022,7 +1024,7 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   · rintro ⟨r, hr, hr1, hr2⟩
     simp only [E, ctxOf, Open.image, List.mem_map, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hr
     obtain ⟨q, ⟨hq, hqf, -⟩, rfl⟩ := hr
-    have hx : (E.I.base.exe.addrOf (entryOf L os ms u fi + m)).toBitVec.toNat = a := by
+    have hx : (E.I.base.exe.addrOf (entryOf L os ms al u fi + m)).toBitVec.toNat = a := by
       show (L.exe.addrOf _).toBitVec.toNat = a
       rw [ha, hat]
     rw [hx] at hr1 hr2
@@ -1040,10 +1042,11 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
 theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
-    Placed (ctxOf os ms objs L st F (placementOf L os ms)) where
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
+    (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) :
+    Placed (ctxOf os ms al objs L st F (placementOf L os ms al)) where
   good := exeGood hld.link hS
   noVol := hg.noVol
   func u un fi f hu hf :=
@@ -1060,6 +1063,7 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   stackRW := stackRW_of hld.link
   topLe := Nat.le_of_lt hld.link.loaded.top
   sym := sym_of (s₀ := s₀) he hl
+  valid u un f hu hf := hal un (List.mem_of_getElem? hu) f hf
 
 /-! ## `EnvAgree` -/
 
@@ -1076,7 +1080,7 @@ theorem guard16_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {
 theorem envAgree_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
     (hg : LinkGaps os ms objs bases L st F) (hguard : st.guardLo + 16 ≤ st.stackLo) :
-    EnvAgree (ctxOf os ms objs L st F pl) where
+    EnvAgree (ctxOf os ms al objs L st F pl) where
   stackLo := rfl
   top := rfl
   priv h x := by
@@ -1103,9 +1107,9 @@ theorem trampsCode_append (c : SCtx) : ∀ (n : Nat) (xs ys : List (IR.Label × 
 
 /-- A label inside a placed function's code resolves to the index after it. -/
 theorem funcAt_inner_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf : L.wfErrors = [])
-    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms u fi j)
+    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {A C : Code} {lbl : Kraken.Label}
-    (hsplit : emitFunc (optsOf os u) fi f (spillAll f) = A ++ .label lbl :: C) :
+    (hsplit : emitFunc (optsOf os u) fi f (al f) = A ++ .label lbl :: C) :
     L.addr lbl = some (L.exe.addrOf (j + (A.length + 1))) := by
   obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, hj⟩ := funcAt_of h hu hf
   generalize hD : (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized A : List Link.SDir) = D
@@ -1148,12 +1152,12 @@ theorem emitFunc_tramp (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l :
 /-- **Code inside a placed function is placed and runnable.** -/
 theorem placed_sub {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
     (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) {A C B : Code}
-    (hsplit : emitFunc (E.opts u) fi f (spillAll f) = A ++ C ++ B) :
+    (hsplit : emitFunc (E.opts u) fi f (E.al f) = A ++ C ++ B) :
     PlacedAt E.I.base (E.pl.entry u fi + A.length) (sized C) ∧
       ∀ ctl, EnvForeign E.I ctl → ORunnable E.I ctl (E.pl.entry u fi + A.length) (sized C) := by
   have hpl := hP.func u un fi f hu hf
   have hidx : ∀ m, m < (sized C).length →
-      (sized (emitFunc (E.opts u) fi f (spillAll f)))[A.length + m]? = (sized C)[m]? := by
+      (sized (emitFunc (E.opts u) fi f (E.al f)))[A.length + m]? = (sized C)[m]? := by
     intro m hm
     rw [hsplit, sized_append, sized_append, List.getElem?_append_left (by simp [sized_length] at hm ⊢; omega),
       List.getElem?_append_right (by simp [sized_length]), sized_length, Nat.add_sub_cancel_left]
@@ -1173,19 +1177,20 @@ theorem placed_sub {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : M
 theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
-    TrampPlaced (ctxOf os ms objs L st F (placementOf L os ms)) := by
+    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
+    (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) :
+    TrampPlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
   intro u un fi f l b w cc x y t fl i e hu hf hbl ht hie hne
-  have hP := placed_link he hl hb hL hld hg hcov hS
+  have hP := placed_link he hl hb hL hld hg hcov hS hal
   have hu' : ms[u]? = some un := hu
-  obtain ⟨A, B, hsplit⟩ := emitFunc_tramp (optsOf os u) fi f (spillAll f) hbl ht hie hne
+  obtain ⟨A, B, hsplit⟩ := emitFunc_tramp (optsOf os u) fi f (al f) hbl ht hie hne
   have h := entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu' hf)
   have hlab := funcAt_inner_label hld.link.wf h hu' hf hsplit
-  have hsplit' : emitFunc (optsOf os u) fi f (spillAll f) =
+  have hsplit' : emitFunc (optsOf os u) fi f (al f) =
       (A ++ [.label (trampLabel (optsOf os u) fi (2 * (blocksBefore l f.blocks).length + i))]) ++
-        (sctxOf (optsOf os u) fi f (spillAll f)).edge e ++ B := by
+        (sctxOf (optsOf os u) fi f (al f)).edge e ++ B := by
     rw [hsplit]; simp
   obtain ⟨hpl, hrun⟩ := placed_sub hP hu hf hsplit'
   simp only [List.length_append, List.length_singleton] at hpl hrun
@@ -1196,23 +1201,23 @@ theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
 /-! ## `placed_ctxOf` -/
 
 /-- **The link places the emitted code**: under the premises of
-`Emit.correct` and `LinkGaps`, the placement `placementOf L os ms` meets
+`Emit.correct` and `LinkGaps`, the placement `placementOf L os ms al` meets
 `Placed`, `TermInv.labels` (`LabelsPlaced`), `TrampPlaced`, the layout's
 frames (`FramesPlaced`), the functions' labels (`FuncLabels`) and
 `EnvAgree`. -/
 theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hok : ∀ m ∈ ms, m.Ok)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hok : ∀ m ∈ ms, m.Ok)
     (hl : os.length = ms.length) (hb : bases.length = objs.length) (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
     (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
-    (hD : FuncLabelsDistinct os ms) :
-    ∃ pl, Placed (ctxOf os ms objs L st F pl) ∧ LabelsPlaced (ctxOf os ms objs L st F pl) ∧
-      TrampPlaced (ctxOf os ms objs L st F pl) ∧ FramesPlaced (ctxOf os ms objs L st F pl) ∧
-      FuncLabels (ctxOf os ms objs L st F pl) ∧ EnvAgree (ctxOf os ms objs L st F pl) :=
-  ⟨placementOf L os ms, placed_link he hl hb hL hld hg hcov hS, labelsPlaced he hl hb hL hld.link.wf hcov,
-    trampPlaced he hl hb hL hld hg hcov hS, framesPlaced he hl hD,
+    (hD : FuncLabelsDistinct os ms) (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) :
+    ∃ pl, Placed (ctxOf os ms al objs L st F pl) ∧ LabelsPlaced (ctxOf os ms al objs L st F pl) ∧
+      TrampPlaced (ctxOf os ms al objs L st F pl) ∧ FramesPlaced (ctxOf os ms al objs L st F pl) ∧
+      FuncLabels (ctxOf os ms al objs L st F pl) ∧ EnvAgree (ctxOf os ms al objs L st F pl) :=
+  ⟨placementOf L os ms al, placed_link he hl hb hL hld hg hcov hS hal, labelsPlaced he hl hb hL hld.link.wf hcov,
+    trampPlaced he hl hb hL hld hg hcov hS hal, framesPlaced he hl hD,
     funcLabels he hl hb hL hld.link.wf hcov, envAgree_link hg (guard16_of hld)⟩
 
 end VerifiedCC.Proof.Emit
