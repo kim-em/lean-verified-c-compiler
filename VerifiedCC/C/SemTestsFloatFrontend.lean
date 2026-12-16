@@ -102,4 +102,22 @@ theorem frontend_mixed_double : True := by
       "ne.double(add.double(ua(lv(x)):double, f4607182418800017408), ua(lv(x)):double)"
   trivial
 
+/-- The flat initialiser of the global `x`. -/
+def flatOf (src : String) : Except String (List DataItem) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.globals.toList.find? (·.name == "x") with
+    | some { init := some i, .. } => .ok i.flat.toList
+    | _ => .error "no initialised x"
+
+/-- **`static float x = -0.0f;` is one binary32 item, `0x80000000`**: four
+bytes with the sign bit set, not a `double`'s eight or `+0.0f`
+(`SemTestsFloat.init_float_negzero` has its startup bytes). -/
+theorem frontend_static_negzero : True := by
+  run_tac do
+    match flatOf "static float x = -0.0f; int f(void) { return 0; }" with
+    | .ok items => unless items == [.float32 0x80000000] do throwError m!"items {repr items}"
+    | .error e => throwError m!"{e}"
+  trivial
+
 end VerifiedCC.C.SemTestsFloatFrontend

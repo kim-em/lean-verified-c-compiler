@@ -1254,7 +1254,18 @@ MUTATIONS += [
     dict(id="c-r2-callin-ub-event",
          what="Step.callInUB: a callback whose parameters cannot be placed is undefined before its event",
          file=C_STEP,
-         hunks=[("      Step (.wait stk m) (some (.callIn f args ops)) .wrong", "      Step (.wait stk m) none .wrong")],
+         hunks=[("      (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →\n"
+                 "      Step (.wait stk m) (some (.callIn f args ops)) .wrong",
+                 "      (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →\n"
+                 "      Step (.wait stk m) none .wrong")],
+         test=(C_TESTS_R2, "callIn_ub_has_event")),
+    dict(id="flt-callinflt-event",
+         what="Step.callInFltUB: a callback with a floating parameter whose parameters cannot be placed is undefined before its event",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) →\n"
+                 "      Step (.wait stk m) (some (.callIn f args ops)) .wrong",
+                 "      (¬ ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) →\n"
+                 "      Step (.wait stk m) none .wrong")],
          test=(C_TESTS_R2, "callIn_ub_has_event")),
     dict(id="c-r2-static-typed",
          what="InitExprsOK: the typed static initialisers are not evaluated, so (a + 3) - 2 for int a[2] "
@@ -5584,6 +5595,18 @@ MUTATIONS += [
          hunks=[("  | flt {f bs m' ints} : ExposeFrags m bs m' → intBytes m' bs = some ints →",
                  "  | flt {f bs m' ints} : False → ExposeFrags m bs m' → intBytes m' bs = some ints →")],
          test=(C_TESTS_FLT, "nan_round_trip")),
+    dict(id="flt-callinflt-place",
+         what="Step.callInFltUB: a callback with a floating parameter is undefined although its parameters can be placed",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) →\n      Step (.wait stk m) (some (.callIn f args ops)) .wrong",
+                 "      True →\n      Step (.wait stk m) (some (.callIn f args ops)) .wrong")],
+         test=(C_TESTS_FLT, "callIn_flt_no_ub")),
+    dict(id="flt-callinflt-read",
+         what="Step.callInFltUB: a callback whose non-floating arguments are unreadable is undefined, not the environment's violation",
+         file=C_STEP,
+         hunks=[("      ArgsReadable L.target m₁ (body.params.toList.map (·.incoming.ty)) args →\n      (∃ q ∈ body.params.toList",
+                 "      True →\n      (∃ q ∈ body.params.toList")],
+         test=(C_TESTS_FLT, "callIn_unreadable_no_ub")),
     dict(id="flt-fltout-compat",
          what="FltCallOut: a call to an old-style float parameter through an incompatible type is outside the domain, not undefined",
          file=C_STEP,

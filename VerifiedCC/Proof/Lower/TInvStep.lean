@@ -440,7 +440,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
   | callIn _ ht _ _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     exact ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) (bindParams_same hb), typedF_recordEv hs _⟩
-  | callInUB | exit | abort | envBad => trivial
+  | callInUB | callInFltUB | exit | abort | envBad => trivial
   | envIdle => exact hs
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg

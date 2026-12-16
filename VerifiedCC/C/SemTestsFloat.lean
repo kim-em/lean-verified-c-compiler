@@ -793,6 +793,63 @@ theorem callIn_flt_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
   simp only [ArgsReadable, isFltTy, Bool.false_eq_true, ↓reduceIte, and_true]
   exact ⟨_, _, OfAbi.int (n := 4) (by decide) (by rw [hT]; rfl)⟩
 
+/-- **A callback into a function with a floating parameter has no step
+to undefined behaviour** when its parameters can be placed and its
+arguments cannot all be read (the floating ones having no ABI value):
+`Step.callInUB` needs them read, and `Step.callInFltUB` needs a
+placement failure. -/
+theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops}
+    (hno : ∀ u d body m₁, CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      ¬ ∃ m₂ vs, OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs)
+    (hpl : ∀ u d body m₁, CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) :
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
+  intro h
+  cases h with
+  | callInUB _ ht hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
+  | callInFltUB _ ht hops _ _ hnp => exact hnp (hpl _ _ _ _ ht hops)
+
+/-- Nor when the arguments are not readable even but for the floating
+ones (that is the environment's violation, `EnvViolation.callIn`). -/
+theorem callIn_unreadable_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops}
+    (hno : ∀ u d body m₁, CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      ¬ ∃ m₂ vs, OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs)
+    (hnr : ∀ u d body m₁, CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      ¬ ArgsReadable L.target m₁ (body.params.toList.map (·.incoming.ty)) args) :
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
+  intro h
+  cases h with
+  | callInUB _ ht hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
+  | callInFltUB _ ht hops hr _ _ => exact hnr _ _ _ _ ht hops hr
+
+/-- A callback into a function with a floating parameter whose parameters
+cannot be placed is undefined (`Step.callInFltUB`). -/
+theorem callIn_flt_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops u d body m₁}
+    (hc : ContractOK E log stk (.callIn f args ops)) (ht : CallInTarget L m f u d body)
+    (hops : m.EnvOps E.imageArea ops m₁)
+    (hr : ArgsReadable L.target m₁ (body.params.toList.map (·.incoming.ty)) args)
+    (hf : ∃ q ∈ body.params.toList, isFltTy q.incoming.ty = true)
+    (hnp : ¬ ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) :
+    Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong :=
+  .callInFltUB hc ht hops hr hf hnp
+
+/-- A prototyped `float` parameter is bound as any scalar is
+(`BindParams`): it has a size and an access (a binary32 chunk of 4 bytes,
+aligned to 4), its argument is assigned unchanged (`entryVal`), and the
+value stored is its bit pattern, a negative zero's sign included. -/
+theorem bind_float_param (x : BitVec 32) :
+    sizeOf T (.float .float) = some 4 ∧ accessOf T fltQT = some (.flt .f32, 4) ∧
+      entryVal T (.float .float) (.float .float) (.f32 x) = .f32 x ∧
+      Mem.encode (.flt .f32) (.f32 0x80000000) = some ([0, 0, 0, 0x80].map .int) := by
+  refine ⟨rfl, rfl, rfl, rfl⟩
+
+/-- `static float x = -0.0f;` (the frontend's item, as
+`SemTestsFloatFrontend.frontend_static_negzero` checks) starts as the four
+bytes of `-0.0f`, the sign bit set (6.7.9p10). -/
+theorem init_float_negzero (L : Linked) (u : Nat) :
+    initItemBytes L u (.float32 0x80000000) = some ([0, 0, 0, 0x80].map .int) := by
+  simp only [initItemBytes]; decide
+
 /-- `CallStep.external` calls the environment only for a result that is
 not floating. -/
 theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)

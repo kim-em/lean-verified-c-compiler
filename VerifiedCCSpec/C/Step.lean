@@ -1066,6 +1066,17 @@ inductive Step : State → Option Event → State → Prop
       OfAbiList L.target m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
+  /-- So is a callback into a function with a floating parameter, whose
+  arguments are otherwise readable (`ArgsReadable`; the call itself is
+  outside the domain, floating values having no ABI value yet), when its
+  parameters cannot be placed for any arguments: the placement fails
+  whatever the floating arguments are. -/
+  | callInFltUB {stk m f args ops u d body m₁} : ContractOK E log stk (.callIn f args ops) →
+      CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      ArgsReadable L.target m₁ (body.params.toList.map (·.incoming.ty)) args →
+      (∃ q ∈ body.params.toList, isFltTy q.incoming.ty = true) →
+      (¬ ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) →
+      Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its
   operations, as the contract of the pending call (if any) allows. -/
   | exit {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
