@@ -1950,8 +1950,17 @@ gives:
   (all its releases so far) before its accesses and `syncRel` after
   them, **on the paths that take the lock**. The pinned `fwrite`
   returns before locking when `size` or `nmemb` is zero, so that path
-  has no channel operation and orders nothing. **The locking mode is
-  stream state**: a stream switched to caller-managed locking
+  has no channel operation and orders nothing. **Stream state has
+  generations**, like a mutex's: a stream's state (its `obj` key, its
+  locking mode, its buffer) is created when it opens (`fopen`,
+  `fdopen`, `freopen`, `tmpfile`, and `stdin`, `stdout` and `stderr` at
+  startup) and retired by `fclose`; a later stream at the same `FILE *`
+  address starts a new generation, with a fresh key and the default
+  locking mode, and inherits neither the old releases nor a
+  caller-managed mode. A test closes a caller-managed stream and opens
+  a new one that the runtime places at the same address, and checks
+  that the new one takes the lock and orders nothing from the old
+  stream's last release. **The locking mode is stream state**: a stream switched to caller-managed locking
   (`__fsetlocking(stream, FSETLOCKING_BYCALLER)`, a glibc extension that
   a foreign component may call before passing the stream on) sets
   `_IO_USER_LOCK`, and the pinned `_IO_fwrite` then branches around the
@@ -3617,7 +3626,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Tso.image (Open.image L st (ifaceOf units))) s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Open.image L st (ifaceOf units)) s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
       Refines (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls)
@@ -3627,7 +3636,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
 def ConcNoStuckStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Tso.image (Open.image L st (ifaceOf units))) s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Open.image L st (ifaceOf units)) s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -3644,7 +3653,7 @@ stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Tso.image (Open.image L st (ifaceOf units))) s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Open.image L st (ifaceOf units)) s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -3672,7 +3681,20 @@ side.
 
 The statements also take `C.Conc.EnvSpec.LibatomicOK E`: `E`'s
 contracts for the `libatomic` entry points are those of PR C4c, with
-their order and placement preconditions (2.6, 1.2.13). That includes
+their order and placement preconditions (2.6, 1.2.13). **They include
+the out-of-line fences.** 7.1.4p1 lets a program call
+`(atomic_thread_fence)(order)` or take the function's address; GCC 11's
+header declares the function apart from its macro, the frontend
+special-cases only the builtin spelling, and the pinned `libatomic`
+exports `atomic_thread_fence` (at `0x3180`: `lock orq $0x0, (%rsp)`,
+a drain for every order, even `relaxed`) and `atomic_signal_fence`
+(at `0x3190`: a bare `ret`). Their contracts are `drain` then
+`afence o` for the first, and nothing for the second, so the call
+keeps the C17 fence edge rather than falling to `Contract.any`. A
+driver regression suppresses the macro, does message passing with
+`(atomic_thread_fence)(memory_order_release)` and
+`(atomic_thread_fence)(memory_order_acquire)` around relaxed
+accesses, and expects no race. That includes
 the **lock-free query**, `__atomic_is_lock_free(size, ptr)`, which the
 frontend emits when it cannot fold the question. Its contract makes no
 memory operation and returns the pinned runtime's answer, a function of
@@ -3761,10 +3783,15 @@ test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
 
-**`Tso.PageMapped (Tso.image (Open.image L st (ifaceOf units))) s₀`**
-(written `Tso.PageMapped s₀` below) takes the linked image as well as
-`s₀`, since the same mapped bytes can belong to either layout, and the
-three statements run the TSO model on the same checked, rounded image.
+**`Tso.PageMapped (Open.image L st (ifaceOf units)) s₀`** (written
+`Tso.PageMapped s₀` below) takes the linked image as well as `s₀`,
+since the same mapped bytes can belong to either layout. It takes the
+image **before rounding**: rounding a page that mixes a writable
+`.data` object with `.rodata` would mark both read-only and erase the
+difference the mixed-page check needs, so the check reads the original
+byte permissions of the image, and the three statements run the TSO
+model on the rounded image of that same checked image
+(`Tso.image (Open.image L st (ifaceOf units))`).
 It establishes 5.2's page-granularity invariant
 at the start: every 4096-byte page of the address space is either
 wholly unmapped in `s₀` or wholly mapped with one set of permissions.
@@ -3776,9 +3803,10 @@ while the kernel maps the whole page read-only. The TSO model
 (`Tso.image`) therefore rounds the image's permissions to pages: a
 page is writable only if every mapped byte of it is writable in
 `Open.image`, so the padding after `.rodata` is read-only, as on the
-kernel. `Tso.PageMapped s₀` is stated over those page permissions and
-`s₀`'s mapping, and it also requires that **no page holds both a
-writable byte of the image and a read-only one**, which ordinary
+kernel. `Tso.PageMapped s₀` is stated over `s₀`'s mapping and the
+image's unrounded permissions: every page is wholly mapped or wholly
+unmapped, and **no page holds both a writable byte of the image and a
+read-only one** (checked before rounding), which ordinary
 linker output, with page-aligned segments, never produces. So an
 ordinary image satisfies it, rounding removes write permission only
 from padding the units do not own, and a writable object never shares
