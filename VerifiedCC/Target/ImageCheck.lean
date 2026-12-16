@@ -975,7 +975,7 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     | _ => [])
   let objs := L.symbols.filterMap fun d => if d.func then none else
     (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0 && used.contains d.name,
-      d.size == 0 && d.name == "__dso_handle")
+      d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)
   -- The relative relocations of our pieces are `relativeProblems`'s (a
   -- PIE); a non-PIE has none.
   (f.symbolicTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
@@ -991,14 +991,16 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
     -- `__dso_handle`, which a PIE's `crtbeginS.o` defines in
-    -- `.data.rel.ro` with `st_size` 0, is exempt when our units do not
-    -- mention it: its pointer-sized storage there is startup metadata a
-    -- relocation fills, its name reserved (C17 7.1.3), and nothing of
-    -- ours reaches it (milestone 6; #169's fifteenth review). Any other
-    -- object of size 0 starting in the range is refused: one a foreign
-    -- function could return would be writable storage in the model and
-    -- read-only in the process (#169's eighteenth review). One our units
-    -- mention may reach the range from anywhere below its end.
+    -- `.data.rel.ro`, its 8 bytes in the image's symbols (`Elf.File.dsoHandleSize`), is
+    -- exempt when our units do not mention it: startup metadata a
+    -- relocation fills, its name reserved (C17 7.1.3), nothing of ours
+    -- reaches it, and the environment cannot announce it, as it is in
+    -- the footprint (milestone 6; #169's fifteenth and nineteenth
+    -- reviews). Any other object of size 0 starting in the range is
+    -- refused: one a foreign function could return would be writable
+    -- storage in the model and read-only in the process (#169's
+    -- eighteenth review). One our units mention may reach the range
+    -- from anywhere below its end.
     if meetsOurs lo hi || code ||
         objs.any (fun (a, b, unk, dso) => if unk then a < hi else if dso then false else
           if a == b then lo ≤ a && a < hi else lo < b && a < hi) then some (.relro lo hi)

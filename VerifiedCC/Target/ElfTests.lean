@@ -980,6 +980,26 @@ theorem dyn_gnu_bloom : True := by
       some (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two")])
   trivial
 
+/-- `ghF` whose header claims `bloom` Bloom words over a table (and its
+loadable segment) of that size, the words past the file's bytes read as
+0: no chain words, one empty bucket. -/
+def ghClaim (bloom : Nat) : Elf.File :=
+  let f := ghF 1
+  let size := 16 + 8 * bloom + 4
+  { f with
+    bytes := ⟨((pad (dynBytes).toList 0x210) ++ le 4 1 ++ le 4 0 ++ le 4 bloom ++ le 4 6).toArray⟩
+    sections := f.sections.map fun t => if t.name == ".gnu.hash" then { t with size } else t
+    segments := f.segments.map fun g => if g.type == Elf.PT_LOAD then { g with filesz := 0x210 + size, memsz := 0x210 + size } else g }
+
+/-- **Not `2^31` Bloom words or more** (#169's nineteenth review):
+glibc's `2 * bitmask_nwords`, in 32-bit arithmetic, wraps to 0 there.
+`2^30` words pass the count rules; `2^31`, a power of two, is refused. -/
+theorem dyn_gnu_bloom_wrap : True := by
+  run_tac expectEq (dynErr (ghClaim (2 ^ 30))) none
+  run_tac (expectEq (dynErr (ghClaim (2 ^ 31)))
+    (some (.dynamic "DT_GNU_HASH: the Bloom filter's word count is 2^31 or more (glibc's 32-bit word arithmetic wraps)")))
+  trivial
+
 /-- The linking fixture with one of our `.data` pieces at
 `[0x405ff0, 0x406010)`, across the page boundary `0x406000`. -/
 def straddleL : Link.Linked :=
@@ -1320,7 +1340,7 @@ theorem pie_reader : True := by
   run_tac expectEq (dynErr (pieF)) none
   run_tac expectEq ((pieF).isPie) true
   run_tac expectEq (dynErr (pieF (tags := dynTagsOk ++ [(0x6ffffffb, 1)]))) (some (.dynamic "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"))
-  run_tac expectEq (dynErr (pieF (type := 2))) (some (.dynamic "DF_1_PIE in an ET_EXEC file"))
+  run_tac expectEq (dynErr (pieF (type := 2))) (some (.dynamic "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)"))
   run_tac expectEq (dynErr (pieF (dynRel := rel8))) none
   run_tac expectEq ((pieF (dynRel := rel8)).biasRelocs) [(0x400180, 0x1234)]
   run_tac expectEq (dynErr (pieF (dynRel := { rel8 with sym := 2 }))) (some (.dynReloc 8 0 "R_X86_64_RELATIVE with a symbol"))
@@ -1445,6 +1465,26 @@ theorem lookup_chains_disjoint : True := by
     (some (.dynamic "DT_GNU_HASH: symbol 1 is on the chain of bucket 1 and of an earlier one (refused in a PIE)")))
   run_tac (expectEq (lkErr { pieSysv3 [3, 3, 2, 0, 2, 0, 0, 0] with
     header := { (pieG).header with type := 2 } }) none)
+  trivial
+
+/-- A `.gnu.hash` table at file offset 0 with four Bloom words, `bloom`,
+one bucket and `environ`'s chain word: `environ`'s hash selects word 2
+(`(h / 64) % 4`). -/
+def gnu4 (bloom : List Nat) : Elf.File :=
+  { pieG with bytes := ⟨(le 4 1 ++ le 4 1 ++ le 4 4 ++ le 4 6 ++ bloom.flatMap (le 8) ++ le 4 1 ++
+      le 4 (envHash ||| 1)).toArray⟩ }
+
+def gnu4Sec : Elf.Section :=
+  { index := 11, name := ".gnu.hash", type := 0x6ffffff6, flags := 2, addr := 0x400228, offset := 0, size := 56,
+    link := 4, info := 0, entsize := 0 }
+
+/-- **The Bloom word a lookup reads** (#169's nineteenth review): with
+four words, `environ` is found through word 2 holding its bits, and not
+when only word 0 holds them. -/
+theorem lookup_bloom_word : True := by
+  run_tac expectEq ((envHash / 64) % 4) 2
+  run_tac expectEq ((gnu4 [0, 0, envBloom, 0]).lookupStart (some (true, gnu4Sec)) "environ") (some (envHash % 1, envHash >>> 1))
+  run_tac expectEq ((gnu4 [envBloom, 0, 0, 0]).lookupStart (some (true, gnu4Sec)) "environ") none
   trivial
 
 /-- `selfObjects`, which walks each bucket once for all its names
@@ -1730,13 +1770,32 @@ theorem relro_unknown_extent : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x406000)) []
   trivial
 
-/-- The fixture with a foreign object `__dso_handle` of size 0 at `0x405100`. -/
+/-- The fixture with a foreign object `__dso_handle` at `0x405100`, of
+the 8 bytes the check reads for it (`Elf.File.dsoHandleSize`). -/
 def dsoL : Link.Linked :=
   { LinkTests.fixtureL with
-    symbols := LinkTests.fixtureL.symbols ++ [{ name := "__dso_handle", func := false, size := 0 }]
+    symbols := LinkTests.fixtureL.symbols ++ [{ name := "__dso_handle", func := false, size := 8 }]
     pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("__dso_handle", 0)]] }
 
-/-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (size 0, in
+/-- `__dso_handle`'s extent as the check reads it (`Elf.File.dsoHandleSize`):
+its 8 bytes when its symbol says 0 and they lie in one allocated
+section; any other symbol, or one whose 8 bytes leave the section, or
+one outside every allocated section, keeps its size (#169's nineteenth
+review). -/
+def dsoF (flags : Nat := 2) : Elf.File := { pieG with sections := [dsec 1 ".data.rel.ro" 1 flags 0x1000 16 0 0 0] }
+
+def dsoSym (name : String) (value size : Nat) : Elf.Symbol :=
+  { index := 1, name, value, size, bind := 1, type := 1, shndx := 1 }
+
+theorem dso_handle_size : True := by
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 8
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x100c 0)) 0
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "far" 0x1008 0)) 0
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1000 4)) 4
+  run_tac expectEq ((dsoF 0).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
+  trivial
+
+/-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
 `.data.rel.ro`) passes; over any other object of size 0, which a
 foreign function could return as writable storage (#169's eighteenth
 review), or one of size 8, it is refused. -/
