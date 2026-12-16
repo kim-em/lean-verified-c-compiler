@@ -681,8 +681,14 @@ creation, an uncontended process-private default mutex is locked and
 unlocked with plain stores (`pthread_mutex_lock` at `0x8e5f8`,
 `__pthread_mutex_unlock_usercnt` at `0x90084`, on glibc's
 single-threaded flag, which the first `pthread_create` clears for
-good). The contract keeps that flag (set until the first `spawn`) and
-its lists have no `drain` while it is set. That holds for
+good). The contract keeps that flag and its lists have no `drain` while
+it is set. **The flag clears at the first thread-creation call, whatever
+its outcome**: the pinned `pthread_create` clears
+`__libc_single_threaded` (at `0x8ba88`) before it allocates the stack
+and calls `create_thread`, so a first `thrd_create` that fails still
+leaves the process on the locked paths. A test makes the first
+creation fail and checks that a following mutex lock takes the locked
+path. That holds for
 `libatomic`'s internal locks too (5.2). Nothing is lost: there is no
 other thread to observe the buffer, and `spawn` drains the creator.
 Tests run a lock and an unlock before and after the first thread
@@ -711,8 +717,8 @@ and the model allows it. The TSO tests include this case (8).
   protected. **The channels are not accesses to the `mtx_t` object**,
   so the contracts give the synchronisation objects a race-checked
   footprint of their own: `mtx_init` and `cnd_init` write the object
-  (non-atomic writes, origin `prog`), `mtx_destroy` and `cnd_destroy`
-  are non-atomic writes too, and `mtx_lock`, `mtx_trylock`,
+  (non-atomic writes, origin `prog`), `mtx_destroy` is a non-atomic
+  write too, `cnd_destroy` is not (below), and `mtx_lock`, `mtx_trylock`,
   `mtx_timedlock`, `mtx_unlock` and the condition-variable operations
   are atomic accesses of the object, on the spans below, for race detection (7.26.4p1:
   "For purposes of determining the existence of a data race, lock and
@@ -732,7 +738,25 @@ and the model allows it. The TSO tests include this case (8).
   `0x10` and writes the lock word at offset 0, so an owner reading a
   kind byte through `unsigned char *` does not conflict with it
   (5.1.2.4p4), while one reading the lock word does. Tests cover both
-  cases. **It implies no barrier and no ordering**: the ordering is
+  cases. **An acquisition is a locked update followed by plain
+  bookkeeping**: the pinned `pthread_mutex_lock` takes the lock word
+  with `lock cmpxchg` (at `0x8e5c0`) and then writes the owner and the
+  user count with plain stores (at `0x8e5dd` and `0x8e5e0`). So its list
+  is: `drain`, the lock word's `objAcc` update, `syncAcq`, then the
+  owner and count spans' `objAcc` update through the buffer, with no
+  drain; those stores can still be buffered when the call returns, as
+  on the hardware. A test locks an uncontended mutex in a
+  multi-threaded process and checks that only the owner and count
+  spans can remain buffered at the return. **`cnd_destroy`** delegates
+  to `pthread_cond_destroy`, which updates the waiter-reference word at
+  offset `0x24` with `lock cmpxchg` and can wait for waiters that are
+  already unblocked to drop their references. Its list is a `drain`,
+  that span's `objAcc` update, and a wait until the contract's history
+  shows no reference left; its precondition is 7.26.3.2p2's (no thread
+  is still blocked on it), not that every wait call has returned. A
+  test destroys a condition variable after a broadcast while the
+  broadcasting thread still holds the mutex, and checks that it is
+  defined and race-free. **It implies no barrier and no ordering**: the ordering is
   the channels', and the barrier is the path's `drain` (2.2, 5.2), so
   `objAcc` is not an environment RMW in the TSO sense. On the target
   it is performed through the thread's buffer, and a path with a
@@ -938,7 +962,7 @@ The contracts use them like this:
   in the source it holds abstract bytes (`List AByte`, pointer
   fragments with their source block identities and indeterminate bytes
   included, as `Red.memcpy` reads them); on the target it holds the
-  concrete bytes, and steps 1 and 4 are a byte copy. A label with the
+  concrete bytes, and steps 2 and 5 are a byte copy. A label with the
   abstract bytes in it could not be matched, since the target cannot
   name a source block. Tests read the preserved prefix, a pointer stored in it
   included, after a moved and after an in-place `realloc`. Race records are
@@ -1159,7 +1183,14 @@ guard. The rest of a thread's TLS area belongs to the library: glibc
 writes `errno` there (when `strtol` overflows, say) before the program
 ever asks for it. That part is private to the environment **acting on
 that thread**, which may write it silently, as `Scribble` allows for
-private bytes; no other thread's environment step may touch it. So a stack probe on any thread still
+private bytes; no other thread's environment step may touch it. **On
+the target, the environment's silent writes go through the acting
+thread's buffer**, never directly to `mem`: after a `free`, glibc
+writes its free-list metadata into the chunk on the same thread, and
+a user store to the same bytes still buffered must drain before it,
+or it would overwrite the newer metadata. A regression frees a chunk
+with a store to its first word still buffered, and checks that the
+metadata wins. So a stack probe on any thread still
 hits an unmapped guard and gives the exhaustion fault. A test runs an unrelated foreign call on one thread and
 checks that another thread's live locals and TLS are unchanged.
 
@@ -1414,7 +1445,16 @@ of the inline one: a runtime-order compare-exchange can reach
 `lock cmpxchg` can fault on a read-only word even when the comparison
 fails. The helper contract's precondition requires write permission on
 the object whatever the outcome, and a regression makes a helper
-compare-exchange fail on a `const` object and expects `wrong`. On the target, such
+compare-exchange fail on a `const` object and expects `wrong`. **The
+caller's buffers are checked on the path that accesses them**, with
+the program charged: a `writeRep` to `*pe` after a mismatch, into an
+object that is not writable (a `const` `expected` reached through a
+cast), is the program's undefined behaviour (`wrong`, 6.7.3p6), not
+the environment's bad write (`EnvBadOps.writeBad`); a read of `*pe`,
+`*pd` or `*val` through an invalid pointer is `wrong` too. A match
+writes nothing to `*pe` and needs no write permission there. Tests: a
+mismatch with a `const` `expected` goes `wrong`; a match with the same
+buffer does not. On the target, such
 an operation is indivisible too. Whether it drains the buffer depends
 on the path the helper takes, by size and alignment (5.2: the word
 path is inline instructions on a containing word, the lock path takes
@@ -1463,7 +1503,14 @@ gives:
   stream takes while it accesses it (7.21.2p7–8). So the contract
   of each such function performs `syncAcq` on the stream's `obj` key
   (all its releases so far) before its accesses and `syncRel` after
-  them. Concurrent `fwrite` calls on one stream are then ordered, and
+  them, **on the paths that take the lock**. The pinned `fwrite`
+  returns before locking when `size` or `nmemb` is zero, so that path
+  has no channel operation and orders nothing; the ordinary nonempty,
+  non-recursive path takes the lock with `lock cmpxchg` and releases it
+  with `xchg`, so its list has a `drain` at both ends as well. Tests: an
+  empty `fwrite` between a payload write and a flag does not publish
+  the payload (the read still races), and a nonempty one drains the
+  caller's pending stores. Concurrent `fwrite` calls on one stream are then ordered, and
   their writes into a buffer given to `setvbuf` (origin `prog`) do not
   race. A test runs two threads writing to one stream that has a
   caller-provided buffer;
@@ -2863,7 +2910,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
     Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      Refines (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ tls)
+      Refines (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ st tls)
         (C.Conc.lts (srcOf units) E) c₀
 
 /-- **No unexpected stuck states, concurrent.** As `NoStuckStatement`. -/
@@ -2874,7 +2921,7 @@ def ConcNoStuckStatement (compile : Compiler) : Prop :=
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ tls) bt →
+      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ st tls) bt →
         ∃ bs, Behaves (C.Conc.lts (srcOf units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The theorem for data-race-free programs** (PLAN.md, *Concurrency*).
@@ -2891,7 +2938,7 @@ def ConcSafeStatement (compile : Compiler) : Prop :=
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ tls) bt →
+      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ st tls) bt →
         ∃ bs, Behaves (C.Conc.lts (srcOf units) E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨
             ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
@@ -2930,9 +2977,15 @@ false for elements 0 and 5 of a 16-byte-aligned array of them. **For
 sizes up to 8 other than 1, 2, 4 and 8 the runtime does not meet
 7.17.5.1p3** (for sizes above 8 the pinned query returns false
 unconditionally, the branch at `0x2f18`, so a 9-, 16- or 24-byte type
-is consistent), and the semantics follows the runtime: the contract
+is consistent, though for 16 bytes see below), and the semantics follows the runtime: the contract
 returns its address-sensitive answer. That is a documented departure
-of the environment, recorded in `docs/TRUST.md`, and a program that
+of the environment, recorded in `docs/TRUST.md`. **A second departure
+is the 16-byte answer**: on the resolved AVX/CX16 path (5.2) the
+operations on an aligned 16-byte object are machine atomics, with no
+library lock, but the pinned query returns false. The answer is
+consistent for the type, but 7.17.5.1p3 also asks it to say whether
+the operations are lock-free; it is recorded in `docs/TRUST.md` beside
+the first, and a program that
 relies on C17's consistency for such a type is outside what the
 runtime gives. **For the sizes 1, 2, 4, 8 and 16 the answer is
 consistent for C17's objects, not for every address**: GCC raises the
@@ -2949,7 +3002,10 @@ mixed placement of 1.2.13, whose operations are undefined. Such a pointer cannot
 to an `_Atomic int` (6.3.2.3p7), so this is a GNU contract outside
 C17, and the contract returns the runtime's answer there too. Tests
 query two elements of that array (offsets 0 and 15) and expect the
-runtime's two answers, query an `_Atomic int` twice, and call
+runtime's two answers, query an `_Atomic int` twice,
+query an aligned 16-byte `_Atomic` aggregate (R13; until then the
+builtin on ordinary storage) on the dispatch path the operation tests
+use, expecting false, and call
 `__atomic_is_lock_free(4, p)` with `p` at offsets 1, 7 and 15 of a
 16-byte-aligned buffer, expecting true, false and false; only the
 offset-15 object is then also used with the lock-path operations, and
@@ -2968,7 +3024,9 @@ holds each thread-local symbol's initial image at its offset
 from `s₀`'s `fsBase`, at an address that satisfies the symbol's
 alignment, and is reserved for the thread's lifetime. **The TLS area
 is a concrete layout, `tls : Tso.TlsArea`**, passed both to the check
-and to `Tso.init s₀ tls`, which reserves it for the later operations
+and to `Tso.init s₀ st tls`, which also receives the checked stack
+`st`, so that the initial thread's `stack` field (5.2) is the region
+`Open.LinkLoaded` checked, and reserves both for the later operations
 (2.4), and the check takes the stack `st` as well, since neither `L`
 nor `s₀` holds the stack's and the guard's bounds. It is a
 loader assumption, listed in `docs/TRUST.md` with `Open.LinkLoaded`. A
