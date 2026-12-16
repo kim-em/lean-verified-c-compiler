@@ -264,7 +264,7 @@ def atomicInt : CType := .atomic (.int .int) 4 4
 
 /-- `_Atomic int *` is compatible with itself, in any units (6.2.7p1:
 the same type), and `_Atomic int` is compatible neither with `int` nor
-with `_Atomic long` (6.2.5p27, 6.7.3p10). -/
+with `_Atomic long` (6.2.5p27, 6.7.3p11). -/
 theorem compat_atomic (L : Linked) (u₁ u₂ : Nat) :
     L.CompatTy u₁ u₂ (.pointer (.mk atomicInt {} none)) (.pointer (.mk atomicInt {} none)) ∧
       ¬ L.CompatTy u₁ u₂ atomicInt (.int .int) ∧ ¬ L.CompatTy u₁ u₂ atomicInt (.atomic (.int .long) 8 8) := by
@@ -274,8 +274,10 @@ theorem compat_atomic (L : Linked) (u₁ u₂ : Nat) :
     try exact absurd h (by decide)
 
 /-- A prototype with an `_Atomic short` parameter is not compatible with
-a declaration without one (6.7.6.3p15: the parameter's type must be
-compatible with its promoted type, `int`); one with an `_Atomic int`
+a declaration without one (6.7.6.3p15: each parameter's type must be
+compatible with the type that results from the default argument
+promotions, and under GCC's reading, which the semantics follows,
+`_Atomic short` is not self-promoting); one with an `_Atomic int`
 parameter is, as GCC has it. -/
 theorem compat_atomic_promo :
     funCompatIn (fun _ _ => false) (fun _ _ => false) (.mk intTy [.mk (.atomic (.int .short) 2 2) {} none] false true) (.mk intTy [] false false) = false ∧

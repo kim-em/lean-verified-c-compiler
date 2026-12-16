@@ -1895,16 +1895,16 @@ def cycleUnion (swap : Bool) (rest : String) : String :=
   let b := "struct { struct B0 *q; }; "
   ptrCycle "A" 31 ++ ptrCycle "B" 37 ++ "union u { " ++ (if swap then b ++ a else a ++ b) ++ "}; " ++ rest
 /-- The number of pairs in the positional candidate (`full` false) for
-`g`'s declarations in two units: `none` unless the units elaborate, `g`
+`get`'s declarations in two units: `none` unless the units elaborate, `get`
 has exactly two declarations, and the candidate is not empty. -/
 def positionalPairs? (srcs : List String) : Option Nat :=
   (srcs.mapM elabUnit?).bind fun ps =>
     let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
     let KC := CLinkCheck.keyCache L
-    match L.objDecls ⟨none, "g"⟩ with
+    match L.funDecls ⟨none, "get"⟩ with
     | [d, d'] =>
       let n := (CLinkCheck.candidate (CLinkCheck.unitKeys KC L d.1) (CLinkCheck.unitKeys KC L d'.1) false
-        (CLinkCheck.tyPairs d.2.type.ty d'.2.type.ty)).length
+        (CLinkCheck.tyPairs (.function d.2.type) (.function d'.2.type))).length
       if n == 0 then none else some n
     | _ => none
 
@@ -1946,6 +1946,10 @@ theorem link_compat_c17 : True := by
   -- alignment (1) takes no part, the layout agrees, so the units link.
   run_tac expectEq (wfLinks? ["union U { int x; unsigned b : 3; }; union U *get(void); int main(void) { return get() != 0; }",
     "union U { unsigned b : 3 __attribute__((packed)); int x; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- The same with an unnamed bit-field, keyed by its layout
+  -- (`scalarKey`), which leaves the alignment out.
+  run_tac expectEq (wfLinks? ["union U { int x; unsigned : 3; long y; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long y; unsigned : 3 __attribute__((packed)); int x; }; union U *get(void) { return 0; }"]) (some (true, true))
   -- A packed member that is not a bit-field, at an aligned offset: its
   -- alignment differs, so the units do not link.
   run_tac expectEq (wfLinks? ["struct S { int x; int y; }; struct S *get(void); int main(void) { return get() != 0; }",
@@ -1985,9 +1989,9 @@ theorem link_compat_c17 : True := by
   -- lengths: they link, and the positional pass stops at the pair of
   -- anonymous structures that cannot match (`shallowOK`) rather than
   -- walking 31 × 37 pairs of the cycles.
-  run_tac expectEq (wfLinks? [cycleUnion false "extern union u *g; int main(void) { return g != 0; }", cycleUnion true "union u *g = 0;"]) (some (true, true))
-  run_tac expectEq ((positionalPairs? [cycleUnion false "extern union u *g; int main(void) { return g != 0; }",
-    cycleUnion true "union u *g = 0;"]).map fun n => decide (n < 200)) (some true)
+  run_tac expectEq (wfLinks? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }", cycleUnion true "union u *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq ((positionalPairs? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }",
+    cycleUnion true "union u *get(void) { return 0; }"]).map fun n => decide (n < 200)) (some true)
   -- The frontend counts `_Atomic short` as unchanged by the promotions
   -- (`selfPromoting`), so it merges `int f();` with `int f(_Atomic
   -- short);` in one unit. The semantics follows GCC's reading, so the

@@ -904,11 +904,12 @@ theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
   exact wfCore_sound h.1
 
 /-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
-declaration of which reaches an enumerated, complex or atomic member
+declaration of which reaches a member whose type is or mentions an
+enumerated, complex or atomic type
 (`enumOK`), which the slice refuses, though the units link. -/
 def enumProblem (L : Linked) : String :=
   match L.syms.find? (!enumOK L ·) with
-  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member of an enumerated, complex or atomic type; these types in structures and unions are outside the slice"
+  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type is or mentions an enumerated, complex or atomic type; these types in structures and unions are outside the slice"
   | none => "the link check fails"
 
 /-- Why units fail `wfCore`: a target, or the first symbol whose

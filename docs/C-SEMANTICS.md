@@ -3050,7 +3050,9 @@ undefined or indeterminate, as GCC does on x86-64):
 * `va_arg` at a pointer type of an argument of a pointer type, either
   naming an enumerated type or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
-  structure with a flexible array member (`ok_flexible_ptr`),
+  structure with a flexible array member (`ok_flexible_ptr`), or a
+  structure or union with a member, not a bit-field, that GCC's `packed`
+  places below its type's alignment (`ok_packed_member_ptr`),
   also through the members of a structure or union and through atomic
   types (`ok_atomic_flexible_ptr`; `VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
@@ -3065,7 +3067,7 @@ undefined or indeterminate, as GCC does on x86-64):
   another. So a read between such pointer types that C does make
   undefined (their pointed-to types not compatible) is defined too: a
   load of the pointer from its eightbyte, as GCC's is. This is a
-  stopgap: the three cases below make `tyCompatIn` stricter than
+  stopgap: the four cases below make `tyCompatIn` stricter than
   6.2.7p1 everywhere it is used, so they are also spurious undefined
   behaviour at linking (`Linked.WF`) and at calls (`CallStep.internal`'s
   `Linked.CompatTy`); the follow-up that fixes them in `tyCompatIn` then
@@ -3080,7 +3082,7 @@ undefined or indeterminate, as GCC does on x86-64):
   `not_ok_atomic_int_long`, `not_ok_complex_ptr`, `not_ok_vla_fn_ptr`).
   One that reaches a remaining case still agrees through `VaInexact`:
   for example, `_Atomic(enum E) *` read as `_Atomic long *` agrees
-  through `VaInexact.atomic` and `VaInexact.enum`. The three cases:
+  through `VaInexact.atomic` and `VaInexact.enum`. The four cases:
   * enumerated types, compared only with enumerated types
     (`| .enum a, .enum b => E a b`, by their constants across units,
     `Linked.enumRel`), never with their compatible integer type
@@ -3097,7 +3099,12 @@ undefined or indeterminate, as GCC does on x86-64):
     `c.hasFlexibleArray = c'.hasFlexibleArray`), so `struct F { long n;
     char tag; char data[]; }` in one unit and the same with `char
     data[1]` in another are not compatible, though their last members'
-    types are (6.7.6.2p6).
+    types are (6.7.6.2p6);
+  * the recorded alignment of a member that is not a bit-field
+    (`memberMatch`), which stands for an alignment specifier, so a member
+    with its own `packed` attribute in one unit only is refused although
+    the layout agrees: `union U { int x; int y; }` and the same with `x`
+    packed are not compatible (`VaInexact.memberPacked`).
 
 **Refused or limited** for now:
 
@@ -4617,7 +4624,7 @@ unspecified (`[*]`) length is compatible with any (6.7.6.2p6,
 both lengths are evaluated and differ, 6.7.6.2p6 also makes undefined
 the evaluation that needs them compatible, which the slice does not
 reach, as it has no variable length arrays), the atomic versions of compatible types (6.2.5p27,
-6.7.3p10: an atomic type is compatible with no non-atomic one, and its
+6.7.3p11: an atomic type is compatible with no non-atomic one, and its
 recorded size and alignment do not take part), and functions with
 compatible returns and, if both have prototypes, the same number of
 parameters, compatible unqualified parameter types and the same

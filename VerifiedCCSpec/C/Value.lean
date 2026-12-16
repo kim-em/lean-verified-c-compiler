@@ -153,7 +153,7 @@ mutual
 `signed int` are one type; 6.7.6.1p2: pointers to compatible types with
 identical qualifiers; 6.7.6.2p6: arrays of compatible element types whose
 lengths, if both are constant, agree, `arrayLenCompat`; 6.7.6.3p15:
-functions; 6.2.5p27, 6.7.3p10: the atomic versions of compatible types).
+functions; 6.2.5p27, 6.7.3p11: the atomic versions of compatible types).
 Structures, unions and enumerations are compared by their entry in the
 table, which is exact within one translation unit. Across units, the
 entries are the units' own, structures and unions are compared member by
