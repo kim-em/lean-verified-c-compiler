@@ -1946,11 +1946,9 @@ activation has none.
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
   (`va_arg_after_end_no_step`). GCC's `va_end` does nothing.
-* `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs a `va_list` in
-  `src` (`VaListGet`, with a pointer that has provenance, `VaStarted`:
-  not a zero one, `va_copy_null_no_step`; or one in an object of the
-  environment's, or one recorded as initialised, `Mem.vaLive`, as a copy
-  of an environment's empty list is, `va_copy_env_twice`) and copies its 24 bytes into `dest`: the structure holds no
+* `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
+  that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
+  indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
   pointer to itself, so a copy of its bytes is a copy of its state
   (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
   source as it was (`va_copy_independent`).
@@ -1987,8 +1985,8 @@ undefined or indeterminate, as GCC does on x86-64):
   holds (`VaListGet`), not how it got there. A copy does not carry the
   record that a structure was initialised (`Mem.vaLive`, which only
   `va_start` and `va_copy` set), so a list whose bytes do not show it
-  (neither pointer with provenance) is one for `va_copy` (`VaUnwritten`)
-  but not for `va_end` once copied so;
+  (neither pointer with provenance) is one for `va_copy`, which asks no
+  provenance, but not for `va_end` once copied so;
 * after `ap` is passed to a function that applies `va_arg` to it, C
   makes the caller's `ap` indeterminate (7.16p3), to be passed only to
   `va_end`. On x86-64 `va_list` is an array type
@@ -2007,18 +2005,19 @@ undefined or indeterminate, as GCC does on x86-64):
   block (`VaCursor`), which a list whose arguments all fit in registers
   may leave at any address or unwritten (`va_arg_env_no_cursor`); the
   member is still decoded (`VaListGet`, as every read of the structure
-  is), which may reveal or expose blocks as any pointer read does. A
-  `va_copy` of such a list needs neither pointer to have provenance: one
-  with no variadic argument may leave both unwritten
-  (`va_copy_env_empty`), in its storage or the units' (`VaUnwritten`,
-  `va_copy_unit_empty`: C11 7.16.1.2 does not ask who owns `src`). That
-  accepts any structure of the environment's, also one never started (a
-  refinement: the environment's objects are its own business, as its
-  areas are), and in the units' storage any with neither pointer written
-  (a refinement too: one with `gp_offset` written and both pointers not
-  can only come from the environment, or a partial copy), while a zero
-  `va_list` never started, with two null pointers, stays undefined
-  (`va_copy_null_no_step`);
+  is), which may reveal or expose blocks as any pointer read does.
+* `va_copy` asks no provenance of `src`'s pointers: an external variadic
+  function with no variadic argument may leave both unwritten
+  (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
+  of a `static va_list` it started (`va_copy_env_zero_twice`), in its
+  storage or the units' (`va_copy_unit_empty`: C11 7.16.1.2 does not
+  ask who owns `src`), and the semantics has no record of the
+  environment's `va_start` (`Mem.vaLive` is the units'). Its bytes do
+  not tell such a list from a zero `va_list` never started, so that one
+  is copied too (`va_copy_null_copies`), though C makes it undefined
+  (`src` not initialised): a refinement, as GCC's `va_copy` copies the
+  bytes. A `va_arg` from the copy still has no step (no area to read
+  through);
 * `va_arg` at a pointer type of an argument of a pointer type, either
   naming an enumerated type, a complex type, a union, an atomic type, a
   variable length array or an aligned typedef's type at any depth
@@ -2085,7 +2084,7 @@ undefined or indeterminate, as GCC does on x86-64):
 
 * `va_end` by the units of a `va_list` in their storage that an
   external variadic function started (through a pointer, `va_start(*pap,
-  n)`) with neither of its pointers written: no environment step records
+  n)`) with neither of its pointers written, or both null: no environment step records
   it as initialised (`Mem.vaLive` is the semantics'), and neither
   pointer has provenance, so it has no step. C asks that `va_end` be in
   the function of the `va_start` (7.16.1.4p3), the environment's here, so
@@ -2105,6 +2104,10 @@ undefined or indeterminate, as GCC does on x86-64):
   the units with a floating argument, named or variadic, is outside the
   domain, not undefined (`VaCallOut`, excluded from `Step.callUB` as
   `FltCallOut` is; `call_va_double_out`): the callee may never read it.
+  So is one with any other variadic argument that has no layout, such
+  as a C23 `nullptr_t` one (`f(1, nullptr)`, `call_va_nullptr_out`:
+  `vaWords` has no case for it), which waits for its own layout (one
+  eightbyte, a null pointer's).
   An argument that is the missing value of a function that ran off its
   end (6.9.1p12) keeps the call undefined, whatever its type
   (`call_va_missing_not_out`), and so do named parameters that cannot

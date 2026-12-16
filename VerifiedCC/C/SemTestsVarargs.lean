@@ -1164,15 +1164,15 @@ def mEnvEmpty : Mem :=
   (mVa.update 0 { blkOf 24 8 16 with owner := .envHeap }).setAt 0 0
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
 
-/-- **`va_copy` of an environment's empty `va_list` steps**: neither
-pointer has provenance, but the structure is the environment's
-(`VaEnvArea`). -/
+/-- **`va_copy` of an environment's empty `va_list` steps**, though
+neither pointer is written: `va_copy` asks only bytes that read as a
+`va_list`. -/
 theorem va_copy_env_empty : ∃ m', Red X (copyR (.blk 3 0) ap) mEnvEmpty (.val .void []) m' :=
   ⟨_, .vaCopy (m := mEnvEmpty) (m₁ := mEnvEmpty) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (by rw [show bytesAt mEnvEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
       (by rw [show bytesAt mEnvEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    (.inr (.inl ⟨_, rfl, by decide⟩)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
 
 /-- `mEnvEmpty` once `va_copy(ap2, ap)` copied the environment's list
 into the units' second `va_list` (3). -/
@@ -1182,8 +1182,7 @@ def mEC : Mem :=
 theorem mEC_b3 : mEC.blocks 3 = some (Mem.setBytes (blkOf 24 8 48) 0 (bytesAt mEnvEmpty 0 0 vaListSize)) := rfl
 
 /-- **And the copy can be copied again** (C11 7.16.1.2p2: the copy is
-initialised): neither of its pointers has provenance and it is the units',
-but `va_copy` recorded it as initialised (`Mem.vaLive`). -/
+initialised), in the units' storage, with neither pointer written. -/
 theorem va_copy_env_twice :
     Red X (copyR (.blk 3 0) ap) mEnvEmpty (.val .void []) mEC ∧
       ∃ m', Red X (copyR ap (.blk 3 0)) mEC (.val .void []) m' :=
@@ -1191,7 +1190,7 @@ theorem va_copy_env_twice :
     (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (by rw [show bytesAt mEnvEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
       (by rw [show bytesAt mEnvEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    (.inr (.inl ⟨_, rfl, by decide⟩)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl,
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl,
    _, .vaCopy (m := mEC) (m₁ := mEC) (bs := 3) (os := 0) (bd := 0) (od := 0) noConflict_nil2
     (.mk (m₁ := mEC) (m₂ := mEC) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (Nat.dvd_zero 8)) rfl
       (by
@@ -1199,32 +1198,18 @@ theorem va_copy_env_twice :
         exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
       (by rw [getBytes_at mEC_b3, show bytesAt mEC 3 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
       (by rw [getBytes_at mEC_b3, show bytesAt mEC 3 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    (.inr (.inr (.inl rfl))) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
 
-/-- **Nor has `va_copy` from it** (C11 7.16.1.2p2: `src` must have been
-initialised): neither of its pointers has provenance (`VaStarted`). -/
-theorem va_copy_null_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (copyR (.blk 3 0) ap) apNull r' m' := by
-  intro h
-  cases h with
-  | vaCopy _ hg hs hsb =>
-    cases hg with
-    | mk hR hb hd₁ hf₂ hf₃ =>
-      cases hR
-      rw [getBytes_at hb, show bytesAt apNull 0 0 4 = (bytesOfInt 4 0).map .int by decide] at hd₁
-      rw [getBytes_at hb, show bytesAt apNull 0 8 8 = ptrFrags (.addr 0) by decide] at hf₂
-      rw [getBytes_at hb, show bytesAt apNull 0 16 8 = ptrFrags (.addr 0) by decide] at hf₃
-      obtain ⟨e₁, -⟩ := decode_ints hd₁
-      obtain ⟨e₂, rfl⟩ := field_frags_eq hf₂
-      obtain ⟨e₃, rfl⟩ := field_frags_eq hf₃
-      subst e₃; subst e₂; subst e₁
-      rcases hs with (h | h) | h | h | h
-      · exact h 0 rfl
-      · exact h 0 rfl
-      · exact notEnv_of (by decide) h
-      · exact absurd h (by decide)
-      · exact h.1 _ (.addr 0) (by
-          rw [getBytes_at hsb, show bytesAt (apNull.commit ap true) 0 (0 + 8) 8 = ptrFrags (.addr 0) by decide]
-          exact .ptrWhole (wholePtr_frags _))
+/-- **But `va_copy` from it steps** (a refinement: C11 7.16.1.2p2 asks
+`src` initialised, but its bytes do not tell it from a `static va_list`
+an external variadic function with no variadic argument started, leaving
+the null pointers, which C defines and the semantics has no record of):
+`va_copy` asks only bytes that read as a `va_list`, and copies them, as
+GCC's does. -/
+theorem va_copy_null_copies : ∃ m', Red X (copyR (.blk 3 0) ap) apNull (.val .void []) m' :=
+  ⟨_, .vaCopy (m := apNull) (m₁ := apNull) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (get_of (bytesOfInt 4 0) 0 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
 
 /-- A `va_list` of the environment's (block 0) with both pointers null:
 one never started, or one it started and then zeroed. -/
@@ -1239,17 +1224,16 @@ def mEZ : Mem :=
 
 theorem mEZ_b3 : mEZ.blocks 3 = some (Mem.setBytes (blkOf 24 8 48) 0 (bytesAt mEnvZero 0 0 vaListSize)) := rfl
 
-/-- **`va_copy` accepts a list of the environment's by its owner**
-(`VaEnvArea`), though both pointers are null (no `VaStarted`) and
-written (no `VaUnwritten`); **and its copy by the record** (`Mem.vaLive`),
-in the units' storage, with the same null pointers. -/
+/-- **`va_copy` accepts a list of the environment's whose pointers are
+both null** (no `VaStarted`), **and then its copy**, in the units'
+storage, with the same null pointers. -/
 theorem va_copy_env_zero_twice :
     Red X (copyR (.blk 3 0) ap) mEnvZero (.val .void []) mEZ ∧
       ∃ m', Red X (copyR ap (.blk 3 0)) mEZ (.val .void []) m' :=
   ⟨.vaCopy (m := mEnvZero) (m₁ := mEnvZero) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (field_of (by decide)) (field_of (by decide)))
-    (.inr (.inl ⟨_, rfl, by decide⟩)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl,
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl,
    _, .vaCopy (m := mEZ) (m₁ := mEZ) (bs := 3) (os := 0) (bd := 0) (od := 0) noConflict_nil2
     (.mk (m₁ := mEZ) (m₂ := mEZ) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (Nat.dvd_zero 8)) rfl
       (by
@@ -1257,7 +1241,7 @@ theorem va_copy_env_zero_twice :
         exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
       (by rw [getBytes_at mEZ_b3, show bytesAt mEZ 3 8 8 = ptrFrags (.addr 0) by decide]; exact field_of rfl)
       (by rw [getBytes_at mEZ_b3, show bytesAt mEZ 3 16 8 = ptrFrags (.addr 0) by decide]; exact field_of rfl))
-    (.inr (.inr (.inl rfl))) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
 
 /-- `mEnvEmpty`'s bytes in a `va_list` of the units' (block 0 their
 object): an external variadic function with no variadic argument
@@ -1267,18 +1251,12 @@ def mUnitEmpty : Mem :=
   (mVa.update 0 (blkOf 24 8 16)).setAt 0 0 ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
 
 /-- **`va_copy` of that list steps too** (C11 7.16.1.2 does not ask who
-owns `src`): neither pointer is written (`VaUnwritten`), unlike a zero
-`va_list` never started (`va_copy_null_no_step`). -/
+owns `src`). -/
 theorem va_copy_unit_empty : ∃ m', Red X (copyR (.blk 3 0) ap) mUnitEmpty (.val .void []) m' :=
   ⟨_, .vaCopy (m := mUnitEmpty) (m₁ := mUnitEmpty) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (by rw [show bytesAt mUnitEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
       (by rw [show bytesAt mUnitEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    (.inr (.inr (.inr ⟨fun m' q h => by
-        rw [getBytes_at (m := mUnitEmpty) (b := 0) rfl, show bytesAt mUnitEmpty 0 (0 + 8) 8 = List.replicate 8 .undef by decide] at h
-        exact (field_undef_none h), fun m' q h => by
-        rw [getBytes_at (m := mUnitEmpty) (b := 0) rfl, show bytesAt mUnitEmpty 0 (0 + 16) 8 = List.replicate 8 .undef by decide] at h
-        exact (field_undef_none h)⟩)))
     rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
 
 /-- **`va_end` ends `ap`**: its step makes the structure indeterminate, so a
@@ -1323,7 +1301,7 @@ theorem va_copy_same :
       ((((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) :=
   .vaCopy (m := apAt 16 0) (m₁ := apAt 16 0) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
-    (.inl (.inl (fun _ h => nomatch h))) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl
 
 theorem va_copy_reads :
     ∃ b off m₁, VaListGet ((((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) (.blk 3 0) b off m₁ 16
@@ -1716,6 +1694,16 @@ theorem call_va_aapcs64_out :
       [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []] :=
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
-    bind_nA, .inr (.inr (.inr (by decide)))⟩
+    bind_nA, .inr (.inr (.inr (.inr (by decide))))⟩
+
+/-- **A variadic argument with no layout puts the call outside the
+domain** (`VaCallOut`), not undefined: `f(1, nullptr)` (C23 `nullptr_t`,
+which `vaWords` does not lay out). -/
+theorem call_va_nullptr_out :
+    VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) (.mk .nullptr {} none) .rvalue default] fV
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 0) []] :=
+  ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+    rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inr (.inl fun _ _ _ => rfl)))⟩
 
 end VerifiedCC.C.SemTestsVarargs

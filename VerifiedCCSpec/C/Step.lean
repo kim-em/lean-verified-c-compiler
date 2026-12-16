@@ -654,7 +654,9 @@ but that returns a structure or union (which the psABI may return
 through a hidden pointer in the first register, `%rdi`, moving every
 argument along: not modelled, `CallStep.internalVa` asks another result
 type), or passes a floating argument, named or variadic, which has no
-layout yet (`vaLayout`, `vaFixed`), or is made on a target whose
+layout yet (`vaLayout`, `vaFixed`), or any other argument with no layout
+(a C23 `nullptr_t` one, `f(1, nullptr)`: `vaWords` has no case for it),
+or is made on a target whose
 `va_list` is not System V's (`Target.vaList`: AAPCS64's, which
 `CallStep.internalVa` does not lay out). A `float` or `double` is of
 the SSE class (the vector registers' half of the register save area);
@@ -672,7 +674,11 @@ def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids :
       (body.params.toList.map (·.incoming.ty)) vs ∧
     (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧
     ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ (∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true) ∨
-      (∃ c, d.type.ret.ty = .composite c) ∨ L.target.vaList ≠ .sysvX86_64)
+      (∃ c, d.type.ret.ty = .composite c) ∨
+      (∀ gp o, vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →
+        vaLayout L.target gp o (vaArgsOf u₀ ((args.toList.map (·.ty.ty)).drop body.params.size)
+          (vs.drop body.params.size)) = none) ∨
+      L.target.vaList ≠ .sysvX86_64)
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,

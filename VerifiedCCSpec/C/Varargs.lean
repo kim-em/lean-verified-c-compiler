@@ -253,21 +253,10 @@ inductive VaPtrField (m : Mem) (bs : List AByte) : Mem → Ptr → Prop
 left: at least one has provenance. `va_start` leaves both pointing at
 the areas, and one an external variadic function started may leave one
 unwritten (`VaPtrField`), or both if it has no variadic argument (which
-`Red.vaCopy` accepts instead by `VaUnwritten`, the structure's owner or
-its record); a
-`static va_list` never started holds two null pointers. -/
+`Red.vaEnd` accepts by its record, `Mem.vaLive`, instead; `Red.vaCopy`
+asks neither); a `static va_list` never started holds two null
+pointers. -/
 def VaStarted (ovf reg : Ptr) : Prop := VaRegOK reg ∨ VaRegOK ovf
-
-/-- Neither pointer member of the `va_list` at offset `off` of `blk`
-(`overflow_arg_area`, `reg_save_area`) reads as a pointer: both were
-never written (`VaPtrField.none`), as an external variadic function with
-no variadic argument may leave them, the psABI asking neither area, in
-storage of the environment's or of the units' (a callback's caller
-passing `&ap` in). A `static va_list` never started holds two null
-pointers, which do read as pointers. -/
-def VaUnwritten (m : Mem) (blk : Block) (off : Nat) : Prop :=
-  (∀ m' q, ¬ Mem.Decode m .ptr (Mem.getBytes blk (off + 8) 8) m' (.ptr q)) ∧
-    ∀ m' q, ¬ Mem.Decode m .ptr (Mem.getBytes blk (off + 16) 8) m' (.ptr q)
 
 /-- The `va_list` structure that `p` points to, read: the object `b` and
 the offset of the structure, which must be a live object, in bounds and
@@ -277,9 +266,8 @@ read as an `unsigned int` (`Decode`), and `overflow_arg_area` and
 indeterminate, as before `va_start` and after `va_end`, has no value, so
 there is no reading. The pointers are checked where they are used:
 `va_arg` asks the one it reads through to name an area, `va_end` that
-one of them has provenance (`VaStarted`), and `va_copy` that, or that
-the structure is the environment's or recorded as initialised
-(`Mem.vaLive`).
+one of them has provenance (`VaStarted`) or that the structure is
+recorded as initialised (`Mem.vaLive`), and `va_copy` nothing more.
 `fp_offset` is not read: no argument of the SSE class has a layout yet. -/
 inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Ptr → Ptr → Prop
   | mk {b off blk m₁ gp m₂ ovf m₃ reg} : m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk →
