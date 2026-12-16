@@ -1,0 +1,359 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.C.SemTestsOverflow
+import VerifiedCC.C.SemTestsVolatileFrontend
+
+/-!
+# Regression tests of the C semantics: the remaining builtins
+
+Tests of `__builtin_object_size` and `__builtin_dynamic_object_size`
+(`Red.objectSize`, `objSizeUnknown`), of the overflow predicates
+`__builtin_add_overflow_p` and the others (`Red.overflowP`, `FitsBits`),
+of the contract shape of the checking functions `__memcpy_chk` and the
+others (`Contract.chk`), and of what the pinned frontend does with the
+builtins it resolves itself (`__builtin_expect`, `__builtin_constant_p`)
+or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`).
+`scripts/mutation_check.py` checks that they reject their mutations:
+
+* object sizes: `objsize_values`, `objsize_step` (the unknown answer, the
+  operand not evaluated, no access), `objsize_only_step` (no other
+  step, and no unfolding), `objsize_dynamic`;
+* overflow predicates: `ovfp_values` (the ranges at their edges, and a
+  3-bit bit-field's), `ovfp_step`, `ovfp_unsigned_step`, `ovfp_no_store`,
+  `ovfp_conflict_ub`, `ovfp_kids` (`c` is not evaluated; one with a side
+  effect is stuck);
+* the checking functions: `chk_table`, `chk_baseArgs`,
+  `chk_unknown_never_fires` (with `(size_t)-1` the contract is the
+  unchecked function's), `chk_fires_aborts`, `chk_fits_no_abort`,
+  `chk_content_known`, `chk_flag`;
+* at the frontend boundary (checked when the file is elaborated):
+  `frontend_object_size`, `frontend_overflow_p`, `frontend_chk_call`,
+  `frontend_expect_constant_p`, `frontend_refused`.
+-/
+
+namespace VerifiedCC.C.SemTestsBuiltins2
+
+open Lean Elab Tactic
+open CFrontend CFrontend.Ast
+open VerifiedCC.C VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsOverflow
+
+def sizeTy : QualType := .mk (.int .ulong) {} none
+def cvpTy : QualType := .mk (.pointer (.mk .void { const := true } none)) {} none
+
+/-- `p++`, of type `const void *` after its conversion: an operand with a
+side effect, whose evaluation would write `p`. -/
+def pInc : Ast.Expr :=
+  .mk (.incDec false true (.mk (.var (.local "p")) ptrTy .lvalue default) (.signed 32) intTy false) cvpTy .rvalue default
+
+/-- `__builtin_object_size(p++, t)`, or the dynamic form. -/
+def osE (t : Nat) (dyn : Bool := false) : Ast.Expr :=
+  .mk (.builtin (.objectSize t dyn) ⟨[pInc]⟩ "" false) sizeTy .rvalue default
+
+/-! ### Object sizes -/
+
+/-- The unknown answer: `(size_t)-1` for types 0 and 1, 0 for 2 and 3;
+the frontend gives no other type. -/
+theorem objsize_values :
+    objSizeUnknown T .ulong 0 = some 18446744073709551615 ∧ objSizeUnknown T .ulong 1 = some 18446744073709551615 ∧
+      objSizeUnknown T .ulong 2 = some 0 ∧ objSizeUnknown T .ulong 3 = some 0 ∧
+      objSizeUnknown T .ulong 4 = none := by
+  decide
+
+/-- `__builtin_object_size(p++, 0)` is `(size_t)-1`, and `(p++, 2)` is 0,
+in one step that evaluates nothing: the value has no access and the
+memory is unchanged (GCC evaluates no side effect of the operand). -/
+theorem objsize_step (m : Mem) :
+    Red ctxA (.src (osE 0)) m (.val (.int 18446744073709551615) []) m ∧
+      Red ctxA (.src (osE 2)) m (.val (.int 0) []) m :=
+  ⟨.objectSize (k := .ulong) rfl (by decide), .objectSize (k := .ulong) rfl (by decide)⟩
+
+/-- It is the only step: the operand is not unfolded (`kidsOf` gives
+none), so its increment never happens, and the answer is always the
+unknown one. -/
+theorem objsize_only_step (m m' : Mem) (r : RExpr) :
+    kidsOf (osE 1).node = none ∧
+      (Red ctxA (.src (osE 1)) m r m' → r = .val (.int 18446744073709551615) [] ∧ m' = m) := by
+  refine ⟨rfl, fun h => ?_⟩
+  cases h with
+  | objectSize hk hv =>
+    cases hk
+    rw [show objSizeUnknown ctxA.L.target .ulong 1 = some 18446744073709551615 by decide] at hv
+    cases hv; exact ⟨rfl, rfl⟩
+  | unfold hk => cases hk
+
+/-- `__builtin_dynamic_object_size` gives the same answers. -/
+theorem objsize_dynamic (m : Mem) :
+    Red ctxA (.src (osE 1 true)) m (.val (.int 18446744073709551615) []) m ∧
+      Red ctxA (.src (osE 3 true)) m (.val (.int 0) []) m :=
+  ⟨.objectSize (k := .ulong) rfl (by decide), .objectSize (k := .ulong) rfl (by decide)⟩
+
+/-! ### Overflow predicates -/
+
+/-- The ranges, at their edges: 32-bit signed and unsigned, and the
+3-bit signed range of an `int x : 3` bit-field. -/
+theorem ovfp_values :
+    (FitsBits true 32 (ovfOp .add 2147483646 1) ∧ ¬ FitsBits true 32 (ovfOp .add 2147483647 1) ∧
+      FitsBits true 32 (ovfOp .sub (-2147483647) 1) ∧ ¬ FitsBits true 32 (ovfOp .sub (-2147483648) 1)) ∧
+    (FitsBits false 32 (ovfOp .add 4294967294 1) ∧ ¬ FitsBits false 32 (ovfOp .add 4294967295 1) ∧
+      FitsBits false 32 (ovfOp .sub 1 1) ∧ ¬ FitsBits false 32 (ovfOp .sub 0 1)) ∧
+    (FitsBits true 3 (ovfOp .add 2 1) ∧ ¬ FitsBits true 3 (ovfOp .add 3 1) ∧
+      FitsBits true 3 (ovfOp .mul (-2) 2) ∧ ¬ FitsBits true 3 (ovfOp .mul (-5) 1)) ∧
+    (FitsBits false 64 (ovfOp .mul 4294967295 4294967297) ∧ ¬ FitsBits false 64 (ovfOp .mul 4294967296 4294967296)) := by
+  decide
+
+/-- `__builtin_<o>_overflow_p(0, 0, c)` for a `signed` `w`-bit `c`, with
+an effect-free `c`. -/
+def ovfpN (o : OverflowOp) (sg : Bool) (w : Nat) (c : Ast.Expr := ex (.intConst 0)) : ExprNode :=
+  .builtin (.overflowP o sg w) ⟨[ex (.intConst 0), ex (.intConst 0), c]⟩ "" false
+
+/-- `__builtin_add_overflow_p(INT_MAX, 1, (int)0)`: 1, it does not fit;
+the operands' accesses are settled when the builtin returns. -/
+theorem ovfp_step (m : Mem) :
+    Red ctxA (.op (ovfpN .add true 32) boolTy [.val (.int 2147483647) [⟨false, 0, 0, 4, false⟩], .val (.int 1) []]) m
+      (.val (.int 1) [⟨false, 0, 0, 4, true⟩]) m :=
+  .overflowP (noConflict_nil_right _)
+
+/-- `__builtin_mul_overflow_p(65535, 65537, (unsigned)0)`: 0, it fits. -/
+theorem ovfp_unsigned_step (m : Mem) :
+    Red ctxA (.op (ovfpN .mul false 32) boolTy [.val (.int 65535) [], .val (.int 65537) []]) m (.val (.int 0) []) m :=
+  .overflowP (noConflict_nil_right _)
+
+/-- Nothing is stored: every step leaves the memory as it was, and the
+value is whether the result did not fit. -/
+theorem ovfp_no_store (m m' : Mem) (r : RExpr) :
+    Red ctxA (.op (ovfpN .sub false 32) boolTy [.val (.int 0) [], .val (.int 1) []]) m r m' →
+      r = .val (.int 1) [] ∧ m' = m := by
+  intro h
+  cases h with
+  | overflowP _ => exact ⟨rfl, rfl⟩
+
+/-- `__builtin_add_overflow_p(i++, i, 0)` is undefined (C17 6.5p2): the
+operands are unsequenced, and the redex is in the slice. -/
+theorem ovfp_conflict_ub (m : Mem) :
+    let r : RExpr := .op (ovfpN .add true 32) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false⟩], .val (.int 1) [⟨false, 0, 0, 4, false⟩]]
+    RedInSlice T r ∧ ¬ ∃ r' m', Red ctxA r m r' m' := by
+  refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | overflowP hnc => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+
+/-- `c` is not evaluated: the builtin unfolds to `a` and `b` only. A `c`
+with a side effect (`i++`) is outside the semantics: the node does not
+unfold, so an execution that reaches it is stuck. -/
+theorem ovfp_kids (m m' : Mem) (r : RExpr) :
+    kidsOf (ovfpN .add true 32) = some [ex (.intConst 0), ex (.intConst 0)] ∧
+      kidsOf (ovfpN .add true 32 (ex incNode)) = none ∧
+      ¬ Red ctxA (.src (.mk (ovfpN .add true 32 (ex incNode)) boolTy .rvalue default)) m r m' := by
+  have hf : (ex (.intConst 0)).effectFree = true := by rw [Expr.effectFree]; rfl
+  have hi : (ex incNode).effectFree = false := by rw [Expr.effectFree]; rfl
+  refine ⟨by simp only [kidsOf, builtinKids, ovfpN, hf]; rfl, by simp only [kidsOf, builtinKids, ovfpN, hi]; rfl,
+    fun h => ?_⟩
+  cases h with
+  | unfold hk => simp only [kidsOf, builtinKids, ovfpN, hi] at hk; cases hk
+
+/-! ### The checking functions -/
+
+theorem chk_table :
+    chkSpec? "__memcpy_chk" = some ⟨"memcpy", some (3, .arg 2), none⟩ ∧
+      chkSpec? "__strcpy_chk" = some ⟨"strcpy", some (2, .content), none⟩ ∧
+      chkSpec? "__snprintf_chk" = some ⟨"snprintf", some (3, .arg 1), some 2⟩ ∧
+      chkSpec? "__sprintf_chk" = some ⟨"sprintf", some (2, .content), some 1⟩ ∧
+      chkSpec? "__printf_chk" = some ⟨"printf", none, some 0⟩ ∧ chkSpec? "memcpy" = none ∧
+      -- Every checking function the frontend gives a prototype has a spec.
+      CFrontend.Ast.chkBuiltinNames.all (fun n => (chkSpec? n).isSome) = true := by
+  decide
+
+def memcpyK : ChkSpec := ⟨"memcpy", some (3, .arg 2), none⟩
+def strcpyK : ChkSpec := ⟨"strcpy", some (2, .content), none⟩
+def sprintfK : ChkSpec := ⟨"sprintf", some (2, .content), some 1⟩
+def snprintfK : ChkSpec := ⟨"snprintf", some (3, .arg 1), some 2⟩
+
+/-- The unchecked function's arguments: without `os`, and without
+`flag`. -/
+theorem chk_baseArgs :
+    memcpyK.baseArgs [10, 11, 12, 13] = [10, 11, 12] ∧
+      snprintfK.baseArgs [10, 11, 12, 13, 14, 15] = [10, 11, 14, 15] ∧
+      sprintfK.baseArgs [10, 11, 12, 13, 14] = [10, 13, 14] ∧
+      (⟨"printf", none, some 0⟩ : ChkSpec).baseArgs [10, 11, 12] = [11, 12] := by
+  decide
+
+def a64 (n : Nat) : AbiVal := .mk 64 (BitVec.ofNat 64 n)
+def a32 (n : Nat) : AbiVal := .mk 32 (BitVec.ofNat 32 n)
+
+/-- **With the unknown size the check never fires**: the contract of
+`__memcpy_chk(d, s, n, (size_t)-1)`, of `__strcpy_chk(d, s, (size_t)-1)`
+and of `__sprintf_chk(s, 0, (size_t)-1, fmt)` is that of the unchecked
+function on its own arguments (GCC calls the unchecked function then). -/
+theorem chk_unknown_never_fires (c : Contract) (ty : FunType) (log hist : List Event) (ev : Event) (m : Mem)
+    (d s n f : Nat) (hn64 : n < 2 ^ 64) :
+    ((c.chk memcpyK ty).allowed log [a64 d, a64 s, a64 n, a64 sizeUnknown] hist ev ↔
+        c.allowed log [a64 d, a64 s, a64 n] hist ev) ∧
+      ((c.chk memcpyK ty).pre log [.int d, .int s, .int n, .int sizeUnknown] m ↔
+        c.pre log [.int d, .int s, .int n] m) ∧
+      ((c.chk strcpyK ty).allowed log [a64 d, a64 s, a64 sizeUnknown] hist ev ↔ c.allowed log [a64 d, a64 s] hist ev) ∧
+      ((c.chk sprintfK ty).allowed log [a64 d, a32 0, a64 sizeUnknown, a64 f] hist ev ↔
+        c.allowed log [a64 d, a64 f] hist ev) := by
+  have ha (x : Nat) : abiNat (a64 x) = x % 2 ^ 64 := by simp [abiNat, a64]
+  have h1 : abiNat (a64 n) ≤ sizeUnknown := by rw [ha]; unfold sizeUnknown; omega
+  have h2 : ¬ sizeUnknown < abiNat (a64 n) := by omega
+  have h3 : ¬ ((sizeUnknown : Nat) : Int) < (n : Int) := by unfold sizeUnknown; omega
+  have h4 : abiNat (a64 sizeUnknown) = sizeUnknown := by rw [ha]; rfl
+  have h5 : abiNat (a32 0) = 0 := rfl
+  refine ⟨?_, ?_, ?_, ?_⟩ <;>
+    simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, ChkSpec.baseArgs, ChkSpec.extra, memcpyK,
+      strcpyK, sprintfK, List.zipIdx, h1, h2, h3, h4, h5]
+
+/-- `__memcpy_chk(d, s, 8, 4)`: the destination would overflow, so the
+call is defined whatever `memcpy` requires, and its only response is
+an abort, after output only. -/
+theorem chk_fires_aborts (c : Contract) (ty : FunType) (log hist : List Event) (m : Mem) :
+    let args := [a64 16, a64 32, a64 8, a64 4]
+    (({ c with pre := fun _ _ _ => False }.chk memcpyK ty).pre log [.int 16, .int 32, .int 8, .int 4] m) ∧
+      (c.chk memcpyK ty).allowed log args hist (.abort [.output 2 42]) ∧
+      ¬ (c.chk memcpyK ty).allowed log args hist (.abort [.write 16 0]) ∧
+      ¬ (c.chk memcpyK ty).allowed log args hist (.extRet (some (a64 16)) []) ∧
+      ¬ (c.chk memcpyK ty).diverge log args hist := by
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, memcpyK, abiNat, a64, ChkAbort]
+
+/-- `__memcpy_chk(d, s, 4, 4)`: the copy fits, so it may not abort unless
+`memcpy` may; it behaves as `memcpy` does. -/
+theorem chk_fits_no_abort (ty : FunType) (log hist : List Event) :
+    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
+    ¬ (c.chk memcpyK ty).allowed log [a64 16, a64 32, a64 4, a64 4] hist (.abort []) ∧
+      (c.chk memcpyK ty).allowed log [a64 16, a64 32, a64 4, a64 4] hist (.extRet (some (a64 16)) []) := by
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.MayFire, memcpyK, abiNat, a64]
+
+/-- `__strcpy_chk(d, s, 4)`: decided by the length of `s`, which the
+arguments do not give, so it may abort or behave as `strcpy`; with the
+unknown size it may not abort (`chk_unknown_never_fires`). The
+precondition is `strcpy`'s: an overflowing copy is not credited. -/
+theorem chk_content_known (ty : FunType) (log hist : List Event) (m : Mem) :
+    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
+    (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.abort []) ∧
+      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 sizeUnknown] hist (.abort []) ∧
+      ¬ (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 4] m := by
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, abiNat, a64, ChkAbort, sizeUnknown]
+
+/-- A nonzero `flag` may ask for further checks: `__printf_chk(1, fmt)`
+may abort, `__printf_chk(0, fmt)` behaves as `printf`. -/
+theorem chk_flag (ty : FunType) (log hist : List Event) :
+    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops }
+    let k : ChkSpec := ⟨"printf", none, some 0⟩
+    (c.chk k ty).allowed log [a32 1, a64 64] hist (.abort []) ∧
+      ¬ (c.chk k ty).allowed log [a32 0, a64 64] hist (.abort []) ∧ (c.chk k ty).type = some ty := by
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.MayFire, abiNat, a32, a64, ChkAbort]
+
+/-! ### At the frontend boundary -/
+
+/-- The top-level expressions (expression statements and returned values)
+of `f`, or the identifiers of the frontend's errors. -/
+def exprsOf (src : String) : Except String (List Ast.Expr) :=
+  match SemTestsVolatileFrontend.parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      .ok (ss.toList.filterMap fun | .expr e => some e | .ret (some e) => some e | _ => none)
+    | _ => .error "no function f with a block body"
+
+/-- `e` without the conversions around it. -/
+def strip : Ast.Expr → Ast.Expr
+  | .mk (.conv _ e _ _) _ _ _ => strip e
+  | e => e
+
+def firstExpr (src : String) : TacticM Ast.Expr :=
+  match exprsOf src with
+  | .ok (e :: _) => pure (strip e)
+  | .ok [] => throwError "no expression"
+  | .error e => throwError m!"{e}"
+
+/-- `__builtin_object_size(p++, 0)` and `__builtin_dynamic_object_size(p,
+3)` are `objectSize` nodes of type `unsigned long` (`size_t`) with one
+operand, which `kidsOf` does not unfold (`Red.objectSize` steps the node
+as a whole), so `p++` is not evaluated. -/
+theorem frontend_object_size : True := by
+  run_tac do
+    let e ← firstExpr "unsigned long f(char *p) { return __builtin_object_size(p++, 0); }"
+    match e.node with
+    | .builtin (.objectSize 0 false) args _ _ =>
+      unless e.ty.ty == .int .ulong && args.size == 1 && !(args[0]!).effectFree && (kidsOf e.node).isNone do
+        throwError m!"unexpected {repr e}"
+    | _ => throwError m!"not an objectSize node: {repr e}"
+    let e ← firstExpr "unsigned long f(char *p) { return __builtin_dynamic_object_size(p, 3); }"
+    match e.node with
+    | .builtin (.objectSize 3 true) _ _ _ => pure ()
+    | _ => throwError m!"not a dynamic objectSize node: {repr e}"
+  trivial
+
+/-- `__builtin_add_overflow_p(a, b, (int)0)` is `overflowP add true 32`,
+which unfolds to `a` and `b`; with an `int x : 3` bit-field as `c` the
+range is 3 bits; `c = i++` has a side effect, so the node is stuck. -/
+theorem frontend_overflow_p : True := by
+  run_tac do
+    let e ← firstExpr "int f(int a, int b) { return __builtin_add_overflow_p(a, b, (int)0); }"
+    match e.node with
+    | .builtin (.overflowP .add true 32) _ _ _ =>
+      unless ((kidsOf e.node).map List.length) == some 2 do throwError m!"kids {repr e}"
+    | _ => throwError m!"not overflowP add true 32: {repr e}"
+    let e ← firstExpr "struct s { int x : 3; } v; int f(int a) { return __builtin_mul_overflow_p(a, 2, v.x); }"
+    match e.node with
+    | .builtin (.overflowP .mul true 3) _ _ _ => pure ()
+    | _ => throwError m!"not overflowP mul true 3: {repr e}"
+    let e ← firstExpr "int f(int a, unsigned i) { return __builtin_sub_overflow_p(a, 1, i++); }"
+    match e.node with
+    | .builtin (.overflowP .sub false 32) _ _ _ =>
+      unless (kidsOf e.node).isNone do throwError m!"a c with a side effect unfolds: {repr e}"
+    | _ => throwError m!"not overflowP sub false 32: {repr e}"
+  trivial
+
+/-- `__builtin___memcpy_chk(d, s, n, __builtin_object_size(d, 0))` is a
+call of the function `__memcpy_chk` with four arguments, the last the
+`objectSize` node: an ordinary call, whose contract is `Contract.chk`. -/
+theorem frontend_chk_call : True := by
+  run_tac do
+    let e ← firstExpr
+      "void *f(void *d, const void *s, unsigned long n) { return __builtin___memcpy_chk(d, s, n, __builtin_object_size(d, 0)); }"
+    match e.node with
+    | .call f args _ =>
+      unless (strip f).node == .var (.global "__memcpy_chk") do throwError m!"callee {repr f}"
+      unless args.size == 4 do throwError m!"{args.size} arguments"
+      match (strip args[3]!).node with
+      | .builtin (.objectSize 0 false) _ _ _ => pure ()
+      | _ => throwError m!"the size is not an objectSize node: {repr args[3]!}"
+    | _ => throwError m!"not a call of __memcpy_chk: {repr e}"
+  trivial
+
+/-- `__builtin_expect(x, 1)` is `x` converted to `long`, with `x`
+evaluated; `__builtin_constant_p` is an integer constant: 1 for a
+constant the frontend folds, 0 otherwise, without evaluating its
+operand (`x++` leaves no node). -/
+theorem frontend_expect_constant_p : True := by
+  run_tac do
+    match exprsOf "long f(int x) { return __builtin_expect(x, 1); }" with
+    | .ok [.mk (.conv _ (.mk (.conv .lvalue (.mk (.var (.local _)) _ _ _) _ _) _ _ _) _ _) ty _ _] =>
+      unless ty.ty == .int .long do throwError m!"type {repr ty}"
+    | r => throwError m!"__builtin_expect: {repr (r.map (·.map (·.node)))}"
+    for (src, want) in [("int f(int x) { return __builtin_constant_p(x); }", 0),
+        ("int f(int x) { return __builtin_constant_p(x++); }", 0),
+        ("int f(void) { return __builtin_constant_p(3); }", 1)] do
+      match exprsOf src with
+      | .ok [e] => match (strip e).node with
+        | .intConst v => unless v == want do throwError m!"{src}: {v}"
+        | _ => throwError m!"{src}: not a constant: {repr e}"
+      | _ => throwError m!"{src}: rejected"
+  trivial
+
+/-- The frontend refuses `__builtin_assume_aligned` and
+`__builtin_prefetch` (`unsupported.builtin`), so the semantics has no
+rule for them. -/
+theorem frontend_refused : True := by
+  run_tac do
+    for src in ["void *f(void *p) { return __builtin_assume_aligned(p, 16); }",
+        "void f(void *p) { __builtin_prefetch(p); }"] do
+      match SemTestsVolatileFrontend.parse src with
+      | .error ids => unless ids.contains "unsupported.builtin" do throwError m!"{src}: {ids}"
+      | .ok _ => throwError m!"{src}: accepted"
+  trivial
+
+end VerifiedCC.C.SemTestsBuiltins2

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Builtins
 
 /-!
 # Expressions
@@ -161,6 +162,11 @@ behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .unreachable, args | .trap, args | .overflow _, args => some args.toList
   | .memcpy, args => some args.toList
+  -- builtins2: an overflow predicate evaluates `a` and `b`; its `c` only
+  -- when it has a side effect, which is outside the semantics (stuck).
+  | .overflowP .., args => match args.toList with
+    | [a, b, c] => if c.effectFree then some [a, b] else none
+    | _ => none
   | b, args => if bitWidthOk b then some args.toList else none
 
 /-- The object an overflow-checking builtin stores to: the third operand
@@ -376,6 +382,26 @@ format has no rule). -/
       m.blocks bd = some blkd → blkd.isWritable →
       Red X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
         (.val (.ptr d) (fd ++ fs ++ fn).settle) m
+  -- builtins2: `__builtin_object_size` and the overflow predicates
+  -- (docs/C-SEMANTICS.md, *Object sizes and the checking functions*).
+  /-- `__builtin_object_size(p, type)` and `__builtin_dynamic_object_size(p,
+  type)` (GCC's manual, *Object Size Checking*): GCC's "unknown" answer,
+  `(size_t)-1` for `type` 0 and 1 and 0 for 2 and 3 (`objSizeUnknown`),
+  which is always a correct answer. The operand is not evaluated (GCC
+  evaluates none of its side effects), so the node steps as a whole, like
+  `sizeof`, with no accesses. -/
+  | objectSize {t dyn args nm fe ty cat loc k v m} : ty.ty = .int k → objSizeUnknown X.L.target k t = some v →
+      Red X (.src (.mk (.builtin (.objectSize t dyn) args nm fe) ty cat loc)) m (.val (.int v) []) m
+  /-- `__builtin_add_overflow_p(a, b, c)`, `sub` and `mul` (GCC's manual,
+  *Integer Overflow Builtins*): whether the infinitely precise result
+  `ovfOp o x y` does not fit the `width`-bit signed or unsigned range
+  that `c` gives (`FitsBits`), a `_Bool`; nothing is stored. `c` is not
+  evaluated (`builtinKids`: only one without side effects is in the
+  semantics). The operands are unsequenced with each other, as a call's
+  arguments are, and settled when the builtin returns (C17 6.5.2.2p10). -/
+  | overflowP {o sg w args nm fe ty x y f₁ f₂ m} : NoConflict [f₁, f₂] →
+      Red X (.op (.builtin (.overflowP o sg w) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂]) m
+        (.val (.int (if FitsBits sg w (ovfOp o x y) then 0 else 1)) (f₁ ++ f₂).settle) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
@@ -551,6 +577,8 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- (`Red.overflow`).
   | .builtin (.overflow _) args _ _, _ =>
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
+  -- builtins2: an overflow predicate (`Red.overflowP`).
+  | .builtin (.overflowP ..) .., _ => True
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>

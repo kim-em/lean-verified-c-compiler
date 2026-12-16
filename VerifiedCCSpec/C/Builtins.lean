@@ -1,0 +1,193 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Env
+
+/-!
+# The remaining builtins: object sizes, overflow predicates, checking functions
+
+Helper definitions for GCC's builtins that the first slices did not
+cover (docs/C-SEMANTICS.md, *Builtins*, *Object sizes and the checking
+functions*):
+
+* `objSizeUnknown`: the value of `__builtin_object_size(p, type)` and
+  `__builtin_dynamic_object_size(p, type)`, which the semantics fixes as
+  GCC's "unknown" answer (`Red.objectSize`);
+* `FitsBits`: the range check of `__builtin_add_overflow_p` and the
+  others (`Red.overflowP`);
+* `ChkSpec`, `chkSpec?` and `Contract.chk`: the contract shape of the
+  checking functions `__memcpy_chk`, `__strcpy_chk`, `__sprintf_chk`, ...
+  that `__builtin___memcpy_chk` and the others call. They are ordinary
+  functions of the environment; the semantics gives them no rule of their own.
+-/
+
+namespace VerifiedCC.C
+
+open CFrontend CFrontend.Ast
+
+/-! ### Object sizes -/
+
+/-- The value of `__builtin_object_size(p, type)` (and of
+`__builtin_dynamic_object_size`), of the integer type `k` (`size_t`): GCC's
+"unknown" answer, `(size_t)-1` for `type` 0 and 1 (a maximum: no upper
+bound is known) and 0 for `type` 2 and 3 (a minimum: no lower bound is
+known). GCC's manual (*Object Size Checking*) allows it whenever the
+object `p` points to is not determined at compile time, which is the
+implementation's choice, so it is always a correct answer. The frontend
+gives only `type` 0 to 3; another has no value. -/
+def objSizeUnknown (T : Target) (k : IntKind) (type : Nat) : Option Int :=
+  if type = 0 ∨ type = 1 then some (convInt T k (-1))
+  else if type = 2 ∨ type = 3 then some 0
+  else none
+
+/-! ### Overflow predicates -/
+
+/-- `x` is a value of the `width`-bit signed (`signed`) or unsigned integer
+range: the check of `__builtin_add_overflow_p(a, b, c)` and the others
+(GCC's manual, *Integer Overflow Builtins*), whose `c` gives the range
+(its type, or the width of its bit-field). -/
+def FitsBits (signed : Bool) (width : Nat) (x : Int) : Prop :=
+  if signed then FitsSigned width x else 0 ≤ x ∧ x < 2 ^ width
+
+instance (signed : Bool) (width : Nat) (x : Int) : Decidable (FitsBits signed width x) := by
+  unfold FitsBits; split <;> infer_instance
+
+/-! ### The checking functions (`__*_chk`)
+
+`__builtin___memcpy_chk(d, s, n, os)` and the other checking builtins are
+calls of the environment's functions `__memcpy_chk`, ... (lean-c-frontend
+`docs/AST.md`, *Builtins*), with one or two arguments more than the
+unchecked function `memcpy`: `os`, the number of bytes left in the object
+the destination points to, or `(size_t)-1` if it is not known, and for the
+formatted output functions a `flag`, passed on unchanged, which may ask
+for implementation-specific further checks (GCC's manual, *Object Size
+Checking*). The checking function behaves as the unchecked function,
+except that it terminates the program abnormally when it detects that
+the destination would overflow (glibc's `__chk_fail` writes a diagnostic
+and aborts). GCC replaces the call by the unchecked function when `os` is
+`(size_t)-1`: with an unknown size the check never fires
+(`Contract.chk`). -/
+
+/-- How a checking function decides that its destination would overflow:
+by an argument (`arg i`: the function writes at most the value of
+argument `i` bytes, and the check fires exactly when `os` is smaller:
+`memcpy`'s `n`, C17 7.24.2.1p2; `memset`'s `n`, 7.24.6.1p2; `strncpy`'s
+`n`, which it always writes, 7.24.2.4p2-3; `snprintf`'s `n`, 7.21.6.5p2),
+or by the contents of memory (`content`: the length of a string or of the
+formatted output, `strcpy`, `strcat`, `sprintf`). -/
+inductive ChkNeed where
+  | arg (i : Nat)
+  | content
+  deriving DecidableEq, Repr
+
+/-- A checking function: the unchecked function it checks (`base`), the
+position of its object-size argument and how it is checked (`size`;
+none for `__printf_chk`), and the position of its `flag` argument (none
+for the memory and string functions). -/
+structure ChkSpec where
+  base : String
+  size : Option (Nat × ChkNeed)
+  flag : Option Nat
+  deriving DecidableEq, Repr
+
+/-- The checking functions the frontend calls (lean-c-frontend
+`Ast.chkBuiltinType`, `docs/AST.md`, *Builtins*), with GCC's prototypes:
+`__memcpy_chk(d, s, n, os)`, `__strcpy_chk(d, s, os)`,
+`__sprintf_chk(s, flag, os, fmt, ...)`, `__snprintf_chk(s, n, flag, os,
+fmt, ...)`, `__printf_chk(flag, fmt, ...)`. -/
+def chkSpec? : String → Option ChkSpec
+  | "__memcpy_chk" => some ⟨"memcpy", some (3, .arg 2), none⟩
+  | "__memmove_chk" => some ⟨"memmove", some (3, .arg 2), none⟩
+  | "__mempcpy_chk" => some ⟨"mempcpy", some (3, .arg 2), none⟩
+  | "__memset_chk" => some ⟨"memset", some (3, .arg 2), none⟩
+  | "__strcpy_chk" => some ⟨"strcpy", some (2, .content), none⟩
+  | "__stpcpy_chk" => some ⟨"stpcpy", some (2, .content), none⟩
+  | "__strcat_chk" => some ⟨"strcat", some (2, .content), none⟩
+  | "__strncpy_chk" => some ⟨"strncpy", some (3, .arg 2), none⟩
+  | "__stpncpy_chk" => some ⟨"stpncpy", some (3, .arg 2), none⟩
+  | "__strncat_chk" => some ⟨"strncat", some (3, .content), none⟩
+  | "__sprintf_chk" => some ⟨"sprintf", some (2, .content), some 1⟩
+  | "__vsprintf_chk" => some ⟨"vsprintf", some (2, .content), some 1⟩
+  | "__snprintf_chk" => some ⟨"snprintf", some (3, .arg 1), some 2⟩
+  | "__vsnprintf_chk" => some ⟨"vsnprintf", some (3, .arg 1), some 2⟩
+  | "__printf_chk" => some ⟨"printf", none, some 0⟩
+  | "__vprintf_chk" => some ⟨"vprintf", none, some 0⟩
+  | _ => none
+
+/-- The positions of the arguments the unchecked function does not have. -/
+def ChkSpec.extra (k : ChkSpec) : List Nat := (k.size.map (·.1)).toList ++ k.flag.toList
+
+/-- The arguments of the unchecked function: those of the checking
+function without `os` and `flag`. -/
+def ChkSpec.baseArgs {α : Type} (k : ChkSpec) (args : List α) : List α :=
+  (args.zipIdx.filter fun p => !k.extra.contains p.2).map (·.1)
+
+/-- The value of an ABI argument, as a natural number. -/
+def abiNat : AbiVal → Nat
+  | .mk _ v => v.toNat
+
+/-- `(size_t)-1`, the unknown object size: `2 ^ 64 - 1` on x86-64. -/
+def sizeUnknown : Nat := 2 ^ 64 - 1
+
+/-- The check fires for these ABI arguments: it is decided by an argument
+(`ChkNeed.arg`), and `os` is smaller than it. Then the destination would
+overflow, and the function aborts instead. -/
+def ChkSpec.Fires (k : ChkSpec) (args : List AbiVal) : Prop :=
+  match k.size with
+  | some (i, .arg j) => ∃ os n, args[i]? = some os ∧ args[j]? = some n ∧ abiNat os < abiNat n
+  | _ => False
+
+/-- The same, for the units' arguments (`Contract.pre`). -/
+def ChkSpec.FiresV (k : ChkSpec) (vs : List Val) : Prop :=
+  match k.size with
+  | some (i, .arg j) => ∃ os n, vs[i]? = some (.int os) ∧ vs[j]? = some (.int n) ∧ os < n
+  | _ => False
+
+/-- The check may fire for these arguments, though it is not decided by
+them: one decided by memory (`ChkNeed.content`) with a known object size
+(not `(size_t)-1`), or a nonzero `flag`, which may ask for further checks
+(GCC's manual: "implementation specific flags", such as glibc's on `%n`
+in a writable format string). -/
+def ChkSpec.MayFire (k : ChkSpec) (args : List AbiVal) : Prop :=
+  (match k.size with
+   | some (i, .content) => ∃ os, args[i]? = some os ∧ abiNat os ≠ sizeUnknown
+   | _ => False) ∨
+  (match k.flag with
+   | some i => ∃ f, args[i]? = some f ∧ abiNat f ≠ 0
+   | none => False)
+
+/-- A response by which a check that fired terminates the program: an
+abnormal termination (`Event.abort`) after nothing but output (the
+diagnostic, whose text and stream are glibc's). It reads and writes no
+memory. -/
+def ChkAbort : Event → Prop
+  | .abort ops => ∀ o ∈ ops, ∃ fd v, o = .output fd v
+  | _ => False
+
+/-- **The contract of a checking function**, from the contract `c` of the
+unchecked function and its prototype `ty`:
+
+* the units' precondition: the check fires (`FiresV`: the call is
+  defined, and aborts, whatever the unchecked function would have
+  required), or the unchecked function's precondition holds on its own
+  arguments (`baseArgs`). A check decided by memory is not credited: a
+  call whose destination is too small is undefined as the unchecked call
+  is, and the abort is one of its behaviours (docs/C-SEMANTICS.md);
+* the environment's responses: when the check fires, only an abort
+  (`ChkAbort`); otherwise a response the unchecked function's contract
+  allows, or an abort where the check may fire (`MayFire`);
+* it may diverge only where the unchecked function may, and not when
+  the check fires.
+
+With `os` equal to `(size_t)-1` and `flag` 0 the check never fires, and
+the contract is the unchecked function's on `baseArgs`. -/
+def Contract.chk (c : Contract) (k : ChkSpec) (ty : FunType) : Contract where
+  type := some ty
+  pre log vs m := k.FiresV vs ∨ c.pre log (k.baseArgs vs) m
+  allowed log args hist ev :=
+    (k.Fires args → ChkAbort ev) ∧
+      (¬ k.Fires args → c.allowed log (k.baseArgs args) hist ev ∨ (k.MayFire args ∧ ChkAbort ev))
+  diverge log args hist := ¬ k.Fires args ∧ c.diverge log (k.baseArgs args) hist
+
+end VerifiedCC.C
