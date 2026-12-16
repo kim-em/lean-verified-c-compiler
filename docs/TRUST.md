@@ -532,8 +532,10 @@ its boundary assumes of the other code in the process:
   proved outside the trusted base (`classify_scalar_agrees`,
   `Target/ClassifyAgree.lean`); the classifier itself is not trusted.
   Until the C semantics gives floating values ABI values (the floats
-  slice's next PR), no C event has an `AbiVal.sse`, so no event with a
-  floating argument or result is in a source trace.
+  slice's next PR), no successful call, return or call in of the C
+  semantics has an `AbiVal.sse`, so no such event with a floating
+  argument or result is in a source trace; an environment event the
+  units reject (`Step.envBad`) may carry one.
 - **Calls in** only at the entry of one of our functions (`entries`), with
   the stack as above, and a return address in foreign code
   (`ForeignRet`), which may differ for every call in: a callback returns
@@ -732,9 +734,17 @@ its boundary assumes of the other code in the process:
     observable behaviour (its results, its memory effects, its events
     and its I/O) depends on the MXCSR status flags or the x87 status
     word as they are when compiled code transfers control to it. Neither
-    semantics has the flags; a unit's own test of them is undefined (C17
-    7.6.1p2), and a foreign component that reads flags the unit raised
-    is outside the covered executions in the same way.
+    semantics has the flags. A unit's own test of them is undefined when
+    the code was translated with `FENV_ACCESS` off (C17 7.6.1p2, the
+    default state being implementation-defined; GCC does not implement
+    the pragma and treats it as off). Under `FENV_ACCESS ON` the test is
+    defined by C17 but not by the model, which has no status flags. The
+    intake accepts the pragma only where no floating operation is in
+    its scope (`slice.fenv`), so such a unit tests the flags only
+    through a foreign call (`fetestexcept`), whose result may not depend
+    on them by this premise: an execution where it does is outside what
+    the theorems cover (a restriction of the model, as for a foreign
+    component that reads flags the unit raised).
 - **Not modelled:** a call in at an address that is not an entry, a
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.

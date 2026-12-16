@@ -13,9 +13,11 @@ The trusted lifting (`Target/X64/Open.lean`) states its own rule for the
 argument and result registers of a signature of one-eightbyte scalars:
 the k-th INTEGER argument is in the k-th of `%rdi … %r9`, the k-th SSE
 one in `%xmmk`, a result in `%rax` or `%xmm0` (`argValsIn`, `retVal`).
-The compiler places arguments with `lean-verified-asm`'s shared System V
-classifier, `X86Asm.Call.classify`. This file shows that the two agree,
-so the classifier stays out of the trusted base:
+This file shows that it agrees with `lean-verified-asm`'s shared System
+V classifier, `X86Asm.Call.classify`, so that the compiler can move onto
+the classifier with the classifier outside the trusted base (the
+emitter still places arguments with its own register list,
+`Backend/X64/Frame.lean`, until the compiler's floating calls):
 
 * `placeArgs_agree`, `classify_scalar_agrees`: for scalars of class
   INTEGER (`_Bool`, the integers up to eight bytes, pointers) and SSE
@@ -24,8 +26,10 @@ so the classifier stays out of the trusted base:
   register the lifting's rule names (`slotLoc`), as one piece at offset
   0 of the type's size;
 * `retLocOf_agree`: it returns the result in `%rax` or `%xmm0`;
-* `argValsIn_agree`: the lifting reads each argument from that register,
-  at the slot's width.
+* `argValsIn_agree`, `argVals_agree`: the lifting reads each argument
+  from that register, at the slot's width; the register is read by name
+  (`gprVal`, `xmmReg` and Kraken's `RegZmms.get512`), so the agreement
+  also checks the lifting's register lists.
 
 Not part of the trusted base.
 -/
@@ -175,14 +179,26 @@ def gprVal (d : MachineData) : Gpr → BitVec 64
   | .rcx => d.regs.rcx.toBitVec | .r8 => d.regs.r8.toBitVec | .r9 => d.regs.r9.toBitVec
   | .rax => d.regs.rax.toBitVec
 
+/-- Kraken's register `%xmmk` (`%zmmk`'s low bits), for `k < 8`, named
+independently of `xmmArgs`. -/
+def xmmReg : Nat → Option RegMm
+  | 0 => some .mm0 | 1 => some .mm1 | 2 => some .mm2 | 3 => some .mm3
+  | 4 => some .mm4 | 5 => some .mm5 | 6 => some .mm6 | 7 => some .mm7
+  | _ => none
+
 /-- The value of slot `s` in the register piece `p` (none for a piece of
-the other class). -/
+the other class), read from the machine's registers by name (`gprVal`,
+Kraken's `RegZmms.get512`), not through the lifting's lists. -/
 def readPiece (d : MachineData) (s : AbiSlot) : ArgLoc → Option C.AbiVal
   | .regs [⟨.gpr g, 0, _⟩] => match s with | .int w => some (abiOf w (gprVal d g)) | .sse _ => none
   | .regs [⟨.xmm k, 0, _⟩] => match s with
-    | .sse w => (xmmArgs d.zmms)[k]?.map (sseOf w)
+    | .sse w => (xmmReg k).map fun r => sseOf w (d.zmms.get512 r)
     | .int _ => none
   | _ => none
+
+theorem xmmReg_read (z : RegZmms) (w : Nat) : ∀ x, x < 8 →
+    ((xmmReg x).map fun r => sseOf w (z.get512 r)) = some (sseOf w (xmmArgs z)[x]!)
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
 
 theorem argRegs_drop (d : MachineData) : ∀ gp, gp < 6 →
     (X64.argRegs d.regs).drop gp = gprVal d (intArgReg gp) :: (X64.argRegs d.regs).drop (gp + 1)
@@ -208,12 +224,8 @@ theorem argValsIn_agree (d : MachineData) : ∀ (ss : List AbiSlot) (gp x : Nat)
     simp only [List.map_cons, List.sum_cons, gprs_sse, xmms_sse] at hg hx
     rw [xmmArgs_drop d.zmms x (by omega)]
     have ih := argValsIn_agree d ss gp (x + 1) (by omega) (by omega)
-    have hk : (xmmArgs d.zmms)[x]? = some (xmmArgs d.zmms)[x]! := by
-      have hlen : (xmmArgs d.zmms).length = 8 := rfl
-      rw [getElem!_pos (xmmArgs d.zmms) x (by rw [hlen]; omega)]
-      exact List.getElem?_eq_getElem (by rw [hlen]; omega)
     simp only [argValsIn, List.map_cons, slotLocs, slotLoc, AbiSlot.gprs, AbiSlot.xmms, Nat.add_zero,
-      List.zipWith_cons_cons, readPiece, hk, Option.map_some, ih]
+      List.zipWith_cons_cons, readPiece, xmmReg_read d.zmms w x (by omega), ih]
 
 /-- **The arguments the lifting reads are those in the classifier's
 registers**: for a signature that fits the registers, `argVals` reads

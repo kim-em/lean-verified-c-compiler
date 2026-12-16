@@ -215,7 +215,11 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   split at hfe
   · cases hfe
   obtain ⟨b, hb, hfe⟩ := Option.bind_eq_some_iff.1 hfe
-  obtain ⟨sig, hsig, rfl⟩ := Option.map_eq_some_iff.1 hfe
+  obtain ⟨sig, hsig, hfe⟩ := Option.bind_eq_some_iff.1 hfe
+  split at hfe
+  rotate_left
+  · cases hfe
+  cases hfe
   obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hPt
   rw [List.getElem?_zip_eq_some] at hu
   obtain ⟨hP, htag⟩ := hu

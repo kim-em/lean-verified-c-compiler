@@ -901,12 +901,19 @@ function a unit defines, at its label (its name for external linkage,
 `localLabel` of its unit's tag otherwise), with its C name and the
 signature of its parameters as passed (`Param.incoming`, as the C
 semantics' `callIn` reads them), but for a variadic one, which the C
-semantics' `CallInTarget` excludes too. `tags` are the units' tags, in order. -/
+semantics' `CallInTarget` excludes too, and one whose signature does not
+fit the argument registers (`AbiSig.fitsRegs`), which `Step.callIn`
+cannot call: the loader assumption (`Boundary.entryArity`) asks every
+entry to fit, so such a definition, which the environment cannot call
+in the slice, must not make the whole image's assumption unsatisfiable.
+`tags` are the units' tags, in order. -/
 def entriesOf (S : C.Linked) (tags : List String) : List Entry :=
   (S.units.zip tags).flatMap fun (P, tag) => P.functions.toList.filterMap fun f =>
     if f.type.variadic then none else f.body.bind fun b =>
-      (abiSig S.target (b.params.toList.map (·.incoming.ty)) f.type.ret.ty).map fun sig =>
-        { label := if f.linkage == .external then f.symbol else localLabel tag f.symbol, name := f.symbol, sig }
+      (abiSig S.target (b.params.toList.map (·.incoming.ty)) f.type.ret.ty).bind fun sig =>
+        if sig.fitsRegs then
+          some { label := if f.linkage == .external then f.symbol else localLabel tag f.symbol, name := f.symbol, sig }
+        else none
 
 /-- The objects linked C units declare with external linkage, no unit
 defines and some unit uses (the environment's objects, `C.InitBlock.objEnv`:

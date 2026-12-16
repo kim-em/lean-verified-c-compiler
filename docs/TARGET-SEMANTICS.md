@@ -854,8 +854,9 @@ the objects our units declare and no unit defines, with their declared
 sizes. For
 linked C units with unit tags `tags` the interface is `ifaceOf S tags`:
 the foreign functions are those declared with external linkage that no
-unit defines, declared in a unit that uses them (`C.usedSyms`), whose
-signature fits the argument registers (`AbiSig.fitsRegs`: at most six
+unit defines, declared in a unit that uses them (`C.usedSyms`), not
+variadic (the arguments past the fixed ones and the `%al` count of SSE
+registers are not modelled), whose signature fits the argument registers (`AbiSig.fitsRegs`: at most six
 INTEGER and eight SSE parameters; an unused header declaration, or one the slice cannot
 call, is not intercepted, so the loader assumption `Boundary.arity` asks
 nothing of it; function pointers are outside the slice, so a used
@@ -864,7 +865,9 @@ prototyped declarations (an old-style `int f();` gives no widths; for
 well-formed units every prototype gives the same signature,
 `Open.extOf_lookup` in `Target/OpenIface.lean`); the objects are those
 declared with external linkage that no unit defines (as
-`C.InitBlock.objEnv`), with the size of each complete declaration; the entries are every function a unit defines, at its name
+`C.InitBlock.objEnv`), with the size of each complete declaration; the entries are every function a unit defines that is not variadic and
+whose signature fits the argument registers (`Step.callIn` calls no
+other, and `Boundary.entryArity` asks every entry to fit), at its name
 for external linkage and at `localLabel tag name` (`tag.name`; a C
 identifier has no `.`) for internal linkage, with the widths of
 `Param.incoming` (as `C.Step.callIn` reads the arguments) and of the
@@ -912,8 +915,9 @@ arguments with its own register list (`Backend/X64/Frame.lean`), and
 moves to the classifier with the compiler's floating calls
 (docs/design/FLOATS.md, section 8).
 
-No rule of the C semantics produces an `AbiVal.sse` yet, so the C
-semantics has no call event with a floating argument or result yet
+No successful step of the C semantics produces an `AbiVal.sse` yet (an
+environment event the units reject, `Step.envBad`, may carry one), so
+the C semantics has no call event with a floating argument or result yet
 (`C.abiWidth` is `none` for a floating type; docs/C-SEMANTICS.md,
 *Floating point*). The intake refuses floating point, so no compiled
 program reaches such a step. Two checks outside the open semantics still

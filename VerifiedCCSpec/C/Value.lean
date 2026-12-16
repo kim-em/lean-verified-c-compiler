@@ -527,9 +527,12 @@ inductive AbiVal where
   records the class, so an `int` and a `float` of one width, which
   travel in different registers, are different values (a call through
   a mismatched declaration cannot match a trace of the other class). No
-  rule of the C semantics produces one yet: floating values have no ABI
-  value there (`abiWidth`, `FltCallOut`); the target reads them
-  (`Target.Open.argVals`, `Target.Open.retVal`). -/
+  successful step of the C semantics has one yet: floating values have
+  no ABI value there (`abiWidth`, `FltCallOut`), so a call or return
+  carrying one is not one the units make or accept; an environment event
+  the units reject (`Step.envBad`, e.g. an `extRet` with no pending call)
+  may still carry one. The target reads them (`Target.Open.argVals`,
+  `Target.Open.retVal`). -/
   | sse (w : Nat) (v : BitVec w)
   deriving DecidableEq, Repr
 

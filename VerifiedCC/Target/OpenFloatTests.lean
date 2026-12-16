@@ -40,6 +40,8 @@ target*).
   `extCall_full_banks`, `callIn_full_banks`: a call out, and a call in,
   with six INTEGER and eight SSE arguments step, reading `%rdi`..`%r9`
   and `%xmm0`..`%xmm7` in order (`argVals_full`);
+* `iface_entries_fit`: the interface lists a definition with eight
+  `double` parameters as an entry, not one with nine;
 * `iface_variadic`: the interface neither intercepts a used variadic
   declaration nor lists a variadic definition as an entry (their `%al`
   count and the arguments past the fixed ones are not modelled).
@@ -248,6 +250,23 @@ def varUnits : C.Linked :=
 theorem iface_variadic :
     (ifaceOf varUnits ["t0"]).ext = [] ∧
       (ifaceOf varUnits ["t0"]).entries = [⟨"t0.cmp", "cmp", ⟨[.int 32, .int 32], some (.int 32)⟩⟩] := by
+  decide +kernel
+
+def dblParam (x : String) : Param := ⟨{ name := x, type := dblTy, align := 8, loc := default }, dblTy, false⟩
+
+/-- A definition `int name(double, ...)` (not variadic) with `n` `double`
+parameters. -/
+def dblDef (name : String) (n : Nat) : FunctionDecl :=
+  { OpenTests.fd name .external .external
+      (some { params := ((List.range n).map fun i => dblParam s!"x{i}").toArray, locals := #[], body := .ret none })
+    with type := .mk OpenTests.intTy (List.replicate n dblTy) false true }
+
+/-- The interface lists a definition with eight `double` parameters as an
+entry, and not one with nine, which no call in can call
+(`Boundary.entryArity` asks every entry to fit). -/
+theorem iface_entries_fit :
+    (ifaceOf { target := Target.x86_64_linux, units := [OpenTests.prog #[dblDef "e8" 8, dblDef "e9" 9]] }
+      ["t0"]).entries = [⟨"e8", "e8", ⟨List.replicate 8 (.sse 64), some (.int 32)⟩⟩] := by
   decide +kernel
 
 theorem iface_nine_doubles :

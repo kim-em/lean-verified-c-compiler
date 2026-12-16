@@ -1935,6 +1935,17 @@ MUTATIONS += [
          file="VerifiedCCSpec/Frontend/Typed.lean",
          hunks=[("f.symbol || (f.type.prototyped && !f.type.variadic)) &&", "f.symbol || (f.type.prototyped && true)) &&")],
          test=("VerifiedCC/IR/Lc/LowerTests.lean", "typed_decl_variadic")),
+    # Codex round 2 on PR #151.
+    dict(id="fabi-entries-fit",
+         what="entriesOf: an entry whose signature does not fit the registers is listed",
+         file=OPEN,
+         hunks=[("        if sig.fitsRegs then\n          some { label", "        if true then\n          some { label")],
+         test=(OPEN_FLT_TESTS, "iface_entries_fit")),
+    dict(id="fabi-agree-xmm-order",
+         what="xmmArgs: %xmm1 before %xmm0 (the agreement proof reads the registers by name)",
+         file=OPEN,
+         hunks=[("[z.zmm0, z.zmm1, z.zmm2,", "[z.zmm1, z.zmm0, z.zmm2,")],
+         test=("VerifiedCC/Target/ClassifyAgree.lean", "xmmReg_read")),
 ]
 
 # --- Milestone 3, lane G3 (Open after PR 10 review 4, lane E's findings) ---
