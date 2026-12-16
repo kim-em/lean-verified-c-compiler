@@ -1051,6 +1051,13 @@ is not the option. (The driver's own `frontendMacros` are left out.) -/
 def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
   (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros.filter (!frontendMacros.contains ·))
 
+-- The frontend runs the host preprocessor (`--cpp=external`), not its
+-- built-in one, its default since lean-c-frontend's milestone 11: the
+-- separate-link replay runs it in the recorded directory
+-- (`CUnit.replayCppScript`), and the driver's dependency output and
+-- `-save-temps` are the host preprocessor's.
+#guard ((ok ["-Iinc", "x.c"]).bind fun o => (frontendOptions o).toOption.map (·.cpp)) == some .external
+
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`
 of a profile macro (`profileMacroNames`), joined or separate, is refused

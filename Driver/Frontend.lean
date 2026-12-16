@@ -185,11 +185,18 @@ so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
 def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
+/-- The refusal of a C99 dialect (`-std=c99`, `gnu99`, `c9x`, …), which
+lean-c-frontend takes but lean-cc does not. -/
+def c99Msg (s : String) : String :=
+  s!"lean-cc: '-std={s}' is not supported with C input: lean-cc takes C11, C17 and C23 and their gnu forms, not C99"
+
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
-      | some d => pure d
+      -- The frontend also takes C99 (since its pin 82abe900); lean-cc
+      -- keeps to C11, C17 and C23, as before.
+      | some d => if d.std == .c99 then throw (c99Msg s) else pure d
       | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c11, c17, c23 and their gnu forms)"
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
@@ -229,7 +236,12 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros := frontendMacros }
+  -- The host preprocessor (`--cpp=external`), not the frontend's built-in
+  -- one (its default since lean-c-frontend's milestone 11): the driver's
+  -- dependency output, `-save-temps` and the separate-link replay
+  -- (`CUnit.replayCppScript`, which runs it in the recorded directory) are
+  -- all the host preprocessor's.
+  let f ← go o.cppArgs.toList { cpp := .external, dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros := frontendMacros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
 /-- The frontend's diagnostics as it prints them, without warnings under

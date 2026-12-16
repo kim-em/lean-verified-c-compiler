@@ -734,6 +734,17 @@ def frontend_files():
     return files
 
 
+def cmd_pins(a):
+    """Check that tests/MANIFEST [lean-c-frontend-corpus] records the
+    lean-c-frontend revision lake-manifest.json pins, that the checkout is
+    at it, and that every listed file has its checksum (frontend_files),
+    without running anything: the cheap check tests/run.sh makes first, so
+    that a repin without the record's update fails at once."""
+    files = frontend_files()
+    print(f"difftest: tests/MANIFEST [lean-c-frontend-corpus] matches lake-manifest.json ({len(files)} files)")
+    return 0
+
+
 def corpus_files(a):
     """(corpus name, path) of every candidate file, and the excluded ones
     with their reasons."""
@@ -1073,10 +1084,12 @@ def main(argv):
     p = sub.add_parser("probe")
     p.add_argument("--cc")
     sub.add_parser("sanitizers")
+    sub.add_parser("pins", help="check tests/MANIFEST's lean-c-frontend record against lake-manifest.json")
     a = ap.parse_args(argv)
     try:
         return {"run": cmd_run, "corpus": cmd_corpus, "slice": cmd_slice, "check": cmd_check,
-                "reduce": cmd_reduce, "probe": cmd_probe, "sanitizers": cmd_sanitizers}[a.cmd](a)
+                "reduce": cmd_reduce, "probe": cmd_probe, "sanitizers": cmd_sanitizers,
+                "pins": cmd_pins}[a.cmd](a)
     except ValueError as e:
         print(f"difftest: {e}", file=sys.stderr)
         return 2

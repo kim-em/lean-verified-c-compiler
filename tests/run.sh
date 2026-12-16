@@ -20,6 +20,14 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
   echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 
+# --- tests/MANIFEST records the lean-c-frontend revision that
+#     lake-manifest.json pins, with the checksums of its corpus files at it
+#     (difftest.py pins; the corpus mode refuses otherwise): checked first,
+#     as it is cheap and a repin must update the record.
+if python3 -I "$root/tests/difftest/difftest.py" pins > "$out/pins.log" 2>&1; then
+  pass "tests/MANIFEST's lean-c-frontend record matches lake-manifest.json"
+else fail "tests/MANIFEST's lean-c-frontend record: $(tail -1 "$out/pins.log")"; fi
+
 # --- The foreign components of the freestanding links: putchar by a
 #     system call, and the startup code of tests/link-image (for links by
 #     ld itself). Compiled by gcc, freestanding.
@@ -1510,13 +1518,14 @@ for j in brk cnt cnts; do
     && pass "intake: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "intake: $j.c: $(head -3 "$out/s1.err")"; fi
 done
 # A for clause 1 declares only auto or register objects (C17 6.8.5p3):
-# a function declarator there, which elaboration erases, is rejected from
-# the syntax tree, under -fsyntax-only and -c, as by gcc; a valid clause 1
-# with a typedef name is accepted.
+# a function declarator there is rejected (by the frontend's own
+# [stmt.for-decl] since its pin 82abe900; lean-cc's check of the syntax
+# tree, with the same id, stays behind it), under -fsyntax-only and -c, as
+# by gcc; a valid clause 1 with a typedef name is accepted.
 printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
 for m in -fsyntax-only -c; do
   if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc"
-  else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "violates a constraint (C17 6.8.5p3)" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
+  else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
     && pass "intake: a function declared in a for clause 1 is rejected ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
 done
 printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
@@ -1750,7 +1759,10 @@ printf '#define T int\n' > "$out/inc.h"
 # Options and inputs the frontend path does not take are refused, not dropped.
 "$cc" -fsyntax-only -isystem "$out" "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -isystem must be refused" \
   || { grep -q "not supported with C input" "$out/s1.err" && pass "intake: unsupported preprocessor option refused" || fail "intake: -isystem message"; }
-"$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=c99 must be refused" || pass "intake: dialect the frontend lacks refused"
+"$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -std=c99 must be refused" \
+  || { grep -q "takes C11, C17 and C23 and their gnu forms, not C99" "$out/s1.err" && pass "intake: C99, which the frontend takes but lean-cc does not, refused" || fail "intake: -std=c99: $(head -1 "$out/s1.err")"; }
+"$cc" -fsyntax-only -std=gnu9x "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=gnu9x must be refused" || pass "intake: -std=gnu9x refused"
+"$cc" -fsyntax-only -std=c90 "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=c90 must be refused" || pass "intake: dialect the frontend lacks refused"
 "$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "intake: -std=c11 accepted" || fail "intake: -std=c11"
 cp "$s1/accept/control.c" "$out/pre.i"
 "$cc" -c "$out/pre.i" -o "$out/pre.o" 2>"$out/s1.err" && fail "intake: .i input must be refused" \

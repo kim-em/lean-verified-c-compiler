@@ -193,7 +193,7 @@ paragraph are the earlier pins. The frontend's compatibility with
 `hardwarefloat` is not yet checked.
 
 No longer waiting: `lean-c-frontend`'s elaborator and its `WellTyped`
-checker are on its `main`, which is pinned (`16f7e47f`); the C view of
+checker are on its `main`, which is pinned (`82abe900`); the C view of
 binary64 that `lean-x86-float` was asked for (kim-em/lean-x86-float#6,
 closed) is on its `main` (`X86Float/C/Permitted.lean` at the commit
 pinned through Kraken, `6e4f0bc5`), to be imported with the floats slice,
