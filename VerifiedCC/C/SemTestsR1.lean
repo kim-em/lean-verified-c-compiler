@@ -330,7 +330,7 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       subst hb
       cases hk
       have hd : LF.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := fTy })] := rfl
-      obtain ⟨⟨hpr, -, hdecl⟩, -, hcall⟩ := hdecl
+      obtain ⟨⟨-, hpr, -, hdecl⟩, -, hcall⟩ := hdecl
       have h₁ := hdecl _ (by rw [hd]; exact List.mem_singleton_self _)
       have h₂ := hcall.1
       try replace h₂ := h₂.1

@@ -175,8 +175,8 @@ def knrSpec : EnvSpec :=
 type without a prototype: both types represent 1 (C11 6.5.2.2p6), so the
 call matches. -/
 theorem ext_knr_arg_exception :
-    ExtCallOK LNP knrSpec Mem.empty 0 "f" noProtoTy [uintTy.ty] [.int 1] (.mk intTy [intTy] false true) true := by
-  refine ⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
+    ExtCallOK LNP knrSpec Mem.empty 0 "f" noProtoTy [uintTy.ty] [.int 1] 0 (.mk intTy [intTy] false true) true := by
+  refine ⟨⟨by decide, rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
     fun _ => ?_⟩
   rotate_left 2
   · exact Linked.compatTy_none (by decide)

@@ -116,15 +116,15 @@ fact `hd`). The declaration is compatible with `t` (`ExtDefOK`, C17
 6.2.7p2), and `t` with `fty` (`ExtTypeOK`, 6.5.2.2p9); all three are
 prototyped (`t` by `ExtDefOK`), so all three lower to one signature. -/
 theorem extSigOK_of_extCallOK {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
-    {fty : FunType} {argTys : List CType} {vs : List C.Val} {t : FunType} {knr : Bool} (T : Target)
-    (h : C.ExtCallOK L E m u sym fty argTys vs t knr) (hp : fty.prototyped = true) {sig : Sig}
+    {fty : FunType} {argTys : List CType} {vs : List C.Val} {h' : Nat} {t : FunType} {knr : Bool} (T : Target)
+    (h : C.ExtCallOK L E m u sym fty argTys vs h' t knr) (hp : fty.prototyped = true) {sig : Sig}
     (hsig : sigOf? T fty = some sig) (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ L.funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧ sigOf? T x.2.type = some d.sig) :
     Lc.ExtSigOK decls sym sig := by
   intro ds hds d hdm hname
   obtain ⟨x, hx, hxp, hxs⟩ := hd ds hds d hdm hname
-  obtain ⟨⟨htp, -, hdecl⟩, -, ⟨hcall, -⟩⟩ := h
+  obtain ⟨⟨-, htp, -, hdecl⟩, -, ⟨hcall, -⟩⟩ := h
   obtain ⟨R₁, -, -, h1⟩ := hdecl x hx
   obtain ⟨R₂, -, -, h2⟩ := hcall
   simp only [C.tyCompatIn] at h1 h2

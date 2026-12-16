@@ -2745,6 +2745,29 @@ A call node whose operands are all evaluated is either:
   the call, `Mem.bindExt`; `ExtDefAgrees`), since the environment defines
   the function once: with only `int f();` declared, `f()` and then
   `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`).
+  The environment's definition belongs to no unit, so `t`, whose
+  structure, union and enumerated types are indices into a unit's
+  tables, is read in the tables of a unit `h` of the linked program,
+  the definition's home (`ExtDefOK`: `h < L.units.length`). The first
+  call chooses it with `t` (a model choice; a contract's type is read
+  in the home's tables too), and `Mem.extDefs` records it with `t`, so
+  later calls read `t` in the same tables. Each declaration is compared
+  with `t` across its unit's tables and the home's
+  (`Linked.CompatTy d.1 h`), as the declarations of two units are
+  (6.2.7p1), and the call is checked against `t` across the caller's
+  and the home's (`ExtTypeOK L u h`). So two units that declare `void
+  send(struct pt);` with `struct pt` at different table indices can both
+  call it (`ext_def_struct_two_units`; with an enumerated type,
+  `ext_def_enum_two_units`), where a type read in each unit's own tables
+  matches neither both declarations
+  (`ext_def_struct_own_tables`, `ext_def_enum_own_tables`). And with
+  only `int f();` declared in two units whose composite 0 are different
+  structures, `f(s)` with unit 0's `struct pt s` and then `f(v)` with
+  unit 1's composite 0 cannot both be defined, though each would be
+  alone: the first call fixes home 0 (`ext_bind_first`), and the second's
+  argument is not compatible with unit 0's `struct pt`
+  (`ext_bind_second_ub`, `ext_bind_second_own_table`; 6.5.2.2p6). Tests
+  in `VerifiedCC/C/SemTestsExtDef.lean`.
   The contract's precondition, given the trace so far and the memory as
   the environment sees it (`Mem.envView`), must hold. The arguments become ABI values
   (`ToAbi`; pointers become addresses, exposing their blocks; a dangling
@@ -5700,20 +5723,6 @@ checked for compatibility (*Type compatibility*).
   is to zero only the bytes no store step covers, in the semantics and
   the lowering. (A single expression for the whole object, `wholeInit`,
   is not zeroed first.)
-* An external function's definition type is read in each declaring
-  unit's own composite table (`ExtDefOK` compares it with every
-  declaration by `Linked.CompatTy d.1 d.1`): if two units declare the
-  same external function with a structure type (by value or through a
-  pointer) that has different table indices in the two, no single type
-  matches both, and every call of it is undefined (`Step.callUB`) where
-  C17 6.2.7 makes the declarations compatible. Conversely, the type
-  recorded by the first call (`Mem.bindExt`) is reinterpreted in each
-  later caller's table (`ExtDefAgrees`, `ExtTypeOK`), so with `extern int
-  f();` in two units whose composite 0 are different structures, both may
-  call `f` by value with their own composite 0 in one execution, where
-  6.5.2.2p6 makes one of the calls undefined (more defined than C). The
-  fix for both is to give the definition type a home unit and compare
-  across tables (the next PR).
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`
@@ -5787,18 +5796,6 @@ checked for compatibility (*Type compatibility*).
   reaches flagged operations without it. The intake refuses every
   flagged operation (`slice.fenv`), so no compiled program meets it; a
   model of the floating-point environment (docs/PROFILE.md) lifts it.
-* A call to a function the environment defines is checked against one
-  candidate type `t` read in every declaring unit's tables
-  (`ExtDefOK`: `Linked.CompatTy d.1 d.1 _ t`), so a parameter whose type
-  names a structure, union or enumerated type at different table
-  indices in two declaring units, compatible across them, has no
-  candidate and the call is undefined (`Step.callUB`) where C defines it.
-  The structure and union case predates the cross-unit comparison of
-  enumerated types (PR #176); that comparison adds the enumerated case,
-  links that were refused before. The intake refuses enumerated types,
-  and pointers to structures in external signatures meet it only with
-  such a table shift. The queued cross-unit `ExtDefOK` follow-up, which
-  gives the candidate type a unit of its own, fixes both.
 * The decidable slice predicate of the theorems (`InSlice`) lives with
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice.intake`): the elaborated unit without

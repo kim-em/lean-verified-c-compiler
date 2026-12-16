@@ -1660,16 +1660,16 @@ theorem toAbi_agg_unit1 (m : Mem) :
 with unit 1's table (`CallStep.external`). -/
 theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk : List Frame} {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {ty : QualType}
-    {kids : List RExpr} {p : Ptr} {fps : List Footprint} {b : BlockId} {blk : Block} {sym : String} {t : FunType}
+    {kids : List RExpr} {p : Ptr} {fps : List Footprint} {b : BlockId} {blk : Block} {sym : String} {h : Nat} {t : FunType}
     {knr : Bool} (ha : a.unit = 1) (hargs : args.toList.map (·.ty.ty) = [.composite 0])
     (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: [.agg zeros4], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
-    (hx : ExtCallOK L2u E m a.unit sym fty (args.toList.map (·.ty.ty)) [.agg zeros4] t knr)
+    (hx : ExtCallOK L2u E m a.unit sym fty (args.toList.map (·.ty.ty)) [.agg zeros4] h t knr)
     (hr : noAbiTy L2u.target fty.ret.ty = false) (hpar : t.params.length = 1)
     (hpre : (E.contract sym).pre log [.agg zeros4] m.envView) (hcl : m.ExposeClosure [.agg zeros4] m₂) :
     CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)]))
-      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym t knr)) :=
+      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) hpre (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl
 
 /-- A function of unit 1 returning a `union u` to the environment
@@ -1734,7 +1734,7 @@ theorem callUB_incompat (E : EnvSpec) (log : List Event) {e fn args fty ty kids 
   rw [hv] at hv'; cases hv'
   rw [hn] at hn'; cases hn'
   rw [hb] at hb'; cases hb'
-  rcases h with ⟨_, _, _, hk', -⟩ | ⟨u', sym', d', body', hk', hd', hc', -⟩
+  rcases h with ⟨_, _, _, _, hk', -⟩ | ⟨u', sym', d', body', hk', hd', hc', -⟩
   · rw [hkind] at hk'; cases hk'
   · rw [hkind] at hk'; cases hk'
     rw [hd] at hd'; cases hd'
