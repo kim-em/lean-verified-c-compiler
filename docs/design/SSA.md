@@ -475,10 +475,22 @@ by milestone 8, so it comes last; until then milestone-8 passes check
 `Destruct.func : Mx.Func → Mx.Func`, after allocation (S4), on colours.
 
 1. **Edges with arguments leave `jmp` blocks.** A conditional branch
-   (`Mx.Term.br`) whose edge passes arguments gets a new block on that
-   edge (a fresh label, no parameters, `jmp` to the target with the
-   arguments). This splits the critical edges; emission today does the
-   same thing with its trampolines (`Seq.lean`, `SCtx.edgeLabel`).
+   (`Mx.Term.br`) whose edge needs a move gets a new block on that
+   edge (a fresh label, no parameters, the edge's moves, `jmp` to the
+   target). This splits every conditional edge that needs a move,
+   critical or not (an edge into a block with one predecessor too, as
+   `DestructTests.brEdge`'s). Emission's trampolines (`Seq.lean`,
+   `SCtx.edgeLabel`) use another criterion, any edge with a nonempty
+   argument list, identity copies included; after destruction no edge
+   has arguments, so they are never made.
+   *As implemented:* an edge is split only when its sequentialised
+   moves are not empty, so an edge whose copies the colouring all
+   coalesced stays on the branch, which then passes nothing (its
+   transfer in the input assigns each parameter its own value). Edge
+   `j` of block `l` gets the label `splitLabel base l j = base + 2l + j`,
+   with `base` one above every label of the function (`splitBase`), so
+   the new labels are distinct from each other and from the old ones;
+   the new blocks follow the original ones.
 2. **Each `jmp` edge's parallel copy is sequentialised.** The copy is
    `pᵢ := aᵢ` for the target's parameters, simultaneously. Pairs with
    `pᵢ = aᵢ` (the colouring coalesced them) are dropped. The rest are
@@ -494,6 +506,11 @@ by milestone 8, so it comes last; until then milestone-8 passes check
    by one: an ordinary step emits a copy, and a cycle-breaking step
    emits `a ← b` with its save (saving alone would not decrease it: in
    `a ← b, b ← a`, saving `b` into `t` leaves two pending copies).
+   *As implemented* (`Destruct.seq`, by well-founded recursion on the
+   number of pending copies): the free copy emitted is the first in list
+   order, and the cycle-breaking step takes the first pending copy. A
+   `jmp` edge's moves end its predecessor's body (the edge is the
+   block's only exit); a split `br` edge's are its block's body.
 3. **Block parameters are removed.** Every edge into a block now passes
    nothing; the blocks keep their bodies, except that a 64-bit
    self-move `mov .b64 d (.reg d)` is dropped. Coalescing produces
@@ -517,7 +534,7 @@ spilled operand through its own scratch registers (`rax`, `rcx`, `rdx`,
 `r11`), which are never allocatable (`allocatable` is the callee-saved
 registers).
 
-**Proof** `Destruct.correct` *(to prove, PR 4)*: for `ms` with
+**Proof** `Destruct.correct` *(proved, PR 4, `Proof/Destruct/Correct.lean`)*: for `ms` with
 `Mx.Ok` (in particular `Mx.Func.Ok.blockParams`: each block's
 parameters distinct, and each edge's argument count its target's
 parameter count), `Refines (Mx.lts
@@ -538,28 +555,61 @@ like every other register against the replayed prefix, so once a move
 has saved a value into `t` the relation fixes it, and in `t ← a;
 a ← b; b ← t` the last move must reproduce the swap. Halfway through a swap
 the output's registers match neither the source's before the edge nor
-its after, which is why the relation names the prefix. The index is the
-number of moves left, plus one if the output has still to enter a
-split edge's copy block, so the index at the source's branch, before
-the output's branch to a split edge's block, is `|ms| + 1`. The output's
-branch into the copy block (`|ms| + 1` to `|ms|`, no move run yet) and
-each move lower it by one, with no source step. The output's **last
-step of the edge**, the copy block's `jmp` for a split edge, the
-predecessor's own `jmp` for an edge that is not split (its moves at
-the end of the predecessor), is matched with the source's edge
-transfer: both arrive at the successor in the same step, so the pair
+its after, which is why the relation names the prefix. The index
+bounds the output's steps before the source's next one: at a `br`,
+before the branch decides, it is `|ms₁| + |ms₂| + 1` for the two edges'
+move sequences (neither edge is chosen yet, so it covers both); the
+output's branch into a split edge's copy block lowers it to that edge's
+`|ms|` (no move run yet, and by at least one), and each move lowers it
+by one, with no source step. The output's **last
+step of the edge** is matched with the source's edge transfer: the
+copy block's `jmp` for a split `br` edge; the predecessor's own `jmp`
+for a `jmp` edge (its moves at the end of the predecessor); and, for a
+`br` edge that is not split (no moves: all its copies coalesced), the
+output's branch itself, which goes straight to the successor (`br_edge`
+in `Proof/Destruct/Back.lean`). In each case both arrive at the successor in the same step, so the pair
 after it is at corresponding ordinary program points, and no state
 has the output at the successor while the source is still at the
 branch. At that step the sequentialisation lemma closes the case: the whole of `ms`, run on
 `ρ'`, gives `ρ'` updated by the parallel assignment except at `t` (by
 induction on the algorithm's steps, with the invariant "every pending
-copy's source holds its original value, or `t` holds it"). Emission's edge buffer (`SCtx.edgeMoves`) then only ever
+copy's source holds its original value, or `t` holds it").
+
+*As proved:* the sequentialisation lemma is `Proof.Destruct.seq_spec`:
+for pending copies with distinct destinations, none of them `t`, the
+moves `seq t ps` run on `ρ` agree with the parallel copy of `ps` on `ρ`
+everywhere except at `t`. The invariant of its induction is stated on
+the copies, not the registers: the parallel copy of the pending copies,
+on the registers so far, is the parallel copy of the original ones on
+the initial registers, except at `t`. A free copy's step keeps it since
+no pending copy reads the register it writes. A cycle step `t ← a;
+a ← b` keeps it since the copies that read `a` now read `t`, which holds
+`a`'s old value, provided no pending copy still reads an older value of
+`t`. That follows from a counting argument (`srcs_dsts`): when no
+pending copy is free, every source is a destination (the destinations
+are distinct and as many as the copies), and `t` is no destination, so
+no pending copy reads `t`. The parallel copy of
+the filtered pairs equals `Mx.takeEdge`'s assignment except at `t`
+(`par_copies`, which uses the distinct parameters). The index is
+`Proof.Destruct.idx`: `|seq e|` at a `jmp` with edge `e`, and `|seq e₁| +
+|seq e₂| + 1` at a `br`, before the branch decides; during an edge, `k`
+moves in, `|seq e| − k`. The relation's edge case starts once the
+source's body is done and the output's remaining code is the edge's
+moves; the output's branch to a split block, and every move, is a step
+of the output alone. Emission's edge buffer (`SCtx.edgeMoves`) then only ever
 sees edges without arguments; it stays, unchanged, so that emission's
 proof is untouched, and can be removed later.
 
-Until destruction lands, the allocator's output keeps its block
-parameters and emission's edge buffer performs the parallel copies, which
-is already proved.
+Destruction is in the pipeline (PR 4): `Backend.x64.emit` emits
+`prepare m = Destruct.unit (Regalloc.unit m)` (`Backend/X64/Prepare.lean`),
+so emission's edge buffer only sees edges without arguments. Its
+totality premises are kept by destruction: `Mx.Ok`
+(`Proof.Destruct.unit_ok`), `NamesOk'` (`Proof.Destruct.namesOk'_destruct`)
+and `unitChecks` (`Proof.Destruct.unitChecks_unit`); placeability is
+`Placeable.emitUnit_placeable'` of the emitted unit, as for the allocated
+one. The direct `Mx` tests are `Backend/X64/DestructTests.lean` (also
+`dupParams`, the duplicate-parameter case above, which `Mx.Ok`
+excludes), run natively by tests/regalloc-corpus.sh.
 
 ## 5. The register allocator
 
@@ -838,13 +888,13 @@ structure Rule where
   pat : Pat
   /-- Side conditions on the match, decidable (a constant fits 32 bits,
   a scale is 1, 2, 4 or 8, a constant is a power of two). -/
-  side : Match → Bool
+  side : Option (Match → Bool)
   /-- The `Mx` code, over the match, the holes' lowered operands and
   scratch registers from `k`, with the result: an expression rule's
-  result operand (`Res.opnd`), an instruction rule's write to its
-  destination (`Res.dest d`, given), or none (`Res.none`, an
+  result operand (`Out.opnd`), an instruction rule's write to its
+  destination (`Out.dest d`, given), or none (`Out.none`, an
   effect-only rule). -/
-  code : Match → Operands → Dest → Nat → List Mx.Straight × Res × Nat
+  code : Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat
   /-- The rule's proof against `Mx`'s semantics. -/
   sound : RuleSound pat side code
   /-- An instruction rule's code is never empty (below). -/
@@ -920,8 +970,8 @@ a field proved once per rule, as `Select.selInstr_ne_nil` is today):
 the simulation matches the source's instruction step with the tile's
 last `Mx` instruction, so an empty tile would leave the step with
 nothing to match. A zero-byte copy therefore keeps today's lowering,
-one scratch move (`selCopy` at size zero), and the selection tests
-include it. Below, "the destination" is an instruction rule's `d`, and for an
+one scratch move (`Rules.copyTile` at size zero), and the selection
+tests include it. Below, "the destination" is an instruction rule's `d`, and for an
 expression rule the result operand's register when it is a scratch
 register the rule wrote. `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
 constructors, with holes `?e : Expr t` (any subexpression, tiled on its
@@ -954,7 +1004,7 @@ units, so a store or a copy that the flat semantics allows is allowed
 by `Mx.exec` and the rule's memory effect is the flat one) and
 in which each hole's **operand** (any operands, as `code` receives them) evaluates to the hole's flat
 value at its IR width. A subexpression hole's operand is what its own
-tiling returned (`Res`). A `?x` hole's operand is the temporary's own
+tiling returned. A `?x` hole's operand is the temporary's own
 register, `.reg (tempReg x)`, and a `?c` hole's is the immediate of its
 bit pattern; the tiler supplies both with no code. So the baseline rule
 for `.temp x` returns `?x`'s operand with empty code, as
@@ -973,14 +1023,17 @@ defined, the result operand evaluates to the value (an instruction
 rule: the code gives the destination its value; an effect-only rule:
 performs the instruction's memory effect); if it is undefined
 (`Expr.feval` is `none`, as for a signed addition that overflows, C17
-6.5p5), the code may do anything that stays in the rule's write and
-memory footprint. Today's signed-addition tile in fact completes with a
+6.5p5), nothing is required of the code's memory effect: a source that
+goes wrong licenses any target behaviour. The only bound on such a run
+is the register discipline below (`ScratchSsa`, on every match);
+`RefsOk` bounds the slots and symbols the code names, not the addresses
+it reaches, so no memory footprint is guaranteed on undefined inputs. Today's signed-addition tile in fact completes with a
 wrapped result; the division and remainder tiles do not: for a zero
 divisor or an unrepresentable quotient (C17 6.5.5p5-p6) they emit
 `Mx.Instr.div`, whose execution is `.wrong`, which the same discipline
-also allows. That is the backward simulation's own discipline: a source that
-goes wrong licenses any target behaviour. It touches memory exactly
-as the matched instruction does, and leaves the flags dead (D4).
+also allows. That is the backward simulation's own discipline. Where the
+evaluation is defined, the code touches memory exactly as the matched
+instruction does, and leaves the flags dead (D4).
 
 The **register discipline** is not part of `RuleSound`. `RuleSound`
 assumes every hole has a defined flat value, so for a hole such as
@@ -1021,8 +1074,8 @@ assignment to `x₁ := x₁ + 1`. So every rule supports the aliased case
 on every path, and the selection tests keep such a case (an aliased
 destination before SSA, and the unreachable self-loop after it).
 
-Today's lowering of `IR.Instr.copy` (`__builtin_memcpy`, C17 7.24.2.1;
-`Select.selCopy` and `selPieces` on main) moves every chunk through one
+The lowering of `IR.Instr.copy` before the rules (`__builtin_memcpy`,
+C17 7.24.2.1; `Select.selCopy` and `selPieces`) moved every chunk through one
 scratch register, so a 16-byte copy writes it twice. Its baseline rule
 keeps the chunks exactly as they are, those of the flat semantics
 (`Cfg.copyBytes`): eight bytes at a time while at least eight remain,
@@ -1068,7 +1121,8 @@ instructions are proved against Kraken once, in emission.
 
 **Addresses** are a hole kind of their own, `?a : addr`: the pointer
 operand of `load`, `store` and `init` is not tiled as an ordinary
-expression, but by `Select.selAddr`'s three cases, kept as they are: a
+expression, but by the three cases of the address lowering before the
+rules (`Select.selAddr`), kept as they are: a
 symbol `.sym g` becomes the address base `.sym g` and a slot `.slot s`
 the base `.slot s`, both with no instruction, and any other pointer
 expression is tiled as an expression, put in a register (`toReg`) and
@@ -1120,7 +1174,7 @@ not per type. Two build-time theorems in the test library:
 
 ```lean
 theorem sigs_complete (e : Expr t) : sigOf e ∈ Sigs.all     -- and for `IR.Instr`, `Cfg.Inst`, `Cfg.Term`
-theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s ∧ r.sideFree) := by decide
+theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s && r.sideFree) := by decide
 ```
 
 `sigs_complete` is proved by cases on the constructor (with no
@@ -1148,8 +1202,8 @@ same checked link that `baselineFor` gives the table. A call, a
 terminator or a lifetime erasure is therefore lowered by the very
 proved entry that `fixed_coverage` counts, not by a separate
 function. With `Sigs.all
-= Sigs.table ++ Sigs.fixed`, the two theorems give every IR operation
-at every type a baseline rule, of one kind or the other, which is
+= Sigs.table ++ Sigs.fixed ++ Sigs.refused` (the last the signatures selection does not lower, below), the two theorems give every IR operation
+at every type that selection lowers a baseline rule, of one kind or the other, which is
 PLAN.md's *Coverage* requirement as written. A missing rule or case
 fails the build
 (PLAN.md, *Coverage*). The tiler has no separate fallback: its
@@ -1163,6 +1217,44 @@ a rule's code with that rule's proof, `coverage` follows from
 the table that PLAN.md names), and there is no second, unchecked
 lowering that could bypass a proved rule or emit a different
 sequence, for the table's operations or for the fixed ones. Selection's totality rests on `baselineFor` being total.
+
+**As implemented** (PR 6a). A signature is an `OpSig`: `.table s` with
+`s : TSig` (expressions and straight-line instructions), `.fixed s`
+with `s : FSig` (calls by callee kind and result type, `alloc`, `free`,
+the terminators) or `.refused s` with `s : RSig`; `sigOf` is a class
+(`HasSig`) with an instance for each of `Expr t`, `IR.Instr`,
+`Cfg.Inst` and `Cfg.Term`. A fixed rule is indexed by its signature
+(`FixedRule s`, whose lowering takes the signature's node type
+`FSig.Node s`), and `Rules.fixed` lists them as `Σ s, FixedRule s`
+(`AFixed`), covering its own signature. **Refusal.** `RSig` is the type
+of the signatures selection does not lower, and `Sigs.refused` lists
+them: the floating-point operations (`fconst`, `fneg`, `fcmp`,
+`ftruth`, `itof`, `ftoi`, `farith`, `fconv` at each format), a call
+(direct or indirect) whose signature returns a floating value, and the
+return of a floating value. Selection stays total with no error type:
+the tiler gives a refused expression a placeholder tile that computes
+nothing, a refused instruction no code, and a refused return a
+placeholder `trap`. The pipeline never runs these, since it refuses a
+unit with such a node before selection (`FuncExtra.fltFree`, part of
+`ShapeExtra`; `checkLinearised`), and `Select.correct` assumes it.
+`refuses_iff` (a signature is tagged refused exactly when it is one of
+`Sigs.refused`) is proved over every `RSig`, and `refused_expr_selected`,
+`refused_instr_selected` and `refused_term_selected` check the
+selector's actual output at each refused node. The refused
+signatures are exactly what that check refuses by a node's own
+constructor and recorded types: `fltFree_expr`, `fltFree_instr` and
+`fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
+`termFltFree` as "no node has a refused signature" and, besides, no
+floating type where no signature records one (a call's parameter types,
+an edge's argument types); `funcFltFree` adds the function's and its
+blocks' parameter types. A floating temporary, `set`, `load`, `store`
+or `init` is a table signature: `fltFree` admits it, and its baseline
+tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage stays over the table and
+the fixed signatures, which are the non-refused ones. The tests
+(`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
+node and then on every type it records (`table_complete`,
+`refused_complete`, and `decide` for each fixed signature), and
+`coverage` and `fixed_coverage` by `decide`.
 
 ### 6.3 Tiling, termination and composition
 
@@ -1205,6 +1297,51 @@ contains the pattern. That fold, like every pattern that spans
 instructions (an address computed by one instruction and used by the
 next), needs the single-use facts SSA provides and belongs to the
 milestone-8 cross-instruction rules.
+
+**As implemented** (PR 6a; `Backend/X64/Select.lean`,
+`Proof/Select/Tiler.lean`). PR 6 is split in three: 6a the rule
+framework, the baseline rules and `Select.correct` over them, with
+generated code unchanged; 6b per-function scratch numbering and the
+entry zeroing of only the live temporaries (`solve_least`); 6c the
+optional rules, measured. Until 6b, scratch registers are numbered per
+instruction from 0, as before, and the entry block zeroes every
+temporary the function mentions, so machine SSA (the last bullet above)
+is not yet established. The settled details:
+
+* The tiler (`Select.selExpr`) takes the optional rules as a list
+  `opt`, tries them at each node largest pattern first (the first of the
+  largest, in list order), and otherwise takes `baselineFor` of the
+  node's signature; it is well-founded on the expression's size
+  (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
+  so its operand is always its own register with no code (a branch's
+  edge arguments, temporaries, have no code whatever `opt` is).
+  `selectWith opt` is selection with the rules `opt`, and `select` is
+  `selectWith []`.
+* Besides `?e`, a hole `?r` tiles the subexpression and puts it in a
+  register (`toReg`) at once, so that a constant child's move comes
+  right after the child's code, as the tiles before the rules had it.
+* `Legal i` is `ShapeExtra`'s fact on a single instruction: it has no
+  floating operation (`instrFltFree`) and a `ptrDiff`'s scale is in
+  `(0, 2 ^ 63)` (`ScaleLegal`, replacing the per-tile `ScaleOk`).
+  `ExprSound` likewise assumes `exprFltFree`.
+* `RuleSound` is stated for sources whose flat step is defined: the
+  register discipline that bounds an undefined source's code is
+  `ScratchSsa`'s, which holds for every match. `ScratchSsa` and `RefsOk`
+  quantify over the matches that have the pattern's holes and metadata
+  in order (`Pat.Binds`), which every match does.
+* `Select.correct_with` is `Select.correct` for any list of sound
+  optional rules (every `Rule` carries its proofs), and `correct` is its
+  instance at `[]`. The simulation's relations take `opt`.
+* The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
+  come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
+  than tile by tile; a straight-line instruction's symbols are
+  `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
+  emission's.
+* The copy rule uses a fresh scratch register per chunk (6.1). The
+  copy's chunks, their order and widths are as before, but the fresh
+  registers change the allocator's interference, so the code after
+  allocation can differ in its spill slots (on the corpus, `memcpy.c`
+  and `compound-seq-builtin.c`, with the same instructions otherwise).
 
 ## 7. Liveness: one solver, two languages
 
@@ -1395,7 +1532,7 @@ generalisation is the largest proof, so the order is:
    The fixture checks the caller's value after the inner call, and a
    foreign (C) caller's sentinel in that register after the outer
    return.
-4. **Destruction**: edge splitting, sequentialised parallel copies,
+4. **Destruction** *(proved)*: edge splitting, sequentialised parallel copies,
    coalesced copies dropped, `Destruct.correct`. `Linearise` produces no
    block parameters and no edge arguments today, so no C program reaches
    the new copy and edge-splitting code before PR 5; the PR adds direct
@@ -1416,7 +1553,10 @@ generalisation is the largest proof, so the order is:
    rules, `Sigs.all`, `sigs_complete` and `coverage`, the tiler,
    `Select.correct` over rules, per-function scratch registers, entry
    zeroing of only the temporaries live at the entry (5.4) with
-   `solve_least`; the first optional rules, measured.
+   `solve_least`; the first optional rules, measured. Split as 6a (the
+   rules, the baseline and the tiler, code unchanged), 6b (per-function
+   scratch registers and live-entry zeroing) and 6c (optional rules); see
+   6.3, *As implemented*.
 7. **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes. The colouring changes
    only the visiting order. Optimality is guaranteed for the full

@@ -54,8 +54,9 @@ for them.
   (`vm_ptr_add_unfolds`); pointer subtraction divides by it
   (`vm_ptr_diff_value`), undefined when it does not divide
   (`vm_ptr_diff_inexact_ub`); these nodes are in the slice of
-  `Step.exprUB` (`vm_nodes_inSlice`); a VLA type name in an expression is
-  stuck (`vla_typename_stuck`); a designator of VLA rows one past the
+  `Step.exprUB` (`vm_nodes_inSlice`); a VLA type name in an expression
+  sets its bound in a statement expression that runs
+  (`vla_typename_runs`); a designator of VLA rows one past the
   object does not decay (`vla_rows_extent`, `fixed_rows_extent`, `vla_outer_rows_extent`,
   `vla_ld_rows_extent`, `vla_enum_rows_extent`, `vla_rows_one_past_no_step`); a
   VLA designator asks its exact size from the saved bounds
@@ -238,6 +239,7 @@ theorem vla_bound_too_large_no_store (E : EnvSpec) (fp : Footprint) (k : Cont) (
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
+  case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
@@ -267,6 +269,7 @@ theorem vla_bound_zero_no_store (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
+  case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
@@ -327,6 +330,7 @@ theorem vla_alloc_wrapped_no_alloc (E : EnvSpec) (fp : Footprint) (k : Cont) (st
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
+  case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
@@ -424,6 +428,7 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
+  case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
@@ -1018,6 +1023,22 @@ theorem vla_shape_atomic_function_mismatch :
       (.array (.mk (.pointer (.mk (.function (.mk (.mk (.pointer (.mk (.array intTy (.fixed 4)) {} none)) {} none) [] false true)) {} none)) {} none) (.fixed 2)) :=
   ⟨fun h => absurd (h.2.1 3 4 rfl rfl) (by decide), fun h => absurd (h.2.1 3 4 rfl rfl) (by decide)⟩
 
+/-- `va_arg(ap, P)` for `typedef int (*P)[n]` with `n = 2` (`mDiff`): an
+argument `&row` passed as `int (*)[3]` does not agree (C17 7.16.1.1p2,
+6.7.6.2p6), one passed as `int (*)[2]` does, and so does one whose type
+has a `[*]` or the caller's variable length, unknown here
+(`Red.vaArgReg`, `Red.vaArgOvf`). -/
+theorem va_shape_vla :
+    ¬ VaShape actA mDiff (.pointer vlaTy) (.pointer (.mk (.array intTy (.fixed 3)) {} none)) ∧
+      VaShape actA mDiff (.pointer vlaTy) (.pointer (.mk (.array intTy (.fixed 2)) {} none)) ∧
+      VaShape actA mDiff (.pointer vlaTy) (.pointer (.mk (.array intTy .unspecified) {} none)) ∧
+      VaShape actA mDiff (.pointer vlaTy) (.pointer (.mk (.array intTy (.variable "m")) {} none)) :=
+  ⟨fun h => absurd (h.1 2 3 rfl rfl) (by decide),
+    ⟨fun x y hx hy => by
+      have h1 : lenVal actA mDiff (.variable bnd) = some 2 := rfl
+      rw [h1] at hx; cases hx; cases hy; rfl, trivial⟩,
+    ⟨fun _ _ _ hy => (by cases hy), trivial⟩, ⟨fun _ _ _ hy => (by cases hy), trivial⟩⟩
+
 /-- The subtraction of a VLA pointer starts by evaluating its two
 pointer operands and its run-time stride, in that order of kids
 (`Red.vmUnfold`, `vmKids`). -/
@@ -1055,17 +1076,35 @@ theorem vm_nodes_inSlice (fp : Footprint) (v : Val) (p q : Spike.Ptr) (n sz : In
       RedInSlice T (.op (.vmPtrDiff ptrE ptrE sizeE) ty [.val (.ptr p) fp, .val (.ptr q) fp, .val (.int sz) fp]) :=
   ⟨⟨by simp [RExpr.done], trivial⟩, ⟨by simp [RExpr.done], trivial⟩, ⟨by simp [RExpr.done], trivial⟩⟩
 
+/-- An `alloca` inside a statement expression (`({ p = __builtin_alloca(8);
+0; })`) adds its block to the function's outermost frame, through the
+statement expression's frame: the statement expression's end frees only
+its own objects (block 5), and the `alloca` block (7) lives until the
+function returns (`Cont.addBase`). -/
+theorem alloca_in_stmt_expr_base (c : ExprCont) :
+    (Cont.stmtExpr [5] none [] (.hole []) c (.endBlock [0] .stop)).addBase 7 =
+      .stmtExpr [5] none [] (.hole []) c (.endBlock [0, 7] .stop) := rfl
+
 /-- A variable length array type name in an expression (`sizeof(int[n])`,
 a cast to `int (*)[n]`) sets its bound in a GNU statement expression the
-frontend synthesises (`frontend_vla_typename`), which has no semantics
-yet: it is stuck (docs/C-SEMANTICS.md, *Variable length arrays and
-`alloca`*, not covered). -/
-theorem vla_typename_stuck (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    ¬ Red ctxV (.src (.mk (.stmtExpr #[] #[.vlaBound bnd sizeV] none) ty cat loc)) m r m' := by
-  intro h
-  cases h with
-  | unfold hk => cases hk
-  | vmUnfold hk => cases hk
+frontend synthesises (`frontend_vla_typename`): it runs as any statement
+expression does (`Step.stmtExprS`, with no objects), its statement sets
+the bound (`Step.nullSeq`, `Step.vlaBoundS`, then `vla_bound_stores`),
+and the `vlaSizeof` after the comma reads the saved bound
+(`vla_sizeof_saved_bound`). -/
+def typenameSE (ty : QualType) (cat : ValueCat) (loc : SrcPos) : Ast.Expr :=
+  .mk (.stmtExpr #[] #[.vlaBound bnd sizeV] none) ty cat loc
+
+theorem vla_typename_runs (E : EnvSpec) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (c : ExprCont)
+    (k K : Cont) (stk : List Frame) (m : Mem) :
+    Step LV E log (.expr (.src (typenameSE ty cat loc)) c k actV stk m) none
+        (.stmt .null (.seq [.vlaBound bnd sizeV] (.stmtExpr [] none [.vlaBound bnd sizeV] (.hole []) c k)) actV stk m) ∧
+      Step LV E log (.stmt .null (.seq [.vlaBound bnd sizeV] K) actV stk m) none
+        (.stmt (.vlaBound bnd sizeV) (.seq [] K) actV stk m) ∧
+      Step LV E log (.stmt (.vlaBound bnd sizeV) K actV stk m) none
+        (.expr (.src sizeV) (.vlaBound 0 ulongTy) K actV stk m) :=
+  ⟨.stmtExprS (by rintro ⟨_, _, _, _, _, hp, -⟩; cases hp) .here .nil, .nullSeq,
+    .vlaBoundS (lv := lvBnd) rfl rfl⟩
 
 /-- `int[2][n]`, a row type of `int a[1][2][n]`. -/
 def rowsTy : QualType := .mk (.array (.mk (.array intTy (.variable bnd)) {} none) (.fixed 2)) {} none

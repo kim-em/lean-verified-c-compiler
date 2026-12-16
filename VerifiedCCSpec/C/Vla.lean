@@ -39,8 +39,9 @@ def vmKids : ExprNode → Option (List Expr)
   | .vmPtrAdd a b sz _ | .vmPtrDiff a b sz => some [a, b, sz]
   | _ => none
 
-/-- The alignment of the block of a variable length array whose element
-type asks `al` (`Stmt.vlaAlloc`): at least 16 (System V AMD64 ABI
+/-- The alignment of the block of a variable length array whose
+declaration asks `al` (`Stmt.vlaAlloc`: its element type's alignment, or
+a stronger explicit one, `_Alignas(32) int a[n]`), never lowered: at least 16 (System V AMD64 ABI
 §3.1.2: "a C99 variable-length array variable always has alignment of
 at least 16 bytes", as `localAlign` for fixed arrays of 16 bytes or
 more). -/

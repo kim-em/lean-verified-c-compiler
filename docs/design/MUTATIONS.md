@@ -874,7 +874,7 @@ load; it is killed by `assign_clash_ub` alone and in the full run.)
 | `c-callext-defined` | C/Step | CallStep.external: a call to a function another unit defines is an external call (linking does not make it internal) | C/SemTests `call_add_silent` | none |
 | `c-symof-linkage` | C/Program | symOf: every symbol is global, so two units' static objects are one | C/SemTests `resolve_static_distinct` | none |
 | `c-fnunit-kind` | C/Program | InitBlock.fnUnit: a function the units define is a function of the environment | C/SemTests `add_block_internal` | none |
-| `c-subobject-offset` | C/Step | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |
+| `c-subobject-offset` | C/Subobject | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |
 
 With the milestone-3 branches together on `main`'s semantics (Kraken
 `b20d114`, reviews 24 and 25, linking, C semantics), `scripts/mutation-check.sh
@@ -2054,9 +2054,9 @@ already compiles.
 | `m4s-objsize-array` | C/Value | objSize: an array of structures has one element's size | C/SemTestsStructs `struct_layout` | not measured |
 | `m4s-elemsize-comp` | C/Value | objSize: no size for a structure | C/SemTestsStructs `struct_layout` | not measured |
 | `m4s-memberof-index` | C/Value | memberOf: member `i` is entry `i + 1` | C/SemTestsStructs `struct_layout` | not measured |
-| `m4s-subobject-member-offset` | C/Step | subobject: a member at its structure's offset | C/SemTestsStructs `struct_subobject` | not measured |
-| `m4s-subobject-elem-rest` | C/Step | subobject: a subobject of an element at the element's offset | C/SemTestsStructs `struct_subobject` | not measured |
-| `m4s-subobject-bitfield` | C/Step | subobject: a bit-field is a subobject | C/SemTestsStructs `bitfield_no_subobject` | not measured |
+| `m4s-subobject-member-offset` | C/Subobject | subobject: a member at its structure's offset | C/SemTestsStructs `struct_subobject` | not measured |
+| `m4s-subobject-elem-rest` | C/Subobject | subobject: a subobject of an element at the element's offset | C/SemTestsStructs `struct_subobject` | not measured |
+| `m4s-subobject-bitfield` | C/Subobject | subobject: a bit-field is a subobject | C/SemTestsStructs `bitfield_no_subobject` | not measured |
 | `m4s-red-member-offset` | C/Expr | Red.member: the member at offset 0 | C/SemTestsStructs `member_offset` | not measured |
 | `m4s-red-member-bounds` | C/Expr | Red.member: the member need not lie in the object | C/SemTestsStructs `member_beyond_ub` | not measured |
 | `m4s-member-lvalue` | C/Expr | NodeInSlice: a member of a non-lvalue | C/SemTestsStructs `member_needs_lvalue` | not measured |
@@ -2404,7 +2404,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `m4v-init-silent` | C/Step | Step.initV: initialising a volatile object is silent | C/SemTestsVolatile `vol_init_not_silent` | not measured |
 | `m4v-init-noevent` | C/Step | Step.initVol: the initialisation makes no event | C/SemTestsVolatile `vol_init_event` | not measured |
 | `m4v-zero-silent` | C/Step | Step.initZero: zeroing an element of a volatile array is silent | C/SemTestsVolatile `vol_zero_not_silent` | not measured |
-| `m4v-zero-array` | C/Step | hasVolatile: an array of volatile elements has no volatile part, so it is zeroed silently in one step | C/SemTestsVolatile `vol_zero_all_split` | not measured |
+| `m4v-zero-array` | C/Subobject | hasVolatile: an array of volatile elements has no volatile part, so it is zeroed silently in one step | C/SemTestsVolatile `vol_zero_all_split` | not measured |
 | `m4v-param-entry` | C/Step | CallStep.internalVol: the call enters the body without writing the volatile parameters | C/SemTestsVolatile `call_vol_param_entry` | not measured |
 | `m4v-callin-entry` | C/Step | Step.callInVol: the callback enters the body without writing the volatile parameters | C/SemTestsVolatile `callIn_vol_param_entry` | not measured |
 | `m4v-param-all` | C/Step | volEntry: every parameter is written, not only the volatile ones | C/SemTestsVolatile `vol_param_entry` | not measured |
@@ -2798,6 +2798,67 @@ selection and one inside an inner list, which are.
 |---|---|---|---|---|
 | `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
 | `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
+
+## Compound literals and statement expressions (the C semantics)
+
+Compound literals (`Red.litStart` to `Red.litDone`, C17 6.5.2.5) and GNU
+statement expressions (`Step.stmtExprS` to `Step.gotoInUB`, and their
+cases of `Cont.scopes`, `Cont.breakOut`, `Cont.continueAt`, `Cont.base`
+and `Cont.seekIn`); docs/C-SEMANTICS.md, *Compound literals and statement
+expressions*. One mutation per rule, each killed by a definitions-only
+test in `VerifiedCC/C/SemTestsCompLit.lean`. The frontend's
+representation is checked by `SemTestsCompLitFrontend.lean`; the intake
+still refuses both.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cl-start-comp` | C/Expr | Red.litStart: a structure literal starts without its zeroing | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
+| `cl-start-agg-zero` | C/Expr | Red.litStartAgg: a structure literal's members are zeroed too, before their initialisers read them | VerifiedCC/C/SemTestsCompLit `lit_agg_zeroes` | not measured |
+| `cl-start-volpart` | C/Expr | Red.litStartAgg: a structure literal with a volatile member starts (silently) | VerifiedCC/C/SemTestsCompLit `lit_volatile_member_stuck` | not measured |
+| `cl-zero-bytes` | C/Expr | byteWrites: a zeroing is one write of the whole range, which a smaller scalar access does not meet | VerifiedCC/C/SemTestsCompLit `lit_zero_array_alias` | not measured |
+| `cl-pick-aligned` | C/Expr | Red.litPick: a misaligned (packed) member's store is picked, so its failed store is undefined | VerifiedCC/C/SemTestsCompLit `lit_packed_stuck` | not measured |
+| `cl-pick-volatile` | C/Expr | Red.litPick: a store into a volatile subobject is picked | VerifiedCC/C/SemTestsCompLit `lit_volatile_stuck` | not measured |
+| `cl-pick-order` | C/Expr | Red.litPick: only the first pending store may be evaluated, not any (6.7.9p23) | VerifiedCC/C/SemTestsCompLit `lit_both_picks` | not measured |
+| `cl-pick-settle` | C/Expr | Red.litPick: the effects of the steps taken are not sequenced before the next one | VerifiedCC/C/SemTestsCompLit `lit_any_order` | not measured |
+| `cl-pick-access` | C/Expr | Red.litPick: a store with no access (a structure value, an atomic) is picked, so its failed store is undefined | VerifiedCC/C/SemTestsCompLit `lit_no_access_stuck` | not measured |
+| `cl-store-write` | C/Expr | Red.litStore: the initialisation's write is not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
+| `cl-store-settled` | C/Expr | Red.litStore: the initialisation's write is not sequenced before the literal's value computation | VerifiedCC/C/SemTestsCompLit `lit_incr_defined` | not measured |
+| `cl-zero-offset` | C/Expr | Red.litZero: a zero step zeroes the start of the object, not its subobject | VerifiedCC/C/SemTestsCompLit `lit_zero_step` | not measured |
+| `cl-done-footprint` | C/Expr | Red.litDone: the literal designates its object without the initialisation's footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
+| `se-enter-hole` | C/Step | Step.stmtExprS: the enclosing expression keeps the statement expression instead of a hole | VerifiedCC/C/SemTestsCompLit `stmt_expr_enters` | not measured |
+| `se-alloc-ub` | C/Step | Step.stmtExprUB: undefined only when no object at all can be placed | VerifiedCC/C/SemTestsCompLit `stmt_expr_alloc_ub` | not measured |
+| `se-end-objects` | C/Step | Step.stmtExprEnd: the statement expression's objects are forgotten, never ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
+| `se-end-value` | C/Step | Step.stmtExprEnd: the value is dropped from the continuation while it is evaluated | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
+| `se-val-footprint` | C/Step | Step.stmtExprVal: the value's footprint leaks into the enclosing expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_no_leak` | not measured |
+| `se-loc-free` | C/Step | Step.stmtExprLoc: an lvalue result does not end the objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue` | not measured |
+| `se-loc-own` | C/Step | Step.stmtExprLoc: an lvalue result may designate the statement expression's own (ended) object | VerifiedCC/C/SemTestsCompLit `stmt_expr_own_lvalue_stuck` | not measured |
+| `se-void-value` | C/Step | Step.stmtExprVoid: a statement expression without a value gives 0, not void | VerifiedCC/C/SemTestsCompLit `stmt_expr_void_comma` | not measured |
+| `se-goto-in-leave` | C/Step | Step.gotoInLeave: the blocks left are not ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside_leave` | not measured |
+| `se-goto-in-frame` | C/Step | Step.gotoInS: the jump continues after the function body, not the statement expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside` | not measured |
+| `se-goto-in-ub` | C/Step | Step.gotoInUB: undefined only when the path's first frames cannot be entered | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside_ub` | not measured |
+| `se-scopes` | C/Step | Cont.scopes: a statement expression's objects are not ended by a return | VerifiedCC/C/SemTestsCompLit `stmt_expr_return_frees` | not measured |
+| `se-break-out` | C/Step | Cont.breakOut: a break does not end the statement expression's objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_break_outer` | not measured |
+| `se-continue-at` | C/Step | Cont.continueAt: a continue does not end the statement expression's objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_continue_outer` | not measured |
+| `se-base` | C/Step | Cont.base: a jump out of a statement expression keeps its continuation | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_out` | not measured |
+| `se-seek-in` | C/Step | Cont.seekIn: a label inside continues after the outer frames, not the statement expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside` | not measured |
+| `cl-zero-split` | C/Expr | Red.litZeroSplit: the padding of a split zero step's subobject keeps its old bytes | VerifiedCC/C/SemTestsCompLit `lit_zero_split` | not measured |
+| `cl-zero-parts` | C/Subobject | zeroParts: a union's zero step zeroes every named member, not the first | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
+| `cl-start-fresh` | C/Expr | Red.litStart: a literal of several steps evaluated again in its object's lifetime starts | VerifiedCC/C/SemTestsCompLit `lit_reeval_multi_stuck` | not measured |
+| `cl-agg-fresh` | C/Expr | Red.litStartAgg: a structure literal evaluated again in its object's lifetime starts whatever its steps | VerifiedCC/C/SemTestsCompLit `lit_reeval_partial_stuck` | not measured |
+| `cl-one-step-cover` | C/Subobject | oneStep: a single step need not cover the whole object | VerifiedCC/C/SemTestsCompLit `lit_reeval_partial_stuck` | not measured |
+| `cl-zero-parts-fam` | C/Subobject | zeroParts: a flexible array member gets a zero step (which has no size, so the literal is stuck) | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
+| `cl-string-writes` | C/Expr | Red.litString: a string step's writes are not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_string_runs` | not measured |
+| `cl-agg-const` | C/Expr | Red.litStartAgg: a writable literal with a const member starts | VerifiedCC/C/SemTestsCompLit `lit_const_member_stuck` | not measured |
+| `cl-one-step-string` | C/Subobject | oneStep: a single covering string step does not let a literal start again | VerifiedCC/C/SemTestsCompLit `lit_reeval_string_runs` | not measured |
+| `cl-zero-aligned` | C/Expr | litZero: a zero step need not be aligned for its subobject's type (a misaligned packed member is zeroed) | VerifiedCC/C/SemTestsCompLit `lit_packed_zero_stuck` | not measured |
+| `cl-string-aligned` | C/Expr | litString: a string step need not be aligned for its array's element type (a wide string into a misaligned packed member) | VerifiedCC/C/SemTestsCompLit `lit_packed_wstring_stuck` | not measured |
+| `cl-agg-misaligned` | C/Subobject | MisalignedPart: a structure or union's alignment below its member's is not a misplacement (a packed union's int member) | VerifiedCC/C/SemTestsCompLit `lit_packed_union_stuck` | not measured |
+| `cl-start-shared` | C/Subobject | SharedValue: two stores of the same value expression (a GNU range designator's) are not refused | VerifiedCC/C/SemTestsCompLit `lit_range_shared_stuck` | not measured |
+| `cl-start-range-temp` | C/Subobject | RangeTemp: a store assigning a GNU range temporary (`__range.N`) is not refused | VerifiedCC/C/SemTestsCompLit `lit_range_temp_stuck` | not measured |
+| `se-loc-volatile` | C/Step | stmtExprLoc: a volatile lvalue result, which GCC rejects, is passed on | VerifiedCC/C/SemTestsCompLit `stmt_expr_volatile_lvalue_stuck` | not measured |
+| `cl-agg-flex` | C/Subobject | FlexPart: a structure with a flexible array member is not refused | VerifiedCC/C/SemTestsCompLit `lit_flex_stuck` | not measured |
+| `cl-string-offset` | C/Expr | litString: the string's bytes are written at the start of the literal, not at the member's offset | VerifiedCC/C/SemTestsCompLit `lit_wstring_member_runs` | not measured |
+| `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
 
 ## Varargs in the C semantics
 
@@ -3276,12 +3337,12 @@ also as members on an initialiser's path (`Slice.rowsOnPath`).
 | `md-objsize-depth` | C/Value | objSize: an array of arrays has no size | C/SemTestsMultidim `block_enters` | |
 | `md-objalign-depth` | C/Value | objAlign: an array of arrays has no alignment | C/SemTestsMultidim `layout` | |
 | `md-extent-row` | C/Expr | arrayExtent: an array of rows of unknown length asks a scalar element's size | C/SemTestsMultidim `extent` | |
-| `md-subobject-elem` | C/Step | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
+| `md-subobject-elem` | C/Subobject | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
 | `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
 | `md-slice-rows` | Frontend/Slice | rowsOnPath: an initialiser through a member array of arrays is in the intake | tests/lean/StructsTests `comp_init_rows` | |
 | `md-ptralign-depth` | C/Value | ptrAlign: a pointer to an array of arrays asks no alignment | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
-| `md-holdscomp-depth` | C/Step | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
+| `md-holdscomp-depth` | C/Subobject | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
 
 ## Small constructs, C semantics
 
@@ -3501,6 +3562,8 @@ constructs, so no proof rejects the mutants: each is killed by its test.
 | `vla-decay-fallback-align` | C/Expr | decayExtent: an aligned typedef of a fixed array designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-ptrdiff-samesize` | C/Expr | SameShape: the evaluated lengths of a dimension need not agree | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
 | `vla-shape-depth` | C/Expr | SameShape: only the outermost lengths are compared | VerifiedCC/C/SemTestsVla `vla_shape_inner_mismatch` | not measured |
+| `vla-addbase-stmtexpr` | C/Step | Cont.addBase: an alloca inside a statement expression ends with it | VerifiedCC/C/SemTestsVla `alloca_in_stmt_expr_base` | not measured |
+| `vla-vashape` | C/Expr | VaShape: a va_arg type's saved length is not compared with the argument's | VerifiedCC/C/SemTestsVla `va_shape_vla` | not measured |
 | `vla-shape-pointer` | C/Expr | SameShape: lengths behind pointers are not compared | VerifiedCC/C/SemTestsVla `vla_shape_pointer_mismatch` | not measured |
 | `vla-shape-atomic` | C/Expr | SameShape: lengths behind atomic types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
 | `vla-shape-function` | C/Expr | SameShape: lengths behind function return types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |

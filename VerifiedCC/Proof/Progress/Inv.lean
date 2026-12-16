@@ -81,7 +81,8 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | seqd {n ty fp r} : GR L a r → GR L a (.seqd n ty fp r)
 
 /-- A runtime expression that does not evaluate to a designator: not a
-designator, a variable, an indirection or a member access. -/
+designator, a variable, an indirection, a member access or a compound
+literal. -/
 def NotLv : RExpr → Prop
   | .loc _ _ => False
   | .src (.mk (.var _) _ _ _) => False
@@ -90,6 +91,8 @@ def NotLv : RExpr → Prop
   | .op (.deref _ _) _ _ => False
   | .src (.mk (.member _ _ _) _ _ _) => False
   | .op (.member _ _ _) _ _ => False
+  | .src (.mk (.compoundLit _ _) _ _ _) => False
+  | .op (.compoundLit _ _) _ _ => False
   | _ => True
 
 /-! ### Statements, continuations and expression contexts -/
@@ -129,6 +132,7 @@ def GoodK (P : Program) (a : Act) : List String → Cont → Prop
   | B, .loopDo body c k => GoodS P a B (.doWhile body c) ∧ GoodK P a B k
   | B, .loopFor cond step body i k => GoodS P a B (.for cond step body i) ∧ GoodK P a B k
   | B, .endSwitch k => GoodK P a B k
+  | _, .stmtExpr .. => False
 
 /-- An expression context of the activation `a`. -/
 def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
@@ -139,6 +143,7 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .doCond body c => GoodS P a B (.doWhile body c)
   | .forCond cond step body i | .forStep cond step body i => GoodS P a B (.for cond step body i)
   | .switchCond body => GoodS P a B body
+  | .stmtVal => False
   | .asmOp .. => False
   | .initBF .. => False
   -- Variable length arrays are outside the slice: no such context arises.

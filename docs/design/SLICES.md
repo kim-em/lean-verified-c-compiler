@@ -504,8 +504,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 * The lowering gives the pointers' code, then one `copy pd ps n`
   (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
   as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
-  8-byte pieces, then `n % 8` 1-byte pieces, through a scratch register
-  (`selCopy`); a copy of 0 bytes is one `mov`, so no tile is empty.
+  8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
+  register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
+  is empty.
 * In the proofs, `MR.memcpy` (with `MArgs`) matches the operands' code
   running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_heads`): C catches up on the operands, and the `copy`'s step is

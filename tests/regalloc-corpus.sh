@@ -12,7 +12,8 @@
 # compiler's builds: tests/regalloc/call.c through Compile.compileUnit
 # (RegallocTests.allocAsm, the production path), the preprocessing
 # cases (RegallocTests.allocUseAsm, which checks that compileUnit gives
-# the same assembly) and RegallocTests.mxUnit allocated directly, and
+# the same assembly), RegallocTests.mxUnit allocated and destructed
+# directly, DestructTests.dxUnit destructed with and without allocation, and
 # tri2.c and cond-div.c through the lean-cc executable. It prints the
 # corpus totals of the spill slots before allocation, the distinct
 # registers and the colours after (RegallocTests.FuncCounts). The build
@@ -26,13 +27,14 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/regalloc-corpus.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 # Quiet on success; on failure (a failing #guard, say) Lake's output is
 # the diagnostic, so it is printed.
-if ! build_log=$(LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests Driver.Frontend lean-cc 2>&1); then
+if ! build_log=$(LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.Backend.X64.RegallocTests VerifiedCC.Backend.X64.DestructTests Driver.Frontend lean-cc 2>&1); then
   printf '%s\n' "$build_log" >&2
   echo "regalloc corpus: the build failed" >&2
   exit 1
 fi
 cat > "$work/Main.lean" <<'EOF'
 import VerifiedCC.Backend.X64.RegallocTests
+import VerifiedCC.Backend.X64.DestructTests
 import Driver.Frontend
 def loadWith (o : Driver.Options) (p : System.FilePath) : IO (Except String CFrontend.Ast.Program) :=
   match Driver.frontendOptions o with
@@ -58,6 +60,10 @@ def main (args : List String) : IO Unit := do
   match VerifiedCC.Backend.X64.RegallocTests.mxAsm with
   | .error e => throw (IO.userError s!"RegallocTests.mxUnit: {e}")
   | .ok s => IO.FS.writeFile s!"{dir}/mx.s" s
+  -- SSA destruction's hand-built functions, directly and after allocation.
+  match VerifiedCC.Backend.X64.DestructTests.dxAsm, VerifiedCC.Backend.X64.DestructTests.dxAllocAsm with
+  | .ok s, .ok t => IO.FS.writeFile s!"{dir}/dx.s" s; IO.FS.writeFile s!"{dir}/dxra.s" t
+  | .error e, _ | _, .error e => throw (IO.userError s!"DestructTests.dxUnit: {e}")
   -- The preprocessing cases, each compiled in its mode (run below).
   for (name, mode, path) in [("pp-gnu", load, "tests/regalloc/pp-gnu.c"), ("pp-gnu-c17", c17, "tests/regalloc/pp-gnu.c"),
       ("pp-iso", load, "tests/regalloc/iso/pp-iso.c"), ("pp-iso-c17", c17, "tests/regalloc/iso/pp-iso.c"),
@@ -80,6 +86,17 @@ gcc -std=gnu17 -O0 -o "$work/call-ref" tests/regalloc/host/call-main.c tests/reg
 timeout 10 "$work/call" > "$work/call.out" || { echo "regalloc corpus: the allocated program failed or timed out (exit $?)" >&2; exit 1; }
 timeout 10 "$work/call-ref" > "$work/call-ref.out"
 diff -u "$work/call-ref.out" "$work/call.out"
+# SSA destruction (DestructTests.dxUnit): a back-edge swap through the
+# scratch colour, an acyclic copy whose order matters, copies on one
+# edge of a branch only and dropped self-moves; destructed directly and
+# after allocation, run against the host build of the references.
+as --fatal-warnings "$work/dx.s" -o "$work/dx.o"
+as --fatal-warnings "$work/dxra.s" -o "$work/dxra.o"
+gcc -no-pie -o "$work/dx" tests/regalloc/host/dx-main.c "$work/dx.o" "$work/dxra.o"
+gcc -std=gnu17 -O0 -o "$work/dx-ref" tests/regalloc/host/dx-main.c tests/regalloc/host/dx-ref.c
+timeout 10 "$work/dx" > "$work/dx.out" || { echo "regalloc corpus: the destructed program failed or timed out (exit $?)" >&2; exit 1; }
+timeout 10 "$work/dx-ref" > "$work/dx-ref.out"
+diff -u "$work/dx-ref.out" "$work/dx.out"
 # The preprocessing cases, each in its mode, run against the expected
 # g(), __LINE__ (the presumed line number) and use(5) = 15 + g() +
 # line(), which keeps 3x in a register across both calls (checked on
@@ -144,4 +161,4 @@ CASES
 gcc -no-pie -o "$work/cond-div" tests/regalloc/host/cond-main.c "$work/cond-div.o"
 timeout 10 "$work/cond-div" > "$work/cond-div.out" || { echo "regalloc corpus: cond-div failed or timed out (exit $?)" >&2; exit 1; }
 [ "$(cat "$work/cond-div.out")" = "42 20" ] || { echo "regalloc corpus: cond-div: expected '42 20', got '$(cat "$work/cond-div.out")'" >&2; exit 1; }
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c through lean-cc (42 20)"
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c through lean-cc (42 20)"

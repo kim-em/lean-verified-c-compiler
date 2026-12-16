@@ -224,7 +224,8 @@ theorem frontend_vla_goto_back : True := by
   trivial
 
 /-- `sizeof(int[n])`: the bound is set by a statement expression the
-frontend synthesises, the first operand of a comma (`vla_typename_stuck`). -/
+frontend synthesises, the first operand of a comma, which then runs
+(`SemTestsVla.vla_typename_runs`). -/
 theorem frontend_vla_typename : True := by
   run_tac expectOk do
     let (_, b) ← fnOf {} "f" "unsigned long f(int n) { return sizeof(int[n]); }"
@@ -244,8 +245,8 @@ theorem frontend_jump_into_vla : True := by
   trivial
 
 /-- A compound literal whose type is a VLA is a constraint violation
-(C17 6.5.2.5p1); one of pointer-to-VLA type is accepted (and stuck in
-the semantics, docs/C-SEMANTICS.md). -/
+(C17 6.5.2.5p1); one of pointer-to-VLA type is accepted (an object as
+any compound literal is, docs/C-SEMANTICS.md). -/
 theorem frontend_vla_compound_literal : True := by
   run_tac do
     expectRejected {} "int g(int n) { int *q = (int[n]){ 0 }; return q[0]; }" "expr.compound-literal-vla"

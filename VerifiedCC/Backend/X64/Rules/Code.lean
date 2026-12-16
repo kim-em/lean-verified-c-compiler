@@ -1,0 +1,202 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Backend.X64.Rules
+
+/-!
+# The baseline rules' code, and the fixed rules' lowerings
+
+docs/design/SSA.md 6.2. The code of each baseline rule is the tile that
+selection had before the rules (one per expression constructor and per
+straight-line instruction), over the holes' operands (`Operands`) and the
+match's metadata, from the scratch index `k` after the holes. The rules
+themselves, with their proofs, are in `Backend/X64/Rules/Baseline.lean`.
+
+The only change of code is the copy's numbering: a fresh scratch
+register per chunk (`copyPieces`), which `Rule.ScratchSsa` requires.
+
+The fixed lowerings (calls, terminators) are parametric in the expression
+tiler (`ETiler`): `selArgs`, `selDst`, `selEdge`.
+
+Owner: lane D.
+-/
+
+namespace VerifiedCC.Backend.X64
+
+open VerifiedCC.IR
+
+namespace Rules
+
+open Select
+
+/-- An instruction as a straight-line one (`rfl` for every instruction
+but a call). -/
+abbrev sx (i : Mx.Instr) (h : i.straight = true := by rfl) : Mx.Straight := ⟨i, h⟩
+
+/-- The type of a rule's code. -/
+abbrev Code := Match → Operands → Dest → Nat → List Mx.Straight × Out × Nat
+
+/-! ### Expressions -/
+
+/-- `.temp x` and `.const v`: the `?x` or `?c` hole's operand, with no code. -/
+def holeCode : Code := fun _ os _ k => ([], .opnd (os.opnd 0), k)
+
+/-- The null pointer: the immediate 0. -/
+def nullCode : Code := fun _ _ _ k => ([], .opnd (.imm 0), k)
+
+/-- A symbol's address: `lea` into a scratch register. -/
+def symCode : Code := fun m _ _ k =>
+  ([sx (.lea (tmpReg k) { base := .sym (m.sym 0) })], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- A slot's address: `lea` into a scratch register. -/
+def slotCode : Code := fun m _ _ k =>
+  ([sx (.lea (tmpReg k) { base := .slot (m.slot 0) })], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- An integer operator with an ALU operation, at width `w`: `?r` and `?e`. -/
+def aluCode (alu : Mx.Alu) (w : Bits) : Code := fun _ os _ k =>
+  ([sx (.alu alu w (tmpReg k) (os.reg 0) (os.opnd 1))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- Division (`op = .div`: the quotient) or remainder: `?r` and `?r`. -/
+def divCode (s : Bool) (w : Bits) (op : IntBin) : Code := fun _ os _ k =>
+  ([sx (.div s w (if op = .div then some (tmpReg k) else none) (if op = .div then none else some (tmpReg k))
+      (os.reg 0) (os.reg 1))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- A shift (arithmetic to the right for signed types): `?r` and `?e`. -/
+def shiftCode (sop : Mx.ShiftOp) (w : Bits) : Code := fun _ os _ k =>
+  ([sx (.shift sop w (tmpReg k) (os.reg 0) (os.opnd 1))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- The `Mx` instruction of a unary operator. -/
+def unInstr (op : IntUn) (w : Bits) (d a : Mx.VReg) : Mx.Instr :=
+  match op with
+  | .neg => .neg w d a
+  | .not => .not w d a
+
+theorem unInstr_straight (op : IntUn) (w : Bits) (d a : Mx.VReg) : (unInstr op w d a).straight = true := by
+  cases op <;> rfl
+
+/-- Negation and complement: `?r`. -/
+def unCode (op : IntUn) (w : Bits) : Code := fun _ os _ k =>
+  ([⟨unInstr op w (tmpReg k) (os.reg 0), unInstr_straight ..⟩], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- A comparison, fused with its test in `setcc`: `?r` and `?e`. -/
+def cmpCode (w : Bits) (c : Mx.Cond) : Code := fun _ os _ k =>
+  ([sx (.setcc w c (tmpReg k) (os.reg 0) (os.opnd 1))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- `!a`: `setcc e` against 0: `?r`. -/
+def lnotCode (w : Bits) : Code := fun _ os _ k =>
+  ([sx (.setcc w .e (tmpReg k) (os.reg 0) (.imm 0))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- A conversion from width `w` and signedness `s` to width `w'`: no code
+when narrowing (the value is the low bits), `movx` by the source's
+signedness when widening: `?e`. -/
+def convCode (w : Bits) (s : Bool) (w' : Bits) : Code := fun _ os _ k =>
+  if w'.n ≤ w.n then ([], .opnd (os.opnd 0), k)
+  else ([sx (.movx (if s then .sign else .zero) w (tmpReg k) (os.opnd 0))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-! ### Straight-line instructions -/
+
+/-- `x := e`: `?e`. -/
+def setCode (t : Sty) : Code := fun _ os d k => ([sx (.mov (Mx.width t) d.r (os.opnd 0))], .dest d.r, k)
+
+/-- `x := *p`: `?a`. -/
+def loadCode (t : Sty) : Code := fun _ os d k => ([sx (.mov (Mx.width t) d.r (.mem (os.addr 0)))], .dest d.r, k)
+
+/-- `*p := v`, and an initialisation (a store in the compiled image, see
+`FAct.instr`): `?a` and `?e`. -/
+def storeCode (t : Sty) : Code := fun _ os _ k => ([sx (.store (Mx.width t) (os.addr 0) (os.opnd 1))], .none, k)
+
+/-- `x := p + n * scale`, a 64-bit multiply and add: `?r` and `?r`. -/
+def ptrAddCode : Code := fun m os d k =>
+  ([sx (.alu .imul .b64 (tmpReg k) (os.reg 1) (.imm (BitVec.ofNat 64 (m.nat 0)))),
+    sx (.alu .add .b64 d.r (os.reg 0) (.reg (tmpReg k)))], .dest d.r, k + 1)
+
+/-- `x := p op q`, an unsigned `setcc`: `?r` and `?e`. -/
+def ptrCmpCode (op : Cmp) : Code := fun _ os d k =>
+  ([sx (.setcc .b64 (cmpCond false op) d.r (os.reg 0) (os.opnd 1))], .dest d.r, k)
+
+/-- `x := (p - q) / scale`: the exact distance `p - q` over the integers,
+divided by `scale` rounding down. With `M` all ones when `p < q`
+(unsigned) and zero otherwise, it is `((p - q) ^ M) / scale ^ M` in
+unsigned 64-bit arithmetic (`ptrDiff_math`), which never faults: `?r`
+and `?r`. -/
+def ptrDiffCode : Code := fun m os d k =>
+  let rp := os.reg 0
+  let rq := os.reg 1
+  ([sx (.alu .sub .b64 (tmpReg k) rp (.reg rq)), sx (.setcc .b64 .b (tmpReg (k + 1)) rp (.reg rq)),
+    sx (.neg .b64 (tmpReg (k + 2)) (tmpReg (k + 1))),
+    sx (.alu .xor .b64 (tmpReg (k + 3)) (tmpReg k) (.reg (tmpReg (k + 2)))),
+    sx (.mov .b64 (tmpReg (k + 4)) (.imm (BitVec.ofNat 64 (m.nat 0)))),
+    sx (.div false .b64 (some (tmpReg (k + 5))) none (tmpReg (k + 3)) (tmpReg (k + 4))),
+    sx (.alu .xor .b64 d.r (tmpReg (k + 5)) (.reg (tmpReg (k + 2))))], .dest d.r, k + 6)
+
+/-- `x := (integer) p`, a `mov` at the integer's width: `?e`. -/
+def ptrToIntCode (w : Bits) : Code := fun _ os d k => ([sx (.mov w d.r (os.opnd 0))], .dest d.r, k)
+
+/-- The `Mx` instruction of `x := (pointer) e`. -/
+def intToPtrInstr (w : Bits) (s : Bool) (d : Mx.VReg) (o : Mx.Opnd) : Mx.Instr :=
+  if w = .b64 then .mov .b64 d o else .movx (if s then .sign else .zero) w d o
+
+theorem intToPtrInstr_straight (w : Bits) (s : Bool) (d : Mx.VReg) (o : Mx.Opnd) :
+    (intToPtrInstr w s d o).straight = true := by
+  unfold intToPtrInstr; split <;> rfl
+
+/-- `x := (pointer) e`, a `movx` by the integer's signedness: `?e`. -/
+def intToPtrCode (w : Bits) (s : Bool) : Code := fun _ os d k =>
+  ([⟨intToPtrInstr w s d.r (os.opnd 0), intToPtrInstr_straight ..⟩], .dest d.r, k)
+
+/-- `x := (p != 0)`: `?r`. -/
+def ptrTruthCode : Code := fun _ os d k => ([sx (.setcc .b64 .ne d.r (os.reg 0) (.imm 0))], .dest d.r, k)
+
+/-- Copy `q` pieces of width `w` from `[rs + o]` to `[rd + o]` and up
+(`Cfg.copyPieces`), the `i`-th through the scratch register `j + i`. -/
+def copyPieces (w : Bits) (rd rs : Mx.VReg) : Nat → Nat → Nat → List Mx.Straight
+  | _, _, 0 => []
+  | o, j, q + 1 => sx (.mov w (tmpReg j) (.mem { base := .reg rs, disp := o })) ::
+      sx (.store w { base := .reg rd, disp := o } (.reg (tmpReg j))) :: copyPieces w rd rs (o + w.bytes) (j + 1) q
+
+/-- Copy `n` bytes from `[rs]` to `[rd]` in the order of the flat semantics
+(`Cfg.copyBytes`): eight bytes at a time while at least eight remain, then
+one at a time, each chunk loaded and stored before the next is loaded,
+each through a fresh scratch register from `k`. A copy of 0 bytes is a
+`mov` of `rd` into a scratch register, which changes nothing else, so
+that no instruction's code is empty. -/
+def copyTile (rd rs : Mx.VReg) (n k : Nat) : List Mx.Straight × Out × Nat :=
+  if n = 0 then ([sx (.mov .b64 (tmpReg k) (.reg rd))], .none, k + 1)
+  else (copyPieces .b64 rd rs 0 k (n / 8) ++ copyPieces .b8 rd rs (8 * (n / 8)) (k + n / 8) (n % 8), .none,
+    k + n / 8 + n % 8)
+
+/-- `*d := *s` for `n` bytes (`__builtin_memcpy`, C17 7.24.2.1): `?r` and
+`?r`. -/
+def copyCode : Code := fun m os _ k => copyTile (os.reg 0) (os.reg 1) (m.nat 0) k
+
+end Rules
+
+/-! ### The fixed lowerings' operands -/
+
+namespace Select
+
+open Rules
+
+/-- Compute a list of expressions into registers, with their widths and
+signedness. -/
+def selArgs (T : ETiler) : List AExpr → Nat → List Mx.Instr × List Mx.Arg × Nat
+  | [], k => ([], [], k)
+  | ⟨t, e⟩ :: es, k =>
+      let (ie, r, k₁) := toReg (T t e k)
+      let (is, rs, k₂) := selArgs T es k₁
+      (ie ++ is, ⟨Mx.width t, stySigned t, r⟩ :: rs, k₂)
+
+/-- The register of the destination of a call, with its width. -/
+def selDst : Option ATemp → Option (Bits × Mx.VReg)
+  | none => none
+  | some ⟨t, x⟩ => some (Mx.width t, tempReg x)
+
+/-- An edge: its arguments computed into registers first. -/
+def selEdge (T : ETiler) (e : Cfg.Edge) (k : Nat) : List Mx.Instr × Mx.Edge × Nat :=
+  let (is, rs, k') := selArgs T e.args k
+  (is, { target := e.target, args := rs.map (·.reg) }, k')
+
+end Select
+
+end VerifiedCC.Backend.X64
