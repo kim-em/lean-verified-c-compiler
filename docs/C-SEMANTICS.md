@@ -6138,13 +6138,17 @@ checked for compatibility (*Type compatibility*).
   ABI result (`OfAbiRet`), so any return from it, even a conforming null
   one, is the environment's violation (`Step.envBad`), and a function of
   the units returning one to the environment is undefined
-  (`Step.retOutUB`: no `ToAbiRet`). A call into a definition with a
-  parameter of enumerated type, by the units or by the environment, is
-  outside the domain (`EnumParams`: no binding), where C defines it;
-  enumerated values themselves cross the boundary
-  (*Enumerated types at the boundary*). The intake refuses both types,
-  so no compiled program meets it; the follow-up that gives enumerated
-  objects their rules lifts it for them (*Small constructs*).
+  (`Step.retOutUB`: no `ToAbiRet`). The intake refuses the type, so no
+  compiled program meets it.
+* Calls with enum parameters are outside the domain until enum objects
+  get an `accessOf`: a call into a definition with a parameter of
+  enumerated type, by the units (`IntEnumParam` in `CallUBGuard`) or by
+  the environment (`Step.callInUB`'s `EnumParams`), has no step, where C
+  defines it (6.9.1p10), as `BindParams` cannot store the argument.
+  Enumerated values themselves cross the boundary (*Enumerated types at
+  the boundary*). The intake refuses enumerated types, so no compiled
+  program meets it; the follow-up that gives enumerated objects their
+  rules lifts it (*Small constructs*).
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the
