@@ -3468,11 +3468,15 @@ checked for compatibility (*Type compatibility*).
   evaluation excludes, and `1 / (a[0] == a[1])` is then undefined only in
   the semantics. The intake refuses such a declaration too
   (`slice.range`, `Slice.checkReplicated`): two stores of one
-  initialiser whose values share a source position (the frontend's
-  replication of a range value; positions of distinct expressions
-  differ) are refused unless the value reads no object and has no side
-  effect (`Slice.Expr.readsNothing`: constants, addresses and operators
-  over them, so that every evaluation gives the same value). A
+  initialiser whose values have the same byte offset in the
+  preprocessed text (the frontend's replication of a range value;
+  distinct expressions differ in it even where `#line` repeats a file,
+  line and column, and two positions the frontend made up, offset 0, are
+  conservatively taken as one) are refused unless the value is built so
+  that it can read no object and have no side effect
+  (`Slice.Expr.readsNothing`: constants, addresses, the byte swap and bit
+  counts, and operators over them, so that every evaluation gives the
+  same value; a syntactic check, so `0 && i` is refused too). A
   constant range value stays in the slice.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).

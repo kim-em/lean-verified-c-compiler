@@ -104,7 +104,7 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- whose elements are written out of order.
 #guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [0].y = ++i}; return p[0].x; }" ==
   some ["slice.range"]
-#guard ids? "int f(int n) { int a[3] = {[2] = 1, [0 ... 1] = n}; return a[0]; }" == some ["slice.range"]
+#guard ids? "int f(int n) { int a[3] = {[2] = n + 1, [0 ... 1] = n}; return a[0]; }" == some ["slice.range"]
 #guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[0 ... 1] = {n, 1}}; return p[0].x; }" ==
   some ["slice.range"]
 -- A value that reads nothing (a constant expression, an address) is in,

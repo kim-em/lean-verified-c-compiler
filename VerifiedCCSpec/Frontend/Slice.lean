@@ -766,7 +766,7 @@ def replicatedAt? (steps : List InitStep) : Option SrcPos :=
 def checkReplicated (steps : Array InitStep) : Result :=
   match replicatedAt? steps.toList with
   | some pos => reject "slice.range" pos
-      "a GNU range designator's value is stored into several elements by stores that each read an object (the value, or its __range temporary), outside the slice: another initialiser's side effect may come between the reads"
+      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations read no object and have no side effect: another initialiser's side effect may come between them"
   | none => ok
 
 /-- The position of a statement's first expression, if it has one at its
