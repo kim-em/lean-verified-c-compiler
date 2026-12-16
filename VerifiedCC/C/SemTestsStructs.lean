@@ -271,7 +271,7 @@ theorem member_outside_struct_ub (r : RExpr) (m' : Mem) :
 def famComp : Composite :=
   { tag := some "fam", isUnion := false,
     members := #[{ name := some "n", type := intTy, offset := 0, align := 4 },
-      { name := some "a", type := .mk (.array intTy .flexible) {} none, offset := 4, align := 4 }],
+      { name := some "a", type := .mk (.array intTy .incomplete) {} none, offset := 4, align := 4 }],
     size := 4, align := 4, complete := true, hasFlexibleArray := true, packed := false }
 
 def famX : Ctx :=
@@ -283,9 +283,9 @@ object of 16 bytes (room for three elements) is defined: a member may
 start at the end of its structure. -/
 theorem member_fam_at_size :
     Red famX (.op (.member (ex (.var (.local "s")) (.mk (.composite 0) {} none)) 0 1)
-        (.mk (.array intTy .flexible) {} none) [.loc (.blk 0 0) []]) (ptObj 16)
+        (.mk (.array intTy .incomplete) {} none) [.loc (.blk 0 0) []]) (ptObj 16)
       (.loc (.blk 0 4) []) (ptObj 16) :=
-  .member (mb := { name := some "a", type := .mk (.array intTy .flexible) {} none, offset := 4, align := 4 })
+  .member (mb := { name := some "a", type := .mk (.array intTy .incomplete) {} none, offset := 4, align := 4 })
     (sz := 4) rfl rfl
     (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
     (.blk (k := 4) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
