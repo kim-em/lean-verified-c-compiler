@@ -248,6 +248,10 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
       | bool => exact absurd rfl hcb
       | ptr => exact absurd rfl hc
       | fnPtr => exact absurd rfl hcf
+      | flt g =>
+        refine ⟨m₁, C.fltOfBytes g ints, .flt (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
+        cases g <;> simp only [ValRel, C.fltOfBytes, ofBytes, Chunk.size, FFmt.bytes] <;>
+          apply BitVec.eq_of_toNat_eq <;> simp
       | int n s =>
         refine ⟨m₁, .int (intOfBytes s ints), .int (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
         show ofBytes (8 * n) ints = BitVec.ofInt (8 * n) (intOfBytes s ints)
@@ -308,7 +312,7 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
       ByteRel ta m bs[i] ((bytesOf w c.size)[i]'(by rw [length_bytesOf]; omega)) := by
   cases v with
   | undef =>
-    cases c <;> simp [Mem.encode] at h <;> subst h <;>
+    cases c <;> (try cases ‹FFmt›) <;> simp [Mem.encode] at h <;> subst h <;>
       exact ⟨by simp, fun i hi => by simp [ByteRel]⟩
   | int x =>
     have hv : w = BitVec.ofInt (8 * c.size) x := hv
@@ -317,6 +321,7 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
     | bool => exact absurd rfl hcb
     | ptr => simp [Mem.encode] at h
     | fnPtr => simp [Mem.encode] at h
+    | flt g => cases g <;> simp [Mem.encode] at h
     | int n s =>
       simp only [Mem.encode, Option.some.injEq] at h; subst h
       exact ⟨by simp [C.bytesOfInt, Chunk.size], fun i hi => by
@@ -324,7 +329,7 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
         rfl⟩
   | ptr q =>
     obtain ⟨t, ht, rfl⟩ := hv
-    cases c <;> simp [Mem.encode] at h
+    cases c <;> (try cases ‹FFmt›) <;> simp [Mem.encode] at h
     all_goals
       subst h
       exact ⟨by simp [Chunk.size], fun i hi => by
@@ -334,7 +339,7 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
   | mixed xs =>
     obtain ⟨hl8, hrel⟩ := hv
     have he : Mem.encode c (.mixed xs) = if xs.length = c.size then some xs else none := by
-      cases c <;> rfl
+      cases c <;> (try cases ‹FFmt›) <;> rfl
     rw [he] at h
     split at h
     · rename_i hlen
@@ -345,7 +350,23 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
           (bytesOf w c.size)[i]'(by rw [length_bytesOf]; omega) := by simp only [hlen]
       rwa [e] at this
     · cases h
-  | void => cases c <;> simp [Mem.encode] at h
+  | void => cases c <;> (try cases ‹FFmt›) <;> simp [Mem.encode] at h
+  | f32 x =>
+    have hv : w = BitVec.ofInt (8 * c.size) (x.toNat : Int) := by rw [BitVec.ofInt_natCast]; exact hv
+    subst hv
+    cases c <;> (try cases ‹FFmt›) <;> simp [Mem.encode] at h
+    subst h
+    exact ⟨by simp [C.bytesOfInt, Chunk.size, FFmt.bytes], fun i hi => by
+      simp only [List.getElem_map, ByteRel]
+      rfl⟩
+  | f64 x =>
+    have hv : w = BitVec.ofInt (8 * c.size) (x.toNat : Int) := by rw [BitVec.ofInt_natCast]; exact hv
+    subst hv
+    cases c <;> (try cases ‹FFmt›) <;> simp [Mem.encode] at h
+    subst h
+    exact ⟨by simp [C.bytesOfInt, Chunk.size, FFmt.bytes], fun i hi => by
+      simp only [List.getElem_map, ByteRel]
+      rfl⟩
 
 namespace MemInv
 

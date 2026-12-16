@@ -152,8 +152,13 @@ as part of the specification:
 - Kraken (`Kraken.X64` and `Kraken.Mem`, `Kraken.Effects`,
   `Kraken.Layout`, `Kraken.BitVec`, `Kraken.ToBytes`): the instruction
   semantics, the directives of `Object.sections` and the machine state;
-- hardwarefloat (`IEEEFloat`, `X86Float`; through Kraken's floating-point
-  instructions).
+- hardwarefloat (`IEEEFloat`, `X86Float`), in two roles: through Kraken's
+  floating-point instructions, and directly in the C semantics, whose
+  floating operations and conversions are its C view
+  (`X86Float.C.Single`/`Double`, `IEEEFloat.C.BinOp.ref`,
+  `BinPermitted`, `ConvertPermitted`, `ToDoublePermitted`:
+  `VerifiedCCSpec/C/Float.lean`), so a change to those predicates can
+  change the permitted C behaviour without changing Kraken.
 `scripts/spec-imports.sh` checks that the specification imports only
 itself, these packages and the toolchain (an allowlist of owners).
 

@@ -74,11 +74,12 @@ theorem step_unary_stuck {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty :
   | @unary _ _ _ _ xi _ _ _ _ r hk' hz =>
     rw [kindR_arith hka] at hk'; cases hk'
     cases op <;> exact h ⟨_, _, .set (v := .int r) (by simp only [Expr.eval, hx.1, IR.asInt]; exact congrArg (Option.map _) hz)⟩
+  | fneg hf => cases hka <;> simp [C.arithFltOf] at hf
 
 /-- **An integer comparison with no lowered step**: the operands are not
 both integers, and C's redex has no rule either. -/
 theorem step_cmpInt_stuck {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s}
-    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : ck ≠ .pointer) (hn : C.NodeInSlice L.target (.cmp op ck x y) ty)
+    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : C.cmpIsInt ck = true) (hn : C.NodeInSlice L.target (.cmp op ck x y) ty)
     (ha : CU L a G ρ ka m (some ⟨.int w s, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int w s, eb⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') :
     Wrongs L a (.op (.cmp op ck x y) ty [ka, kb]) m := by
@@ -88,8 +89,9 @@ theorem step_cmpInt_stuck {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : Qua
   | @cmpInt _ _ _ _ _ xi yi =>
     exact h ⟨_, _, .set (v := .int (if C.cmpNum op xi yi then 1 else 0))
       (by simp [Expr.eval, hx.1, hy.1, IR.asInt, cmpOf_op])⟩
-  | ptrEq => exact hck rfl
-  | ptrRel => exact hck rfl
+  | ptrEq => simp [C.cmpIsInt] at hck
+  | ptrRel => simp [C.cmpIsInt] at hck
+  | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
 
 /-- **A pointer comparison with no lowered step**: C's `Red.ptrEq` or
 `Red.ptrRel` would give it one. -/
@@ -110,6 +112,7 @@ theorem step_cmpPtr_stuck {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb :
     have hop' : cmpOf op = .lt ∨ cmpOf op = .gt ∨ cmpOf op = .le ∨ cmpOf op = .ge := by
       rcases hop with rfl | rfl | rfl | rfl <;> simp [cmpOf]
     exact h ⟨_, _, .ptrRel hop' hx.1 hy.1 he⟩
+  | cmpFlt hf => simp [C.cmpFltOf] at hf
 
 /-- **An integer to pointer conversion with no lowered step**: C's
 `Conv.intToPtr` would give it one. -/

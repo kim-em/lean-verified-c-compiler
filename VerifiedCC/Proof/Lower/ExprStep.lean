@@ -52,7 +52,7 @@ theorem Wrongs.of_nored {x : C.RExpr} (hs : C.RedInSlice L.target x) (hn : ¬ �
 `Conv.int`. -/
 theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} {m' : C.Mem} {T : Target} (hT : L.target = T) (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (.conv ck e) ty) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
+    (hn : C.NodeInSlice L.target (.conv ck e) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂) (hs : styOf? T (.int k₂) = some (.int w' s'))
     (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
     m' = m ∧ CU L a G ρ' (.op (.conv ck e) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by
@@ -66,8 +66,7 @@ theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
     simp only [Expr.eval, h₁] at he
     cases hred with
     | conv hc =>
-      obtain ⟨k₁, hk₁⟩ : ∃ k₁, e.ty.ty = .int k₁ := by
-        rcases hck with rfl | rfl | rfl | rfl | rfl <;> exact hn.1
+      obtain ⟨k₁, hk₁⟩ := hei
       rw [hk₁, hty] at hc
       obtain ⟨xi, rfl, rfl, rfl⟩ := conv_int_inv hck hc
       simp only [IR.asInt, Option.some.injEq] at he
@@ -82,7 +81,7 @@ theorem step_convInt {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
 integer, and C's conversion has no rule either. -/
 theorem step_convInt_stuck {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
     {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} (hck : IntConv ck)
-    (hn : C.NodeInSlice L.target (.conv ck e) ty) (hty : ty.ty = .int k₂)
+    (hn : C.NodeInSlice L.target (.conv ck e) ty) (hei : ∃ k₁, e.ty.ty = .int k₁) (hty : ty.ty = .int k₂)
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
     Wrongs L a (.op (.conv ck e) ty [k]) m := by
@@ -91,8 +90,7 @@ theorem step_convInt_stuck {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C
     rintro ⟨r', m', hred⟩
     cases hred with
     | conv hc =>
-      obtain ⟨k₁, hk₁⟩ : ∃ k₁, e.ty.ty = .int k₁ := by
-        rcases hck with rfl | rfl | rfl | rfl | rfl <;> exact hn.1
+      obtain ⟨k₁, hk₁⟩ := hei
       rw [hk₁, hty] at hc
       obtain ⟨xi, rfl, -, -⟩ := conv_int_inv hck hc
       exact h ⟨_, _, .set (v := .int (convTo w' s' xi)) (by simp [Expr.eval, hx.1, IR.asInt])⟩
@@ -157,6 +155,7 @@ theorem step_arith {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualTy
       subst he
       refine ⟨rfl, _, _, rfl, by rw [eval_temp_set], ?_⟩
       rw [h₂]; exact TyOK.int (arithR_fits har h₁ hx.2 hy.2 hi)
+    | farith hf => cases har <;> (cases hka <;> simp [C.arithFltOf] at hf)
 
 /-- Integer arithmetic with no lowered step: C's redex has none either. -/
 theorem step_arith_stuck {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
@@ -174,6 +173,7 @@ theorem step_arith_stuck {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : 
     rw [kindR_arith hka] at hk; cases hk
     rw [hi] at h₃
     exact h ⟨_, _, .set h₃⟩
+  | farith hf => cases har <;> (cases hka <;> simp [C.arithFltOf] at hf)
 
 end
 
