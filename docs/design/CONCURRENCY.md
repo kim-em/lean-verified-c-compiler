@@ -321,12 +321,18 @@ anyway; section 5.3 and 7.2 give the argument.
    strengthening, and it restricts only the compiler: it must not widen
    a character store into its neighbours, which x86-64's byte stores
    make easy and 7.3 already forbids (no invented stores). Bit-fields
-   are the exception the machine does handle, by R9. This is the same
-   notion of "the same location" as the sequential semantics' `Touch.Same`
-   after PR #167: byte ranges that overlap in one block, so overlapping
-   union members and a complex object with its parts conflict, as they
-   do for unsequenced accesses. Tests (8) cover
-   both cases. The alternative, per-object locations from effective
+   are the exception the machine does handle, by R9. **This is the
+   concurrency model's own notion of conflict, not the sequential
+   `Touch.Same`**: two accesses conflict when their byte ranges overlap
+   in one block. `Touch.Same` (unsequenced accesses, 6.5p2) is narrower:
+   the same offset and size, or a byte access inside the other's range,
+   plus the whole-complex-object case `Touch.cplx`. So a 4-byte and an
+   8-byte member of a union, written by two threads without
+   synchronisation, race here, while the same two writes unsequenced in
+   one thread are not "the same location" for `Touch.Same`. The two
+   notions answer different questions (5.1.2.4p4 and 6.5p2) and are
+   kept separate; the race check does not use `Touch.Same`. Tests (8)
+   cover both cases, and the overlapping union members. The alternative, per-object locations from effective
    types, is decision D12.
 12. **`atomic_init` is a relaxed atomic store (strengthening).**
    7.17.2.2p3: initialisation "does not avoid data races; concurrent
@@ -380,7 +386,44 @@ anyway; section 5.3 and 7.2 give the argument.
    undefined. A driver-level test checks that a runtime relaxed fence
    becomes a `seq_cst` fence in the AST, with the `seq_cst` litmus
    expectation, and that a runtime-acquire flag clear is accepted as a
-   `seq_cst` clear.
+   `seq_cst` clear. The same holds for a runtime `memory_order_consume`
+   clear, which 7.17.8.2p2 forbids too ("shall not be
+   `memory_order_acquire`, `memory_order_consume`, nor
+   `memory_order_acq_rel`"), while the frontend rejects the constant
+   forms as C17 requires; a test checks both forms.
+   **The order expression's own read is dropped too.** `memOrderOf`
+   keeps a runtime order expression only if it has side effects
+   (`hasSideEffects`), so in `atomic_thread_fence(o)` the ordinary read
+   of the variable `o` is not in the AST. Dropping a read finds fewer
+   races (another thread writing `o` without synchronisation does not
+   race with the fence) and removes a read of an indeterminate `o`, so
+   it is again more defined than C17 and restricts only the compiler,
+   which never reads `o`. A driver test runs that fence while another
+   thread writes `o`, and checks that the machine finds no race.
+15. **The lock-free query's argument is not evaluated (restriction).**
+   `atomic_is_lock_free(p++)` (7.17.5.1) is folded to a constant when
+   the answer is known (`lockFreeQuery`), and the folded form does not
+   evaluate `p++`, as GCC's builtin does not either. 7.1.4p1 asks a
+   library function implemented as a macro to evaluate each argument
+   exactly once, so a program that relies on the side effect gets a
+   different meaning from the frontend. The semantics sees the AST, so
+   the theorems cannot notice: this is a frontend departure, recorded in
+   `docs/TRUST.md`, and a program whose query argument has side effects
+   is outside the fragment. A driver test pins today's behaviour (`p`
+   is unchanged after the query), so a frontend change shows.
+16. **`atomic_fetch_add` and `atomic_fetch_sub` on an atomic pointer add
+   bytes (implementation choice).** 7.17.7.5p1 makes these operations
+   "applicable to an object of any atomic integer type"; p3 mentions
+   address types ("the result may be an undefined address") and NOTE
+   p5 likens them to `+=`, which scales by the pointee's size. GCC 11's
+   `<stdatomic.h>` expands `atomic_fetch_add` to `__atomic_fetch_add`,
+   which the frontend lowers, as GCC documents, as an addition of bytes
+   (`.ptrAdd 1`); only Clang's `__c11_atomic_fetch_add` scales. So
+   `atomic_fetch_add(&p, 1)` on an `_Atomic(int *)` advances `p` by one
+   byte. The design keeps GCC's meaning, as the profile's choice for a
+   case C17 does not define clearly, and records it in
+   `docs/PROFILE.md` (PR C1). A driver test checks that the AST adds one
+   byte, and a source-level test the value read back.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -676,6 +719,19 @@ The contracts use them like this:
   objects at one address never race with each other, and the channel
   supplies the edges that 7.22.3p2 gives to *other* memory.
 
+  **`realloc(p, 0)`** is implementation-defined (7.22.3p1 for a zero
+  size; 7.22.3.5p3: "If size is zero and memory for the new object is
+  not allocated, it is implementation-defined whether the old object is
+  deallocated"). glibc returns a null pointer and frees `p`. The
+  contract does exactly that: the end of the old block's lifetime and
+  `syncRel` on every byte of the old region, with no `syncAcq`, no
+  `readRep` and no `writeRep`, and the result is null. A test calls
+  `realloc(p, 0)`, checks the null result, and then has another thread
+  obtain the region from `malloc` and write it without a race; a second
+  test checks that a later access through `p` is a use after its
+  lifetime (`wrong`). This goes into `docs/PROFILE.md` with the other
+  implementation-defined choices (PR C1).
+
 POSIX's synchronisation rules for the `pthread_*` functions are not a
 recorded source. Their contracts are written to match the C17 text for
 the `thrd_*` and `mtx_*` functions, which glibc implements with the
@@ -717,7 +773,17 @@ thread is started". So:
   block. A test overflows `strtol` before the first `errno` access and
   checks that the first read sees `ERANGE`. A test has two threads each set and
   read `errno` through `__errno_location`, and checks they see their own
-  values;
+  values. **Once the slot is shared, the library's writes to it have
+  origin `prog`**: `errno` is the program's object (7.5p2: a modifiable
+  lvalue with thread storage duration, "set to a positive error number
+  by several library functions"), and a call that sets it acts on the
+  program's object on the program's behalf, as with an argument
+  buffer (2.6). So if thread A publishes `&errno` and thread B reads it
+  without synchronisation while A's `strtol` overflows, the race is the
+  program's (`wrong`), not the environment's. A test runs that program
+  and expects `wrong`; with a release/acquire hand-off after the call it
+  expects `ERANGE` and no race. Writes before the slot is shared are
+  bookkeeping of the library-owned part (2.4) and race with nothing;
 - a use of a thread-local name resolves through the current thread's
   map (`Linked.resolveIn`, from the TLS PR; section 4.3 says how
   milestone 10 completes it);
@@ -895,18 +961,41 @@ inline weak operation. The call's `extRet` must return `ok` (7.17.7.4p8: the
 result of the comparison), which `Contract.allowed` checks against the
 operation in the trace. A test makes the comparison fail and checks
 that no response reporting success is allowed. **Which buffers are
-read depends on the path**, as the pinned binary shows (5.2): for an
-object of exactly 1, 2, 4, 8 or 16 bytes, the helper loads `*pd` before
-the locked instruction, whatever the outcome; for a partial word (a
-3-byte object in an aligned 4-byte word), it compares a snapshot of
-the word with `*pe` first and reads `*pd` only if the snapshot
-matched, and it can then still fail after a retry, with `*pd` read;
+read depends on the path**, and the path is the helper's dispatch on
+size **and address**, as the pinned binary shows (5.2), not the size
+alone: the **exact-width path** is taken when `n` is 1, 2, 4, 8 or 16
+and `a` is a multiple of `n`; the **partial-word path** when the object
+lies inside one aligned word of 2, 4 or 8 bytes but is not naturally
+aligned for its size (a 3-byte object in an aligned 4-byte word, and
+also a 4-byte object at offset 1 of an aligned 8-byte word); the
+**lock path** otherwise (the placements of 1.2.13 are undefined). On
+the exact-width path the helper loads `*pd` before the locked
+instruction, whatever the outcome; on the partial-word path it
+compares a snapshot of the word with `*pe` first and reads `*pd` only
+if the snapshot matched, and it can then still fail, with `*pd` read;
 on the lock path it compares first and reads `*pd` only on success.
-The contract allows exactly these access sequences for the
-placement's path, and the source takes the one the execution takes.
+The contract classifies the placement by this dispatch, allows
+exactly that path's access sequences, and the source takes the one
+the execution takes. **A matched-then-failed partial-word call
+observes the object twice.** Its operation list is performed in one
+environment step, so no other thread's store can come between the
+snapshot and the locked instruction in the source. The list therefore
+carries the snapshot as its own observation: an `aload a n bs
+relaxed` that reads an entry of `a`'s history equal to `*pe`, then
+the `*pd` read, then the failing `acas`, whose failure read chooses a
+**later** entry of the same history that differs (coherence, 3.4,
+allows both, since the acting thread has not seen the later entry).
+The contract rejects a `*pd` read on a failure without such a matching
+earlier observation. The target's interfering store, which in fact
+came between the two, is ordered before the call in the source; the
+C4e simulation supplies that reordering, as for any relaxed read of
+an older entry. The relaxed snapshot adds no happens-before edge, and
+on the target it is the helper's plain load of the word (5.2).
 Regressions cover the partial word's immediate mismatch (no `*pd`
-read) and its matched-then-failed retry (a `*pd` read and a failure),
-and the lock path's mismatch. On success it writes the `*pd` register as
+read), its matched-then-failed retry (a snapshot, a `*pd` read and a
+failure, with the two entries), a misaligned mismatch on a 4-byte
+object at offset 1 of an 8-byte word (the partial-word path, so no
+`*pd` read), and the lock path's mismatch. On success it writes the `*pd` register as
 an RMW with order `s`. On failure it reads with order `f` and writes
 the entry's bytes to `*pe` with `writeRep`. Copy registers are
 numbered, so reading `*pd` does not overwrite the saved `*pe`. A test
@@ -2322,10 +2411,21 @@ sizes other than 1, 2, 4, 8 and 16 the runtime does not meet
 returns its address-sensitive answer. That is a documented departure
 of the environment, recorded in `docs/TRUST.md`, and a program that
 relies on C17's consistency for such a type is outside what the
-runtime gives. For the sizes 1, 2, 4, 8 and 16 the answer depends on
-the type alone. A test queries two elements of that array (offsets 0
-and 15) and expects the runtime's two answers, and another queries an
-`_Atomic int` twice. Without it,
+runtime gives. **For the sizes 1, 2, 4, 8 and 16 the answer is
+consistent for C17's objects, not for every address**: GCC raises the
+alignment of an `_Atomic` type of those sizes to its size, so every
+object of such a type is naturally aligned and every query on it gets
+the same answer, as 7.17.5.1p3 requires. The raw GNU builtin on a
+pointer that is not naturally aligned is still address-sensitive: for
+width 4, the pinned runtime answers true at offset 1 of an aligned
+8-byte word (inside one aligned word, the word path) and false at
+offset 7 (across the word, the lock path). Such a pointer cannot point
+to an `_Atomic int` (6.3.2.3p7), so this is a GNU contract outside
+C17, and the contract returns the runtime's answer there too. Tests
+query two elements of that array (offsets 0 and 15) and expect the
+runtime's two answers, query an `_Atomic int` twice, and call
+`__atomic_is_lock_free(4, p)` with `p` at offsets 1 and 7 of an
+aligned buffer, expecting true and false. Without it,
 `E` could give those entry points `Contract.any`.
 
 **`Tso.MainTls L s₀`** is the initial thread's counterpart of the
@@ -2538,6 +2638,13 @@ simulation proof, not of a particular pass:
   branch make a forbidden-outcome test pass. Running out of the bounds
   is reported as such, and is never read as "forbidden".
 - **The axiomatic transcription and the soundness theorem** (3.1, PR C4e).
+- **Fixed-schedule `seq_cst` frontier tests** (3.6): thread A does a
+  relaxed `x = 1` and then a `seq_cst` fence; thread B, scheduled after
+  A's fence, does a `seq_cst` store `x = 2`; a load after joining both
+  threads must read 2, never 1 (7.17.3p11: a modification after the
+  fence in S is later in the modification order than a store sequenced
+  before it). The test fixes the schedule and checks that the machine
+  inserts B's store after A's entry, the bound `scF` gives.
 - **Litmus tests of the TSO model**: the SDM's own examples in its
   *Memory Ordering* section, each with its stated allowed and forbidden
   outcomes, checked by the same kind of enumeration (PR C5b).
@@ -2674,12 +2781,16 @@ each one costs, the recommendation, and where the document argues it.
   frontier; `seq_cst` fences order relaxed accesses too; the operators
   on `_Atomic` objects are sequenced like calls (from the atomics PR);
   races are found per byte; `atomic_init` is a relaxed store; runtime
-  orders that the frontend makes `seq_cst`. The restrictions are:
+  orders that the frontend makes `seq_cst`, and the read of a runtime
+  order variable that it drops. The implementation choice is that
+  `atomic_fetch_add` on an atomic pointer adds bytes, as GCC does. The
+  restrictions are:
   mixed-size atomics are undefined, compare-exchange on a read-only
   object is undefined, `atexit` handlers run without the last thread's
   TLS, the end of a lifetime counts as a conflicting access, and
   `libatomic` placements whose operations take mixed paths are
-  unsupported. Each strengthening defines more than C17 and binds only
+  unsupported, and a lock-free query whose argument has side effects
+  is outside the fragment. Each strengthening defines more than C17 and binds only
   the compiler, which x86 and the mapping of 7.1 meet. Each restriction
   refuses programs C17 defines.
   (a) Accept all of them.
@@ -2688,7 +2799,7 @@ each one costs, the recommendation, and where the document argues it.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Recommended: (a).* Section 1.2 (items 1–14).
+  *Recommended: (a).* Section 1.2 (items 1–16).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
@@ -2787,9 +2898,10 @@ each one costs, the recommendation, and where the document argues it.
 - **D12. At what granularity are data races detected?**
   (a) Per byte, with bit-field runs as one location (R9). This is a
   strengthening, since writes to different bytes of one `int` through
-  character pointers do not race. It is the same notion as the
-  sequential `Touch.Same` (byte ranges that overlap), needs no effective
-  types, and x86 has byte stores.
+  character pointers do not race. Two accesses conflict when their
+  byte ranges overlap, a notion of the concurrency model's own (it is
+  not the sequential `Touch.Same`, which is narrower). It needs no
+  effective types, and x86 has byte stores.
   (b) C17's memory locations per scalar object (3.14). That needs
   effective types (6.5p6) in `Mem`, which the semantics does not
   model.
