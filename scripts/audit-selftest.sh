@@ -8,7 +8,7 @@ trap 'rm -f "$probe"; rm -rf .lake/build/lib/lean/VerifiedCC/AuditProbe.* .lake/
 status=0
 check() { # description, lean source, expected message
   printf '%s\n' "$2" > "$probe"
-  lake build VerifiedCC.AuditProbe >/dev/null 2>&1 || { echo "selftest: probe '$1' did not build"; status=1; return; }
+  LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.AuditProbe >/dev/null 2>&1 || { echo "selftest: probe '$1' did not build"; status=1; return; }
   if out=$(lake env lean --run scripts/Audit.lean VerifiedCC VerifiedCC.AuditProbe 2>&1); then
     echo "FAIL audit missed: $1"; status=1
   elif grep -q "$3" <<<"$out"; then echo "PASS audit catches: $1"
