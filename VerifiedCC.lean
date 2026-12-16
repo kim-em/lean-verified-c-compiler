@@ -13,6 +13,8 @@ import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
+import VerifiedCC.C.SemTestsMainArgv
+import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof

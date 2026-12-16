@@ -470,8 +470,8 @@ theorem problem_eq_none (progs : List Program) :
     cases c <;> simp [coreProblem_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
-main(void)` (or `int main()`), the form `C.MainDef` boots and
-`Open.mainEntry` calls: the freestanding startup (`Driver.startupAsm`)
+main(void)` (or `int main()`), the form `Open.mainEntry` calls (of the
+two `C.MainDef` boots): the freestanding startup (`Driver.startupAsm`)
 calls the global `main` with no arguments, so a `main(int argc, char
 **argv)` would read whatever the argument registers hold (PR 21's fifth
 review). The definition must be one of the units compiled here, with
