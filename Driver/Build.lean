@@ -181,16 +181,21 @@ def langFlag : Lang → String
 /-- The target ISA of every host preprocessing and assembly step: baseline
 x86-64 (docs/PROFILE.md, *CPU features*), whatever the host gcc's own
 default `-march` is, so that predefined feature macros (`__SSE4_2__`, …)
-describe what this compiler targets. A user's `-mtune=` comes later and
-wins; any other `-march=` is rejected by the parser. -/
-def hostBaseline : Array String := #["-march=x86-64", "-mtune=generic"]
+describe what this compiler targets; and the code model lean-cc follows,
+the host gcc's default as `main` read it (`Options.hostPie`: `-fPIE` or
+`-fno-PIE`, which on such a host are its default), so that `__pie__`,
+`__PIE__`, `__pic__` and `__PIC__` agree with the frontend's
+(`Frontend.pieMacros`). A user's `-mtune=`, `-fpie` or `-fno-pie` comes
+later and wins; any other `-march=` is rejected by the parser. -/
+def hostBaseline (o : Options) : Array String :=
+  #["-march=x86-64", "-mtune=generic", if o.hostPie then "-fPIE" else "-fno-PIE"]
 
 /-- The user's arguments of every host preprocessing step. -/
 def cppUser (o : Options) : Array String :=
   o.cppFlags ++ o.cppArgs ++ o.depArgs ++ (match o.std with | some s => #[s!"-std={s}"] | none => #[])
 
 /-- Arguments common to every host preprocessing step. -/
-def cppCommon (o : Options) : Array String := hostBaseline ++ cppUser o
+def cppCommon (o : Options) : Array String := hostBaseline o ++ cppUser o
 
 /-- How C input is preprocessed: given the options, the input and the
 extra arguments of this step (output, dependency-file names, `-E` output
@@ -200,7 +205,7 @@ abbrev CppCommand := Options → Input → Array String → String × Array Stri
 /-- The host `gcc` as the C preprocessor; for C, with the frontend's
 profile macros (`profileCppArgs`). -/
 def hostCpp : CppCommand := fun o i extra =>
-  ("gcc", #["-E"] ++ hostBaseline ++ (if i.lang == .c then profileCppArgs else #[]) ++ cppUser o ++ extra ++
+  ("gcc", #["-E"] ++ hostBaseline o ++ (if i.lang == .c then profileCppArgs else #[]) ++ cppUser o ++ extra ++
     #["-x", langFlag i.lang, i.path])
 
 /-- One step of a build. -/
@@ -607,6 +612,20 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
         if let some f := d.resolve fun _ => isDir then ws := ws ++ [f]
   return some (ws, runsCpp)
 
+/-- **Whether the host gcc links a PIE by default** (`--enable-default-pie`,
+as on Debian, Ubuntu and Arch; not on Amazon Linux or RHEL): its link
+command for a C file given neither `-pie` nor `-no-pie`, as it plans it
+(`gcc -###`, which runs nothing), passes `-pie` to the linker. The link
+command is the last one gcc prints. -/
+def hostPieDefault : IO Bool := do
+  let out ← IO.Process.output { cmd := "gcc", args := #["-###", "-x", "c", "/dev/null", "-o", "/dev/null"] }
+  if out.exitCode != 0 then
+    die s!"lean-cc: cannot read the host gcc's code-model default (gcc -### failed: {(out.stderr.splitOn "\n").head!})"
+  let cmds := (out.stderr.splitOn "\n").filter (·.startsWith " ")
+  let some link := cmds.getLast?
+    | die "lean-cc: cannot read the host gcc's code-model default (gcc -### printed no command)"
+  return (splitResponse link).contains "-pie"
+
 /-- The plans `gccWrites` found in this invocation, by the arguments of
 the step: each `gcc -###` plan is asked for once (PR 61's fifth review:
 the alias checks ask for the same steps' plans several times, and each
@@ -750,7 +769,7 @@ baseline, the macro- and diagnostic-affecting flags, the preprocessor
 arguments (the words forwarded with `-Wp,`/`-Xpreprocessor` but their
 dependency options) and the dialect. -/
 def cppReadArgs (o : Options) : Array String :=
-  hostBaseline ++ o.cppFlags ++ direct o.cppArgs.toList ++
+  hostBaseline o ++ o.cppFlags ++ direct o.cppArgs.toList ++
     ((cppFwdArgs o).filter (fun a => !depOptionNames.contains (a.name?.getD ""))).toArray.flatMap
       (fun a => a.words.toArray.flatMap (#["-Xpreprocessor", ·])) ++
     (match o.std with | some s => #[s!"-std={s}"] | none => #[])
@@ -823,7 +842,7 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List Str
       runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ #["-w", "-x", langFlag i.lang, i.path, "-o", src])
     let d := tmp ++ s!"/reads{n}.ad"
     let dir := ((System.FilePath.mk i.path).parent.map (·.toString)).getD "."
-    runPrePass s!"assembling '{i.path}'" (#["-c"] ++ toolSelection o ++ hostBaseline ++ asReadWords o ++
+    runPrePass s!"assembling '{i.path}'" (#["-c"] ++ toolSelection o ++ hostBaseline o ++ asReadWords o ++
       #["-Xassembler", "-I", "-Xassembler", if dir.isEmpty then "." else dir,
         "-Xassembler", "--MD", "-Xassembler", d, "-x", "assembler", src, "-o", tmp ++ s!"/reads{n}.o"])
     reads := reads ++ (makePrereqs (← IO.FS.readFile d)).filter (· != src)
@@ -1766,22 +1785,24 @@ def freestandingLink (o : Options) (start : String) : Options :=
   { o with items := (freestandingArgs start).map LinkItem.arg ++ o.items }
 
 /-- The link arguments the driver adds in front of the user's for any
-other link of C compiled here (a link with the host C library): a non-PIE
-executable, with every dynamic symbol bound at load time (`-z now`, no
-lazy binding) and the relocations kept (`--emit-relocs`), the
-executables the linked-image check reads (`CheckImage.dynLinkFlags`,
-the one place these flags are set; docs/design/LINKING.md, *Dynamically
-linked executables*). The user's own arguments come later and win: a
-`-pie`, `-static` or `-z lazy` of theirs is outside the check's scope
-(`uncheckedReason`). -/
-def hostLinkArgs : Array String :=
-  CheckImage.dynLinkFlags.toArray
+other link of C compiled here (a link with the host C library): a
+position-independent executable (`-pie`) if the host gcc links one by
+default, else a non-PIE (`-no-pie`), as gcc would (`Options.hostPie`;
+docs/design/CODE-MODELS.md, section 6), with every dynamic symbol bound at load time (`-z now`, no lazy binding)
+and the relocations kept (`--emit-relocs`), the executables the
+linked-image check reads (`CheckImage.dynLinkFlags`, the one place these
+flags are set; docs/design/LINKING.md, *Dynamically linked
+executables*). The user's own arguments come later and win: a `-pie` or
+`-no-pie` of theirs selects the other kind, which the check reads too; a
+`-static` or `-z lazy` is outside the check's scope (`uncheckedReason`). -/
+def hostLinkArgs (o : Options) : Array String :=
+  #[if o.hostPie then "-pie" else "-no-pie"] ++ CheckImage.dynLinkFlags.toArray
 
 /-- The options of a link of C compiled here with the host C library:
 `hostLinkArgs` before the user's link items (as link arguments, not
 inputs). -/
 def hostLink (o : Options) : Options :=
-  { o with items := hostLinkArgs.map LinkItem.arg ++ o.items }
+  { o with items := (hostLinkArgs o).map LinkItem.arg ++ o.items }
 
 /-- The `-z` keywords of the user's link items: the operands of the
 driver's `-z KEYWORD` (`driverLinkArgs`), then those the linker reads
@@ -1820,22 +1841,22 @@ def effectiveLazy (items : Array LinkItem) : Bool :=
   (zKeywords items).foldl (fun acc k => if k == "lazy" then true else if k == "now" then false else acc) false
 
 /-- Why a link of C compiled here with the host C library is outside the
-linked-image check's scope, as the user asked for: a position-independent
-executable (`-pie`), a static glibc (`-static`: IFUNC, TLS and IRELATIVE
-relocations the reader refuses) or lazy binding (`-z lazy`). Each is
-decided on the effective options of the link the driver runs (`hostLink`:
-the driver's own flags first, then the user's, in link order;
-`effectivePie`, `effectiveLazy`), so that a later `-no-pie` or `-z now`
-of the user's, which makes the image one the check reads, is checked.
-(`-static` has no negation in GCC: given anywhere, it holds.) Every other
+linked-image check's scope, as the user asked for: a static glibc
+(`-static`: IFUNC, TLS and IRELATIVE relocations the reader refuses;
+GCC's `-static` also overrides `-pie`) or lazy binding (`-z lazy`). Each
+is decided on the effective options of the link the driver runs
+(`hostLink`: the driver's own flags first, then the user's, in link
+order; `effectiveLazy`), so that a later `-z now` of the user's, which
+makes the image one the check reads, is checked. (`-static` has no
+negation in GCC: given anywhere, it holds.) A PIE and a non-PIE
+(`-pie`, `-no-pie`, whichever is last) are both checked. Every other
 such link is checked (docs/TRUST.md, *The linked-image check in the
-driver*). Were one missed, the check itself refuses the image (a PIE is
-`ET_DYN`, lazy binding and a static glibc's relocations are reader
-errors), so the build fails rather than passing unchecked. -/
+driver*). Were one missed, the check itself refuses the image (lazy
+binding and a static glibc's relocations are reader errors), so the
+build fails rather than passing unchecked. -/
 def uncheckedReason (o : Options) : Option String :=
   let items := (hostLink o).items
-  if effectivePie items == some true then some "-pie links a position-independent executable"
-  else if hasDriverFlag items "-static" then some "-static links the host C library statically"
+  if hasDriverFlag items "-static" then some "-static links the host C library statically"
   else if effectiveLazy items then some "-z lazy binds the C library's functions lazily"
   else none
 

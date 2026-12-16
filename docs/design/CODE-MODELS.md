@@ -434,10 +434,7 @@ The non-PIE check is the case where the file is `ET_EXEC` and only
 
 ## 6. The driver
 
-Status: pending (PR 3). Until then the driver links `-no-pie` and
-leaves an explicit `-pie` link unchecked; a PIE is checked by hand,
-with `lean-cc --check-image` (section 7). This section is the design
-PR 3 implements.
+Status: implemented (PR 3).
 
 GCC's own default depends on how it was configured: Ubuntu's gcc, which
 the CI runs, links PIE by default (`--enable-default-pie`), and this
@@ -511,9 +508,11 @@ Each implementation PR links with GCC's toolchain and runs the result:
   (`dataByteAt`), and the four rules on hand-built models. The transfer,
   `checkFile_nil_at`, is a theorem (`Target/PieTransfer.lean`), checked
   by the kernel rather than evaluated;
-* `tests/run.sh` (pending, PR 3): the two-unit fixtures linked by the
-  driver by default (the host gcc's: PIE or not) and with the other of
-  `-pie` and `-no-pie`, and run. The three combinations with at
+* `tests/run.sh`: the two-unit fixtures linked by the driver by default
+  (the host gcc's kind) and with the opposite flag, both checked, and
+  run. A gcc wrapper first on `PATH` fakes each default in the plan the
+  driver reads (`gcc -###`), and the macros, the host preprocessor's and
+  the frontend's, and the checked link follow it both ways. The three combinations with at
   least one lean-cc unit are linked under `-fvcc-require-image-check`.
   The all-gcc executable is the output reference: it has no unit for
   the check, so the driver refuses that link under the flag
@@ -533,8 +532,8 @@ Each implementation PR links with GCC's toolchain and runs the result:
    docs/TRUST.md's loader facts (section 3), and the check's four rules
    with `checkFile_nil_at` (section 5), with the `tests/link-image.sh`
    fixtures and one mutant per new rule.
-3. The driver (section 6): the host gcc's default (PIE or not), `-pie`
-   and `-no-pie` both checked, the macros, and docs/DRIVER.md.
+3. The driver (section 6): the host gcc's code-model default, `-pie`
+   and `-no-pie`, the macros, the checked PIE link, and docs/DRIVER.md.
 
 PIC shared libraries (`-fpic`, `-shared`: the GOT for every preemptible
 symbol, interposition, `@PLT` calls between our own units' global
@@ -546,14 +545,14 @@ landed, and reported before any implementation.
 Taken for milestone 6 (the coordinator, on #169), with what each leaves
 open:
 
-1. **The driver's code model is to be the host gcc's default** (PR 3,
-   pending), "as GCC does": a hosted link becomes `-pie` where gcc links
-   PIEs by default and `-no-pie` elsewhere, as on this host, then
-   `-Wl,-z,now -Wl,--emit-relocs`, and a user's `-pie` or `-no-pie`
-   selects the other kind, both checked. Until then the driver links
-   `-no-pie` and leaves an explicit `-pie` link unchecked; this PR adds
-   only the check, run by hand with `lean-cc --check-image` (section 7).
-   Freestanding links stay static and non-PIE (section 6).
+1. **The driver's code model is the host gcc's default** (decided on
+   PR 3, refining the first decision, "PIE by default, as GCC does").
+   This host's gcc does not default to PIE, and a fixed PIE default
+   broke plain `gcc -c` objects there. A hosted link is `-pie` on a
+   PIE-default host and `-no-pie` elsewhere, then `-Wl,-z,now
+   -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the other
+   kind, and both kinds are checked. Freestanding links stay static and
+   non-PIE (section 6).
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes
    from a copy relocation (section 2). The resulting refusals are

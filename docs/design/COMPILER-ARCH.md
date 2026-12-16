@@ -551,11 +551,12 @@ asm library's decoder on our code. `check_initMem` and the code checks
 discharge the parts of `LinkLoaded` that are about the image's bytes;
 what remains (the loader maps the sections as `RawImage.dataByte` says,
 the stack and guard) is in `docs/TRUST.md`. A link with the host C
-library is linked non-PIE with eager binding (`-no-pie -Wl,-z,now
--Wl,--emit-relocs`, `Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`)
+library is linked with eager binding, a PIE or not as the host gcc's
+default is (`-pie` or `-no-pie`, then `-Wl,-z,now -Wl,--emit-relocs`,
+`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`; docs/design/CODE-MODELS.md)
 and checked by the dynamic reader (lane D; the dynamic loader's
-assumptions are in `docs/TRUST.md`). Only the user's `-pie`, `-static`
-or `-z lazy` puts a link outside the check: the driver notes on standard
+assumptions are in `docs/TRUST.md`). Only the user's `-static` or
+`-z lazy` puts a link outside the check: the driver notes on standard
 error that the check was not run, or refuses the link under
 `-fvcc-require-image-check` (a temporary deviation from PLAN.md,
 *Testing* item 6, recorded in `docs/TRUST.md`). The placeholder backend

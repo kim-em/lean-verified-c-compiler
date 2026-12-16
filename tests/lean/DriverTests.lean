@@ -324,8 +324,8 @@ theorem link_refusals : True := by
   run_tac expectEq ((linkRef ["-fvcc-require-image-check", "a.c"]).isSome,
     (linkRef ["-fvcc-require-image-check", "-nostdlib", "a.c"]).isSome) (false, false)
   run_tac expectEq (["-pie", "-static", "-Wl,-z,lazy"].map (fun a =>
-    (linkRef ["-fvcc-require-image-check", a, "a.c"]).isSome)) [true, true, true]
-  run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [true, true, true, true, false, true, false, false, false]
+    (linkRef ["-fvcc-require-image-check", a, "a.c"]).isSome)) [false, true, true]
+  run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [false, true, true, true, false, true, false, false, false]
   run_tac expectEq ((linkRef ["-nostdlib", "-pie", "a.c"]).isSome, (linkRef ["a.c"]).isSome,
     (linkRef ["a.o"]).isSome) (true, false, false)
   trivial
@@ -357,17 +357,19 @@ theorem object_only_links : True := by
   trivial
 
 /-- The effective link options decide (`uncheckedReason`, PR 21's fourth
-review): the last of `-pie` and `-no-pie` wins, and the last of the
-linker's `-z lazy` and `-z now`; `-static` holds wherever it is. A
+review): the last of the linker's `-z lazy` and `-z now` wins, and
+`-static` holds wherever it is; a PIE and a non-PIE (the last of `-pie`
+and `-no-pie`) are both checked (milestone 6), but `-pie` stays refused
+for a freestanding link. A
 partial link (`-r`) is neither refused nor checked (`isPartialLink`). -/
 def effectiveCases : List (List String) :=
   [["-pie", "-no-pie"], ["-no-pie", "-pie"], ["-Wl,-z,lazy,-z,now"], ["-Wl,-z,now", "-Wl,-z,lazy"],
    ["-Wl,-z,lazy", "-Xlinker", "-z", "-Xlinker", "now"], ["-static", "-no-pie"], ["-no-pie", "-static"]]
 
 theorem effective_link_options : True := by
-  run_tac expectEq (effectiveCases.map (fun a => unchecked (a ++ ["a.c"]))) [false, true, false, true, false, true, true]
+  run_tac expectEq (effectiveCases.map (fun a => unchecked (a ++ ["a.c"]))) [false, false, false, true, false, true, true]
   run_tac expectEq (["-pie", "-no-pie"].map (fun a =>
-    (linkRef ["-fvcc-require-image-check", "-pie", a, "a.c"]).isSome)) [true, false]
+    (linkRef ["-fvcc-require-image-check", "-pie", a, "a.c"]).isSome)) [false, false]
   run_tac expectEq ((linkRef ["-nostdlib", "-pie", "-no-pie", "a.c"]).isSome,
     (linkRef ["-nostdlib", "-no-pie", "-pie", "a.c"]).isSome) (false, true)
   run_tac expectEq ((linkRef ["-fvcc-require-image-check", "-r", "-pie", "a.c"]).isSome,
@@ -407,16 +409,19 @@ theorem freestanding_main : True := by
   trivial
 
 /-- The link of C compiled here with the host C library (`hostLink`): a
-non-PIE executable with eager binding and its relocations kept, the
-driver's arguments before the user's so that the user's (`-pie`,
+PIE if the host gcc links one by default (`Options.hostPie`), else a
+non-PIE, with eager binding and its relocations kept, the driver's
+arguments before the user's so that the user's (`-pie`, `-no-pie`,
 `-Wl,-z,lazy`) win. -/
-def hostItems (args : List String) : Array String :=
+def hostItems (args : List String) (hostPie : Bool := true) : Array String :=
   match parse args with
-  | .ok o => (hostLink o).items.filterMap fun | .arg a => some a | _ => none
+  | .ok o => (hostLink { o with hostPie }).items.filterMap fun | .arg a => some a | _ => none
   | .error _ => #["parse"]
 
 theorem host_link_args : True := by
-  run_tac expectEq (hostItems ["a.c", "-pie"]) #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs", "-pie"]
+  run_tac expectEq (hostItems ["a.c", "-no-pie"]) #["-pie", "-Wl,-z,now", "-Wl,--emit-relocs", "-no-pie"]
+  run_tac expectEq (hostItems ["a.c"] false) #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]
+  run_tac expectEq (hostItems ["a.c", "-pie"] false) #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs", "-pie"]
   trivial
 
 /-! The intake's one decision (`Compile.sourceCheck`, which both the
@@ -468,7 +473,7 @@ def frontendArgCases : List Bool :=
 
 def replayedMacros : Option Nat :=
   match parse ["-DVAL=2"] with
-  | .ok o => (frontendOptions o).toOption.map (·.macros.size - frontendMacros.size)
+  | .ok o => (frontendOptions o).toOption.map (·.macros.size - frontendMacros.size - (pieMacros 2).size)
   | .error _ => none
 
 theorem check_image_frontend_args : True := by
@@ -1049,15 +1054,16 @@ before every `-D` and `-U` of the command line, as GCC's specs put it,
 whatever its position; an operand `-pthread` (`-include -pthread`, a file)
 is not the option. (The driver's own `frontendMacros` are left out.) -/
 def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
-  (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros.filter (!frontendMacros.contains ·))
+  (ok args).bind fun o => (frontendOptions o).toOption.map
+    (·.macros.filter fun m => !frontendMacros.contains m && !(pieMacros 2).contains m)
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`
 of a profile macro (`profileMacroNames`), joined or separate, is refused
 (Codex review of PR 147, round 2: the host's `stdc-predef.h` would
 derive `__STDC_IEC_559__` from an overridden `__GCC_IEC_559`). -/
-def allMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
-  (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros)
+def allMacros (args : List String) (hostPie : Bool := true) : Option (Array CFrontend.MacroOption) :=
+  (ok args).bind fun o => (frontendOptions { o with hostPie }).toOption.map (·.macros)
 
 def macroRefused (args : List String) : Option Bool :=
   (ok args).map fun o => (frontendOptions o).toOption.isNone
@@ -1067,10 +1073,25 @@ def refusedCases : List String :=
 
 theorem profile_macros : True := by
   run_tac expectEq frontendMacros #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
-  run_tac expectEq (allMacros ["-DA", "x.c"]) (some (frontendMacros.push (.define "A")))
+  run_tac expectEq (allMacros ["-DA", "x.c"]) (some ((frontendMacros ++ pieMacros 2).push (.define "A")))
   run_tac expectEq (refusedCases.map fun a => macroRefused [a, "x.c"]) (refusedCases.map fun _ => some true)
   run_tac expectEq (macroRefused ["-D", "__STDC_NO_VLA__=0", "x.c"]) (some true)
   run_tac expectEq (macroRefused ["-D__GCC_IEC_5590", "x.c"]) (some false)
+  trivial
+
+/-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
+`__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`, and
+undefined under `-fno-pie` or `-fno-pic`; the last flag wins. With none
+of these they are the host gcc's default (`Options.hostPie`): 2 if it
+makes PIEs by default, else undefined. -/
+theorem pie_macros : True := by
+  run_tac expectEq (pieMacros 2) #[.define "__pic__=2", .define "__PIC__=2", .define "__pie__=2", .define "__PIE__=2"]
+  run_tac (expectEq ([["x.c"], ["-fPIE", "x.c"], ["-fpie", "x.c"], ["-fno-pie", "x.c"], ["-fno-pic", "x.c"],
+      ["-fno-pie", "-fpie", "x.c"]].map fun a => (allMacros a).map fun ms => ms.filter fun m => !frontendMacros.contains m)
+    [some (pieMacros 2), some (pieMacros 2), some (pieMacros 1), some #[], some #[], some (pieMacros 1)])
+  run_tac (expectEq ([["x.c"], ["-fPIE", "x.c"], ["-fpie", "x.c"], ["-fno-pie", "x.c"]].map fun a =>
+      (allMacros a false).map fun ms => ms.filter fun m => !frontendMacros.contains m)
+    [some #[], some (pieMacros 2), some (pieMacros 1), some #[]])
   trivial
 
 theorem pthread_reentrant : True := by
@@ -1352,13 +1373,13 @@ theorem bool_init_linear : True := by
 /-! PR 21's eleventh review (issue #40). -/
 
 /-- Only a link the check reads is staged (`stagedLink`): a link of C with
-the C library or freestanding; not one the user puts outside the check's
-scope (`-pie`, `-static`, `-z lazy`), and no `-c`, `-r` or link without C
-here. -/
+the C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say) or freestanding; not one
+the user puts outside the check's scope (`-static`, `-z lazy`), and no
+`-c`, `-r` or link without C here. -/
 theorem staged_only_checked : True := by
   run_tac (expectEq ([["a.c"], ["-nostdlib", "a.c"], ["-pie", "-no-pie", "a.c"], ["-pie", "a.c"], ["-static", "a.c"],
       ["-Wl,-z,lazy", "a.c"], ["-c", "a.c"], ["-r", "a.c"], ["a.o"]].map fun a => (ok a).map stagedLink)
-    [some true, some true, some true, some false, some false, some false, some false, some false, some false])
+    [some true, some true, some true, some true, some false, some false, some false, some false, some false])
   trivial
 
 /-- The replay's foreign functions (`CheckImage.replayForeign`): the

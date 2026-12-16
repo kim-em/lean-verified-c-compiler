@@ -32,9 +32,12 @@ linked-image check (`Driver/CheckImage.lean`) runs on the linked file,
 mandatory (lean-cc fails if the image does not match): a freestanding
 link (`-nostdlib`), which the driver makes static and non-PIE with its
 own startup code (`Driver.freestandingLink`), and a link with the host C
-library, which it makes non-PIE with eager binding (`Driver.hostLink`,
-`CheckImage.dynLinkFlags`). Only a link the user asks to be outside the
-check's scope (`uncheckedReason`: their `-pie`, `-static` or `-z lazy`)
+library, which it makes a PIE or not as the host gcc's default is
+(`Options.hostPie`), with eager binding (`Driver.hostLink`,
+`CheckImage.dynLinkFlags`; a user's `-pie` or `-no-pie` gives the
+other, also checked). Only a link the user asks to
+be outside the check's scope (`uncheckedReason`: their `-static` or
+`-z lazy`)
 is not checked: the driver says so on standard error (`uncheckedNote`),
 or, under `-fvcc-require-image-check`, refuses the link (`linkRefusal`).
 This is a temporary deviation from PLAN.md (Testing, item 6), recorded
@@ -235,8 +238,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let finalLink := o.mode == .link && !isPartialLink o
   -- The files the pre-scan read are reads of the build from here on, so
   -- a time report naming one is not written though the link is refused
-  -- next (Codex round 6 on PR 61: `-pie` under
-  -- `-fvcc-require-image-check`), and none is written if the scan itself
+  -- next (Codex round 6 on PR 61: then `-pie` under
+  -- `-fvcc-require-image-check`; now `-static`), and none is written if the scan itself
   -- fails (`recordScan`; Codex round 1 on PR #128).
   let pre ← if finalLink && !o.dryRun then recordScan ref (fun p : UnitRecord.Prescan => p.files) (UnitRecord.prescan o (isFreestanding o))
     else pure {}
@@ -537,6 +540,8 @@ def main (args : List String) : IO UInt32 := do
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
+      -- The host gcc's code-model default, which lean-cc follows.
+      let o := { o with hostPie := ← hostPieDefault }
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
       -- The time report is written after the build, whatever its outcome:

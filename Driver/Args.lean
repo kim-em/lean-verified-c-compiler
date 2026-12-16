@@ -129,6 +129,13 @@ structure Options where
   (`uncheckedFinalLink`; PR 21's ninth and tenth reviews), is refused before anything runs, instead of
   being done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
   requireImageCheck : Bool := false
+  /-- The host gcc's code-model default: whether it links a
+  position-independent executable when given neither `-pie` nor
+  `-no-pie` (`Driver.hostPieDefault`, read once by `main`). lean-cc
+  follows it, as gcc does: its link (`Driver.hostLinkArgs`) and its
+  predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
+  (`Frontend.pieMacros`). -/
+  hostPie : Bool := true
   deriving Repr, Inhabited
 
 def Options.inputs (o : Options) : Array Input :=

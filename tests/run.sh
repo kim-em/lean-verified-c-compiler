@@ -41,6 +41,10 @@ check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
+# The host gcc's code-model default, which lean-cc follows
+# (Driver.hostPieDefault): its planned link passes -pie.
+host_link=$(gcc -### -x c /dev/null -o /dev/null 2>&1 | tail -n 1)
+case "$host_link" in *'"-pie"'*) host_pie=1 ;; *) host_pie=0 ;; esac
 for dir in "$root"/tests/fixtures/*/; do
   name=$(basename "$dir"); fx="$dir"
   exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
@@ -82,26 +86,34 @@ for dir in "$root"/tests/fixtures/*/; do
   check_run "$name: lean-cc compiles and links both units with the C library, the image checked" "$o/driver-link"
   python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' \
     "$o/time.jsonl" 2>/dev/null && pass "$name: the link with the C library ran the linked-image check" || fail "$name: no check-image pass in the time report of the glibc link"
-  # The link with the C library is non-PIE, binds eagerly and keeps its
-  # relocations (Driver.hostLinkArgs), and the user's -pie still wins.
-  readelf -h "$o/driver-link" > "$o/driver-link.h" 2>&1; readelf -d "$o/driver-link" > "$o/driver-link.d" 2>&1
-  readelf -S -W "$o/driver-link" > "$o/driver-link.S" 2>&1
-  grep -q "Type: *EXEC" "$o/driver-link.h" && grep -q "BIND_NOW" "$o/driver-link.d" && grep -q "\.rela\.text" "$o/driver-link.S" \
-    && pass "$name: the link with the C library is non-PIE, eagerly bound, with its relocations kept" \
-    || fail "$name: the link with the C library is not non-PIE/-z now/--emit-relocs"
-  if "$cc" "$fx/a.c" "$fx/b.c" -pie -o "$o/driver-pie" 2>"$o/driver-pie.err" && readelf -h "$o/driver-pie" > "$o/driver-pie.h" 2>&1 \
-     && grep -q "Type: *DYN" "$o/driver-pie.h"; then check_run "$name: a -pie link by lean-cc" "$o/driver-pie"
-  else fail "$name: -pie does not override the driver's -no-pie"; fi
-  # Only the user's -pie, -static and -z lazy are outside the check: noted,
-  # or refused under -fvcc-require-image-check.
-  grep -q "note: $o/driver-pie: the linked-image check was not run: -pie" "$o/driver-pie.err" \
-    && pass "$name: a -pie link notes that the image is not checked" || fail "$name: no note for the -pie link: $(head -3 "$o/driver-pie.err")"
+  # The link with the C library is the host gcc's kind (a PIE if it links
+  # PIEs by default, else not: Options.hostPie, docs/design/CODE-MODELS.md
+  # section 6), binds eagerly and keeps its relocations
+  # (Driver.hostLinkArgs), with no text relocation; the user's opposite
+  # flag wins, and that link is checked too.
+  LC_ALL=C readelf -h "$o/driver-link" > "$o/driver-link.h" 2>&1; LC_ALL=C readelf -d "$o/driver-link" > "$o/driver-link.d" 2>&1
+  LC_ALL=C readelf -S -W "$o/driver-link" > "$o/driver-link.S" 2>&1
+  if [ "$host_pie" = 1 ]; then kind=DYN other=-no-pie otherkind=EXEC; else kind=EXEC other=-pie otherkind=DYN; fi
+  grep -q "Type: *$kind" "$o/driver-link.h" && grep -q "BIND_NOW" "$o/driver-link.d" \
+    && { [ "$kind" = EXEC ] || grep -q "FLAGS_1.*PIE" "$o/driver-link.d"; } \
+    && ! grep -q TEXTREL "$o/driver-link.d" && grep -q "\.rela\.text" "$o/driver-link.S" \
+    && pass "$name: the link with the C library is the host gcc's kind ($kind), eagerly bound, with its relocations kept" \
+    || fail "$name: the link with the C library is not $kind/-z now/--emit-relocs"
+  rm -f "$o/time.jsonl"
+  if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" $other -o "$o/driver-other" --time-report="$o/time.jsonl" 2>"$o/driver-other.err" \
+     && [ ! -s "$o/driver-other.err" ] && LC_ALL=C readelf -h "$o/driver-other" > "$o/driver-other.h" 2>&1 \
+     && grep -q "Type: *$otherkind" "$o/driver-other.h"; then check_run "$name: a $other link by lean-cc, the image checked" "$o/driver-other"
+  else fail "$name: $other does not override the host's default: $(head -3 "$o/driver-other.err")"; fi
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' \
+    "$o/time.jsonl" 2>/dev/null && pass "$name: the $other link ran the linked-image check" || fail "$name: no check-image pass in the time report of the $other link"
+  # Only the user's -static and -z lazy are outside the check: noted, or
+  # refused under -fvcc-require-image-check.
   "$cc" "$fx/a.c" "$fx/b.c" -Wl,-z,lazy -o "$o/driver-lazy" 2>"$o/driver-lazy.err" \
     && grep -q "the linked-image check was not run: -z lazy" "$o/driver-lazy.err" \
     && pass "$name: a -z lazy link notes that the image is not checked" || fail "$name: no note for the -z lazy link: $(head -3 "$o/driver-lazy.err")"
-  if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -pie -o "$o/driver-pie2" 2>"$o/req.err"; then fail "$name: -fvcc-require-image-check must refuse -pie"
-  else grep -q "fvcc-require-image-check: -pie" "$o/req.err" && pass "$name: -fvcc-require-image-check refuses a -pie link" \
-    || fail "$name: -fvcc-require-image-check -pie: $(head -3 "$o/req.err")"; fi
+  if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -Wl,-z,lazy -o "$o/driver-lazy2" 2>"$o/req.err"; then fail "$name: -fvcc-require-image-check must refuse -z lazy"
+  else grep -q "fvcc-require-image-check: -z lazy" "$o/req.err" && pass "$name: -fvcc-require-image-check refuses a -z lazy link" \
+    || fail "$name: -fvcc-require-image-check -z lazy: $(head -3 "$o/req.err")"; fi
   "$cc" "$fx/a.c" "$o/gcc-b.o" -o "$o/driver-mixed" 2>/dev/null || fail "$name: driver mixed link"
   check_run "$name: lean-cc links its unit with a gcc object" "$o/driver-mixed"
   # Freestanding, by the driver: the check runs and must pass.
@@ -128,6 +140,30 @@ done
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
+
+# --- The code model follows the host gcc's default both ways
+#     (Driver.hostPieDefault): a gcc wrapper first on PATH makes the
+#     default the one asked for in the plan lean-cc reads (gcc -###), and
+#     passes every other run through. The frontend's macros and the host
+#     preprocessor's agree with it, and the link is of that kind, checked.
+mkdir -p "$out/fakepie"
+printf '#!/bin/sh\ncase "$1" in -###) exec %s "$@" $FAKE_PIE ;; esac\nexec %s "$@"\n' "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
+chmod +x "$out/fakepie/gcc"
+printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
+printf '#if defined __PIE__ || defined __pic__\n#error PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/nopie.c"
+for m in -pie -no-pie; do
+  if [ "$m" = -pie ]; then src=pie.c kind=DYN; else src=nopie.c kind=EXEC; fi
+  rm -f "$out/fakepie/time.jsonl"
+  if PATH="$out/fakepie:$PATH" FAKE_PIE=$m "$cc" -fvcc-require-image-check "$out/fakepie/$src" -o "$out/fakepie/app$m" \
+       --time-report="$out/fakepie/time.jsonl" 2>"$out/fakepie/err" \
+     && PATH="$out/fakepie:$PATH" FAKE_PIE=$m "$cc" -E -x assembler-with-cpp "$out/fakepie/$src" -o /dev/null 2>>"$out/fakepie/err" \
+     && LC_ALL=C readelf -h "$out/fakepie/app$m" > "$out/fakepie/h" 2>&1 && grep -q "Type: *$kind" "$out/fakepie/h" \
+     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' \
+       "$out/fakepie/time.jsonl" 2>/dev/null \
+     && "$out/fakepie/app$m"; then
+    pass "code model: a host gcc defaulting to $m gives its macros and a checked $kind link"
+  else fail "code model: a host gcc defaulting to $m: $(head -3 "$out/fakepie/err")"; fi
+done
 
 # --- A freestanding image that does not match the compiled program makes
 #     lean-cc fail: a linker wrapper corrupts one byte of main's code after
@@ -193,16 +229,12 @@ if "$cc" --check-image="$out/stage/wab-ld" --c-unit="$out/stage/wa.c" --c-unit="
 else grep -q "the C units do not link" "$out/stage.err" && pass "--check-image: units that do not link as C are refused" \
   || fail "--check-image int a[4]/int a[1]: $(head -3 "$out/stage.err")"; fi
 #     Opposing link flags: the last wins, so these links are checked.
-for flags in "-pie -no-pie" "-Wl,-z,lazy,-z,now"; do
+for flags in "-pie -no-pie" "-no-pie -pie" "-Wl,-z,lazy,-z,now"; do
   # shellcheck disable=SC2086
   "$cc" -fvcc-require-image-check $flags "$fx/a.c" "$fx/b.c" -o "$out/stage/opp" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
     && check_run "link flags '$flags': the effective (last) one wins, the image checked" "$out/stage/opp" \
     || fail "link flags '$flags': $(head -3 "$out/stage.err")"
 done
-"$cc" -fvcc-require-image-check -no-pie -pie "$fx/a.c" "$fx/b.c" -o "$out/stage/opp2" 2>"$out/stage.err" \
-  && fail "link flags '-no-pie -pie' must be refused under -fvcc-require-image-check" \
-  || { grep -q "fvcc-require-image-check: -pie" "$out/stage.err" && pass "link flags '-no-pie -pie': the PIE is refused" \
-    || fail "link flags '-no-pie -pie': $(head -3 "$out/stage.err")"; }
 #     A partial link (-r) of C: an object, no startup code and no check.
 if "$cc" -fvcc-require-image-check -r "$fx/a.c" "$fx/b.c" -o "$out/stage/comb.o" 2>"$out/stage.err" \
    && readelf -h "$out/stage/comb.o" 2>/dev/null | has "Type: *REL" && ! nm "$out/stage/comb.o" | has " _start$"; then
@@ -637,10 +669,10 @@ elif cmp -s "$sl/app-keep" "$sl/app-keep.orig"; then
   pass "separate link: a user's map that cannot be written fails the link, the existing output unchanged"
 else fail "separate link: map write failure: the output changed; $(head -3 "$out/stage.err")"; fi
 #     A link outside the check's scope keeps its map on standard output.
-"$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,-M -o "$sl/app-pm" > "$out/pm.out" 2>"$out/stage.err" \
+"$cc" -Wl,-z,lazy "$sl/a.o" "$sl/b.o" -Wl,-M -o "$sl/app-pm" > "$out/pm.out" 2>"$out/stage.err" \
   && grep -q "Linker script and memory map" "$out/pm.out" && grep -q "check was not run" "$out/stage.err" \
-  && pass "separate link: -pie -Wl,-M prints the map (the link is not checked, so it needs none)" \
-  || fail "separate link: -pie -Wl,-M: $(head -3 "$out/stage.err")"
+  && pass "separate link: -z lazy -Wl,-M prints the map (the link is not checked, so it needs none)" \
+  || fail "separate link: -z lazy -Wl,-M: $(head -3 "$out/stage.err")"
 #     PR 61's fifth review. The files the pre-scan resolved (a library -l
 #     finds, a thin archive's member) are inputs too: a map naming one is
 #     refused, and the input is left as it was.
@@ -656,11 +688,11 @@ for c in "-L. -lf -Wl,-Map=libf.a:libf.a" "thin.a -Wl,-Map=foo.o:foo.o"; do
   else fail "separate link: $args: $(cmp "$sl/res/$f" "$sl/res/$f.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
   cp "$sl/res/$f.keep" "$sl/res/$f"; rm -f "$sl/res/app"
 done
-#     A link refused before it runs (-pie under -fvcc-require-image-check)
+#     A link refused before it runs (-z lazy under -fvcc-require-image-check)
 #     writes no time report over a file the pre-scan read (Codex round 6
 #     on PR 61).
-if (cd "$sl/res" && "$cc" -fvcc-require-image-check -pie m.o -L. -lf --time-report=libf.a -o app 2>"$out/stage.err"); then
-  fail "separate link: -pie under -fvcc-require-image-check must be refused"
+if (cd "$sl/res" && "$cc" -fvcc-require-image-check -Wl,-z,lazy m.o -L. -lf --time-report=libf.a -o app 2>"$out/stage.err"); then
+  fail "separate link: -z lazy under -fvcc-require-image-check must be refused"
 elif grep -q "fvcc-require-image-check" "$out/stage.err" && cmp -s "$sl/res/libf.a" "$sl/res/libf.a.keep"; then
   pass "separate link: a refused link writes no time report over a library the pre-scan read"
 else fail "separate link: early refusal and --time-report=libf.a: $(cmp "$sl/res/libf.a" "$sl/res/libf.a.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
@@ -767,35 +799,35 @@ TMPDIR="$sl/opentmp" PATH="$sl/lsgcc:$PATH" "$cc" -fvcc-require-image-check "$sl
 if [ "$rc" == "$exp_rc" ] && [ -s "$sl/lsgcc/log" ] && ! has lean-cc < "$sl/lsgcc/log"; then
   pass "separate link: the replay's scratch directory is in the stable root, not an unstable TMPDIR"
 else fail "separate link: replay scratch with an unstable TMPDIR: exit $rc, $(head -3 "$sl/lsgcc/log" 2>&1) $(head -3 "$out/stage.err")"; fi
-#     A link outside the check's scope (-pie) is not staged, so whether it
+#     A link outside the check's scope (-z lazy) is not staged, so whether it
 #     wrote its output is judged by the output's stamp: a linker query
 #     with an earlier output there is no output of this link.
 cp "$sl/app" "$sl/app-q" && cp "$sl/app" "$sl/app-q.keep"
-if "$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,--version -o "$sl/app-q" > /dev/null 2>"$out/stage.err"; then
-  fail "separate link: a -pie linker query over an earlier output must fail"
+if "$cc" -Wl,-z,lazy "$sl/a.o" "$sl/b.o" -Wl,--version -o "$sl/app-q" > /dev/null 2>"$out/stage.err"; then
+  fail "separate link: a -z lazy linker query over an earlier output must fail"
 elif grep -q "the linker wrote no output" "$out/stage.err" && cmp -s "$sl/app-q" "$sl/app-q.keep"; then
-  pass "separate link: a -pie (unstaged) linker query is no output, the earlier one unchanged"
-else fail "separate link: -pie linker query: $(head -3 "$out/stage.err")"; fi
+  pass "separate link: a -z lazy (unstaged) linker query is no output, the earlier one unchanged"
+else fail "separate link: -z lazy linker query: $(head -3 "$out/stage.err")"; fi
 #     A link in place to /dev/null changes no stamp, and is no linker
-#     query (Codex round 6 on PR 61): -pie of C here and of objects with
+#     query (Codex round 6 on PR 61): -z lazy of C here and of objects with
 #     records both link, with their note.
 #     (Each fixture path is one argument: a checkout path with spaces;
 #     Codex round 3 on PR #128.)
 pie_discard() { # first second
-  if "$cc" -pie "$1" "$2" -o /dev/null 2>"$out/stage.err" && grep -q "the linked-image check was not run: -pie" "$out/stage.err"; then
-    pass "separate link: -pie ${2##*/} -o /dev/null links, unchecked"
-  else fail "separate link: -pie ${2##*/} -o /dev/null: $(head -3 "$out/stage.err")"; fi
+  if "$cc" -Wl,-z,lazy "$1" "$2" -o /dev/null 2>"$out/stage.err" && grep -q "the linked-image check was not run: -z lazy" "$out/stage.err"; then
+    pass "separate link: -z lazy ${2##*/} -o /dev/null links, unchecked"
+  else fail "separate link: -z lazy ${2##*/} -o /dev/null: $(head -3 "$out/stage.err")"; fi
 }
 pie_discard "$fx/a.c" "$fx/b.c"
 pie_discard "$sl/a.o" "$sl/b.o"
 #     A linker query to /dev/null is still no link (Codex round 1 on PR
 #     #128): ld only prints its answer; so for --print-sysroot (round 2).
 for q in --version --print-sysroot; do
-  if "$cc" -pie "$sl/a.o" "$sl/b.o" -Wl,$q -o /dev/null > /dev/null 2>"$out/stage.err"; then
-    fail "separate link: a -pie linker query ($q) to /dev/null must fail (no output)"
+  if "$cc" -Wl,-z,lazy "$sl/a.o" "$sl/b.o" -Wl,$q -o /dev/null > /dev/null 2>"$out/stage.err"; then
+    fail "separate link: a -z lazy linker query ($q) to /dev/null must fail (no output)"
   elif grep -q "the linker wrote no output" "$out/stage.err"; then
-    pass "separate link: a -pie linker query ($q) to /dev/null is no output"
-  else fail "separate link: -pie linker query ($q) to /dev/null: $(head -3 "$out/stage.err")"; fi
+    pass "separate link: a -z lazy linker query ($q) to /dev/null is no output"
+  else fail "separate link: -z lazy linker query ($q) to /dev/null: $(head -3 "$out/stage.err")"; fi
 done
 #     A -l candidate ld cannot link (32-bit) is skipped, as ld skips it;
 #     an archive the scan cannot judge (32- and 64-bit members) refuses a
@@ -821,13 +853,13 @@ printf 'int c1(void);\nint main(void) { return c1(); }\n' > "$sl/dup/m.c"
   || { grep -q "2 members of that name" "$out/stage.err" && [ ! -e "$sl/dup/app" ] \
     && pass "separate link: an archive with two members of one name and lean-cc's units is refused (the map cannot tell them apart)" \
     || fail "separate link: duplicate member names: $(head -3 "$out/stage.err")"; }
-#     A link outside the check's scope (-pie) replays nothing: a missing
+#     A link outside the check's scope (-z lazy) replays nothing: a missing
 #     source does not fail it.
 mkdir -p "$sl/pie"; cp "$fx/a.c" "$fx/b.c" "$sl/pie/"
 (cd "$sl/pie" && "$cc" -c a.c && "$cc" -c b.c && mv a.c a.c.gone \
-  && "$cc" a.o b.o -pie -o app 2>"$out/stage.err") && grep -q "check was not run" "$out/stage.err" \
-  && check_run "separate link: a -pie link replays nothing (a recorded source may be gone) and gets the note" "$sl/pie/app" \
-  || fail "separate link: -pie: $(head -3 "$out/stage.err")"
+  && "$cc" a.o b.o -Wl,-z,lazy -o app 2>"$out/stage.err") && grep -q "check was not run" "$out/stage.err" \
+  && check_run "separate link: a -z lazy link replays nothing (a recorded source may be gone) and gets the note" "$sl/pie/app" \
+  || fail "separate link: -z lazy: $(head -3 "$out/stage.err")"
 #     Units of declarations alone leave the check nothing to compare: not
 #     checked (refused under the flag), and --check-image refuses them.
 printf 'int f(void);\nextern int x;\n' > "$sl/src/decl.c"; printf 'int main(void) { return 0; }\n' > "$sl/gmain.c"
@@ -1056,19 +1088,19 @@ else
     pass "delivery: the image is staged in a private (0700) directory of the staging root, removed once published"
   else fail "delivery: private staging: $(cat "$r11/modes" 2>&1) $(head -3 "$r11/err")"; fi
 fi
-#     A link the check does not read (-pie) is not staged, so the linker's
+#     A link the check does not read (-z lazy) is not staged, so the linker's
 #     dependency file, which names the output, is allowed; it gets its note.
 #     -fvcc-require-image-check still refuses it before anything runs.
-"$cc" -pie -Wl,--dependency-file="$r11/pie.d" "$fx/a.c" "$fx/b.c" -o "$r11/pie" 2>"$r11/err" \
-  && grep -q "the linked-image check was not run: -pie" "$r11/err" && grep -q "^$r11/pie:" "$r11/pie.d" \
-  && check_run "delivery: an unchecked -pie link with -Wl,--dependency-file links (not staged), with its note" "$r11/pie" \
-  || fail "delivery: -pie with --dependency-file: $(head -3 "$r11/err")"
+"$cc" -Wl,-z,lazy -Wl,--dependency-file="$r11/pie.d" "$fx/a.c" "$fx/b.c" -o "$r11/pie" 2>"$r11/err" \
+  && grep -q "the linked-image check was not run: -z lazy" "$r11/err" && grep -q "^$r11/pie:" "$r11/pie.d" \
+  && check_run "delivery: an unchecked -z lazy link with -Wl,--dependency-file links (not staged), with its note" "$r11/pie" \
+  || fail "delivery: -z lazy with --dependency-file: $(head -3 "$r11/err")"
 rm -f "$r11/pie2" "$r11/pie2.d"
-"$cc" -fvcc-require-image-check -pie -Wl,--dependency-file="$r11/pie2.d" "$fx/a.c" "$fx/b.c" -o "$r11/pie2" 2>"$r11/err" \
-  && fail "delivery: -fvcc-require-image-check must still refuse the -pie link" \
-  || { grep -q "fvcc-require-image-check: -pie" "$r11/err" && [ ! -e "$r11/pie2" ] && [ ! -e "$r11/pie2.d" ] \
-       && pass "delivery: -fvcc-require-image-check refuses the unchecked -pie link before anything runs" \
-       || fail "delivery: -fvcc-require-image-check -pie --dependency-file: $(head -3 "$r11/err")"; }
+"$cc" -fvcc-require-image-check -Wl,-z,lazy -Wl,--dependency-file="$r11/pie2.d" "$fx/a.c" "$fx/b.c" -o "$r11/pie2" 2>"$r11/err" \
+  && fail "delivery: -fvcc-require-image-check must still refuse the -z lazy link" \
+  || { grep -q "fvcc-require-image-check: -z lazy" "$r11/err" && [ ! -e "$r11/pie2" ] && [ ! -e "$r11/pie2.d" ] \
+       && pass "delivery: -fvcc-require-image-check refuses the unchecked -z lazy link before anything runs" \
+       || fail "delivery: -fvcc-require-image-check -z lazy --dependency-file: $(head -3 "$r11/err")"; }
 #     The replay derives the foreign arities as the post-link check does
 #     (putchar:1 from its prototype), and still refuses a disagreeing one.
 "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$r11/free" 2>"$r11/err" \

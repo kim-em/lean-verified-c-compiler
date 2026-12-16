@@ -83,9 +83,11 @@ The program returned for compilation is the one checked against the slice:
 the elaborated unit without the unused definitions with internal linkage of
 system headers (`Slice.intake`, `Slice.prune`), which the frontend's
 `WellTyped` checker must also accept. Flags that only
-change the host compiler's own predefined macros (`-O…`, `-fpie`, ...) do
-not reach the frontend, whose predefined macros are its own
-(`docs/PREPROCESSING.md` of `lean-c-frontend`).
+change the host compiler's own predefined macros (`-O…`, ...) do not
+reach the frontend, whose predefined macros are its own
+(`docs/PREPROCESSING.md` of `lean-c-frontend`), except the code model's:
+`-fpie`, `-fPIE` and `-fno-pie` select `__pie__`, `__PIE__`, `__pic__`
+and `__PIC__` (`pieMacros`), which the frontend leaves undefined.
 -/
 
 namespace Driver
@@ -185,6 +187,17 @@ so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
 def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
+/-- The code model's macros, as GCC predefines them (lean-c-frontend
+leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
+`__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); none for
+`-fno-pie` (0). Without any of these the level is the host gcc's
+default: 2 if it makes PIEs by default, else 0 (`Options.hostPie`), so
+the host preprocessing pass, which gets the user's flags and gcc's own
+default, agrees. -/
+def pieMacros (level : Nat) : Array CFrontend.MacroOption :=
+  if level == 0 then #[] else
+    #["__pic__", "__PIC__", "__pie__", "__PIE__"].map fun m => .define s!"{m}={level}"
+
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
@@ -229,7 +242,8 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros := frontendMacros }
+  let macros := frontendMacros ++ pieMacros (o.codegen.pie.getD (if o.hostPie then 2 else 0))
+  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
 /-- The frontend's diagnostics as it prints them, without warnings under

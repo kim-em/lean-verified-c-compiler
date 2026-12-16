@@ -470,7 +470,7 @@ is checked:
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link of C compiled in the invocation: freestanding (`-nostdlib`, static non-PIE) and with the host C library (non-PIE, `-z now`, `CheckImage.dynLinkFlags`); only a user's `-pie`, `-static` or `-z lazy` link is outside it: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
+| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link of C compiled in the invocation: freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`); only a user's `-static` or `-z lazy` link is outside it: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
 | executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects come later (*Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
@@ -485,13 +485,15 @@ startup object first (`Driver.startupAsm`: `_start` calls `main`, the
 return site is `__vcc_env_ret`, the process exits with `main`'s result),
 so the image is in the reader's scope and the check is mandatory. It
 also runs, mandatory, on **links with the host C library**, which the
-driver links non-PIE against the shared library with eager binding,
-keeping the relocations (`-no-pie -Wl,-z,now -Wl,--emit-relocs`,
-`Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`; *Dynamically linked
-executables*; the environment's return label is then `_start`,
+driver links against the shared library with eager binding, keeping the
+relocations, a PIE or not as the host gcc's default is (`-pie` or
+`-no-pie`, then `-Wl,-z,now -Wl,--emit-relocs`: `Driver.hostLinkArgs`,
+`CheckImage.dynLinkFlags`; *Dynamically linked executables* and
+docs/design/CODE-MODELS.md, section 6; a user's `-pie` or `-no-pie`
+gives the other kind, also checked; the environment's return label is then `_start`,
 `CheckImage.envRetFor`). Only what the user asks for explicitly stays
-outside its scope (`Driver.uncheckedReason`): a PIE (`-pie`), a static
-glibc (`-static`) and lazy binding (`-z lazy`). For those the driver
+outside its scope (`Driver.uncheckedReason`): a static glibc
+(`-static`) and lazy binding (`-z lazy`). For those the driver
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
@@ -682,7 +684,7 @@ is refused; after, it passes.
 ## Dynamically linked executables (lane D)
 
 A non-PIE executable linked against the shared C library (`gcc -no-pie
--Wl,-z,now,--emit-relocs`, `Driver.CheckImage.dynLinkFlags`) is checked
+-Wl,-z,now,--emit-relocs`, `Driver.hostLinkArgs`) is checked
 like a static one. Measured on this host (gcc 11.5, ld 2.41, glibc 2.34):
 such a link has `PT_PHDR`, `PT_INTERP` (`/lib64/ld-linux-x86-64.so.2`),
 `PT_DYNAMIC` and `PT_GNU_RELRO` besides the loadable segments; read-only

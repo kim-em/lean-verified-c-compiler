@@ -20,12 +20,14 @@ whose listing `listing` gets). The driver links freestanding C
 (`-nostdlib`) statically without PIE (`-static -no-pie`) with its own
 startup code (`Driver.startupAsm`, whose return site is
 `defaultEnvRet`), and C with the host C library against the shared
-library with eager binding (`dynLinkFlags`: `-no-pie -Wl,-z,now`), both
-keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
+library with eager binding (`dynLinkFlags`: `-Wl,-z,now`), a PIE or not
+as the host gcc's default is (`Driver.hostLinkArgs`; a user's `-pie` or
+`-no-pie` gives the other, also checked),
+both keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
 Without `--env-ret`, the environment's return label is `__vcc_env_ret`
 if the image defines it, else the startup symbol (`envRetFor`). A link
-the check cannot read (a user's `-pie`, `-static` with the C library, or
-lazy binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
+the check cannot read (a user's `-static` with the C library, or lazy
+binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
 docs/TRUST.md records this temporary deviation from PLAN.md).
 
 The check also runs on its own, on a file linked by hand, against
@@ -106,9 +108,12 @@ static one (`Elf.File.dynamicErrors`, docs/design/LINKING.md,
 here, apart from the link itself (`Driver/Build.lean`): -/
 
 /-- The link flags the check needs of a link against the shared C
-library: no PIE (the model is at the link addresses), eager binding (the
-reader covers only `-z now`) and the relocations kept. -/
-def dynLinkFlags : List String := ["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs"]
+library: eager binding (the reader covers only `-z now`) and the
+relocations kept. The code model is the host gcc's default
+(`Driver.hostLinkArgs`): the check reads a PIE at its link addresses,
+and `PieTransfer.checkFile_nil_at` carries the result to the load bias,
+and an `ET_EXEC` as linked (docs/design/CODE-MODELS.md, section 6). -/
+def dynLinkFlags : List String := ["-Wl,-z,now", "-Wl,--emit-relocs"]
 
 /-- **The environment's return label** of the image `b`: `envRet` if one
 is given (`--env-ret`), else `__vcc_env_ret` if the image defines it (the

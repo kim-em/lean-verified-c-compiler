@@ -54,8 +54,10 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard (cg ["-g", "x.c"]).map (·.debugLevel) == some 2
 #guard (cg ["-g3", "-g0", "x.c"]).map (·.debugLevel) == some 0
 #guard (cg ["-gdwarf-4", "x.c"]).map (·.dwarfVersion) == some (some 4)
-#guard (cg ["-fPIE", "x.c"]).map (·.pie) == some (some true)
-#guard (cg ["-fno-pie", "x.c"]).map (·.pie) == some (some false)
+#guard (cg ["-fPIE", "x.c"]).map (·.pie) == some (some 2)
+#guard (cg ["-fpie", "x.c"]).map (·.pie) == some (some 1)
+#guard (cg ["-fno-pie", "x.c"]).map (·.pie) == some (some 0)
+#guard (cg ["x.c"]).map (·.pie) == some none
 #guard (cg ["-fvisibility=hidden", "x.c"]).map (·.visibility) == some .hidden
 #guard (cg ["-ffunction-sections", "-fdata-sections", "x.c"]).map (fun c => (c.functionSections, c.dataSections)) == some (true, true)
 #guard (cg ["-fno-omit-frame-pointer", "x.c"]).map (·.omitFramePointer) == some (some false)
@@ -292,7 +294,9 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard linkRef ["-nostdlib", "-fvcc-require-image-check", "a.c"] == none
 #guard linkRef ["a.c"] == none
 #guard linkRef ["-fvcc-require-image-check", "a.c"] == none
-#guard (linkRef ["-fvcc-require-image-check", "-pie", "a.c"]).map (·.startsWith "lean-cc: -fvcc-require-image-check: -pie") == some true
+-- A PIE and a non-PIE are both checked (milestone 6).
+#guard linkRef ["-fvcc-require-image-check", "-pie", "a.c"] == none
+#guard linkRef ["-fvcc-require-image-check", "-no-pie", "a.c"] == none
 #guard (linkRef ["-nostdlib", "-pie", "a.c"]).map (·.startsWith "lean-cc: '-pie' is not supported") == some true
 -- Only links of C compiled here are concerned, and, under
 -- -fvcc-require-image-check, a final link with no C compiled here, which
@@ -303,9 +307,12 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard linkRef ["a.o"] == none
 #guard linkRef ["-fvcc-require-image-check", "-c", "a.c"] == none
 #guard linkRef ["-pie", "-nostdlib", "-S", "a.c"] == none
-#guard (ok ["a.c", "-pie"]).map (fun o => (hostLink o).items) ==
+#guard (ok ["a.c", "-no-pie"]).map (fun o => (hostLink o).items) ==
+  some #[.arg "-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-no-pie"]
+-- On a host whose gcc does not link PIEs by default, nor does lean-cc.
+#guard (ok ["a.c", "-pie"]).map (fun o => (hostLink { o with hostPie := false }).items) ==
   some #[.arg "-no-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-pie"]
-#guard (uncheckedNote "prog" "-pie links a position-independent executable").startsWith "lean-cc: note: prog: the linked-image check was not run: -pie"
+#guard (uncheckedNote "prog" "-static links the host C library statically").startsWith "lean-cc: note: prog: the linked-image check was not run: -static"
 
 -- Standard input's default dependency target under -E is `-`, as gcc's.
 #guard (match parse ["-E", "-MD", "-x", "c", "-", "-o", "out.i"] with
@@ -505,7 +512,7 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- dependency output (also a forwarded one).
 #guard (ok ["-E", "-Iinc", "-I", "-Xpreprocessor", "-Wp,-MD,x.d,-DA", "-Xpreprocessor", "-MF",
     "-Xpreprocessor", "y.d", "-include", "h.h", "-MD", "x.c"]).map cppReadArgs ==
-  some #["-march=x86-64", "-mtune=generic", "-Iinc", "-I", "-Xpreprocessor", "-include", "h.h", "-Xpreprocessor", "-DA"]
+  some #["-march=x86-64", "-mtune=generic", "-fPIE", "-Iinc", "-I", "-Xpreprocessor", "-include", "h.h", "-Xpreprocessor", "-DA"]
 -- Files named by forwarded assembler and linker words are read.
 #guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
     "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]
