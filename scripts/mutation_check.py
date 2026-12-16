@@ -15,7 +15,9 @@ test's module, and reports
   either not reached or still passes);
 * `SURVIVED` the build succeeds;
 * `NOPATCH`  the text to replace does not occur exactly once (the
-  definition has changed; update the mutation);
+  definition has changed; update the mutation; normally refused as a
+  setup error before the mutants run, see hunk_errors, which
+  tests/mutation_check_test.py also runs on every mutation);
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private);
 * `NOSPAN`   the named test's span cannot be determined (see decl_span;
@@ -1118,13 +1120,13 @@ MUTATIONS += [
     dict(id="c-r1-incdec-clash",
          what="Red.incDec: the update is not checked against side effects in the operand (a[a[0]++]++ is defined)",
          file=C_EXPR,
-         hunks=[("m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false⟩ →",
+         hunks=[("m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →",
                  "m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → True →")],
          test=(C_TESTS_R1, "incdec_clash_ub")),
     dict(id="c-r1-ptrincdec-clash",
          what="Red.ptrIncDec: the update is not checked against side effects in the operand",
          file=C_EXPR,
-         hunks=[("      ¬ WriteClash fp ⟨true, b, off, 8, false, false⟩ →\n", "      True →\n")],
+         hunks=[("      ¬ WriteClash fp ⟨true, b, off, 8, false, false, lvRepr l⟩ →\n", "      True →\n")],
          test=(C_TESTS_R1, "ptr_incdec_clash_ub")),
     dict(id="c-r1-compat-quals",
          what="qtCompat: qualifiers are ignored (const int is compatible with int)",
@@ -1173,7 +1175,7 @@ MUTATIONS += [
          what="ExtCallOK: the declarations of the environment's function are not checked against its "
               "definition's type, so int f(int); called through int (*)(void) is defined",
          file=C_STEP,
-         hunks=[("    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t))\n",
+         hunks=[("    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 h (.function d.2.type) (.function t))\n",
                  "    True\n")],
          test=(C_TESTS_R1, "ext_call_type_ub")),
     dict(id="c-r1-ofabi-funptr",
@@ -1268,13 +1270,13 @@ MUTATIONS += [
          what="Red.compound: the read of the left operand is not in the conflict check "
               "(x += (x = 3, 4) is defined)",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
                  "      NoConflict [f₁, f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_R2, "compound_read_conflict_ub")),
     dict(id="c-r2-ptrcompound-read",
          what="Red.ptrCompound: the read of the left operand is not in the conflict check",
          file=C_EXPR,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, 8, false, false⟩ f₂ →", "NoConflict [f₁, f₂] →")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l⟩ f₂ →", "NoConflict [f₁, f₂] →")],
          test=("VerifiedCC/C/SemTestsCompoundCall.lean", "ptr_comma_compound_ub")),
     dict(id="c-r2-callin-ub-event",
          what="Step.callInUB: a callback whose parameters cannot be placed is undefined before its event",
@@ -1312,8 +1314,8 @@ MUTATIONS += [
          what="ExtCallOK: the call is checked against every declaration too, so a call compatible with the "
               "definition but not with a declaration is undefined",
          file=C_STEP,
-         hunks=[("ExtDefAgrees m sym t knr ∧ ExtTypeOK L u u fty argTys vs t knr\n",
-                 "ExtDefAgrees m sym t knr ∧ ExtTypeOK L u u fty argTys vs t knr ∧\n"
+         hunks=[("ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr\n",
+                 "ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr ∧\n"
                  "    ∀ d ∈ L.funDecls ⟨none, sym⟩, ExtTypeOK L u d.1 fty argTys vs d.2.type knr\n")],
          test=(C_TESTS_R2, "ext_call_def_type_ok")),
     dict(id="c-r2-callin-knr",
@@ -1660,12 +1662,12 @@ MUTATIONS += [
     dict(id="c-r4-ext-def-agree",
          what="ExtDefAgrees: each call picks a fresh definition, so f() and f(1) both complete",
          file=C_STEP,
-         hunks=[("  ∀ d, m.extDefs sym = some d → d = (t, knr)", "  True")],
+         hunks=[("  ∀ d, m.extDefs sym = some d → d = (h, t, knr)", "  True")],
          test=(C_TESTS_R4, "ext_def_fixed")),
     dict(id="c-r4-ext-def-bind",
          what="CallStep.external: the definition a call found is not recorded for later calls",
          file=C_STEP,
-         hunks=[("(.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym t knr))",
+         hunks=[("(.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr))",
                  "(.wait (.pending sym abis [] fty.ret e' c k a :: stk) m₂)")],
          test=(C_TESTS_R4, "ext_call_binds")),
     dict(id="c-r4-pre-log",
@@ -1699,13 +1701,14 @@ MUTATIONS += [
          what="Touch.Same: a byte access to a scalar is another object, so (x = 1) + (*(unsigned char *)&x = 2) "
               "is defined",
          file=C_EXPR,
-         hunks=[("    (x.size = 1 ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨ (y.size = 1 ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))",
+         hunks=[("    (x.size = 1 ∧ x.repr ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨\n"
+                 "    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))",
                  "    False)")],
          test=(C_TESTS_R4, "char_alias_conflicts")),
     dict(id="c-r4-char-alias-span",
          what="Touch.Same: any two accesses to one block are to one scalar, so distinct array elements conflict",
          file=C_EXPR,
-         hunks=[("∨ (y.size = 1 ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))", "∨ x.blk = x.blk)")],
+         hunks=[("∨\n    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))", "∨ x.blk = x.blk)")],
          test=(C_TESTS_R4, "elements_independent")),
     dict(id="c-r4-tentative-const",
          what="InitBlock.objUnit: writability from GlobalVar.readOnly, so a tentative const int x; is writable",
@@ -4486,7 +4489,7 @@ MUTATIONS += [
     dict(id="m4v-store-clash",
          what="VolStep.store: a volatile store unsequenced with a side effect on its object is defined",
          file=C_STEP,
-         hunks=[("      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →",
+         hunks=[("      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ → m₁.Reveal b m₂ base →",
                  "      m₁.Reveal b m₂ base →")],
          test=(VOL_TESTS, "vol_store_clash_ub")),
     dict(id="m4v-comma-settle",
@@ -4961,7 +4964,7 @@ MUTATIONS += [
          what="Red.overflow: the store is in the value's footprint, unsettled",
          file=C_EXPR,
          hunks=[("then 0 else 1)) (f₁ ++ f₂ ++ f₃).settleCall) m'",
-                 "then 0 else 1)) ((f₁ ++ f₂ ++ f₃).settleCall ++ [⟨true, b, off, c.size, false, false⟩])) m'")],
+                 "then 0 else 1)) ((f₁ ++ f₂ ++ f₃).settleCall ++ [⟨true, b, off, c.size, false, false, true⟩])) m'")],
          test=(C_TESTS_OVF, "ovf_assign_same_ok")),
     dict(id="m4-ovf-initialise",
          what="Red.overflow: the store may write a read-only object",
@@ -5570,8 +5573,18 @@ def module_of(path):
     return path[:-len(".lean")].replace("/", ".")
 
 
+def run_env(cmd):
+    """The environment of CMD. Lake runs without the shared artifact cache
+    (LAKE_ARTIFACT_CACHE=false): the baseline's and the mutants' outputs
+    stay in the scratch copy and go with it, instead of filling the
+    shared cache (~/.cache/lake) with outputs nothing else reuses."""
+    if cmd and os.path.basename(cmd[0]) == "lake":
+        return dict(os.environ, LAKE_ARTIFACT_CACHE="false")
+    return None
+
+
 def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=run_env(cmd))
     return p.returncode, p.stdout
 
 
@@ -5623,16 +5636,34 @@ def copy_private(src, dst):
                 raise CopyError(f"{os.path.join(d, n)} is still a symlink after copying {src}")
 
 
+def copied_files(root, env=None):
+    """The working tree's files the scratch copy holds (`make_copy`): those
+    `git ls-files` lists (tracked, and untracked but not ignored) that are
+    regular files, links to them followed (a tracked link to a directory
+    is one entry, not its files, so none is copied). The list is read as
+    bytes and each path decoded as the file system does. None if ROOT is
+    not itself the top of a Git checkout (an extracted archive, also one
+    inside another checkout); a checkout whose files Git cannot list
+    (a corrupt index, say) exits."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
+    if top.returncode != 0 or os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n"))) != os.path.realpath(root):
+        return None
+    r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
+                       env=env)
+    if r.returncode != 0:
+        sys.exit("mutation-check: git ls-files failed:\n" + r.stderr.decode("utf-8", "replace"))
+    rels = (os.fsdecode(b) for b in r.stdout.split(b"\0") if b)
+    return [rel for rel in rels if os.path.isfile(os.path.join(root, rel))]
+
+
 def make_copy(dest):
-    """Copy the working tree's files (tracked, and untracked but not
-    ignored) and `.lake` to `dest`, all as private files (copy_private:
-    symlinks are copied through, so no build output is shared)."""
-    rc, out = run(["git", "ls-files", "-z", "-co", "--exclude-standard"], ROOT)
-    if rc != 0:
-        sys.exit("mutation-check: git ls-files failed:\n" + out)
-    for rel in out.split("\0"):
-        if not rel or not os.path.isfile(os.path.join(ROOT, rel)):
-            continue
+    """Copy the working tree's files (`copied_files`) and `.lake` to
+    `dest`, all as private files (copy_private: symlinks are copied
+    through, so no build output is shared)."""
+    files = copied_files(ROOT)
+    if files is None:
+        sys.exit(f"mutation-check: {ROOT} is not the top of a Git checkout")
+    for rel in files:
         d = os.path.join(dest, os.path.dirname(rel))
         os.makedirs(d, exist_ok=True)
         copy_file(os.path.join(ROOT, rel), os.path.join(dest, rel))
@@ -5870,6 +5901,183 @@ def decl_span_lines(lines, name):
 def decl_span(path, name):
     """The 1-based line range [start, end) of top-level declaration `name`."""
     return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
+
+
+def in_package(file):
+    """The mutation's file is a Lake package's source (under .lake/), which
+    Lake checks out at the manifest's pin when the tree is built."""
+    return file.startswith(".lake/")
+
+
+def package_root(file):
+    """The directory of the package holding FILE (.lake/packages/P), or
+    None."""
+    parts = file.split("/")
+    return "/".join(parts[:3]) if len(parts) > 3 and parts[1] == "packages" else None
+
+
+class SourceError(Exception):
+    """A mutation's file that cannot be checked (`hunk_errors` reports
+    it): no regular file, no UTF-8 text, a symbolic link at a package's
+    pin, or a Git lookup that failed."""
+
+
+def read_file(base, file):
+    """The text of FILE in the tree BASE, or None if it has none. Links
+    are followed, as the scratch copy follows them (`make_copy`). A target
+    that is no regular file (a directory, a FIFO) or no UTF-8 text is
+    refused (SourceError)."""
+    path = os.path.join(base, file)
+    if not os.path.lexists(path):
+        return None
+    if not os.path.isfile(path):
+        raise SourceError(f"{file} is not a regular file")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise SourceError(f"{file} cannot be read: {e}")
+
+
+def hunk_errors(base, muts, require_packages=False, source=read_file):
+    """The mutations (in the tree BASE) whose hunks do not apply: as
+    `apply` does, each hunk in turn, its text occurring exactly once in
+    the file after the earlier hunks. A hunk the code has drifted from
+    (matching nowhere, or in several places) would otherwise surface
+    only as NOPATCH in the weekly run. A missing file is an error, except
+    (without `require_packages`) in a package the tree has not installed
+    (no .lake/packages/P, as in a checkout that was never built).
+    `source(base, file)` gives a file's text, or None if it is missing."""
+    bad = []
+    for m in muts:
+        try:
+            s = source(base, m["file"])
+        except SourceError as e:
+            bad.append(f"{m['id']}: {e}")
+            continue
+        if s is None:
+            pkg = package_root(m["file"])
+            uninstalled = in_package(m["file"]) and (pkg is None or not os.path.isdir(os.path.join(base, pkg)))
+            if require_packages or not uninstalled:
+                bad.append(f"{m['id']}: no file {m['file']}")
+            continue
+        for old, new in m["hunks"]:
+            n = s.count(old)
+            if n != 1:
+                bad.append(f"{m['id']}: hunk occurs {n} times in {m['file']}: {old[:60]!r}")
+                break
+            s = s.replace(old, new)
+    return bad
+
+
+# The repository-local variables Git takes from the environment
+# (`git rev-parse --local-env-vars`), which would make a command run in a
+# package's checkout act on another repository (a hook's GIT_DIR, say).
+GIT_LOCAL_ENV = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+                 "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+                 "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+                 "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]
+
+
+def git_env():
+    """The environment for Git commands in a package's checkout: without
+    the repository-local variables, and never fetching
+    (GIT_NO_LAZY_FETCH, Git 2.45 or later: a clone may be partial, with
+    a promisor remote that a lookup of a missing object would fetch
+    from)."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCAL_ENV}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    return env
+
+
+def git_no_fetch_ok():
+    """Git honours GIT_NO_LAZY_FETCH (2.45 or later)."""
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, env=git_env())
+    m = re.search(r"(\d+)\.(\d+)", r.stdout)
+    return r.returncode == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
+
+
+def pinned_source(pins, skipped, unpinned, copied=None):
+    """A `source` for `hunk_errors` that reads a package's file as its Git
+    blob at the pin PINS gives the package (name to revision: the
+    manifest's), whatever revision the package's checkout is at, and the
+    repository's files as they are (`read_file`), or, given COPIED (the
+    files of `copied_files`), only those the scratch copy would hold, the
+    others missing (None). Git runs in the
+    package's own repository (its .git, never an enclosing one), without
+    replacement refs, and never fetches (`git_env`). A file of a package
+    with no checkout (never built), or that no Git can be kept from
+    fetching (`git_no_fetch_ok`), is added to SKIPPED (its path to the
+    reason) and read as empty; every other failure is reported (SourceError, with
+    Git's message): an unavailable object, a checkout that is not a Git
+    repository, a symbolic link in the pinned tree (which the scratch
+    copy would follow but a blob does not: refused rather than resolved). A package the manifest does not pin is
+    added to UNPINNED (a stale target); a file the pinned tree does not
+    have, or has as a directory or submodule, is missing (None). Blobs
+    are read as UTF-8 with universal newlines, as `read_file` reads the
+    tree."""
+    env = git_env()
+    fetch_safe = git_no_fetch_ok()
+
+    def git(gitdir, *args):
+        r = subprocess.run(["git", "--no-replace-objects", "--git-dir", gitdir, *args], capture_output=True, env=env)
+        if r.returncode != 0:
+            raise SourceError(f"git {' '.join(args)} in {gitdir}: {r.stderr.decode('utf-8', 'replace').strip()}")
+        return r.stdout
+
+    copied = None if copied is None else set(copied)
+
+    def source(base, file):
+        if not in_package(file):
+            if copied is not None and file not in copied:
+                return None
+            return read_file(base, file)
+        parts = file.split("/")
+        name, rest = parts[2], "/".join(parts[3:])
+        rev = pins.get(name)
+        if rev is None:
+            unpinned.add(name)
+            return None
+        repo = os.path.join(base, ".lake", "packages", name)
+        try:
+            os.lstat(repo)
+        except FileNotFoundError:
+            skipped[file] = "no package checkout"
+            return ""
+        except OSError as e:
+            raise SourceError(f"{repo} cannot be reached: {e}")
+        if not os.path.isdir(repo):
+            raise SourceError(f"{repo} is not a directory")
+        if not fetch_safe:
+            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
+            return ""
+        gitdir = os.path.join(repo, ".git")
+        if not os.path.exists(gitdir):
+            raise SourceError(f"{repo} is not a Git checkout (no .git)")
+        entry = git(gitdir, "ls-tree", "--full-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
+        if not entry:
+            return None
+        mode, kind, oid = entry.split("\t", 1)[0].split()
+        if mode == "120000":
+            raise SourceError(f"{file} is a symbolic link at the pin, which mutations may not name")
+        if kind != "blob":
+            return None
+        try:
+            text = git(gitdir, "cat-file", "blob", oid).decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise SourceError(f"{file} at the pin is not UTF-8 text: {e}")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+    return source
+
+
+def setup_errors(base, muts, built):
+    """The setup errors before the baseline build (`built` false: the
+    hunks outside packages, and the named tests' spans) or after it
+    (`built` true: the packages' hunks, at the pin the build checked
+    out, every target required: `check` opens it)."""
+    if built:
+        return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
+    return hunk_errors(base, [m for m in muts if not in_package(m["file"])]) + test_span_errors(base, muts)
 
 
 def test_span_errors(base, muts):
@@ -6377,7 +6585,7 @@ def main(argv):
         except CopyError as e:
             print(f"mutation-check: {e}", file=sys.stderr)
             return 2
-        bad = test_span_errors(base, muts)
+        bad = setup_errors(base, muts, built=False)
         if bad:
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
@@ -6387,6 +6595,11 @@ def main(argv):
             print(out[-4000:])
             print("BASELINE FAIL: the unmutated copy does not build the test modules")
             return 1
+        bad = setup_errors(base, muts, built=True)
+        if bad:
+            for b in bad:
+                print(f"mutation-check: setup error: {b}", file=sys.stderr)
+            return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
             results = list(ex.map(lambda m: check(base, work, m, keep, full), muts))
@@ -6737,31 +6950,31 @@ MUTATIONS += [
     dict(id="flt-fltout-ext",
          what="FltCallOut: the external-block check dropped, so a long double call to a unit's function is outside the domain too",
          file=C_STEP,
-         hunks=[("    ∃ sym t knr, blk.kind = .function none sym ∧", "    ∃ sym t knr, True ∧")],
+         hunks=[("    ∃ sym h t knr, blk.kind = .function none sym ∧", "    ∃ sym h t knr, True ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_unit")),
     dict(id="flt-fltout-extok",
          what="FltCallOut: a call to the environment through an incompatible type is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧",
-                 "      (t : FunType) = t ∧ (knr : Bool) = knr ∧ (E.contract sym).pre log vs m.envView ∧")],
+         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧",
+                 "      (h : Nat) = h ∧ (t : FunType) = t ∧ (knr : Bool) = knr ∧ (E.contract sym).pre log vs m.envView ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_ext_incompat")),
     dict(id="flt-fltout-pre",
          what="FltCallOut: a call to the environment whose precondition fails is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧",
-                 "      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ True ∧")],
+         hunks=[("      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧",
+                 "      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ True ∧")],
          test=(C_TESTS_FLT, "not_fltCallOut_ext_pre")),
     dict(id="flt-fltout-pass",
          what="FltCallOut: a floating call with an indeterminate argument is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧\n    ∃ sym t knr,",
-                 "    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, True ∧ v ≠ .void) ∧\n    ∃ sym t knr,")],
+         hunks=[("    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧\n    ∃ sym h t knr,",
+                 "    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, True ∧ v ≠ .void) ∧\n    ∃ sym h t knr,")],
          test=(C_TESTS_FLT, "not_fltCallOut_indet")),
     dict(id="flt-fltout-void",
          what="FltCallOut: a floating call with a missing return value as an argument is outside the domain, not undefined",
          file=C_STEP,
-         hunks=[("    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧\n    ∃ sym t knr,",
-                 "    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ True) ∧\n    ∃ sym t knr,")],
+         hunks=[("    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧\n    ∃ sym h t knr,",
+                 "    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ True) ∧\n    ∃ sym h t knr,")],
          test=(C_TESTS_FLT, "not_fltCallOut_void")),
     dict(id="flt-fltout-nc",
          what="FltCallOut: a floating call with conflicting operands is outside the domain, not undefined",
@@ -6804,7 +7017,7 @@ MUTATIONS += [
     dict(id="flt-ext-ret",
          what="CallStep.external: a call to the environment with a long double result is made (and its return blamed on the environment)",
          file=C_STEP,
-         hunks=[("vs t knr → noAbiTy L.target fty.ret.ty = false →", "vs t knr → True →")],
+         hunks=[("vs h t knr → noAbiTy L.target fty.ret.ty = false →", "vs h t knr → True →")],
          test=(C_TESTS_FLT, "external_flt_no_call")),
     dict(id="flt-initzero-width",
          what="Step.initZeroVol: the width of the zero write is abiWidth's, none for a double",
@@ -6948,7 +7161,7 @@ MUTATIONS += [
     dict(id="cl-zero-bytes",
          what="byteWrites: a zeroing is one write of the whole range, which a smaller scalar access does not meet",
          file=C_EXPR,
-         hunks=[("  (List.range n).map fun j => ⟨true, b, off + j, 1, true, false⟩\n", "  (List.range n).map fun _ => ⟨true, b, off, n, true, false⟩\n")],
+         hunks=[("  (List.range n).map fun j => ⟨true, b, off + j, 1, true, false, true⟩\n", "  (List.range n).map fun _ => ⟨true, b, off, n, true, false, true⟩\n")],
          test=(C_TESTS_CL, "lit_zero_array_alias")),
     dict(id="cl-pick-aligned",
          what="Red.litPick: a misaligned (packed) member's store is picked, so its failed store is undefined",
@@ -6980,12 +7193,12 @@ MUTATIONS += [
     dict(id="cl-store-write",
          what="Red.litStore: the initialisation's write is not in the footprint",
          file=C_EXPR,
-         hunks=[("        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, true, false⟩])) m'\n", "        (.val .void (fp ++ fp')) m'\n")],
+         hunks=[("        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, true, false, false⟩])) m'\n", "        (.val .void (fp ++ fp')) m'\n")],
          test=(C_TESTS_CL, "lit_int_runs")),
     dict(id="cl-store-settled",
          what="Red.litStore: the initialisation's write is not sequenced before the literal's value computation",
          file=C_EXPR,
-         hunks=[("        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, true, false⟩])) m'\n", "        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, false, false⟩])) m'\n")],
+         hunks=[("        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, true, false, false⟩])) m'\n", "        (.val .void (fp ++ fp' ++ [⟨true, b, off, c.size, false, false, false⟩])) m'\n")],
          test=(C_TESTS_CL, "lit_incr_defined")),
     dict(id="cl-zero-offset",
          what="Red.litZero: a zero step zeroes the start of the object, not its subobject",
@@ -7031,7 +7244,7 @@ MUTATIONS += [
     dict(id="cl-bf-full-bytes",
          what="bfInitFoot: a literal's bit-field initialisation writes no byte, so a character read of a byte it fills does not conflict",
          file=C_EXPR,
-         hunks=[("  (bfFoot bf true b o ++ ((List.range (bfCoverLen bf)).filter fun j => bfByteMask bf j == 255).map\n    fun j => (⟨true, b, o + bfCoverOff bf + j, 1, false, false⟩ : Touch)).settle",
+         hunks=[("  (bfFoot bf true b o ++ ((List.range (bfCoverLen bf)).filter fun j => bfByteMask bf j == 255).map\n    fun j => (⟨true, b, o + bfCoverOff bf + j, 1, false, false, true⟩ : Touch)).settle",
                  "  (bfFoot bf true b o).settle")],
          test=(C_TESTS_CLBF, "lit_bf_full_byte_conflict")),
     dict(id="se-enter-hole",
@@ -7722,8 +7935,8 @@ MUTATIONS += [
     dict(id="me-rmw-ptrcompound-value",
          what="VolRMW.ptrCompound: the value is the pointer read, not the one stored",
          file=C_VOLRMW,
-         hunks=[("        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false⟩, ⟨true, b, off, 8, false, false⟩])) m₅",
-                 "        (.val (.ptr q) (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false⟩, ⟨true, b, off, 8, false, false⟩])) m₅")],
+         hunks=[("        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, lvRepr l⟩, ⟨true, b, off, 8, false, false, lvRepr l⟩])) m₅",
+                 "        (.val (.ptr q) (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, lvRepr l⟩, ⟨true, b, off, 8, false, false, lvRepr l⟩])) m₅")],
          test=(C_TESTS_RMW, "vol_ptr_add_events")),
     dict(id="me-redex-int-rhs",
          what="VolRMWRedex: only an integer right operand (an indeterminate one is stuck, not undefined)",
@@ -7761,13 +7974,13 @@ MUTATIONS += [
     dict(id="fc-read",
          what="Red.fcompound: the read of l is not in the conflict check (d += (d = 3.0, 4.0) is defined)",
          file=C_EXPR,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv",
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv",
                  "NoConflict [f₁, f₂] → m.Load c al p b off m₁ x →\n      Conv")],
          test=(C_TESTS_FLTC, "fcompound_read_conflict_ub")),
     dict(id="fc-clash",
          what="Red.fcompound: the store is not checked against unsettled writes of the operands",
          file=C_EXPR,
-         hunks=[("m₃.Store c al p z' b off m₄ →\n      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ →\n"
+         hunks=[("m₃.Store c al p z' b off m₄ →\n      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →\n"
                  "      Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂])",
                  "m₃.Store c al p z' b off m₄ →\n      True →\n"
                  "      Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂])")],
@@ -7828,7 +8041,7 @@ MUTATIONS += [
     dict(id="fi-clash",
          what="Red.fincDec: the update is not checked against unsettled writes of the operand",
          file=C_EXPR,
-         hunks=[("m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false⟩ →",
+         hunks=[("m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →",
                  "m₁.Store c al p r b off m₂ → True →")],
          test=(C_TESTS_FLTC, "fincDec_clash_ub")),
     dict(id="fi-volatile",
@@ -8006,44 +8219,44 @@ MUTATIONS += [
          what="Red.compound: the read of the left operand conflicts with a write a call settled "
               "(x += f(x = 4) is undefined)",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_CC, "assign_call_compound_ok")),
     dict(id="cc-ptrcompound-call-read",
          what="Red.ptrCompound: the read of the left operand conflicts with a write a call settled",
          file=C_EXPR,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, 8, false, false⟩ f₂ →",
-                 "NoConflict [f₁ ++ [⟨false, b, off, 8, false, false⟩], f₂] →")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l⟩ f₂ →",
+                 "NoConflict [f₁ ++ [⟨false, b, off, 8, false, false, lvRepr l⟩], f₂] →")],
          test=(C_TESTS_CC, "ptr_call_compound_ok")),
     dict(id="cc-volrmw-compound-call-read",
          what="VolRMW.compound: the read of the volatile left operand conflicts with a write a call settled",
          file=C_VOLRMW,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ →",
-                 "NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false⟩], f₂] →")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →",
+                 "NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩], f₂] →")],
          test=(C_TESTS_RMW, "vol_add_after_call_ok")),
     dict(id="cc-volrmw-ptrcompound-call-read",
          what="VolRMW.ptrCompound: the read of the volatile left operand conflicts with a write a call settled",
          file=C_VOLRMW,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, 8, false, false⟩ f₂ →",
-                 "NoConflict [f₁ ++ [⟨false, b, off, 8, false, false⟩], f₂] →")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l⟩ f₂ →",
+                 "NoConflict [f₁ ++ [⟨false, b, off, 8, false, false, lvRepr l⟩], f₂] →")],
          test=(C_TESTS_RMW, "vol_ptr_add_after_call_ok")),
     dict(id="cc-fcompound-call-read",
          what="Red.fcompound: the read of the left operand conflicts with a write a call settled "
               "(d += f(d = 4.0) is undefined)",
          file=C_EXPR,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv",
-                 "NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false⟩], f₂] → m.Load c al p b off m₁ x →\n      Conv")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv",
+                 "NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩], f₂] → m.Load c al p b off m₁ x →\n      Conv")],
          test=(C_TESTS_FLTC, "fcompound_after_call_ok")),
     dict(id="cc-volrmw-compound-read",
          what="VolRMW.compound: the read of the volatile left operand is not in the conflict check "
               "(v += (v = 7, 3) is defined)",
          file=C_VOLRMW,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ →", "NoConflict [f₁, f₂] →")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →", "NoConflict [f₁, f₂] →")],
          test=(C_TESTS_RMW, "vol_add_comma_ub")),
     dict(id="cc-volrmw-ptrcompound-read",
          what="VolRMW.ptrCompound: the read of the volatile left operand is not in the conflict check",
          file=C_VOLRMW,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, 8, false, false⟩ f₂ →", "NoConflict [f₁, f₂] →")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l⟩ f₂ →", "NoConflict [f₁, f₂] →")],
          test=(C_TESTS_RMW, "vol_ptr_add_comma_ub")),
     dict(id="cc-nc-filter",
          what="CompoundNoConflict: the read is checked against the accesses a call settled too",
@@ -8302,8 +8515,8 @@ MUTATIONS += [
     dict(id="sg-intptradd-noconv",
          what="Red.intPtrAdd: the pointer is stored without its conversion back to the integer's type",
          file=C_EXPR,
-         hunks=[("      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ →\n      (∀ q₀ f,",
-                 "      m₂.Store c al p (.ptr q') b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false⟩ →\n      (∀ q₀ f,")],
+         hunks=[("      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →\n      (∀ q₀ f,",
+                 "      m₂.Store c al p (.ptr q') b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →\n      (∀ q₀ f,")],
          test=(C_TESTS_SG, "intPtrAdd_step")),
     dict(id="sg-slice-intptradd",
          what="NodeInSlice: GNU i += p into a _Bool is outside the slice",
@@ -8414,7 +8627,7 @@ MUTATIONS += [
     dict(id="sg-intptradd-read",
          what="Red.intPtrAdd: the read of l is not in the conflict check (i += (i = 0, p) is defined)",
          file=C_EXPR,
-         hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ →\n"
+         hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →\n"
                  "      m.Load c al p b off m₁ (.int x)",
                  "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] →\n"
                  "      m.Load c al p b off m₁ (.int x)")],
@@ -8422,9 +8635,9 @@ MUTATIONS += [
     dict(id="sg-intptradd-call",
          what="Red.intPtrAdd: the read of l conflicts with a write a call settled (i += g(i = 1) is undefined)",
          file=C_EXPR,
-         hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false⟩ f₂ →\n"
+         hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →\n"
                  "      m.Load c al p b off m₁ (.int x)",
-                 "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false⟩], f₂] →\n"
+                 "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩], f₂] →\n"
                  "      m.Load c al p b off m₁ (.int x)")],
          test=(C_TESTS_SG, "intPtrAdd_after_call")),
 ]
@@ -8436,18 +8649,18 @@ MUTATIONS += [
     dict(id="lc-load-clash",
          what="Red.load: the read is not checked against side effects in the designator (a[a[0]++] is defined)",
          file=C_EXPR,
-         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ →\n",
+         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ →\n",
                  "      m.Load c al p b off m' v → True →\n")],
          test=(C_TESTS_LC, "load_clash_ub")),
     dict(id="lc-nullptr-load-clash",
          what="Red.loadNullptr: the read is not checked against side effects in the designator",
          file=C_EXPR,
-         hunks=[("      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false⟩ →\n", "      True →\n")],
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e⟩ →\n", "      True →\n")],
          test=(C_TESTS_LC, "nullptr_load_clash_ub")),
     dict(id="lc-vol-load-clash",
          what="VolStep.load: the read is not checked against side effects in the designator",
          file=C_STEP,
-         hunks=[("      ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →\n",
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ → m₁.Reveal b m₂ base →\n",
                  "      True → m₁.Reveal b m₂ base →\n")],
          test=(C_TESTS_LC, "vol_load_clash_ub")),
 ]
@@ -8507,8 +8720,8 @@ MUTATIONS += [
     dict(id="bf-touch-unit",
          what="bfTouch: the footprint is the field's whole first byte, so neighbouring bit-fields conflict",
          file=C_EXPR,
-         hunks=[("  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false⟩",
-                 "  ⟨write, b, o + bf.unitOffset + bf.bitPos / 8, 1, false, false⟩")],
+         hunks=[("  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, true⟩",
+                 "  ⟨write, b, o + bf.unitOffset + bf.bitPos / 8, 1, false, false, true⟩")],
          test=(BF_TESTS, "bf_conflicts")),
     dict(id="bf-load-volatile",
          what="Red.bfLoad: a volatile bit-field is read silently",
@@ -8702,14 +8915,14 @@ MUTATIONS += [
     dict(id="bf-foot-bytes",
          what="bfFoot: no read of the bytes holding the field, so a character store does not conflict with it",
          file=C_EXPR,
-         hunks=[("  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false⟩",
-                 "  bfTouch bf write b o :: (List.range 0).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false⟩")],
+         hunks=[("  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, true⟩",
+                 "  bfTouch bf write b o :: (List.range 0).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, true⟩")],
          test=(BF_TESTS, "bf_conflicts")),
     dict(id="bf-foot-write",
          what="bfFoot: the byte entries are writes, so two bit-fields of one byte conflict",
          file=C_EXPR,
-         hunks=[("  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false⟩",
-                 "  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨write, b, o + bfCoverOff bf + j, 1, false, false⟩")],
+         hunks=[("  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, true⟩",
+                 "  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨write, b, o + bfCoverOff bf + j, 1, false, false, true⟩")],
          test=(BF_TESTS, "bf_conflicts")),
     dict(id="bf-clash-bytes",
          what="BFClash: only the field's own bits, so a pending character store to its byte does not clash",
@@ -8871,8 +9084,8 @@ MUTATIONS += [
     dict(id="m4sv-aggtouches-size",
          what="aggTouches: a whole access's touches have size 0 (so conflict with no member access)",
          file=C_EXPR,
-         hunks=[("(List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false }",
-                 "(List.range n).map fun i => { write, blk := b, off := off + i, size := 0, byCall := false }")],
+         hunks=[("(List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false, repr := true }",
+                 "(List.range n).map fun i => { write, blk := b, off := off + i, size := 0, byCall := false, repr := true }")],
          test=(C_TESTS_SABI, "load_agg_touches")),
     dict(id="m4sv-loadagg-clash",
          what="Red.loadAgg: a pending store in the designator to the object read does not clash",
@@ -8882,8 +9095,8 @@ MUTATIONS += [
     dict(id="m4sv-aggbits",
          what="aggBits: a whole read reads no bits (so conflicts with no bit-field store)",
          file=C_EXPR,
-         hunks=[("  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false⟩",
-                 "  (List.range 0).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false⟩")],
+         hunks=[("  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩",
+                 "  (List.range 0).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩")],
          test=(C_TESTS_SABI, "load_agg_bitfield_conflict")),
     dict(id="m4sv-assignagg-overlap",
          what="Red.assignAgg: an assignment from an inexactly overlapping object is defined",
@@ -9234,6 +9447,483 @@ MUTATIONS += [
          hunks=[("      bs.length = n → InitAgg m n al p bs b off ((m.commit p true).update b (setBytes blk off bs))",
                  "      bs.length = n → InitAgg m n al p bs b off (m.commit p true)")],
          test=(C_TESTS_SABI, "bind_agg_param")),
+]
+
+# The home unit of an external definition (docs/C-SEMANTICS.md, *External functions*).
+C_TESTS_EXTDEF = "VerifiedCC/C/SemTestsExtDef.lean"
+
+MUTATIONS += [
+    dict(id="extdef-decl-home",
+         what="ExtDefOK: each declaration is compared with the definition in its own unit's table, not the home's",
+         file=C_STEP,
+         hunks=[("    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 h (.function d.2.type) (.function t))",
+                 "    (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 d.1 (.function d.2.type) (.function t))")],
+         test=(C_TESTS_EXTDEF, "ext_send_from_1")),
+    dict(id="extdef-call-home",
+         what="ExtCallOK: the call is checked against the definition in the caller's table, not the home's",
+         file=C_STEP,
+         hunks=[("ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u h fty argTys vs t knr\n",
+                 "ExtDefAgrees m sym h t knr ∧ ExtTypeOK L u u fty argTys vs t knr\n")],
+         test=(C_TESTS_EXTDEF, "ext_bind_second_ub")),
+    dict(id="extdef-agree-home",
+         what="ExtDefAgrees: a later call may read the fixed definition in another home",
+         file=C_STEP,
+         hunks=[("  ∀ d, m.extDefs sym = some d → d = (h, t, knr)", "  ∀ d, m.extDefs sym = some d → d.2 = (t, knr)")],
+         test=(C_TESTS_EXTDEF, "ext_bind_second_ub")),
+    dict(id="extdef-home-unit",
+         what="ExtDefOK: the home need not be a unit of the program",
+         file=C_STEP,
+         hunks=[("  h < L.units.length ∧ t.prototyped = true ∧", "  True ∧ t.prototyped = true ∧")],
+         test=(C_TESTS_EXTDEF, "ext_def_home_in_units")),
+    dict(id="extdef-contract-home",
+         what="ExtDefOK: a contract's type may be read in any unit's table, not its home's",
+         file=C_STEP,
+         hunks=[("→ h = h' ∧ t = t' ∧ knr = (E.contract sym).knr)", "→ t = t' ∧ knr = (E.contract sym).knr)")],
+         test=(C_TESTS_EXTDEF, "ext_contract_home")),
+    dict(id="extdef-byval-complete",
+         what="ExtDefOK: a definition's by-value parameters need not be complete in its home's table",
+         file=C_STEP,
+         hunks=[("    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧\n", "    True ∧\n")],
+         test=(C_TESTS_EXTDEF, "ext_def_incomplete_param")),
+    dict(id="extdef-ret-complete",
+         what="ExtDefOK: a definition's structure or union result need not be complete in its home's table",
+         file=C_STEP,
+         hunks=[("    (t.ret :: t.params).all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧\n",
+                 "    t.params.all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧\n")],
+         test=(C_TESTS_EXTDEF, "ext_def_incomplete_ret")),
+    dict(id="extdef-enum-complete",
+         what="byValComplete: an enumerated result or parameter need not be complete in the home's table",
+         file=C_STEP,
+         hunks=[("  | .enum e => es[e]?.any (·.complete)\n", "  | .enum _ => true\n")],
+         test=(C_TESTS_EXTDEF, "ext_def_incomplete_enum")),
+]
+
+# Byte accesses through a member (docs/design/MUTATIONS.md, *Byte accesses
+# through a member*): `Touch.repr`, `lvRepr` and `elemRepr`.
+C_TESTS_CM = "VerifiedCC/C/SemTestsCharMember.lean"
+MUTATIONS += [
+    dict(id="cm-same-repr",
+         what="Touch.Same: any byte access overlapping a wider one is to the same scalar, so "
+              "((g.i = 2) != 0) + g.c is undefined",
+         file=C_EXPR,
+         hunks=[("    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))",
+                 "    (y.size = 1 ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))")],
+         test=(C_TESTS_CM, "member_byte_read_step")),
+    dict(id="cm-same-repr-left",
+         what="Touch.Same: a byte write through a member conflicts with an overlapping wider read",
+         file=C_EXPR,
+         hunks=[("    (x.size = 1 ∧ x.repr ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨",
+                 "    (x.size = 1 ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨")],
+         test=(C_TESTS_CM, "member_byte_write_step")),
+    dict(id="cm-lvrepr-member",
+         what="lvRepr: a member access may be to a representation",
+         file=C_EXPR,
+         hunks=[("  | .mk (.var _) .. | .mk (.compoundLit ..) .. => false\n  | .mk (.member e ..) .. => memberBaseCast e", "  | .mk (.var _) .. | .mk (.compoundLit ..) .. => false\n  | .mk (.member e ..) .. => true")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-lvrepr-var",
+         what="lvRepr: a variable may be accessed as a representation",
+         file=C_EXPR,
+         hunks=[("  | .mk (.var _) .. | .mk (.compoundLit ..) .. => false\n", "  | .mk (.compoundLit ..) .. => false\n")],
+         test=("VerifiedCC/C/SemTestsVolatile.lean", "vol_read_stored_value")),
+    dict(id="cm-lvrepr-deref",
+         what="lvRepr: no dereference is a representation access, so *(unsigned char *)&g.i is a member",
+         file=C_EXPR,
+         hunks=[("  | .mk (.deref q _) .. => elemRepr q", "  | .mk (.deref _ _) .. => false")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-elemrepr-addrof",
+         what="elemRepr: *&g.c may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.addrOf a) .. => lvRepr a\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-assign-clash-repr",
+         what="Red.assign: the store's clash check treats a byte member as a possible representation access",
+         file=C_EXPR,
+         hunks=[("      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →\n"
+                 "      Red X (.op (.assign l r)",
+                 "      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, true⟩ →\n"
+                 "      Red X (.op (.assign l r)")],
+         test=(C_TESTS_CM, "assign_member_over_wide_ok")),
+    dict(id="cm-elemrepr-cond",
+         what="elemRepr: an element through a conditional of member arrays may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.cond _ t e) .. => elemRepr t || elemRepr e\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-elemrepr-cond-both",
+         what="elemRepr: a conditional is a member access if one of its arms is",
+         file=C_EXPR,
+         hunks=[("  | .mk (.cond _ t e) .. => elemRepr t || elemRepr e\n",
+                 "  | .mk (.cond _ t e) .. => elemRepr t && elemRepr e\n")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-incdec-repr",
+         what="Red.incDec: the read and write are recorded as member accesses whatever the lvalue",
+         file=C_EXPR,
+         hunks=[("(fp ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₂\n"
+                 "  /-- `++`/`--` on a pointer lvalue",
+                 "(fp ++ [⟨false, b, off, c.size, false, false, false⟩, ⟨true, b, off, c.size, false, false, false⟩])) m₂\n"
+                 "  /-- `++`/`--` on a pointer lvalue")],
+         test=(C_TESTS_CM, "incdec_deref_touch")),
+    dict(id="cm-elemrepr-decay",
+         what="elemRepr: *g.b, the first element of a member array, may be a representation access",
+         file=C_EXPR,
+         hunks=[("elemRepr x\n  | .mk (.conv .arrayDecay a _ _) .. => lvRepr a\n", "elemRepr x\n")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-elemrepr-index",
+         what="elemRepr: an indexed element of a member array may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.ptrAdd q _ _ _) .. => arrRepr q\n  | _ => true\n/--", "  | _ => true\n/--")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-elemrepr-default",
+         what="elemRepr: a dereferenced pointer that is not into a declared object is a member access",
+         file=C_EXPR,
+         hunks=[("  | _ => true\n/-- False when", "  | _ => false\n/-- False when")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-arrrepr-decay",
+         what="arrRepr: an element at an index into a member array may be a representation access",
+         file=C_EXPR,
+         hunks=[("def arrRepr : Ast.Expr → Bool\n  | .mk (.conv .arrayDecay a _ _) .. => lvRepr a\n",
+                 "def arrRepr : Ast.Expr → Bool\n")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-arrrepr-index",
+         what="arrRepr: an element at two indices into a member array may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.ptrAdd q _ _ _) .. => arrRepr q\n  | .mk (.addrOf (.mk",
+                 "  | .mk (.addrOf (.mk")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-arrrepr-cond",
+         what="arrRepr: an index added to a conditional of member arrays may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.cond _ t e) .. => arrRepr t || arrRepr e\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-arrrepr-cond-both",
+         what="arrRepr: a conditional is into a member array if one of its arms is",
+         file=C_EXPR,
+         hunks=[("  | .mk (.cond _ t e) .. => arrRepr t || arrRepr e\n", "  | .mk (.cond _ t e) .. => arrRepr t && arrRepr e\n")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-arrrepr-default",
+         what="arrRepr: an index added to the address of a scalar member (&g.c + 1) stays a member access",
+         file=C_EXPR,
+         hunks=[("arrRepr x\n  | _ => true", "arrRepr x\n  | _ => false")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-compound-repr",
+         what="Red.compound: the implicit read is checked as a member access whatever the lvalue",
+         file=C_EXPR,
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         test=(C_TESTS_CM, "compound_repr_over_wide_ub")),
+    dict(id="cm-elemrepr-qualconv",
+         what="elemRepr: a qualifier-only pointer conversion of &g.b[1] may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || elemRepr x\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-elemrepr-anyconv",
+         what="elemRepr: any pointer conversion of a member's address keeps it a member access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || elemRepr x\n",
+                 "  | .mk (.conv .pointerToPointer x _ _) _ .. => elemRepr x\n")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-arrrepr-qualconv",
+         what="arrRepr: an index added to a qualifier-only conversion of a member array may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || arrRepr x\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-arrrepr-anyconv",
+         what="arrRepr: an index added to any pointer conversion of a member array keeps it a member access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || arrRepr x\n",
+                 "  | .mk (.conv .pointerToPointer x _ _) _ .. => arrRepr x\n")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-arrrepr-addrof",
+         what="arrRepr: an index added to &g.b[0] may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.addrOf (.mk (.deref q _) ..)) .. => arrRepr q\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-qualonly-any",
+         what="qualOnlyPtrConv: every conversion between pointers to integer types changes only qualifiers",
+         file=C_EXPR,
+         hunks=[("  | .pointer (.mk (.int a) _ _), .pointer (.mk (.int b) _ _) => decide (a = b)\n",
+                 "  | .pointer (.mk (.int _) _ _), .pointer (.mk (.int _) _ _) => true\n")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-volrmw-compound-repr",
+         what="VolRMW.compound: the implicit read is checked as a member access whatever the lvalue",
+         file="VerifiedCCSpec/C/VolRMW.lean",
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →\n      m.Load c al p b off m₁ x →",
+                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false⟩ f₂ →\n      m.Load c al p b off m₁ x →")],
+         test=(C_TESTS_CM, "vol_compound_repr_over_wide_ub")),
+    dict(id="cm-elemrepr-zero",
+         what="elemRepr: *(&g.c + 0) may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => elemRepr q\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-compound-result-repr",
+         what="Red.compound: the read and write in the result are recorded as member accesses whatever the lvalue",
+         file=C_EXPR,
+         hunks=[("        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₄\n"
+                 "  /-- `l += n`",
+                 "        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, false⟩, ⟨true, b, off, c.size, false, false, false⟩])) m₄\n"
+                 "  /-- `l += n`")],
+         test=(C_TESTS_CM, "compound_deref_touch")),
+    dict(id="cm-volstep-load-repr",
+         what="VolStep.load: the volatile read is recorded as a member access whatever its lvalue",
+         file=C_STEP,
+         hunks=[("        (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e⟩])) m₃",
+                 "        (.val v (fp ++ [⟨false, b, off, c.size, false, false, false⟩])) m₃")],
+         test=(C_TESTS_CM, "vol_deref_load_touch")),
+    dict(id="cm-volstep-store-repr",
+         what="VolStep.store: the volatile store is recorded as a member access whatever its lvalue",
+         file=C_STEP,
+         hunks=[("        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₃",
+                 "        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, false⟩])) m₃")],
+         test=(C_TESTS_CM, "vol_deref_store_touch")),
+    dict(id="cm-fcompound-result-repr",
+         what="Red.fcompound: the read and write in the result are recorded as member accesses whatever the lvalue",
+         file=C_EXPR,
+         hunks=[("Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m\n"
+                 "        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₄",
+                 "Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m\n"
+                 "        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, false⟩, ⟨true, b, off, c.size, false, false, false⟩])) m₄")],
+         test=(C_TESTS_CM, "fcompound_deref_touch")),
+    dict(id="cm-asm-repr",
+         what="asmItems: every output operand is recorded as a possible representation access",
+         file="VerifiedCCSpec/C/Asm.lean",
+         hunks=[("ty := e.ty, res := r, repr := lvRepr e } : AsmItem)) ++", "ty := e.ty, res := r, repr := true } : AsmItem)) ++")],
+         test=("VerifiedCC/C/SemTestsAsm.lean", "asm_rw_read_conflict_ub")),
+    dict(id="cm-elemrepr-comma",
+         what="elemRepr: a byte member reached through a comma expression may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.comma _ r) .. => elemRepr r\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-arrrepr-comma",
+         what="arrRepr: an index added to a comma expression yielding a member array may be a representation access",
+         file=C_EXPR,
+         hunks=[("  | .mk (.comma _ r) .. => arrRepr r\n", "")],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-asm-repr-false",
+         what="asmItems: no output operand is recorded as a possible representation access",
+         file="VerifiedCCSpec/C/Asm.lean",
+         hunks=[("ty := e.ty, res := r, repr := lvRepr e } : AsmItem)) ++", "ty := e.ty, res := r, repr := false } : AsmItem)) ++")],
+         test=(C_TESTS_CM, "asm_rw_byte_repr_conflict_ub")),
+    dict(id="cm-compound-read-flagged",
+         what="Red.compound: the implicit read is checked as a possible representation access whatever the lvalue",
+         file=C_EXPR,
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, true⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         test=(C_TESTS_CM, "compound_member_over_wide_step")),
+    dict(id="cm-load-repr",
+         what="Red.load: the read is recorded as a member access whatever its lvalue",
+         file=C_EXPR,
+         hunks=[("(.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e⟩])) m'",
+                 "(.val v (fp ++ [⟨false, b, off, c.size, false, false, false⟩])) m'")],
+         test=(C_TESTS_CM, "load_deref_touch")),
+    dict(id="cm-load-clash-repr",
+         what="Red.load: the read checked against the designator's side effects is a member access whatever its lvalue, so ((unsigned char *)&x)[x++] is defined",
+         file=C_EXPR,
+         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ →\n",
+                 "      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, false⟩ →\n")],
+         test=(C_TESTS_LC, "load_byte_clash_ub")),
+    dict(id="cm-volrmw-result-repr",
+         what="VolRMW.compound: the update's read and write are recorded as member accesses whatever the lvalue",
+         file="VerifiedCCSpec/C/VolRMW.lean",
+         hunks=[("(.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₇",
+                 "(.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, false⟩, ⟨true, b, off, c.size, false, false, false⟩])) m₇")],
+         test=(C_TESTS_CM, "vol_compound_deref_touch")),
+    dict(id="cm-load-clash-member",
+         what="Red.load: the read checked against the designator's side effects is a representation access whatever its lvalue, so g.b[g.i++] is undefined",
+         file=C_EXPR,
+         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ →\n",
+                 "      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, true⟩ →\n")],
+         test=(C_TESTS_CM, "load_member_pending_wide_ok")),
+    dict(id="cm-volstep-load-clash-repr",
+         what="VolStep.load: the read checked against the designator's side effects is a member access whatever its lvalue",
+         file=C_STEP,
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ → m₁.Reveal b m₂ base →\n",
+                 "      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, false⟩ → m₁.Reveal b m₂ base →\n")],
+         test=(C_TESTS_CM, "vol_deref_clash_ub")),
+    dict(id="cm-volstep-store-clash-repr",
+         what="VolStep.store: the store checked against the operands' side effects is a member access whatever its lvalue",
+         file=C_STEP,
+         hunks=[("      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ → m₁.Reveal b m₂ base →\n",
+                 "      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, false⟩ → m₁.Reveal b m₂ base →\n")],
+         test=(C_TESTS_CM, "vol_deref_clash_ub")),
+    dict(id="cm-assign-result-member",
+         what="Red.assign: the store is recorded as a member access whatever its lvalue, so (g.i = 1) + (*q = 5) is defined",
+         file=C_EXPR,
+         hunks=[("(.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l⟩])) m'",
+                 "(.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, false⟩])) m'")],
+         test=(C_TESTS_CM, "assign_deref_conflicts")),
+    dict(id="cm-volrmw-incdec-result-repr",
+         what="VolRMW.incDec: the increment's read and write are recorded as member accesses whatever the lvalue, so (*q)++ + g.i is defined",
+         file="VerifiedCCSpec/C/VolRMW.lean",
+         hunks=[("(fp ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₅",
+                 "(fp ++ [⟨false, b, off, c.size, false, false, false⟩, ⟨true, b, off, c.size, false, false, false⟩])) m₅")],
+         test=(C_TESTS_CM, "vol_incdec_deref_touch")),
+    dict(id="cm-member-cast-none",
+         what="lvRepr: a member access is never a representation access, so ((union u *)&g.i)->c is a member",
+         file=C_EXPR,
+         hunks=[('  | .mk (.var _) .. | .mk (.compoundLit ..) .. => false\n  | .mk (.member e ..) .. => memberBaseCast e', '  | .mk (.var _) .. | .mk (.compoundLit ..) .. => false\n  | .mk (.member e ..) .. => false')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-memberbase-deref",
+         what="memberBaseCast: a member through a dereference is never through a converted pointer",
+         file=C_EXPR,
+         hunks=[('  | .mk (.deref q _) .. => ptrCast q\n', '  | .mk (.deref q _) .. => false\n')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-memberbase-member",
+         what="memberBaseCast: a member of a member is not looked through, so ((struct s *)&g)->m.c is a member",
+         file=C_EXPR,
+         hunks=[('  | .mk (.member e ..) .. => memberBaseCast e\n  | .mk (.deref q _) .. => ptrCast q\n', '  | .mk (.deref q _) .. => ptrCast q\n')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-ptrcast-conv",
+         what="ptrCast: a pointer conversion to another type is not a cast",
+         file=C_EXPR,
+         hunks=[('  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || ptrCast x\n', '')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-ptrcast-cond",
+         what="ptrCast: a conditional's second operand is not looked at",
+         file=C_EXPR,
+         hunks=[('  | .mk (.cond _ t e) .. => ptrCast t || ptrCast e\n', '  | .mk (.cond _ t e) .. => ptrCast e\n')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-ptrcast-comma",
+         what="ptrCast: a comma expression is not looked through",
+         file=C_EXPR,
+         hunks=[('  | .mk (.comma _ r) .. => ptrCast r\n', '')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-ptrcast-add",
+         what="ptrCast: pointer arithmetic is not looked through",
+         file=C_EXPR,
+         hunks=[('  | .mk (.ptrAdd q _ _ _) .. => ptrCast q\n', '')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-volstep-load-clash-member",
+         what="VolStep.load: the read checked against the designator's side effects is a representation access whatever its lvalue",
+         file=C_STEP,
+         hunks=[("      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ → m₁.Reveal b m₂ base →\n",
+                 "      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, true⟩ → m₁.Reveal b m₂ base →\n")],
+         test=(C_TESTS_CM, "vol_member_pending_wide_ok")),
+    dict(id="cm-volstep-store-clash-member",
+         what="VolStep.store: the store checked against the operands' side effects is a representation access whatever its lvalue",
+         file=C_STEP,
+         hunks=[("      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ → m₁.Reveal b m₂ base →\n",
+                 "      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, true⟩ → m₁.Reveal b m₂ base →\n")],
+         test=(C_TESTS_CM, "vol_member_pending_wide_ok")),
+    dict(id="cm-lvrepr-complit",
+         what="lvRepr: a compound literal may be accessed as a representation",
+         file=C_EXPR,
+         hunks=[("  | .mk (.var _) .. | .mk (.compoundLit ..) .. => false\n", "  | .mk (.var _) .. => false\n")],
+         test=("VerifiedCC/C/SemTestsCompLit.lean", "lit_incr_defined")),
+    dict(id="cm-bytewrites-repr",
+         what="byteWrites: a compound literal's zero or string writes are member accesses, so they do not meet a wider scalar",
+         file=C_EXPR,
+         hunks=[("  (List.range n).map fun j => ⟨true, b, off + j, 1, true, false, true⟩\n", "  (List.range n).map fun j => ⟨true, b, off + j, 1, true, false, false⟩\n")],
+         test=("VerifiedCC/C/SemTestsCompLit.lean", "lit_zero_array_alias")),
+    dict(id="cm-ptrcast-addrof",
+         what="ptrCast: an address is not looked through, so (&*(union u *)&x)->c is a member",
+         file=C_EXPR,
+         hunks=[('  | .mk (.addrOf a) .. => memberBaseCast a\n', '')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-qualonly-composite",
+         what="qualOnlyPtrConv: a qualifier-only conversion of a union pointer changes the type, so ((const union u *)&g)->c is flagged",
+         file=C_EXPR,
+         hunks=[('  | .pointer (.mk (.composite a) _ _), .pointer (.mk (.composite b) _ _) => decide (a = b)\n', '')],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-ptrcast-decay",
+         what="ptrCast: a decayed member array is not looked through, so ((struct t *)&x)->a[0].c is a member",
+         file=C_EXPR,
+         hunks=[("  | .mk (.conv .arrayDecay a _ _) .. => memberBaseCast a\n  | _ => false", "  | _ => false")],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-aggtouches-repr",
+         what="aggTouches: a whole structure or union access's bytes are member accesses, so a copy does not meet a wider member",
+         file=C_EXPR,
+         hunks=[("(List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false, repr := true }",
+                 "(List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false, repr := false }")],
+         test=("VerifiedCC/C/SemTestsStructAbi.lean", "load_agg_touches")),
+    dict(id="cm-aggbits-repr",
+         what="aggBits: a whole read's bits are not marked, so it does not meet a bit-field write",
+         file=C_EXPR,
+         hunks=[("  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩",
+                 "  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false, false⟩")],
+         test=(C_TESTS_CM, "agg_bits_wide_field_conflict")),
+    dict(id="cm-incdec-clash-member",
+         what="Red.incDec: the store checked against the designator's side effects is a representation access whatever its lvalue",
+         file=C_EXPR,
+         hunks=[('      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →', '      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, true⟩ →')],
+         test=(C_TESTS_CM, "incdec_member_pending_wide_ok")),
+    dict(id="cm-incdec-clash-repr",
+         what="Red.incDec: the store checked against the designator's side effects is a member access whatever its lvalue",
+         file=C_EXPR,
+         hunks=[('      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →', '      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, false⟩ →')],
+         test=(C_TESTS_CM, "incdec_repr_pending_wide_ub")),
+    dict(id="cm-ptrcast-assign",
+         what="ptrCast: an assignment's value is not looked through, so (p = (union u *)&x)->c is a member",
+         file=C_EXPR,
+         hunks=[('  | .mk (.assign _ r) .. => ptrCast r\n', '')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-ptrcast-idcast",
+         what="ptrCast: an identity cast hides the conversion under it",
+         file=C_EXPR,
+         hunks=[('  | .mk (.conv .cast x _ _) .. => ptrCast x\n', '')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-elemrepr-idcast",
+         what="elemRepr: an identity cast of a member pointer may be a representation access",
+         file=C_EXPR,
+         hunks=[('  | .mk (.conv .cast x _ _) .. => elemRepr x\n', '')],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-arrrepr-idcast",
+         what="arrRepr: an identity cast of a member array pointer may be a representation access",
+         file=C_EXPR,
+         hunks=[('  | .mk (.conv .cast x _ _) .. => arrRepr x\n', '')],
+         test=(C_TESTS_CM, "frontend_member_lvalues")),
+    dict(id="cm-volrmw-incdec-clash-repr",
+         what="VolRMW.incDec: the store checked against the designator's side effects is a member access whatever its lvalue",
+         file="VerifiedCCSpec/C/VolRMW.lean",
+         hunks=[('      m₃.Store c al p (.int (convInt T kl r)) b off m₄ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →', '      m₃.Store c al p (.int (convInt T kl r)) b off m₄ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, false⟩ →')],
+         test=(C_TESTS_CM, "vol_incdec_repr_pending_wide_ub")),
+    dict(id="cm-ptrcast-inttoptr",
+         what="ptrCast: a pointer made from an integer is not a cast, so ((union u *)(unsigned long)&x)->c is a member",
+         file=C_EXPR,
+         hunks=[('  | .mk (.conv .intToPointer _ _ _) .. => true\n', '')],
+         test=(C_TESTS_CM, "frontend_pointer_lvalues")),
+    dict(id="cm-fcompound-read-member",
+         what="Red.fcompound: the implicit read is checked as a member access whatever the lvalue",
+         file=C_EXPR,
+         hunks=[('      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a →', '      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a →')],
+         test=(C_TESTS_CM, "fcompound_repr_pending_wide_ub")),
+    dict(id="cm-fcompound-store-member",
+         what="Red.fcompound: the store is checked as a member access whatever the lvalue",
+         file=C_EXPR,
+         hunks=[("z m₃ z' → m₃.Store c al p z' b off m₄ →\n      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →", "z m₃ z' → m₃.Store c al p z' b off m₄ →\n      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, false⟩ →")],
+         test=(C_TESTS_CM, "fcompound_repr_pending_wide_ub")),
+    dict(id="cm-volrmw-compound-read-flagged",
+         what="VolRMW.compound: the implicit read is checked as a representation access whatever the lvalue",
+         file="VerifiedCCSpec/C/VolRMW.lean",
+         hunks=[('      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →\n      m.Load c al p b off m₁ x →', '      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, true⟩ f₂ →\n      m.Load c al p b off m₁ x →')],
+         test=("VerifiedCC/C/SemTestsVolRMW.lean", "vol_add_events")),
+    dict(id="cm-volrmw-incdec-clash-member",
+         what="VolRMW.incDec: the store is checked as a representation access whatever the lvalue",
+         file="VerifiedCCSpec/C/VolRMW.lean",
+         hunks=[('      m₃.Store c al p (.int (convInt T kl r)) b off m₄ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →', '      m₃.Store c al p (.int (convInt T kl r)) b off m₄ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, true⟩ →')],
+         test=(C_TESTS_CM, "vol_member_update_pending_wide_ok")),
+    dict(id="cm-bfinitfoot-repr",
+         what="bfInitFoot: a bit-field initialisation's byte writes are member accesses, so a wider member does not meet them",
+         file=C_EXPR,
+         hunks=[("    fun j => (⟨true, b, o + bfCoverOff bf + j, 1, false, false, true⟩ : Touch)).settle",
+                 "    fun j => (⟨true, b, o + bfCoverOff bf + j, 1, false, false, false⟩ : Touch)).settle")],
+         test=(C_TESTS_CM, "bf_init_wide_conflict")),
+    dict(id="cm-assign-repr",
+         what="Red.assign: the store is recorded as a possible representation access whatever its lvalue",
+         file=C_EXPR,
+         hunks=[("(.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l⟩])) m'",
+                 "(.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, true⟩])) m'")],
+         test=(C_TESTS_CM, "assign_member_touch")),
+    dict(id="cm-bftouch-repr",
+         what="bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict",
+         file=C_EXPR,
+         hunks=[("  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, true⟩",
+                 "  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, false⟩")],
+         test=(C_TESTS_CM, "bf_union_overlap_conflicts")),
+    dict(id="cm-bffoot-repr",
+         what="bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict",
+         file=C_EXPR,
+         hunks=[("map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, true⟩\n",
+                 "map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, false⟩\n")],
+         test=(C_TESTS_CM, "bf_union_overlap_conflicts")),
 ]
 
 if __name__ == "__main__":

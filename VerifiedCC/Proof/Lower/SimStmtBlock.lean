@@ -26,7 +26,7 @@ variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
 /-- C's allocation of a block's objects, with other external
 definitions. -/
 theorem _root_.VerifiedCC.C.AllocLocals.ext {L : C.Linked} {a a' : C.Act} {m m₁ : C.Mem} {xs bs}
-    (h : C.AllocLocals L a m xs a' m₁ bs) (d : String → Option (Ast.FunType × Bool)) :
+    (h : C.AllocLocals L a m xs a' m₁ bs) (d : String → Option (Nat × Ast.FunType × Bool)) :
     C.AllocLocals L a (m.withExt d) xs a' (m₁.withExt d) bs := by
   induction h with
   | nil => exact .nil
