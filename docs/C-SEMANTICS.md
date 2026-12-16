@@ -33,7 +33,7 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 
@@ -3007,7 +3007,15 @@ undefined). Model choices are marked *(choice)*.
   undefined; GCC's `__floatuntisf` gives `+inf`)*. From a floating type
   (`assign`, `cast`; `Conv.fltToWide`) the value truncated toward zero
   if in range, otherwise undefined, as `fltToInt` (`wide_toFlt`,
-  `flt_toWide`).
+  `flt_toWide`). The boundaries are tested in `SemTestsInt128Float`:
+  rounding at `2^64`, `±2^127` and `2^128 - 1`, ties to even, `float`'s
+  threshold at `2^128 - 2^103` (`fromInt128_double`, `fromInt128_float`);
+  truncation at both ends of both ranges and undefined behaviour just
+  outside them, for `-1.0` to `unsigned __int128`, and for NaNs and
+  infinities (`toInt128_boundaries`, `conv_toInt128_ub`,
+  `conv_toUInt128_neg_ub`); `__int128 x = 0; x += 0x1p64;` storing
+  `2^64` and `x += 0x1p127` undefined (`fcompound_int128_step`,
+  `fcompound_int128_range_ub`).
 * **C23 `nullptr_t`** (C23 6.2.5p23, 7.21.2): its only value is
   `nullptr`, which the frontend gives as the constant 0 of type
   `nullptr_t`, and a null pointer constant converted to `nullptr_t` as a
@@ -3840,3 +3848,6 @@ a declaration reached again, the order of range designators' stores and
 returning from a `_Noreturn` function (an external one too); `SemTestsSmallGapsFrontend.lean`
 checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 (`link_enum_by_constants`) the link check on enumerated types.
+`VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
+types' floating conversions at the boundaries of their ranges, in a
+compound assignment, and at the frontend.
