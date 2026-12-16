@@ -35,8 +35,12 @@ exists, and otherwise the names the owning lane must use.
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
-   │  B.emit: spillAll, frames,  ───  Backend/X64/{Alloc,Emit}    (lane E)
-   │  calls, sequences, asm check
+   │  B.emit, first Regalloc.unit: ─  Backend/X64/Regalloc.lean   (milestone 7)
+   │  colour, rename to the colours
+   ▼
+ Mx.Unit  (allocated)                 the same unit over colours: one vreg per colour
+   │  then X64.emit: spillAll,  ────  Backend/X64/{Alloc,Emit}    (lane E)
+   │  frames, calls, sequences, asm check
    ▼
  Obj = VerifiedAsm.Program x86_64     the asm library's checked program (the artifact of
        + its Kraken model             totality), and its sections as sized Kraken directives
@@ -757,7 +761,9 @@ first PR and agreed with lane G before its proof starts.
   a placement that is `Assignment.Valid`, destruction as an `Mx → Mx`
   pass after allocation, and selection from proved rules with a
   build-time coverage check. SSA.md section 10 lists the PRs and what
-  each proves.
+  each proves. The renaming is wired in: `Backend.x64.emit` runs
+  `Regalloc.unit` before emitting with `spillAll`, so a spill slot is
+  one per colour; placement in registers is later work.
 * **Milestone 8 (optimisations).** Each is `Cfg → Cfg` (or `Mx → Mx` for
   back-end ones), returning `noChange` or a proved result, or a result
   checked by a proved validator, and is proved against `Cfg`'s semantics
