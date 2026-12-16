@@ -2176,8 +2176,9 @@ same region of storage, so they are one scalar object here and the
 access is undefined, as before (see *Known imprecisions*). C17
 6.5.16.1p3 makes an assignment undefined whose stored value is read from
 an object that overlaps the destination inexactly or with an
-incompatible type (`g.i = g.c`, `g.i = g.c++`); the semantics does not
-check it, so these are defined here (more defined than C, which only
+incompatible type (`g.i = g.c`, `g.i = g.c++`); the semantics checks it
+for structure and union assignments only (`AggSrcOverlap`), so these
+scalar ones are defined here (more defined than C, which only
 restricts the compiler). `g.i = g.c` was already defined before byte
 accesses through a member were told apart; `g.i = g.c++` was undefined,
 because the increment's pending byte write clashed with the store to
@@ -5718,9 +5719,11 @@ checked for compatibility (*Type compatibility*).
   (before byte accesses through a member were told apart, the conflict
   made it undefined). The fix, queued as its own PR, is for pointer
   arithmetic to check the bounds of the array it points into.
-* **Assignment from an overlapping object** (C17 6.5.16.1p3). The
-  semantics does not check that a stored value read from an object that
-  overlaps the destination overlaps it exactly with a compatible type, so
+* **Scalar assignment from an overlapping object** (C17 6.5.16.1p3).
+  For a scalar assignment, the semantics does not check that a stored
+  value read from an object that overlaps the destination overlaps it
+  exactly with a compatible type (a structure or union assignment does
+  check it, `Red.assignAgg`, `AggSrcOverlap`), so
   `g.i = g.c` and `g.i = g.c++` (*Byte accesses through a member*) are
   defined here. More defined than C, the safe direction. The check is
   queued as its own PR.
