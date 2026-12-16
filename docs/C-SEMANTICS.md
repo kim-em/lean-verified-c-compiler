@@ -2731,7 +2731,10 @@ checked for compatibility (*Type compatibility*).
   the member; 6.7.3p7 makes every access to an object of volatile type
   an event): the initialiser's subobjects carry the member's own type,
   which drops the enclosing object's qualifiers, so `Step.initVolUB` and
-  `Step.initZeroVol` do not see the volatile. This predates the complex
+  `Step.initZeroVol` do not see the volatile. The same holds for a
+  complex member (`volatile struct { int n; double _Complex z; } s =
+  {1};` zeroes `z` with no event), although a volatile complex object's
+  own initialisation is outside the domain. This predates the complex
   types and belongs to the volatile semantics: the fix is for the
   initialisation to carry the qualifiers of the object being
   initialised down to its subobjects.
