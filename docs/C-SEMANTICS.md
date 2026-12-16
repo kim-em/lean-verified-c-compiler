@@ -2360,7 +2360,9 @@ other declarations of variably modified type (a pointer to a VLA, a
 block-scope `static` one) are `vmDecl x` and `vmStatic g T`,
 which do nothing at run time. `sizeof` of a VLA is `vlaSizeof T size`,
 and arithmetic on a pointer to a VLA is `vmPtrAdd p i elemSize sub` and
-`vmPtrDiff p q elemSize`, with the element size an expression too. The
+`vmPtrDiff p q elemSize`, with the element size an expression too
+(C17 6.5.6p10's example, `p += 1; (*p)[2] = 99; n = p - a;`, its steps
+composed: `vla_std_example`). The
 bounds' blocks are listed by the blocks that declare them, as for any
 object. The arrays' blocks are listed by none: they begin at `vlaAlloc`.
 C17 forbids a jump into the scope of an identifier of variably
@@ -2582,6 +2584,15 @@ Through the statement-expression and compound-literal rules
 
 Not covered, stuck:
 
+* a `goto` out of a statement expression in the value of a `return`
+  inside a VLA's scope, to a label still in that scope (`int a[n];
+  return ({ goto out; 0; }); out: return a[0];`): the frontend wraps the
+  `return` in `vlaExit`, whose rule (`Step.vlaExitS`) puts the arrays on
+  a block frame before the value is evaluated, so the `goto`, leaving
+  that frame, frees them though it stays in their scope, and the next
+  `vlaExit` has no step (its arrays are dead). GCC returns `a[0]`.
+  Keeping the pending return's cleanup apart from the scopes jumps
+  leave needs a frame of its own;
 * `__builtin_alloca_with_align`, like any embedder builtin other than
   `__builtin_alloca`;
 
@@ -3354,8 +3365,10 @@ undefined or indeterminate, as GCC does on x86-64):
   or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`),
-  also through the members of a structure or union (`VaInexact`), agrees
-  whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
+  also through the members of a structure or union (`VaInexact`), passes
+  `VaArgOK`'s compatibility test whatever the pointed-to types, though
+  the length check `VaShape` still applies (`enum E (*)[3]` read as
+  `enum E (*)[n]` with `n = 2` has no step) (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
   `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
   never relates an enumerated type to its compatible integer type
@@ -6293,7 +6306,16 @@ checked for compatibility (*Type compatibility*).
   (`vla_typename_footprint_dropped`). Keeping the accesses needs the
   synthesised statement expressions told apart from GNU ones, whose end
   the statement-expression rules make a sequence point (a frontend
-  node, or a flag on the node). The compiler's intake refuses both. `p++`, `p--`, `p += n` and `p -= n` on a pointer
+  node, or a flag on the node). The compiler's intake refuses both. For the same
+  reason the bound's evaluation is not interleaved with the enclosing
+  expression: in `sizeof(int[f() + g()]) + h()` the statement
+  expression suspends the enclosing expression until the bound is done,
+  so `h` runs before both `f` and `g` or after both, where C17 also
+  allows `f`, `h`, `g` (6.5p3, 6.5.2.2p10). The semantics admits fewer
+  behaviours than C here, so the compiler is held to GCC's order, as for
+  the dimensions of one declarator above: a model choice, against
+  PLAN.md's policy of keeping C's nondeterminism, until the synthesised
+  statement expressions are told apart. `p++`, `p--`, `p += n` and `p -= n` on a pointer
   to a VLA are, from the frontend, an assignment of a `vmPtrAdd` to `p`:
   a load, the addition and a store, with a call able to run between the
   load and the store. C17 makes each one evaluation with respect to an

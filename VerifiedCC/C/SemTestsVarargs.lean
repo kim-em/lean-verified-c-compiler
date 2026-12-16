@@ -995,6 +995,40 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
     · obtain ⟨rfl, -⟩ := load_at rfl hl
       exact absurd he hown.2
 
+/-- `va_arg_reads_slot` in any activation of unit 0, with the slot's
+`VaShape` too. -/
+theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem}
+    (gp o : Nat)
+    (hget : ∀ {b off m₁ g ovf reg}, VaListGet M ap b off m₁ g ovf reg →
+      b = 0 ∧ off = 0 ∧ m₁ = M ∧ g = gp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0)
+    (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
+    (hO : ∀ blo, M.blocks 2 = some blo → ∀ a, blo.addr = some a → 16 ∣ a)
+    (h : Red ⟨L, A⟩ (argR t ap) M r' m') :
+    ∃ w c bq oq m₂ v u t', vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
+      ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp) bq oq m₂ v) ∨
+        (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o)) bq oq m₂ v)) ∧
+      m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧ VaShape A M t.ty t' := by
+  cases h with
+  | vaArgReg hw hc hg hle hpa hl hs _ _ _ hsh =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
+    cases hpa
+    rw [commitAdd_blk] at hl
+    rcases hs with ⟨hn, hs, -⟩ | he
+    · obtain ⟨rfl, rfl⟩ := cursor_blk hn
+      exact ⟨_, _, _, _, _, _, _, _, hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hsh _ _ _ _ _ hs⟩
+    · simp at hl
+      obtain ⟨rfl, -⟩ := load_at rfl hl
+      exact absurd he hown.1
+  | vaArgOvf hw hc hg hlt hn hbo _ ho hl hs _ _ _ hsh =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
+    obtain ⟨rfl, rfl⟩ := cursor_blk hn
+    subst ho
+    rw [vaOvfOff_al (hO _ hbo)] at hl
+    rcases hs with ⟨hs, -⟩ | he
+    · exact ⟨_, _, _, _, _, _, _, _, hw, hc, .inr ⟨hlt, hl⟩, hs, hsh _ _ _ _ _ hs⟩
+    · obtain ⟨rfl, -⟩ := load_at rfl hl
+      exact absurd he hown.2
+
 /-- `ap` in `apAt gp o m` reads `gp` and `o`. -/
 theorem apAt_inv {gp o : Nat} {m : Mem} (hl : bytesAt (apAt gp o m) 0 0 4 = (bytesOfInt 4 gp).map .int)
     (hg : (intOfBytes false (bytesOfInt 4 gp)).toNat = gp) (ho : bytesAt (apAt gp o m) 0 8 8 = ptrFrags (.blk 2 o))
@@ -1740,5 +1774,75 @@ theorem call_va_nullptr_out :
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inr (.inl fun _ _ _ => rfl)))⟩
+
+
+/-! ### `va_arg` of a pointer to a variable length array
+
+`va_arg(ap, P)` with `typedef int (*P)[n]` in an activation whose bound
+`n` (in block 3) holds 2, of a pointer argument recorded as `int (*)[2]`
+or `int (*)[3]`, from the register save area (`gp_offset` 8) and from
+the overflow area (`gp_offset` 48): the recorded type's constant length
+must agree with the saved bound (`VaShape`, C17 7.16.1.1p2, 6.7.6.2p6). -/
+
+def rowPtr (k : ArrayLen) : QualType := .mk (.pointer (.mk (.array intTy k) {} none)) {} none
+def actN : Act := actVa.bind "n" 3
+def XN : Ctx := ⟨L, actN⟩
+
+/-- The call's one variadic argument, `sPtr` as `int (*)[k]`, at
+`gp_offset` `g`; block 3 holds the bound 2. -/
+def mRow (k : ArrayLen) (g : Nat) : Mem :=
+  (base.vaInstall 1 2 (match vaLayout T g 0 [⟨0, (rowPtr k).ty, .ptr sPtr⟩] with
+    | some (l, _) => l | none => [])).setAt 3 0 ((bytesOfInt 8 2).map .int)
+
+/-- The bound as `VaShape` reads it. -/
+macro "actN_bound" : term => `(by decide)
+
+theorem va_arg_vla_reg_ok :
+    Red XN (argR (rowPtr (.variable "n")) ap) (apAt 8 0 (mRow (.fixed 2) 8)) (.val (.ptr sPtr) [])
+      (afterReg (apAt 8 0 (mRow (.fixed 2) 8)) 16) :=
+  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadPtr_of sPtr rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨.blk rfl, rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
+    (fun u t g bo oo h => by
+      have h' : some (0, (rowPtr (.fixed 2)).ty, 8, 2, 0) = some (u, t, g, bo, oo) := by rw [← h]; rfl
+      cases h'
+      exact ⟨fun x y hx hy => by rw [(actN_bound : lenVal XN.act _ (.variable "n") = some 2)] at hx; cases hx; cases hy; rfl, trivial⟩)
+
+theorem va_arg_vla_reg_mismatch_no_step (r' : RExpr) (m' : Mem) :
+    ¬ Red XN (argR (rowPtr (.variable "n")) ap) (apAt 8 0 (mRow (.fixed 3) 8)) r' m' := by
+  intro h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hsh⟩ :=
+    va_arg_reads_slot_shape (A := actN) 8 0 (ap_inv) not_env ovf_al h
+  · cases hw
+    obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    have h' : some (0, (rowPtr (.fixed 3)).ty, 8, 2, 0) = some (u, t', 8, 2, 0) := by rw [← hs]; rfl
+    cases h'
+    exact absurd (hsh.1 2 3 actN_bound rfl) (by decide)
+  · cases hw; exact absurd hl.1 (by decide)
+
+theorem va_arg_vla_ovf_ok :
+    Red XN (argR (rowPtr (.variable "n")) ap) (apAt 48 0 (mRow (.fixed 2) 48)) (.val (.ptr sPtr) [])
+      (afterOvf (apAt 48 0 (mRow (.fixed 2) 48)) 8) :=
+  .vaArgOvf (w := 1) (o' := 0) rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) rfl (fun h => by cases h) rfl
+    (loadPtr_of sPtr rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨rfl, .inl (Linked.compatTy_none rfl)⟩) rfl rfl rfl
+    (fun u t g bo oo h => by
+      have h' : some (0, (rowPtr (.fixed 2)).ty, 48, 2, 0) = some (u, t, g, bo, oo) := by rw [← h]; rfl
+      cases h'
+      exact ⟨fun x y hx hy => by rw [(actN_bound : lenVal XN.act _ (.variable "n") = some 2)] at hx; cases hx; cases hy; rfl, trivial⟩)
+
+theorem va_arg_vla_ovf_mismatch_no_step (r' : RExpr) (m' : Mem) :
+    ¬ Red XN (argR (rowPtr (.variable "n")) ap) (apAt 48 0 (mRow (.fixed 3) 48)) r' m' := by
+  intro h
+  obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hsh⟩ :=
+    va_arg_reads_slot_shape (A := actN) 48 0 (ap_inv) not_env ovf_al h
+  · cases hw; exact absurd hl.1 (by decide)
+  · cases hw
+    obtain ⟨rfl, rfl, hsl, -⟩ := load_at rfl hl.2
+    rw [hsl] at hs
+    have h' : some (0, (rowPtr (.fixed 3)).ty, 48, 2, 0) = some (u, t', 48, 2, 0) := by rw [← hs]; rfl
+    cases h'
+    exact absurd (hsh.1 2 3 actN_bound rfl) (by decide)
 
 end VerifiedCC.C.SemTestsVarargs

@@ -52,7 +52,7 @@ for them.
   (`vm_ptr_add_oob_ub`) and for conflicting operands
   (`vm_ptr_add_conflict_ub`), with its three operands unfolded
   (`vm_ptr_add_unfolds`); pointer subtraction divides by it
-  (`vm_ptr_diff_value`), undefined when it does not divide
+  (`vm_ptr_diff_value`; C17 6.5.6p10's example composed, `vla_std_example`), undefined when it does not divide
   (`vm_ptr_diff_inexact_ub`); these nodes are in the slice of
   `Step.exprUB` (`vm_nodes_inSlice`); a VLA type name in an expression
   sets its bound in a statement expression that runs
@@ -908,6 +908,35 @@ theorem vm_ptr_diff_value :
   .vmPtrDiff (o₁ := 36) (o₂ := 12) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
     (by decide) rfl (by decide)
     (fun _ _ ha hb => by cases ha; cases hb; trivial)
+
+/-- C17 6.5.6p10's example, composed on `int a[4][n]` with `n = 3`
+(block 0, rows of 12 bytes): `p = a; p += 1;` advances `p` one row
+(`vmPtrAdd`), `(*p)[2] = 99;` stores 99 at `a[1][2]` (offset 20), and
+`n = p - a;` gives 1 (`vmPtrDiff`), in the memory after the store, where
+`a[1][2]` reads 99. -/
+def a12E : Ast.Expr := .mk (.intConst 0) intTy .lvalue default
+def mEx : Mem := match mRows.blocks 0 with
+  | some blk => (mRows.commit (.blk 0 20) true).update 0 (Mem.setBytes blk 20 ((bytesOfInt 4 99).map .int))
+  | none => mRows
+
+theorem vla_std_example :
+    Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 12) []])
+        mRows (.val (.ptr (.blk 0 12)) []) mRows ∧
+      Red ctxV (.op (.assign a12E idxE) intTy [.loc (.blk 0 20) [], .val (.int 99) []]) mRows
+        (.val (.int 99) ([] ++ [] ++ [⟨true, 0, 20, 4, false, false⟩])) mEx ∧
+      Red ctxV (.op (.vmPtrDiff ptrE ptrE sizeE) longTy [.val (.ptr (.blk 0 12)) [], .val (.ptr (.blk 0 0)) [],
+        .val (.int 12) []]) mEx (.val (.int 1) []) mEx ∧
+      Red ctxV (.op (.conv .lvalue a12E false false) intTy [.loc (.blk 0 20) []]) mEx
+        (.val (.int 99) ([] ++ [⟨false, 0, 20, 4, false, false⟩])) mEx :=
+  ⟨.vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
+   .assign (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_empty _ (by simp))
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
+     (by simp [WriteClash]),
+   .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
+     (by decide) rfl (by decide) (fun _ _ ha hb => by cases ha; cases hb; trivial),
+   loadE (c := .int 4 true) (al := 4) (b := 0) (off := 20) rfl rfl
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
+       (.int (ints := [99, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [99, 0, 0, 0]) rfl))⟩
 
 /-- `&a[0] - &a[2]` with rows of 12 bytes (`int a[3][n]`, `n = 3`) is
 -2: the left operand minus the right, in rows (C17 6.5.6p9;
