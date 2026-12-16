@@ -4,6 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.Frontend.Slice
+import Std.Data.TreeSet.Lemmas
+import Std.Data.TreeMap
 
 /-!
 # The source units link: a decision procedure for `C.Linked.WF`
@@ -16,12 +18,15 @@ passing image check does not leave that premise silently false: two
 units declaring `int a[4]` and defining `int a[1]` link with `ld` (the
 names resolve) but not as C (PR 21's fourth review).
 
-`wfCheck` decides it, field by field, and `wfCheck_sound` proves that it
-is sound (`wfCheck L = true → L.WF`). This file is the driver's, not part
+`wfCheck` checks it, field by field, and `wfCheck_sound` proves that it
+is sound (`wfCheck L = true → L.WF`). It is not complete: a union's
+correspondence of members is found greedily (`membersCorrB`), which can
+miss one. This file is the driver's, not part
 of the trusted base: what the theorem assumes is `C.Linked.WF` itself.
-Its one check beyond it, `enumOK`, is the gate's: the semantics has no
-enumerated objects, so the gate refuses enumerated types in the
-structures and unions a linked symbol's declarations reach.
+Its one check beyond it, `enumOK`, is the gate's: it refuses enumerated,
+complex and atomic members in the structures and unions a linked
+symbol's declarations reach, as the intake does of the symbols a unit
+defines or uses (`Slice.checkLinkReach`).
 -/
 
 namespace Driver.CLinkCheck
@@ -61,15 +66,16 @@ theorem declUsedB_complete {L : Linked} {d : Nat × GlobalVar} (h : L.DeclUsed d
     simp [this]
   · simp [hP, hm]
 
-/-! ### Compatibility across units, decided
+/-! ### Compatibility across units, checked
 
 `C.Linked.CompatBy` asks for a relation between two units' composite
 tables that relates only member-by-member compatible entries. The
 checker builds the candidate: the pairs of entries a parallel walk of
 the two types meets where both name a structure or union (`tyPairs`),
-closed under the pairs of their members' types (`closure`); then checks
-that every pair in it matches (`compMatch`, with the candidate for the
-members' pairs), and within one unit that it relates each entry only to
+closed under the pairs of their members' types (`closure`), and pruned
+to the pairs that match (`prune`, `CompMatch` decided by `compMatchB`);
+then checks that every pair in it matches, with the candidate for the
+members' pairs, and within one unit that it relates each entry only to
 itself. That check alone makes the candidate a witness
 (`compatB_sound`); how it was built matters only for completeness. -/
 
@@ -82,6 +88,7 @@ def tyPairs : CType → CType → List (Nat × Nat)
   | .array a _, .array b _ => qtPairs a b
   | .function f, .function g => funPairs f g
   | .composite a, .composite b => [(a, b)]
+  | .atomic a _ _, .atomic b _ _ => tyPairs a b
   | _, _ => []
   termination_by structural t => t
 
@@ -99,68 +106,535 @@ def paramsPairs : List QualType → List QualType → List (Nat × Nat)
   termination_by structural qs => qs
 end
 
-/-- The pairs of entries the members of entries `a` and `b` lead to. -/
-def memberPairs (cs₁ cs₂ : Array Composite) (p : Nat × Nat) : List (Nat × Nat) :=
+/-- The first member of `ns` that `f` accepts, and the others (after
+`acc`, those passed over, reversed): tail-recursive, so a long search
+takes no stack. -/
+def pickGo (f : Member → Bool) (acc : List Member) : List Member → Option (Member × List Member)
+  | [] => none
+  | n :: ns => if f n then some (n, acc.reverse ++ ns) else pickGo f (n :: acc) ns
+
+/-- The first member of `ns` that `f` accepts, and the others. -/
+def pick (f : Member → Bool) (ns : List Member) : Option (Member × List Member) := pickGo f [] ns
+
+theorem pickGo_sound {f : Member → Bool} :
+    ∀ {ns acc : List Member} {m : Member} {r : List Member}, pickGo f acc ns = some (m, r) →
+      (acc.reverse ++ ns).Perm (m :: r) ∧ f m = true
+  | [], _, _, _, h => by simp [pickGo] at h
+  | n :: ns, acc, m, r, h => by
+    unfold pickGo at h
+    split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨List.perm_middle, by assumption⟩
+    · have := pickGo_sound h
+      simpa using this
+
+theorem pick_sound {f : Member → Bool} {ns : List Member} {m : Member} {r : List Member}
+    (h : pick f ns = some (m, r)) : ns.Perm (m :: r) ∧ f m = true := by
+  simpa using pickGo_sound h
+
+/-- A one-to-one correspondence of `ms` to `pool` under `g`, after `acc`
+(the members taken so far, reversed), found greedily: each member of
+`ms` takes the first member left in `pool` that it matches.
+Tail-recursive, so a union of many members takes no stack. -/
+def corrGo (g : Member → Member → Bool) : List Member → List Member → List Member → Option (List Member)
+  | acc, [], [] => some acc.reverse
+  | _, [], _ :: _ => none
+  | acc, m :: ms, pool => match pick (g m) pool with
+    | some (n, rest) => corrGo g (n :: acc) ms rest
+    | none => none
+
+/-- A one-to-one correspondence of `ms` to `pool` under `g`, found
+greedily (`corrGo`). -/
+def corr (g : Member → Member → Bool) (ms pool : List Member) : Option (List Member) := corrGo g [] ms pool
+
+theorem corrGo_sound {g : Member → Member → Bool} :
+    ∀ {ms acc pool σ : List Member}, corrGo g acc ms pool = some σ →
+      ∃ τ, σ = acc.reverse ++ τ ∧ τ.Perm pool ∧ ms.length = τ.length ∧
+        (ms.zip τ).all (fun mm => g mm.1 mm.2) = true
+  | [], acc, [], σ, h => by
+    simp only [corrGo, Option.some.injEq] at h; subst h; exact ⟨[], by simp, .refl _, rfl, rfl⟩
+  | [], _, _ :: _, _, h => by simp [corrGo] at h
+  | m :: ms, acc, pool, σ, h => by
+    unfold corrGo at h
+    split at h
+    · rename_i n rest hp
+      obtain ⟨τ, rfl, hperm', hl, ha⟩ := corrGo_sound h
+      obtain ⟨hperm, hn⟩ := pick_sound hp
+      refine ⟨n :: τ, by simp, (hperm'.cons n).trans hperm.symm, by simp [hl], ?_⟩
+      simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true]
+      exact ⟨hn, ha⟩
+    · cases h
+
+theorem corr_sound {g : Member → Member → Bool} {ms pool σ : List Member} (h : corr g ms pool = some σ) :
+    σ.Perm pool ∧ ms.length = σ.length ∧ (ms.zip σ).all (fun mm => g mm.1 mm.2) = true := by
+  obtain ⟨τ, hσ, h1, h2, h3⟩ := corrGo_sound h
+  simp only [List.reverse_nil, List.nil_append] at hσ
+  subst hσ
+  exact ⟨h1, h2, h3⟩
+
+/-- A correspondence of a reordering `a` of `ms` to `b` gives one of `ms`
+itself, to a reordering of `b`. -/
+theorem corr_of_perm {g : Member → Member → Bool} {ms a : List Member} (hp : ms.Perm a) :
+    ∀ {b : List Member}, a.length = b.length → (a.zip b).all (fun mm => g mm.1 mm.2) = true →
+      ∃ σ, σ.Perm b ∧ ms.length = σ.length ∧ (ms.zip σ).all (fun mm => g mm.1 mm.2) = true := by
+  induction hp with
+  | nil => intro b hl _; exact ⟨b, .refl _, hl, by simp⟩
+  | cons x _ ih =>
+    intro b hl ha
+    cases b with
+    | nil => simp at hl
+    | cons y b =>
+      simp only [List.length_cons, Nat.add_right_cancel_iff, List.zip_cons_cons, List.all_cons,
+        Bool.and_eq_true] at hl ha
+      obtain ⟨σ, hσ, hl', ha'⟩ := ih hl ha.2
+      exact ⟨y :: σ, hσ.cons y, by simp [hl'], by simp [ha.1, ha']⟩
+  | swap x y l =>
+    intro b hl ha
+    match b, hl, ha with
+    | p :: q :: b, hl, ha =>
+      simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true] at ha
+      refine ⟨q :: p :: b, .swap p q b, by simpa using hl, ?_⟩
+      simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true]
+      exact ⟨ha.2.1, ha.1, ha.2.2⟩
+  | trans _ _ ih₁ ih₂ =>
+    intro b hl ha
+    obtain ⟨σ₁, hσ₁, hl₁, ha₁⟩ := ih₂ hl ha
+    obtain ⟨σ, hσ, hl', ha'⟩ := ih₁ hl₁ ha₁
+    exact ⟨σ, hσ.trans hσ₁, hl', ha'⟩
+
+/-- The qualifiers of a member's type, which `C.memberMatch` compares. -/
+def qualKey : QualType → String
+  | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}:{q.align}"
+
+/-- The key of a type that is not a structure or union: the type, but of
+an enumerated type its tag, which compatible ones share, or for one
+without a tag its constants, which compatible ones share too (the
+tables' indices being the units' own), and of an atomic type its
+non-atomic type (the recorded size and alignment take no part in
+compatibility). -/
+def scalarTyKey (es : Array EnumInfo) : CType → String
+  | .enum i => "enum " ++ (match es[i]? with
+    | some { tag := some t, .. } => t
+    | some e => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1))
+    | none => "")
+  | .atomic b _ _ => "_Atomic " ++ scalarTyKey es b
+  | t => reprStr t
+
+/-- The entry an unnamed member of structure or union type holds, and
+whether it is atomic (`_Atomic struct { ... };`). -/
+def heldComp : CType → Option (Bool × Nat)
+  | .composite j => some (false, j)
+  | .atomic (.composite j) _ _ => some (true, j)
+  | _ => none
+
+/-- The layout key of an unnamed member that is not a structure or
+union (an unnamed bit-field), with `es` its unit's enumerated types: its
+layout, which `C.memberMatch` compares (not its recorded alignment), its qualifiers and its type
+(`unsigned long` and `unsigned long long` share a layout and are not
+compatible; `scalarTyKey`). It starts with `#`. -/
+def scalarKey (es : Array EnumInfo) (m : Member) : String :=
+  let bf := match m.bitField with
+    | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
+    | none => ""
+  s!"#{m.offset}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
+
+/-- The shape key of entry `c` held as an unnamed member `m`: its kind,
+size and alignment (not whether `packed` was written, which
+`C.CompMatch` does not compare), and the member's offset and qualifiers
+(not its recorded alignment, which `C.memberMatch` does not compare;
+`%`-prefixed). -/
+def shapeKey (c : Composite) (m : Member) : String :=
+  s!"%{c.isUnion}:{c.size}:{c.align}:{m.offset}:{qualKey m.type}"
+
+/-- The canonical key of entry `i`, `depth` levels down, the keys found
+so far kept (`memo`, so that each entry's is built once): the key of
+each member, in order for a structure and sorted for a union (whose
+members correspond in any order); a named member's key is its name, an
+unnamed bit-field's its `scalarKey`, and an unnamed structure or union's
+its `shapeKey` and, in braces, the hash of its own canonical key
+(`@`-prefixed if atomic), so that a key's length is its entry's own
+members', not its descendants'. Equal keys give equal hashes, so
+compatible members still have one key; two whose keys differ but whose
+hashes collide could share a key, which can only lose a
+correspondence (the check refuses), never accept a wrong one. Unnamed members
+are held by value, so no entry is its own unnamed member, and the
+table's size is depth enough. A name has no comma, brace, `@`, `#` nor `%`. -/
+def canonKey (cs : Array Composite) (es : Array EnumInfo) :
+    Nat → Nat → StateM (Std.TreeMap Nat String compare) String
+  | 0, _ => pure ""
+  | depth + 1, i => do
+    match (← get).get? i with
+    | some k => pure k
+    | none =>
+      match cs[i]? with
+      | none => pure ""
+      | some c =>
+        let ks ← c.members.toList.mapM fun m => match m.name, heldComp m.type.ty with
+          | some n, _ => pure n
+          | none, some (isAt, j) => do
+            let k ← canonKey cs es depth j
+            pure ((if isAt then "@" else "") ++ (match cs[j]? with | some d => shapeKey d m | none => "") ++
+              "{" ++ toString (hash k) ++ "}")
+          | none, none => pure (scalarKey es m)
+        let k := ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
+        modify (·.insert i k)
+        pure k
+
+/-- A unit's tables, with the canonical key of each composite entry
+(`canonKey`), built when first asked for (only a union whose members are
+not written alike asks) and then kept for the whole link check
+(`keyCache`). -/
+structure UnitKeys where
+  cs : Array Composite
+  es : Array EnumInfo
+  tab : Thunk (Array String)
+
+instance : Inhabited UnitKeys := ⟨{ cs := #[], es := #[], tab := Thunk.pure #[] }⟩
+
+/-- The tables `cs` and `es`, with their keys: of the entries some
+unnamed member holds (the only ones `unnamedKey` asks for) and, through
+`canonKey`, of the unnamed members they hold in turn. -/
+def UnitKeys.of (cs : Array Composite) (es : Array EnumInfo) : UnitKeys :=
+  { cs, es, tab := Thunk.mk fun _ =>
+      let roots := cs.toList.flatMap fun c => c.members.toList.filterMap fun m =>
+        if m.name.isNone then (heldComp m.type.ty).map (·.2) else none
+      let memo := roots.foldl (fun memo i => ((canonKey cs es cs.size i).run memo).2) ∅
+      (Array.range cs.size).map fun i => memo.getD i "" }
+
+/-- The keys of each unit of `L`, for one link check. -/
+def keyCache (L : Linked) : Array UnitKeys :=
+  (L.units.map fun P => UnitKeys.of P.composites P.enums).toArray
+
+/-- Unit `u`'s tables, with the keys of `KC` (the tables themselves read
+from `L`, so that the check is sound whatever `KC` holds). -/
+def unitKeys (KC : Array UnitKeys) (L : Linked) (u : Nat) : UnitKeys :=
+  { (KC.getD u default) with cs := L.comps u, es := L.enums u }
+
+/-- The key of an unnamed member: of one of structure or union type, its
+shape and canonical key (`shapeKey`, `canonKey`); of another, its
+`scalarKey`. Two members whose types are compatible have one key (their
+members correspond, by name or layout, recursively, unions' in any
+order). Two unnamed members of one union with one key make the same
+names accessible, so none (a union's member names are distinct): their
+keys then record every member down to the bit-fields (of an enumerated
+type, its tag only), and two with one key are alike, short of two
+enumerated types of one tag (declared in different scopes). -/
+def unnamedKey (K : UnitKeys) (m : Member) : String :=
+  match heldComp m.type.ty with
+  | some (isAt, j) =>
+    (if isAt then "@" else "") ++ (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++
+      K.tab.get.getD j "" ++ "}"
+  | none => scalarKey K.es m
+
+/-- The key a member of a union is sorted by: its name, or for an
+unnamed one, its `unnamedKey`, the unnamed first. Members that can
+correspond have equal keys. -/
+def memberKey (K : UnitKeys) (m : Member) : Bool × String :=
+  match m.name with
+  | some n => (true, n)
+  | none => (false, unnamedKey K m)
+
+def keyLE (a b : Bool × String) : Bool :=
+  (!a.1 && b.1) || (a.1 == b.1 && decide (a.2 ≤ b.2))
+
+/-- `ms` sorted by `k`, each with its key, computed once. -/
+def keyed (k : Member → Bool × String) (ms : List Member) : List ((Bool × String) × Member) :=
+  (ms.map fun m => (k m, m)).mergeSort fun a b => keyLE a.1 b.1
+
+/-- `ms` sorted by `k`. -/
+def sortByKey (k : Member → Bool × String) (ms : List Member) : List Member :=
+  (keyed k ms).map (·.2)
+
+theorem sortByKey_perm (k : Member → Bool × String) (ms : List Member) : (sortByKey k ms).Perm ms := by
+  have := (List.mergeSort_perm (ms.map fun m => (k m, m)) fun a b => keyLE a.1 b.1).map Prod.snd
+  rw [List.map_map] at this
+  simpa [sortByKey, keyed, Function.comp_def] using this
+
+/-- `C.MembersCorrespond`, decided (soundly): the members in the order
+written, or else a greedy correspondence (`corr`) of the members of each
+sorted by key (`k`, `k'`: `memberKey`), when the sorted keys agree
+(members that correspond have one key, so otherwise there is none). A
+member then meets the members of its key first in the pool, so the search
+costs no scan of other keys; and members of one union with one key are
+alike (`unnamedKey`), so taking the first loses no correspondence. -/
+def membersCorrB (R E : Nat → Nat → Bool) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
+  (ms.length == ms'.length && (ms.zip ms').all fun mm => memberMatch R E mm.1 mm.2) ||
+    (let s := keyed k ms
+     let s' := keyed k' ms'
+     s.map (·.1) == s'.map (·.1) && (corr (memberMatch R E) (s.map (·.2)) (s'.map (·.2))).isSome)
+
+theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool × String} {ms ms' : List Member}
+    (h : membersCorrB R E k k' ms ms' = true) : MembersCorrespond R E ms ms' := by
+  simp only [membersCorrB, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+  rcases h with ⟨hl, ha⟩ | h
+  · exact ⟨ms', .refl _, hl, ha⟩
+  · obtain ⟨-, h⟩ := h
+    change (corr _ (sortByKey k ms) (sortByKey k' ms')).isSome = true at h
+    cases hc : corr (memberMatch R E) (sortByKey k ms) (sortByKey k' ms') with
+    | none => simp [hc] at h
+    | some σs =>
+      obtain ⟨hσs, hl, ha⟩ := corr_sound hc
+      obtain ⟨σ, hσ, hl', ha'⟩ := corr_of_perm (sortByKey_perm k ms).symm hl ha
+      exact ⟨σ, hσ.trans (hσs.trans (sortByKey_perm k' ms')), hl', ha'⟩
+
+/-- `C.CompMatch`, decided (soundly), of entries of the tables `cs₁` and
+`cs₂`. -/
+def compMatchB (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (c c' : Composite) : Bool :=
+  c.tag == c'.tag && c.isUnion == c'.isUnion &&
+    (!(c.complete && c'.complete) ||
+      (c.size == c'.size && c.align == c'.align &&
+        c.hasFlexibleArray == c'.hasFlexibleArray &&
+        if c.isUnion then membersCorrB R E (memberKey K₁) (memberKey K₂) c.members.toList c'.members.toList
+        else c.members.size == c'.members.size &&
+          (c.members.toList.zip c'.members.toList).all fun mm => memberMatch R E mm.1 mm.2))
+
+theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R E : Nat → Nat → Bool} {c c' : Composite}
+    (h : compMatchB K₁ K₂ R E c c' = true) : CompMatch R E c c' := by
+  simp only [compMatchB, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
+  obtain ⟨⟨ht, hu⟩, h⟩ := h
+  refine ⟨ht, hu, fun hc => ?_⟩
+  rcases h with h | h
+  · rw [hc] at h; cases h
+  obtain ⟨⟨⟨hs, ha⟩, hf⟩, hm⟩ := h
+  refine ⟨hs, ha, hf, ?_⟩
+  split at hm
+  · rename_i hun; simp only [hun, ↓reduceIte]; exact membersCorrB_sound hm
+  · rename_i hun; simp only [Bool.not_eq_true] at hun; simp only [hun, Bool.false_eq_true, ↓reduceIte]
+    simp only [Bool.and_eq_true, beq_iff_eq] at hm
+    exact hm
+
+/-- Whether entries `a` and `b` can be compatible, from their own data
+alone (`C.CompMatch` asks this and more): the same tag and kind, and if
+both are complete, the same size, alignment and number of members, and
+for structures the same member names in order. -/
+def shallowOK (cs₁ cs₂ : Array Composite) (p : Nat × Nat) : Bool :=
   match cs₁[p.1]?, cs₂[p.2]? with
-  | some c, some c' => (c.members.toList.zip c'.members.toList).flatMap fun mm => qtPairs mm.1.type mm.2.type
+  | some c, some c' =>
+    c.tag == c'.tag && c.isUnion == c'.isUnion &&
+      (!(c.complete && c'.complete) ||
+        (c.size == c'.size && c.align == c'.align && c.members.size == c'.members.size &&
+          (c.isUnion || c.members.toList.map (·.name) == c'.members.toList.map (·.name))))
+  | _, _ => false
+
+/-- The pairs of entries the members of entries `a` and `b` lead to: of
+the members `C.CompMatch` can make correspond. For a structure, the
+members in order; for a union, the named members of one name (walked in
+order when the names are, so that a union declared alike costs no
+search, else looked up by name), and the unnamed ones in order, or
+(`full`) those of one key (`unnamedKey`: their shapes and members,
+recursively), in order within each key, and of one layout, of
+entries that can be compatible (`shallowOK`). The members of one union
+with one key are alike, so pairing them in order loses nothing, and no
+pair is made of members that a key tells apart; `compatB` prunes the
+candidate to the pairs that match. A pair of entries that cannot be
+compatible (`shallowOK`) leads nowhere: it stays in the candidate, where
+it fails (`pairOK`), but the types its members reach are not followed,
+so two unrelated recursive types paired at one position cost one pair,
+not the product of their sizes. -/
+def memberPairs (K₁ K₂ : UnitKeys) (full : Bool) (p : Nat × Nat) : List (Nat × Nat) :=
+  let cs₁ := K₁.cs
+  let cs₂ := K₂.cs
+  match cs₁[p.1]?, cs₂[p.2]? with
+  | some c, some c' =>
+    if !shallowOK cs₁ cs₂ p then [] else
+    let ms := c.members.toList
+    let ms' := c'.members.toList
+    let inOrder := (ms.zip ms').flatMap fun mm => qtPairs mm.1.type mm.2.type
+    if c.isUnion then
+      let named :=
+        if ms.length == ms'.length && (ms.zip ms').all (fun mm => mm.1.name == mm.2.name) then
+          (ms.zip ms').flatMap fun mm => if mm.1.name.isSome then qtPairs mm.1.type mm.2.type else []
+        else
+          let byName : Std.TreeMap String (List Member) compare :=
+            ms'.foldl (fun acc m' => match m'.name with
+              | some n => acc.insert n (m' :: acc.getD n [])
+              | none => acc) ∅
+          ms.flatMap fun m => match m.name with
+            | some n => (byName.getD n []).flatMap fun m' => qtPairs m.type m'.type
+            | none => []
+      let un := ms.filter (·.name.isNone)
+      let un' := ms'.filter (·.name.isNone)
+      named ++ if full then
+          -- Only members whose types meet structures or unions lead to
+          -- pairs (not unnamed bit-fields).
+          let un := un.filter fun m => !(qtPairs m.type m.type).isEmpty
+          let un' := un'.filter fun m => !(qtPairs m.type m.type).isEmpty
+          let buckets (K : UnitKeys) (l : List Member) : Std.TreeMap String (List Member) compare :=
+            l.foldr (fun m acc => let k := unnamedKey K m; acc.insert k (m :: acc.getD k [])) ∅
+          let byKey' := buckets K₂ un'
+          (buckets K₁ un).foldl (fun acc k b => ((b.zip (byKey'.getD k [])).flatMap fun (m, m') =>
+            if m.offset == m'.offset && m.bitField == m'.bitField then
+              (qtPairs m.type m'.type).filter (shallowOK cs₁ cs₂)
+            else []) ++ acc) []
+        else (un.zip un').flatMap fun mm => qtPairs mm.1.type mm.2.type
+    else inOrder
   | _, _ => []
 
-/-- The pairs reachable from `frontier` through `memberPairs`, with
-`seen`, in at most `rounds` rounds (each adds a pair not seen, so
-`cs₁.size * cs₂.size + 1` rounds reach the closure of pairs of entries;
-a pair of no entries leads nowhere). -/
-def closure (cs₁ cs₂ : Array Composite) : Nat → List (Nat × Nat) → List (Nat × Nat) → List (Nat × Nat)
-  | 0, seen, frontier => seen ++ frontier
-  | _ + 1, seen, [] => seen
-  | rounds + 1, seen, frontier@(_ :: _) =>
-    let seen' := seen ++ frontier
-    closure cs₁ cs₂ rounds seen' (((frontier.flatMap (memberPairs cs₁ cs₂)).filter fun p => !seen'.contains p).eraseDups)
+/-- Pairs of entries, ordered lexicographically (for `PairSet`). -/
+local instance : Ord (Nat × Nat) := lexOrd
 
-/-- The relation of a list of pairs. -/
-def relOf (cl : List (Nat × Nat)) (a b : Nat) : Bool := cl.contains (a, b)
+/-- A set of pairs of entries: a balanced tree, which the kernel can
+evaluate (StructsTests decides link checks with `decide +kernel`). -/
+abbrev PairSet := Std.TreeSet (Nat × Nat) compare
 
-/-- A pair of the candidate relation `R` matches (`C.compMatch`, with
+/-- The pairs of `ps` not in `seen`, each once, and `seen` with them. -/
+def fresh (seen : PairSet) (ps : List (Nat × Nat)) : PairSet × List (Nat × Nat) :=
+  let r := ps.foldl (fun (acc : PairSet × List (Nat × Nat)) p =>
+    if acc.1.contains p then acc else (acc.1.insert p, p :: acc.2)) (seen, [])
+  (r.1, r.2.reverse)
+
+/-- The pairs reachable from `frontier` through `memberPairs`, after
+`acc` (whose pairs, with the frontier's, are `seen`), in at most
+`rounds` rounds (each adds a pair not seen, so `K₁.cs.size * K₂.cs.size + 1`
+rounds reach the closure of pairs of entries; a pair of no entries
+leads nowhere). -/
+def closure (K₁ K₂ : UnitKeys) (full : Bool) :
+    Nat → PairSet → List (Nat × Nat) → List (Nat × Nat) → List (Nat × Nat)
+  | 0, _, acc, frontier => acc ++ frontier
+  | _ + 1, _, acc, [] => acc
+  | rounds + 1, seen, acc, frontier@(_ :: _) =>
+    let next := fresh seen (frontier.flatMap (memberPairs K₁ K₂ full))
+    closure K₁ K₂ full rounds next.1 (frontier ++ acc) next.2
+
+/-- The relation of a set of pairs. -/
+def setRel (set : PairSet) (a b : Nat) : Bool := set.contains (a, b)
+
+
+/-- The set of a candidate's pairs, which its relation (`setRel`) looks
+up. Callers build it once and pass `setRel` of it: a relation defined by
+the list alone would be compiled to a function of the list and the pair,
+building the set at each lookup. -/
+def candSet (cl : List (Nat × Nat)) : PairSet := Std.TreeSet.ofList cl compare
+
+theorem setRel_candSet_mem {cl : List (Nat × Nat)} {a b : Nat}
+    (h : setRel (candSet cl) a b = true) : (a, b) ∈ cl := by
+  simpa [candSet, setRel, Std.TreeSet.contains_ofList] using h
+
+/-- A pair of the candidate relation `R` matches (`C.CompMatch`, with
 the units' relation `E` of enumerated types). -/
-def pairOK (cs₁ cs₂ : Array Composite) (R E : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
-  match cs₁[p.1]?, cs₂[p.2]? with
-  | some c, some c' => compMatch R E c c'
+def pairOK (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
+  match K₁.cs[p.1]?, K₂.cs[p.2]? with
+  | some c, some c' => compMatchB K₁ K₂ R E c c'
   | _, _ => false
 
 /-- The candidate relation for the check `P`, from the pairs `init` its
 types meet. -/
-def candidate (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat)) : List (Nat × Nat) :=
-  closure (L.comps u₁) (L.comps u₂) ((L.comps u₁).size * (L.comps u₂).size + 1) [] init.eraseDups
+def candidate (K₁ K₂ : UnitKeys) (full : Bool) (init : List (Nat × Nat)) : List (Nat × Nat) :=
+  let start := fresh ∅ init
+  closure K₁ K₂ full (K₁.cs.size * K₂.cs.size + 1) start.1 [] start.2
 
-/-- `C.Linked.CompatBy`, checked of the candidate. -/
-def compatB (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) : Bool :=
-  (candidate L u₁ u₂ init).all (pairOK (L.comps u₁) (L.comps u₂) (relOf (candidate L u₁ u₂ init)) (L.enumRel u₁ u₂)) &&
-    (u₁ != u₂ || (candidate L u₁ u₂ init).all fun p => p.1 == p.2) &&
-    P (relOf (candidate L u₁ u₂ init))
+/-- The pairs of `cl` that match under the relation of `cl`, repeated
+until none is removed (at most one round per pair): compatibility is
+the largest relation of matching pairs, so the pairs the candidate has
+in excess (of unnamed union members that do not correspond) go. Those
+of compatible entries stay unless the greedy correspondence of a union
+(`membersCorrB`) is led astray by an excess pair: the check is sound,
+not complete. -/
+def prune (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) : Nat → List (Nat × Nat) → List (Nat × Nat)
+  | 0, cl => cl
+  | n + 1, cl =>
+    let cl' := cl.filter (pairOK K₁ K₂ (setRel (candSet cl)) (L.enumRel u₁ u₂))
+    if cl'.length == cl.length then cl else prune L u₁ u₂ K₁ K₂ n cl'
 
-theorem compatB_sound {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)} {P : (Nat → Nat → Bool) → Bool}
-    (h : compatB L u₁ u₂ init P = true) : L.CompatBy u₁ u₂ P := by
-  unfold compatB at h
-  generalize candidate L u₁ u₂ init = cl at h
+/-- The pairs of the set `S` that match under the relation of `S`,
+found by a worklist: each pair of `queue` is checked (`pairOK`) against
+the pairs left, and one that fails goes, its parents (`parents`: the
+pairs whose members lead to it) queued to be checked again; each pair is
+checked once, and once more for each child removed, so a mismatch at the
+end of a long chain costs one check per link. At most `fuel` checks. -/
+def pruneWork (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys)
+    (parents : Std.TreeMap (Nat × Nat) (List (Nat × Nat)) compare) :
+    Nat → PairSet → List (Nat × Nat) → PairSet
+  | 0, S, _ => S
+  | _ + 1, S, [] => S
+  | fuel + 1, S, p :: queue =>
+    if !S.contains p then pruneWork L u₁ u₂ K₁ K₂ parents fuel S queue
+    else if pairOK K₁ K₂ (setRel S) (L.enumRel u₁ u₂) p then pruneWork L u₁ u₂ K₁ K₂ parents fuel S queue
+    else pruneWork L u₁ u₂ K₁ K₂ parents fuel (S.erase p) (parents.getD p [] ++ queue)
+
+/-- The candidate `cl` pruned by the worklist (`pruneWork`, the parents
+of a pair being the pairs whose `memberPairs` lead to it), then by
+`prune`, which finds any pair the worklist kept that does not match
+(a union's members may correspond otherwise than `memberPairs` pairs
+them) and is usually done in one round. Only the pruned candidate's
+check (`compatOf`) bears on soundness. -/
+def pruneAll (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (cl : List (Nat × Nat)) :
+    List (Nat × Nat) :=
+  let edges := cl.flatMap fun p => (memberPairs K₁ K₂ full p).map fun q => (q, p)
+  let parents : Std.TreeMap (Nat × Nat) (List (Nat × Nat)) compare :=
+    edges.foldl (fun acc (q, p) => acc.insert q (p :: acc.getD q [])) ∅
+  let S := pruneWork L u₁ u₂ K₁ K₂ parents (cl.length + edges.length + 1) (candSet cl) cl
+  let cl' := cl.filter S.contains
+  prune L u₁ u₂ K₁ K₂ (cl'.length + 1) cl'
+
+/-- The candidate `cl` (`candidate K₁ K₂ full`), pruned; within one
+unit, of the pairs of an entry and itself. Only the candidate with
+unnamed union members paired by key (`full`) can have pairs in excess to
+prune; the other is checked in one pass, so that a mismatch deep in a
+chain of structures is found at once. -/
+def pruned (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (full : Bool) (cl : List (Nat × Nat)) :
+    List (Nat × Nat) :=
+  let cl := if u₁ == u₂ then cl.filter (fun p => p.1 == p.2) else cl
+  if full then pruneAll L u₁ u₂ K₁ K₂ full cl else cl
+
+/-- `C.Linked.CompatBy`, checked of a candidate `cl` (its relation built once). -/
+def compatOf (L : Linked) (u₁ u₂ : Nat) (K₁ K₂ : UnitKeys) (cl : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) :
+    Bool :=
+  let R := setRel (candSet cl)
+  cl.all (pairOK K₁ K₂ R (L.enumRel u₁ u₂)) && (u₁ != u₂ || cl.all fun p => p.1 == p.2) && P R
+
+theorem compatOf_sound {L : Linked} {u₁ u₂ : Nat} {K₁ K₂ : UnitKeys} {cl : List (Nat × Nat)}
+    {P : (Nat → Nat → Bool) → Bool} (hK₁ : K₁.cs = L.comps u₁) (hK₂ : K₂.cs = L.comps u₂)
+    (h : compatOf L u₁ u₂ K₁ K₂ cl P = true) : L.CompatBy u₁ u₂ P := by
+  unfold compatOf at h
   simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at h
   obtain ⟨⟨h1, h2⟩, h3⟩ := h
-  refine ⟨relOf cl, fun a b hab => ?_, fun he a b hab => ?_, h3⟩
-  · have hm : (a, b) ∈ cl := by simpa [relOf] using hab
+  refine ⟨setRel (candSet cl), fun a b hab => ?_, fun he a b hab => ?_, h3⟩
+  · have hm : (a, b) ∈ cl := setRel_candSet_mem hab
     have := h1 _ hm
     unfold pairOK at this
     split at this
     · rename_i c c' hc hc'
-      exact ⟨c, c', hc, hc', this⟩
+      exact ⟨c, c', hK₁ ▸ hc, hK₂ ▸ hc', compMatchB_sound this⟩
     · cases this
-  · have hm : (a, b) ∈ cl := by simpa [relOf] using hab
+  · have hm : (a, b) ∈ cl := setRel_candSet_mem hab
     rcases h2 with h2 | h2
     · exact absurd he h2
     · exact h2 _ hm
 
-/-- `C.Linked.CompatTy`, decided (soundly). -/
-def compatTyB (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Bool :=
-  compatB L u₁ u₂ (tyPairs t₁ t₂) (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
+/-- `C.Linked.CompatBy`, checked (soundly): with the unnamed members of
+unions paired in order, which costs nothing for unions declared alike;
+failing that, and only if some union has unnamed members to pair
+otherwise (the two candidates differ as sets of pairs, not merely in the
+order they were found), with them paired by key (`memberPairs`), pruned,
+for unions whose anonymous members are reordered. Each candidate is
+built once: the in-order one is shared by its check and the comparison,
+and the keyed one, built only when the first check fails, by the
+comparison and its own check. -/
+def compatB (KC : Array UnitKeys) (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat))
+    (P : (Nat → Nat → Bool) → Bool) : Bool :=
+  let K₁ := unitKeys KC L u₁
+  let K₂ := unitKeys KC L u₂
+  let pos := candidate K₁ K₂ false init
+  compatOf L u₁ u₂ K₁ K₂ (pruned L u₁ u₂ K₁ K₂ false pos) P ||
+    (let key := candidate K₁ K₂ true init
+     (candSet key).toList != (candSet pos).toList &&
+       compatOf L u₁ u₂ K₁ K₂ (pruned L u₁ u₂ K₁ K₂ true key) P)
 
-theorem compatTyB_sound {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType} (h : compatTyB L u₁ u₂ t₁ t₂ = true) :
+theorem compatB_sound {KC : Array UnitKeys} {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)}
+    {P : (Nat → Nat → Bool) → Bool} (h : compatB KC L u₁ u₂ init P = true) : L.CompatBy u₁ u₂ P := by
+  simp only [compatB, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with h | ⟨-, h⟩
+  · exact compatOf_sound rfl rfl h
+  · exact compatOf_sound rfl rfl h
+
+/-- `C.Linked.CompatTy`, decided (soundly). -/
+def compatTyB (KC : Array UnitKeys) (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Bool :=
+  compatB KC L u₁ u₂ (tyPairs t₁ t₂) (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
+
+theorem compatTyB_sound {KC : Array UnitKeys} {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
+    (h : compatTyB KC L u₁ u₂ t₁ t₂ = true) :
     L.CompatTy u₁ u₂ t₁ t₂ :=
   compatB_sound h
 
@@ -235,22 +709,23 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       rw [hb] at e
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
-/-- The conditions of `C.Linked.WF` on one symbol, decided, and the
-compiler slice's refusal of thread-local objects unless `allowTls`
-(`symOK` refuses them; `coreProblem` asks whether that refusal is the
-only reason a symbol fails). -/
-def symOKWith (allowTls : Bool) (L : Linked) (s : Sym) : Bool :=
+/-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
+and the compiler slice's refusal of thread-local objects unless
+`allowTls` (`symOK` refuses them; `coreProblem` asks whether that
+refusal is the only reason a symbol fails). -/
+def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
-    decide (d.2.type.quals = d'.2.type.quals) && compatTyB L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
+    decide (d.2.type.quals = d'.2.type.quals) && compatTyB KC L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
   (L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
-    compatTyB L d.1 d'.1 (.function d.2.type) (.function d'.2.type)) &&
+    compatTyB KC L d.1 d'.1 (.function d.2.type) (.function d'.2.type)) &&
   (L.funDefs s).all (fun d => !(d.2.2.knr || !d.2.1.type.prototyped) ||
     (L.funDecls s).all fun d' => !d'.2.type.prototyped ||
       (!d'.2.type.variadic &&
-        compatB L d'.1 d.1 (paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
-          (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))))) &&
+        compatB KC L d'.1 d.1 (paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+          (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) &&
+        d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)))) &&
   (s.unit.isNone || (L.objDefs s).length + (L.funDefs s).length == 1) &&
   (L.objDecls s).all (fun d => !declUsedB L d || declTypeOKB L.target (L.comps d.1) d.2.type.ty) &&
   (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) d.2.type.ty).isSome) &&
@@ -266,8 +741,8 @@ def symOKWith (allowTls : Bool) (L : Linked) (s : Sym) : Bool :=
   (L.objDefs s).all (initOKB L)
 
 /-- The conditions of `C.Linked.WF` on one symbol, and the slice's
-refusal of thread-local objects, decided. -/
-def symOK (L : Linked) (s : Sym) : Bool := symOKWith false L s
+refusal of thread-local objects, checked (soundly). -/
+def symOK (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool := symOKWith false KC L s
 
 /-- No typed static initialiser of `P` names an object that `P` declares
 thread-local (`C.Linked.WF.tlsNoRef`, checked as stated: by the unit's
@@ -300,17 +775,22 @@ theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
     obtain ⟨a, ⟨ha, hat⟩, has⟩ := hmem
     exact h2 a ha hat has
 
-/-- **`C.Linked.WF`, decided.** `wfCheck` is the link check, which also
-refuses enumerated types reached through structures and unions. It is stricter than `C.Linked.WF` on
-thread-local objects, which it refuses (`symOK`) where `C.Linked.WF`
-only asks the declarations to agree (`tlsAgree`, `tlsNoAddr`, `tlsNoRef`): the
-compiler's slice has no thread-local storage yet (`slice.global`), so
-the link check refuses what the semantics alone admits. -/
+/-- **`C.Linked.WF`, checked**: soundly (`wfCore_sound`), not completely,
+as a union's correspondence is found greedily (`membersCorrB`).
+`wfCheck` is the link check, which also
+refuses, as the intake does, enumerated, complex and atomic members of
+structures and unions a linked symbol's declarations reach. It is
+stricter than `C.Linked.WF` on thread-local objects, which it refuses
+(`symOK`) where `C.Linked.WF` only asks the declarations to agree
+(`tlsAgree`, `tlsNoAddr`, `tlsNoRef`): the compiler's slice has no
+thread-local storage yet (`slice.global`), so the link check refuses
+what the semantics alone admits. -/
 def wfCore (L : Linked) : Bool :=
-  L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK L) &&
+  let KC := keyCache L
+  L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
     L.units.all noTlsRef
 
-theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
+theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L s = true) :
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
     (L.objDecls s = [] ∨ L.funDecls s = []) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
@@ -319,7 +799,8 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
     (∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) → ∀ d' ∈ L.funDecls s,
       d'.2.type.prototyped = true →
         d'.2.type.variadic = false ∧
-          L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming)))) ∧
+          L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) ∧
+          d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true) ∧
     (s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1) ∧
     (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
     (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
@@ -347,7 +828,7 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
     simp only [hk', Bool.not_true, Bool.false_or, List.all_eq_true] at h
     have := h d' hd'
     simp only [hp, Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true'] at this
-    exact ⟨this.1, compatB_sound this.2⟩
+    exact ⟨this.1.1, compatB_sound this.1.2, this.2⟩
   · intro hu
     rcases (by simpa [Bool.or_eq_true] using h6 : s.unit = none ∨ _) with hn | hn
     · simp [hn] at hu
@@ -378,14 +859,11 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
-enumerated, complex or atomic type (`Slice.linkFree`). The semantics compares enumerated
-types across units by their tags and constants (`C.enumMatch`, C17
-6.2.7p1), but has no enumerated objects (docs/C-SEMANTICS.md,
-*Restrictions*), so such members are kept out of linked structures and
-unions. The intake refuses this of the
-symbols a unit defines or uses (`Slice.checkLinkReach`); this refuses
-it of the unused declarations of a symbol another unit contributes,
-which `C.Linked.WF` compares too. -/
+enumerated, complex or atomic type (`Slice.linkFree`): a restriction of
+the slice, which `C.Linked.WF` (comparing these types as C17 6.2.7p1
+does) does not need. The intake refuses this of the symbols a unit
+defines or uses (`Slice.checkLinkReach`); this refuses it of the unused
+declarations of a symbol another unit contributes. -/
 def enumOK (L : Linked) (s : Sym) : Bool :=
   (L.objDecls s).all (fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.linkFree
       (VerifiedCC.Frontend.Slice.QualType.comps d.2.type)) &&
@@ -429,26 +907,26 @@ def enumUnitsOK (L : Linked) : Bool :=
   Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)
 
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it
-with the enumerated-type guard, so that `problem`, which has computed
+with the member-type guard (`enumUnitsOK`), so that `problem`, which has computed
 `wfCore` already, runs neither test twice (issue #111). -/
 def wfCheckWith (core : Bool) (L : Linked) : Bool :=
   core && enumUnitsOK L
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
-of C units, and the tests): `C.Linked.WF` (`wfCore`), and a restriction
-of the slice beyond it (not of C17 6.2.7p1, which only asks the types to
-be compatible, as `C.Linked.WF` checks): no declaration of a linked
-symbol reaches an enumerated member (`enumUnitsOK`, `enumOK`), as the
-semantics has no enumerated objects.
+of C units, and the tests): `C.Linked.WF` (`wfCore`), and the slice's
+restriction that no declaration of a linked symbol reaches an
+enumerated, complex or atomic member (`enumUnitsOK`, `enumOK`), as the
+intake refuses of the symbols a unit defines or uses.
 
-Enumerated types elsewhere in a declaration's type are compared by their
-tags and constants (`C.enumMatch`; issue #111: a prototype returning
-`enum e { A }` fails against a definition returning `enum d { B, C }`
-at the same index). The intake refuses them too: an enumerated type
-is not a type of the slice (`Slice.QualType.slice?`), so every unit the
-driver compiles has none in the type of a symbol it defines or uses,
-and a symbol of the link is one some unit defines or uses.
+Enumerated types elsewhere in a declaration's type are compared by
+their definitions (C17 6.2.7p1), and this does not refuse them (issue
+#111): a prototype returning `enum e { A }` does not link with a
+definition returning `enum d { B, C }`, whatever their indices, and
+does with one returning `enum e { A }`. The intake refuses them: an
+enumerated type is not a type of the slice (`Slice.QualType.slice?`).
+A caller with elaborated units that have not passed the intake
+(`Slice.check`) gets `C.Linked.WF` from this check, not the slice.
 
 Not checked (issue #91): that the alignment specifiers of an object's
 declarations agree, as C17 6.7.5p7 asks of `_Alignas`. The elaborated
@@ -469,10 +947,12 @@ theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
   exact wfCore_sound h.1
 
 /-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
-declaration of which reaches an enumerated member (`enumOK`). -/
+declaration of which reaches a member whose type is or mentions an
+enumerated, complex or atomic type
+(`enumOK`), which the slice refuses, though the units link. -/
 def enumProblem (L : Linked) : String :=
   match L.syms.find? (!enumOK L ·) with
-  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member of an enumerated type; enumerated types in structures and unions are outside the slice"
+  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type is or mentions an enumerated, complex or atomic type; these types in structures and unions are outside the slice"
   | none => "the link check fails"
 
 /-- The first static initialiser of `P` whose typed form names a
@@ -511,13 +991,15 @@ initialiser that names it, which no compiler support would admit
 def coreProblem (L : Linked) : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some s!"a unit was not elaborated for {L.target.name}"
-  else match L.syms.find? (!symOK L ·) with
+  else
+    let KC := keyCache L
+    match L.syms.find? (!symOK KC L ·) with
     | some s => some <|
       -- Thread-local storage: when the declarations agree that it is
       -- thread-local (`tlsAgree`) and the slice's refusal is the only
       -- check the symbol fails, say so; when they agree in all else but
       -- not on thread storage duration, cite that rule.
-      if symOKWith true L s then
+      if symOKWith true KC L s then
         if (L.objDecls s).all (·.2.threadLocal) then
           (tlsInitProblem L).getD
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
@@ -527,14 +1009,15 @@ def coreProblem (L : Linked) : Option String :=
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
 not pass the link check (`wfCheck`), if they do not: they do not link
-(`wfCore`), or link only as the semantics compares enumerated types
-(`enumOK`); the message names the first symbol at fault. It is `none`
+(`wfCore`), or link but a declaration reaches an enumerated, complex or
+atomic member, outside the slice (`enumOK`); the message names the
+first symbol at fault. It is `none`
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
   let L : Linked := { target := Target.x86_64_linux, units := progs }
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
-  -- so that `symOK` is not run again when only the enumerated-type guard
-  -- fails.
+  -- so that `symOK` is not run again when only the member-type guard
+  -- (`enumUnitsOK`) fails.
   let core := wfCore L
   if wfCheckWith core L then none
   else if core then some (enumProblem L)
@@ -544,7 +1027,9 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
   unfold coreProblem
   split
   · simp
-  · split <;> simp
+  · intro h
+    simp only at h
+    split at h <;> simp at h
 
 theorem problem_eq_none (progs : List Program) :
     problem progs = none ↔ wfCheck { target := Target.x86_64_linux, units := progs } = true := by

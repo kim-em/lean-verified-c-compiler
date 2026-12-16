@@ -309,12 +309,12 @@ def initBytes (L : Linked) (u : Nat) (g : GlobalVar) (size : Nat) : Option (List
 
 /-- `R` relates entries of unit `u₁`'s composite table to entries of unit
 `u₂`'s only when they are compatible structure or union types, member by
-member (`compMatch`, C11 6.2.7p1), with `R` for the entries their members
+member (`CompMatch`, C11 6.2.7p1), with `R` for the entries their members
 name: compatibility of recursive types (`struct node { struct node
 *next; }`) is the largest such relation, so any one shows it. -/
 def Linked.CompRel (L : Linked) (u₁ u₂ : Nat) (R : Nat → Nat → Bool) : Prop :=
   ∀ a b, R a b = true → ∃ c c', (L.comps u₁)[a]? = some c ∧ (L.comps u₂)[b]? = some c' ∧
-    compMatch R (L.enumRel u₁ u₂) c c' = true
+    CompMatch R (L.enumRel u₁ u₂) c c'
 
 /-- A compatibility check `P` of the types of unit `u₁` against those of
 unit `u₂` holds for a relation of their composite tables' entries
@@ -383,12 +383,23 @@ structure Linked.WF (L : Linked) : Prop where
   any call is made through the prototype. An old-style definition is a
   K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
   which the frontend gives no prototype and `knr = false`: it has no
-  parameters, so `int f(int);` does not agree with it. -/
+  parameters, so `int f(int);` does not agree with it. A restriction: no
+  parameter of such a definition has an atomic type that the promotions
+  could change (`promoChanges`: of an integer type of rank below `int`,
+  `float` or an enumerated type), whatever the prototype, so `int
+  f(_Atomic short);` against `int f(x) _Atomic short x; ...` is refused.
+  The frontend records the atomic type itself as the incoming type, not
+  a promoted type, and compilers differ on these (GCC 11 accepts `int
+  f(_Atomic int);` against `int f(x) _Atomic short x; ...`, Clang 15
+  does not). Other atomic parameters (`_Atomic int`, `_Atomic(int *)`)
+  promote to themselves and are compared as recorded. The frontend's
+  profile has no atomics. -/
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
       d'.2.type.variadic = false ∧
-        L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+        L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) ∧
+        d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true
   /-- A symbol with internal (or no) linkage that the program uses is
   defined in its own unit (C11 6.9p3): the environment cannot define it,
   so `static int f(void);` called but never defined does not link. -/
@@ -406,10 +417,12 @@ structure Linked.WF (L : Linked) : Prop where
   (`compat`), and its alignment divide the definition's (`align`). -/
   objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty
   defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome
-  /-- The declarations of an object that have a size agree on it (C11
-  6.2.7p2: they have compatible types, which have one layout, as
-  `compMatch` asks of structures and unions; stated of the sizes the
-  units' tables give, which the proofs use). -/
+  /-- The declarations of an object that have a size agree on it: a
+  requirement of this model, beyond C11 6.2.7p2's compatible types, so
+  that the object is one block at startup (compatible types need not
+  have one size: a structure ending in `char data[]` and one ending in
+  `char data[1]` can have compatible members and sizes 1 and 2; stated
+  of the sizes the units' tables give, which the proofs use). -/
   sameSize : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
     objSize L.target (L.comps d.1) d.2.type.ty = some n →
     objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n'
