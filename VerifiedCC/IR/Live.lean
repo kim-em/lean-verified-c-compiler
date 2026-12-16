@@ -18,24 +18,27 @@ proofs need only that the result is a **post-fixpoint**, never that it
 is the least one: a larger set is sound, and only makes more registers
 interfere.
 
-`solve ls U tr hc L hL` iterates rounds over the blocks `ls`. A round
-is Gauss–Seidel: the blocks in the order of `ls`, each adding to its set
-what its transfer `tr` gives from the sets as updated so far, and not
-there yet. For a backward problem the caller lists the blocks in reverse
-order, so that a chain of blocks converges in one round, not one round
-per block. Solving stops after a round that adds nothing. Termination is
-by lattice height (PLAN.md, *No fuel*): the transfer stays inside a
-finite universe `U` whenever the sets do (`Closed`, proved once by the
-caller and not evaluated), so the number of pairs (block, element of
-`U`) not yet in a set decreases on every round that adds something. The
-result is a post-fixpoint (`solve_fix`) and stays inside `U`
-(`solve_sub`). A block that adds nothing leaves the solution exactly as
-it was, so a round that adds nothing ran every transfer on the final
-solution, which is the post-fixpoint.
+`solve ls U tr hc pred L hL` runs a worklist over the blocks `ls`,
+initially all of them in the order of `ls` (for a backward problem the
+caller lists them in reverse order, so that a chain converges in one
+pass). The first block of the worklist adds to its set what its
+transfer `tr` gives and is not there yet; if it added something, its
+predecessors (`pred`) go to the front of the worklist, as the blocks
+whose transfer reads its set (`Local`, proved by the caller). A block
+that adds nothing is dropped. So a set that grows sends only its
+readers back, not every block: a cyclic graph does not cost a full
+sweep per block a register travels. Solving stops when the worklist is
+empty. Termination is by lattice height, then worklist length (PLAN.md,
+*No fuel*): the transfer stays inside a finite universe `U` whenever
+the sets do (`Closed`, proved once by the caller and not evaluated), so
+each visit either lowers the number of pairs (block, element of `U`)
+not yet in a set, or shortens the worklist. The result is a
+post-fixpoint (`solve_fix`: every block off the worklist is fixed, an
+invariant that `Local` keeps) and stays inside `U` (`solve_sub`).
 
 Sets are lists (membership is what the proofs use), the solution a hash
-map by label. A worklist and bit sets are compile-time improvements
-behind the same theorems.
+map by label. Bit sets are a compile-time improvement behind the same
+theorems.
 -/
 
 namespace VerifiedCC.IR.Live
@@ -162,113 +165,135 @@ theorem step_within {U : List α} {tr} (hc : Closed U tr) {p : Sol α × Bool} {
       · exact hc _ h l x (mem_extra.mp hx).1
     · exact h k x hx
 
-theorem fold_true {tr} : ∀ (ms : List Label) (p : Sol α × Bool), p.2 = true → (ms.foldl (step tr) p).2 = true
-  | [], _, h => h
-  | m :: ms, p, h => by
-    rw [List.foldl_cons]
-    refine fold_true ms _ ?_
-    unfold step; split
-    · exact h
-    · rfl
-
-theorem fold_mono {tr} : ∀ (ms : List Label) (p : Sol α × Bool) {k : Label} {x : α}, x ∈ p.1.get k →
-    x ∈ (ms.foldl (step tr) p).1.get k
-  | [], _, _, _, h => h
-  | m :: ms, p, _, _, h => by rw [List.foldl_cons]; exact fold_mono ms _ (step_mono h)
-
-theorem fold_within {U : List α} {tr} (hc : Closed U tr) : ∀ (ms : List Label) (p : Sol α × Bool),
-    Within U p.1.get → Within U (ms.foldl (step tr) p).1.get
-  | [], _, h => h
-  | m :: ms, p, h => by rw [List.foldl_cons]; exact fold_within hc ms _ (step_within hc h)
-
-/-- A round that adds nothing leaves the solution as it is, after
-finding every block's additions empty. -/
-theorem fold_false {tr} : ∀ (ms : List Label) (L : Sol α), (ms.foldl (step tr) (L, false)).2 = false →
-    (ms.foldl (step tr) (L, false)).1 = L ∧ ∀ m ∈ ms, extra tr L m = []
-  | [], _, _ => ⟨rfl, fun _ h => nomatch h⟩
-  | m :: ms, L, h => by
-    rw [List.foldl_cons] at h ⊢
-    cases he : (extra tr L m).isEmpty with
-    | true =>
-      have hs : step tr (L, false) m = (L, false) := by unfold step; simp [he]
-      rw [hs] at h ⊢
-      obtain ⟨h1, h2⟩ := fold_false ms L h
-      refine ⟨h1, fun k hk => ?_⟩
-      rcases List.mem_cons.mp hk with rfl | hk
-      · exact List.isEmpty_iff.mp he
-      · exact h2 k hk
-    | false =>
-      have hs : (step tr (L, false) m).2 = true := by unfold step; simp [he]
-      rw [fold_true ms _ hs] at h; cases h
-
-/-- A round that adds something adds, to some block, an element of `U`
-it did not have. -/
-theorem fold_added {U : List α} {tr} (hc : Closed U tr) : ∀ (ms : List Label) (p : Sol α × Bool),
-    Within U p.1.get → p.2 = false → (ms.foldl (step tr) p).2 = true →
-    ∃ k ∈ ms, ∃ y, y ∈ U ∧ y ∉ p.1.get k ∧ y ∈ (ms.foldl (step tr) p).1.get k
-  | [], p, _, h0, h => by simp [h0] at h
-  | m :: ms, p, hw, h0, h => by
-    rw [List.foldl_cons] at h ⊢
-    cases he : (extra tr p.1 m).isEmpty with
-    | true =>
-      have hs : step tr p m = p := by unfold step; simp [he]
-      rw [hs] at h ⊢
-      obtain ⟨k, hk, y, hy⟩ := fold_added hc ms p hw h0 h
-      exact ⟨k, List.mem_cons_of_mem _ hk, y, hy⟩
-    | false =>
-      obtain ⟨y, hy⟩ : ∃ y, y ∈ extra tr p.1 m := by
-        cases hx : extra tr p.1 m with
-        | nil => rw [hx] at he; cases he
-        | cons y _ => exact ⟨y, List.mem_cons_self⟩
-      have hy' := mem_extra.mp hy
-      refine ⟨m, List.mem_cons_self, y, hc _ hw m y hy'.1, hy'.2, fold_mono ms _ ?_⟩
-      unfold step; simp only [he, Bool.false_eq_true, ↓reduceIte, get_insert]
-      exact List.mem_append_right _ hy
-
-theorem measure_round_lt {ls : List Label} {U : List α} {tr} (hc : Closed U tr) {L : Sol α}
-    (hL : Within U L.get) (h : (round ls tr L).2 = true) :
-    measure ls U (round ls tr L).1 < measure ls U L := by
-  obtain ⟨k, hk, y, hyU, hyn, hy⟩ := fold_added hc ls (L, false) hL rfl h
-  have hmono : ∀ l x, x ∈ L.get l → x ∈ (round ls tr L).1.get l := fun l x hx => fold_mono ls (L, false) hx
-  have hle : ∀ l ∈ ls, (U.filter (· ∉ (round ls tr L).1.get l)).length ≤ (U.filter (· ∉ L.get l)).length :=
-    fun l _ => length_filter_le_of fun x _ hx => by
+/-- Adding the extra of a block that has one lowers the measure: the
+block gains an element of `U` it did not have. -/
+theorem measure_step_lt {ls : List Label} {U : List α} {tr} (hc : Closed U tr) {L : Sol α}
+    (hL : Within U L.get) {l : Label} (hl : l ∈ ls) (he : (extra tr L l).isEmpty = false) :
+    measure ls U (step tr (L, false) l).1 < measure ls U L := by
+  obtain ⟨y, hy⟩ : ∃ y, y ∈ extra tr L l := by
+    cases hx : extra tr L l with
+    | nil => rw [hx] at he; cases he
+    | cons y _ => exact ⟨y, List.mem_cons_self⟩
+  have hy' := mem_extra.mp hy
+  have hmono : ∀ k x, x ∈ L.get k → x ∈ (step tr (L, false) l).1.get k := fun k x hx =>
+    step_mono (p := (L, false)) hx
+  have hin : y ∈ (step tr (L, false) l).1.get l := by
+    unfold step; simp only [he, Bool.false_eq_true, ↓reduceIte, get_insert]
+    exact List.mem_append_right _ hy
+  have hle : ∀ k ∈ ls, (U.filter (· ∉ (step tr (L, false) l).1.get k)).length ≤ (U.filter (· ∉ L.get k)).length :=
+    fun k _ => length_filter_le_of fun x _ hx => by
       simp only [decide_eq_true_eq] at hx ⊢
-      exact fun h' => hx (hmono l x h')
-  refine sum_map_lt hle hk (length_filter_lt_of (fun x _ hx => ?_) hyU ?_ ?_)
+      exact fun h' => hx (hmono k x h')
+  refine sum_map_lt hle hl (length_filter_lt_of (fun x _ hx => ?_) (hc _ hL l y hy'.1) ?_ ?_)
   · simp only [decide_eq_true_eq] at hx ⊢
-    exact fun h' => hx (hmono k x h')
-  · simpa using hyn
-  · simp only [decide_eq_false_iff_not, Decidable.not_not]; exact hy
+    exact fun h' => hx (hmono l x h')
+  · simpa using hy'.2
+  · simp only [decide_eq_false_iff_not, Decidable.not_not]; exact hin
 
-/-- **The solver**: rounds from `L` until a round adds nothing. `U`,
-`hc` and `hL` are only for termination. -/
+/-- Block `l`'s transfer reads only the sets of the blocks `s` that list
+`l` among their predecessors (`pred s`): when one of those grows, `l` is
+the block to revisit. -/
+def Local (pred : Label → List Label) (tr : (Label → List α) → Label → List α) : Prop :=
+  ∀ l (L L' : Label → List α), (∀ s, l ∈ pred s → L s = L' s) → tr L l = tr L' l
+
+/-- The worklist loop. The first block of the worklist adds its extra,
+if any, and then its predecessors (those among `ls`, tested in the
+hash set `inLs`) go to the front of the worklist; a block with nothing
+to add is dropped. Each visit either grows a set, lowering `measure`,
+or shortens the worklist. -/
+def solveGo (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, inLs.contains k = true → k ∈ ls)
+    (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr) (pred : Label → List Label)
+    (wl : List Label) (hw : ∀ k ∈ wl, k ∈ ls) (L : Sol α) (hL : Within U L.get) : Sol α :=
+  match wl, hw with
+  | [], _ => L
+  | l :: rest, hw =>
+    if he : (extra tr L l).isEmpty then
+      solveGo ls inLs hin U tr hc pred rest (fun k hk => hw k (List.mem_cons_of_mem _ hk)) L hL
+    else
+      solveGo ls inLs hin U tr hc pred ((pred l).filter inLs.contains ++ rest)
+        (fun k hk => by
+          rcases List.mem_append.mp hk with hk | hk
+          · exact hin k (List.mem_filter.mp hk).2
+          · exact hw k (List.mem_cons_of_mem _ hk))
+        (step tr (L, false) l).1 (step_within hc hL)
+termination_by (measure ls U L, wl.length)
+decreasing_by
+  · exact Prod.Lex.right _ (by simp)
+  · exact Prod.Lex.left _ _ (measure_step_lt hc hL (hw l List.mem_cons_self) (by simpa using he))
+
+/-- **The solver**: a worklist over the blocks `ls`, initially all of
+them in the order of `ls` (for a backward problem, reverse order, so
+that a chain converges in one pass), with `pred` giving the blocks to
+revisit when a set grows (`Local`). `U`, `hc` and `hL` are only for
+termination; `Local` is only for the post-fixpoint. -/
 def solve (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr)
-    (L : Sol α) (hL : Within U L.get) : Sol α :=
-  if _h : (round ls tr L).2 = true then
-    solve ls U tr hc (round ls tr L).1 (fold_within hc ls (L, false) hL)
-  else L
-termination_by measure ls U L
-decreasing_by exact measure_round_lt hc hL _h
+    (pred : Label → List Label) (L : Sol α) (hL : Within U L.get) : Sol α :=
+  solveGo ls (Std.HashSet.ofList ls) (fun k h => by simpa [Std.HashSet.contains_ofList] using h) U tr hc pred
+    ls (fun _ h => h) L hL
+
+/-- The loop's invariant: every block of `ls` off the worklist is
+fixed. -/
+theorem solveGo_fix (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, inLs.contains k = true → k ∈ ls)
+    (hin' : ∀ k ∈ ls, inLs.contains k = true)
+    (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr) (pred : Label → List Label)
+    (hloc : Local pred tr) (wl : List Label) (hw : ∀ k ∈ wl, k ∈ ls) (L : Sol α) (hL : Within U L.get)
+    (hinv : ∀ k ∈ ls, k ∉ wl → ∀ x ∈ tr L.get k, x ∈ L.get k) :
+    ∀ k ∈ ls, ∀ x ∈ tr (solveGo ls inLs hin U tr hc pred wl hw L hL).get k,
+      x ∈ (solveGo ls inLs hin U tr hc pred wl hw L hL).get k := by
+  revert hinv
+  fun_induction solveGo ls inLs hin U tr hc pred wl hw L hL with
+  | case1 L hL _ => exact fun hinv k hk => hinv k hk (List.not_mem_nil)
+  | case2 L hL l rest _ he _ ih =>
+    intro hinv
+    refine ih fun k hk hkr x hx => ?_
+    by_cases e : k = l
+    · subst e
+      refine Classical.byContradiction fun hn => ?_
+      have : x ∈ extra tr L k := mem_extra.mpr ⟨hx, hn⟩
+      rw [List.isEmpty_iff.mp he] at this; cases this
+    · exact hinv k hk (fun h => (List.mem_cons.mp h).elim e hkr) x hx
+  | case3 L hL l rest _ he _ ih =>
+    intro hinv
+    refine ih fun k hk hkr x hx => ?_
+    have hkp : k ∉ pred l := fun h => hkr (List.mem_append_left _ (List.mem_filter.mpr ⟨h, hin' k hk⟩))
+    have hget : ∀ s, s ≠ l → (step tr (L, false) l).1.get s = L.get s := by
+      intro s hs
+      unfold step
+      simp only [show (extra tr L l).isEmpty = false by simpa using he, Bool.false_eq_true, ↓reduceIte, get_insert]
+      simp [Ne.symm hs]
+    rw [hloc k _ L.get (fun s hs => hget s (fun e => hkp (e ▸ hs)))] at hx
+    by_cases e : k = l
+    · subst e
+      by_cases hm : x ∈ L.get k
+      · exact step_mono hm
+      · unfold step
+        simp only [show (extra tr L k).isEmpty = false by simpa using he, Bool.false_eq_true, ↓reduceIte, get_insert]
+        exact List.mem_append_right _ (mem_extra.mpr ⟨hx, hm⟩)
+    · rw [hget k e]
+      exact hinv k hk (fun h => (List.mem_cons.mp h).elim e (fun h' => hkr (List.mem_append_right _ h'))) x hx
 
 /-- **Post-fixpoint**: for every block of `ls`, everything its transfer
 computes from the solution is in its set. -/
 theorem solve_fix (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α)
-    (hc : Closed U tr) (L : Sol α) (hL : Within U L.get) {l : Label} (hl : l ∈ ls) :
-    ∀ x ∈ tr (solve ls U tr hc L hL).get l, x ∈ (solve ls U tr hc L hL).get l := by
-  fun_induction solve ls U tr hc L hL with
-  | case1 L hL h ih => exact ih
-  | case2 L hL h =>
-    intro x hx
-    have he := (fold_false ls L (by simpa [round] using h)).2 l hl
-    refine Classical.byContradiction fun hn => ?_
-    have : x ∈ extra tr L l := mem_extra.mpr ⟨hx, hn⟩
-    rw [he] at this; cases this
+    (hc : Closed U tr) (pred : Label → List Label) (hloc : Local pred tr) (L : Sol α) (hL : Within U L.get)
+    {l : Label} (hl : l ∈ ls) :
+    ∀ x ∈ tr (solve ls U tr hc pred L hL).get l, x ∈ (solve ls U tr hc pred L hL).get l :=
+  solveGo_fix ls _ _ (fun k hk => by simpa [Std.HashSet.contains_ofList] using hk) U tr hc pred hloc ls _ L hL
+    (fun _ hk hn => absurd hk hn) l hl
+
+theorem solveGo_sub (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, inLs.contains k = true → k ∈ ls)
+    (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr) (pred : Label → List Label)
+    (wl : List Label) (hw : ∀ k ∈ wl, k ∈ ls) (L : Sol α) (hL : Within U L.get) :
+    Within U (solveGo ls inLs hin U tr hc pred wl hw L hL).get := by
+  fun_induction solveGo ls inLs hin U tr hc pred wl hw L hL with
+  | case1 L hL _ => exact hL
+  | case2 => assumption
+  | case3 => assumption
 
 /-- The solution stays inside `U`. -/
 theorem solve_sub (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α)
-    (hc : Closed U tr) (L : Sol α) (hL : Within U L.get) : Within U (solve ls U tr hc L hL).get := by
-  fun_induction solve ls U tr hc L hL with
-  | case1 L hL h ih => exact ih
-  | case2 L hL h => exact hL
+    (hc : Closed U tr) (pred : Label → List Label) (L : Sol α) (hL : Within U L.get) :
+    Within U (solve ls U tr hc pred L hL).get :=
+  solveGo_sub _ _ _ _ _ _ _ _ _ _ _
 
 end VerifiedCC.IR.Live

@@ -35,8 +35,10 @@ is.
   a loop body does not take the colour of a register live around the
   back edge (`loop`); the live-in sets of a chain of twenty diamonds are
   exactly the two registers live through them, without repetitions
-  (`diamonds`); a chain of a thousand blocks is solved in two rounds,
-  and one of sixteen thousand in time linear in its length (`jumps`);
+  (`diamonds`); a chain of a thousand blocks is solved in one pass, and
+  one of sixteen thousand in time linear in its length (`jumps`), as is
+  a chain whose every block can also jump back, along which a register
+  travels against the pass's order (`ladder`);
 * the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
   program of `tests/intake/accept` and `tests/regalloc`, through the
   driver's preprocessing and intake, selects to
@@ -231,10 +233,10 @@ concatenating merge would give `2^20` entries at the entry). -/
   (List.range 61).all fun l => (sol.get l).length == 2 && (sol.get l).contains (r 1) && (sol.get l).contains (r 2)
 
 /-- A chain of `n` blocks, each jumping to the next, `r1` defined at the
-start and returned at the end. Liveness takes two Gauss–Seidel rounds
-(one that propagates `r1` to the start, one that finds nothing new);
-round-robin rounds that see only the previous round's sets would need
-`n`, each scanning every block, which made 300 blocks take seconds. -/
+start and returned at the end. The initial worklist is in postorder,
+so one pass propagates `r1` to the start, each block adding it once;
+re-scanning every block until nothing changes, seeing only the previous
+scan's sets, would need `n` scans, which made 300 blocks take seconds. -/
 def jumps (n : Nat) : Mx.Func :=
   { name := { name := "c" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
     blocks := (0, { params := [], body := [.mov .b64 (r 1) (.imm 1)], term := .jmp ⟨1, []⟩ }) ::
@@ -251,12 +253,32 @@ longer chain costs proportionally more (16 000 blocks: about 0.2 s
 interpreted; scanning took 8 s for 8 000). -/
 #guard (liveSol (jumps 16000)).get 1 == [r 1]
 
-/-- The same chain stored in reverse. The rounds follow the control flow
-(`blockOrder`, postorder from the entry), not the storage order, so this
-too takes two rounds (storage order, reversed, took 11 s for 2 000). -/
+/-- The same chain stored in reverse. The worklist follows the control
+flow (`blockOrder`, postorder from the entry), not the storage order, so
+this too takes one pass (storage order, reversed, took 11 s for 2 000). -/
 def jumpsRev (n : Nat) : Mx.Func := let f := jumps n; { f with blocks := f.blocks.reverse }
 
 #guard (liveSol (jumpsRev 16000)).get 1 == [r 1]
+
+/-- A ladder of `n` blocks: block `k` (1 to `n`) branches on `r1` to
+`k + 1` or back to `k - 1`, block 1 also reads `r2`, and block `n + 1`
+returns `r1`. `r2` is live in every block (each can reach block 1 by
+the back edges), but it travels from block 1 upward, against the
+postorder, one block per pass: re-scanning every block until nothing
+changes takes `n` scans of `n` blocks (600 blocks: 3 s), the worklist
+only the blocks whose successors grew. -/
+def ladder (n : Nat) : Mx.Func :=
+  { name := { name := "c" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := (0, { params := [], body := [.mov .b64 (r 1) (.imm 1), .mov .b64 (r 2) (.imm 2)], term := .jmp ⟨1, []⟩ }) ::
+      ((List.range n).map fun k => (k + 1,
+        { params := [], body := if k = 0 then [.alu .add .b64 (r 3) (r 2) (.imm 1)] else [],
+          term := .br .b64 .e (r 1) (.imm 0) ⟨k + 2, []⟩ ⟨k, []⟩ })) ++
+      [(n + 1, { params := [], body := [], term := .ret (some (.b32, r 1)) })] }
+
+/- 8 000 blocks: `r2` reaches the last rung. -/
+#guard
+  let sol := liveSol (ladder 8000)
+  (sol.get 8000).contains (r 2) && (sol.get 2).contains (r 2) && !(sol.get 8001).contains (r 2)
 
 /- The whole allocator, not only liveness, on the long chains: the
 interference and the copy preferences look blocks up in the index too. -/

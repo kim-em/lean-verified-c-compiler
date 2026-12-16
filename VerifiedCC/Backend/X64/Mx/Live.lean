@@ -137,7 +137,7 @@ The equations take the lookup of a block by label as a parameter `bk`:
 the solver and the allocator run them over a hash-map index of the
 function's blocks (`Func.index`), the proofs over `Func.block`, which
 the index agrees with (`Func.index_get`). `Func.block` scans the block
-list, so running the equations over it would make a liveness round
+list, so running the equations over it would make a liveness pass
 quadratic in the number of blocks. -/
 
 /-- A lookup of blocks by label. -/
@@ -277,15 +277,16 @@ theorem Func.index_mem (f : Func) {l : IR.Label} {b : Block} (h : f.index[l]? = 
   rw [Func.index_get] at h
   exact List.mem_map.mpr ⟨(l, b), Func.block_mem h, rfl⟩
 
-/-! ### The order of the solver's rounds
+/-! ### The solver's initial worklist
 
-Liveness flows backward, so a round should visit a block after its
-successors: the blocks reachable from the entry in **postorder** of a
-depth-first walk (each block after every successor it enters), from
-the entry and then from every block not yet entered. The order affects the number of rounds only,
-never the solution's properties (the solver's post-fixpoint holds for
-any list that contains every block); a chain of jumps converges in two
-rounds however its blocks are stored. -/
+Liveness flows backward, so the first pass should visit a block after
+its successors: the blocks reachable from the entry in **postorder** of
+a depth-first walk (each block after every successor it enters), from
+the entry and then from every block not yet entered. The order affects
+the number of visits only, never the solution's properties (the
+solver's post-fixpoint holds for any list that contains every block); a
+chain of jumps converges in one pass however its blocks are stored,
+each block then visited at most twice. -/
 
 /-- A step of the depth-first walk: enter a block, or leave it once
 every successor entered from it has been left. -/
@@ -318,7 +319,7 @@ decreasing_by
     · simpa using hv
     · simp [Std.HashSet.contains_insert]
 
-/-- The order of the rounds: the blocks in postorder of a walk from the
+/-- The initial worklist: the blocks in postorder of a walk from the
 entry, then from each block not yet entered, in storage order (so an
 unreachable chain is in postorder too). Every block is entered; the
 blocks the walk missed, if any, would follow (`mem_blockOrder` needs no
@@ -341,14 +342,75 @@ theorem mem_blockOrder (f : Func) (ix : Std.HashMap IR.Label Block)
     exact List.mem_append_left _ (List.elem_iff.mp h)
   · exact List.mem_append_right _ (List.mem_filter.mpr ⟨hl, by simpa using h⟩)
 
+/-- The predecessors of each block: `l` is listed at the target of each
+edge of its terminator. -/
+def Func.preds (f : Func) : Std.HashMap IR.Label (List IR.Label) :=
+  (f.blocks.flatMap fun lb => lb.2.term.edges.map fun e => (e.target, lb.1)).foldl
+    (fun m p => m.insert p.1 (p.2 :: m.getD p.1 [])) {}
+
+theorem preds_fold : ∀ (ps : List (IR.Label × IR.Label)) (m : Std.HashMap IR.Label (List IR.Label))
+    {t k : IR.Label}, ((t, k) ∈ ps ∨ k ∈ m.getD t []) →
+    k ∈ (ps.foldl (fun m p => m.insert p.1 (p.2 :: m.getD p.1 [])) m).getD t []
+  | [], _, _, _, h => by simpa using h
+  | p :: ps, m, t, k, h => by
+    rw [List.foldl_cons]
+    refine preds_fold ps _ ?_
+    rcases h with h | h
+    · rcases List.mem_cons.mp h with rfl | h
+      · exact .inr (by simp)
+      · exact .inl h
+    · refine .inr ?_
+      rw [Std.HashMap.getD_insert]
+      split
+      · rename_i e; simp only [beq_iff_eq] at e; subst e; exact List.mem_cons_of_mem _ h
+      · exact h
+
+theorem Func.mem_preds {f : Func} {l : IR.Label} {b : Block} (hb : (l, b) ∈ f.blocks) {e : Edge}
+    (he : e ∈ b.term.edges) : l ∈ f.preds.getD e.target [] :=
+  preds_fold _ _ (.inl (List.mem_flatMap.mpr ⟨(l, b), hb, List.mem_map.mpr ⟨e, he, rfl⟩⟩))
+
+theorem liveOut_congr {f : Func} {L L' : IR.Label → List VReg} {t : Term}
+    (h : ∀ e ∈ t.edges, L e.target = L' e.target) : liveOut f L t = liveOut f L' t := by
+  unfold liveOut liveOutIn
+  suffices ∀ es : List Edge, (∀ e ∈ es, L e.target = L' e.target) →
+      (es.flatMap fun e => (L e.target).filter fun v => !(Std.HashSet.ofList (paramsIn f.block e.target)).contains v) =
+      (es.flatMap fun e => (L' e.target).filter fun v => !(Std.HashSet.ofList (paramsIn f.block e.target)).contains v) by
+    rw [this t.edges h]
+  intro es
+  induction es with
+  | nil => intro; rfl
+  | cons e es ih =>
+    intro h
+    simp only [List.flatMap_cons]
+    rw [h e List.mem_cons_self, ih fun e' he' => h e' (List.mem_cons_of_mem _ he')]
+
+/-- A block's transfer reads the sets of its successors only, each of
+which lists it among its predecessors. -/
+theorem transfer_local (f : Func) :
+    Live.Local (fun s => f.preds.getD s []) (transferIn fun l => f.index[l]?) := by
+  intro l L L' h
+  rw [f.index_lookup]
+  show transfer f L l = transfer f L' l
+  rw [transfer_def, transfer_def]
+  cases hb : f.block l with
+  | none => rfl
+  | some b =>
+    simp only
+    unfold liveBefore liveBeforeIn
+    rw [show liveOutIn f.block L b.term = liveOutIn f.block L' b.term from
+      liveOut_congr fun e he => h _ (Func.mem_preds (Func.block_mem hb) he)]
+
 /-- The live-in sets, by the generic solver over the function's
 registers, the blocks visited in `blockOrder` (liveness is backward, so
-a block mostly sees its successors' sets of the same round), the blocks
-looked up in the index, built once. -/
+a block mostly sees its successors' sets before it is visited), a
+grown set revisiting its block's predecessors (`Func.preds`), the blocks
+looked up in the index; the index and the predecessors built once. -/
 def liveSol (f : Func) : Live.Sol VReg :=
   let ix := f.index
+  let pm := f.preds
   Live.solve (blockOrder f ix f.index_mem) f.vregs (transferIn fun l => ix[l]?)
-    (by rw [show (fun l => ix[l]?) = f.block from f.index_lookup]; exact transfer_closed f) {}
+    (by rw [show (fun l => ix[l]?) = f.block from f.index_lookup]; exact transfer_closed f)
+    (fun s => pm.getD s []) {}
     (fun l v hv => by rw [Live.get_empty] at hv; cases hv)
 
 /-- The registers live at the start of block `l`'s body (after its
@@ -356,7 +418,7 @@ parameters are assigned). -/
 def liveIn (f : Func) (l : IR.Label) : List VReg := (liveSol f).get l
 
 theorem liveIn_sub (f : Func) : ∀ l, ∀ v ∈ liveIn f l, v ∈ f.vregs :=
-  Live.solve_sub _ _ _ _ _ _
+  Live.solve_sub _ _ _ _ _ _ _
 
 theorem transfer_sub (f : Func) (l : IR.Label) : ∀ v ∈ transfer f (liveIn f) l, v ∈ f.vregs :=
   transfer_closed f _ (liveIn_sub f) l
@@ -368,6 +430,6 @@ theorem liveIn_fix {f : Func} {l : IR.Label} {b : Block} (hb : f.block l = some 
   intro v hv
   have ht : v ∈ transferIn (fun l => f.index[l]?) (liveIn f) l := by
     rw [f.index_lookup, ← transfer, transfer_def, hb]; exact hv
-  exact Live.solve_fix _ _ _ _ _ _ (mem_blockOrder f _ f.index_mem (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
+  exact Live.solve_fix _ _ _ _ _ (transfer_local f) _ _ (mem_blockOrder f _ f.index_mem (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
 
 end VerifiedCC.Backend.X64.Mx
