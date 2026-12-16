@@ -18,6 +18,42 @@ linking: sections, the symbol table, preemption by strong definitions,
 foreign components; *Linked programs* below); TLS, the GOT and PLT come
 with milestones 6 and 9.
 
+### The floating-point model under Kraken's semantics
+
+Kraken's instruction semantics gives its SSE/AVX floating-point
+operations meaning through hardwarefloat's IEEE 754 model, so the main
+theorems depend on that model even though lean-cc does not yet emit
+floating-point instructions. The path, from `scripts/statement-deps.sh`'s
+edges: `Open.lts` → `Open.Step` → `Step.exec` → `X64.Fetch` →
+`X64.Inert` → `Directive.interp` → Kraken's `Instr.interp` →
+`AvxOperation.interp` → `X86Float.F32.cmpRflags` / `X86Float.F32.toF64`
+→ `IEEEFloat.Spec.cmp` / `IEEEFloat.Spec.convert` →
+`IEEEFloat.decode` / `IEEEFloat.encode`.
+
+The v4.37.0 toolchain (PR #127) pins hardwarefloat to its v4.37.0 tag. From
+that tag, `IEEEFloat.decode` and `IEEEFloat.encode` are defined through Lean
+core's float model (`Float.Model.UnpackedFloat.unpack` and `pack`, over
+`Float.Model.Format`), not by hardwarefloat's own bit manipulation. Each
+tracked statement therefore gains 50 constants:
+- 34 from core's `Float.Model` (`Format`, `UnpackedFloat`, its `Sign`,
+  `pack` and `unpack`);
+- 5 from `IEEEFloat.Format`;
+- 11 from `IEEEFloat.Spec.Value`.
+
+`decode` and `encode` change fingerprint, and nothing is removed.
+
+What a reviewer should check:
+- `decode` and `encode` still map the binary32 and binary64 bit patterns to
+  the same IEEE values as before: signed zeros, subnormals, infinities and
+  NaNs, with the NaN payload where the old definition kept it.
+- Core's `Format` parameters for binary32 and binary64 are the IEEE ones:
+  8/23 and 11/52 exponent and mantissa bits, and biases 127 and 1023.
+
+lean-cc emits no floating-point instructions yet, so the code it compiles
+never runs these operations. The change matters for what the target
+semantics says about any code that does run them, and it will matter for
+lean-cc's own code once the floating-point slice lands.
+
 ## Lifting Kraken's effects (`Target/X64/Lift.lean`)
 
 `Executable.step` returns an effect tree. `Target.Out P e o` is the
