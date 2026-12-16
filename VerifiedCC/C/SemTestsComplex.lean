@@ -6,6 +6,7 @@ import VerifiedCCSpec.C.Closed
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsFltCompound
 import CFrontend.Float.Complex
 import CFrontend.Frontend
 import Lean.Elab.Tactic
@@ -1200,6 +1201,33 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
       simpa [blk0] using h
   exact ⟨⟨m', .assign rfl ha noConflict_nil hs (nc _)⟩,
     ⟨_, .assign rfl hp noConflict_nil (.mk hres rfl rfl rfl) (nc _)⟩⟩
+
+/-- `__real__ z += 1.5` and `__imag__ z++` (a part of `double` format
+holding `+0.0`, at offset 0 of block 0): the floating compound
+assignment and `++` read and write the part as `part` touches
+(`Red.fcompound`, `Red.fincDec` with `touchKind`), so `z + (__real__ z
++= 1.5)` and `z + __imag__ z++` conflict as `part_conflicts` shows. -/
+theorem cplx_part_update_touches :
+    (∃ m', Red SemTests.ctxA (.op (.compoundAssign .add .double (ex (.complexPart false zLv) dblTy)
+        (SemTestsFltCompound.rvy dblTy) dblTy .usualArith .assign false) dblTy
+        [.loc (.blk 0 0) [], .val (.f64 SemTestsFltCompound.onePt5d) []]) SemTestsFltCompound.dObj
+      (.val (.f64 SemTestsFltCompound.onePt5d)
+        ([] ++ [] ++ [⟨false, 0, 0, 8, false, false, .part⟩, ⟨true, 0, 0, 8, false, false, .part⟩])) m') ∧
+    ∃ m', Red SemTests.ctxA (.op (.incDec false true (ex (.complexPart true zLv) dblTy) .double dblTy false) dblTy
+        [.loc (.blk 0 0) []]) SemTestsFltCompound.dObj
+      (.val (.f64 0) ([] ++ [⟨false, 0, 0, 8, false, false, .part⟩, ⟨true, 0, 0, 8, false, false, .part⟩])) m' := by
+  have nc : ∀ (f : Footprint) (t : Touch), f = [] → ¬ WriteClash f t := by
+    rintro f t rfl ⟨x, hx, -⟩; cases hx
+  obtain ⟨m', hs⟩ := SemTestsFltCompound.store_d SemTestsFltCompound.onePt5d
+  obtain ⟨m'', hs'⟩ := SemTestsFltCompound.store_d SemTestsFltCompound.one64
+  exact ⟨⟨m', .fcompound (a := .f64 0) (z := .f64 SemTestsFltCompound.onePt5d) rfl rfl
+      (SemTestsFltCompound.compoundNC_nil _ _) SemTestsFltCompound.load_d
+      (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) rfl
+      (.f64 rfl (by decide +kernel))
+      (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) hs
+      (nc _ _ rfl)⟩,
+    ⟨m'', .fincDec (r := .f64 SemTestsFltCompound.one64) rfl rfl rfl SemTestsFltCompound.load_d
+      (.f64 rfl (by decide +kernel)) hs' (nc _ _ rfl)⟩⟩
 
 /-- At the environment boundary a complex value is as a floating one
 (`noAbiTy`, `SemTestsFloat`): returning `1 + 2i` from a function with a

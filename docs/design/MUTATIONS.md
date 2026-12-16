@@ -2792,6 +2792,9 @@ hunk naming a footprint entry carries both (main's `cc-*` read hunks
 with `touchKind c l`). These, with this PR's footprint and
 `Touch.Same` mutants (twenty-four), were run once, each killed in its
 named test.
+After Codex round 9, `cx-fcompound-touch` and `cx-fincdec-touch` make
+the floating compound assignment and `++`/`--` record plain accesses;
+both were run once, each killed in `cplx_part_update_touches`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2868,6 +2871,8 @@ named test.
 | `cx-same-bytes-plain` | C/Expr | Touch.Same: a whole complex access and a plain access of the same bytes are to the same location, so a float _Complex union member conflicts with an unsigned long one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
 | `cx-cplxfmt-ldbl` | C/Complex | cplxFmt: long double _Complex has values where long double has the format of a double | C/SemTestsComplex `layout_ldbl64` | not measured |
 | `cx-store-touch` | C/Expr | Red.assign: a store records a plain access, not of a whole complex object or a part | C/SemTestsComplex `cplx_store_touches` | not measured |
+| `cx-fcompound-touch` | C/Expr | Red.fcompound: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
+| `cx-fincdec-touch` | C/Expr | Red.fincDec: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
 | `cx-touch-part` | C/Expr | touchKind: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
 | `cx-volub-indet` | C/Expr | RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |

@@ -1039,10 +1039,13 @@ array types): 8 bytes aligned to 4, and 16 aligned to 8 (the frontend's
 (*Floating point*); a load reads the bytes as the two patterns, real
 first, without canonicalising (`Chunk.cplx`, `Decode.cplx`,
 `cplxOfBytes`), and a store writes them (`Mem.encode`; `encode_parts`,
-`decode_parts`). `long double _Complex` has no values here, as `long
-double` has none (no size or chunk: the frontend refuses it as a value),
-on every target: also where `long double` has the format of a `double`
-(`x86_64_linux_ldbl64`; `cplxFmt`, `layout_ldbl64`).
+`decode_parts`). `long double _Complex` has no values here, on every
+target (`cplxFmt`; the frontend refuses it as a value): on the default
+one, as `long double` has none (no size or chunk); and also where `long
+double` has the format of a `double` (`x86_64_linux_ldbl64`), although
+there a real `long double` does have a size, a chunk and values (it is
+only kept from the environment boundary, `abiFmt`), while `long double
+_Complex` has none (`layout_ldbl64`).
 The operations follow Annex G as GCC applies it by default (`-O0`, no
 `-ffast-math`, `-fcx-fortran-rules` or `-fcx-limited-range`), where GCC
 departs from Annex G too (**model choice**, GCC compatibility:
@@ -3419,6 +3422,19 @@ checked for compatibility (*Type compatibility*).
   object, and 6.8p3 makes only an object without an initialiser
   indeterminate).
 
+* An assignment whose value is read from an object that overlaps the
+  destination other than exactly is not undefined here (C17 6.5.16.1p3).
+  Given `union { double _Complex a; struct { double pad; double _Complex
+  b; } s; } u;`, `u.s.b = u.a` copies between 16-byte objects at
+  offsets 8 and 0, and `Red.assign` stores it; the same holds for the
+  assignment of a structure from an overlapping one. A complex object's
+  alignment (8) is below its size (16), so this is the first scalar
+  type for which a partial overlap of two objects of the type is
+  possible. This leaves out undefined behaviour; it adds none. The fix
+  is for the assignment to know that its value was read from an object
+  (an lvalue conversion as the right operand, not a computed value such
+  as `u.a + 0.0`) and where, and to have no step on a partial overlap
+  (issue #190).
 * The initialisation of a member of a volatile structure object is not
   treated as a volatile store. Given `volatile struct { int n; int m; }
   s = {1};`, the implicit zero of `s.m` (and the store of `1` to `s.n`)
