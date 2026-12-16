@@ -8705,6 +8705,14 @@ MUTATIONS += [
          hunks=[("      (¬ ∃ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o) →",
                  "      (∀ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o) →")],
          test=(BF_TESTS, "bf_null_designator_ub")),
+    # Floats PR 3b-1: the intake of the language the compiler accepts is
+    # pinned off the floats slice (Slice.check := checkAt false).
+    dict(id="fl3b-slice-pin",
+         what="Slice.check: the intake admits the floats slice (checkAt true), so a double local is accepted",
+         file=SLICE,
+         hunks=[("def check (p : Program) : Array Rejection := checkAt false p",
+                 "def check (p : Program) : Array Rejection := checkAt true p")],
+         test=(INTAKE_TESTS, "float_unit_rejected")),
 ]
 
 # Milestone 4, structures and unions as values (the ABI step): whole

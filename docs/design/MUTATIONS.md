@@ -3575,3 +3575,14 @@ still refuses them. The named tests are in
 | `m4sv-callin-step-unit` | C/Step | Step.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_step` | not measured |
 | `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
 | `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |
+
+## Floats PR 3b-1 (the floats slice's flag on the intake)
+
+The intake of the language the compiler accepts is pinned off the
+floats slice: `Slice.check := checkAt false`
+(`VerifiedCCSpec/Frontend/Slice.lean`; docs/TRUST.md, *The floats
+slice's flag*). Run once: killed in its named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl3b-slice-pin` | Frontend/Slice | check: the intake admits the floats slice (`checkAt true`), so a `double` local is accepted | tests/lean/IntakeTests `float_unit_rejected` | the `floatsOnly` `#guard`s |

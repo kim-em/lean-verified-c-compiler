@@ -918,3 +918,48 @@ private def idsPerm? (src : String) : Option (List String) :=
 -- both dialects, so it never reaches the slice check.
 #guard ids23? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
 #guard ids? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
+
+/-! ### The floats slice behind its flag (floats PR 3b-1)
+
+`check` is the intake of the language the compiler accepts, pinned off
+the floats slice (`checkAt false`); `checkAt true` admits floating
+scalars: `float` and `double` objects, parameters and results, their
+arithmetic, comparisons, conversions, truth values, compound assignments
+and increments. Arrays of them, pointers to them, qualified ones and the
+floating builtins stay outside it even with the flag. -/
+
+/-- The rejection identifiers of `checkAt floats`. -/
+private def idsAt? (floats : Bool) (src : String) : Option (List String) :=
+  (elab? src).map fun p => (checkAt floats p).toList.map (·.id)
+
+/-- Refused by `check`, accepted by `checkAt true`. -/
+private def floatsOnly (src : String) : Bool :=
+  (ids? src).map (fun ids => !ids.isEmpty && ids.all (· ∈ ["slice.type", "slice.expr", "slice.conv"])) == some true &&
+    idsAt? true src == some []
+
+#guard floatsOnly "double f(double x, double y) { return x * y + 1.0; }"
+#guard floatsOnly "int f(float x) { return x > 0.5f; }"
+#guard floatsOnly
+  "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }"
+#guard floatsOnly
+  "float f(double x) { if (x) return (float)x; while (x < 3.0) x = x + 1.0; return x != 0.0 && !x ? 1 : -x; }"
+#guard floatsOnly "double g(double); double f(float x) { return g(x); }"
+#guard floatsOnly "int f(double x) { int i = 0; i += x; i++; return i; }"
+#guard floatsOnly "int f(double x) { return (int)x % 2; }"
+-- Outside the floats slice too: an array of `double`, a pointer to one,
+-- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
+#guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
+#guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
+#guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
+
+/-- **The pin** (`check` is `checkAt false`): a function with a `double`
+local is refused by the intake of the language the compiler accepts,
+and accepted by the floats slice's. -/
+theorem float_unit_rejected :
+    (idsOf (check (unit #[mkFn "f" "t.c" .external []
+        #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0])),
+      idsOf (checkAt true (unit #[mkFn "f" "t.c" .external []
+        #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
+  decide +kernel

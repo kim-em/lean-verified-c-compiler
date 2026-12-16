@@ -64,6 +64,12 @@ def Instr.tag : Instr → String
   | .set _ (.conv _) => "set conv"
   | .set _ (.un op _) => s!"set {reprStr op}"
   | .set _ (.lnot _) => "set lnot"
+  | .set _ (.fconst _) => "set fconst"
+  | .set _ (.fneg _) => "set fneg"
+  | .set _ (.fcmp op _ _) => s!"set fcmp {reprStr op}"
+  | .set _ (.ftruth _) => "set ftruth"
+  | .set _ (.itof _) => "set itof"
+  | .set _ (.ftoi _) => "set ftoi"
   | .set _ _ => "set"
   | .load (t := t) _ _ _ => s!"load {reprStr t}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
@@ -112,6 +118,18 @@ def bodyTagsAny (src : String) (f : String) : List String :=
   match parse src with
   | .error e => [e]
   | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => tags fn.body
+      | none => ["no function"]
+    | .error e => [reprStr e]
+
+/-- The same, for a source of the floats slice: the lowering at
+`floats` (`Lower.unit … true`), without the source predicates, which
+refuse floating types (`Slice.check`, `Typed.check`). -/
+def bodyTagsF (src : String) (f : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
     | .ok u => match u.funcs.find? (·.name.name == f) with
       | some fn => tags fn.body
       | none => ["no function"]
@@ -1367,5 +1385,75 @@ theorem lower_zero_run :
       | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
       | .error _ => ([], [], [])) = ([(some 64, 1, some 0, some 1), (some 63, 1, some 0, some 1)], [0, 0], [0, 1, 0]) := by
   decide +kernel
+
+/-! ### The floats slice behind its flag (floats PR 3b-1)
+
+The lowering of floating expressions, at `floats` (`Lower.unit … true`,
+`bodyTagsF`). `lower` refuses them: the source predicates are pinned off
+the floats slice (`Slice.check`, `Typed.check`), and so is the lowering's
+own flag (`Lower.unit`'s default). -/
+
+/- Arithmetic is `farith`, left to right; a constant is an operand. -/
+#guard bodyTagsF "double f(double x, double y) { return x * y + 1.0; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
+   "farith VerifiedCC.IR.FBin.mul", "farith VerifiedCC.IR.FBin.add", "ret value", "end"]
+/- Comparison is `fcmp`, at the operands' format. -/
+#guard bodyTagsF "int f(float x) { return x > 0.5f; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "set fcmp VerifiedCC.IR.Cmp.gt", "ret value", "end"]
+/- Conversions: between the formats `fconv`, to and from integers `ftoi`
+and `itof`. -/
+#guard bodyTagsF "float f(double x) { return (float)x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "fconv", "ret value", "end"]
+#guard bodyTagsF "double f(float x) { return x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "ret value", "end"]
+#guard bodyTagsF "int f(double x) { return (int)x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set ftoi", "ret value", "end"]
+#guard bodyTagsF "double f(long i) { return i; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b64) true", "set itof", "ret value", "end"]
+/- Truth values (`ftruth`, an operand of the branch, `!` and the
+conversion to `_Bool`), negation `fneg`. -/
+#guard bodyTagsF "int f(double x) { if (x) return 1; return !x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "ret value", "else", "fi",
+   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set lnot", "ret value", "end"]
+#guard bodyTagsF "_Bool f(double x) { return x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set conv", "ret value", "end"]
+#guard bodyTagsF "int f(double x) { return x && 1; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "set VerifiedCC.IR.Cmp.ne", "else", "set",
+   "fi", "ret value", "end"]
+#guard bodyTagsF "double f(double x) { return -x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set fneg", "ret value", "end"]
+/- Compound assignment at the floating computation type, converting the
+right operand first and the result back to the object's type; postfix
+`++` adds `1.0`. -/
+#guard bodyTagsF "double f(double d) { d += 2; return d++; }" "f" =
+  ["scope []", "set itof", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "fconv", "farith VerifiedCC.IR.FBin.add",
+   "fconv", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
+   "farith VerifiedCC.IR.FBin.add", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ret value", "end"]
+#guard bodyTagsF "int f(int i) { i *= 2.5; return i; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set itof", "farith VerifiedCC.IR.FBin.mul",
+   "set ftoi", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
+/- A call converts a `float` argument to the parameter's `double`. -/
+#guard bodyTagsF "double g(double); double f(float x) { return g(x); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "call g/1", "ret value", "end"]
+/- Without the flag the lowering refuses floating types, and `lower`
+rejects them. -/
+#guard bodyTagsAny "double f(double x) { return x; }" "f" =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"the parameter 'x' has a type outside the lowering's\""]
+#guard rejections "double f(double x) { return x; }" != []
+
+/-- `Typed.check` and `Typed.checkAt true` of a source. -/
+def typedAt (src : String) : Option (Bool × Bool) :=
+  match parse src with
+  | .ok p => some (Frontend.Typed.check p, Frontend.Typed.checkAt true p)
+  | .error _ => none
+
+/- The typing facts: pinned off the floats slice (`Typed.check`), and
+with it (`Typed.checkAt true`). -/
+#guard typedAt "double f(double x, double y) { return x * y + 1.0; }" = some (false, true)
+#guard typedAt "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }" =
+  some (false, true)
+#guard typedAt "double g(double); double f(float x) { return g(x); }" = some (false, true)
+#guard typedAt "int f(double *p) { return 0; }" = some (false, false)
 
 end VerifiedCC.IR.Lc.LowerTests

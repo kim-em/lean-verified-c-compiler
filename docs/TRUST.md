@@ -254,6 +254,21 @@ one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
 calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
 
+**The floats slice's flag** (floats PR 3b-1). The intake's checks take
+a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :
+Bool)`, with `Slice.InSliceAt` and `Typed.TypedAt`. With it they also
+admit floating scalars (docs/design/FLOATS.md, *Status (floats PR
+3b-1)*). The names every statement uses, `Slice.check`, `Typed.check`,
+`InSlice` and `Typed`, are the language the compiler accepts, defined as
+the `false` instance: that definition is the one place the pin lives,
+and what to read to know whether floats are in the accepted language
+(they are not). It flips to `true` when floats join it. The mutation
+`fl3b-slice-pin` flips `Slice.check`, killed by
+`IntakeTests.float_unit_rejected`. The `true` arms are in the statements'
+dependencies (through `checkAt`), but `checkAt false` never takes them;
+floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
+`TypedAt true`.
+
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
