@@ -1184,7 +1184,7 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
     ⟨_, .assign rfl hp noConflict_nil (.mk hres rfl rfl rfl) (nc _)⟩⟩
 
 /-- At the environment boundary a complex value is as a floating one
-(`isFltTy`, `SemTestsFloat`): returning `1 + 2i` from a function with a
+(`noAbiTy`, `SemTestsFloat`): returning `1 + 2i` from a function with a
 `double _Complex` result to the environment has no step to `.wrong`,
 and a call to the environment with a complex argument is a call outside
 the domain (`FltCallOut`: stuck, `fltCallOut_no_ub`), unless an argument
@@ -1231,9 +1231,13 @@ theorem cplx_round_trip (m : Mem) :
   exact .cplx (hx _) rfl
 
 /-- The calls and returns that pass a complex value to or from the
-environment are outside the domain, as a floating one's are
-(`isFltTy`; docs/C-SEMANTICS.md, *Complex types*). -/
-theorem isFltTy_complex : isFltTy (.complex .double) = true ∧ isFltTy (.complex .float) = true := ⟨rfl, rfl⟩
+environment are outside the domain, as a `long double` one's are
+(`noAbiTy`; docs/C-SEMANTICS.md, *Complex types*); a `double` one's are
+not. The complex types are floating types for `isFltTy`. -/
+theorem noAbiTy_complex :
+    noAbiTy T (.complex .double) = true ∧ noAbiTy T (.complex .float) = true ∧
+      noAbiTy T (.float .double) = false ∧ isFltTy (.complex .double) = true ∧ isFltTy (.complex .float) = true :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The initialisation of a volatile `double _Complex` is not undefined
 for want of an event (`Step.initVolUB` does not apply: outside the

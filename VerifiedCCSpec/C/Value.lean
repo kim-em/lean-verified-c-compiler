@@ -585,34 +585,35 @@ inductive AbiVal where
   the low `w` bits of an `%xmm` register (psABI §3.2.3). The event
   records the class, so an `int` and a `float` of one width, which
   travel in different registers, are different values (a call through
-  a mismatched declaration cannot match a trace of the other class). No
-  successful call, return or call in of the C semantics encodes or
-  decodes one yet (`abiWidth`, `FltCallOut`), so a call or return
-  carrying one is not one the units make or accept. An environment event
-  the units reject (`Step.envBad`, e.g. an `extRet` with no pending call)
-  may still carry one, as may the event of a callback that
-  `Step.callInFltUB` makes undefined, which it does not decode. (Volatile
-  events carry a floating value's bit pattern as `AbiVal.mk`,
-  `VolAbi.f32`, `VolAbi.f64`; they are not calls.) The target reads them (`Target.Open.argVals`,
-  `Target.Open.retVal`). -/
+  a mismatched declaration cannot match a trace of the other class).
+  `ToAbi` and `OfAbi` convert a `float` or `double` to and from one; the
+  target reads them (`Target.Open.argVals`, `Target.Open.retVal`). -/
   | sse (w : Nat) (v : BitVec w)
   deriving DecidableEq, Repr
 
-/-- The width in bits of the ABI value of an integer or pointer type. -/
+/-- The width in bits of the ABI value of an integer or pointer type
+(class INTEGER, `AbiVal.mk`). -/
 def abiWidth (T : Target) (t : CType) : Option Nat :=
   match t with
   | .int _ | .pointer _ => (scalarSize T t).map (8 * ·)
-  -- Floating values cross the boundary in SSE registers (`AbiVal.sse`),
-  -- which the C semantics does not produce yet: none.
+  -- Floating values cross the boundary in SSE registers (`AbiVal.sse`,
+  -- `fltFmt`): none.
   | _ => none
 
 /-- A unit value of type `t` as an ABI value. A pointer becomes its
 address, exposing its block (TS 6010: the environment may convert it).
-An indeterminate value has none: passing one to the environment is
-undefined (docs/C-SEMANTICS.md, *Restrictions*). -/
+A `float` or `double` becomes its bit pattern, of class SSE (psABI
+§3.2.3), unchanged (a NaN keeps its sign and payload; the conversion to
+the parameter type, if any, is the caller's, C11 6.5.2.2p7). A `long
+double` has none (`noAbiTy`). An indeterminate value has none: passing
+one to the environment is undefined (docs/C-SEMANTICS.md,
+*Restrictions*). -/
 inductive ToAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Prop
   | int {k v n} : scalarSize T (.int k) = some n → ToAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T m (.pointer q) (.ptr p) m' (.mk 64 a)
+  -- The floats slice, the C side of the ABI: SSE values.
+  | f32 {k b} : abiFmt T k = some .f32 → ToAbi T m (.float k) (.f32 b) m (.sse 32 b)
+  | f64 {k b} : abiFmt T k = some .f64 → ToAbi T m (.float k) (.f64 b) m (.sse 64 b)
 
 /-- The value of a volatile access's event (`Event.vol`) as an ABI value:
 an integer as `ToAbi` has it; a floating value as its bit pattern; a pointer as its address, revealed but not
@@ -647,13 +648,20 @@ are found (`Mem.IntToPtr`); a pointer to a function type designates the
 function exposed at that address (`Mem.IntToFunPtr`), so a function
 pointer passed to the environment and given back is the same pointer.
 A bit-field width type (`IntKind.bits`) is no parameter or result type,
-so none is read from the ABI. -/
+so none is read from the ABI. A `float` or `double` is read from an SSE
+value of its width, any bit pattern, unchanged, a signalling NaN
+included (the dialect's choice, docs/PROFILE.md, *NaN results*: Annex F
+leaves signalling NaNs undefined, F.2.1); an INTEGER value is none, nor is an SSE one an
+integer or a pointer. -/
 inductive OfAbi (T : Target) (m : Mem) : CType → AbiVal → Mem → Val → Prop
   | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T (.int k) = some n →
       OfAbi T m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
   | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T m (.int .bool) (.mk 8 v) m (.int v.toNat)
   | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
   | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m (.ptr p)
+  -- The floats slice, the C side of the ABI: SSE values.
+  | f32 {k} {b : BitVec 32} : abiFmt T k = some .f32 → OfAbi T m (.float k) (.sse 32 b) m (.f32 b)
+  | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T m (.float k) (.sse 64 b) m (.f64 b)
 
 inductive OfAbiList (T : Target) : Mem → List CType → List AbiVal → Mem → List Val → Prop
   | nil {m} : OfAbiList T m [] [] m []

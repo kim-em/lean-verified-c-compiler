@@ -44,7 +44,7 @@ def argsSlots : List AExpr → List SlotId
 def instrSlots : Instr → List SlotId
   | .set _ e | .load _ e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSlots e
   | .store p v _ | .init p v _ => exprSlots p ++ exprSlots v
-  | .ptrAdd _ p k _ => exprSlots p ++ exprSlots k
+  | .ptrAdd _ p k _ _ => exprSlots p ++ exprSlots k
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSlots p ++ exprSlots q
   | .call _ (.direct _) _ args => argsSlots args
   | .call _ (.indirect p) _ args => exprSlots p ++ argsSlots args
@@ -259,7 +259,7 @@ theorem selInstr_slots (i : Instr) : SlotsIn (selInstr i) (instrSlots i) := by
       refine (((selAddr_slots p 0).1.mono sub_l).append ((selExpr_slots v _).mono sub_r)).append (.single ?_)
       simp only [Mx.Instr.slots, (selExpr_noMem v _).slots, List.append_nil]
       exact fun s hs => sub_l s ((selAddr_slots p 0).2 s hs)
-  | ptrAdd x p n sc =>
+  | ptrAdd x p n sc _ =>
       simp only [selInstr, instrSlots]
       exact (((toReg_selExpr_slots p 0).mono sub_l).append ((toReg_selExpr_slots n _).mono sub_r)).append
         (by intro s hs; simp [Mx.Instr.slots, Mx.Opnd.slots] at hs)

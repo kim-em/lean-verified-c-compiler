@@ -134,11 +134,11 @@ once the offset conversion has run: the negation still to run, or the
 inductive PtrTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (vp : Expr .ptr) (sc : Nat) (i : Int) (sub : Bool) :
     List St → Expr .ptr → Prop
   | last {o x : Nat} : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -i else i)) →
-      PtrTail G ρ vp sc i sub [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sc)] (.temp ⟨x⟩)
+      PtrTail G ρ vp sc i sub [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sc none)] (.temp ⟨x⟩)
   | neg {o x : Nat} : sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int i) →
       C.FitsSigned 64 (-i) →
       PtrTail G ρ vp sc i sub
-        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sc)]
+        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sc none)]
         (.temp ⟨x⟩)
 
 /-- The lowered overflow-checking builtin `o` (`Compile.Overflow`, its
@@ -349,7 +349,7 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       ML kl n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
       MR (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
         (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al),
-          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
   /-- An overflow-checking builtin: its operands, left to right, then its
@@ -397,7 +397,8 @@ inductive ML : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
   /-- A member: its object's designator, then the `ptrAdd` of its offset
   (which runs with C's `Red.member`). -/
   | member {e c i ty k n code p n₁ mb} : ML k n code p n₁ → C.memberOf X.P.composites c i = some mb →
-      ML (.op (.member e c i) ty [k]) n (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)])
+      ML (.op (.member e c i) ty [k]) n (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1
+        (memberWhole X.P.composites c))])
         (.temp ⟨n₁⟩) (n₁ + 1)
 
 /-- The callee of a call. -/

@@ -170,10 +170,10 @@ inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat →
   | neg {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ → ReadsBelow n₀ vp →
       sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n₀ ≤ n₃ →
       WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
-        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)] →
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)] →
       ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
       PtrConvHead (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
-        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)]
+        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)]
         (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
 
 /-- **An overflow-checking builtin at its own code**: its operands' code

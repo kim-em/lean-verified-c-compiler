@@ -123,7 +123,7 @@ includes it). -/
 theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
     (h : Step L E log (.wait stk m) l .wrong) : ∃ f args ops, l = some (.callIn f args ops) := by
   cases h with
-  | callInUB | callInFltUB => exact ⟨_, _, _, rfl⟩
+  | callInUB => exact ⟨_, _, _, rfl⟩
 
 /-! ### Typed static initialisers: `int a[2]; int *p = (a + 3) - 2;` -/
 

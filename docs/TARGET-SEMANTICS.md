@@ -919,13 +919,10 @@ arguments with its own register list (`Backend/X64/Frame.lean`), and
 moves to the classifier with the compiler's floating calls
 (docs/design/FLOATS.md, section 8).
 
-No successful step of the C semantics produces an `AbiVal.sse` yet (an
-environment event the units reject, `Step.envBad`, may carry one, as may
-the event recorded before the undefined behaviour of a callback
-`Step.callInFltUB` rejects, whose floating arguments are not decoded), so
-the C semantics has no call event with a floating argument or result yet
-(`C.abiWidth` is `none` for a floating type; docs/C-SEMANTICS.md,
-*Floating point*). The intake refuses floating point, so no compiled
+The C semantics produces an `AbiVal.sse` for a `float` or `double`
+argument, result or callback argument (`C.ToAbi`, `C.OfAbi`;
+docs/C-SEMANTICS.md, *Floating point*), the bit pattern the lifting
+reads from the low bits of the `%xmm` register. The intake refuses floating point, so no compiled
 program reaches such a step. Two checks outside the open semantics still
 count arguments rather than slots, until the compiler passes floating
 values (docs/design/FLOATS.md, section 8): the linked-image check's

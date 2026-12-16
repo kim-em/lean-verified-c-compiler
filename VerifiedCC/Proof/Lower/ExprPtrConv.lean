@@ -157,10 +157,10 @@ theorem ptrConv_neg {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q 
     (hv : vp.eval G ρ = some (.ptr q)) (h₀ : n ≤ n₀) (hr : ReadsBelow n₀ vp) (hsub : sub = true)
     (ho : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j)) (hf : C.FitsSigned 64 (-j)) (hn : n₀ ≤ n₃)
     (hw : WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
-        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)])
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)])
     (hxr : ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)))
     (hc : s :: rest = [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
-        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)]) :
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)]) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
       Adv X L a G ρ' (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m m' n
         (flatS s' ++ rest) (some ⟨.ptr, .temp ⟨x⟩⟩) n₃) ∧

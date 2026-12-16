@@ -321,7 +321,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let x ← a.eval FL v
       let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
       pure (a.temps, m')
-  | .ptrAdd x p k scale => do
+  | .ptrAdd x p k scale _ => do
       let v ← a.eval FL p
       let n ← a.eval FL k
       pure (a.temps.set x (v + (show BitVec 64 from n) * BitVec.ofNat 64 scale), m)
