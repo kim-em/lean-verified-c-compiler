@@ -33,7 +33,7 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"
 
 # --- Entry points are executable (in the checkout and in git's index).
 for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \
-         scripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh; do
+         scripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do
   mode=$(git ls-files -s -- "$f" 2>/dev/null | cut -d' ' -f1)
   if [ -x "$f" ] && { [ -z "$mode" ] || [ "$mode" == 100755 ]; }; then pass "$f is executable"
   else fail "$f is not executable (mode ${mode:-?})"; fi
@@ -625,7 +625,8 @@ PY
 cbrun() { # STUB ARGS...: runs the script with stub STUB on the small corpus
   local s=$1; shift
   # A relative path, on purpose, and CDPATH set: `cd` must not print.
-  CDPATH=. bash scripts/codegen-baseline.sh --cc "$cb/cc-$s" --corpus "$rel/codegen/corpus" "$@"
+  # Run directly, as documented (its shebang and mode), not through bash.
+  CDPATH=. scripts/codegen-baseline.sh --cc "$cb/cc-$s" --corpus "$rel/codegen/corpus" "$@"
 }
 # stub NAME BODY: a compiler stub; $o, $r, $src are the object, the
 # report and the source.
@@ -956,42 +957,71 @@ PY
     [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($mode) leaves no compiler running" \
       || fail "codegen-baseline left a compiler running after an interrupt ($mode, rc=$rc)"
   done
-  # Interrupted (SIGTERM to the run's group) while a program is being
-  # generated: the partly written staging file is removed.
-  gi=$cb/genint; mkdir -p "$gi/tests/difftest"; rm -rf "$gi/build"
+  # Interrupted while a program is being generated, by SIGTERM to the
+  # run's group or to the script alone: the run stops at once, the
+  # generator with it, and the partly written staging file is removed.
+  gi=$cb/genint; mkdir -p "$gi/tests/difftest"
   echo 'int main(void) { return 0; }' > "$gi/tests/a.c"
   cat > "$gi/tests/difftest/gen_slice.py" <<PY
-import sys, time
+import os, time
 print("int main(void) {", flush=True)
-open("$cb/genint.started", "w").close()
+with open("$cb/genint.pid.tmp", "w") as f: f.write(str(os.getpid()))
+os.rename("$cb/genint.pid.tmp", "$cb/genint.pid")
 time.sleep(60)
 PY
-  rm -f "$cb/genint.started"
-  rc=0; python3 -I - "$root" "$cb/cc-ok" "$gi" "$cb/genint.started" <<'PY' || rc=$?
+  for mode in group script; do
+    rm -rf "$gi/build"; rm -f "$cb/genint.pid"
+    rc=0; python3 -I - "$root" "$cb/cc-ok" "$gi" "$cb/genint.pid" "$mode" <<'PY' || rc=$?
 import os, signal, subprocess, sys, time
-root, cc, corpus, mark = sys.argv[1:]
-s = subprocess.Popen(["bash", "scripts/codegen-baseline.sh", "--cc", cc, "--corpus", corpus, "--seeds", "1",
+root, cc, corpus, pidf, mode = sys.argv[1:]
+s = subprocess.Popen(["scripts/codegen-baseline.sh", "--cc", cc, "--corpus", corpus, "--seeds", "1",
                       "--reps", "1", "--out", os.path.join(corpus, "t.tsv")], cwd=root, start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 deadline = time.monotonic() + 20
-while not os.path.exists(mark):
+while not os.path.exists(pidf):
     if time.monotonic() > deadline:
         os.killpg(s.pid, signal.SIGKILL); sys.exit("the generator never started")
     time.sleep(0.05)
-os.killpg(s.pid, signal.SIGTERM)
+pid = int(open(pidf).read())
+def running(pid):  # a zombie (killed, not yet reaped) is not running
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+def check():
+    if mode == "group":
+        os.killpg(s.pid, signal.SIGTERM)
+    else:
+        os.kill(s.pid, signal.SIGTERM)  # the script alone
+    try:
+        rc = s.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        sys.exit("the run did not stop")
+    if rc != 143:
+        sys.exit(f"the interrupted run exited {rc}, not 143")
+    for _ in range(100):
+        if not running(pid):
+            break
+        time.sleep(0.05)
+    else:
+        sys.exit("the generator outlived the interrupted run")
+    gen = os.path.join(corpus, "build", "codegen-baseline", "gen")
+    left = os.listdir(gen) if os.path.isdir(gen) else []
+    if left:
+        sys.exit(f"left behind: {left}")
 try:
-    rc = s.wait(timeout=20)
-except subprocess.TimeoutExpired:
-    os.killpg(s.pid, signal.SIGKILL); sys.exit("the run did not stop")
-if rc != 143:
-    sys.exit(f"the interrupted run exited {rc}, not 143")
-gen = os.path.join(corpus, "build", "codegen-baseline", "gen")
-left = os.listdir(gen) if os.path.isdir(gen) else []
-if left:
-    sys.exit(f"left behind: {left}")
+    check()
+finally:
+    # Neither the run nor its generator outlives the test.
+    if s.poll() is None:
+        os.killpg(s.pid, signal.SIGKILL); s.wait()
+    if running(pid):
+        os.kill(pid, signal.SIGKILL)
 PY
-  [ $rc -eq 0 ] && pass "codegen-baseline: a run interrupted while generating leaves no partial program" \
-    || fail "codegen-baseline left a partial generated program after an interrupt (rc=$rc)"
+    [ $rc -eq 0 ] && pass "codegen-baseline: a run interrupted while generating ($mode) stops, generator and partial program gone" \
+      || fail "codegen-baseline after an interrupt while generating ($mode, rc=$rc)"
+  done
   # A diagnostic whose file name reads like the timeout note is not a timeout.
   stub warntime "echo 'codegen-baseline: timed out after 1 s.c:1:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun warntime --seeds 0 --reps 1 --out "$cb/warnt.tsv" 2> /dev/null || rc=$?

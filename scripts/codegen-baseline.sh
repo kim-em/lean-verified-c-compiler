@@ -229,8 +229,19 @@ while [ "$s" -le "$seeds" ]; do
   for v in "slice:" "ctl:--features +loops,+switch,+goto"; do
     name=${v%%:*}
     stage="$gendir/.$name-$s.c.$$"
+    # Waited for in the background, as the compiler's runner is, so that
+    # a signal to this script alone is acted on at once (`cancel` stops
+    # the generator) rather than after the generator exits.
+    grc=0
+    launching=1
     # shellcheck disable=SC2086
-    if ! python3 -I "$gen" --seed "$s" ${v#*:} > "$stage" || ! mv -f "$stage" "$gendir/$name-$s.c"; then
+    python3 -I "$gen" --seed "$s" ${v#*:} > "$stage" &
+    runner=$!
+    launching=
+    if [ -n "$pending" ]; then cancel "$pending"; fi
+    wait "$runner" || grc=$?
+    runner=
+    if [ "$grc" -ne 0 ] || ! mv -f "$stage" "$gendir/$name-$s.c"; then
       echo "codegen-baseline: the generator failed for $name-$s.c" >&2; exit 2
     fi
     stage=
