@@ -401,6 +401,17 @@ is defined, `s.a += (s.a = 3, 4)` is not. -/
 def BFCompoundNoConflict (f₁ : Footprint) (bf : BitFieldLayout) (b : BlockId) (o : Nat) (f₂ : Footprint) : Prop :=
   NoConflict [f₁, f₂] ∧ ¬ Conflict (bfFoot bf false b o) (f₂.filter (·.byCall = false))
 
+/-- The footprint of the initialisation of the bit-field `bf` of a
+compound literal (`Red.litStoreBF` to `Red.litZeroBF`), settled: a store's
+(`bfFoot`), and a write of each byte that the field fills, every bit of
+it the field's (`bfByteMask`). No other field shares such a byte, so the
+writes add no conflict between fields, while an unsequenced character
+read of the byte, through a pointer to an earlier instance of the
+literal, conflicts with them (C17 6.5p2). -/
+def bfInitFoot (bf : BitFieldLayout) (b : BlockId) (o : Nat) : Footprint :=
+  (bfFoot bf true b o ++ ((List.range (bfCoverLen bf)).filter fun j => bfByteMask bf j == 255).map
+    fun j => (⟨true, b, o + bfCoverOff bf + j, 1, false, false⟩ : Touch)).settle
+
 /-! ### Redexes -/
 
 /-- One step of a redex. Silent; it may change memory. -/
@@ -903,7 +914,7 @@ format has no rule). -/
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
       (bfFromFloat e = true → bfWrap bf z = z) → m.BFWrite bf b off z m' →
       Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val (.int z) fp')) m
-        (.val .void (fp ++ fp' ++ (bfFoot bf true b off).settle)) m'
+        (.val .void (fp ++ fp' ++ bfInitFoot bf b off)) m'
   /-- An indeterminate value of the store being evaluated (`bfIndetVal`),
   which the frontend gives without a conversion when it has the field's
   declared type, is copied into the bit-field, as `Step.initBFIndet`:
@@ -914,7 +925,7 @@ format has no rule). -/
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → bfIndetVal v = true →
       BFInit m b off bf → bfWrap bf z = z → m.BFWrite bf b off z m' →
       Red X (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp (.val v fp')) m
-        (.val .void (fp ++ fp' ++ (bfFoot bf true b off).settle)) m'
+        (.val .void (fp ++ fp' ++ bfInitFoot bf b off)) m'
   /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
   a member not explicitly initialised, or a member of a zeroed subobject,
   `zeroParts`), makes the field zero, as `Step.initZeroBF`, with the
@@ -925,7 +936,7 @@ format has no rule). -/
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
       m.BFWrite bf b off 0 m' →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
-        (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ (bfFoot bf true b off).settle)]) m'
+        (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ bfInitFoot bf b off)]) m'
   -- Floating compound assignment and `++`/`--` (docs/C-SEMANTICS.md,
   -- *Floating compound assignment and `++`/`--`*).
   /-- Compound assignment `l op= r` with a floating computation type `ct`

@@ -45,6 +45,9 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
   6.3.1.4p1), `lit_bf_float_fits` (one that fits is stored),
   `lit_bf_int_wraps` (an integer is reduced, GCC's choice);
 * `lit_bf_volatile_stuck` (a volatile bit-field: outside the domain);
+* `lit_bf_full_byte_conflict` (a byte the field fills is written, so a
+  character read of it conflicts), `frontend_lit_bf_float` (the frontend's
+  floating initialisers, implicit and cast);
 * `lit_bf_settled` (the initialisation's writes do not clash with an
   update of the literal's own field, `++((struct bfs){.a = 1}).a`, and
   still conflict with an unsequenced read of the field, 6.5p2).
@@ -165,8 +168,8 @@ theorem noRange2 (a b : InitStep)
 
 def stA : Array InitStep := #[.store #[.member 5 0] one, .zero #[.member 5 1]]
 
-/-- The field's store footprint, settled (`bfFoot`). -/
-def wA : Footprint := (bfFoot bfA true 0 0).settle
+/-- The field's initialisation footprint (`bfInitFoot`): `a` fills no byte. -/
+def wA : Footprint := bfInitFoot bfA 0 0
 
 /-- **A literal that sets a bit-field**, `(struct bfs){.a = 1}`: it
 starts (zeroing the bytes no ordinary step covers, `a`'s among them),
@@ -239,7 +242,7 @@ theorem lit_bf_nested_store :
       (.op (litN ⟨[]⟩) outerTy [.seqd (litN ⟨[.store #[.member 2 1, .member 0 1] eB]⟩) outerTy [] (.src eB)])
         (memO [120, 0, 0, 0, 0, 0, 0, 0, 7]) ∧
     ∃ m', Red (XB outerTy) (.seqd (litN ⟨[.store #[.member 2 1, .member 0 1] eB]⟩) outerTy [] (.val (.int 2) []))
-        (memO [120, 0, 0, 0, 0, 0, 0, 0, 7]) (.val .void (bfFoot bfB true 0 8).settle) m' ∧
+        (memO [120, 0, 0, 0, 0, 0, 0, 0, 7]) (.val .void (bfInitFoot bfB 0 8)) m' ∧
       Mem.BFRead m' bfB 0 8 m' (.int 2) ∧ Mem.BFRead m' bfA 0 8 m' (.int (-1)) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
   ⟨by decide, .litPickBF (pre := []) rfl rfl rfl, _,
@@ -278,7 +281,7 @@ theorem lit_bf_nested_zero :
         (memO ([120, 0, 0, 0, 0, 0, 0, 0] ++ SemTestsBitfields.gccS1))
       (.op (litN ⟨innerParts⟩) outerTy [.val .void []]) m₁ ∧
     ∃ m', Red (XB outerTy) (.op (litN ⟨innerParts⟩) outerTy [.val .void []]) m₁
-        (.op (litN ⟨innerParts.drop 1⟩) outerTy [.val .void (bfFoot bfA true 0 8).settle]) m' ∧
+        (.op (litN ⟨innerParts.drop 1⟩) outerTy [.val .void (bfInitFoot bfA 0 8)]) m' ∧
       Mem.BFRead m' bfA 0 8 m' (.int 0) ∧ Mem.BFRead m' bfB 0 8 m' (.int 0) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
   ⟨rfl, _,
@@ -430,16 +433,29 @@ def fComp : Composite :=
     members := #[{ name := some "a", type := uintTy, offset := 0, bitField := some bfF32, align := 4 }],
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
-def PF : Program := { SemTestsBitfields.P with composites := #[fComp] }
+/-- `struct G { char c; struct F f; }`: `f` at offset 4, after 3 bytes of
+padding. -/
+def gComp : Composite :=
+  { tag := some "G", isUnion := false,
+    members := #[{ name := some "c", type := SemTestsBitfields.charTy, offset := 0, align := 1 },
+      { name := some "f", type := .mk (.composite 0) {} none, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def PF : Program := { SemTestsBitfields.P with composites := #[fComp, gComp] }
 def XF : Ctx := { L := { target := T, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
 def fTy : QualType := .mk (.composite 0) {} none
 
 /-- **The bytes a bit-field fills are covered by its step** (`stepsCover`),
 so the start does not zero them; a byte the field holds only some bits of
-is not: `struct F`'s 4 bytes are covered by its store, and of `struct
-bfs`'s literal `(struct bfs){.a = 1}` only `b`'s bytes. -/
+is not: `struct F`'s 4 bytes are covered by its store, so are those of
+`f` in `(struct G){.c = 1, .f.a = 1}` at offset 4 (not the padding before
+it), and of `struct bfs`'s literal `(struct bfs){.a = 1}` only `b`'s
+bytes. -/
 theorem lit_bf_cover :
     (List.range 4).map (stepsCover T #[fComp] fTy [.store #[.member 0 0] one]) = [true, true, true, true] ∧
+      (List.range 8).map (stepsCover T #[fComp, gComp] (.mk (.composite 1) {} none)
+        [.store #[.member 1 0] one, .store #[.member 1 1, .member 0 0] one]) =
+        [true, false, false, false, true, true, true, true] ∧
       (List.range 8).map (stepsCover (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy stA.toList) =
         [false, false, false, false, true, true, true, true] := by
   decide
@@ -501,7 +517,7 @@ theorem lit_bf_reeval_full :
         (SemTestsCompLit.oldMem.update 0 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 1)) 0
           (List.replicate 4 (.int 1)))) ∧
     ∃ m', Red XF (.seqd (litN ⟨[.store #[.member 0 0] one]⟩) fTy [] (.val (.int 2) [])) SemTestsCompLit.oldMem
-        (.val .void (bfFoot bfF32 true 0 0).settle) m' ∧ Mem.BFRead m' bfF32 0 0 m' (.int 2) := by
+        (.val .void (bfInitFoot bfF32 0 0)) m' ∧ Mem.BFRead m' bfF32 0 0 m' (.int 2) := by
   refine ⟨?_, _, .litStoreBF (z := 2) rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0, 0, 0, 0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl), bfRead_ints rfl rfl (by decide)⟩
   have h := Red.litStartAgg (X := XF) (x := litName) (steps := #[.store #[.member 0 0] one]) (ty := fTy)
@@ -515,5 +531,43 @@ theorem lit_bf_reeval_full :
     decide
   rw [e] at h
   exact h
+
+/-- **A character read of a byte the field fills conflicts with its
+initialisation** (6.5p2): `(p ? *(unsigned char *)p : 0) + (q = &(struct
+F){++n})->a`, evaluated again with `p` pointing to the earlier instance,
+reads byte 0 unsequenced with the store of `a`, which writes all of it
+(`bfInitFoot`). Not so for `struct bfs`'s `a`, which shares its byte
+with padding: a store's byte entries are reads (*Known imprecisions*). -/
+theorem lit_bf_full_byte_conflict :
+    Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false⟩] ∧
+      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false⟩] := by
+  decide
+
+/-! ### Floating initialisers at the frontend boundary -/
+
+/-- The store expression of the one literal of `f`, at member 0. -/
+def litStoreAt0 (src : String) : Except String Ast.Expr :=
+  match SemTestsCompLitFrontend.bodyOf src with
+  | .error e => .error e
+  | .ok b => match SemTestsCompLitFrontend.stmtLitSteps b with
+    | [steps] => match steps.toList.find? (fun | .store #[.member _ 0] _ => true | _ => false) with
+      | some (.store _ e) => .ok e
+      | _ => .error "no store at member 0"
+    | ls => .error s!"{ls.length} literals"
+
+/-- **The frontend marks a floating initialiser of a bit-field**: in
+`(struct s){.a = 8.0}` the store's value is the implicit conversion of a
+`double` to the field's type, which `bfFromFloat` recognises (so a value
+that does not fit is undefined, `lit_bf_float_ub`); in `(struct s){.a =
+(int)8.0}` the cast converts first, as written, and the value is an
+`int`, reduced as an integer. -/
+theorem frontend_lit_bf_float : True := by
+  run_tac do
+    for (src, want) in [("struct s { int a : 3; int b; }; int f(void) { struct s *p = &(struct s){.a = 8.0}; return 0; }", true),
+        ("struct s { int a : 3; int b; }; int f(void) { struct s *p = &(struct s){.a = (int)8.0}; return 0; }", false)] do
+      match litStoreAt0 src with
+      | .error e => throwError m!"{src}: {e}"
+      | .ok e => unless bfFromFloat e == want do throwError m!"{src}: bfFromFloat is {bfFromFloat e}"
+  trivial
 
 end VerifiedCC.C.SemTestsCompLitBF

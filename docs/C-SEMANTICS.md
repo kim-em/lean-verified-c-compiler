@@ -2216,8 +2216,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   taken as `Step.initStoreBF` to `Step.initZeroBF` take a declared
   object's (*Bit-fields*). For a structure the frontend gives a step for
   every named member, a bit-field's among them, none for an unnamed
-  bit-field (`frontend_lit_bf_steps`); for a union, one for the member
-  initialised only (6.7.9p17, p10). A store at a bit-field is picked as any
+  bit-field (`frontend_lit_bf_steps`); for a union, steps for the member
+  initialised only (6.7.9p17, p10): one, or one for each named member of
+  that member when it is a structure, as for a structure. A store at a bit-field is picked as any
   store, from any place among the pending ones, the steps taken settled
   (`Red.litPickBF`; `lit_bf_any_order`). Its value, already converted to
   the field's declared type, is written in the field's width
@@ -2238,7 +2239,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   covered by the field's step, which writes all of it (`stepsCover`,
   `bfByteMask`; `lit_bf_cover`), so the start leaves it alone. The writes are in the
   footprint as a bit-field store's (`bfFoot`: the field's bits and a
-  read of each byte holding them), settled as `Red.litStore`'s write is:
+  read of each byte holding them) with a write of each byte the field
+  fills (`bfInitFoot`), settled as `Red.litStore`'s write is. No other
+  field shares such a byte, so those writes add no conflict between
+  fields, and a character read of the byte, unsequenced with a literal
+  evaluated again, conflicts (6.5p2; `lit_bf_full_byte_conflict`), but
+  not one of a byte the field shares (*Known imprecisions*). So
   `++((struct S){.a = 1}).a` is defined, and an unsequenced read of the
   field through a pointer to an earlier instance conflicts
   (`lit_bf_settled`). An indeterminate value, which the frontend gives
@@ -5593,7 +5599,9 @@ checked for compatibility (*Type compatibility*).
   The compiled code, which reads before it stores, gives that value.
 * A bit-field access reads the bytes that hold it, in its footprint
   (*Bit-fields*, *Unsequenced accesses*), so an unsequenced character
-  read of such a byte is not in conflict with a store to the field, and
+  read of such a byte is not in conflict with a store to the field
+  (except a byte that a compound literal's field initialisation fills,
+  `bfInitFoot`), and
   two overlapping bit-fields of a union of different widths above one
   bit are not in conflict with each other: more defined than C.
   Bit-level footprints for every access would give the conflict.
