@@ -154,6 +154,24 @@ def stmtListRefs : List Stmt → List String
   | st :: ss => stmtRefs st ++ stmtListRefs ss
 end
 
+-- Thread-local storage: the names a typed static initialiser refers to.
+mutual
+/-- The global symbols the scalar expressions of a typed static
+initialiser refer to (`exprRefs`), for `Linked.WF.tlsNoRef`. -/
+def staticInitRefs : StaticInit → List String
+  | .scalar e => exprRefs e
+  | .array es | .struct es => staticArrRefs es
+  | .union _ i => staticInitRefs i
+  | .string _ | .zero => []
+
+def staticArrRefs : Array StaticInit → List String
+  | ⟨is⟩ => staticListRefs is
+
+def staticListRefs : List StaticInit → List String
+  | [] => []
+  | i :: is => staticInitRefs i ++ staticListRefs is
+end
+
 /-- The global symbols the definitions of `P` refer to: in the bodies of
 its function definitions, and as addresses in the initialisers of its
 object definitions. -/
@@ -395,9 +413,41 @@ structure Linked.WF (L : Linked) : Prop where
   sameSize : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
     objSize L.target (L.comps d.1) d.2.type.ty = some n →
     objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n'
-  /-- No thread-local objects, no symbol attributes (weak, alias, section,
-  visibility), and no inline-only function definitions (C11 6.7.4p7). -/
-  noTls : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.threadLocal = false
+  -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
+  /-- Every declaration of an object agrees on whether it is thread-local
+  (C11 6.7.1p3: "If `_Thread_local` appears in any declaration of an
+  object, it shall be present in every declaration of that object"; the
+  declarations of an object with external linkage in different units
+  declare one object, 6.2.2p2). ELF agrees: `ld` refuses a TLS
+  definition or reference (`STT_TLS`) against a non-TLS one of the same
+  symbol, two references included. -/
+  tlsAgree : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, d.2.threadLocal = d'.2.threadLocal
+  /-- No static initialiser takes the address of a thread-local object:
+  an address constant points to an object of static storage duration
+  (C11 6.6p9), and each expression in an initialiser of an object of
+  static or thread storage duration is a constant expression or a string
+  literal (6.7.9p4, a constraint), so
+  `int *p = &t;` and `_Thread_local int *q = &t;` for a thread-local `t`
+  do not translate (GCC: "initializer element is not constant"; no
+  relocation gives the address of a thread's instance). -/
+  tlsNoAddr : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ i, d.2.init = some i →
+    ∀ sym off, DataItem.addr sym off ∈ i.flat.toList → ∀ b s', L.resolve d.1 sym = some b →
+      L.syms[b]? = some s' → ∀ d' ∈ L.objDecls s', d'.2.threadLocal = false
+  /-- Nor does the typed form of a static initialiser name a thread-local
+  object anywhere: neither an arithmetic constant expression nor an
+  address constant may designate one (6.6p7, p9; an operand of `sizeof`
+  or `_Alignof` is not evaluated, and the frontend folds it), so that a
+  `_Bool b = (_Bool)&t;`, whose flattened form is an integer, does not
+  link either. It is checked against the unit's own declaration of the
+  name, whether or not the program otherwise uses the symbol (a name
+  only the typed form mentions has no relocation, so it need not be in
+  `L.syms`). GCC accepts that initialiser as an extension (6.6p10) and
+  folds it to `1`; the pinned frontend refuses it, and so does the
+  semantics, a subset choice. -/
+  tlsNoRef : ∀ (u : Nat) (P : Program), L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+    ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false
+  /-- No symbol attributes (weak, alias, section, visibility), and no
+  inline-only function definitions (C11 6.7.4p7). -/
   noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs = {}
   noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs = {}
   noInlineOnly : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly
@@ -496,13 +546,23 @@ provenance model asks: `ExportReach.word` then shares the block, and the
 units can call `p()` through it). The pointer is to a block the
 environment can name: a symbol with external linkage or a block of its
 own, within it (one past its end included, C11 6.5.6p8; a function
-pointer to its function). -/
+pointer to its function). The pointer is never to a symbol with a
+thread-local declaration (the main thread's instance of one of the
+units' thread-local objects, or the environment's): an address constant
+designates an object of static storage duration (C11 6.6p9, 6.7.9p4),
+so no static initialiser, foreign or ours, gives one, and no relocation
+gives an instance's address. A block of the environment's own storage
+that no symbol names (`EnvStatic`) is not classified by storage
+duration, so a pointer to one is admitted whatever the environment's
+own declaration of it was. -/
 def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
   ∀ i, i < blk.size → (∃ v, blk.contents i = .int v) ∨
     ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
       Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off) k : AByte)) ∧
       m.blocks b = some tb ∧ ((∃ s, L.syms[b]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
-      (if tb.isObject then off ≤ tb.size else off = 0)
+      (if tb.isObject then off ≤ tb.size else off = 0) ∧
+      -- Thread-local storage: no startup pointer to an instance.
+      (∀ s, L.syms[b]? = some s → ∀ d ∈ L.objDecls s, d.2.threadLocal = false)
 
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
 live block per symbol, in `L.syms` order, born at time 0, then one per

@@ -235,8 +235,11 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       rw [hb] at e
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
-/-- The conditions of `C.Linked.WF` on one symbol, decided. -/
-def symOK (L : Linked) (s : Sym) : Bool :=
+/-- The conditions of `C.Linked.WF` on one symbol, decided, and the
+compiler slice's refusal of thread-local objects unless `allowTls`
+(`symOK` refuses them; `coreProblem` asks whether that refusal is the
+only reason a symbol fails). -/
+def symOKWith (allowTls : Bool) (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
@@ -255,17 +258,57 @@ def symOK (L : Linked) (s : Sym) : Bool :=
     match objSize L.target (L.comps d.1) d.2.type.ty, objSize L.target (L.comps d'.1) d'.2.type.ty with
     | some n, some n' => n == n'
     | _, _ => true) &&
-  (L.objDecls s).all (fun d => !d.2.threadLocal) &&
+  (allowTls || (L.objDecls s).all (fun d => !d.2.threadLocal)) &&
   (L.objDecls s).all (fun d => decide (d.2.attrs = {})) &&
   (L.funDecls s).all (fun d => decide (d.2.attrs = {})) &&
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
   (L.objDefs s).all (initOKB L)
 
+/-- The conditions of `C.Linked.WF` on one symbol, and the slice's
+refusal of thread-local objects, decided. -/
+def symOK (L : Linked) (s : Sym) : Bool := symOKWith false L s
+
+/-- No typed static initialiser of `P` names an object that `P` declares
+thread-local (`C.Linked.WF.tlsNoRef`, checked as stated: by the unit's
+own declarations, so an unused thread-local declaration does not fail
+it). -/
+def noTlsRef (P : Program) : Bool :=
+  let tls := (P.globals.toList.filter (·.threadLocal)).map (·.symbol)
+  tls.isEmpty || P.globals.all fun g => match g.init with
+    | some i => (VerifiedCC.C.staticInitRefs i.typed).all fun sym => !tls.contains sym
+    | none => true
+
+theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
+    ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+      ∀ sym ∈ VerifiedCC.C.staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym →
+        g'.threadLocal = false := by
+  intro g hg i hi sym hsym g' hg' he
+  cases htl : g'.threadLocal
+  · rfl
+  exfalso
+  have hmem : sym ∈ (P.globals.toList.filter (·.threadLocal)).map (·.symbol) :=
+    List.mem_map.mpr ⟨g', List.mem_filter.mpr ⟨hg', htl⟩, he⟩
+  simp only [noTlsRef, Bool.or_eq_true, List.isEmpty_iff, Array.all_eq_true'] at h
+  rcases h with h | h
+  · rw [h] at hmem; cases hmem
+  · have h1 := h g (by simpa using hg)
+    rw [hi] at h1
+    simp only [List.all_eq_true] at h1
+    have h2 := h1 sym hsym
+    simp at h2 hmem
+    obtain ⟨a, ⟨ha, hat⟩, has⟩ := hmem
+    exact h2 a ha hat has
+
 /-- **`C.Linked.WF`, decided.** `wfCheck` is the link check, which also
-refuses enumerated types reached through structures and unions. -/
+refuses enumerated types reached through structures and unions. It is stricter than `C.Linked.WF` on
+thread-local objects, which it refuses (`symOK`) where `C.Linked.WF`
+only asks the declarations to agree (`tlsAgree`, `tlsNoAddr`, `tlsNoRef`): the
+compiler's slice has no thread-local storage yet (`slice.global`), so
+the link check refuses what the semantics alone admits. -/
 def wfCore (L : Linked) : Bool :=
-  L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK L)
+  L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK L) &&
+    L.units.all noTlsRef
 
 theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
@@ -290,7 +333,7 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
     (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
       ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) := by
-  simp only [symOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  simp only [symOK, symOKWith, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
     fun d hd hu => declTypeOKB_sound (by simpa [declUsedB_complete hu] using h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
@@ -317,12 +360,18 @@ theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
   simp only [wfCore, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨ht, hs⟩ := h
+  obtain ⟨⟨ht, hs⟩, hn⟩ := h
   have k := fun s m => symOK_sound (hs s m)
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.1,
+    fun s m => (k s m).2.2.2.2.2.2.2.2.1,
+    -- `wfCore` refuses every thread-local object (`symOK`), which gives
+    -- `tlsAgree`, `tlsNoAddr` and `tlsNoRef`.
+    fun s m d hd d' hd' => by
+      rw [(k s m).2.2.2.2.2.2.2.2.2.1 d hd, (k s m).2.2.2.2.2.2.2.2.2.1 d' hd'],
+    fun _ _ _ _ _ _ _ _ _ _ s' _ hs' d' hd' => (k s' (List.mem_of_getElem? hs')).2.2.2.2.2.2.2.2.2.1 d' hd',
+    fun _ P hP => noTlsRef_sound (hn P (List.mem_of_getElem? hP)),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
@@ -426,14 +475,34 @@ def enumProblem (L : Linked) : String :=
   | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member of an enumerated type; enumerated types in structures and unions are outside the slice"
   | none => "the link check fails"
 
-/-- Why units fail `wfCore`: a target, or the first symbol whose
-declarations do not agree (`symOK`). -/
+/-- The first static initialiser of `P` whose typed form names a
+thread-local object of `P` (`noTlsRef` fails), as the initialised
+object's name and the thread-local name. -/
+def tlsRefOf (P : Program) : Option (String × String) :=
+  let tls := (P.globals.toList.filter (·.threadLocal)).map (·.symbol)
+  P.globals.toList.findSome? fun g => g.init.bind fun i =>
+    ((VerifiedCC.C.staticInitRefs i.typed).find? tls.contains).map (g.name, ·)
+
+/-- Why units fail `wfCore`: a target, the first symbol whose
+declarations do not agree (`symOK`), or the first static initialiser
+naming a thread-local object (`noTlsRef`, `tlsRefOf`). -/
 def coreProblem (L : Linked) : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some s!"a unit was not elaborated for {L.target.name}"
   else match L.syms.find? (!symOK L ·) with
-    | some s => some s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
-    | none => some "C.Linked.WF fails"
+    | some s => some <|
+      -- Thread-local storage: when the declarations agree that it is
+      -- thread-local (`tlsAgree`) and the slice's refusal is the only
+      -- check the symbol fails, say so; when they agree in all else but
+      -- not on thread storage duration, cite that rule.
+      if symOKWith true L s then
+        if (L.objDecls s).all (·.2.threadLocal) then
+          s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
+        else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
+      else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
+    | none => match L.units.findSome? tlsRefOf with
+      | some (g, t) => some s!"the initialiser of '{g}' names the thread-local object '{t}', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)"
+      | none => some "C.Linked.WF fails"
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
 not pass the link check (`wfCheck`), if they do not: they do not link
@@ -454,7 +523,9 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
   unfold coreProblem
   split
   · simp
-  · split <;> simp
+  · split
+    · simp
+    · split <;> (try split) <;> simp
 
 theorem problem_eq_none (progs : List Program) :
     problem progs = none ↔ wfCheck { target := Target.x86_64_linux, units := progs } = true := by

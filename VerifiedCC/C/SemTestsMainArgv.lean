@@ -275,7 +275,11 @@ theorem LAV_wf : (LAV).WF := by
   have hod : (LAV).objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : (LAV).funDecls ⟨none, "main"⟩ = [(0, avMain)] := rfl
   have hfd : (LAV).funDefs ⟨none, "main"⟩ = [(0, avMain, avBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  case refine_13 =>
+    intro u P hP g hg
+    rcases u with _ | u <;> simp [LAV] at hP
+    subst hP; simp [unitAV] at hg
   · intro P hP; simp only [LAV, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,

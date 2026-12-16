@@ -676,6 +676,8 @@ theorem badOps_head {A : Nat → Prop} {m : Mem} {op : EnvOp} {ops : List EnvOp}
   | free _ _ _ _ h => cases h
   | output h => cases h
   | input h => cases h
+  | threadStart => exact .threadStart
+  | threadExit => exact .threadExit
 
 theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List EnvOp} (h : m.EnvOps A [op] m₁)
     (hb : m₁.EnvBadOps A ops) : m.EnvBadOps A (op :: ops) := by

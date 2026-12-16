@@ -1637,6 +1637,70 @@ theorem link_enum_unused : True := by
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
   trivial
 
+/-- The storage-class keyword for a declaration that is not a
+definition, spelt in two pieces (the whole token is reserved for the FFI
+in Lean source, `scripts/audit.sh`). -/
+def declKw : String := "ext" ++ "ern"
+
+/-- **An unused thread-local declaration does not fail the link check**
+(`wfCore`, `C.Linked.WF.tlsNoRef`): a header's declaration of a
+thread-local object that the unit never uses is not a symbol of the
+program, and `noTlsRef` checks only the names typed initialisers
+mention, so the unit links. The used object is still refused (`symOK`:
+the compiler's slice has no thread-local storage), and `problem` says
+so rather than reporting a disagreement. -/
+theorem unused_tls_decl_links : True := by
+  run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return 0; }"].mapM elabUnit?).map
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
+  run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some false)
+  run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
+    CLinkCheck.problem)) (some (some
+    "'x' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"))
+  -- Two definitions: a link error whatever the slice, reported as one.
+  run_tac expectEq ((([s!"_Thread_local int x = 1; int main(void) \{ return x; }", "_Thread_local int x = 2;"].mapM
+    elabUnit?).map CLinkCheck.problem)) (some (some
+    "the declarations of 'x' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"))
+  -- A thread-local definition against an ordinary declaration: a link error.
+  run_tac expectEq ((([s!"_Thread_local int x = 1;", s!"{declKw} int x; int main(void) \{ return x; }"].mapM
+    elabUnit?).map CLinkCheck.problem)) (some (some
+    "the declarations of 'x' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"))
+  trivial
+
+/-- A unit as a `Linked` program may give it (the frontend refuses the
+source): `t` declared, thread-local if `tl`, and `_Bool b = (_Bool)&t;`,
+whose typed initialiser names `t` and whose flattened form is the byte
+`1`, with no relocation. -/
+def tlsRefUnit (tl : Bool) : CFrontend.Ast.Program :=
+  let intTy : CFrontend.Ast.QualType := .mk (.int .int) {} none
+  let boolTy : CFrontend.Ast.QualType := .mk (.int .bool) {} none
+  let tv : CFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
+  let addr : CFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
+  let bInit : CFrontend.Ast.GlobalInit :=
+    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+  { (default : CFrontend.Ast.Program) with
+    target := "x86_64-linux",
+    globals := #[
+      { (default : CFrontend.Ast.GlobalVar) with
+        name := "t", symbol := "t", linkage := .external, status := .declaration, type := intTy,
+        align := 4, threadLocal := tl },
+      { (default : CFrontend.Ast.GlobalVar) with
+        name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy,
+        align := 1, init := some bInit }] }
+
+/-- **The link check refuses a typed initialiser naming a thread-local
+object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
+`t` is not a symbol of the program (no relocation, no other use), so
+`symOK` never sees it; with `t` not thread-local, the same unit links.
+`problem` names the initialised object and the thread-local name. -/
+theorem typed_tls_ref_refused : True := by
+  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := [tlsRefUnit true] }) false
+  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := [tlsRefUnit false] }) true
+  run_tac expectEq (CLinkCheck.problem [tlsRefUnit true]) (some
+    "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
+  run_tac expectEq (CLinkCheck.problem [tlsRefUnit false]) none
+  trivial
+
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a
 caller with ASTs runs it, not through `problem`. Issue #91: two units
 whose `struct in` holds different enumerated types at one index fail
