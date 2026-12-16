@@ -402,7 +402,10 @@ limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
 parser's `[parse.too-deeply-nested]`, the elaborator's
 `[init.too-deep]`, or a size limit (`[unsupported.init-size]`,
 `[unsupported.json-depth]`, `[decl.array-too-large]`,
-`[decl.type-too-large]`, the backend's `[bounds.size]`; not
+`[decl.type-too-large]`, the backend's `[bounds.size]` (which the
+driver reports as *outside the slice*: counting it as a failure is this
+benchmark's choice, so that a corpus file at the size limit is looked
+at, not filed with the slice's refusals); not
 `[decl.array-size-overflow]`, an array
 bound whose constant expression overflows, C17 6.6p4, which is a
 rejection): the frontend's

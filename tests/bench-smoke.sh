@@ -824,6 +824,22 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/emptycp.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: an empty COMPILER_PATH is the launch directory" \
     || fail "codegen-baseline lost an empty COMPILER_PATH (rc=$rc)"
+  # Started with SIGCHLD ignored: the runner resets it, so a compiler that
+  # succeeds is ok, not reaped behind the runner's back.
+  rc=0; python3 -I -c '
+import signal, subprocess, sys
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+sys.exit(subprocess.call(sys.argv[1:]))' env CDPATH=. bash scripts/codegen-baseline.sh --cc "$cb/cc-warnhost" --corpus "$rel/codegen/corpus" --seeds 0 --reps 1 --out "$cb/sigchld.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/sigchld.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: an inherited ignored SIGCHLD does not fail the rows" \
+    || fail "codegen-baseline with SIGCHLD ignored (rc=$rc)"
+  # A relative search-path entry from a launch directory whose name holds
+  # ":" is refused (exit 2), not split into two entries.
+  mkdir -p "$cb/launch:x"
+  rc=0; (cd "$cb/launch:x" && CPATH=include bash "$root/scripts/codegen-baseline.sh" --cc "$cb/cc-warnhost" --corpus "$fx" --seeds 0 --reps 1 --out "$cb/colon.tsv") 2> "$cb/colon.err" || rc=$?
+  [ $rc -eq 2 ] && has 'cannot be anchored' < "$cb/colon.err" \
+    && pass "codegen-baseline: a relative CPATH from a directory with a colon is refused" \
+    || fail "codegen-baseline with a colon in the launch directory (rc=$rc)"
   # A tool found through a relative PATH entry, from where the script
   # starts, although the compiler runs in its source's directory.
   mkdir -p "$cb/tools"

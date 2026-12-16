@@ -157,7 +157,16 @@ export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's 
 for v in PATH CPATH C_INCLUDE_PATH COMPILER_PATH LIBRARY_PATH; do
   [ -n "${!v+x}" ] || continue
   case "$v:${!v}" in CPATH: | C_INCLUDE_PATH:) continue ;; esac
-  export "$v=$(python3 -I -c 'import os, sys; c = os.getcwd(); print(":".join(e if e.startswith("/") else os.path.join(c, e) if e else c for e in sys.argv[1].split(":")))' "${!v}")"
+  # A relative entry cannot be anchored at a directory whose name holds
+  # the separator `:`: refused rather than split into two entries.
+  val=$(python3 -I -c '
+import os, sys
+c = os.getcwd()
+es = sys.argv[1].split(":")
+if ":" in c and any(not e.startswith("/") for e in es):
+    sys.exit("codegen-baseline: %s has a relative entry, which cannot be anchored at %s (a \":\" in its name)" % (sys.argv[2], c))
+print(":".join(e if e.startswith("/") else os.path.join(c, e) if e else c for e in es))' "${!v}" "$v") || exit 2
+  export "$v=$val"
 done
 # GCC_EXEC_PREFIX is one prefix, not a list: a relative one is anchored
 # the same way, its trailing slash kept.
@@ -216,6 +225,9 @@ done
 # running.
 cat > "$work/run.py" <<'PY'
 import os, signal, subprocess, sys, threading, time
+# An ignored SIGCHLD, inherited, would make the kernel reap the compiler
+# before waitid sees it: reset to the default.
+signal.signal(signal.SIGCHLD, signal.SIG_DFL)
 d, err, mark, secs, cmd = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
 procs = []
 cancelled = []
