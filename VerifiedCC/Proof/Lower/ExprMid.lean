@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.MidStep
 import VerifiedCC.Proof.Lower.ExprDone
+import VerifiedCC.Proof.Lower.MatchSeqEq
 
 /-!
 # The target's steps from a combined redex between its load and store
@@ -52,8 +53,9 @@ theorem midStep {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk
         ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH', hctx⟩, hcfg, ?_⟩) (Nat.le_refl _) hstk hdc
       rw [hcfg2]; exact hfull
     · subst hr
-      have hmr := hctx _ mC' (.val v fp) [] (.val hv hrb hle) hag
-      rcases (RStep.ctx hK (RStep.red hred)).plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with
+      obtain ⟨e₁, hs₁, hse⟩ := RStepA.ctx hK (RStepA.red hred)
+      have hmr := (hctx _ mC' (.val v fp) [] (.val hv hrb hle) hag).seqEq hse
+      rcases hs₁.plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with
         hp | hb
       · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
         refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok⟩ hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)

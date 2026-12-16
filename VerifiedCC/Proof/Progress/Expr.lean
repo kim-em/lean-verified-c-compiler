@@ -244,6 +244,20 @@ theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr :
   | @kid n => cases n <;> simp_all [NotLv]
   | seqd => trivial
 
+theorem plugRed_GR {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : GR L a e) :
+    GR L a r ∧ (GR L a r' → GR L a e') := by
+  unfold PlugRed at h
+  split at h
+  · exact plugRet_GR h he
+  · exact plug_GR h he
+
+theorem plugRed_notLv {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
+    NotLv e' := by
+  unfold PlugRed at h
+  split at h
+  · exact plugRet_notLv h he hr
+  · exact plug_notLv h he hr
+
 /-! ### Progress -/
 
 /-- A call with no floating argument or result is not outside the
@@ -334,10 +348,12 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
   rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, ha, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩
   · obtain ⟨e', hp⟩ := hr r''
+    obtain ⟨_, hp⟩ := hp.plugRed
     exact ⟨_, _, .exprStep hx hp hred⟩
   · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ r m r'' m'
     · obtain ⟨r'', m', hred⟩ := hred
       obtain ⟨e', hp⟩ := hr r''
+      obtain ⟨_, hp⟩ := hp.plugRed
       exact ⟨_, _, .exprStep hx hp hred⟩
     · obtain ⟨e', hp⟩ := hr r
       exact ⟨_, _, .exprUB hp hin hred⟩

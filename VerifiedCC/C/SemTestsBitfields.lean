@@ -1387,7 +1387,7 @@ theorem bf_union_store_step (E : EnvSpec) (log : List Event) (k : Cont) :
           match j, hi' with
           | 0, hi' => cases hi'; cases hp''
       | 1, hi => cases hi; cases hp'
-  refine ⟨.exprStep hnc .here
+  refine ⟨.exprStep hnc (.of_plug (by rfl) .here)
     (Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl rfl (by decide) noConflict_nil
       (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)), ?_⟩
   exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))

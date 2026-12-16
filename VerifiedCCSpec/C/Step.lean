@@ -1195,8 +1195,9 @@ inductive Step : State → Option Event → State → Prop
       keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized L a rest →
       (¬ ∃ a' m' k', Enter L a m rest k₁ a' m' k') → Step (.stmt (.goto l) k a stk m) none .wrong
   -- Expressions.
-  /-- One redex step, at any evaluable position. -/
-  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → Plug e r r' e' → Red ⟨L, a⟩ r m r' m' →
+  /-- One redex step, at any evaluable position; a builtin's value fills
+  its position as a returning call's does (`PlugRed`). -/
+  | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → PlugRed e r r' e' → Red ⟨L, a⟩ r m r' m' →
       Step (.expr e c k a stk m) none (.expr e' c k a stk m')
   /-- A redex of the slice with no step is undefined (see each `Red` rule). -/
   | exprUB {e r r' e' c k a stk m} : Plug e r r' e' → RedInSlice L.target r →

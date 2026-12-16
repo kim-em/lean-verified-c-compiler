@@ -1728,7 +1728,23 @@ still running, with the call in it (the outer comma of
 unsequenced node on the path is not marked either. It is only
 indeterminately sequenced with the call's body (6.5.2.2p10), not
 sequenced before it: in `x += (x = 3) + f()` the store to `x` may come
-after the call.
+after the call. A builtin's value marks the same first operands as a
+call's return does, those of the sequenced operators on the path to it
+whose remaining operand is running, and no operand of an unsequenced
+node (`x += (x = 3) + __builtin_popcount(15u)` stays undefined,
+`sibling_before_builtin_ub`), under
+the profile's reading of GCC's builtins as functions, sequenced as
+calls are (*Builtins*): `Step.exprStep` fills the position of a
+builtin's redex by `PlugRet`, and that of any other redex by `Plug`
+(`PlugRed`, `RExpr.isBuiltin`). So `x += (x = 3,
+__builtin_popcount(15u))` is defined, as GCC gives, and so are its
+forms with the other byte swaps and bit counts, with the overflow-checking
+builtins (`x += (x = 3, __builtin_add_overflow(a, b, &y))`), and with
+`__builtin_memcpy` with its value discarded (`x += (x = 3,
+(__builtin_memcpy(d, s, n), 1))`), and the forms with `&&`, `||` or
+`?:` in place of the comma when they evaluate the builtin. A builtin the
+operator skips settles nothing: `x += (x = 3) ||
+__builtin_popcount(15u)` stays undefined (`popcount_skipped_or_ub`).
 
 When a node with unsequenced operands reduces, a write in one operand's
 footprint and a read or write of the same scalar object in another's
@@ -4922,37 +4938,6 @@ checked for compatibility (*Type compatibility*).
   entry, undefined behaviour of the evaluation included, and check its
   value.
 
-* A compound assignment whose right operand writes the left operand's
-  object before a sequence point that precedes a builtin in the right
-  operand, with no call evaluated after that sequence point and before
-  the compound assignment to settle the write, is undefined in the
-  semantics (`x += (x = 3, id(__builtin_popcount(15u)))` is not affected:
-  `id`'s return marks the write). The affected forms are
-  `x += (x = 3, __builtin_popcount(15u))` and the other byte swaps and bit
-  counts (`Red.builtin`), `x += (x = 3, __builtin_add_overflow(a, b, &y))`
-  and its `sub` and `mul` forms (`Red.overflow`), and
-  `x += (x = 3, (__builtin_memcpy(d, s, n), 1))` (`Red.memcpy`, and
-  `Red.memcpyZero` for `n` zero), with `&&` or `?:` in place of the outer
-  comma too, and `||` when its first operand is 0 (`x += (x = 0) ||
-  __builtin_popcount(15u)`; with a nonzero first operand the builtin is
-  skipped, and the conflict is C17's undefined behaviour). They are
-  defined under the profile's reading of GCC's builtins as functions, so
-  sequenced as calls are (*Builtins*; C17 does not define these
-  spellings). By C17's sequencing rules applied to that
-  reading, the sequence point orders the write before the builtin
-  (6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4), and the compound assignment
-  comes after it (6.5.2.2p10, 6.5.16.2p3), so its read sees the write. A
-  builtin's value fills its position by `Plug` (`Step.exprStep`), not
-  `PlugRet` as a call's return does. So the first operands of the
-  sequenced operators on the path to the builtin are not marked, and
-  `CompoundNoConflict` does not exempt the write
-  (`popcount_after_seq_ub_pinned`, `overflow_after_seq_ub_pinned`,
-  `memcpy_after_seq_ub_pinned`). The intake accepts these programs, and
-  lean-cc compiles them as GCC does, so this is a spurious undefined
-  behaviour. The theorems still constrain the trace up to it, but not the
-  compound assignment's result or anything after it. The fix, queued as
-  its own trusted PR, is for `Step.exprStep` to fill a builtin's position
-  by `PlugRet`.
 * Pointer arithmetic within a row of an array of arrays is bounded by the
   whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,
   where C17 6.5.6p8 (and J.2) make it undefined (*Arrays of arrays*).
@@ -5242,7 +5227,8 @@ divergence, and contracts and observable I/O.
 after a call (*Compound assignment after a call*): the read of the left
 operand comes after the calls of the right operand, internal, external
 and builtin, after a comma that follows them, and after the sequenced
-operators that precede a call (`PlugRet`), on integers and on pointers,
+operators that precede a call or a builtin (`PlugRet`, `PlugRed`), on
+integers and on pointers,
 while the left operand's own reads still conflict.
 `VerifiedCC/C/SemTestsR3.lean`
 covers the third review (*PR 10 review 3, C semantics*): the
