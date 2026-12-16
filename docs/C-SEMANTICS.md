@@ -805,8 +805,14 @@ their size; `long double` has no values here (no size or chunk: the
 frontend refuses it as a value). The operations are those of
 `lean-hardware-float`'s C view (`X86Float.C`, `IEEEFloat.C`), which
 models the profile's dialect: `FLT_EVAL_METHOD == 0`, round to nearest,
-ties to even, no `FENV_ACCESS` (the floating-point environment is never
-read or changed, so the status flags are not observable). Where the C
+ties to even, no `FENV_ACCESS`. The control modes are fixed: they are
+at their defaults whenever compiled code runs, and compiled code never
+changes them (docs/PROFILE.md, *MXCSR*). The sticky status flags do
+change (an inexact operation sets one), but they are outside what the
+semantics observes. That includes foreign code: reading the flags is not
+part of the environment's interface, so an execution's behaviour
+assumes no foreign observer depends on them (docs/PROFILE.md, *Floating
+point at external calls*). Where the C
 view leaves a choice, the semantics is a relation and the compiler may
 take any permitted result; a choice is never undefined.
 
@@ -891,9 +897,15 @@ whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
 6.5.2.2p9; `not_fltCallOut_internal`); compound assignment
 and `++`/`--` with a floating computation type have no rule, and are
 outside the slice; `<fenv.h>` is outside the dialect (no `FENV_ACCESS`).
-The pinned frontend still predefines `__STDC_IEC_559__`, although the
-profile claims no Annex F conformance (docs/PROFILE.md), until its
-repin.
+`__STDC_IEC_559__` is still defined on both preprocessing paths,
+although the profile claims no Annex F conformance (docs/PROFILE.md):
+the pinned frontend predefines it until its repin, and `lean-cc -E` and
+the dependency modes (`-M`...) run the host GCC, whose `stdc-predef.h`
+defines it from `__GCC_IEC_559`. The repin alone would leave the two
+paths on different `#ifdef` branches. So a separate change to the
+trusted driver passes `-D__GCC_IEC_559=0 -D__GCC_IEC_559_COMPLEX=0` to
+the host preprocessor, with a test that checks the two paths' macros
+together (docs/design/FLOATS.md, section 3).
 
 ## Expressions (`Expr.lean`)
 

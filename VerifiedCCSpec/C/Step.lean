@@ -542,15 +542,20 @@ where no rule can yet, so they have no undefined behaviour rule
 argument or the result is floating (floating values have no ABI value
 yet), or it is a definition of the units with an old-style `float`
 parameter, whose promoted `double` argument `entryVal` does not convert
-yet (C11 6.9.1p10), called from unit `u₀` as `CallStep.internal` would
-call it (compatible types, the arguments agreeing). A call to a
-definition of the units through an incompatible type is not one of them:
-`((int (*)(double))g)(1.0)`, for `int g(int)`, is undefined (6.5.2.2p9),
-and so is `((long (*)(double))g)(1.0)` for `int g(x) float x; ...`. -/
-def FltCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
-  ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧
-    blk.alive = true ∧
-    (((∃ sym, blk.kind = .function none sym) ∧
+yet (C11 6.9.1p10); in both cases, called from unit `u₀` as
+`CallStep.external` or `CallStep.internal` would call it but for the
+floating value (no conflicting operands, every argument passable,
+compatible types and agreeing arguments, and for the environment's
+function its contract's precondition). A call that is undefined for one
+of those reasons is not one of them: `((int (*)(double))g)(1.0)` is
+undefined for `int g(int)` whoever defines `g` (6.5.2.2p9), and so is
+`((long (*)(double))g)(1.0)` for `int g(x) float x; ...`. -/
+def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
+    Prop :=
+  ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v) ∧
+    ((∃ sym t knr, blk.kind = .function none sym ∧
+        ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs t knr ∧ (E.contract sym).pre log vs m.envView ∧
         ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ isFltTy fty.ret.ty = true)) ∨
       ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
         L.CompatTy u u₀ (.function d.type) (.function fty) ∧
@@ -905,7 +910,7 @@ inductive Step : State → Option Event → State → Prop
   or from the environment, or to an old-style `float` parameter, is
   outside the domain (`FltCallOut`: no rule), not undefined. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
-      ¬ FltCallOut L a.unit m args fty kids →
+      ¬ FltCallOut L E log a.unit m args fty kids →
       (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.

@@ -179,10 +179,11 @@ def ParamsNotFlt (L : Linked) : Prop :=
 
 /-- A call with no floating argument or result, in units with no
 floating parameter, is not outside the domain. -/
-theorem not_fltCallOut {L : Linked} (hP : ParamsNotFlt L) {u₀ : Nat} {m : Mem} {args : Array Ast.Expr}
-    {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
-    (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, -, -, -, ⟨-, ⟨x, hx, h⟩ | h⟩ | ⟨u, sym, d, body, -, hd, -, -, q, hq, h, -⟩⟩
+theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} (hP : ParamsNotFlt L) {u₀ : Nat} {m : Mem}
+    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
+    (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
+  rintro ⟨-, -, -, -, -, -, -, -, -, -, -, ⟨-, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩ |
+    ⟨u, sym, d, body, -, hd, -, -, q, hq, h, -⟩⟩
   · rw [ha x hx] at h; cases h
   · rw [hr] at h; cases h
   · rw [hP u sym d body hd q hq] at h; cases h
