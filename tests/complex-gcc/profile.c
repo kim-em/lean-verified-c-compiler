@@ -231,6 +231,9 @@ static const uint64_t fixed[][6] = {
 
 static float bits32(uint32_t u) { float v; memcpy(&v, &u, 4); return v; }
 
+/* A raw binary32 encoding one time in four, else `x`. */
+static float pick32(float x) { return rnd() % 4 == 0 ? bits32((uint32_t)rnd()) : x; }
+
 /* `annexG_f32_overflow`: (FLT_MAX + FLT_MAX i)/(inf + inf i) is NaN + 0i. */
 static const uint32_t fixed32[][6] = {
   {0x7f7fffffu, 0x7f7fffffu, 0x7f800000u, 0x7f800000u, 0xffc00000u, 0x00000000u},
@@ -351,7 +354,11 @@ int main(int argc, char **argv) {
                                    got[k], got[k + 1], ex[k], ex[k + 1]);
         }
     }
-    volatile float fa = (float)ldexp(a, -(int)(rnd() % 900)), fb = (float)b, fc = (float)c, fd = (float)ldexp(d, -(int)(rnd() % 900));
+    /* Each float operand is a narrowed (and for two, scaled) binary64
+       sample, or, one time in four, a raw binary32 encoding, so that
+       signaling NaNs and every binary32 pattern reach the operations. */
+    float s0 = (float)ldexp(a, -(int)(rnd() % 900)), s1 = (float)b, s2 = (float)c, s3 = (float)ldexp(d, -(int)(rnd() % 900));
+    volatile float fa = pick32(s0), fb = pick32(s1), fc = pick32(s2), fd = pick32(s3);
     float _Complex fp = __builtin_complex((float)fa, (float)fb), fq = __builtin_complex((float)fc, (float)fd);
     float _Complex fz = fp / fq, fw = fp * fq;
     float fx, fy;

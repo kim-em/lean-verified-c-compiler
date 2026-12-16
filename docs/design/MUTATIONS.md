@@ -2837,6 +2837,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-stmtexpr-part` | C/Expr | isPartLv: an lvalue statement expression whose value is a complex part is not a part | C/SemTestsComplex `stmtExpr_part_touch` | not measured |
 | `cx-member-stmtexpr` | C/Expr | isMemberLv: a statement expression whose value is a member is not a member operand | C/SemTestsComplex `complexPart_packed_stmtExpr` | not measured |
 | `cx-zero-nested` | C/Expr | cplxElemSize: an array of complex objects is zeroed byte by byte | C/SemTestsComplex `lit_cplx_zero_nested` | not measured |
+| `cx-div-target` | C/Complex | CplxOpOk: a double _Complex quotient is in the slice on every target | C/SemTestsComplex `cplx_div_target` | not measured |
 | `cx-truth` | C/Value | truth: a complex value has no truth value | C/SemTestsComplex `truth_values` | not measured |
 | `cx-int-imag` | C/Value | Conv.intToCplx: the imaginary part is the real part | C/SemTestsComplex `int_to_cplx` | not measured |
 | `cx-int-width` | C/Value | Conv.intToCplx: an __int128 converts through its low 64 bits | C/SemTestsComplex `int128_toCplx_not_low64` | not measured |

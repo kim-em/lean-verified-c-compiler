@@ -689,7 +689,7 @@ theorem carith_add (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
     Red X (.op (.arith .add .complexDouble a b false) cdTy [.val (.c64 one64 two64) [], .val (.c64 three64 four64) []]) m
       (.val (.c64 four64 six64) []) m := by
   have e : cplxArithOf X.L.target .complexDouble = some .f64 := by rw [hX]; rfl
-  exact .carith e noConflict_nil (cplxArith_run (by decide +kernel))
+  exact .carith e noConflict_nil (fun h => nomatch h) (cplxArith_run (by decide +kernel))
 
 /-- Where no operand is a signalling NaN, no `fmin`/`fmax` tie arises and
 the reference result is not a NaN, the C view permits exactly the
@@ -715,7 +715,7 @@ theorem carith_add_only (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' :
   have h₁ : IEEEFloat.C.BinOp.ref .binary64 .add one64 three64 = four64 := BitVec.eq_of_toNat_eq (by decide +kernel)
   have h₂ : IEEEFloat.C.BinOp.ref .binary64 .add two64 four64 = six64 := BitVec.eq_of_toNat_eq (by decide +kernel)
   cases h with
-  | carith hk _ ha =>
+  | carith hk _ _ ha =>
     rw [hX] at hk
     have e : cplxArithOf T .complexDouble = some .f64 := rfl
     rw [e] at hk; cases hk
@@ -738,7 +738,7 @@ theorem carith_mismatch (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' :
       [.val (.c64 one64 two64) [], .val (.c64 three64 four64) []]) m r m' := by
   intro h
   cases h with
-  | carith hk _ ha =>
+  | carith hk _ _ ha =>
     rw [hX] at hk
     have e : cplxArithOf T .complexFloat = some .f32 := rfl
     rw [e] at hk; cases hk
@@ -753,7 +753,7 @@ theorem carith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
       [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, false, .whole⟩], .val (.c64 one64 one64) [⟨false, 0, 0, 16, false, false, .whole⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
-  | carith _ hnc _ =>
+  | carith _ hnc _ _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
@@ -982,7 +982,20 @@ theorem slice_nodes (a b : Ast.Expr) (ty : QualType) (args : Array Ast.Expr) (nm
   have hf : fltFmt T .float = some .f32 := rfl
   have hz : zLv.ty.ty = .complex .double := rfl
   simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, cmpCplxOf, cmpFltOf, cmpIsInt, hd, hf,
-    IsCplx, cplxFmt, hz, FltCompoundInSlice]
+    IsCplx, cplxFmt, hz, FltCompoundInSlice, CplxOpOk, T]
+
+/-- A `double _Complex` quotient is in the slice on x86-64 only
+(`CplxOpOk`): on AArch64 GCC fuses its multiply-adds, which `CplxArith`
+does not model, so there it is outside the slice (stuck). A `float
+_Complex` quotient (computed in binary64 on both targets) and a `double
+_Complex` product (no fused multiply-add on either) stay in it. -/
+theorem cplx_div_target (a b : Ast.Expr) (ty : QualType) :
+    NodeInSlice T (.arith .div .complexDouble a b false) ty ∧
+      ¬ NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a b false) ty ∧
+      NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexFloat a b false) ty ∧
+      NodeInSlice CFrontend.Target.aarch64_linux (.arith .mul .complexDouble a b false) ty := by
+  simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, CplxOpOk, T, fltFmt,
+    CFrontend.Target.aarch64_linux, CFrontend.Target.x86_64_linux]
 
 /-- The operands of a part and of `__builtin_complex` are evaluated first
 (`Plug` unfolds them). -/
@@ -1027,7 +1040,7 @@ theorem carith_part_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
       [.val (.c64 one64 one64) [⟨false, 0, 0, 16, false, false, .whole⟩], .val (.f64 three64) [⟨true, 0, 0, 8, false, false, .part⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
-  | carith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl part_conflicts.1
+  | carith _ hnc _ _ => exact hnc 0 1 _ _ (by decide) rfl rfl part_conflicts.1
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
 /-- And `(z = w) + __real__ z` has none: the write of the whole `z` and
@@ -1037,7 +1050,7 @@ theorem carith_whole_part_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
       [.val (.c64 one64 one64) [⟨true, 0, 0, 16, false, false, .whole⟩], .val (.f64 three64) [⟨false, 0, 0, 8, false, false, .part⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
-  | carith _ hnc _ =>
+  | carith _ hnc _ _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl
       ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]

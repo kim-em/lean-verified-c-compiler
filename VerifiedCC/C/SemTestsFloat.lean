@@ -206,7 +206,7 @@ theorem truth_float (m : Mem) :
 /-- `%` has no floating form (a constraint, 6.5.5p2): a floating `%` is
 not a node of the slice. -/
 theorem slice_no_fmod (a b : Ast.Expr) (ty : QualType) : ¬ NodeInSlice T (.arith .rem .double a b false) ty := by
-  simp [NodeInSlice, arithIntOf, fltBinOp]
+  simp [NodeInSlice, arithIntOf, fltBinOp, cplxArithOf]
 
 /-- Where no operand is a signalling NaN, no `fmin`/`fmax` tie arises and
 the reference result is not a NaN, the C view permits exactly the

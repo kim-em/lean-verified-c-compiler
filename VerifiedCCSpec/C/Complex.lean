@@ -93,6 +93,14 @@ def cplxArithOf (T : Target) : ArithKind → Option FFmt
   | .complexDouble => fltFmt T .double
   | _ => none
 
+/-- Whether `CplxArith`'s computation is GCC's for operator `o` on kind
+`k` on target `T`: always, except a `double _Complex` quotient off
+x86-64, where GCC (AArch64) fuses its multiply-adds (lean-c-frontend
+`docs/INTERP.md`, *Complex arithmetic*), which `CplxArith` does not:
+that quotient is outside the slice there. -/
+def CplxOpOk (T : Target) (o : ArithOp) (k : ArithKind) : Prop :=
+  o = .div → k = .complexDouble → T.arch = "x86_64"
+
 /-- The part format of a complex comparison kind. -/
 def cmpCplxOf (T : Target) : CmpKind → Option FFmt
   | .complexFloat => fltFmt T .float

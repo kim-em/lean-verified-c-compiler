@@ -1908,7 +1908,14 @@ results are those of a GCC-compiled program in the profile's dialect.
   `float`; `slice_convs`).
 * **Arithmetic** `+ - * /` (6.5.5, 6.5.6, G.5.1, G.5.2; `Red.carith`,
   `CplxArith`): the frontend's `arith op complexFloat|complexDouble`, each
-  operand of the complex type or of its corresponding real type. A real
+  operand of the complex type or of its corresponding real type. The
+  computation is GCC's on x86-64. Off x86-64 a `double _Complex`
+  quotient is outside the slice, so it is stuck (`CplxOpOk`,
+  `cplx_div_target`): AArch64 GCC contracts that algorithm's
+  multiply-adds into fused ones, which `CplxArith` does not model
+  (lean-c-frontend `docs/INTERP.md`). The product, and the `float
+  _Complex` quotient (computed in binary64), are the same on both
+  targets. A real
   operand takes part as a real value, not as a complex value with a zero
   imaginary part (the formulas of G.5.1p2 and G.5.2p2 for a real and a
   complex operand, as GCC computes them): `x + (a + bi)` is `(x + a) + bi`, `x - (a +
@@ -1950,13 +1957,16 @@ results are those of a GCC-compiled program in the profile's dialect.
   it with the compiler's results. With
   GCC 14.2 at `-O0` on x86-64 there is no mismatch on 20 million operand
   quadruples (special values, the ends of the range, these boundaries,
-  random bit patterns and random powers of two), nor on the fixed
+  random bit patterns and random powers of two; the `float` operands
+  narrowed from these, or one time in four a random binary32 pattern,
+  signalling NaNs included), nor on the fixed
   quotients of `gcc_boundaries`, `nan_sign_scaled` and
   `annexG_f32_overflow` and `mixed_vs_complex`, which it checks first,
   nor on the parts that `z + x`, `z - x` and `x - z` copy or negate
   (compared bit for bit, a signalling and a quiet NaN with a payload in
   each format: `sub_copy_table`). The profile entry as
-  written has 2245 mismatches on the same quadruples.
+  written had 2245 mismatches on the quadruples, as sampled before the
+  raw binary32 patterns were added.
   Each floating operation of these computations has the results the C
   view permits (*Floating point*: the correctly rounded result where it
   is not a NaN, any quiet NaN where it is, any result for a signalling
@@ -5980,10 +5990,10 @@ checked for compatibility (*Type compatibility*).
   destination other than exactly is not undefined here (C17 6.5.16.1p3).
   Given `union { double _Complex a; struct { double pad; double _Complex
   b; } s; } u;`, `u.s.b = u.a` copies between 16-byte objects at
-  offsets 8 and 0, and `Red.assign` stores it. (A whole structure or
-  union is not assigned by `Red.assign`, which takes scalar chunks
-  only; aggregate assignment, when it comes, must make the same
-  check.) A complex object's
+  offsets 8 and 0, and `Red.assign` stores it. This is specific to
+  scalar (complex) assignment: a whole structure or union is assigned
+  by `Red.assignAgg`, which already has no step on a partial overlap
+  (`AggSrcOverlap`). A complex object's
   alignment (8) is below its size (16), so this is the first scalar
   type for which a partial overlap of two objects of the type is
   possible. This leaves out undefined behaviour; it adds none. The fix

@@ -894,9 +894,10 @@ format has no rule). -/
   /-- Complex arithmetic (C11 6.5.5, 6.5.6, G.5.1, G.5.2, `CplxArith`): the
   result is chosen among those the C view permits for GCC's computation,
   and is then an ordinary value (PLAN.md, *Nondeterminism*). Never
-  undefined, except on an indeterminate operand. -/
+  undefined, except on an indeterminate operand. Not a `double _Complex`
+  quotient off x86-64 (`CplxOpOk`). -/
   | carith {o k a b fe ty x y f₁ f₂ m f r} : cplxArithOf X.L.target k = some f → NoConflict [f₁, f₂] →
-      CplxArith f o x y r →
+      CplxOpOk X.L.target o k → CplxArith f o x y r →
       Red X (.op (.arith o k a b fe) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂)) m
   /-- `-z` (C11 6.5.3.3p3, `cplxNeg`): both parts negated. -/
   | cneg {k e ty v fp m f r} : cplxArithOf X.L.target k = some f → f.partsOf v ≠ none → cplxNeg v = some r →
@@ -1525,7 +1526,7 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome) ∨
       (o = .neg ∧ (cplxArithOf T k).isSome)
   | .arith o k _ _ _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome) ∨
-      ((fltBinOp o).isSome ∧ (cplxArithOf T k).isSome)
+      ((fltBinOp o).isSome ∧ (cplxArithOf T k).isSome ∧ CplxOpOk T o k)
   | .cmp o k _ _ _, _ => cmpIsInt k ∨ k = .pointer ∨ (cmpFltOf T k).isSome ∨
       ((o = .eq ∨ o = .ne) ∧ (cmpCplxOf T k).isSome)
   -- The complex slice: the parts of a complex operand, and
