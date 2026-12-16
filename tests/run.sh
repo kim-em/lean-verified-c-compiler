@@ -1575,7 +1575,10 @@ done
 # flags those tokens as in a system header) is checked like the user's own
 # text (tests/lean/DriverTests folded_rems_sys_macro: a '%' written in a
 # system header itself is not).
-printf '#pragma GCC system_header\n#define FREM_N (1 + (7 %% 3))\n' > "$out/fremh.h"
+# A header is made a system header by a line marker with flag 3: since
+# the repin (#147) the frontend no longer honours '#pragma GCC
+# system_header' in a quoted header (kim-em/lean-c-frontend#139).
+printf '# 1 "%s" 3\n#define FREM_N (1 + (7 %% 3))\n' "$out/fremh.h" > "$out/fremh.h"
 printf '#include "fremh.h"\nint a[FREM_N];\nint main(void) { return 0; }\n' > "$out/frem5.c"
 if "$cc" -fsyntax-only "$out/frem5.c" 2>"$out/s1.err"; then fail "intake: a folded remainder from a system-header macro (frem5.c) must be refused"
 else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
@@ -1585,7 +1588,7 @@ else grep -q "^lean-cc: $out/frem5.c:2:[0-9]*: a '%' (or '%=') that the program 
 # initialiser that expands <stdbool.h>'s true (flagged as a system-header
 # token) is still refused (Driver/Overflow.lean).
 : > "$out/frem-empty.h"
-printf '#pragma GCC system_header\n#include "frem-empty.h"\nint fa[1 + (7 %% 3)];\n' > "$out/fremh2.h"
+printf '# 2 "%s" 3\n#include "frem-empty.h"\nint fa[1 + (7 %% 3)];\n' "$out/fremh2.h" > "$out/fremh2.h"
 printf '#include "fremh2.h"\nint main(void) { return 0; }\n' > "$out/frem6.c"
 if "$cc" -fsyntax-only "$out/frem6.c" 2>"$out/s1.err"; then fail "intake: a folded remainder after a nested include (frem6.c) must be refused"
 else grep -q "^lean-cc: $out/fremh2.h:3:[0-9]*: a '%' (or '%=') that the program does not evaluate at run time" "$out/s1.err" \
@@ -1611,7 +1614,7 @@ done
 # overflow_fail_closed). The pinned frontend has no system-header leniency
 # under strict C17 that could cause that: sizeof (void) in a header marked
 # as a system header is refused by its first pass.
-printf '#pragma GCC system_header\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n' > "$out/sysvoid.h"
+printf '# 1 "%s" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n' "$out/sysvoid.h" > "$out/sysvoid.h"
 printf '#include "sysvoid.h"\nint main(void) { return flags[0]; }\n' > "$out/sysvoid.c"
 if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "intake: sizeof (void) in a system header (sysvoid.c, -std=c17) must be refused"
 else grep -q "rejected by lean-c-frontend" "$out/s1.err" \
