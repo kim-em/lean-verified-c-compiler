@@ -267,9 +267,20 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
 * **C1 (versions).** Every temporary the output mentions is a version of
   an original temporary of the same type: its index modulo `N` is an
   original index (`Temp t` keeps the type by construction).
-* **C2 (bodies).** Output block `l` is input block `l` rewritten from
+* **C2 (bodies and terminators).** The output has the input's labels
+  and entry, and output block `l` is input block `l` rewritten from
   `envIn l`: each use `x` replaced by the current version of `x`, each
-  definition of `x` by some version of `x` (which becomes current).
+  definition of `x` by some version of `x` (which becomes current), and
+  the terminator the input's, of the same kind, to the same targets
+  (the same `ret`, `br`, `switch` or `trap`), with its operands
+  rewritten from `envOut l` and its edges' arguments as C4 says. So the
+  control-flow skeleton is the input's, and `return 1` cannot become
+  `return 2`. The fresh entry block of step 2 (added only when the
+  entry has a predecessor) is not covered by C1–C5: it is a separate
+  transformation, `Ssa.addEntry`, proved on its own (a refinement whose
+  one extra output step, the new block's `jmp` to the old entry with no
+  arguments, is covered by the simulation's index), and C1–C5 relate
+  its output to the renamed function.
 * **C3 (parameters).** The output parameters of `l` are, in order, one
   version of each original parameter `x` of `l` and one new parameter
   per `x` in a set `φ l` disjoint from the original parameters, all
@@ -359,16 +370,22 @@ by milestone 8, so it comes last; until then milestone-8 passes check
    emitted as 64-bit `mov`s by the standard algorithm (Rastello and
    Bouchez Tichadou, *Standard construction and destruction
    algorithms*): while some pending copy's destination is no pending
-   copy's source, emit it; when only cycles remain, copy one source into
-   the function's scratch colour `t` and use `t` in its place. The
-   destinations are distinct (`Mx.Func.Ok.blockParams`, which the
-   allocator keeps), which is the algorithm's precondition. It
-   terminates on the number of pending copies, decreasing with every
-   emitted move, and with every cycle broken (which turns one copy into
-   an emitted one and a pending one whose source is `t`, no longer on a
-   cycle).
+   copy's source, emit it; when only cycles remain, take a pending copy
+   `a ← b` on a cycle and emit, in one step, `t ← a` and then `a ← b`,
+   replacing `a` by `t` as the source of the pending copies that read
+   it. The destinations are distinct (`Mx.Func.Ok.blockParams`, which
+   the allocator keeps), which is the algorithm's precondition. It
+   terminates on the number of pending copies, which every step lowers
+   by one: an ordinary step emits a copy, and a cycle-breaking step
+   emits `a ← b` with its save (saving alone would not decrease it: in
+   `a ← b, b ← a`, saving `b` into `t` leaves two pending copies).
 3. **Block parameters are removed.** Every edge into a block now passes
-   nothing; the blocks keep their bodies.
+   nothing; the blocks keep their bodies, except that a 64-bit
+   self-move `mov .b64 d (.reg d)` is dropped. Coalescing produces
+   them from ordinary copies (5.2), not only on edges, and such a move
+   writes `d` with its own value, so dropping it is a no-op in `Mx`
+   (every write is 64 bits) and one step less on the output side,
+   covered by the same index.
 
 The scratch colour is one fresh colour per function, above every colour
 the allocator used, so it interferes with nothing by construction:
@@ -380,14 +397,23 @@ registers).
 
 **Proof** `Destruct.correct` *(to prove, PR 4)*: `Refines (Mx.lts
 (destruct ms) FL) (Mx.init FL f₀) (Mx.lts ms FL) (Mx.init FL f₀)` for
-every `FL`, with the relation "registers equal except `t`, same code
-modulo the inserted moves and blocks"; the moves' lemma is that the
-emitted sequence, run on registers `ρ`, gives `ρ` updated by the
-parallel assignment, except at `t` (by induction on the algorithm's
-steps, with the invariant "every pending copy's source still holds its
-original value or `t` holds it"). The new blocks are entered only from
-the split edges, which the relation's index covers (one `Mx` step with no
-source step). Emission's edge buffer (`SCtx.edgeMoves`) then only ever
+every `FL`, as a `BSim` with an index. Outside an edge, the relation is
+"registers equal except `t`, same code modulo the inserted moves and
+blocks". **During an edge** the output executes moves that the source
+does in one atomic step (its edge transfer), so there is a second case:
+the source is still at the edge, before its transfer, with registers
+`ρ`; the output is `k` moves into the edge's sequence `ms`, with
+registers equal, except at `t`, to the first `k` moves of `ms` run on
+`ρ'`, where `ρ'` agrees with `ρ` except at `t`. Halfway through a swap
+the output's registers match neither the source's before the edge nor
+its after, which is why the relation names the prefix. The index is the
+number of moves left plus one if the output has still to take a split
+edge's `jmp`; every output step inside an edge lowers it, with no
+source step. When the moves are done, the source takes its edge, and
+the sequentialisation lemma closes the case: the whole of `ms`, run on
+`ρ'`, gives `ρ'` updated by the parallel assignment except at `t` (by
+induction on the algorithm's steps, with the invariant "every pending
+copy's source holds its original value, or `t` holds it"). Emission's edge buffer (`SCtx.edgeMoves`) then only ever
 sees edges without arguments; it stays, unchanged, so that emission's
 proof is untouched, and can be removed later.
 
@@ -443,9 +469,16 @@ totality would have to prove unreachable, which is the same proof again.
    colour of a copy-related register (the other side of a 64-bit copy, an
    edge argument for a parameter, a parameter for an edge argument) when
    no neighbour has it. The bias is the coalescing (section 5.4).
-   Correctness does not depend on the visiting order (5.5), so the
-   dominator tree needs no proof: an unproved approximation of it only
-   costs colours.
+   The order is completed by every register of the function not yet
+   visited (in `f.vregs` order), so that every register is coloured:
+   registers of unreachable blocks, and registers with no definition
+   (a function may define `v1` and return the incoming value of `v0`,
+   so `v0` interferes with `v1` without a definition site). Correctness
+   does not depend on the visiting order (5.5), so the dominator tree
+   needs no proof: an unproved approximation of it only costs colours.
+   (PR 2's order is the function's registers in `f.vregs` order, then
+   every register of a pair, which covers the whole graph; PR 7 puts the
+   dominator-tree preorder first.)
 4. **Renaming**: the output is `f.rename σ`, every virtual register `v`
    replaced by `⟨σ v⟩` everywhere (operands, parameters, edges, call
    arguments and results). `rename` is a structural map that changes
@@ -527,10 +560,18 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   section 7). That is correct for every input: a temporary not live
   there is written before it is read on every path, so its initial
   value is never observed, and the selection proof's register relation
-  needs to hold only for live temporaries. It also restores SSA: in
-  strict SSA a temporary live at the entry has no definition (a use
-  dominated by its definition is not reached from the entry without
-  passing it), so the zeroing is its only definition. This closes
+  needs to hold only for live temporaries; for that, any post-fixpoint
+  will do. Restoring SSA needs more: a sound over-approximation may
+  report `x` live at the entry of `x := 1; return x`, and zeroing it
+  then defines `x` twice. It needs the **least** solution, the
+  temporaries some path from the entry reads before writing: in strict
+  SSA none of those has a definition (a use dominated by its definition
+  is not reached from the entry without passing it), so the zeroing is
+  its only definition. The solver computes the least solution (it
+  starts from empty sets and adds only what the transfer gives), and
+  PR 6 proves it (`solve_least`: the result is contained in every
+  post-fixpoint, by induction on the rounds) and tests it on such a
+  function. This closes
   COMPILER-ARCH.md's open point *Entry zeroing of temporaries*.
 
 Until both changes land, the interference graph is not chordal and
@@ -574,9 +615,17 @@ greedy colouring is merely a heuristic; correctness does not change.
   slot, no name and no signature.
 * **A4. Totality.** `Mx.Unit.Ok (Alloc.unit m)` from `Mx.Unit.Ok m`
   (labels, slots, arity and signature widths are untouched; parameters
-  stay distinct by interference), and the facts emission's totality
-  takes (`NamesOk'`, `unitChecks`, `dirPlaceable`) are register-blind, so
-  each is transported by a `rename` lemma.
+  stay distinct by interference). Of the facts emission's totality
+  takes, the ones about the `Mx` program (`NamesOk'`, and `unitChecks`'
+  checks of calls, signatures and declarations) are register-blind, and
+  each is transported by a `rename` lemma. **Encodability is not**:
+  `unitChecks` also checks `dirPlaceable` on the emitted directives, and
+  renumbering the spill slots changes their offsets, placing colours in
+  registers (PR 3) changes the instruction sequences, and destruction
+  (PR 4) adds moves. It is re-proved for the code each of these emits,
+  by generalising the selected units' proof (`Proof/Emit/TotalUnit.lean`)
+  from the selected units to every `Mx.Ok` unit with the same
+  instruction shapes and any valid assignment.
 * **A5. Placement is valid**: `(place m).Valid f`, injective and inside
   `allocatable`.
 * **Termination**: liveness on its measure (section 7); interference,
@@ -625,14 +674,22 @@ structure Rule where
 `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
 constructors, with holes `?e : Expr t` (any subexpression, tiled on its
 own), `?c : const` (a constant, bound to its bit pattern) and `?x :
-temp`. `RuleSound` says: for every binding the pattern matches and the
-side condition accepts, and every `Mx` state whose registers hold the
-holes' flat values (`Select.correct`'s register relation) and whose
-scratch registers from `k` are free, running `code` gives the
-destination the flat `Cfg` value of the matched expression, or goes
-wrong only where the flat `Cfg` evaluation does; it writes only the
-destination and scratch registers at or above `k`, touches memory exactly
-as the matched instruction does, and leaves the flags dead (D4). Each
+temp`. `RuleSound` says: for every binding the pattern matches, that
+the side condition accepts and that is **legal** (`Legal`, the IR
+facts selection's proof already assumes, `ShapeExtra`: a `ptrDiff` or
+`ptrAdd` scale that fits the tile, say; a `ptrDiff` with scale `2^64`
+evaluates in the flat semantics while today's tile truncates the divisor
+to zero and traps), and every `Mx` state whose registers hold the holes'
+flat values (`Select.correct`'s register relation), running `code` from
+scratch index `k` gives the destination the flat `Cfg` value of the
+matched expression, or goes wrong only where the flat `Cfg` evaluation
+does; it returns an index `k' ≥ k` and writes only the destination and
+the scratch registers in `[k, k')`, the destination not among them, so
+a sibling tiled from `k'` cannot overwrite it; it touches memory exactly
+as the matched instruction does, and leaves the flags dead (D4). A
+separate, decidable property, `Rule.singleDef`, says each register the
+code writes is written once; machine SSA (6.3) needs it of every rule,
+and the rule table is checked for it at build time. Each
 rule's proof uses `Mx.exec`'s lemmas only, never Kraken: `Mx`'s
 instructions are proved against Kraken once, in emission.
 
@@ -642,7 +699,9 @@ Each of today's expression tiles (`Select.selExpr`) and straight-line
 instruction tiles (the cases of `selInstr` other than calls) becomes a
 **baseline rule**: one constructor at one typed signature, no side
 condition, with the proof that `Select.correct`'s per-tile lemmas
-already contain. Rules are only for code that `Mx.exec` runs:
+already contain, under `Legal` (`ShapeExtra`, as today: the pipeline
+checks it, `checkLinearised`). Coverage is likewise over the legal
+signatures, so the baseline has no gap for a legal program. Rules are only for code that `Mx.exec` runs:
 `Rule.code` is a list of `Mx` instructions, and `RuleSound` is stated
 over `Mx.exec`. **Calls and terminators are outside the rule table.** A
 call's `Mx` instruction is a step of its own (`Mx.Step.callInt` and
@@ -735,8 +794,11 @@ contribution):
   inequality, which is the post-fixpoint *(to prove, PR 2)*.
 
 The per-point sets inside a block are computed backwards from `liveOut`
-and are post-fixpoints by construction. Neither proof needs the *least*
-fixpoint; a larger set is still sound, only it interferes more. A
+and are post-fixpoints by construction. Neither correctness proof needs
+the *least* fixpoint; a larger set is still sound, only it interferes
+more. One quality property does: entry zeroing preserves SSA only with
+the least solution (5.4), which the solver computes and PR 6 proves
+(`solve_least`). A
 worklist and bit sets are compile-time improvements behind the same
 theorem.
 
@@ -823,8 +885,8 @@ main theorems stay proved at every merge.
 
 Before any of this changes the generated code, `scripts/codegen-baseline.sh`
 measures it on the existing test corpus: every C source under `tests/`
-(except generated output and intake rejections) and the difftest
-generator's programs at seeds 1 to 50, with default features and with
+(except generated output, intake rejections and build-system
+fixtures) and the difftest generator's programs at seeds 1 to 50, with default features and with
 `+loops,+switch,+goto`. Per file it records whether `lean-cc` accepts
 it, the object's `.text` size, and the median over three compilations of
 the `compileUnit` pass (`--time-report`) and of the whole invocation.
@@ -846,9 +908,15 @@ generalisation is the largest proof, so the order is:
    `docs/BENCHMARKS.md`, `docs/SOURCES.md`). No compiler change.
 2. **Liveness and the allocator**: the generic solver (A1), `Mx`
    liveness, interference, biased greedy colouring (A2),
-   `Mx.Func.rename` and `Alloc.correct` (A3), totality (A4); emission
-   with `spillAll` on colours. In the pipeline: frames shrink, the code
-   is unchanged otherwise.
+   `Mx.Func.rename` and `Alloc.correct` (A3). The pass lands proved but
+   outside `compileUnit`.
+2b. **The allocator in the pipeline**: `compileUnit` emits the allocated
+   units with `spillAll` on colours; totality (A4), and the
+   emission-side composition lemmas (layout, interface, data image,
+   totality), today stated for the selected units, generalised to the
+   allocated ones. In the pipeline: frames shrink, the code is unchanged
+   otherwise. (Split from PR 2 because the generalisation touches about
+   a hundred lemma statements.)
 3. **Emission with registers**: `EmitCorrectStatement` and emission's
    totality for every `Assignment.Valid` assignment; `place` (A5). In
    the pipeline: colours in callee-saved registers. The first large
@@ -866,8 +934,8 @@ generalisation is the largest proof, so the order is:
 6. **Selection from rules**: `Rule`, `Pat`, `RuleSound`, the baseline
    rules, `Sigs.all`, `sigs_complete` and `coverage`, the tiler,
    `Select.correct` over rules, per-function scratch registers, entry
-   zeroing of only the temporaries live at the entry (5.4); the first
-   optional rules, measured.
+   zeroing of only the temporaries live at the entry (5.4) with
+   `solve_least`; the first optional rules, measured.
 7. **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes and of optimal colouring.
 

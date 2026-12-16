@@ -9,7 +9,9 @@
 # `lake build lean-cc`: the script measures whatever binary is there.
 #
 # The corpus is every C source under tests/ that is not generated output
-# (tests/out) and not an intake rejection test (tests/intake/reject), plus
+# (tests/out), not an intake rejection test (tests/intake/reject) and not
+# a build-system fixture (tests/build-systems, whose `config.h` the build
+# systems generate), plus
 # the difftest generator's programs at seeds 1..N (default 50; 0 for
 # none) with the default features and with `+loops,+switch,+goto`. Each
 # file is compiled with `lean-cc -c` N times (default 3, at least 1).
@@ -24,7 +26,8 @@
 # `rejected` (lean-cc exits 1 and its last diagnostic is the driver's
 # rejection, `outside the slice (...)` or `rejected by lean-c-frontend`),
 # or `failed` (anything else: a crash, an assembler failure, a missing
-# object). A last row `TOTAL` sums the `ok` rows. Rejected files stay in
+# include, a missing object, or a time report without a valid positive
+# `compileUnit:` reading). A last row `TOTAL` sums the `ok` rows. Rejected files stay in
 # the table, so that a later PR that accepts more is visible. If any file
 # failed, the script prints its diagnostics and exits 1 after writing the
 # table, so a failure cannot pass for a rejection.
@@ -60,7 +63,8 @@ mkdir -p "$work/gen"
 
 # The corpus.
 list="$work/list"
-(cd "$root" && find tests -name '*.c' -not -path 'tests/out/*' -not -path 'tests/intake/reject/*' | sort) > "$list"
+(cd "$root" && find tests -name '*.c' -not -path 'tests/out/*' -not -path 'tests/intake/reject/*' \
+  -not -path 'tests/build-systems/*' | sort) > "$list"
 s=1
 while [ "$s" -le "$seeds" ]; do
   python3 -I "$root/tests/difftest/gen_slice.py" --seed "$s" > "$work/gen/slice-$s.c"
@@ -69,7 +73,8 @@ while [ "$s" -le "$seeds" ]; do
   s=$((s + 1))
 done
 
-median() { sort -n | awk '{a[NR]=$1} END {if (NR % 2) print a[(NR+1)/2]; else printf "%d\n", (a[NR/2] + a[NR/2+1]) / 2}'; }
+# `%.0f`, not `%d`: mawk's `%d` saturates at 2^31 - 1 (doubles are exact far beyond any total here).
+median() { sort -n | awk '{a[NR]=$1} END {if (NR % 2) printf "%.0f\n", a[(NR+1)/2]; else printf "%.0f\n", int((a[NR/2] + a[NR/2+1]) / 2)}'; }
 
 rows="$work/rows"
 : > "$rows"
@@ -93,7 +98,8 @@ while IFS= read -r f; do
     t1=$(date +%s%N)
     if [ "$rc" -ne 0 ]; then
       last=$(tail -n 1 "$work/err")
-      if [ "$rc" -eq 1 ] && grep -Eq '^lean-cc: .*: (outside the slice \(|rejected by lean-c-frontend)' <<< "$last"; then
+      if [ "$rc" -eq 1 ] && ! grep -q '\[cpp\.include-not-found\]' "$work/err" \
+         && grep -Eq '^lean-cc: .*: (outside the slice \(|rejected by lean-c-frontend)' <<< "$last"; then
         status=rejected
       else
         status=failed
@@ -106,10 +112,20 @@ while IFS= read -r f; do
       echo "== $f: lean-cc exited 0 without an object or a time report" >> "$work/failures"
       break
     fi
+    if ! python3 -I -c 'import json,sys
+try:
+    d = json.loads(open(sys.argv[1]).read().splitlines()[-1])
+    ns = [p["ns"] for p in d["passes"] if p["pass"].startswith("compileUnit:")]
+except (ValueError, KeyError, TypeError, IndexError) as e:
+    sys.exit("malformed time report: %r" % e)
+if not ns or not all(isinstance(n, int) and n > 0 for n in ns):
+    sys.exit("no positive compileUnit: reading in the time report")
+print(sum(ns))' "$rep" >> "$work/cu" 2> "$work/perr"; then
+      status=failed
+      echo "== $f: $(cat "$work/perr")" >> "$work/failures"
+      break
+    fi
     echo $((t1 - t0)) >> "$work/wall"
-    python3 -I -c 'import json,sys
-d=json.loads(open(sys.argv[1]).read().splitlines()[-1])
-print(sum(p["ns"] for p in d["passes"] if p["pass"].startswith("compileUnit:")))' "$rep" >> "$work/cu"
   done
   if [ "$status" = ok ]; then
     text=$(size -A "$obj" | awk '$1 == ".text" {print $2}')
@@ -122,7 +138,7 @@ done < "$list"
 {
   printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\n'
   sort "$rows"
-  awk -F'\t' '$2 == "ok" {n++; t += $3; c += $4; w += $5} END {printf "TOTAL(%d ok)\t-\t%d\t%d\t%d\n", n, t, c, w}' "$rows"
+  awk -F'\t' '$2 == "ok" {n++; t += $3; c += $4; w += $5} END {printf "TOTAL(%d ok)\t-\t%.0f\t%.0f\t%.0f\n", n, t, c, w}' "$rows"
 } > "$out"
 if [ -s "$work/failures" ]; then
   echo "codegen-baseline: $(grep -c '^== ' "$work/failures") file(s) failed:" >&2

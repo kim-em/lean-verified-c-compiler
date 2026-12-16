@@ -102,10 +102,6 @@ gen/slice-9.c	ok	58439	51139899	333249533
 tests/abi/abi_rt.c	rejected	-	-	-
 tests/abi/narrow/narrow.c	ok	12763	10456286	257821036
 tests/abi/narrow/probe.c	rejected	-	-	-
-tests/build-systems/common/arith.c	rejected	-	-	-
-tests/build-systems/common/demo.c	rejected	-	-	-
-tests/build-systems/common/seq.c	rejected	-	-	-
-tests/build-systems/common/test-mini.c	rejected	-	-	-
 tests/cerberus/p01_roundtrip_exposed.c	rejected	-	-	-
 tests/cerberus/p02_fabricated_int.c	rejected	-	-	-
 tests/cerberus/p03_onepast_amb_deref.c	rejected	-	-	-
