@@ -1,0 +1,249 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Expr
+
+/-!
+# GNU inline assembly: operands and memory permissions
+
+An `asm` statement (GCC manual, *Basic Asm*, *Extended Asm*) is foreign
+code inside a function of the units. The semantics treats each block as
+an interaction with the environment (`Event.asm`, `Event.asmRet`,
+`Event.asmStep`; the rules are in `Step.lean`), with a trusted contract
+(`AsmContract`). This file defines what the semantics itself fixes about
+a block, from its operands and clobbers:
+
+* how its evaluated operands become what the block receives
+  (`AsmArgs`): register and immediate inputs as ABI values, memory
+  operands as the addresses of their objects, and the objects its
+  register outputs are stored to afterwards;
+* the memory it may access (`AsmRegion`, `Mem.AsmOps`, `Mem.AsmBadOps`):
+  its memory operands' objects, and with a `"memory"` clobber whatever the
+  environment may access too;
+* the stores of its register outputs after it (`AsmStores`).
+
+docs/C-SEMANTICS.md, *Inline assembly*.
+-/
+
+namespace VerifiedCC.C
+
+open CFrontend CFrontend.Ast
+
+/-- The block has a `"memory"` clobber (GCC manual, *Clobbers and Scratch
+Registers*: the block reads or writes memory other than that of its
+operands). -/
+def asmMemory (info : AsmInfo) : Bool := info.clobbers.contains "memory"
+
+/-- An object a block may access through a memory operand: `size` bytes
+at offset `off` of block `blk`, writable for an output operand. -/
+structure AsmRegion where
+  blk : BlockId
+  off : Nat
+  size : Nat
+  writable : Bool
+  deriving DecidableEq, Repr
+
+namespace Mem
+
+/-- The byte at address `a`, of the block `b` placed at `base`, is one a
+block may access, for a write if `write`: it is inside one of the
+objects of its memory operands (`rs`; for a write, an output's), or
+with a `"memory"` clobber (`mem`) inside a live object shared with the
+environment (writable, for a write), as an external call may access. -/
+def AsmAccess (mem : Bool) (rs : List AsmRegion) (m : Mem) (write : Bool) (a : Nat) (b : BlockId) (blk : Block)
+    (base : Nat) : Prop :=
+  (∃ r ∈ rs, r.blk = b ∧ (write = true → r.writable = true) ∧ m.blocks b = some blk ∧ blk.alive ∧
+    blk.addr = some base ∧ base + r.off ≤ a ∧ a < base + r.off + r.size) ∨
+  (mem = true ∧ SharedAt m a b blk base ∧ (write = true → blk.isWritable = true))
+
+/-- The operations of an `asm` block, applied in order (as `EnvOps`, for
+the image's area `A`), within its memory permissions (`AsmAccess`):
+
+* a read sees a byte of a memory operand's object, or with a `"memory"`
+  clobber of a live shared object, as the environment reads one
+  (`ReadOK`: pointer fragments read as integers expose their blocks);
+* a write changes a byte of an output memory operand's object, or with
+  a `"memory"` clobber of a live, shared, writable object;
+* an allocation or a free (a system call that maps or unmaps memory)
+  needs a `"memory"` clobber, and is then as the environment's
+  (`EnvOps`);
+* observable input and output (a system call that reads or writes a
+  file) touches no memory of the units, and is always permitted.
+
+A block without `"memory"` may access no memory but its operands' (GCC
+manual, *Extended Asm*: an `asm` that reads or writes memory not named by
+its operands must say so): any other access is not permitted
+(`AsmBadOps`), a contract violation of the environment. -/
+inductive AsmOps (A : Nat → Prop) (mem : Bool) (rs : List AsmRegion) : Mem → List EnvOp → Mem → Prop
+  | nil {m} : AsmOps A mem rs m [] m
+  | read {m m₁ m₂ m' a v ops b blk base} : AsmAccess mem rs m false a b blk base →
+      ExposeFrags m [blk.contents (a - base)] m₁ →
+      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
+      ExposeClosure [] m₁ m₂ → AsmOps A mem rs m₂ ops m' → AsmOps A mem rs m (.read a v :: ops) m'
+  | write {m m' a v ops b blk base} : AsmAccess mem rs m true a b blk base →
+      AsmOps A mem rs (m.update b (setBytes blk (a - base) [.int v])) ops m' → AsmOps A mem rs m (.write a v :: ops) m'
+  | alloc {m m₁ m' a n ops} : mem = true → EnvOps A m [.alloc a n] m₁ → AsmOps A mem rs m₁ ops m' →
+      AsmOps A mem rs m (.alloc a n :: ops) m'
+  | free {m m₁ m' a ops} : mem = true → EnvOps A m [.free a] m₁ → AsmOps A mem rs m₁ ops m' →
+      AsmOps A mem rs m (.free a :: ops) m'
+  | output {m m' fd v ops} : AsmOps A mem rs m ops m' → AsmOps A mem rs m (.output fd v :: ops) m'
+  | input {m m' fd v ops} : AsmOps A mem rs m ops m' → AsmOps A mem rs m (.input fd v :: ops) m'
+
+/-- The operations of an `asm` block break its permissions: the first
+operation that is not permitted (`AsmOps`) comes after operations that
+were. A read or write outside them, an allocation or free without a
+`"memory"` clobber, or one the environment could not make either
+(`EnvBadOps`). As for `EnvBadOps`, a read that disagrees with memory
+before any violation makes the response impossible: it is neither
+permitted nor a violation. -/
+inductive AsmBadOps (A : Nat → Prop) (mem : Bool) (rs : List AsmRegion) : Mem → List EnvOp → Prop
+  | readBad {m a v ops} : (∀ b blk base, ¬ AsmAccess mem rs m false a b blk base) →
+      AsmBadOps A mem rs m (.read a v :: ops)
+  | read {m m₁ m₂ a v ops b blk base} : AsmAccess mem rs m false a b blk base →
+      ExposeFrags m [blk.contents (a - base)] m₁ →
+      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
+      ExposeClosure [] m₁ m₂ → AsmBadOps A mem rs m₂ ops → AsmBadOps A mem rs m (.read a v :: ops)
+  | writeBad {m a v ops} : (∀ b blk base, ¬ AsmAccess mem rs m true a b blk base) →
+      AsmBadOps A mem rs m (.write a v :: ops)
+  | write {m a v ops b blk base} : AsmAccess mem rs m true a b blk base →
+      AsmBadOps A mem rs (m.update b (setBytes blk (a - base) [.int v])) ops → AsmBadOps A mem rs m (.write a v :: ops)
+  | allocBad {m a n ops} : (mem = false ∨ EnvBadOps A m [.alloc a n]) → AsmBadOps A mem rs m (.alloc a n :: ops)
+  | alloc {m m₁ a n ops} : mem = true → EnvOps A m [.alloc a n] m₁ → AsmBadOps A mem rs m₁ ops →
+      AsmBadOps A mem rs m (.alloc a n :: ops)
+  | freeBad {m a ops} : (mem = false ∨ EnvBadOps A m [.free a]) → AsmBadOps A mem rs m (.free a :: ops)
+  | free {m m₁ a ops} : mem = true → EnvOps A m [.free a] m₁ → AsmBadOps A mem rs m₁ ops →
+      AsmBadOps A mem rs m (.free a :: ops)
+  | output {m fd v ops} : AsmBadOps A mem rs m ops → AsmBadOps A mem rs m (.output fd v :: ops)
+  | input {m fd v ops} : AsmBadOps A mem rs m ops → AsmBadOps A mem rs m (.input fd v :: ops)
+
+end Mem
+
+/-- One evaluated operand of an `asm` block: whether it is an output,
+and for an output whether it is read-write (`+`) and whether its
+constraint allows a register; its type; and its evaluation (an lvalue
+`.loc` for an output and a memory input, an rvalue `.val` for any other
+input: lean-c-frontend `docs/AST.md`, *Inline assembly*). -/
+structure AsmItem where
+  output : Bool
+  rw : Bool := false
+  reg : Bool := false
+  ty : QualType
+  res : RExpr
+
+/-- The operands of the block `info`, outputs then inputs, with their
+evaluations `rs` in the same order. -/
+def asmItems (info : AsmInfo) (outs ins : Array Ast.Expr) (rs : List RExpr) : List AsmItem :=
+  List.zipWith (fun (f : RExpr → AsmItem) r => f r)
+    ((info.outputs.toList.zip outs.toList).map (fun (o, e) => fun r =>
+        ({ output := true, rw := o.mode == .readWrite, reg := o.constraint.hasReg, ty := e.ty, res := r } : AsmItem)) ++
+      ins.toList.map (fun e => fun r => ({ output := false, ty := e.ty, res := r } : AsmItem)))
+    rs
+
+/-- An output is a *register output*, whose value the block gives in its
+`asmRet` and the semantics stores afterwards, when its constraint allows
+a register and it is of a scalar type (lean-c-frontend: a register
+operand has a scalar type of at most 8 bytes; an output that allows a
+register and is of another type is an aggregate in memory). Any other
+output is a *memory output*: the block writes its object itself. Which
+place GCC chooses for `"=rm"` is the compiler's business: the C meaning
+is that the object holds the output after the block. -/
+def AsmItem.regOut (T : Target) (it : AsmItem) : Bool := it.output && it.reg && (scalarSize T it.ty.ty).isSome
+
+/-- The operands can be given a meaning: a register output is of a
+non-volatile type with an access, and a memory operand (a memory output,
+or an input that is an lvalue) is of a type with a size and alignment.
+A block with another operand is outside the semantics (it is stuck, a
+documented refusal): a register output of a volatile object would be a
+volatile store made by the block's end, and a memory operand of an
+incomplete type has no extent the block may access. -/
+def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
+  ∀ it ∈ items,
+    (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome) ∧
+    ((it.regOut T = false ∧ (it.output = true ∨ ∃ p fp, it.res = .loc p fp)) →
+      (objSize T cs it.ty.ty).isSome ∧ (objAlign T cs it.ty.ty).isSome)
+
+/-- What an `asm` block receives, from its evaluated operands `items`, in
+the memory `m` (C11 6.3.2.1p1: an lvalue that designates no object when
+it is evaluated is undefined; the cases below are those of an ordinary
+access): `ins`, for `Event.asm`, and `vals`, the same as unit values for
+the contract's precondition; the objects of its memory operands
+(`regions`); the destinations of its register outputs (`dests`); the
+accesses its operands make beyond their evaluation, one footprint per
+operand (`extra`: the read of a read-write register output); the
+objects its register outputs will be stored to (`writes`); and the
+values that cross to the environment (`roots`, shared with it by a
+`"memory"` clobber, `AsmShare`). Per operand:
+
+* `outW`: a write-only register output designates a live, writable
+  object, aligned for its type (`Mem.Resolve`, `Block.isWritable`: C11
+  6.7.3p6), stored to after the block; it receives nothing;
+* `outRW`: a read-write register output is also read first, as an
+  lvalue conversion (`Mem.Load`), and the block receives its value as
+  an ABI value (`ToAbi`: an indeterminate value has none, restriction 2;
+  a pointer is its address and exposes its block, TS 6010, as the
+  environment receives it);
+* `outMem`: a memory output designates a live writable object of its
+  type's size and alignment, which the block may write (and read); it
+  receives the object's address, revealed but not exposed;
+* `inVal`: a register or immediate input is a value, received as an ABI
+  value (`ToAbi`);
+* `inMem`: a memory input designates a live object of its type's size
+  and alignment, which the block may read; it receives its address,
+  revealed. -/
+inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem → Mem → List (Option AbiVal) →
+    List (Option Val) → List AsmRegion → List (Ptr × QualType) → List Footprint → List Touch → List Val → Prop
+  | nil {m} : AsmArgs T cs m [] m [] [] [] [] [] [] []
+  | outW {m it items p fp c al b off blk m' ins vals rs ds xs ws roots} : it.regOut T = true → it.rw = false →
+      it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
+      m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk → blk.isWritable = true →
+      AsmArgs T cs m items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
+        (⟨true, b, off, c.size, false⟩ :: ws) roots
+  | outRW {m it items p fp c al b off blk m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
+      it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
+      m.blocks b = some blk → blk.isWritable = true → m.Load c al p b off m₁ v → ToAbi T m₁ it.ty.ty v m₂ av →
+      AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
+        ([⟨false, b, off, c.size, false⟩] :: xs) (⟨true, b, off, c.size, false⟩ :: ws) (v :: roots)
+  | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
+      it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
+      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true → m.Reveal b m₁ base →
+      AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
+        (⟨b, off, n, true⟩ :: rs) ds ([] :: xs) ws roots
+  | inVal {m it items v fp m₁ av m' ins vals rs ds xs ws roots} : it.output = false → it.res = .val v fp →
+      ToAbi T m it.ty.ty v m₁ av → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ds ([] :: xs) ws (v :: roots)
+  | inMem {m it items p fp n al b off m₁ base m' ins vals rs ds xs ws roots} : it.output = false →
+      it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
+      m.Resolve (m.norm p) n al b off → m.Reveal b m₁ base → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
+        (⟨b, off, n, false⟩ :: rs) ds ([] :: xs) ws roots
+
+/-- The footprints of the operands' evaluations, each with the accesses
+the block's entry makes for it (`AsmArgs`'s `extra`). The operands are
+unsequenced with respect to each other (lean-c-frontend `docs/AST.md`,
+*Sequencing*), so these must not conflict (C11 6.5p2). -/
+def asmFootprints (items : List AsmItem) (extra : List Footprint) : List Footprint :=
+  List.zipWith (fun it x => it.res.touched ++ x) items extra
+
+/-- With a `"memory"` clobber, the block may access the memory the
+environment may: what is reachable from the values it receives is
+shared with the environment first, as at an external call
+(`Mem.ExposeClosure`). Without one, nothing is shared. -/
+inductive AsmShare : Bool → List Val → Mem → Mem → Prop
+  | memory {roots m m'} : m.ExposeClosure roots m' → AsmShare true roots m m'
+  | none {roots m} : AsmShare false roots m m
+
+/-- The stores of a block's register outputs after it, in order: each
+value, of the output's type, stored to the object its lvalue designates
+(`Mem.Store`, as a simple assignment stores, C11 6.5.16.1p2). The
+objects are distinct (the entry asks it, `Step.asmEnter`), so the order
+does not matter. -/
+inductive AsmStores (T : Target) : Mem → List (Ptr × QualType) → List Val → Mem → Prop
+  | nil {m} : AsmStores T m [] [] m
+  | cons {m p ty ds v vs c al b off m₁ m'} : accessOf T ty = some (c, al) → m.Store c al p v b off m₁ →
+      AsmStores T m₁ ds vs m' → AsmStores T m ((p, ty) :: ds) (v :: vs) m'
+
+end VerifiedCC.C

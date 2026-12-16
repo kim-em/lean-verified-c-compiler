@@ -181,6 +181,7 @@ theorem unannounced_envBad (m : Mem) :
   · cases h with
     | extRet hal => simp [getSpec, announceOps] at hal
     | envBad => rfl
+    | asmBad h => simp [AsmViolation] at h
 
 /-! ### The target side -/
 

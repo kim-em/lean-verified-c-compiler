@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.Asm
 import VerifiedCCSpec.Sem.Behaviour
 
 /-!
@@ -60,6 +61,14 @@ inductive ExprCont where
   | init (b : BlockId) (off : Nat) (ty : QualType)
   /-- The controlling expression of `switch (e) body` (C11 6.8.4.2). -/
   | switchCond (body : Stmt)
+  -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*).
+  /-- Operand `i` of the `asm` statement `.asm info outs ins` (numbered
+  outputs, then inputs), whose evaluations so far are `res` (`none` for
+  those not evaluated yet, operand `i`'s included). Each operand is
+  evaluated whole, in an order the semantics chooses
+  (`Step.asmS`, `Step.asmNext`), without a sequence point between them:
+  their accesses must not conflict (`Step.asmConflictUB`). -/
+  | asmOp (info : AsmInfo) (outs ins : Array Ast.Expr) (res : List (Option RExpr)) (i : Nat)
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -256,6 +265,14 @@ inductive Frame where
   suspended caller. -/
   | pending (f : String) (args : List AbiVal) (hist : List Event) (ret : QualType)
       (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
+  -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*).
+  /-- An `asm` block of the units in progress (`Step.asmEnter`): the
+  block, what it received (`Event.asm`), what has happened during it so
+  far (for its contract), the objects of its memory operands, which it
+  may access (`Mem.AsmOps`), the destinations of its register outputs,
+  and the statement continuation of the `asm` statement. -/
+  | asm (info : AsmInfo) (ins : List (Option AbiVal)) (hist : List Event) (regions : List AsmRegion)
+      (dests : List (Ptr × QualType)) (k : Cont) (a : Act)
 
 inductive State where
   /-- Executing statement `s`. -/
@@ -277,19 +294,21 @@ inductive State where
   | trapped
 
 /-- Record an event in the history of the innermost pending external
-call, if any (for its contract), past the frames of internal calls above
-it: a volatile access in a helper that a callback calls happens during
-the external call. -/
+call or `asm` block, if any (for its contract), past the frames of
+internal calls above it: a volatile access in a helper that a callback
+calls happens during the external call. -/
 def recordEv : List Frame → Event → List Frame
   | .pending f args hist rt e c k a :: stk, ev => .pending f args (hist ++ [ev]) rt e c k a :: stk
   | .internal e c k a :: stk, ev => .internal e c k a :: recordEv stk ev
+  | .asm info ins hist rs ds k a :: stk, ev => .asm info ins (hist ++ [ev]) rs ds k a :: stk
   | [], _ => []
 
 /-- The response `ev`, after the trace `log`, is allowed by the contract
-of the innermost pending external call, or, when nothing is pending, by
+of the innermost pending external call or `asm` block (`EnvSpec.asm`), or, when nothing is pending, by
 the top-level caller's contract (`EnvSpec.topLevel`). -/
 def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
   | .pending f args hist _ _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev
+  | .asm info ins hist _ _ _ _ :: _, ev => (E.asm info).allowed log ins hist ev
   | [], ev => E.topLevel log ev
   | _, _ => True
 
@@ -688,6 +707,37 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
         ¬ ContractOK E log stk (.envStep ops))
+  | _ => False
+
+/-- The environment broke the contract of the innermost pending `asm`
+block with `ev` (docs/C-SEMANTICS.md, *Inline assembly*): an `asmRet` or
+`asmStep` when no block is pending; operations outside the block's
+memory permissions (`Mem.AsmBadOps`); or permitted operations
+(`Mem.AsmOps`) in a response its contract forbids, or an end that
+continues at a label (no block has labels: `asm goto` is rejected by the
+frontend), or whose output values are not values of the outputs' types
+(`OfAbiList`: the wrong number or width, a `_Bool` other than 0 or 1).
+A callback, `exit` or `abort` during a block is checked as an
+environment response (`EnvViolation`), and its operations also against
+the block's permissions: the block makes them, so without a `"memory"`
+clobber it may not touch memory beyond its operands' there either.
+As for `EnvViolation`, a response whose operations are neither
+permitted nor a violation (a read that disagrees with memory) is
+impossible. -/
+def AsmViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
+  | .asmRet outs ops l => match stk with
+    | .asm info ins hist rs ds _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
+        ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧
+          (¬ (E.asm info).allowed log ins hist (.asmRet outs ops l) ∨ l ≠ none ∨
+            ¬ ∃ m₂ vs, OfAbiList L.target m₁ (ds.map (·.2.ty)) outs m₂ vs)
+    | _ => True
+  | .asmStep ops => match stk with
+    | .asm info ins hist rs _ _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
+        ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧ ¬ (E.asm info).allowed log ins hist (.asmStep ops)
+    | _ => True
+  | .callIn _ _ ops | .exit _ ops | .abort ops => match stk with
+    | .asm info _ _ rs _ _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops
+    | _ => False
   | _ => False
 
 /-- A volatile access (C11 5.1.2.3p6: an access to a volatile object is
@@ -1131,6 +1181,94 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+  -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*).
+  /-- An `asm` statement with operands starts by evaluating one of them,
+  any one (the operands are unsequenced with respect to each other,
+  lean-c-frontend `docs/AST.md`, *Sequencing*): an output's lvalue, an
+  input's lvalue (a memory operand) or rvalue. -/
+  | asmS {info outs ins k a stk m j e} : (outs.toList ++ ins.toList)[j]? = some e →
+      Step (.stmt (.asm info outs ins) k a stk m) none
+        (.expr (.src e) (.asmOp info outs ins (List.replicate (outs.size + ins.size) none) j) k a stk m)
+  /-- An operand is evaluated; another one, any of those left, is next. No
+  sequence point separates them: the footprints are kept. -/
+  | asmNext {r fp info outs ins res i k a stk m j e} : r.done = some fp →
+      (res.set i (some r))[j]? = some none → (outs.toList ++ ins.toList)[j]? = some e →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) none
+        (.expr (.src e) (.asmOp info outs ins (res.set i (some r)) j) k a stk m)
+  /-- Every operand evaluated, the block starts (GCC manual, *Extended
+  Asm*; lean-c-frontend `docs/AST.md`, *Sequencing*: the assembly is
+  sequenced after the operands' evaluation): what it receives is
+  `AsmArgs`'s, the operands' accesses (and the read of a read-write
+  register output) do not conflict (C11 6.5p2), the register outputs
+  designate distinct objects (two that do not are outside the semantics,
+  a refusal), a `"memory"` clobber shares what the values reach
+  (`AsmShare`), and the contract's precondition holds. The event is
+  recorded for a pending external call (the block runs during it, in a
+  callback), and the environment has control. -/
+  | asmEnter {r fp info outs ins res i k a stk m rs m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
+      res.set i (some r) = rs.map some →
+      AsmArgs L.target (L.comps a.unit) m (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
+      NoConflict (asmFootprints (asmItems info outs ins rs) xs) → NoConflict (ws.map ([·])) →
+      AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre log vals m₂.envView →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))
+        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) m₂)
+  /-- An `asm` statement without operands (a basic `asm`, or an extended
+  one with none) starts at once. -/
+  | asmS0 {info outs ins k a stk m m₂} : outs.size + ins.size = 0 → AsmShare (asmMemory info) [] m m₂ →
+      (E.asm info).pre log [] m₂.envView →
+      Step (.stmt (.asm info outs ins) k a stk m) (some (.asm info []))
+        (.wait (.asm info [] [] [] [] k a :: recordEv stk (.asm info [])) m₂)
+  /-- Two operands have made conflicting accesses (C11 6.5p2): the one
+  being evaluated and one evaluated before. -/
+  | asmConflictUB {e info outs ins res i k a stk m} {j : Nat} {r' : RExpr} : res[j]? = some (some r') →
+      Conflict e.touched r'.touched → Step (.expr e (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- Every operand evaluated, and the block cannot start: an operand's
+  lvalue designates no object of its type, or a read-only one (C11
+  6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6), an input has no ABI value
+  (restriction 2), the operands' accesses conflict (6.5p2), or the
+  contract's precondition fails. Only for operands with a meaning
+  (`AsmItemsOK`). -/
+  | asmUB {r fp info outs ins res i k a stk m rs} : r.done = some fp → res.set i (some r) = rs.map some →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
+      (¬ ∃ m₁ args vals regs ds xs ws roots m₂,
+        AsmArgs L.target (L.comps a.unit) m (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
+        NoConflict (asmFootprints (asmItems info outs ins rs) xs) ∧ AsmShare (asmMemory info) roots m₁ m₂ ∧
+        (E.asm info).pre log vals m₂.envView) →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- A block without operands whose precondition fails. -/
+  | asmS0UB {info outs ins k a stk m} : outs.size + ins.size = 0 →
+      (¬ ∃ m₂, AsmShare (asmMemory info) [] m m₂ ∧ (E.asm info).pre log [] m₂.envView) →
+      Step (.stmt (.asm info outs ins) k a stk m) none .wrong
+  /-- The block ends, after its operations, within its memory
+  permissions (`Mem.AsmOps`), as its contract allows, falling through:
+  its register outputs' values are read with their types (`OfAbiList`)
+  and stored (`AsmStores`, sequenced after the block), and the statement
+  after the `asm` runs. The event is recorded for a pending external
+  call below. -/
+  | asmRet {info ins hist rs ds k a stk m outs ops m₁ m₂ vs m₃} :
+      (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      OfAbiList L.target m₁ (ds.map (·.2.ty)) outs m₂ vs → AsmStores L.target m₂ ds vs m₃ →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none))
+        (.stmt .null k a (recordEv stk (.asmRet outs ops none)) m₃)
+  /-- A register output cannot be stored after the block (its object
+  died during it: a `"memory"` block freed it, C11 6.2.4p2): undefined,
+  after the block's end. -/
+  | asmStoreUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs} :
+      (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      OfAbiList L.target m₁ (ds.map (·.2.ty)) outs m₂ vs → (¬ ∃ m₃, AsmStores L.target m₂ ds vs m₃) →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong
+  /-- During the block, the environment makes operations within the
+  block's permissions and keeps control, as the contract allows. -/
+  | asmStep {info ins hist rs ds k a stk m ops m₁} : (E.asm info).allowed log ins hist (.asmStep ops) →
+      m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep ops))
+        (.wait (.asm info ins (hist ++ [.asmStep ops]) rs ds k a :: stk) m₁)
+  /-- The block computes without interacting, for a while or for ever,
+  as `envIdle` (`AsmContract.diverge` is not checked). -/
+  | asmIdle {info ins hist rs ds k a stk m} :
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) none (.wait (.asm info ins hist rs ds k a :: stk) m)
+  /-- The environment broke the contract or the permissions of a block. -/
+  | asmBad {stk m ev} : AsmViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
 
 end Semantics
 

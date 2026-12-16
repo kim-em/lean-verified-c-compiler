@@ -453,6 +453,23 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hm', -⟩ := hs.pres (envOps_pres hops)
     exact hm'.recordEv (stk := .pending _ _ _ _ _ _ _ _ :: _) (.envStep _)
   | envBad => trivial
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmS =>
+    simp [SInv, GoodS, Typed.stmt] at hs
+  | asmS0 =>
+    simp [SInv, GoodS, Typed.stmt] at hs
+  | asmNext =>
+    simp [SInv, GoodC] at hs
+  | asmEnter =>
+    simp [SInv, GoodC] at hs
+  | asmConflictUB => trivial
+  | asmUB => trivial
+  | asmS0UB => trivial
+  | asmRet => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
+  | asmStoreUB => trivial
+  | asmStep => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
+  | asmIdle => exact hs
+  | asmBad => trivial
 
 /-- Every state reachable from one satisfying the invariant satisfies
 it. -/

@@ -30,7 +30,7 @@ def ActIn (L : Linked) (a : Act) : Prop := ∃ sym, L.funDefIn a.unit sym = some
 
 /-- The activation of a suspended frame. -/
 def _root_.VerifiedCC.C.Frame.act : Frame → Act
-  | .internal _ _ _ a | .pending _ _ _ _ _ _ _ a => a
+  | .internal _ _ _ a | .pending _ _ _ _ _ _ _ a | .asm _ _ _ _ _ _ a => a
 
 /-- Every activation of the state runs a definition of the units. -/
 def ActsOK (L : Linked) : State → Prop
@@ -73,6 +73,12 @@ theorem frames_recordEv {stk : List Frame} (h : ∀ f ∈ stk, ActIn L f.act) (e
     rcases hg with rfl | hg
     · exact h (.pending f args hist rt e c k a) List.mem_cons_self
     · exact h g (List.mem_cons_of_mem _ hg)
+  | .asm info ins hist rs ds k a :: stk, h =>
+    intro g hg
+    simp only [recordEv, List.mem_cons] at hg
+    rcases hg with rfl | hg
+    · exact h (.asm info ins hist rs ds k a) List.mem_cons_self
+    · exact h g (List.mem_cons_of_mem _ hg)
 
 /-- **Every step keeps the activations' definitions.** -/
 theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option Event}
@@ -109,6 +115,19 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
     · exact hs f (List.mem_cons_of_mem _ hf)
   | gotoS _ _ _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
   | switchV _ hen => exact ⟨Proof.CStep.Enter.allocs (P := fun a _ => ActIn L a) (fun h ha => ha.allocLocals h) hen hs.1, hs.2⟩
+  | asmEnter | asmS0 =>
+    intro f hf
+    simp only [List.mem_cons] at hf
+    rcases hf with rfl | hf
+    · exact hs.1
+    · exact frames_recordEv hs.2 _ f hf
+  | asmRet => exact ⟨hs _ (List.mem_cons_self ..), frames_recordEv (fun f hf => hs f (List.mem_cons_of_mem _ hf)) _⟩
+  | @asmStep info ins hist rs ds k a stk m ops m₁ =>
+    intro f hf
+    simp only [List.mem_cons] at hf
+    rcases hf with rfl | hf
+    · exact hs (.asm info ins hist rs ds k a) List.mem_cons_self
+    · exact hs f (List.mem_cons_of_mem _ hf)
   | _ => first | trivial | exact hs | (split <;> exact hs)
 
 end VerifiedCC.Proof.Lower

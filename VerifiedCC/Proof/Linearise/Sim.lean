@@ -256,6 +256,9 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
   | extCall => exact h.elim
   | retOut => exact h.elim
   | vol => exact h.elim
+  | asm => exact h.elim
+  | asmRet => exact h.elim
+  | asmStep => exact h.elim
 
 theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
     (h : Lc.EnvViolation us E lg stk' m ev) : Cfg.EnvViolation (us.map linearise) E lg stk m ev := by
@@ -292,6 +295,9 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
   | extCall => exact h.elim
   | retOut => exact h.elim
   | vol => exact h.elim
+  | asm => exact h.elim
+  | asmRet => exact h.elim
+  | asmStep => exact h.elim
 
 /-! ### Calls -/
 

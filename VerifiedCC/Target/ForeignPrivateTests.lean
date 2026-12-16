@@ -150,5 +150,6 @@ theorem unlisted_not_envBad :
       · exact absurd rfl (hn _ _ _ _ _ _ _ _ _)
       · exact absurd trivial hn
       · cases hs; exact absurd ⟨_, _, hof⟩ hn
+  | asmBad hv => simp [AsmViolation] at hv
 
 end VerifiedCC.Target.ForeignPrivateTests

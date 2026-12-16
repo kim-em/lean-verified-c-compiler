@@ -115,14 +115,17 @@ theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
 
 /-! ### Callbacks whose parameters cannot be placed -/
 
-/-- The only step from the environment's control to undefined behaviour
-is a callback that was made: it has the callback's event (PLAN.md, *The
-correctness theorems*: undefined behaviour after the trace prefix that
-includes it). -/
+/-- The only steps from the environment's control to undefined behaviour
+are a callback that was made and the end of an `asm` block whose output
+cannot be stored: each has its event (PLAN.md, *The correctness
+theorems*: undefined behaviour after the trace prefix that includes
+it). -/
 theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
-    (h : Step L E log (.wait stk m) l .wrong) : ∃ f args ops, l = some (.callIn f args ops) := by
+    (h : Step L E log (.wait stk m) l .wrong) :
+    (∃ f args ops, l = some (.callIn f args ops)) ∨ ∃ outs ops, l = some (.asmRet outs ops none) := by
   cases h with
-  | callInUB | callInFltUB => exact ⟨_, _, _, rfl⟩
+  | callInUB | callInFltUB => exact .inl ⟨_, _, _, rfl⟩
+  | asmStoreUB => exact .inr ⟨_, _, rfl⟩
 
 /-! ### Typed static initialisers: `int a[2]; int *p = (a + 3) - 2;` -/
 
@@ -479,6 +482,7 @@ theorem putchar_output_checked (k : Cont) (m : Mem) :
   cases h with
   | extRet hal => simp [putcharSpec] at hal
   | envBad => rfl
+  | asmBad h => simp [AsmViolation] at h
 
 /-- No ABI value is one of a bit-field width type (`IntKind.bits`): it is
 no parameter or result type (`OfAbi.int`), even at a width of a scalar. -/

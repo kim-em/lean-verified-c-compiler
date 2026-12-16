@@ -49,6 +49,7 @@ theorem FrameOK.sk {m m' : Mem} {f : Frame} (h : FrameOK L m f) (hk : SizeKeep m
   cases f with
   | internal => exact SuspOK.sk h hk
   | pending => exact SuspOK.sk h hk
+  | asm => exact h
 
 theorem ScopesOK.keep {m m' : Mem} {bs : List BlockId} (h : ScopesOK m bs) (hk : Keep m m') : ScopesOK m' bs :=
   ⟨h.1, fun b hb => keep_alive_unit hk (h.2 b hb)⟩
@@ -99,6 +100,7 @@ theorem recordEv_scopes : ∀ (stk : List Frame) (ev : Event), stkScopes (record
   | [], _ => rfl
   | .internal .. :: stk, ev => by simp only [recordEv, stkScopes_cons, recordEv_scopes stk ev]
   | .pending .. :: _, _ => rfl
+  | .asm .. :: _, _ => rfl
 
 theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f ∈ stk, FrameOK L m f) →
     ∀ f ∈ recordEv stk ev, FrameOK L m f
@@ -110,6 +112,10 @@ theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f 
   | .pending f₀ args hist rt e c k a :: stk, _, h => fun f hf => by
     rcases List.mem_cons.1 hf with rfl | hf
     · exact h (.pending f₀ args hist rt e c k a) (List.mem_cons_self ..)
+    · exact h f (List.mem_cons_of_mem _ hf)
+  | .asm info ins hist rs ds k a :: stk, _, h => fun f hf => by
+    rcases List.mem_cons.1 hf with rfl | hf
+    · exact h (.asm info ins hist rs ds k a) (List.mem_cons_self ..)
     · exact h f (List.mem_cons_of_mem _ hf)
 
 theorem MemOK.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev : Event) (h : MemOK L m cur stk) :
