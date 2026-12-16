@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.LinkTests
 import VerifiedCCSpec.Target.X64.Obj
+import VerifiedCC.Proof.Emit.Bytes
 
 /-!
 # Regression tests of the volatile accesses of the open target semantics
@@ -38,6 +39,14 @@ volatile, part (b)*).
   the bytes' value;
 * `untagged_vol_load_stuck`: the same load linked without its table
   entry, with `counter`'s bytes a volatile range, has no step at all;
+* `linked_vol_load_denied_outA`, `linked_vol_load_denied`: with a byte of
+  `counter` unmapped, that tagged load's only outcome is the refused read,
+  with no access listed, and the open process's only step is to `failHw`,
+  with no event;
+* `linked_vol_store_step`: a linked, tagged store, `mov [rip + counter],
+  rax`, run through Kraken, steps by `Step.vol` with the event of a write
+  of eight bytes at `counter` whose value is `rax`, and leaves `rax`'s
+  bytes, little-endian, where other bytes were;
 * `table_no_silent_step`: an instruction of the table never steps
   silently to a running state;
 * `vol_needs_entry`: a volatile event needs an entry of the table, an
@@ -771,5 +780,144 @@ theorem linked_vol_load_denied (L : Link.Linked) (st : Link.Linked.Stack) (F : I
   | unimpl _ _ _ ho' => obtain ⟨accs, ho'⟩ := ho'.outA; cases (hout _ _ ho').1
   | extCall h1 _ h3 => exact absurd (Or.inl ⟨_, _, h1, h3⟩) hni
   | retOut h1 => exact absurd (Or.inr ⟨_, _, _, _, rfl, h1⟩) hni
+
+/-- `mov [rip + counter], rax`: the store of the store fixture. -/
+def storeI : Instr := .regular .W64 .W64 (.mov (.mem
+    { base := some .rip, idx := none, disp := .sub (.label "counter") .after_current_instruction, seg := none })
+    (.reg (.low .rax .W64))) false
+
+/-- LinkTests' unit with the load replaced by `storeI`, tagged `.Ls0`, a
+write of eight bytes. -/
+def volStoreText : Link.Piece where
+  foreign := false
+  kind := .text
+  base := 0x401000
+  dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.label ".Ls0", 0⟩, ⟨.instr storeI, 7⟩,
+    ⟨.instr LinkTests.retI, 1⟩]
+
+def volStoreUnit : Link.Component :=
+  { LinkTests.unitA with pieces := volStoreText :: LinkTests.unitA.pieces.tail, vols := [(".Ls0", ⟨true, 8⟩)] }
+
+def volStoreLink : Except (List Link.LinkError) Link.Linked :=
+  Link.link [volStoreUnit, LinkTests.libc] LinkTests.envRetL
+
+/-- The store fixture's link: the directives at `.Ls0` (`0x401005`), the
+address of `counter`, the hulls of the code and the read-only data, and
+the table. -/
+theorem vol_store_facts :
+    (match volStoreLink with
+      | .ok L => decide ((LinkTests.dirsAt L.exe (Int64.ofNat 0x401005)).map (·.directive) =
+            [.label ".Ls0", .instr storeI]) &&
+          (LinkTests.dirsAt L.exe (Int64.ofNat 0x401005)).map (·.size) == [0, 7] &&
+          L.addr "counter" == some (Int64.ofNat 0x403000) &&
+          L.hull .text == (0x401000, 0x401020) &&
+          L.hull .rodata == (0x402000, 0x402003) &&
+          L.vols == [(".Ls0", ⟨true, 8⟩)] && L.addr ".Ls0" == some (Int64.ofNat 0x401005)
+      | .error _ => false) = true := by
+  decide +kernel
+
+theorem vol_store_at (L : Link.Linked) (hL : volStoreLink = .ok L) :
+    L.exe.directivesAtAddress (Int64.ofNat 0x401005) = [⟨.label ".Ls0", 0⟩, ⟨.instr storeI, 7⟩] ∧
+      L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧ L.hull .text = (0x401000, 0x401020) ∧
+      L.hull .rodata = (0x402000, 0x402003) ∧ L.vols = [(".Ls0", ⟨true, 8⟩)] ∧
+      L.addr ".Ls0" = some (Int64.ofNat 0x401005) := by
+  have h := vol_store_facts
+  rw [hL] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨hd, hn⟩, ha⟩, hh⟩, hr⟩, hv⟩, hla⟩ := h
+  refine ⟨?_, (L.addr_eq _).trans ha, hh, hr, hv, hla⟩
+  rw [LinkTests.dirsAt_eq, LinkTests.sized_eta (LinkTests.dirsAt L.exe _), hd, hn]; rfl
+
+/-- The successor of the store: `counter`'s eight bytes are `rax`'s. -/
+def storeNext (s : MachineState) : MachineState :=
+  let v := (s.data.regs.get (Reg.low Reg64.rax Width.W64)).toInt
+  { data := { s.data with dmem := Mem.storeInt s.data.dmem (BitVec.ofNat 64 0x403000) 8 v },
+    pc := Int64.ofNat 0x401005 + Int64.ofNat 0 + Int64.ofNat 7 }
+
+/-- **Kraken runs the linked, tagged store** (Codex's eighth review of PR
+#142): `mov [rip + counter], rax` at `.Ls0` (`0x401005`) of
+`volStoreLink`, a write of eight bytes in the table, with `rax`
+`0x1122334455667788` and `counter`'s eight bytes mapped, writable and
+zero before the step. The open process steps by `Step.vol` with the event
+of a write of eight bytes at `0x403000` whose value is `rax`, and the
+successor's bytes at `counter` are `rax`'s, little-endian, none of them
+the zero that was there. -/
+theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volStoreLink = .ok L)
+    (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x401005)
+    (hni : ¬ Intercepted (image L st F) ctl s.pc)
+    (hrax : s.data.regs.get (Reg.low Reg64.rax Width.W64) = 0x1122334455667788#64)
+    (hm0 : ∀ a, 0x403000 ≤ a → a < 0x403008 → byte s.data.dmem a = some 0) :
+    ∃ s', Step (image L st F) (.run s ctl h) (some (.vol true 0x403000 (.mk 64 0x1122334455667788#64)))
+        (.run s' ctl h) ∧
+      (List.range 8).map (fun i => byte s'.data.dmem (0x403000 + i)) =
+        [some 0x88, some 0x77, some 0x66, some 0x55, some 0x44, some 0x33, some 0x22, some 0x11] := by
+  obtain ⟨hat, hl, hh, hr, hv, hla⟩ := vol_store_at L hL
+  have he : (image L st F).base.exe = L.exe := rfl
+  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hf : X64.Fetch (image L st F).base s.pc := by
+    rw [hpc]
+    refine ⟨⟨⟨.instr storeI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
+    · rw [he, hat]; simp
+    · exact ⟨storeI, rfl⟩
+    · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · cases hi
+      · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · intro _ _ _ _; rfl
+      · exact absurd rfl (hn storeI)
+    · rw [he, hat] at hd
+      rw [hcode.1, hcode.2]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl <;> decide
+  have hk : (image L st F).vol s.pc = some ⟨true, 8⟩ := by
+    have ha' : (L.toImage st).addr ".Ls0" = some (Int64.ofNat 0x401005) := by
+      rw [X64.Image.addr]; exact (L.addr_eq _).trans hla
+    simp [image, hv, ha', hpc]
+  have hrb : Proof.Emit.readBytes (byte s.data.dmem) 0x403000 8 = some (List.replicate 8 0) := by
+    unfold Proof.Emit.readBytes
+    simp (disch := decide) only [List.range, List.range.loop, List.mapM_cons, List.mapM_nil, hm0]
+    rfl
+  have hw : ((image L st F).base.perms s.data.dmem).write (sp 0x403000 0x403008) := by
+    refine ⟨fun a h1 h2 => by rw [hm0 a h1 h2]; rfl, fun a h1 h2 ⟨r, hr', hr1, hr2⟩ => ?_⟩
+    simp only [image, Link.Linked.toImage, hh, hr] at hr'
+    split at hr'
+    · cases hr'
+    · simp only [List.mem_singleton] at hr'
+      subst hr'
+      simp [sp] at h1 h2 hr1 hr2
+      omega
+  have ho : OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      (.next (storeNext s)) [.write (sp 0x403000 0x403008)] := by
+    rw [he]
+    unfold Executable.step
+    rw [hpc, hat]
+    simp only [Directives.interp, Directive.interp, Instr.interp, storeI, Operation.interp, Operand.interp,
+      RegOrMem.interp, MachineData.set, MachineData.store, MachineData.linear, AddrExpr.interp,
+      ConstExpr.interp!, Kraken.Labels.label!_of_label? hl]
+    refine OutA.execOk ?_ ?_
+    · show X64.Image.canExec _ _
+      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      decide
+    rw [vol_load_addr, require_access_eq' _ _ _ (by decide)]
+    refine .writeOk hw ?_
+    simp only [show Width.W64.bytes = 8 from rfl, Proof.Emit.loadInt_some hrb]
+    exact .done _
+  have hbytes : ∀ a, 0x403000 ≤ a → a < 0x403008 → byte (storeNext s).data.dmem a =
+      (Proof.Emit.bytesOf 0x1122334455667788#64)[a - 0x403000]? := by
+    intro a h1 h2
+    simp only [storeNext, hrax]
+    rw [Proof.Emit.byte_storeInt8 _ 0x403000 _ (by decide) a, ite_eq_left_of_eq_true _ _ (eq_true ⟨h1, h2⟩)]
+  have hn : loadLE (storeNext s).data.dmem 0x403000 8 = some 0x1122334455667788 := by
+    simp (disch := decide) only [loadLE, hbytes]
+    decide
+  refine ⟨storeNext s, Step.vol (k := ⟨true, 8⟩) hni hf hk ho ⟨rfl, rfl⟩ hn, ?_⟩
+  simp (disch := decide) only [List.range, List.range.loop, List.map_cons, List.map_nil, hbytes]
+  decide
 
 end VerifiedCC.Target.OpenVolTests
