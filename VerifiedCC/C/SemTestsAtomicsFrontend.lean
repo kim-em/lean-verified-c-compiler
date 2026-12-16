@@ -64,6 +64,10 @@ its operands), with whether the semantics has an access for the object
   macros, from the target (`Target.isLockFree`);
 * `frontend_runtime_order_dropped`: a non-constant order selected as
   `seq_cst` is not evaluated (a frontend gap);
+* `frontend_cas_weak_dropped`: a non-constant `weak` argument without
+  side effects is not evaluated (a frontend gap);
+* `frontend_sync_cas_literal`: `__sync_*_compare_and_swap`'s compound
+  literal is the compare-exchange's `expected`, and the value read back;
 * `frontend_buffer_sequencing`: a generic builtin's buffer argument is
   unsequenced with its atomic node;
 * `frontend_buffer_forms`: GCC's buffer forms share the by-value nodes,
@@ -373,6 +377,12 @@ theorem frontend_layout : True := by
         "_Alignof(_Atomic struct {char c[3];}) == 1 && sizeof(_Atomic struct {char c[3];}) == 3 && " ++
         "_Alignof(_Atomic(char *)) == 8 && _Alignof(_Atomic double) == 8 && " ++
         "_Alignof(_Atomic long double) == 16, \"\"); return 0; }")) []
+    -- An atomic structure type formed before the structure is complete
+    -- keeps the structure's alignment, as GCC does (also when written
+    -- again after the completion): 8 bytes, aligned to 4.
+    expectOk (atomicsOf ("struct S; typedef _Atomic struct S A; struct S { int a, b; }; int f(void) { " ++
+        "_Static_assert(sizeof(A) == 8 && _Alignof(A) == 4 && _Alignof(_Atomic struct S) == 4, \"\"); " ++
+        "return 0; }")) []
   trivial
 
 /-- The lock-freedom macros the frontend predefines for the target: `2`
@@ -549,6 +559,64 @@ theorem frontend_runtime_order_dropped : True := by
         "rmw(deref(__atomic_tmp.0), 0))"]
     expectOk (shapesOf "_Atomic int y; int f(int p) { __c11_atomic_fetch_add(&y, ++p, p); return 0; }")
       ["rmw(deref(addrOf(y)), _(p))"]
+  trivial
+
+/-- As `shape`, with a compare-exchange's operands, weak flag and orders,
+and a compound literal's object and number of steps. -/
+partial def casShape (e : Ast.Expr) : String :=
+  match e.node with
+  | .conv _ e' _ _ => casShape e'
+  | .comma l r => s!"comma({casShape l}, {casShape r})"
+  | .atomicCompareExchange o x d w sc fl =>
+      s!"cas({casShape o}, {casShape x}, {casShape d}, {w}, {ordStr sc}, {ordStr fl})"
+  | .compoundLit x st => s!"lit {x} {st.size}"
+  | _ => shape e
+
+/-- The `casShape`s of the expression statements of `f`. -/
+def casShapesOf (src : String) : Except String (List String) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      .ok (ss.toList.filterMap fun | .expr e => some (casShape e) | _ => none)
+    | _ => .error "no function f with a block body"
+
+/-- **`__sync_*_compare_and_swap` through its compound literal.** The
+expected value is a compound literal (`__atomic_val.N`, one store of
+`0`), which is the compare-exchange's `expected` lvalue itself, and
+`__sync_val_compare_and_swap` yields a read of that object after the
+operation. So the compound-literal rules (`Red.litStart` to
+`Red.litDone`) make the object and give its designator to the node,
+and a failing exchange writes the old value into it
+(`SemTestsAtomics.cas_failure`, `Mem.CasWriteBack`), which the comma's
+right operand reads: with `x == 2`, `__sync_val_compare_and_swap(&x, 0,
+1)` leaves `x` alone and yields 2, as GCC's builtin returns the old
+value. -/
+theorem frontend_sync_cas_literal : True := by
+  run_tac do
+    expectOk (casShapesOf ("int x; int f(void) { __sync_val_compare_and_swap(&x, 0, 1); " ++
+        "__sync_bool_compare_and_swap(&x, 0, 1); return 0; }"))
+      ["comma(cas(deref(addrOf(x)), lit __atomic_val.0 1, 1, false, seq_cst, seq_cst), __atomic_val.0)",
+       "cas(deref(addrOf(x)), lit __atomic_val.1 1, 1, false, seq_cst, seq_cst)"]
+  trivial
+
+/-- **Frontend gap: a non-constant `weak` argument is dropped.** The
+pinned frontend makes a compare-exchange with a non-constant `weak`
+argument strong (`false`, which C allows: a weak one may behave as a
+strong one, 7.17.7.4p5), and evaluates the argument only if it has side
+effects. A plain read is dropped: in `__atomic_compare_exchange_n(&x,
+&e, w++, w, 5, 5)` the read of `w` is gone, so the unsequenced read and
+write of `w` that make the call undefined (6.5p2) are not seen, and the
+semantics gives the node a defined step. A side-effecting `weak`
+argument (`w++`) is evaluated, into the sequence before the node
+(kim-em/lean-c-frontend#158; as the dropped order of
+kim-em/lean-c-frontend#152, `frontend_runtime_order_dropped`). -/
+theorem frontend_cas_weak_dropped : True := by
+  run_tac do
+    expectOk (shapesOf ("int x, w; int f(void) { int e = 0; __atomic_compare_exchange_n(&x, &e, w++, w, 5, 5); " ++
+        "__atomic_compare_exchange_n(&x, &e, 1, w++, 5, 5); return 0; }"))
+      ["_(deref(addrOf(x)), deref(addrOf(e)), _(w))",
+       "comma(_(_(comma(_(w), 0), comma(assign(__atomic_tmp.1, addrOf(e)), 0)), comma(assign(__atomic_tmp.0, addrOf(x)), 0)), _(deref(__atomic_tmp.0), deref(__atomic_tmp.1), 1))"]
   trivial
 
 /-- With a constant order, the typed-buffer form of a generic builtin is

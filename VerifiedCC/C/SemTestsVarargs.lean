@@ -529,8 +529,14 @@ theorem ok_atomic_ptr (v : Val) :
   · rcases h with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
   · cases h
   · cases h
-  all_goals
-    cases h₁; cases h₂
+  · cases h₁; cases h₂
+    cases h with
+    | aligned ht ha => rcases ht with h | ⟨_, h⟩ <;> cases h <;> exact ha rfl
+    | pointer h => cases h with
+      | aligned ht _ => rcases ht with h | ⟨_, h⟩ <;> cases h
+      | atomic h => cases h with
+        | aligned ht _ => rcases ht with h | ⟨_, h⟩ <;> cases h
+  · cases h₁; cases h₂
     cases h with
     | aligned ht ha => rcases ht with h | ⟨_, h⟩ <;> cases h <;> exact ha rfl
     | pointer h => cases h with
@@ -561,6 +567,15 @@ read as `double _Complex *`, which `tyCompatIn` relates to nothing. -/
 theorem ok_complex_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.complex .double) {} none)) 0 (.pointer (.mk (.complex .double) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .complex)⟩)))
+
+/-- **And pointers to atomic versions of those:** `(_Atomic(double
+_Complex) *)0` passed and read as itself agrees: `tyCompatIn` compares
+atomic types by their bases, which for a complex base it relates to
+nothing, so `VaInexact` looks through `_Atomic` to the base. -/
+theorem ok_atomic_complex_ptr (v : Val) :
+    VaArgOK L 0 (.pointer (.mk (.atomic (.complex .double) 16 16) {} none)) 0
+      (.pointer (.mk (.atomic (.complex .double) 16 16) {} none)) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.atomic .complex))⟩)))
 
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 

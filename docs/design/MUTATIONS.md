@@ -3504,7 +3504,7 @@ or premise, each killed by a definitions-only test in
 `VerifiedCC/C/SemTestsAtomics.lean`. The runs measured only the named
 test; whether the compiler's proofs also reject a mutant is not measured
 (the intake refuses atomics, so the proofs only rule the atomic steps
-out). Run once each (`-j 8`): all 88 killed in their named tests
+out). Run once each (`-j 8`): all 90 killed in their named tests
 (`atom-same-int` was first rejected in the helper `same_int_ne`, before
 its named test `cas_failure`; it now names `same_int_ne`). The second
 batch (`atom-casfail-order` with its new text, `atom-casfail-store`,
@@ -3570,8 +3570,10 @@ text changed), and the seventeenth, after #161's varargs
 with #161's `va-entry-gp`, `va-callout-layout`, `va-internal-variadic`
 and `va-internalvol-variadic`, whose texts now read
 `incoming.ty.nonAtomic`), and the eighteenth (`atom-vainexact-atomic`,
-which replaces #161's `va-inexact-atomic`: `VaInexact` no longer covers
-atomic types, which `tyCompatIn` now compares); each batch was run once on its own.
+which replaces #161's `va-inexact-atomic`: `VaInexact` covers an atomic
+type only through its base, as `tyCompatIn` now compares atomic types),
+and the nineteenth (`atom-vainexact-atomic-base`, `atom-volstore-mem`,
+with `atom-vainexact-atomic`, whose text changed); each batch was run once on its own.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3662,4 +3664,6 @@ atomic types, which `tyCompatIn` now compares); each batch was run once on its o
 | `atom-va-fixed-nonatomic` | C/Step | CallStep.internalVa: vaFixed of the atomic parameter type | C/SemTestsVarargs `call_va_frame` | not measured |
 | `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_double_out` | not measured |
 | `atom-vacallout-fixed-nonatomic` | C/Step | VaCallOut: vaFixed of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_not_out` | not measured |
-| `atom-vainexact-atomic` | C/Varargs | VaInexact: atomic types covered again | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
+| `atom-vainexact-atomic` | C/Varargs | VaInexact: every atomic type covered, whatever its base | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
+| `atom-vainexact-atomic-base` | C/Varargs | VaInexact: an atomic type with an inexact base not covered | C/SemTestsVarargs `ok_atomic_complex_ptr` | not measured |
+| `atom-volstore-mem` | C/Step | AtomicVolStep.store: the memory before the write kept | C/SemTestsAtomics `atomic_vol_store` | not measured |

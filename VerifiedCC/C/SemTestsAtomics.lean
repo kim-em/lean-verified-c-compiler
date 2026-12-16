@@ -1224,15 +1224,21 @@ theorem atomic_vol_load :
     (.known rfl rfl rfl) (.int rfl)
 
 /-- A volatile atomic store: the atomic access and the volatile write
-event, with the stored value, in one step. -/
+event, with the stored value, in one step, after which the object holds
+the value. -/
 theorem atomic_vol_store :
     ∃ m', AtomicVolStep SemTestsVolatile.L actA
       (.op (.atomicStore (lv vaIntTy) vE .seqCst) voidTy [.loc (.blk 0 4) [], .val (.int 5) []])
-      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) (.vol true 20 (.mk 32 5)) (.val .void []) m' :=
-  ⟨_, .store (b := 0) (off := 4) (base := 16) rfl
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) (.vol true 20 (.mk 32 5)) (.val .void []) m' ∧
+      ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 5, .int 0, .int 0, .int 0] := by
+  refine ⟨_, .store (b := 0) (off := 4) (base := 16) rfl
     (.store (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_right _)
       (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl rfl rfl))
-    (.known rfl rfl rfl) (.int rfl)⟩
+    (.known rfl rfl rfl) (.int rfl), ?_⟩
+  intro blk' h
+  simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
+  subst h
+  decide
 
 /-- **A volatile atomic load is not a silent step:** `Step.atomic` asks
 an operation that is not a volatile load or store (`AtomicVolRedex`), so

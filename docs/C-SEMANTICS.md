@@ -2802,7 +2802,9 @@ undefined or indeterminate, as GCC does on x86-64):
   `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`; pointers to
   atomic types are compared, as `tyCompatIn` relates `_Atomic T` to
   `_Atomic U` for compatible `T` and `U`, so `_Atomic int *` read as
-  `int *` is undefined, `ok_atomic_ptr`): the semantics
+  `int *` is undefined, `ok_atomic_ptr`, unless the base is one of
+  these, `_Atomic(double _Complex) *` read as itself,
+  `ok_atomic_complex_ptr`): the semantics
   never relates an enumerated type to its compatible integer type
   (`tyCompatIn`; 6.7.2.2p4 makes them compatible), and it compares union
   members in order, though 6.2.7p1
@@ -3444,7 +3446,12 @@ a temporary. *Frontend gap:* the pinned frontend drops a plain read, so
 the read of `p` in `__c11_atomic_fetch_add(&y, ++p, p)` is not there, and
 the unsequenced read and write that make the C17 call undefined (6.5p2)
 are not seen (kim-em/lean-c-frontend#152,
-`frontend_runtime_order_dropped`). On a fetch of
+`frontend_runtime_order_dropped`). The same holds of a non-constant
+`weak` argument of a compare-exchange: the frontend makes the operation
+strong (which C allows, 7.17.7.4p5) and evaluates the argument only if
+it has side effects, so in `__atomic_compare_exchange_n(&x, &e, w++, w,
+5, 5)` the read of `w` is gone and the call's undefined behaviour
+(6.5p2) is not seen (kim-em/lean-c-frontend#158, `frontend_cas_weak_dropped`). On a fetch of
 an object that is not lock-free it makes a compare-exchange loop of
 `libatomic` calls in a statement expression, which the semantics
 evaluates as any other (`frontend_init_and_loops`). The rules check the same
@@ -3713,9 +3720,14 @@ defines as a statement expression that evaluates its operand into a
 temporary and yields it, evaluating `i++` once (`frontend_wrapped`).
 The semantics has rules for both constructs (*Compound literals and
 statement expressions*), so these forms are evaluated through them;
-the intake refuses both, as it does atomics. No test here runs one of
-these forms through to its atomic node: the combination is that of the
-two sets of rules, each tested on its own. The `__atomic_*_n`, `__c11_atomic_*`, the other `__sync_*`
+the intake refuses both, as it does atomics. In
+`__sync_val_compare_and_swap(&x, 0, 1)` the compound literal is the
+node's `expected` lvalue itself and the result a read of its object
+after the node (`frontend_sync_cas_literal`), so a failing exchange's
+write-back (`cas_failure`) is what it yields: with `x == 2`, 2, and `x`
+unchanged, as GCC's builtin returns the old value. No test runs the
+whole sequence of steps; it is that of the two sets of rules, each
+tested on its own. The `__atomic_*_n`, `__c11_atomic_*`, the other `__sync_*`
 builtins, and the generic `__atomic_load` and friends written directly,
 reach the rules. *Frontend gap:* `__atomic_test_and_set` and
 `__atomic_clear` access an object of another type (a `volatile _Atomic

@@ -307,8 +307,9 @@ def isCharPtr : CType → Bool
   | _ => false
 
 /-- `VaInexact L u t`: the type `t`, as unit `u` writes it, names, at
-any depth (through pointers, arrays, function types and the members of
-the structures and unions of `u`'s table), a type whose compatibility
+any depth (through pointers, arrays, function types, the bases of
+atomic types, which `tyCompatIn` compares by their bases, and the
+members of the structures and unions of `u`'s table), a type whose compatibility
 across units `tyCompatIn` decides more strictly than C11 6.2.7p1: an
 enumerated type (never related to its compatible integer type, though
 6.7.2.2p4 makes them compatible: `enum E *` and `unsigned *`), a union (whose members are
@@ -326,6 +327,7 @@ data[]` and `char data[1]` as last members are compatible,
 inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | enum {e} : VaInexact L u (.enum e)
   | complex {k} : VaInexact L u (.complex k)
+  | atomic {t s a} : VaInexact L u t → VaInexact L u (.atomic t s a)
   | union {c cs} : (L.comps u)[c]? = some cs → cs.isUnion = true → VaInexact L u (.composite c)
   | vla {q n} : (n = .unspecified ∨ ∃ x, n = .variable x) → VaInexact L u (.array q n)
   | aligned {t q} : (t = .pointer q ∨ ∃ n, t = .array q n) → q.quals.align ≠ 0 → VaInexact L u t
