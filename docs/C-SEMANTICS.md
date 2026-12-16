@@ -2118,8 +2118,9 @@ checked for compatibility (*Type compatibility*).
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice.intake`): the elaborated unit without
   the definitions of system headers with internal linkage that nothing
-  else in the unit refers to and that are not `__attribute__((used))`,
-  which GCC emits all the same (`Slice.prune`; lean-c-frontend's
+  else in the unit refers to and that have no symbol attribute (a `used`
+  one, which GCC emits all the same, or one in a `section`, which may be
+  reached through it, is kept, and refused: `Slice.prune`; lean-c-frontend's
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.

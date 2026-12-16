@@ -397,8 +397,9 @@ theorem user_static_checked :
   decide +kernel
 
 /-- An unused helper and an unused static object of a system header with
-`__attribute__((used))` (issue #132's follow-up): GCC emits both, so
-`prune` keeps them, and the slice checks them (their types and their
+`__attribute__((used))` (issue #132's follow-up), or the object in a
+`section`: GCC emits them, and a section may reach them, so `prune` keeps
+them, and the slice checks them (their types and their
 attribute are outside it) rather than the object leaving them out. -/
 theorem used_attr_helper_kept :
     idsOf (intake sysM (unit #[{ helper with attrs := { used := true } }, mkFn "f" "t.c" .external [] #[] ret0])).2 =
@@ -411,6 +412,8 @@ private def usedObj : GlobalVar :=
 
 theorem used_attr_object_kept :
     (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with globals := #[usedObj] }).1.globals.size = 1 ∧
+    (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
+      globals := #[{ usedObj with attrs := { sectionName := some ".init_array" } }] }).1.globals.size = 1 ∧
     (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
       globals := #[{ usedObj with attrs := {} }] }).1.globals.size = 0 := by
   decide +kernel

@@ -1353,20 +1353,20 @@ def globalRefs (g : GlobalVar) : List String :=
     | none => []
 
 /-- The candidates of `prune`: definitions without external linkage from
-a system header (`sys` holds of its file), without `__attribute__((used))`.
-GCC emits a `used` definition whether or not the unit refers to it (code
-outside C, an `asm` statement say, may), so it is kept, and the slice then
-checks it (it refuses its attribute, `checkAttrs`) rather than leaving it
-out of the object silently (issue #132's follow-up, Codex's first review
-of PR #135). Of the attributes the frontend keeps, only `used` makes GCC
-emit an unreferenced definition at every optimisation level; it refuses
-`constructor` and `destructor`, and ignores `retain`, which alone does not
-make GCC emit one. -/
+a system header (`sys` holds of its file), without symbol attributes.
+An attribute can make an unreferenced definition part of the program:
+GCC emits a `used` one whether or not the unit refers to it (code outside
+C, an `asm` statement say, may), and one in a `section` (`.init_array`,
+say) is reached through the section, not a symbol. So a definition with
+any symbol attribute is kept, and the slice then checks it (it refuses
+the attribute, `checkAttrs`) rather than leaving it out of the object
+silently (issue #132's follow-up, Codex's first and second reviews of
+PR #135). The frontend refuses `constructor` and `destructor` itself. -/
 def funPrunable (sys : String → Bool) (f : FunctionDecl) : Bool :=
-  f.body.isSome && f.linkage != .external && sys f.loc.file && !f.attrs.used
+  f.body.isSome && f.linkage != .external && sys f.loc.file && f.attrs == {}
 
 def globalPrunable (sys : String → Bool) (g : GlobalVar) : Bool :=
-  g.status != .declaration && g.linkage != .external && sys g.loc.file && !g.attrs.used
+  g.status != .declaration && g.linkage != .external && sys g.loc.file && g.attrs == {}
 
 /-- The symbols of the candidates `cs` (symbol and references) reachable
 from the references `refs`. -/

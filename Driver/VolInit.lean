@@ -44,8 +44,11 @@ open CFrontend CFrontend.Ast CFrontend.Syntax Driver.BoolInit
 
 /-- The position of the first designator among the tokens `ts` (starting
 after a `{`, `,` or other token `prev`): a `[` or `.` after a `{` or a
-`,`. In C nothing else starts so (an expression, in a parenthesis or not,
-starts with neither), so no bracket depth is kept. One pass. -/
+`,`. This is a conservative token scan, not exact designator
+recognition: in C17 no expression starts so, but any such token is
+taken for one, so a C23 attribute in a member declaration inside the
+initialiser (`sizeof(struct { [[deprecated]] int x; })`) is refused
+too. No bracket depth is kept. One pass. -/
 def designatorAt : List Token → TokKind → Option SrcPos
   | [], _ => none
   | t :: ts, prev =>

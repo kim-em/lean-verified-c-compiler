@@ -1982,6 +1982,27 @@ def volHeaderIntake (usesHelper : Bool) (attr : String := "") : IO String := do
   finally
     IO.FS.removeDirAll d
 
+/-- The intake's refusal ids for a unit that includes a header marked as
+a system header with the text `hdr` and whose `main` returns 0. -/
+def headerIntakeIds (hdr : String) : IO (List String) := do
+  let d ← scratchDir "hdri"
+  try
+    IO.FS.writeFile (d ++ "/h.h") s!"#pragma GCC system_header\n{hdr}\n"
+    IO.FS.writeFile (d ++ "/m.c") "#include \"h.h\"\nint main(void) { return 0; }\n"
+    match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
+    | .ok _ => return []
+    | .error e => return ["slice.attribute", "slice.type"].filter fun i => e.contains s!"[{i}]"
+  finally
+    IO.FS.removeDirAll d
+
+/-- An unused static object of a system header, from C source (Codex's
+second review of PR #135): with `__attribute__((used))` it is kept by
+`Slice.prune` and refused for its attribute; without, it is pruned. -/
+theorem vol_header_used_object : True := by
+  run_tac do expectEq (← headerIntakeIds "static int vo __attribute__((used));") ["slice.attribute"]
+  run_tac do expectEq (← headerIntakeIds "static int vo;") []
+  trivial
+
 /-- Issue #132 (Codex's first review of PR #131): the designator check
 is made of the unit without the unused definitions of system headers
 (`Slice.prune`), so an unused helper in a system header does not refuse
@@ -1993,4 +2014,7 @@ theorem vol_designators_pruned : True := by
   -- `used`: GCC emits the helper unreferenced, so `Slice.prune` keeps it
   -- and it is checked (Codex's first review of PR #135).
   run_tac do expectEq (← volHeaderIntake false "__attribute__((used)) ") "designator"
+  -- `section`: the helper may be reached through its section (Codex's
+  -- second review of PR #135), so it is kept and checked too.
+  run_tac do expectEq (← volHeaderIntake false "__attribute__((section(\".text.vh\"))) ") "designator"
   trivial
