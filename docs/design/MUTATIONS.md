@@ -3029,9 +3029,12 @@ premise of `Step.callInUB` are gone, and with them the mutations
 older mutations whose tests changed: `c-r2-knr-entry`, `flt-fltout-args`,
 `flt-fltout-ret`, `flt-fltout-pass`, `flt-fltout-void`, `flt-fltout-nc`,
 `flt-readable-flt`, `flt-readable-len`, `flt-callub-out`,
-`fcabi-readable-flt`): all killed in their named tests.
+`fcabi-readable-flt`): all killed in their named tests. Codex's first
+review of PR #185 added `fknr-consflt-never`, killed by the
+constructive binding `knr_float_param_bind`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `fknr-consflt-unconverted` | C/Step | BindParams.consFlt: the promoted `double` argument stored unconverted | C/SemTestsFloat `bindParams_knr_float` | not measured |
 | `fknr-consflt-any` | C/Step | BindParams.consFlt: the parameter holds any value, not a permitted rounding | C/SemTestsFloat `bindParams_knr_float` | not measured |
+| `fknr-consflt-never` | C/Step | BindParams.consFlt: only between equal floating types, so never for a K&R `float` parameter | C/SemTestsVolatile `knr_float_param_bind` | not measured |

@@ -6546,6 +6546,12 @@ MUTATIONS += [
          hunks=[("      fltFmt L.target fk₁ = some f₁ → fltFmt L.target fk₂ = some f₂ → FltConv f₁ f₂ v v' →",
                  "      fltFmt L.target fk₁ = some f₁ → fltFmt L.target fk₂ = some f₂ → True →")],
          test=(C_TESTS_FLT, "bindParams_knr_float")),
+    dict(id="fknr-consflt-never",
+         what="BindParams.consFlt: never applies (only between equal floating types), so a K&R float parameter cannot be bound",
+         file=C_STEP,
+         hunks=[("      p.incoming.ty = .float fk₁ → p.var.type.ty = .float fk₂ → fk₁ ≠ fk₂ →",
+                 "      p.incoming.ty = .float fk₁ → p.var.type.ty = .float fk₂ → fk₁ = fk₂ →")],
+         test=("VerifiedCC/C/SemTestsVolatile.lean", "knr_float_param_bind")),
 ]
 
 C_VOLRMW = "VerifiedCCSpec/C/VolRMW.lean"

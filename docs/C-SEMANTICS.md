@@ -989,10 +989,15 @@ so they are stuck, not undefined. A call of a
 definition of the units through an incompatible type stays undefined
 whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
 6.5.2.2p9; `not_fltCallOut_unit`). A K&R definition with a `float`
-parameter, called by the units or the environment, receives its
-argument promoted to `double` (6.5.2.2p6) and converts it on entry as
-if by assignment (6.9.1p10, 6.3.1.5): any rounding the C view permits
-(`BindParams.consFlt`, `bindParams_knr_float`, `callIn_knr_float`). Compound assignment and
+parameter, called by the units or the environment, receives a `double`
+(promoted by a call without a prototype, 6.5.2.2p6, or converted to the
+`double` of a compatible prototype such as `int g(double)`, 6.5.2.2p7,
+6.7.6.3p15) and converts it on entry as if by assignment (6.9.1p10,
+6.3.1.5): any rounding the C view permits (`BindParams.consFlt`;
+`bindParams_knr_float`, `knr_float_param_bind`: `16777217.0` is bound as
+`16777216.0f`; `callIn_knr_float`, `knr_float_callIn`). The parameter's
+`fenvAccess` flag is ignored, as for every floating operation (the
+intake refuses such a parameter, `slice.fenv`). Compound assignment and
 `++`/`--` with a floating computation type have their own section
 (*Floating compound assignment and `++`/`--`*). `#pragma STDC FENV_ACCESS` is not supported, so the
 `<fenv.h>` functions that set a control mode or test a status flag are

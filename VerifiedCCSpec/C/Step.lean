@@ -482,11 +482,16 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
       BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
   /-- As `cons`, for a parameter whose declared floating type is not the
   floating type its argument is passed as: a K&R `float` parameter, whose
-  argument is promoted to `double` (6.5.2.2p6). The argument is converted
-  as if by assignment (6.9.1p10, 6.5.16.1p2, 6.3.1.5): any result the C
-  view permits (`FltConv`, rounding to nearest). `cons` stores the
-  unconverted value, which a `float` object cannot hold (`Mem.encode`),
-  so it never applies to such a parameter. -/
+  argument is a `double` (promoted by a call without a prototype,
+  6.5.2.2p6, or converted to the `double` of a compatible prototype,
+  6.5.2.2p7, 6.7.6.3p15). The argument is converted as if by assignment
+  (6.9.1p10, 6.5.16.1p2, 6.3.1.5): any result the C view permits
+  (`FltConv`, rounding to nearest). `cons` stores the unconverted value,
+  which a `float` object cannot hold (`Mem.encode`), so it never applies
+  to such a parameter. The parameter's `fenvAccess` flag is ignored, as
+  for every floating operation: a conversion in the scope of `#pragma
+  STDC FENV_ACCESS ON` is refused by the intake (`slice.fenv`), and the
+  dialect has the default environment (docs/PROFILE.md). -/
   | consFlt {a m p ps v vs n c al m₂ a' m' bs fk₁ fk₂ f₁ f₂ v'} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) →
       (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
@@ -589,7 +594,8 @@ undefined for `int g(int)` (6.5.2.2p9). A `float` or `double` argument
 or result of the environment's function has an ABI value (`ToAbi`,
 `OfAbi`): such a call is `CallStep.external`'s; a call of a definition
 of the units, a K&R `float` parameter included (`BindParams.consFlt`),
-is `CallStep.internal`'s. -/
+is `CallStep.internal`'s, or `CallStep.internalVol`'s for a definition
+with a volatile parameter, or undefined (`Step.callUB`). -/
 def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
