@@ -2893,6 +2893,9 @@ not look at other declarations).
 | `la-inline-noreturn` | C/LinkAttrs | ResolveOK.inlineNoreturn: an inline-only definition may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_refused` | not measured |
 | `la-inline-noreturn-alias` | C/LinkAttrs | ResolveOK.inlineNoreturn: the alias target of an inline-only definition's function may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_alias_refused` | not measured |
 | `la-inline-noreturn-sibling` | C/LinkAttrs | ResolveOK.inlineNoreturn: another alias of an inline-only definition's alias target may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_sibling_refused` | not measured |
+| `la-inline-noreturn-static` | C/LinkAttrs | ResolveOK.inlineNoreturn: a static namesake of the resolved function counts | C/SemTestsLinkAttrs `inline_noreturn_static_namesake` | not measured |
+| `la-null-fun-deref` | C/LinkAttrs | nullInitOK: the decay of *f is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
+| `la-bound-defined` | C/LinkAttrs | Linked.boundRef: a bound name that a unit defines is the linker's bound | C/SemTestsLinkAttrs `bound_defined_not_ref` | not measured |
 | `la-null-addr-deref` | C/LinkAttrs | nullInitOK: &* of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-null-conv-ptr` | C/LinkAttrs | nullInitOK: a pointer-to-pointer conversion of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
 | `la-null-conv-cast` | C/LinkAttrs | nullInitOK: a same-type cast of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |

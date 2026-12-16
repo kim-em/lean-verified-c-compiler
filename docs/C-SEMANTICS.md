@@ -4614,7 +4614,9 @@ meets.
   whose same-type cast the frontend gives as `.cast`, `Conv.castPtr`;
   `void *q = &w;`, `pointerToPointer`), which keeps the null pointer
   (6.3.2.3p4), or as `&*` of one of those (`int *p = &*&w;`, which is
-  `&w`, 6.5.3.2p3) (`ResolveOK.nullTyped`, `nullInitOK`;
+  `&w`, 6.5.3.2p3), or as the decay of `*` of one of those
+  (`int (*p)(void) = *f;`: `*f` is the function designator again,
+  6.5.3.2p4) (`ResolveOK.nullTyped`, `nullInitOK`;
   `null_typed_refused`, `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`,
   `frontend_weak_null`). The startup memory comes from the flattened
   initialiser, the same `.addr "w" 0` for each of these, which boots
@@ -4768,7 +4770,9 @@ resolution drops them.
   bounds of a section of the units, by an external identifier, is refused (`ResolveOK.noBounds`,
   `Linked.boundRef`, `section_bounds_refused`; a `static` spelled
   `__start_S` by an assembler name is the unit's own object,
-  `bound_static_not_ref`), in code or in a typed static initialiser
+  `bound_static_not_ref`; so is a definition of that name in any unit,
+  `int __start_S = 7;`, for which GNU ld makes no bound,
+  `bound_defined_not_ref`), in code or in a typed static initialiser
   (`typed_bounds_refused`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
   definitions only, since a declaration puts nothing in the section; a
@@ -4820,8 +4824,10 @@ the function uses the inline definition or the external definition".
   unreferenced is refused, so `Linked.WF` still compares the other units'
   declarations with it (6.2.7p2; `inline_env_decl_refused`,
   `inline_env_weak_refused`). When its unit calls it directly, every
-  choice is refused anyway (`inlineExt`, below and *Known
-  imprecisions*), even if a call in another unit keeps it a symbol; when
+  choice is refused anyway, including the one that calls the external
+  definition at every call (`inlineExt`, below and *Known
+  imprecisions*), even if a call in another unit keeps it a symbol:
+  the block checks give no fallback to the external call there; when
   it is named but not called directly there (`int (*p)(void) = f;`,
   `addr_only_not_called`), no call can use the copy.
 * Every choice that meets `ResolveOK` is a resolution, so the semantics
@@ -4830,7 +4836,9 @@ the function uses the inline definition or the external definition".
   is `typedKept`, below: a choice of the copy that takes away the block
   a typed initialiser needs, or the block of an environment's external
 definition that nothing else names (`extKept`), is refused (**model
-restriction**). The
+restriction**). An environment's external definition of a function that
+its unit calls directly is a different case: `inlineExt` refuses every
+choice, so these checks leave no choice that calls it. The
   external definition is the one the program has anywhere: another
   unit's, or the environment's (6.7.4p7, 6.9p5).
 * Only direct calls may use the copy (**model restriction**: 6.7.4p7
@@ -4981,9 +4989,11 @@ merge, and the intake refuses inline-only definitions.
 An inline-only definition declared `_Noreturn` is refused, and so is
 one whose external function any unit declares `_Noreturn`, directly or
 as the target of the alias that defines it (`int sq(void)
-__attribute__((alias("g")))` with `_Noreturn int g(void)`; the target's
-declarations of any linkage count, conservatively)
-(`ResolveOK.inlineNoreturn`, `inline_noreturn_refused`,
+__attribute__((alias("g")))` with `_Noreturn int g(void)`; only external
+declarations count, since a kept alias's target is external, `AliasOK`,
+and a `static` namesake elsewhere is another function, 6.2.2p3,
+`inline_noreturn_static_namesake`)
+(`ResolveOK.inlineNoreturn`, `Linked.inlineSameFn`, `inline_noreturn_refused`,
 `inline_noreturn_other_refused`, `inline_noreturn_alias_refused`), and so
 is one whose function another alias of the same target declares
 `_Noreturn` (`int sq(void)` and `_Noreturn int g(void)`, both aliases of
@@ -5045,7 +5055,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias named `main` | `AliasOK` | `alias_main_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
-| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
+| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which no unit defines | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused`, `section_2d_const_refused` |
 | a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |
@@ -5069,7 +5079,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
 | a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
 | an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused`, `env_alias_kept_refused` |
-| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay, the weak function's decay, a pointer conversion of one of them, or `&*` of one of them | `nullTyped` | `null_typed_refused` |
+| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay, the weak function's decay, a pointer conversion, `&*`, or the decay of `*` of one of them | `nullTyped` | `null_typed_refused` |
 | an inline-only definition declared `_Noreturn`, or whose function (directly, through its alias target, or through another alias of that target) a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused`, `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused` |
 | a weak inline function definition, or a referenced weak inline declaration | `weakInline` | `weak_inline_refused`, `weak_inline_decl_refused` |
 | a called inline-only definition whose external definition is the environment's | `inlineExt` | `inline_foreign_refused` |

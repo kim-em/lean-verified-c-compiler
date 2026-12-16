@@ -224,6 +224,11 @@ theorem frontend_weak_null : True := by
     for v in ["p", "q", "r"] do
       check s!"converted &w ({v}): nullInitOK" ((glob? a v).any fun g => g.init.any fun i =>
         !(staticScalars i.typed).isEmpty && (staticScalars i.typed).all fun e => nullInitOK r e)
+    -- `*f` decays to the same null pointer.
+    let a ← parseOk (kE ++ " int f(void) __attribute__((weak)); int (*p)(void) = *f;")
+    let r := (linked [a]).refMap ⟨fun s => s == "f", fun _ => false, fun _ => false⟩ noInl 0 a
+    check "*f decay: nullInitOK" ((glob? a "p").any fun g => g.init.any fun i =>
+      !(staticScalars i.typed).isEmpty && (staticScalars i.typed).all fun e => nullInitOK r e)
     -- A weak function's decay is allowed, as `&f` is.
     let a ← parseOk (kE ++ " int f(void) __attribute__((weak)); int (*p)(void) = f;")
     let r := (linked [a]).refMap ⟨fun s => s == "f", fun _ => false, fun _ => false⟩ noInl 0 a

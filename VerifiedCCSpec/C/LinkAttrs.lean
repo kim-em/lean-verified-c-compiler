@@ -366,8 +366,9 @@ def inlineUsable (P : Program) (f : String) : Bool :=
 symbol: `&w`, the decay of an undefined weak function or array
 (`nullArr`), a conversion of one of those to a pointer type
 (`(int *)&w`, the frontend's same-type `.cast`; `void *q = &w`,
-`pointerToPointer`), which keeps the null pointer (6.3.2.3p4), or `&*`
-of one of those (`&*&w`, which is `&w`, 6.5.3.2p3). -/
+`pointerToPointer`), which keeps the null pointer (6.3.2.3p4), `&*` of one of those (`&*&w`, which is `&w`,
+6.5.3.2p3), or the decay of `*` of one of those (`*f`, the function
+designator again, 6.5.3.2p4). -/
 def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var (.global s)) _ _ _)) _ _ _ => r.null s
   | .mk (.conv .functionDecay (.mk (.var (.global s)) _ _ _) _ _) _ _ _ => r.null s
@@ -375,7 +376,18 @@ def nullInitOK (r : RefMap) : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer p _ _) _ _ _ => nullInitOK r p
   | .mk (.conv .cast p _ _) (.mk (.pointer _) _ _) _ _ => nullInitOK r p
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => nullInitOK r p
+  | .mk (.conv .functionDecay (.mk (.deref p _) _ _ _) _ _) _ _ _ => nullInitOK r p
   | _ => false
+
+/-- The declaration `g` is of the function that resolution makes of the
+inline-only definition `f`: of `f`'s symbol and linkage, or an external
+declaration that resolves to the same symbol (`aliasOf?`: the alias
+target `f` resolves to, another alias of it, or an alias of `f`; a kept
+alias's target is external, `AliasOK`, so a `static` namesake is
+another function, 6.2.2p3). -/
+def Linked.inlineSameFn (LE : LinkEnv) (L : Linked) (f g : FunctionDecl) : Bool :=
+  (g.symbol == f.symbol && g.linkage == f.linkage) ||
+    (g.linkage == .external && (L.aliasOf? LE g.symbol).getD g.symbol == (L.aliasOf? LE f.symbol).getD f.symbol)
 
 /-- The references' rewriting of unit `u`. -/
 def Linked.refMap (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : RefMap where
@@ -540,9 +552,10 @@ def boundSyms (Q : Program) : List String :=
 
 /-- `s` is, in unit `P`, an external identifier that names a bound the
 linker makes for a section of the units (a `static` of that spelling is
-the unit's own object). -/
+the unit's own object, and GNU ld makes no bound that a unit defines:
+the ordinary definition is the symbol). -/
 def Linked.boundRef (L : Linked) (P : Program) (s : String) : Bool :=
-  declLinkage P s == some .external && L.units.any fun Q => (boundSyms Q).contains s
+  declLinkage P s == some .external && !L.anyDef s && L.units.any fun Q => (boundSyms Q).contains s
 
 /-- A unit's body refers to `s` as its external identifier (not a
 `static` of that unit with the same name, another entity, 6.2.2). -/
@@ -759,23 +772,17 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   extKept : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) →
     (L.anyDef s = true ∨ L.usedExt s = true) → L.nullSym LE s = false → L.aliasOf? LE s = none →
     ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
-  /-- No unit declares an inline-only definition's function `_Noreturn`:
-  not the definition itself, no declaration of its external symbol (of
-  `f`'s linkage), no external declaration that resolution makes the same
-  function (`aliasOf?`: an alias of the same target, or an alias of
-  `f`), and no declaration of the alias target that `f` resolves to (of
-  any linkage, conservatively, since the target may be `static` in its
-  unit). The copy is an alternative
+  /-- No unit declares an inline-only definition's function `_Noreturn`
+  (`inlineSameFn`): not the definition itself, no declaration of its
+  external symbol, and no external declaration that resolution makes
+  the same function. The copy is an alternative
   definition of that function (6.7.4p7) under a fresh internal symbol,
   which no `_Noreturn` declaration names, so a call of it that returns
   would resume the caller (`Step.retInternal`) where 6.7.4p8 makes the
   return undefined (`Step.retNoreturnUB` is reached only through a
   `_Noreturn` declaration of the function called). -/
   inlineNoreturn : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
-    ∀ Q ∈ L.units, ∀ g ∈ Q.functions.toList,
-      ((g.symbol = f.symbol ∧ g.linkage = f.linkage) ∨
-        (g.linkage = .external ∧ (L.aliasOf? LE g.symbol).getD g.symbol = (L.aliasOf? LE f.symbol).getD f.symbol) ∨
-        L.aliasOf? LE f.symbol = some g.symbol) → g.noreturn = false
+    ∀ Q ∈ L.units, ∀ g ∈ Q.functions.toList, L.inlineSameFn LE f g = true → g.noreturn = false
   /-- An inline-only definition that its unit calls directly (only such a
   call may use the copy, `directlyCalled`) has an external
   definition in the units that prevails over the environment: the copy is

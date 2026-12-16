@@ -66,7 +66,8 @@ reject their mutations. The frontend-parsed tests are in
   `env_alias_kept_refused`, `null_typed_refused`, `main_asm_refused`,
   `weak_scalar_cast_not_null`, `static_inline_main_refused`, `null_tls_other_refused`,
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
-  `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`, `inline_unused_not_kept`,
+  `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
+  `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -626,16 +627,24 @@ theorem weak_fun_decay_typed_ok :
   decide
 
 /-- `int *p = (int *)&w;`, `void *q = &w;` and `int *r = &*&w;` for an
-undefined weak `w`: a conversion to a pointer type keeps the null
-pointer (6.3.2.3p4), and `&*E` is `E` (6.5.3.2p3), so all three are
-allowed (`nullInitOK`), as `&w` is. -/
+undefined weak `w`, and `int (*p)(void) = *f;` for an undefined weak `f`:
+a conversion to a pointer type keeps the null pointer (6.3.2.3p4), `&*E`
+is `E` (6.5.3.2p3), and `*f` is the function designator again
+(6.5.3.2p4), so all are allowed (`nullInitOK`), as `&w` is. -/
 theorem weak_conv_typed_ok :
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW])) castAddrW = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
       (.mk (.conv .pointerToPointer addrW false false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default)
       = true ∧
     nullInitOK (LNull.refMap (undefEnv "w") noInl 0 (unitOf #[wDecl] #[useW]))
-      (.mk (.addrOf (.mk (.deref addrW false) intTy .lvalue default)) ptrTy .rvalue default) = true := by
+      (.mk (.addrOf (.mk (.deref addrW false) intTy .lvalue default)) ptrTy .rvalue default) = true ∧
+    nullInitOK ((LOf [unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]]).refMap
+      (undefEnv "f") noInl 0 (unitOf #[] #[{ fd "f" .external .none none with type := mainTy, attrs := weakA }]))
+      (.mk (.conv .functionDecay (.mk (.deref (.mk (.conv .functionDecay
+          (.mk (.var (.global "f")) (.mk (.function mainTy) {} none) .lvalue default) false false)
+          (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) false)
+        (.mk (.function mainTy) {} none) .lvalue default) false false)
+        (.mk (.pointer (.mk (.function mainTy) {} none)) {} none) .rvalue default) = true := by
   decide
 
 /-- An undefined weak thread-local reference is refused (GCC does not
@@ -1082,7 +1091,7 @@ theorem inline_noreturn_refused :
     ¬ ∃ ch, (LOf [unitOf #[] #[{ sqInl with noreturn := true }, mainSq], U1]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _ List.mem_cons_self _
-    List.mem_cons_self (.inl ⟨rfl, rfl⟩)) (by decide)
+    List.mem_cons_self (of_decide_eq_true rfl)) (by decide)
 
 /-- An unused inline-only `sq` with no external definition anywhere
 (6.9p5 asks for none) does not fall under `extKept`: `sq` has no
@@ -1576,13 +1585,13 @@ theorem inline_noreturn_other_refused :
     ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ sqExt with noreturn := true }]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
-    (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self (.inl ⟨rfl, rfl⟩)) (by decide)
+    (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self (of_decide_eq_true rfl)) (by decide)
 
-/-- `int sq(void) __attribute__((alias("g")));` with `static _Noreturn int
-g(void)` in unit 1, against unit 0's inline-only `sq`. -/
+/-- `int sq(void) __attribute__((alias("g")));` with `_Noreturn int g(void)`
+in unit 1, against unit 0's inline-only `sq`. -/
 def UAliasNoret : Program :=
   unitOf #[] #[{ fd "sq" .external .external none with type := mainTy, attrs := { aliasOf := some "g" } },
-    { sqExt with symbol := "g", name := "g", linkage := .internal, noreturn := true }]
+    { sqExt with symbol := "g", name := "g", noreturn := true }]
 
 /-- **An inline-only definition whose external function is an alias of a
 `_Noreturn` function is refused**: resolution makes `sq` the target `g`,
@@ -1592,7 +1601,24 @@ theorem inline_noreturn_alias_refused :
   rintro ⟨ch, h⟩
   exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
     (List.mem_cons_of_mem _ List.mem_cons_self) _ (List.mem_cons_of_mem _ List.mem_cons_self)
-    (.inr (.inr (of_decide_eq_true rfl)))) (by decide)
+    (of_decide_eq_true rfl)) (by decide)
+
+/-- `int g(void) { return 4; }`. -/
+def gExt : FunctionDecl := { sqExt with symbol := "g", name := "g" }
+
+/-- `sq` an alias of a `g` that is not `_Noreturn` (unit 1), and an
+unrelated `static _Noreturn int g(void)` in unit 2. -/
+def LNamesake : Linked :=
+  LOf [U0, unitOf #[] #[UAliasNoret.functions[0]!, gExt],
+    unitOf #[] #[{ gExt with linkage := .internal, noreturn := true }]]
+
+/-- **An unrelated `static` namesake of the alias target does not count**
+(6.2.2p3: another function): the condition of `inlineNoreturn` does not
+hold of unit 2's `static _Noreturn g`. -/
+theorem inline_noreturn_static_namesake :
+    LNamesake.inlineSameFn LinkEnv.plain sqInl { gExt with linkage := .internal, noreturn := true } = false ∧
+      LNamesake.inlineSameFn LinkEnv.plain sqInl gExt = true := by
+  decide
 
 /-- `int sq(void)` and `_Noreturn int g(void)`, both aliases of
 `int t(void) { return 4; }` in unit 1, against unit 0's inline-only `sq`. -/
@@ -1609,7 +1635,7 @@ theorem inline_noreturn_sibling_refused :
   rintro ⟨ch, h⟩
   exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
     (List.mem_cons_of_mem _ List.mem_cons_self) _ (List.mem_cons_of_mem _ List.mem_cons_self)
-    (.inr (.inl ⟨rfl, of_decide_eq_true rfl⟩))) (by decide)
+    (of_decide_eq_true rfl)) (by decide)
 
 /-- `int c __attribute__((section("my_sec")));` and an object named
 `__start_my_sec` by an assembler name, `static` or not. -/
@@ -1617,12 +1643,25 @@ def boundUnit (l : Linkage) : Program :=
   unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } },
     { gv "x" l .definition with symbol := "__start_my_sec" }] #[]
 
+/-- The same with `x` an external declaration only. -/
+def boundDeclUnit : Program :=
+  unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } },
+    { gv "x" .external .declaration with symbol := "__start_my_sec" }] #[]
+
 /-- **A `static` spelled like a section bound is the unit's own
-object**, not the linker's bound (`Linked.boundRef`); an external one is
-the bound. -/
+object**, not the linker's bound (`Linked.boundRef`); an external
+declaration is the bound. -/
 theorem bound_static_not_ref :
     (LOf [boundUnit .internal]).boundRef (boundUnit .internal) "__start_my_sec" = false ∧
-      (LOf [boundUnit .external]).boundRef (boundUnit .external) "__start_my_sec" = true := by
+      (LOf [boundDeclUnit]).boundRef boundDeclUnit "__start_my_sec" = true := by
+  decide
+
+/-- **A bound name that a unit defines is that definition**
+(`int __start_my_sec = 7;`: GNU ld makes no bound then, and a reference
+reads 7), not the linker's bound, in the defining unit and in another. -/
+theorem bound_defined_not_ref :
+    (LOf [boundUnit .external]).boundRef (boundUnit .external) "__start_my_sec" = false ∧
+      (LOf [boundUnit .external, boundDeclUnit]).boundRef boundDeclUnit "__start_my_sec" = false := by
   decide
 
 /-- `const int x[2][2]` (the frontend puts `const` on the innermost
