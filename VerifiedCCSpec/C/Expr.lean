@@ -478,13 +478,17 @@ format has no rule). -/
   a whole structure or union from `p` (`Mem.commitAdd` by the size, as
   arithmetic of that size would): the member is one of that object, also
   at offset 0, so `&p->x - 1` cannot reach back into the object before
-  it (6.5.6p8). The member starts within its structure or union, or
-  at its end for a flexible array member (its offset is at most the
-  size, 6.7.2.1p15, p16, p18, as every table the frontend gives has it).
-  Only the start is checked: that the rest of the member lies in the
-  structure is the frontend's layout invariant, and an access of it is
-  bounded by the object (`Mem.Load`, `Mem.Store`). Whether the member may be accessed is decided by the
-  access. A member the table does not have (which the frontend never
+  it (6.5.6p8). This holds for a structure or union of positive size; one
+  of size 0 (a GNU extension outside the slice, `struct { int a[0]; }`)
+  commits nothing, as it holds no object to choose. The member starts
+  within its structure or union, or at its end for a flexible array
+  member (its offset is at most the size, 6.7.2.1p15, p16, p18, as every
+  table the frontend gives has it). Only the start is checked: that a
+  member of fixed size lies within the structure's size is the
+  frontend's layout invariant, a flexible array member's extent is that
+  of the object it is in (p18), and an access of either is bounded by
+  the object (`Mem.Load`, `Mem.Store`). Whether the member may be
+  accessed is decided by the access. A member the table does not have (which the frontend never
   gives) is undefined too. -/
   | member {e c i ty p fp m mb p' sz q} : memberOf (X.L.comps X.act.unit) c i = some mb →
       compSize (X.L.comps X.act.unit) c = some sz → m.PtrAdd (m.norm p) sz q → mb.offset ≤ sz →

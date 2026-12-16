@@ -18,7 +18,8 @@ checks that each rejects its mutation (docs/design/MUTATIONS.md,
   `lc_shift_count_type` (`Expr.eval`, `constVal`, `convTo`);
 * instructions: `lc_ptrAdd_scaled`, `lc_ptrAdd_member_small`, `lc_ptrAdd_member_negative`,
   `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
-  `lc_ptrAdd_member_zero_size`, `lc_ptrAdd_member_committed_lo` (`InstrStep.ptrAdd`),
+  `lc_ptrAdd_member_zero_size`, `lc_ptrAdd_member_committed_lo`,
+  `lc_ptrAdd_member_at_size` (`InstrStep.ptrAdd`),
   `lc_store_load` (`InstrStep.store`, `InstrStep.load`),
   `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_init_not_slot` (`InstrStep.init`), `lc_slot_readonly` (`AllocSlots`),
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
@@ -246,6 +247,21 @@ theorem lc_ptrAdd_member_committed_lo :
     rw [hn] at hq
     cases hq with
     | blk hb _ _ _ _ h₂ => simp [memAmb2Lo, Mem.commit, memAmb2] at hb; subst hb; simp [arr] at h₂
+
+/-- A member `ptrAdd` may reach the end of its structure (a flexible
+array member, at offset `whole`): `&a[0] + 16` with `whole = some 16`
+steps to one past the 16-byte block. -/
+theorem lc_ptrAdd_member_at_size :
+    InstrStep ctxArr ρ₀ (.ptrAdd ⟨2⟩ (.slot 0) (off 16) 1 (some 16)) memArr
+      (ρ₀.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 16))) memArr := by
+  have h := InstrStep.ptrAdd (X := ctxArr) (ρ := ρ₀) (x := ⟨2⟩) (p := .slot 0) (k := off 16) (scale := 1)
+    (whole := some 16) (m := memArr) (q := .blk 0 0) (n := 16) (q' := .blk 0 16) (by decide) (by decide)
+    (fun _ h => by
+      cases h
+      exact ⟨by decide, ⟨_, .blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide)⟩,
+        by decide, by decide⟩)
+    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))
+  simpa [ptrAddCommit, Mem.commitAdd, Mem.commit] using h
 
 /-- Every consistent placement puts block 0 of `memArr` at a multiple of
 4. -/
