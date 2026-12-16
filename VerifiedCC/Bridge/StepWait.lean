@@ -1067,6 +1067,9 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
   | extCall => exact hw.elim
   | retOut => exact hw.elim
   | vol => exact hw.elim
+  | asm => exact hw.elim
+  | asmRet => exact hw.elim
+  | asmStep => exact hw.elim
 
 theorem actRel_temps {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa) {ρ : Cfg.Temps}
     {env : FTemps} (ht : TempsRel ta m ρ env) (H : Heap) :

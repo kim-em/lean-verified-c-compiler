@@ -205,6 +205,13 @@ theorem objPos_step (hO : ObjsPos ps) {s s' : C.State} {l} (h : C.Step (srcL ps)
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
       (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen
       ⟨hinv.acts.1, hp _ rfl⟩).2
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmEnter | asmS0 | asmRet | asmStep =>
+    have hs := hinv.sinv
+    first
+      | (simp [Progress.SInv, Progress.GoodS, VerifiedCC.Frontend.Typed.stmt] at hs; done)
+      | (simp [Progress.SInv, Progress.GoodC] at hs; done)
+      | (simp [Progress.SInv, Progress.MemOK, Progress.FrameOK] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/

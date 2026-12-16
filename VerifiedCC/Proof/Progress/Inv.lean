@@ -144,6 +144,7 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .forCond cond step body i | .forStep cond step body i => GoodS P a B (.for cond step body i)
   | .switchCond body => GoodS P a B body
   | .stmtVal => False
+  | .asmOp .. => False
 
 /-! ### Activations, frames and scopes -/
 
@@ -167,10 +168,12 @@ def SuspOK (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act
 def FrameOK (L : Linked) (m : Mem) : Frame → Prop
   | .internal e c k a => SuspOK L m e c k a
   | .pending _ _ _ _ e c k a => SuspOK L m e c k a
+  | .asm .. => False
 
 /-- The blocks a suspended activation frees when it returns. -/
 def Frame.scopes : Frame → List BlockId
   | .internal _ _ k _ | .pending _ _ _ _ _ _ k _ => k.scopes
+  | .asm _ _ _ _ _ k _ => k.scopes
 
 def stkScopes (stk : List Frame) : List BlockId := stk.flatMap Frame.scopes
 

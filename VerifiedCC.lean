@@ -332,6 +332,8 @@ import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsCompLit
 import VerifiedCC.C.SemTestsCompLitFrontend
+import VerifiedCC.C.SemTestsAsm
+import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.C.SemTestsSmallGaps

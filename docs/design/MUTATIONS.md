@@ -2859,6 +2859,95 @@ still refuses both.
 | `cl-agg-flex` | C/Subobject | FlexPart: a structure with a flexible array member is not refused | VerifiedCC/C/SemTestsCompLit `lit_flex_stuck` | not measured |
 | `cl-string-offset` | C/Expr | litString: the string's bytes are written at the start of the literal, not at the member's offset | VerifiedCC/C/SemTestsCompLit `lit_wstring_member_runs` | not measured |
 | `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
+## GNU extended inline assembly (the C semantics)
+
+One mutation per new trusted rule of *Inline assembly* in
+docs/C-SEMANTICS.md: the steps of an `asm` block (`Step.asmS` to
+`Step.asmTrap`), its violations (`AsmViolation`), its history and
+contract (`recordEv`, `ContractOK`), its memory permissions
+(`Mem.AsmAccess`, `Mem.AsmOps`, `asmRespOK`, `asmMemory`), what it
+receives (`AsmArgs`, `AsmItemsOK`, `AsmShare`), its operands' footprints
+(`asmFootprints`) and the disjointness of its outputs (`AsmDisjoint`).
+`Mem.AllPlaced` has one mutation per rule (`asm-s0ub-placed`,
+`asm-s0-placed`, `asm-ub-placed`, `asm-enter-placed`), the last two
+with a block whose operand names no object (`asm ("" :: "i"(0))`).
+Each was run once with
+`scripts/mutation_check.py`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `asm-start-first` | C/Step | Step.asmS: only the first operand may be evaluated first | VerifiedCC/C/SemTestsAsm `asm_start_any` | not measured |
+| `asm-next-drop` | C/Step | Step.asmNext: an evaluated operand's result is dropped | VerifiedCC/C/SemTestsAsm `asm_next` | not measured |
+| `asm-enter-args` | C/Step | Step.asmEnter: the event does not carry what the block receives | VerifiedCC/C/SemTestsAsm `asm_rw_enter` | not measured |
+| `asm-enter-overlap` | C/Step | Step.asmEnter: two register outputs of one object are accepted | VerifiedCC/C/SemTestsAsm `asm_overlap_stuck` | not measured |
+| `asm-s0-silent` | C/Step | Step.asmS0: a block without operands is silent | VerifiedCC/C/SemTestsAsm `asm_s0_event` | not measured |
+| `asm-conflict-defined` | C/Step | Step.asmConflictUB: conflicting operands are not undefined | VerifiedCC/C/SemTestsAsm `asm_conflict_ub` | not measured |
+| `asm-ub-none` | C/Step | Step.asmUB: a block that cannot start is stuck, not undefined | VerifiedCC/C/SemTestsAsm `asm_dead_output_ub` | not measured |
+| `asm-ub-disjoint` | C/Step | Step.asmUB: overlapping register outputs are undefined when the precondition fails | VerifiedCC/C/SemTestsAsm `asm_overlap_indet_not_ub` | not measured |
+| `asm-ub-pre` | C/Step | Step.asmUB: a failed precondition is not undefined | VerifiedCC/C/SemTestsAsm `asm_pre_ub` | not measured |
+| `asm-s0-ub` | C/Step | Step.asmS0UB: a block without operands whose precondition fails is not undefined | VerifiedCC/C/SemTestsAsm `asm_s0_pre_ub` | not measured |
+| `asm-ret-nostore` | C/Step | Step.asmRet: the register outputs are not stored | VerifiedCC/C/SemTestsAsm `asm_ret_stores` | not measured |
+| `asm-store-ub` | C/Step | Step.asmStoreUB: a store to an object that died during the block is not undefined | VerifiedCC/C/SemTestsAsm `asm_store_ub` | not measured |
+| `asm-step-hist` | C/Step | Step.asmStep: the operations are not in the block's history | VerifiedCC/C/SemTestsAsm `asm_step_ops` | not measured |
+| `asm-idle-bad` | C/Step | Step.asmIdle: a block's silent step is a violation | VerifiedCC/C/SemTestsAsm `asm_idle` | not measured |
+| `asm-bad-ofabi` | C/Step | AsmViolation: output values not of their types are no violation | VerifiedCC/C/SemTestsAsm `asm_bool_out_bad` | not measured |
+| `asm-bad-label` | C/Step | AsmViolation: an end at a label is no violation | VerifiedCC/C/SemTestsAsm `asm_label_bad` | not measured |
+| `asm-respok-callin` | C/Asm | asmRespOK: a block without "memory" may make a callback | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
+| `asm-respok-ops` | C/Asm | asmRespOK: a callback during a block may carry memory operations | VerifiedCC/C/SemTestsAsm `asm_callIn_mem_ops_bad` | not measured |
+| `asm-contract-respok` | C/Step | ContractOK: the responses during a block are not checked against its permissions | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
+| `asm-basic-memory` | C/Asm | asmMemory: a basic asm may not access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_memory` | not measured |
+| `asm-basic-empty` | C/Asm | asmMemory: an empty basic asm may access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_empty_no_memory` | not measured |
+| `asm-items-abi` | C/Asm | AsmItemsOK: a register output of any scalar type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
+| `asm-volrmw-nowrite` | C/Step | Step.volRMW: a read that conflicts with an earlier asm operand may still be followed by the write | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
+| `asm-volrmw-conflict` | C/Step | Step.asmVolRMWConflictUB: a conflicting read-modify-write in an operand makes its write too | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
+| `asm-ret-pairing` | C/Step | Step.asmRet: register outputs are stored to the destinations in reverse order | VerifiedCC/C/SemTestsAsm `asm_two_outputs` | not measured |
+| `asm-alloc-none` | C/Asm | Mem.AsmOps.alloc: no block may allocate | VerifiedCC/C/SemTestsAsm `asm_memory_alloc_ok` | not measured |
+| `asm-respok-exit` | C/Asm | asmRespOK: an exit or abort during a block may carry memory operations | VerifiedCC/C/SemTestsAsm `asm_exit_abort_io_only` | not measured |
+| `asm-items-volatile` | C/Asm | AsmItemsOK: a volatile register output has a meaning | VerifiedCC/C/SemTestsAsm `asm_volatile_out_stuck` | not measured |
+| `asm-enter-comps` | C/Step | Step.asmEnter: the operands are checked without the unit's composite table | VerifiedCC/C/SemTestsAsm `asm_struct_mem_in` | not measured |
+| `asm-out-float` | C/Asm | asmOutType: a float register output has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_ok` | not measured |
+| `asm-abi-float` | C/Asm | asmAbiType: a floating register input has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_in_ok` | not measured |
+| `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_bits_out_stuck` | not measured |
+| `asm-disjoint-bytes` | C/Asm | AsmDisjoint: outputs at different offsets never overlap, whatever their widths | VerifiedCC/C/SemTestsAsm `asm_disjoint_widths` | not measured |
+| `asm-next-conflict` | C/Step | Step.asmNext: the next operand starts after a conflict | VerifiedCC/C/SemTestsAsm `asm_conflict_no_next` | not measured |
+| `asm-mem-expose` | C/Asm | AsmArgs.inMem: a memory input's object is revealed, not exposed | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
+| `asm-share-memory` | C/Asm | AsmShare.memory: a "memory" block shares nothing | VerifiedCC/C/SemTestsAsm `asm_memory_shares_input` | not measured |
+| `asm-outmem-dead` | C/Step | Step.asmEnter: a write-only memory output keeps its previous value | VerifiedCC/C/SemTestsAsm `asm_mem_out_dead` | not measured |
+| `asm-kill-after-share` | C/Step | Step.asmEnter: dead output values are killed after sharing, so what they reach is shared | VerifiedCC/C/SemTestsAsm `asm_dead_out_not_shared` | not measured |
+| `asm-outmem-rw-dead` | C/Asm | AsmArgs.outMem: a read-write memory output's previous value is dead | VerifiedCC/C/SemTestsAsm `asm_mem_rw_keeps` | not measured |
+| `asm-read-share-drop` | C/Asm | Mem.AsmOps.read: a "memory" block's read shares nothing | VerifiedCC/C/SemTestsAsm `asm_frag_read_shares` | not measured |
+| `asm-read-share` | C/Asm | Mem.AsmOps.read: a read shares what is reachable, without "memory" too | VerifiedCC/C/SemTestsAsm `asm_frag_read_exposes` | not measured |
+| `asm-kill-inputs` | C/Asm | asmKill: a write-only memory output's bytes are dead even where a memory input covers them | VerifiedCC/C/SemTestsAsm `asm_kill_spares_inputs` | not measured |
+| `asm-s0-reveal` | C/Step | Step.asmS0UB: the precondition is checked in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement` | not measured |
+| `asm-s0-enter-reveal` | C/Step | Step.asmS0: a block starts in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_enter` | not measured |
+| `asm-s0ub-placed` | C/Step | Step.asmS0UB: a precondition is undefined where an address is not fixed yet | VerifiedCC/C/SemTestsAsm `asm_unplaced_not_ub` | not measured |
+| `asm-trap` | C/Step | Step.asmTrap: a block may not trap | VerifiedCC/C/SemTestsAsm `asm_trap` | not measured |
+| `asm-trap-contract` | C/Step | Step.asmTrap: a block may trap whatever its contract | VerifiedCC/C/SemTestsAsm `asm_trap_forbidden` | not measured |
+| `asm-free` | C/Asm | Mem.AsmOps.free: a "memory" block may not free | VerifiedCC/C/SemTestsAsm `asm_free_output_ub` | not measured |
+| `asm-s0-placed` | C/Step | Step.asmS0: a block starts with addresses not fixed yet | VerifiedCC/C/SemTestsAsm `asm_s0_needs_placement` | not measured |
+| `asm-inmem-commit` | C/Asm | AsmArgs.inMem: an ambiguous memory input is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_in_commits` | not measured |
+| `asm-outw-commit` | C/Asm | AsmArgs.outW: an ambiguous register output is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_out_commits` | not measured |
+| `asm-outmem-commit` | C/Asm | AsmArgs.outMem: an ambiguous memory output is not resolved | VerifiedCC/C/SemTestsAsm `asm_amb_mem_out_commits` | not measured |
+| `asm-enter-reveal` | C/Step | Step.asmEnter: a block with operands starts in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_operand_enter` | not measured |
+| `asm-ub-reveal` | C/Step | Step.asmUB: a precondition on an operand's placement is checked in the current placement only | VerifiedCC/C/SemTestsAsm `asm_pre_placement_operand_ub` | not measured |
+| `asm-items-zero` | C/Asm | AsmItemsOK: a memory operand of size 0 has a meaning | VerifiedCC/C/SemTestsAsm `asm_mem_zero_refused` | not measured |
+| `asm-ub-placed` | C/Step | Step.asmUB: a precondition is undefined where an unrelated address is not fixed yet | VerifiedCC/C/SemTestsAsm `asm_unplaced_operand_not_ub` | not measured |
+| `asm-enter-placed` | C/Step | Step.asmEnter: a block with operands starts with unrelated addresses not fixed yet | VerifiedCC/C/SemTestsAsm `asm_operand_entry_places` | not measured |
+| `asm-out-bits` | C/Asm | asmOutType: a register output of a bits type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
+| `asm-violation-noblock` | C/Step | AsmViolation: with no block pending, an asmRet with an impossible read is a violation | VerifiedCC/C/SemTestsAsm `asm_noblock_impossible_read` | not measured |
+| `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
+| `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
+| `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |
+| `asm-memory-percent` | C/Asm | asmMemory: a "%memory" clobber gives the permissions of "memory" | VerifiedCC/C/SemTestsAsm `asm_percent_memory_not_memory` | not measured |
+| `asm-access-writable` | C/Asm | Mem.AsmAccess: a block may write a memory input | VerifiedCC/C/SemTestsAsm `asm_mem_in_write_bad` | not measured |
+| `asm-access-memory` | C/Asm | Mem.AsmAccess: a block without "memory" may access shared memory | VerifiedCC/C/SemTestsAsm `asm_nomem_write_shared_bad` | not measured |
+| `asm-alloc-memory` | C/Asm | Mem.AsmOps.alloc: a block without "memory" may allocate | VerifiedCC/C/SemTestsAsm `asm_nomem_alloc_bad` | not measured |
+| `asm-output-io` | C/Asm | Mem.AsmOps.output: a block may not write to a file | VerifiedCC/C/SemTestsAsm `asm_output_io_ok` | not measured |
+| `asm-outw-eager` | C/Asm | AsmArgs.outW: a register output's object must be writable when the block starts | VerifiedCC/C/SemTestsAsm `asm_readonly_reg_output_late` | not measured |
+| `asm-outrw-ins` | C/Asm | AsmArgs.outRW: a read-write output's current value is not received | VerifiedCC/C/SemTestsAsm `asm_rw_enter` | not measured |
+| `asm-outmem-writable` | C/Asm | AsmArgs.outMem: a memory output may be read-only | VerifiedCC/C/SemTestsAsm `asm_readonly_output_ub` | not measured |
+| `asm-inmem-region` | C/Asm | AsmArgs.inMem: a memory input's object is not the block's to read | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
+| `asm-footprint-extra` | C/Asm | asmFootprints: the read of a read-write output is not one of its operand's accesses | VerifiedCC/C/SemTestsAsm `asm_rw_read_conflict_ub` | not measured |
 
 ### Milestone 4, the floats slice: the ABI at the target
 
