@@ -476,18 +476,53 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
 checka() { "$cc" --check-image="$1" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 "${@:2}"; }
 # Runs with addr-data's output and status (36), under the given launcher.
 runad() { "${@:2}" "$1" > "$out/run.out"; [ $? -eq 36 ] && cmp -s "$fxa/expected.stdout" "$out/run.out"; }
-if checka "$out/adpie" 2>"$out/err" && runad "$out/adpie" && runad "$out/adpie" setarch "$(uname -m)" -R \
-    && runad "$out/adpie" && runad "$out/adpie-ibt"; then
-  pass "addr-data's units as a PIE (and with -z ibtplt) pass, and run at fixed and random biases"
-else fail "addr-data's PIE must pass and run: $(head -5 "$out/err")"; fi
-if checka "$out/adpie-ibt" 2>"$out/err"; then pass "addr-data's PIE with IBT PLT entries passes"
-else fail "addr-data's PIE with -z ibtplt must pass: $(head -5 "$out/err")"; fi
-if checkd "$out/dynm-pie" 2>"$out/err" && runs "$out/dynm-pie"; then
-  pass "dynMain (libc.so.6's labs and environ) as a PIE passes (and runs)"
-else fail "dynMain's PIE must pass and run: $(head -5 "$out/err")"; fi
-if "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err" && { "$out/optpie"; [ $? -eq 5 ]; }; then
-  pass "the address of a copied object (optind) in a PIE passes (and runs)"
-else fail "opt.c's PIE must pass and exit 5: $(head -5 "$out/err")"; fi
+# Runs a PIE once under the given launcher with the loader's auxiliary
+# vector shown (LD_SHOW_AUXV): the program's own output goes to run.out,
+# its status to run.rc (negative for a signal), and the last AT_ENTRY
+# (the program's entry point plus the bias, after a launcher's own) to
+# run.entry.
+biasrun() {
+  python3 -I -c 'import os, subprocess, sys
+with open(sys.argv[1], "wb") as o:
+    print(subprocess.run(sys.argv[2:], stdout=o, env=dict(os.environ, LD_SHOW_AUXV="1")).returncode)' \
+    "$out/run.raw" "${@:2}" "$1" > "$out/run.rc"
+  awk '!/^AT_/' "$out/run.raw" > "$out/run.out"
+  awk '/^AT_ENTRY:/ { e = $2 } END { print e }' "$out/run.raw" > "$out/run.entry"
+}
+ad_ok() { [ "$(cat "$out/run.rc")" -eq 36 ] && cmp -s "$fxa/expected.stdout" "$out/run.out"; }
+opt_ok() { [ "$(cat "$out/run.rc")" -eq 5 ]; }
+# dynMain's status is a byte of a pointer: it must exit, not die of a signal.
+dyn_ok() { [ "$(cat "$out/run.rc")" -ge 0 ]; }
+# Runs a PIE twice with randomisation, where each run must satisfy OK and,
+# with ASLR on, the two biases must differ. Where the host allows turning
+# randomisation off (setarch -R: a container's seccomp profile may refuse
+# the personality call), it also runs once at the fixed base.
+pie_runs() {
+  local name=$1 prog=$2 ok=$3 e1 e2
+  biasrun "$prog" && $ok || { fail "$name: the first run"; return; }
+  e1=$(cat "$out/run.entry")
+  biasrun "$prog" && $ok || { fail "$name: the second run"; return; }
+  e2=$(cat "$out/run.entry")
+  if [ "$(cat /proc/sys/kernel/randomize_va_space)" != 0 ] && { [ -z "$e1" ] || [ "$e1" == "$e2" ]; }; then
+    fail "$name: two random runs at one bias (AT_ENTRY $e1)"; return
+  fi
+  if setarch "$(uname -m)" -R true 2>/dev/null; then
+    biasrun "$prog" setarch "$(uname -m)" -R && $ok || { fail "$name: the run at the fixed base"; return; }
+    pass "$name runs at two random biases (AT_ENTRY $e1, $e2) and at the fixed base ($(cat "$out/run.entry"))"
+  else pass "$name runs at two random biases (AT_ENTRY $e1, $e2; setarch -R is not allowed here)"; fi
+}
+if checka "$out/adpie" 2>"$out/err"; then pass "addr-data's units as a PIE pass"
+else fail "addr-data's PIE must pass: $(head -5 "$out/err")"; fi
+pie_runs "addr-data's PIE (relative relocations)" "$out/adpie" ad_ok
+if checka "$out/adpie-ibt" 2>"$out/err" && runad "$out/adpie-ibt"; then pass "addr-data's PIE with IBT PLT entries passes (and runs)"
+else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err")"; fi
+if checkd "$out/dynm-pie" 2>"$out/err"; then pass "dynMain (libc.so.6's labs and environ) as a PIE passes"
+else fail "dynMain's PIE must pass: $(head -5 "$out/err")"; fi
+pie_runs "dynMain's PIE" "$out/dynm-pie" dyn_ok
+if "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
+  pass "the address of a copied object (optind) in a PIE passes"
+else fail "opt.c's PIE must pass: $(head -5 "$out/err")"; fi
+pie_runs "opt.c's PIE (a copied object's R_X86_64_64)" "$out/optpie" opt_ok
 reject "PIE: the address of an object the image does not copy (address only)" 'LinkError.undefinedRef 0 "optind"' \
   "$cc" --check-image="$out/optonly" --c-unit="$out/optonly.c"
 reject "PIE: the address of a weak copied object (environ)" "a dynamic relocation), which meets our pieces" \

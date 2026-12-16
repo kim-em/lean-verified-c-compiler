@@ -1206,8 +1206,12 @@ at its link addresses, together with the reader's PIE rules
 - **The dynamic loader** computes the bias from `PT_PHDR`, which the
   reader requires to be the first program header, before it reads any
   address from a later one; adds the bias to the address-valued entries
-  of `.dynamic` in place (`elf_get_dynamic_info`), which the reader
-  requires to be in a writable loadable segment; and, before `e_entry`,
+  of `.dynamic` in place (`elf_get_dynamic_info`) when `PT_DYNAMIC` is
+  `PF_W`, and on each read otherwise (`rtld_setup_main_map`, in glibc
+  versions that support a read-only dynamic section). The reader
+  requires `PT_DYNAMIC` to be `PF_W` and the section to be in a writable
+  loadable segment, so only the in-place case is trusted; and, before
+  `e_entry`,
   writes `β + v`, 8 bytes little-endian, into the field of every **bias
   relocation** `(o, v)` at `o + β` (`Elf.File.biasRelocs`): every
   `R_X86_64_RELATIVE` (`v = r_addend`, whatever the file holds there,

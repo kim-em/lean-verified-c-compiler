@@ -347,13 +347,13 @@ theorem rule2_word {f : Elf.File} (hrel : relativeProblems f L = []) {a n : Nat}
   have h := List.filterMap_eq_nil_iff.mp hrel.1 (a, n, e) hw
   dsimp only at h
   have hF : ∀ x ∈ f.biasRelocs, x.1 < a + 8 → a < x.1 + 8 →
-      x ∈ f.biasRelocs.filter (fun x : Nat × Int => decide (x.1 < a + 8) && decide (a < x.1 + 8)) := by
+      x ∈ f.biasRelocs.filter (fun x : Nat × Int => fieldMeets a x.1) := by
     intro x hx h1 h2
-    simp only [List.mem_filter, Bool.and_eq_true, decide_eq_true_eq]
+    simp only [List.mem_filter, fieldMeets, Bool.and_eq_true, decide_eq_true_eq]
     exact ⟨hx, h1, h2⟩
-  have hF' : ∀ x, x ∈ f.biasRelocs.filter (fun x : Nat × Int => decide (x.1 < a + 8) && decide (a < x.1 + 8)) →
+  have hF' : ∀ x, x ∈ f.biasRelocs.filter (fun x : Nat × Int => fieldMeets a x.1) →
       x ∈ f.biasRelocs := fun x hx => (List.mem_filter.mp hx).1
-  generalize List.filter (fun x : Nat × Int => decide (x.1 < a + 8) && decide (a < x.1 + 8)) f.biasRelocs = F
+  generalize List.filter (fun x : Nat × Int => fieldMeets a x.1) f.biasRelocs = F
     at h hF hF'
   generalize absWordValue L n e a = V at h
   rcases F with _ | ⟨⟨o, add⟩, _ | ⟨y, ys⟩⟩

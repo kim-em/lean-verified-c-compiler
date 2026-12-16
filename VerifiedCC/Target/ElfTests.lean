@@ -1332,6 +1332,7 @@ theorem pie_loader : True := by
   run_tac expectEq (dynErr { pieF (phdr := false) with segments := dynF.segments ++ [phdrSeg 0x400000 224], header := { (pieF).header with phnum := 4 } }) (some (.dynamic "a PIE whose first program header is not its PT_PHDR"))
   run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == 1 then { g with flags := 5 } else g }) (some (.dynamic "a PIE whose dynamic section is not in a writable loadable segment"))
   run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1), (0x6ffffff9, 1)]) (dynRel := rel8))) (some (.dynamic "dynamic tag 0x6ffffff9 more than once"))
+  run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == Elf.PT_DYNAMIC then { g with flags := 4 } else g }) (some (.dynamic "a PIE whose PT_DYNAMIC is not PF_W"))
   trivial
 
 /-- `DT_RELACOUNT` in a PIE: at most the leading relative relocations of
@@ -1390,6 +1391,25 @@ theorem pie_relative : True := by
   run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x403004 0]) LinkTests.fixtureL).length) 2
   trivial
 
+def fastOk (rs : List Elf.Reloc) (L : Link.Linked := LinkTests.fixtureL) : Bool :=
+  ImageCheck.relativeFastOk (ImageCheck.modelOfMap (ImageCheck.labelMap L)) (pieRelFile rs) L
+
+/-- **Rule 2 in one pass** (`relativeFastOk`): it holds for the
+fixture's word with its relative relocation, so the check takes the fast
+path, and fails in each refused case of `pie_relative`, where
+`relativeProblemsFast` reports `relativeProblems`'s problems. -/
+theorem pie_relative_fast : True := by
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000]) true
+  run_tac expectEq (fastOk [relAt 0x403000 0x402008]) false
+  run_tac expectEq (fastOk []) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403000 0x402000]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x404000 1]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x405000 1]) true
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403004 0]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000] narrowWord) false
+  run_tac expectEq ((ImageCheck.relativeProblemsFast (ImageCheck.labelMap LinkTests.fixtureL) (pieRelFile [relAt 0x403000 0x402000, relAt 0x403004 0]) LinkTests.fixtureL).length) 2
+  trivial
+
 /-- `mov rax, imm32 msg` (an absolute `R_X86_64_32S`) in our code. -/
 def absMovI : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.label "msg"))) false
 
@@ -1441,12 +1461,28 @@ def farL (n : Nat) : Link.Linked :=
     symbols := LinkTests.fixtureL.symbols ++ [{ name := "far", func := false, size := n }]
     pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("far", 0)]] }
 
+/-- The fixture with a foreign object `far` of size 0 at `base`, whose
+address our `.data` word holds: our units mention it. -/
+def farLUsed (base : Nat) : Link.Linked :=
+  { LinkTests.fixtureL with
+    symbols := LinkTests.fixtureL.symbols ++ [{ name := "far", func := false, size := 0 }]
+    pieces := (LinkTests.fixtureL.pieces.map fun p =>
+      if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far"), 8⟩] } else p) ++
+      [Link.opaquePiece .data base 8 [("far", 0)]] }
+
+/-- An object of size 0 our units mention has an unknown extent
+(an array of unknown size declared elsewhere): refused when it starts in `PT_GNU_RELRO`, or below
+it, but not above it (#169's first review). -/
+theorem relro_unknown_extent : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405100)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x406000)) []
+  trivial
+
 /-- `PT_GNU_RELRO` over an object of size 0 (a PIE's `__dso_handle`, in
-`.data.rel.ro`) passes, at the start of the segment or inside it; over
-an object of size 8 it is refused. -/
+`.data.rel.ro`) passes; over an object of size 8 it is refused. -/
 theorem relro_empty_object : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0)) []
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405800, sym := 1 } { far with value := 0x405800 } 0x405100 (relroSz := 0x1000) (L := farL 0)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8)) [.relro 0x405000 0x406000]
   trivial
 

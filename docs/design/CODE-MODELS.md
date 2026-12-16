@@ -229,11 +229,12 @@ checked:
 * **glibc uses the bias from `PT_PHDR`.** `ld.so` computes the
   executable's bias from its `PT_PHDR` entry as it walks the program
   headers, and uses it for the entries after it (`PT_DYNAMIC`,
-  `PT_INTERP`). When `PT_DYNAMIC`'s segment is writable, it also adds
-  the bias to the address-valued entries of `.dynamic` in place
+  `PT_INTERP`). When `PT_DYNAMIC` is `PF_W`, it also adds the bias to
+  the address-valued entries of `.dynamic` in place
   (`elf_get_dynamic_info`); when it is not, it adds the bias on each
   read instead. The reader requires the first program header to be
-  `PT_PHDR`, and, conservatively, a writable dynamic section (section 4),
+  `PT_PHDR`, and, conservatively, a `PF_W` `PT_DYNAMIC` in a writable
+  loadable segment (section 4),
   so only the in-place case is trusted: that is a restriction of the
   reader, not a requirement of glibc's. Those writes are to the loader's
   metadata, outside our pieces.
@@ -277,7 +278,7 @@ of these hold:
   today, so glibc has the bias before it reads any address from a
   program header;
 * its dynamic section is in a writable loadable segment, whether or not
-  it has `DT_DEBUG`;
+  it has `DT_DEBUG`, and its `PT_DYNAMIC` is `PF_W` (`ld`'s `RW`);
 * the first loadable segment's `p_vaddr` is 0, so that the kernel's
   bias is the base it chose: a multiple of `Elf.File.loadAlign` (at least
   the page), and not negative;
@@ -419,10 +420,13 @@ Each implementation PR links with GCC's toolchain and runs the result:
   `addr-data` fixture's lean-cc units (8-byte address words in `.data`;
   `demo`'s `.long` word is an `R_X86_64_32`, which `ld` refuses in a PIE,
   as rule 2 does), also with `-z ibtplt`, are linked by gcc with `-pie
-  -Wl,-z,now,--emit-relocs`, checked, and run, also under `setarch -R`
-  (no randomisation) and twice with randomisation (different biases). So is a unit holding the
+  -Wl,-z,now,--emit-relocs` and checked. So is a unit holding the
   address of a copied object (`int *p = &optind;` with a direct use of
-  `optind`, section 2). A unit that only takes the address is refused;
+  `optind`, section 2). `dynMain`, `addr-data` and the copied object's
+  PIE each run twice with randomisation, and the two runs' `AT_ENTRY`
+  (`LD_SHOW_AUXV`), so their biases, must differ when ASLR is on. Each
+  also runs under `setarch -R` (no randomisation) where the host allows
+  it. A unit that only takes the address is refused;
 * corruptions, each refused for its reason: a `RELATIVE` addend changed,
   a `RELATIVE` moved off our word (so none relocates it) and onto a
   constant of ours, and, passing, a `RELATIVE`'s field in the file

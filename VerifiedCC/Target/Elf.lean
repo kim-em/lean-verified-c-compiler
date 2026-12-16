@@ -1190,11 +1190,15 @@ def dynamicErrors : R Unit := do
   -- dynamic section before the program starts: a loadable segment that
   -- maps it must be writable (PR 21's eighth review).
   -- In a PIE, glibc also adds the bias to the address-valued entries in
-  -- place (`elf_get_dynamic_info`; milestone 6).
+  -- place (`elf_get_dynamic_info`; milestone 6) when `PT_DYNAMIC` is
+  -- `PF_W` (otherwise it adds the bias on each read): the reader requires
+  -- `PF_W` too, so that only the in-place case is trusted (#169's first
+  -- review).
   if f.dynamic.any (·.1 == 21) || f.isPie then
     unless f.loads.any (fun g => g.write && g.vaddr ≤ ds.addr && ds.addr + ds.size ≤ g.vaddr + g.memsz) do
       throw (.dynamic (if f.isPie then "a PIE whose dynamic section is not in a writable loadable segment"
         else "DT_DEBUG: the dynamic section is not in a writable loadable segment"))
+  if f.isPie && dg.flags &&& 2 == 0 then throw (.dynamic "a PIE whose PT_DYNAMIC is not PF_W")
   for (t, _) in f.dynamic do
     unless knownTags.contains t do throw (.dynamic s!"unsupported dynamic tag {hex t}")
   for t in readTags do
