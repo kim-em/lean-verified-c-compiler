@@ -7,6 +7,7 @@ import Main.StartBlocks
 import Main.DataImage
 import VerifiedCC.Proof.Progress.Main
 import Main.Total
+import VerifiedCC.Proof.WellTyped.Scoped
 
 /-!
 # The milestone-3 theorems, proved
@@ -43,5 +44,14 @@ theorem compile_safe : SafeStatement Compile.compileObj := safe_of_refines compi
 within the first slice's implementation limits (`Bounds`, `Names`)
 compiles, for every unit tag the asm library accepts. -/
 theorem compile_total : TotalIntakeStatement Compile.compileObj := total_intake
+
+/-- **Theorem 1 (totality) against the frontend's judgement**: every unit
+that the pinned frontend's `WellTyped` judgement admits for x86-64
+Linux, in the first slice and within its implementation limits
+(`Bounds`, `Names`), compiles, for every unit tag the asm library
+accepts. `WellTyped` and `InSlice` give the intake's `Typed` and
+`Scoped` (`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). -/
+theorem compile_total_wt : TotalWTStatement Compile.compileObj := fun o p ht ⟨hw, hs, hb, hn⟩ =>
+  compile_total o p ht ⟨⟨hs, Proof.WellTyped.typed_of hw hs, Proof.WellTyped.scoped_of_wt hw hs⟩, hb, hn⟩
 
 end VerifiedCC.Main
