@@ -7429,7 +7429,7 @@ MUTATIONS += [
     dict(id="m4s-r4-enum-link",
          what="CLinkCheck.wfCheck: the declarations of a linked symbol are not checked for enumerated members",
          file="Driver/CLinkCheck.lean",
-         hunks=[("  wfCore L && enumUnitsOK L\n", "  wfCore L && true\n")],
+         hunks=[("  core && enumUnitsOK L\n", "  core && true\n")],
          test=("tests/lean/DriverTests.lean", "link_enum_unused")),
     dict(id="m4s-r4-enum-link-fun",
          what="CLinkCheck.enumUnitsOK: a function's declarations are not checked for enumerated members",
@@ -7462,14 +7462,15 @@ MUTATIONS += [
 ]
 
 
-# Issue #91 (Codex round 1 on PR #90): the alignment specifiers of an
-# object's declarations agree across units (CLinkCheck.alignSpecOK).
+# Issue #91 (Codex rounds on PR #90 and PR #102): wfCheck is the whole
+# link check (C.Linked.WF and the enumerated-type guard), the guard walks
+# each unit's table once, and the member-alignment scan names a brace.
 MUTATIONS += [
     dict(id="i91-wfcheck-ast",
          what="CLinkCheck.wfCheck: units whose structures hold different enumerated types at one index pass the link check an AST caller runs",
          file="Driver/CLinkCheck.lean",
-         hunks=[("def wfCheck (L : Linked) : Bool :=\n  wfCore L && enumUnitsOK L\n",
-                 "def wfCheck (L : Linked) : Bool :=\n  wfCore L && (enumUnitsOK L || true)\n")],
+         hunks=[("def wfCheckWith (core : Bool) (L : Linked) : Bool :=\n  core && enumUnitsOK L\n",
+                 "def wfCheckWith (core : Bool) (L : Linked) : Bool :=\n  core && (enumUnitsOK L || true)\n")],
          test=(DTESTS, "link_check_ast")),
     dict(id="i91-enum-per-decl",
          what="CLinkCheck.enumWalks: one walk per root (declaration type), not one per unit",
@@ -7489,6 +7490,25 @@ MUTATIONS += [
          hunks=[("          let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false\n          alignGroupHit inBody a br",
                  "          let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false\n          alignGroupHit inBody a false")],
          test=(DTESTS, "aligned_brace_reason")),
+]
+
+# Issue #111 (Codex round 2 on PR #102): problem runs wfCore once, and the
+# walks counted are the guard's own.
+MUTATIONS += [
+    dict(id="i111-problem-core-twice",
+         what="CLinkCheck.problem: when wfCore passes and the enumerated-type guard fails, symOK is searched over every symbol again",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("  else if core then some (enumProblem L)\n",
+                 "  else if core then (match L.syms.find? (!symOK L ·) with\n"
+                 "      | some s => some s!\"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)\"\n"
+                 "      | none => some (enumProblem L))\n")],
+         test=(DTESTS, "problem_core_once")),
+    dict(id="i111-walks-bypass",
+         what="CLinkCheck.enumUnitsOK: walks enumWalks itself, not through enumUnitsOKBy, so the counted walks are not the guard's",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("  Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)",
+                 "  (enumWalks L).all fun (cs, roots) => enumWalk cs roots")],
+         test=(DTESTS, "enumUnitsOK_eq")),
 ]
 
 

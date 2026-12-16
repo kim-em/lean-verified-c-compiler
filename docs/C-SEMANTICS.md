@@ -1603,7 +1603,13 @@ which the driver's post-link gate runs, and `--check-image` of C units
 alone; `--check-image` mixing a registry `--unit` with a `--c-unit`
 does not run it, as it does not run the rest of the link check:
 `Driver/CheckImage.lean`; `Linked.WF` alone, decided by `wfCore`, does
-not see it; issue #91). For a
+not see it; issue #91). An enumerated type elsewhere in a declaration's
+type is compared by index too, and the link check does not refuse it (a
+prototype returning `enum e { A }` passes against a definition returning
+`enum d { B, C }` at the same index): the intake does, as an enumerated
+type is not a type of the slice, so a caller with elaborated units that
+have not passed the intake (`Slice.check`) must not rely on the link
+check for them (issue #111). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
 the definition's promoted ones (`funCompat` cannot: a function type does
 not record the definition's parameters); the linking check does
