@@ -52,7 +52,7 @@ theorem emit_unitChecks {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment
     (h : emit o u alloc = .ok obj) : unitChecks u (emitUnit o u alloc).sections = true :=
   ((emit_ok_iff o u alloc).mp ⟨obj, h⟩).2
 
-/-- The back end's emission is `emit` with `spillAll`. -/
-theorem x64_emit (o : Opts) (m : Mx.Unit) : VerifiedCC.Backend.x64.emit o m = emit o m spillAll := rfl
+/-- The back end's emission is `emit` with `spillAll` of the allocated unit. -/
+theorem x64_emit (o : Opts) (m : Mx.Unit) : VerifiedCC.Backend.x64.emit o m = emit o (Regalloc.unit m) spillAll := rfl
 
 end VerifiedCC.Proof.Emit

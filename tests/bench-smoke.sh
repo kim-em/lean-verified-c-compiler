@@ -21,6 +21,9 @@ fail() { fails=$((fails+1)); echo "FAIL bench: $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# running PID: the process exists and is not a zombie (killed but not
+# yet reaped, as under an init that reaps orphans late).
+running() { local st; st=$(cat "/proc/$1/stat" 2> /dev/null) || return 1; st=${st##*) }; [ "${st%% *}" != Z ]; }
 py() { python3 -I "$@"; }
 json_has() { # file python-expression-over-d
   py -c 'import json,sys
@@ -30,7 +33,7 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"
 
 # --- Entry points are executable (in the checkout and in git's index).
 for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \
-         scripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh; do
+         scripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do
   mode=$(git ls-files -s -- "$f" 2>/dev/null | cut -d' ' -f1)
   if [ -x "$f" ] && { [ -z "$mode" ] || [ "$mode" == 100755 ]; }; then pass "$f is executable"
   else fail "$f is not executable (mode ${mode:-?})"; fi
@@ -449,8 +452,65 @@ if [ -x "$cc" ]; then
   if json_has "$t/perpass.json" 'len(d["compile_time"]["'$k'"]["per_pass"]["reps"]) == 2 and all(any(p["name"].startswith("compileUnit:") and p["name"].endswith("/'$k'") and p["ns"] > 0 for p in r["passes"]) and r["peak_rss_kb"] > 0 for r in d["compile_time"]["'$k'"]["per_pass"]["reps"]) and any(n.startswith("compileUnit:") for n in d["compile_time"]["'$k'"]["per_pass"]["median_ns"])'; then
     pass "compile time records lean-cc's per-pass --time-report"
   else fail "per-pass compile time: $(tail -3 "$t/perpass.log")"; fi
+  # codegen-baseline's classification against the real driver's wording
+  # and time report: one compiled, one outside the slice (seven
+  # parameters, [bounds.params]), one with a missing include.
+  rc_=$t/codegen-real; mkdir -p "$rc_/tests"
+  echo 'int main(void) { return 0; }' > "$rc_/tests/ok.c"
+  printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a + h; }\nint main(void) { return 0; }\n' > "$rc_/tests/rej.c"
+  printf '#include "no-such-header.h"\nint main(void) { return 0; }\n' > "$rc_/tests/inc.c"
+  # The fixture's rejection is the one meant (the script keeps no
+  # diagnostics for a rejected row, so the compiler is asked directly).
+  rejok=1
+  if ! (cd "$rc_/tests" && "$root/.lake/build/bin/lean-cc" -c rej.c -o "$rc_/rej.o") 2> "$rc_/rej.err" \
+    && grep -q '^rej.c:.*\[bounds\.params\]$' "$rc_/rej.err"; then rejok=0; fi
+  # A header found through a CPATH relative to where the script starts.
+  mkdir -p "$rc_/inc"; echo 'int seven(void) { return 7; }' > "$rc_/inc/cpath-only.h"
+  printf '#include "cpath-only.h"\nint main(void) { return seven(); }\n' > "$rc_/tests/hdr.c"
+  # And one through `lnk/..`, which the filesystem resolves through the
+  # link (to far/), not lexically (to the corpus root).
+  mkdir -p "$rc_/far/deep"; ln -sfn far/deep "$rc_/lnk"
+  echo 'int eight(void) { return 8; }' > "$rc_/far/link-only.h"
+  printf '#include "link-only.h"\nint main(void) { return eight(); }\n' > "$rc_/tests/hdr2.c"
+  # A bound that overflows (C17 6.6p4) is a rejection, not a size limit.
+  printf 'int a[2147483647 + 1];\nint main(void) { return 0; }\n' > "$rc_/tests/ovf.c"
+  # A member past the slice's offset bound is a failure (a limit).
+  printf 'struct s { char pad[4611686018427387904ULL]; int m; };\nint f(struct s *p) { return p->m; }\n' > "$rc_/tests/memoff.c"
+  # An object past the backend's size bound is a failure (a limit).
+  printf 'char big[4611686018427387904ULL];\nint main(void) { return 0; }\n' > "$rc_/tests/big.c"
+  # An assembler selected through a relative COMPILER_PATH is the one used.
+  mkdir -p "$rc_/tools"; rm -f "$rc_/as.used"
+  printf '#!/usr/bin/env bash\ntouch %q\nexec %q "$@"\n' "$rc_/as.used" "$(command -v as)" > "$rc_/tools/as"; chmod +x "$rc_/tools/as"
+  rc=0; COMPILER_PATH="$rel/codegen-real/tools" CPATH="$rel/codegen-real/inc:$rel/codegen-real/lnk/.." LDEMULATION=elf_i386 bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
+  # The script run as D/link/../scripts/codegen-baseline.sh, link pointing
+  # at this checkout's scripts/ and D holding an empty scripts/ of its
+  # own: the filesystem resolves link/.. to this checkout, so the default
+  # compiler is this checkout's; a lexical `cd` would pick D, which has none.
+  pd=$t/codegen-phys; mkdir -p "$pd/scripts" "$pd/c/tests"; ln -sfn "$root/scripts" "$pd/link"
+  echo 'int main(void) { return 0; }' > "$pd/c/tests/m.c"
+  rcp=0; bash "$pd/link/../scripts/codegen-baseline.sh" --corpus "$pd/c" --seeds 0 --reps 1 --out "$pd/t.tsv" 2> "$pd/err" || rcp=$?
+  [ $rcp -eq 0 ] && grep -q $'^tests/m.c\tok' "$pd/t.tsv" \
+    && pass "codegen-baseline: run through a link and .., its checkout is the physical one" \
+    || fail "codegen-baseline through a link and .. (rc=$rcp): $(tail -n 2 "$pd/err")"
+  # An empty CPATH names no directory: a header in the launch directory
+  # is not found through it.
+  rc2=$t/codegen-real2; mkdir -p "$rc2/tests" "$rc2/launch"
+  echo 'int nine(void) { return 9; }' > "$rc2/launch/launch-only.h"
+  printf '#include "launch-only.h"\nint main(void) { return nine(); }\n' > "$rc2/tests/lo.c"
+  rcb=0; (cd "$rc2/launch" && CPATH= bash "$root/scripts/codegen-baseline.sh" --corpus "$rc2" --seeds 0 --reps 1 --out "$rc2/t.tsv") 2> /dev/null || rcb=$?
+  [ $rcb -eq 1 ] && grep -q $'^tests/lo.c\tfailed' "$rc2/t.tsv" \
+    && pass "codegen-baseline with lean-cc: an empty CPATH adds no directory" \
+    || fail "codegen-baseline with lean-cc and an empty CPATH (rc=$rcb)"
+  [ $rc -eq 1 ] && [ $rejok -eq 0 ] && grep -q $'^tests/ok.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/rej.c\trejected' "$rc_/t.tsv" \
+    && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
+    && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
+    && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
+    && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
+    && [ -e "$rc_/as.used" ] \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
+    || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
-  echo "SKIP bench: per-pass compile time (lean-cc not built)"
+  echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
 fi
 
 # --- compare.py.
@@ -551,6 +611,642 @@ py bench/compare.py "$res/gcc-O0.json" "$res/gcc-O0.json" --targets > "$t/c00.tx
   || fail "compare.py --targets: checked-in -O0 (rc=$rc)"
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
   && pass "compare.py: informal ratios without --targets" || fail "compare.py informal"
+
+# --- scripts/codegen-baseline.sh, with stub compilers (no lean-cc needed).
+cb="$t/codegen"; mkdir -p "$cb"
+# A small corpus with each kind of excluded path, run with one seed.
+fx="$cb/corpus"
+mkdir -p "$fx/tests/sub" "$fx/tests/out" "$fx/tests/intake/reject" "$fx/tests/build-systems/common"
+for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/build-systems/common/z.c; do
+  echo 'int main(void) { return 0; }' > "$fx/$p"
+done
+# The fixture's own generator, which marks its programs: the script must
+# use the corpus's generator, not this checkout's.
+mkdir -p "$fx/tests/difftest"
+cat > "$fx/tests/difftest/gen_slice.py" <<'PY'
+import sys
+print("/* FIXTURE_GEN %s */ int main(void) { return 0; }" % " ".join(sys.argv[1:]))
+PY
+cbrun() { # STUB ARGS...: runs the script with stub STUB on the small corpus
+  local s=$1; shift
+  # A relative path, on purpose, and CDPATH set: `cd` must not print.
+  # Run directly, as documented (its shebang and mode), not through bash.
+  CDPATH=. scripts/codegen-baseline.sh --cc "$cb/cc-$s" --corpus "$rel/codegen/corpus" "$@"
+}
+# stub NAME BODY: a compiler stub; $o, $r, $src are the object, the
+# report and the source.
+stub() {
+  { printf '#!/usr/bin/env bash\no=; r=; src=\n'
+    printf 'while [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift 2 ;; --time-report=*) r=${1#--time-report=}; shift ;; *.c) src=$1; shift ;; *) shift ;; esac; done\n'
+    printf '%s\n' "$2"; } > "$cb/cc-$1"
+  chmod +x "$cb/cc-$1"
+}
+stub reject 'echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
+stub crash 'echo "PANIC at VerifiedCC.Backend.X64.emit" >&2; exit 134'
+stub other 'echo "lean-cc: as: cannot write the object" >&2; exit 1'
+stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded" >&2; exit 1'
+stub overflow 'echo "lean-cc: x.c: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset" >&2; exit 1'
+stub forcon 'echo "x.c:2:8: error: a declaration in a for clause declares a function [constraint.for-decl]" >&2; echo "lean-cc: x.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" >&2; exit 1'
+stub warnincl 'echo "x.c:1:9: warning: [cpp.include-not-found] [cpp.pragma-warning]" >&2; echo "x.c:2:1: error: the type double is outside the slice [slice.type]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
+stub icelc 'echo "lean-cc: x.c: internal compiler error in lower: oops (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)" >&2; exit 1'
+stub cppfail 'echo "x.c: error: the external preprocessor exited with status 139 [cpp.failed]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub ice 'echo "x.c:1:1: error: unexpected elaborator state [internal.elab]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub checker 'echo "lean-cc: x.c: the frontend'"'"'s checker rejects the elaborated program (bad); this is a bug in lean-c-frontend" >&2; exit 1'
+stub expdepth 'echo "x.c:3:1: error: macro arguments nested more than 1000 deep [cpp.expansion-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub explimit 'echo "x.c:3:1: error: macro expansion produced more than 9 tokens [cpp.expansion-limit]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub incdepth 'echo "x.c:1:1: error: #include nested depth 201 exceeds maximum of 200 [cpp.include-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub ifdepth 'echo "x.c:1:1: error: #if expression nested too deeply [cpp.if-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub reprej 'echo "lean-cc: $r: the time report is not written: permission denied" >&2; echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
+stub typesize 'echo "x.c:1:8: error: type '"'"'struct big'"'"' is too large [decl.type-too-large]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub initsize 'echo "x.c:1:5: error: initializer too large [unsupported.init-size]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub initdepth 'echo "x.c:1:9000: error: initializer nested too deeply [init.too-deep]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub parsedepth 'echo "x.c:1:1600: error: expression nested too deeply [parse.too-deeply-nested]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub uncaught 'echo "uncaught exception: index out of bounds" >&2; exit 1'
+stub filenf 'echo "x.c: error: x.c: Permission denied [cpp.file-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub rejword 'echo "lean-cc: /src/outside the verified subset.c: assembler did not produce an object" >&2; exit 1'
+stub rejword2 'echo "lean-cc: /src/a: rejected by lean-c-frontend.c: the assembler failed" >&2; exit 1'
+stub hostgcc 'echo "lean-cc: the host gcc failed to answer '"'"'-dumpmachine'"'"' (exit status 1)" >&2; exit 1'
+stub panicrej 'echo "PANIC at VerifiedCC.Compile.lower: index out of bounds" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
+stub corrupt "printf 'x' > \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
+if as -o "$cb/tiny.o" "$cb/tiny.s" 2> /dev/null; then
+  have_as=1
+  # ok: a one-byte object; compileUnit reports 3000000000 ns, then
+  # 3000000002 ns (above 2^31, so that the median and the totals are
+  # checked beyond 32-bit integers).
+  stub ok "cp '$cb/tiny.o' \"\$o\"
+n=\$(cat '$cb/count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/count'
+echo '{\"passes\": [{\"pass\": \"frontend\", \"ns\": 7000000000}, {\"pass\": \"compileUnit:select\", \"ns\": '\$(( n % 2 == 0 ? 3000000000 : 3000000002 ))'}, {\"pass\": \"assemble\", \"ns\": 11000000000}]}' > \"\$r\""
+  # flaky: accepts on odd calls, rejects on even ones.
+  stub flaky "n=\$(cat '$cb/fcount' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/fcount'
+if [ \$((n % 2)) -eq 1 ]; then echo 'lean-cc: x.c: outside the slice (1 reason above)' >&2; exit 1; fi
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  printf '\t.text\nf:\tret\n\t.section .text,"axG",@progbits,g,comdat\ng:\tret\n\tret\n' > "$cb/two.s"
+  as -o "$cb/two.o" "$cb/two.s"
+  stub twotext "cp '$cb/two.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  stub warnpanic "echo 'x.c:1:2: warning: PANIC is just a warning [-W#warnings]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun twotext --seeds 0 --reps 1 --out "$cb/two.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed -n 2p "$cb/two.tsv" | cut -f2,3)" = "$(printf 'ok\t3')" ] && [ "$(wc -l < "$cb/two.tsv")" -eq 4 ] \
+    && pass "codegen-baseline: an object with two .text sections (one COMDAT) counts both, in one row" \
+    || fail "codegen-baseline with two .text sections (rc=$rc): $(sed -n 2p "$cb/two.tsv")"
+  rc=0; cbrun warnpanic --seeds 0 --reps 1 --out "$cb/warn.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warn.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning that mentions PANIC is not a panic" \
+    || fail "codegen-baseline took a warning for a panic (rc=$rc)"
+  # A source's own warning under a file name (`#line 10 "PANIC at example.c"`)
+  # that reads like a panic.
+  stub warnpanicf "echo 'PANIC at example.c:10:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warnpanicf --seeds 0 --reps 1 --out "$cb/warnf.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnf.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning in a file named like a panic is not a panic" \
+    || fail "codegen-baseline took a diagnostic's file name for a panic (rc=$rc)"
+  stub warnuncaught "echo 'uncaught exception notes.c:20:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warnuncaught --seeds 0 --reps 1 --out "$cb/warnu.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnu.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning in a file named like an uncaught exception is not one" \
+    || fail "codegen-baseline took a diagnostic's file name for an uncaught exception (rc=$rc)"
+  stub warnpanicn "echo 'PANIC at earlier.c:10:9: note: this is the location of the previous definition' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warnpanicn --seeds 0 --reps 1 --out "$cb/warnn.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnn.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a note (no identifier) in a file named like a panic is not a panic" \
+    || fail "codegen-baseline took a note's file name for a panic (rc=$rc)"
+  stub warnhost "echo 'lean-cc: the host gcc failed to answer.c:3:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warnhost --seeds 0 --reps 1 --out "$cb/warnh.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnh.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning in a file named like a host gcc failure is not one" \
+    || fail "codegen-baseline took a diagnostic's file name for a host gcc failure (rc=$rc)"
+  # A time report whose pass name (a path) contains U+2028 is one record.
+  stub seppath "cp '$cb/tiny.o' \"\$o\"; printf '{\"passes\": [{\"pass\": \"compileUnit:/a\\342\\200\\250b/x.c\", \"ns\": 5}]}\\n' > \"\$r\""
+  rc=0; cbrun seppath --seeds 0 --reps 1 --out "$cb/sep.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/sep.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a time report with U+2028 in a path is read as one record" \
+    || fail "codegen-baseline split a time report at U+2028 (rc=$rc)"
+  # The generated programs are at a stable path in the corpus's build/
+  # (the same in every run, so the compiled symbol names are too, and
+  # outside tests/out, which tests/run.sh clears), the compiler is given
+  # exactly those paths, and no row comes from tests/out.
+  rm -rf "$fx/build/codegen-baseline"; rm -f "$cb/srclog"
+  stub srclog "printf '%s\\n' \"\$src\" >> '$cb/srclog'; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun srclog --seeds 1 --reps 1 --out "$cb/stable.tsv" 2> /dev/null || rc=$?
+  pfx=$(cd -P "$fx" && pwd -P)
+  [ $rc -eq 0 ] && [ -s "$fx/build/codegen-baseline/gen/slice-1.c" ] && [ -s "$fx/build/codegen-baseline/gen/ctl-1.c" ] \
+    && [ "$(grep -c '/gen/' "$cb/srclog")" -eq 2 ] && grep -qx "$pfx/build/codegen-baseline/gen/slice-1.c" "$cb/srclog" \
+    && grep -qx "$pfx/build/codegen-baseline/gen/ctl-1.c" "$cb/srclog" \
+    && grep -q $'^gen/slice-1.c\tok' "$cb/stable.tsv" && ! grep -q '^tests/out/' "$cb/stable.tsv" \
+    && pass "codegen-baseline: generated programs at a stable path, outside the scan" \
+    || fail "codegen-baseline's generated programs (rc=$rc)"
+  # The median of two readings, 5 and 8 ns: their mean 6.5, rounded down.
+  stub med2 "n=\$(cat '$cb/m2count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/m2count'
+case \$((n % 2)) in 0) v=5 ;; *) v=8 ;; esac
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$v'}]}' > \"\$r\""
+  rm -f "$cb/m2count"
+  rc=0; cbrun med2 --seeds 0 --reps 2 --out "$cb/med2.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/med2.tsv" | cut -f4 | sort -u)" = 6 ] \
+    && pass "codegen-baseline: an even-sample median is rounded down to a whole nanosecond" \
+    || fail "codegen-baseline's even-sample median (rc=$rc): $(cut -f1,4 "$cb/med2.tsv" | tr '\n' ' ')"
+  # The median of three unsorted, unevenly spaced readings (100, 5, 7 ns
+  # in that order) is the middle one, 7, not the mean, 37.
+  stub med3 "n=\$(cat '$cb/m3count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/m3count'
+case \$((n % 3)) in 0) v=100 ;; 1) v=5 ;; *) v=7 ;; esac
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$v'}]}' > \"\$r\""
+  rm -f "$cb/m3count"
+  rc=0; cbrun med3 --seeds 0 --reps 3 --out "$cb/med3.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/med3.tsv" | cut -f4 | sort -u)" = 7 ] \
+    && pass "codegen-baseline: the median of three readings is the middle one" \
+    || fail "codegen-baseline's median of three (rc=$rc): $(cut -f1,4 "$cb/med3.tsv" | tr '\n' ' ')"
+  # A failing `sort -n` (the medians) must fail the run, not give zero timings.
+  mkdir -p "$cb/badsort"
+  printf '#!/usr/bin/env bash\nif [ "${1-}" = -n ]; then exit 1; fi\nexec %q "$@"\n' "$(command -v sort)" > "$cb/badsort/sort"
+  chmod +x "$cb/badsort/sort"
+  rc=0; PATH="$cb/badsort:$PATH" cbrun warnhost --seeds 0 --reps 1 --out "$cb/badsort.tsv" 2> "$cb/badsort.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/badsort.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'timing medians' < "$cb/badsort.err" \
+    && pass "codegen-baseline: a failed median computation fails the file and the run" \
+    || fail "codegen-baseline with a failing sort (rc=$rc)"
+  # A missing include is a failure even when the compiler exits 0.
+  stub incl0 "echo 'x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun incl0 --seeds 0 --reps 1 --out "$cb/incl0.tsv" 2> "$cb/incl0.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/incl0.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'missing include' < "$cb/incl0.err" \
+    && pass "codegen-baseline: a missing include fails the file even when the compiler exits 0" \
+    || fail "codegen-baseline accepted a missing include with exit 0 (rc=$rc)"
+  # --out naming a measured source, directly or through a link: refused,
+  # the source unchanged.
+  cp "$rel/codegen/corpus/tests/a.c" "$cb/a.c.orig"
+  ln -sf "$root/$rel/codegen/corpus/tests/a.c" "$cb/alias.tsv"
+  for o in "$rel/codegen/corpus/tests/a.c" "$cb/alias.tsv"; do
+    rc=0; cbrun warnhost --seeds 0 --reps 1 --out "$o" 2> "$cb/outsrc.err" || rc=$?
+    [ $rc -eq 2 ] && cmp -s "$cb/a.c.orig" "$rel/codegen/corpus/tests/a.c" && has 'is the corpus source tests/a.c' < "$cb/outsrc.err" \
+      && pass "codegen-baseline: --out naming a measured source is refused ($o)" \
+      || fail "codegen-baseline with --out a measured source ($o, rc=$rc)"
+  done
+  # --seeds: --out naming the generator, directly or through a link.
+  cp "$fx/tests/difftest/gen_slice.py" "$cb/gen.orig"
+  ln -sf "$fx/tests/difftest/gen_slice.py" "$cb/genalias.tsv"
+  for o in "$fx/tests/difftest/gen_slice.py" "$cb/genalias.tsv"; do
+    rc=0; cbrun warnhost --seeds 1 --reps 1 --out "$o" 2> "$cb/outgen.err" || rc=$?
+    [ $rc -eq 2 ] && cmp -s "$cb/gen.orig" "$fx/tests/difftest/gen_slice.py" && has 'is the corpus generator' < "$cb/outgen.err" \
+      && pass "codegen-baseline: --out naming the generator is refused ($o)" \
+      || fail "codegen-baseline with --out the generator ($o, rc=$rc)"
+  done
+  # An empty corpus (only excluded files) with --seeds 0 is refused.
+  mkdir -p "$cb/empty/tests/out"; echo 'int main(void) { return 0; }' > "$cb/empty/tests/out/x.c"
+  rc=0; CDPATH=. bash scripts/codegen-baseline.sh --cc "$cb/cc-warnhost" --corpus "$cb/empty" --seeds 0 --reps 1 --out "$cb/empty.tsv" 2> "$cb/empty.err" || rc=$?
+  [ $rc -eq 2 ] && [ ! -e "$cb/empty.tsv" ] && has 'no sources to measure' < "$cb/empty.err" \
+    && pass "codegen-baseline: an empty corpus is refused" || fail "codegen-baseline with an empty corpus (rc=$rc)"
+  # A failure while rendering the table leaves the previous --out as it was.
+  mkdir -p "$cb/badsort2"
+  printf '#!/usr/bin/env bash\ncase "${!#}" in */rows) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v sort)" > "$cb/badsort2/sort"
+  chmod +x "$cb/badsort2/sort"
+  echo PREVIOUS > "$cb/keep.tsv"
+  rc=0; PATH="$cb/badsort2:$PATH" cbrun warnhost --seeds 0 --reps 1 --out "$cb/keep.tsv" 2> /dev/null || rc=$?
+  [ $rc -ne 0 ] && [ "$(cat "$cb/keep.tsv")" = PREVIOUS ] \
+    && pass "codegen-baseline: a failed rendering keeps the previous table" \
+    || fail "codegen-baseline replaced the table despite a failed rendering (rc=$rc)"
+  # A compiler that exits 0 with a valid object but says it could not
+  # write the time report: the row fails and keeps the driver's reason.
+  stub norep "echo \"lean-cc: \$r: the time report is not written: permission denied\" >&2; cp '$cb/tiny.o' \"\$o\""
+  rc=0; cbrun norep --seeds 0 --reps 1 --out "$cb/norep.tsv" 2> "$cb/norep.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/norep.tsv" | sed '1d;$d' | sort -u)" = failed ] \
+    && has 'the time report is not written: permission denied' < "$cb/norep.err" \
+    && pass "codegen-baseline: a missing time report fails the row and keeps the driver's reason" \
+    || fail "codegen-baseline lost the driver's reason for a missing time report (rc=$rc)"
+  # A runner that fails after the compiler printed a rejection (its
+  # completion record missing) fails the row: the exit status is the
+  # runner's. A python3 on PATH that runs run.py, discards its record and
+  # exits 1; every other python3 call passes through.
+  mkdir -p "$cb/badrunner"
+  printf '#!/usr/bin/env bash\ncase "${2-}" in */run.py) %q "$@" > /dev/null; exit 1 ;; esac\nexec %q "$@"\n' "$(command -v python3)" "$(command -v python3)" > "$cb/badrunner/python3"
+  chmod +x "$cb/badrunner/python3"
+  rc=0; PATH="$cb/badrunner:$PATH" cbrun reject --seeds 0 --reps 1 --out "$cb/badrunner.tsv" 2> "$cb/badrunner.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/badrunner.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'the runner did not complete' < "$cb/badrunner.err" \
+    && pass "codegen-baseline: a runner failure after a rejection is a failure" \
+    || fail "codegen-baseline took a runner failure for a rejection (rc=$rc)"
+  # A runner that fails at startup, before opening the compiler's stderr
+  # file: the row fails, the run completes with its table.
+  mkdir -p "$cb/deadrunner"
+  printf '#!/usr/bin/env bash\ncase "${2-}" in */run.py) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v python3)" > "$cb/deadrunner/python3"
+  chmod +x "$cb/deadrunner/python3"
+  rc=0; PATH="$cb/deadrunner:$PATH" cbrun warnhost --seeds 0 --reps 1 --out "$cb/deadrunner.tsv" 2> "$cb/deadrunner.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/deadrunner.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'the runner did not complete' < "$cb/deadrunner.err" \
+    && pass "codegen-baseline: a runner that fails at startup fails the rows, and the table is written" \
+    || fail "codegen-baseline with a runner failing at startup (rc=$rc)"
+  # A data-only unit compiles: its row is ok with 0 bytes of .text.
+  printf '\t.data\nd:\t.byte 1\n' > "$cb/data.s"; as -o "$cb/data.o" "$cb/data.s"
+  stub dataonly "cp '$cb/data.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun dataonly --seeds 0 --reps 1 --out "$cb/data.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/data.tsv" | cut -f2,3 | sort -u)" = "$(printf 'ok\t0')" ] \
+    && pass "codegen-baseline: a data-only unit is ok with 0 bytes of .text" \
+    || fail "codegen-baseline with a data-only unit (rc=$rc): $(tr '\n' ' ' < "$cb/data.tsv")"
+  # A compiler that hangs on one source (the first, tests/a.c) is killed,
+  # with its process group, and the run goes on to the next.
+  rm -f "$cb/hang.pid"
+  stub hang "case \$PWD in */tests) bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/hang.pid' ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; start=$SECONDS
+  cbrun hang --seeds 0 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
+  [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 30 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
+    && grep -q $'^tests/a.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/sub/b.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
+    && [ -s "$cb/hang.pid" ] && { for _ in $(seq 100); do running "$(cat "$cb/hang.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/hang.pid")"; } \
+    && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
+    || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
+  # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
+  # pass; each row's wall time reflects the delay, the total sums them.
+  stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun slow --seeds 0 --reps 1 --out "$cb/slow.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && awk -F'\t' 'NR > 1 && $1 !~ /^TOTAL/ { if ($4 != 5 || $5 < 300000000) bad = 1; w += $5 } $1 ~ /^TOTAL/ { t = $5 } END { exit !(bad == 0 && t == w && w > 0) }' "$cb/slow.tsv" \
+    && pass "codegen-baseline: the wall column records the compiler's run and the total sums it" \
+    || fail "codegen-baseline's wall column (rc=$rc): $(tr '\n' ' ' < "$cb/slow.tsv")"
+  # COMPILER_PATH set but empty: GCC's current directory, the launch
+  # directory's, kept though each compilation runs elsewhere. A stub
+  # stands in for gcc's lookup: it runs the `as` that the empty entry
+  # names.
+  stub emptycp "[ \"\${COMPILER_PATH+x}\" ] && [ -x \"\$COMPILER_PATH/cb-as\" ] && \"\$COMPILER_PATH/cb-as\" \"\$o\" && echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  mkdir -p "$cb/launch"
+  printf '#!/usr/bin/env bash\ncp %q "$1"\n' "$cb/tiny.o" > "$cb/launch/cb-as"; chmod +x "$cb/launch/cb-as"
+  rc=0; (cd "$cb/launch" && COMPILER_PATH= bash "$root/scripts/codegen-baseline.sh" --cc "$cb/cc-emptycp" --corpus "$fx" --seeds 0 --reps 1 --out "$cb/emptycp.tsv") 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/emptycp.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: an empty COMPILER_PATH is the launch directory" \
+    || fail "codegen-baseline lost an empty COMPILER_PATH (rc=$rc)"
+  # Started with SIGCHLD ignored: the runner resets it, so a compiler that
+  # succeeds is ok, not reaped behind the runner's back.
+  rc=0; python3 -I -c '
+import signal, subprocess, sys
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+sys.exit(subprocess.call(sys.argv[1:]))' env CDPATH=. bash scripts/codegen-baseline.sh --cc "$cb/cc-warnhost" --corpus "$rel/codegen/corpus" --seeds 0 --reps 1 --out "$cb/sigchld.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/sigchld.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: an inherited ignored SIGCHLD does not fail the rows" \
+    || fail "codegen-baseline with SIGCHLD ignored (rc=$rc)"
+  # A relative search-path entry from a launch directory whose name holds
+  # ":" is refused (exit 2), not split into two entries.
+  mkdir -p "$cb/launch:x"
+  rc=0; (cd "$cb/launch:x" && CPATH=include bash "$root/scripts/codegen-baseline.sh" --cc "$cb/cc-warnhost" --corpus "$fx" --seeds 0 --reps 1 --out "$cb/colon.tsv") 2> "$cb/colon.err" || rc=$?
+  [ $rc -eq 2 ] && has 'cannot be anchored' < "$cb/colon.err" \
+    && pass "codegen-baseline: a relative CPATH from a directory with a colon is refused" \
+    || fail "codegen-baseline with a colon in the launch directory (rc=$rc)"
+  # A tool found through a relative PATH entry, from where the script
+  # starts, although the compiler runs in its source's directory.
+  mkdir -p "$cb/tools"
+  printf '#!/usr/bin/env bash\ncp %q "$1"\n' "$cb/tiny.o" > "$cb/tools/cb-mytool"; chmod +x "$cb/tools/cb-mytool"
+  stub reltool "cb-mytool \"\$o\" && echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; PATH="$rel/codegen/tools:$PATH" cbrun reltool --seeds 0 --reps 1 --out "$cb/reltool.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/reltool.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a relative PATH entry is taken from where the script starts" \
+    || fail "codegen-baseline lost a relative PATH entry (rc=$rc)"
+  # A compiler that crashes while a child of its own still runs: the
+  # child, in the compiler's group, is killed when the compiler exits.
+  rm -f "$cb/orphan.pid"
+  # Only for tests/a.c (the first source), so that one child is tracked.
+  stub orphan "case \$PWD in */tests) bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/orphan.pid' < /dev/null > /dev/null 2>&1 & while [ ! -s '$cb/orphan.pid' ]; do sleep 0.05; done ;; esac; exit 134"
+  rc=0; cbrun orphan --seeds 0 --reps 1 --out "$cb/orphan.tsv" 2> /dev/null || rc=$?
+  gone=1
+  if [ -s "$cb/orphan.pid" ]; then
+    for _ in $(seq 100); do running "$(cat "$cb/orphan.pid")" || { gone=0; break; }; sleep 0.05; done
+  fi
+  [ $rc -eq 1 ] && [ -s "$cb/orphan.pid" ] && [ $gone -eq 0 ] \
+    && pass "codegen-baseline: a crashed compiler's remaining child is killed" \
+    || { [ -s "$cb/orphan.pid" ] && kill -KILL "$(cat "$cb/orphan.pid")" 2> /dev/null; fail "codegen-baseline left a crashed compiler's child running (rc=$rc)"; }
+  # Interrupted like Ctrl-C (SIGINT to the run's process group) while a
+  # compilation runs: the compiler, in a group of its own, is killed too.
+  stub sleeper "echo \$\$ > '$cb/sleeper.pid'; exec sleep 60"
+  # One file, so that the one compiler tracked is the only one started.
+  mkdir -p "$cb/one/tests"; echo 'int main(void) { return 0; }' > "$cb/one/tests/a.c"
+  for mode in group script; do
+    rm -f "$cb/sleeper.pid"
+    rc=0; python3 -I - "$root" "$cb/cc-sleeper" "$rel/codegen/one" "$cb/sleeper.pid" "$cb/int.tsv" "$mode" <<'PY' || rc=$?
+import os, signal, subprocess, sys, time
+root, cc, corpus, pidf, out, mode = sys.argv[1:]
+# SIGINT reset to its default for bash: a suite started in the background
+# by a non-interactive shell would otherwise pass it on ignored.
+s = subprocess.Popen(["bash", "scripts/codegen-baseline.sh", "--cc", cc, "--corpus", corpus, "--seeds", "0",
+                      "--reps", "1", "--out", out], cwd=root, start_new_session=True,
+                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+deadline = time.monotonic() + 20
+while not (os.path.exists(pidf) and open(pidf).read().strip()):
+    if time.monotonic() > deadline:
+        os.killpg(s.pid, signal.SIGKILL); sys.exit("the stub never started")
+    time.sleep(0.05)
+pid = int(open(pidf).read())
+def running(pid):  # a zombie (killed, not yet reaped) is not running
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+def check():
+    if mode == "group":
+        os.killpg(s.pid, signal.SIGINT)  # Ctrl-C
+    else:
+        os.kill(s.pid, signal.SIGTERM)   # the script alone
+    try:
+        rc = s.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        os.killpg(s.pid, signal.SIGKILL); sys.exit("the run did not stop")
+    want = 130 if mode == "group" else 143
+    if rc != want:
+        sys.exit(f"the interrupted run exited {rc}, not {want}")
+    for _ in range(100):
+        if not running(pid):
+            sys.exit(0)
+        time.sleep(0.05)
+    os.kill(pid, signal.SIGKILL)
+    sys.exit("the compiler outlived the interrupted run")
+try:
+    check()
+finally:
+    # Whatever the outcome, the tracked compiler (in its own session,
+    # out of reach of a kill of the benchmark's group) does not outlive
+    # the test.
+    if running(pid):
+        os.kill(pid, signal.SIGKILL)
+PY
+    [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($mode) leaves no compiler running" \
+      || fail "codegen-baseline left a compiler running after an interrupt ($mode, rc=$rc)"
+  done
+  # Interrupted while a program is being generated, by SIGTERM to the
+  # run's group or to the script alone: the run stops at once, the
+  # generator with it, and the partly written staging file is removed.
+  gi=$cb/genint; mkdir -p "$gi/tests/difftest"
+  echo 'int main(void) { return 0; }' > "$gi/tests/a.c"
+  cat > "$gi/tests/difftest/gen_slice.py" <<PY
+import os, time
+print("int main(void) {", flush=True)
+with open("$cb/genint.pid.tmp", "w") as f: f.write(str(os.getpid()))
+os.rename("$cb/genint.pid.tmp", "$cb/genint.pid")
+time.sleep(60)
+PY
+  for mode in group script; do
+    rm -rf "$gi/build"; rm -f "$cb/genint.pid"
+    rc=0; python3 -I - "$root" "$cb/cc-ok" "$gi" "$cb/genint.pid" "$mode" <<'PY' || rc=$?
+import os, signal, subprocess, sys, time
+root, cc, corpus, pidf, mode = sys.argv[1:]
+s = subprocess.Popen(["scripts/codegen-baseline.sh", "--cc", cc, "--corpus", corpus, "--seeds", "1",
+                      "--reps", "1", "--out", os.path.join(corpus, "t.tsv")], cwd=root, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+deadline = time.monotonic() + 20
+while not os.path.exists(pidf):
+    if time.monotonic() > deadline:
+        os.killpg(s.pid, signal.SIGKILL); sys.exit("the generator never started")
+    time.sleep(0.05)
+pid = int(open(pidf).read())
+def running(pid):  # a zombie (killed, not yet reaped) is not running
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+def check():
+    if mode == "group":
+        os.killpg(s.pid, signal.SIGTERM)
+    else:
+        os.kill(s.pid, signal.SIGTERM)  # the script alone
+    try:
+        rc = s.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        sys.exit("the run did not stop")
+    if rc != 143:
+        sys.exit(f"the interrupted run exited {rc}, not 143")
+    for _ in range(100):
+        if not running(pid):
+            break
+        time.sleep(0.05)
+    else:
+        sys.exit("the generator outlived the interrupted run")
+    gen = os.path.join(corpus, "build", "codegen-baseline", "gen")
+    left = os.listdir(gen) if os.path.isdir(gen) else []
+    if left:
+        sys.exit(f"left behind: {left}")
+try:
+    check()
+finally:
+    # Neither the run nor its generator outlives the test.
+    if s.poll() is None:
+        os.killpg(s.pid, signal.SIGKILL); s.wait()
+    if running(pid):
+        os.kill(pid, signal.SIGKILL)
+PY
+    [ $rc -eq 0 ] && pass "codegen-baseline: a run interrupted while generating ($mode) stops, generator and partial program gone" \
+      || fail "codegen-baseline after an interrupt while generating ($mode, rc=$rc)"
+  done
+  # A diagnostic whose file name reads like the timeout note is not a timeout.
+  stub warntime "echo 'codegen-baseline: timed out after 1 s.c:1:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warntime --seeds 0 --reps 1 --out "$cb/warnt.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnt.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning in a file named like the timeout note is not a timeout" \
+    || fail "codegen-baseline took a diagnostic for a timeout (rc=$rc)"
+  # A compiler that reads its standard input must not consume the corpus list.
+  stub stdin "cat > /dev/null; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun stdin --seeds 1 --reps 1 --out "$cb/stdin.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/stdin.tsv" | sed '1d;$d' | sort -u)" = ok ] && [ "$(wc -l < "$cb/stdin.tsv")" -eq 6 ] \
+    && pass "codegen-baseline: a compiler that reads stdin still gets every source" \
+    || fail "codegen-baseline lost sources to a compiler reading stdin (rc=$rc, $(wc -l < "$cb/stdin.tsv") lines)"
+  # A source's own warning text that reads like a bug report.
+  stub bugwarn "echo 'x.c:1:9: warning: this is a bug in this fixture [cpp.failed] [cpp.pragma-warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun bugwarn --seeds 0 --reps 1 --out "$cb/bugwarn.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/bugwarn.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning whose text reads like a bug report is not one" \
+    || fail "codegen-baseline took a warning's text for a bug report (rc=$rc)"
+  # pasteof: a valid ELF header, its .text section's offset past the end.
+  python3 -I - "$cb/tiny.o" "$cb/pasteof.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+u = lambda at, n: int.from_bytes(b[at:at + n], "little")
+shoff, shnum, shstrndx = u(40, 8), u(60, 2), u(62, 2)
+stroff = u(shoff + 64 * shstrndx + 24, 8)
+for k in range(shnum):
+    h = shoff + 64 * k
+    n = u(h, 4)
+    if b[stroff + n:stroff + n + 6] == b".text\0":
+        b[h + 24:h + 32] = (len(b) + 4096).to_bytes(8, "little")
+open(sys.argv[2], "wb").write(b)
+PY
+  # genmark: accepts a generated program only if the fixture's generator
+  # wrote it with the variant's own arguments.
+  stub genmark "case \"\$src\" in
+  */gen/slice-1.c) grep -qx '/\* FIXTURE_GEN --seed 1 \*/ int main(void) { return 0; }' \"\$src\" || exit 3 ;;
+  */gen/ctl-1.c) grep -qx '/\* FIXTURE_GEN --seed 1 --features +loops,+switch,+goto \*/ int main(void) { return 0; }' \"\$src\" || exit 3 ;;
+  */gen/*) exit 3 ;;
+esac
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun genmark --seeds 1 --reps 1 --out "$cb/genmark.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(grep -c '^gen/.*	ok	' "$cb/genmark.tsv")" -eq 2 ] \
+    && pass "codegen-baseline: the generated programs come from the corpus's own generator, with each variant's arguments" \
+    || fail "codegen-baseline did not use the corpus's generator (rc=$rc)"
+  # A generator that fails (here for the control-flow variant, after
+  # writing part of a program) stops the run, exit 2, no table: the
+  # program an earlier run left at the stable path is not measured.
+  fg=$cb/genfail; mkdir -p "$fg/tests/difftest" "$fg/build/codegen-baseline/gen"
+  echo 'int main(void) { return 0; }' > "$fg/tests/a.c"
+  echo 'int main(void) { return 0; }' > "$fg/build/codegen-baseline/gen/ctl-1.c"
+  cat > "$fg/tests/difftest/gen_slice.py" <<'PY'
+import sys
+print("int main(void) { return 0; }")
+if "--features" in sys.argv: sys.exit(1)
+PY
+  rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-genmark" --corpus "$fg" --seeds 1 --reps 1 --out "$fg/t.tsv" 2> "$fg/err" || rc=$?
+  [ $rc -eq 2 ] && [ ! -e "$fg/t.tsv" ] && grep -q 'generator failed for ctl-1.c' "$fg/err" \
+    && [ -z "$(find "$fg/build/codegen-baseline/gen" -name '.*')" ] \
+    && pass "codegen-baseline: a failing generator stops the run (exit 2, no table, no stale program measured)" \
+    || fail "codegen-baseline with a failing generator (rc=$rc): $(tail -n 2 "$fg/err")"
+  # sizes: valid objects whose .text sizes differ between calls.
+  stub sizes "n=\$(cat '$cb/scount' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/scount'
+if [ \$((n % 2)) -eq 0 ]; then cp '$cb/tiny.o' \"\$o\"; else cp '$cb/two.o' \"\$o\"; fi
+echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # badstr: tiny.o with its section-name table's type changed to SHT_PROGBITS.
+  python3 -I - "$cb/tiny.o" "$cb/badstr.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+u = lambda at, n: int.from_bytes(b[at:at + n], "little")
+h = u(40, 8) + 64 * u(62, 2)
+b[h + 4:h + 8] = (1).to_bytes(4, "little")
+open(sys.argv[2], "wb").write(b)
+PY
+  # nobits: tiny.o with its .text section made SHT_NOBITS (no file data).
+  python3 -I - "$cb/tiny.o" "$cb/nobits.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+u = lambda at, n: int.from_bytes(b[at:at + n], "little")
+shoff, shnum, shstrndx = u(40, 8), u(60, 2), u(62, 2)
+stroff = u(shoff + 64 * shstrndx + 24, 8)
+for k in range(shnum):
+    h = shoff + 64 * k
+    if b[stroff + u(h, 4):stroff + u(h, 4) + 6] == b".text\0":
+        b[h + 4:h + 8] = (8).to_bytes(4, "little")
+        b[h + 32:h + 40] = (4096).to_bytes(8, "little")
+open(sys.argv[2], "wb").write(b)
+PY
+  # ehsize: tiny.o with e_ehsize 0 (ld -r accepts it).
+  python3 -I - "$cb/tiny.o" "$cb/ehsize.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+b[52:54] = (0).to_bytes(2, "little")
+open(sys.argv[2], "wb").write(b)
+PY
+  stub ehsize "cp '$cb/ehsize.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # badsym: tiny.o with its symbol table's entry size 0 (ld refuses it).
+  python3 -I - "$cb/tiny.o" "$cb/badsym.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+u = lambda at, n: int.from_bytes(b[at:at + n], "little")
+shoff, shnum = u(40, 8), u(60, 2)
+n = 0
+for k in range(shnum):
+    h = shoff + 64 * k
+    if u(h + 4, 4) == 2:  # SHT_SYMTAB
+        b[h + 56:h + 64] = (0).to_bytes(8, "little"); n += 1
+assert n == 1
+open(sys.argv[2], "wb").write(b)
+PY
+  stub badsym "cp '$cb/badsym.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  stub nobits "cp '$cb/nobits.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  stub badstr "cp '$cb/badstr.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  stub pasteof "cp '$cb/pasteof.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # evnone: tiny.o with both ELF version fields EV_NONE.
+  python3 -I - "$cb/tiny.o" "$cb/evnone.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+b[6] = 0
+b[20:24] = bytes(4)
+open(sys.argv[2], "wb").write(b)
+PY
+  stub evnone "cp '$cb/evnone.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # usetmp: accepts only if it can create a file in its TMPDIR (the
+  # compiler runs in its source's directory, not the caller's).
+  stub usetmp "mktemp \"\$TMPDIR/u.XXXXXX\" > /dev/null || exit 3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  mkdir -p "$cb/reltmp"
+  rc=0; (cd "$cb" && TMPDIR=reltmp bash "$root/scripts/codegen-baseline.sh" --cc "$cb/cc-usetmp" --corpus "$fx" --seeds 1 --reps 1 \
+    --out "$cb/reltmp.tsv") 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/reltmp.tsv" | sed '1d;$d' | sort -u)" = ok ] && [ "$(wc -l < "$cb/reltmp.tsv")" -eq 6 ] \
+    && pass "codegen-baseline: a relative TMPDIR, used by the compiler" || fail "codegen-baseline with a relative TMPDIR (rc=$rc)"
+  stub panic0 "echo 'PANIC at VerifiedCC.Backend.X64.emit: unreachable' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  stub archive "rm -f \"\$o\"; cp '$cb/tiny.o' '$cb/m1.o'; cp '$cb/tiny.o' '$cb/m2.o'; ar rc \"\$o\" '$cb/m1.o' '$cb/m2.o'; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  for k in nopass badjson boolns; do
+    case $k in
+      nopass) rep='{"passes": []}' ;;
+      badjson) rep='{"passes": [' ;;
+      boolns) rep='{"passes": [{"pass": "compileUnit:select", "ns": true}]}' ;;
+    esac
+    stub $k "cp '$cb/tiny.o' \"\$o\"; echo '$rep' > \"\$r\""
+  done
+  # An unreadable directory inside an excluded tree: find must not enter it.
+  mkdir -p "$fx/tests/out/locked"; chmod 000 "$fx/tests/out/locked"
+  rc=0; cbrun ok --seeds 1 --reps 2 --out "$cb/ok.tsv" 2> "$cb/ok.err" || rc=$?
+  chmod 755 "$fx/tests/out/locked"
+  want=$(printf '%s\n' gen/ctl-1.c gen/slice-1.c tests/a.c tests/sub/b.c)
+  rowsok=$(sed -n 2p "$cb/ok.tsv" | cut -f2-4)
+  if [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/ok.tsv" | cut -f1)" = "$want" ] \
+     && [ "$rowsok" = "$(printf 'ok\t1\t3000000001')" ] \
+     && [ "$(tail -n 1 "$cb/ok.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t12000000004')" ]; then
+    pass "codegen-baseline: the corpus (exclusions pruned, both generator variants), the median of two readings, totals above 2^31"
+  else fail "codegen-baseline with an accepting stub (rc=$rc): $(cut -f1,2,4 "$cb/ok.tsv" | tr '\n' ' ')"; fi
+  printf 'previous line\n' > "$cb/append.tsv"
+  rc=0; cbrun ok --seeds 0 --reps 1 >> "$cb/append.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
+    && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
+    || fail "codegen-baseline appended to stdout (rc=$rc)"
+  fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr nobits badsym ehsize"
+  command -v ar > /dev/null && fstubs="$fstubs archive"
+else
+  have_as=0; fstubs=
+  echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
+fi
+for k in reject refusal overflow forcon warnincl; do
+  rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
+    && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
+    || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
+done
+for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
+  rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
+    && has 'file(s) failed' < "$cb/$k.err" \
+    && pass "codegen-baseline: a failure ($k) is a row 'failed' and the run exits 1" \
+    || fail "codegen-baseline with a failing stub ($k, rc=$rc)"
+done
+# GNUTARGET=binary would make ld take the malformed symbol table as raw
+# bytes: the check pins the input format, so badsym still fails.
+if [ "${have_as-}" = 1 ]; then
+  rc=0; GNUTARGET=binary cbrun badsym --seeds 0 --reps 1 --out "$cb/gnutarget.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/gnutarget.tsv" | sed '1d;$d' | sort -u)" = failed ] \
+    && pass "codegen-baseline: GNUTARGET does not change the object check" \
+    || fail "codegen-baseline accepted a malformed object under GNUTARGET=binary (rc=$rc)"
+fi
+# Only regular files are sources (not a directory named `sample.c`), and
+# a source path that reads like a bug report is not one: the driver's
+# own rejection naming it is a rejection.
+dx="$cb/oddcorpus"; mkdir -p "$dx/tests/sample.c"
+echo 'int main(void) { return 0; }' > "$dx/tests/sample.c/ok.c"
+echo 'int main(void) { return 0; }' > "$dx/tests/old internal compiler error (a bug in lean-cc: x).c"
+stub rejpath 'for a; do case $a in *.c) s=$a;; esac; done; echo "lean-cc: $s: outside the slice (1 reason above)" >&2; exit 1'
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-rejpath" --corpus "$dx" --seeds 0 --reps 1 --out "$cb/odd.tsv" 2> /dev/null || rc=$?
+[ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/odd.tsv" | wc -l)" -eq 2 ] && [ "$(cut -f2 "$cb/odd.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
+  && pass "codegen-baseline: regular files only, and a path that reads like a bug report is still a rejection" \
+  || fail "codegen-baseline with odd paths (rc=$rc): $(cut -f1,2 "$cb/odd.tsv" | tr '\n' ' ')"
+# A corpus path with a tab would corrupt the table: refused.
+tx="$cb/tabcorpus"; mkdir -p "$tx/tests"; echo 'int main(void) { return 0; }' > "$tx/tests/a	b.c"
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$tx" --seeds 0 --reps 1 --out "$cb/tab.tsv" 2> "$cb/tab.err" || rc=$?
+[ $rc -eq 2 ] && has 'contains a tab' < "$cb/tab.err" \
+  && pass "codegen-baseline: a corpus path with a tab is refused" || fail "codegen-baseline with a tab in a path (rc=$rc)"
+# `--corpus link/..`, where link points into another tree: the tree
+# checked and scanned is the physical parent, the other tree's, not the
+# directory holding the link.
+px="$cb/phys"; mkdir -p "$px/a/tests" "$px/b/inner" "$px/b/tests"
+echo 'int main(void) { return 0; }' > "$px/a/tests/a_only.c"
+echo 'int main(void) { return 0; }' > "$px/b/tests/b_only.c"
+ln -sfn "$px/b/inner" "$px/a/link"
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$px/a/link/.." --seeds 0 --reps 1 --out "$cb/phys.tsv" 2> /dev/null || rc=$?
+[ $rc -eq 0 ] && grep -q '^tests/b_only.c' "$cb/phys.tsv" && ! grep -q 'a_only' "$cb/phys.tsv" \
+  && pass "codegen-baseline: --corpus is resolved physically, for the checks and the scan alike" \
+  || fail "codegen-baseline with --corpus link/.. (rc=$rc): $(cut -f1 "$cb/phys.tsv" 2> /dev/null | tr '\n' ' ')"
+# A corpus whose tests/ is a symbolic link (find would not follow it): refused.
+lx="$cb/linkcorpus"; mkdir -p "$lx" "$cb/linktarget/tests"; echo 'int main(void) { return 0; }' > "$cb/linktarget/tests/a.c"
+ln -sfn "$cb/linktarget/tests" "$lx/tests"
+rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --corpus "$lx" --seeds 0 --reps 1 --out "$cb/link.tsv" 2> "$cb/link.err" || rc=$?
+[ $rc -eq 2 ] && has 'symbolic link' < "$cb/link.err" \
+  && pass "codegen-baseline: a corpus whose tests/ is a symbolic link is refused" || fail "codegen-baseline with a linked tests/ (rc=$rc)"
+for a in "--seeds x" "--seeds -1" "--seeds 9223372036854775808" "--seeds 100001" "--reps 0" "--reps 1001" "--reps" "--timeout 0" "--timeout x" "--timeout 86401" "--timeout" "--bogus 1"; do
+  rc=0; cbrun reject $a --out "$cb/bad.tsv" > /dev/null 2>&1 || rc=$?
+  [ $rc -eq 2 ] && pass "codegen-baseline: '$a' is refused" || fail "codegen-baseline accepted '$a' (rc=$rc)"
+done
 
 echo "bench: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

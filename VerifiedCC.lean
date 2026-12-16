@@ -227,6 +227,7 @@ import VerifiedCC.Proof.Lower.CodeStmt
 import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
+import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -342,3 +343,4 @@ import VerifiedCC.Proof.Alloc.Steps
 import VerifiedCC.Proof.Alloc.Back
 import VerifiedCC.Proof.Alloc.Fwd
 import VerifiedCC.Proof.Alloc.Correct
+import VerifiedCC.Proof.Alloc.Keep

@@ -1149,8 +1149,10 @@ inductive Step : State → Option Event → State → Prop
   fills the caller's hole. The call's operands were evaluated before the
   sequence point before the call (6.5.2.2p10), so their accesses are
   settled, by the call (`Footprint.settleCall`: a compound assignment
-  using the value comes after the call, `CompoundNoConflict`). -/
-  | retInternal {v k a e c k' a' stk m fp e'} : Passable m v → Plug e (.hole fp) (.val v fp.settleCall) e' →
+  using the value comes after the call, `CompoundNoConflict`), and so are
+  the first operands of the sequenced operators the call is evaluated
+  after (`PlugRet`: `x += (x = 3, f())` is defined). -/
+  | retInternal {v k a e c k' a' stk m fp e'} : Passable m v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))
   /-- Returning an indeterminate value, or a pointer to an object whose
   lifetime had already ended, into the units is undefined (explicit
@@ -1173,10 +1175,11 @@ inductive Step : State → Option Event → State → Prop
   -- The environment.
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. The call's operands are settled,
-  by the call, as for `retInternal`. -/
+  by the call, with the first operands of the sequenced operators it is
+  evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
-      OfAbiRet L m₁ rt.ty r m₂ v → Plug e (.hole fp) (.val v fp.settleCall) e' →
+      OfAbiRet L m₁ rt.ty r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/

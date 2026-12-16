@@ -136,14 +136,14 @@ theorem suspend {e fe e' : RExpr} {fps : Footprint} {c : ExprCont} {a : Act} {m 
 
 /-- Resuming a suspended full expression with a value. -/
 theorem resume {e e' : RExpr} {fp : Footprint} {v : Val} {fp' : Footprint} {c : ExprCont} {a : Act} {m : Mem}
-    {k : Cont} (hp : Plug e (.hole fp) (.val v fp') e') (h : SuspOK L m e c k a) :
+    {k : Cont} (hp : PlugRet e (.hole fp) (.val v fp') e') (h : SuspOK L m e c k a) :
     ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e' ∧ e'.holes = 0 ∧ (c = .discard ∨ NotLv e') ∧
       GoodC L P a B c ∧ GoodK P a B k := by
   obtain ⟨hact, P, B, hP, he, hh, hl, hc, hk⟩ := h
-  refine ⟨hact, P, B, hP, (plug_GR hp he).2 .val, ?_, ?_, hc, hk⟩
+  refine ⟨hact, P, B, hP, (plugRet_GR hp he).2 .val, ?_, ?_, hc, hk⟩
   · have h₁ := hp.holes; simp only [RExpr.holes] at h₁; omega
   · rcases hl with hl | hl
     · exact .inl hl
-    · exact .inr (plug_notLv hp hl fun _ => trivial)
+    · exact .inr (plugRet_notLv hp hl fun _ => trivial)
 
 end VerifiedCC.Proof.Progress

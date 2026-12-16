@@ -73,7 +73,7 @@ matches the code still to run with that value in the call's
 destination. -/
 def ResumesInt (EM : EMatch) : Prop :=
   ∀ X e c k a dst code B a' fp e' v m mL, EM.susp X e c k a dst code B a' →
-    C.Plug e (.hole fp) (.val v fp.settleCall) e' → ¬ v.Indet → DstOK dst v → MemEq m mL →
+    C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → ¬ v.Indet → DstOK dst v → MemEq m mL →
       EM.cur X e' c k a m mL code B (a'.setDst dst v)
 
 theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.Indet := by
@@ -111,7 +111,8 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
     obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hV, hsusp⟩, hs₀⟩ := hs.internal
     by_cases hp : C.Passable m v
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1.1
-      obtain ⟨e', hpl⟩ := hplug (.val v fp.settleCall)
+      obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
+      obtain ⟨e', hpl⟩ := hpl₀.plugRet
       have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX hV

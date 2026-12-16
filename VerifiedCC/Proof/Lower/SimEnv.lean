@@ -223,7 +223,7 @@ with a value of the call's lowered result type, matches the code still
 to run with that value in the call's destination. -/
 def ResumesExt (EM : EMatch) : Prop :=
   ∀ X e c k a dst code B a' rt' fp e' v m mL, EM.susp X e c k a dst code B a' →
-    C.Plug e (.hole fp) (.val v fp.settleCall) e' → RetVal rt' v → DstTy dst rt' → MemEq m mL →
+    C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → RetVal rt' v → DstTy dst rt' → MemEq m mL →
       EM.cur X e' c k a m mL code B (a'.setDst dst v)
 
 /-! ### The step lemmas -/
@@ -393,7 +393,8 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
   | wait hs hdc hm =>
     obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hV, hsusp⟩, hr, hs₀⟩ := hs.pending
     obtain ⟨fp, hplug⟩ := pending_hole (wait_memOK hinv)
-    obtain ⟨e', hpl⟩ := hplug (.val v fp.settleCall)
+    obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
+    obtain ⟨e', hpl⟩ := hpl₀.plugRet
     have hops' := hm.envOps hops
     rcases ofAbiRet_lc (ps := ps) hr (hv.ext m.extDefs) with hv' | hno
     rotate_left
