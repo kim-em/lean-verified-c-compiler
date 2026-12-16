@@ -25,6 +25,8 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
+variable {al : Mx.Func → Assignment}
+
 /-! ## The units' functions -/
 
 theorem mx_mem_funcsOf {P : List Mx.Unit} {u : Nat} {fn : Mx.Func} (h : (u, fn) ∈ Mx.funcsOf P) :
@@ -79,7 +81,7 @@ theorem mx_symAt_addr {P : List Mx.Unit} {FL : Bridge.FlatLayout} {x : Nat} {s :
 /-- The linked name of a symbol of unit `u` is its label, if the unit
 defines the label when the symbol is internal. -/
 theorem symName_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (g : SymRef)
     (hdef : g.internal = true → ∀ o, objs[u]? = some o → symLabel (optsOf os u) g ∈ o.labels) :
     Emit.symName objs (Cfg.symOfRef u g) = some (symLabel (optsOf os u) g) := by
@@ -95,7 +97,7 @@ theorem symName_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 
 /-- A name `Emit.symName` gives a symbol of unit `u` is its label. -/
 theorem symName_some {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (g : SymRef) {n : String}
     (h : Emit.symName objs (Cfg.symOfRef u g) = some n) : n = symLabel (optsOf os u) g := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
@@ -187,9 +189,9 @@ theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (h
   exact sublist_map_flatMap _ _ _
 
 /-- A function's label is a label of its unit's object. -/
-theorem func_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u spillAll = .ok obj) {fn : Mx.Func}
+theorem func_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al = .ok obj) {fn : Mx.Func}
     (hf : fn ∈ u.funcs) : symLabel o fn.name ∈ obj.labels := by
-  obtain ⟨s, hs, hsub⟩ := text_labels o u spillAll (List.ne_nil_of_mem hf)
+  obtain ⟨s, hs, hsub⟩ := text_labels o u al (List.ne_nil_of_mem hf)
   have hsec := (emit_ok_eq h).2.1
   unfold Obj.labels
   rw [hsec, List.mem_flatMap]
@@ -197,7 +199,7 @@ theorem func_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u spillA
 
 /-- The linked name of a function of unit `u` is its label. -/
 theorem symName_func {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fn : Mx.Func} (hf : fn ∈ un.funcs) :
     Emit.symName objs (Cfg.symOfRef u fn.name) = some (symLabel (optsOf os u) fn.name) :=
   symName_of he hl hu _ fun _ o ho => by
@@ -208,9 +210,9 @@ theorem symName_func {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 labels. -/
 theorem callIndirect_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
-    (hFL : FuncLabels (ctxOf os ms objs L st F pl)) :
-    let E := ctxOf os ms objs L st F pl
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hFL : FuncLabels (ctxOf os ms al objs L st F pl)) :
+    let E := ctxOf os ms al objs L st F pl
     ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
       Mx.findDef E.P sym = some (u', fn) →
       ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧ Int64.ofBitVec x = E.addr (E.pl.entry u' (un.funcs.idxOf fn)) := by
@@ -257,7 +259,7 @@ theorem compLabels_nodup {cs : List Link.Component} {envRet : _root_.Label} {L :
 /-- The labels of unit `u`'s functions, in order, among its component's. -/
 theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length)
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) (hne : un.funcs ≠ []) :
@@ -266,7 +268,7 @@ theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List O
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
   obtain ⟨b, hbu, hc⟩ := comps_get (foreign := foreign) hb ho
   refine ⟨_, hc, ?_⟩
-  obtain ⟨s, hs, hsub⟩ := text_labels (optsOf os u) un spillAll hne
+  obtain ⟨s, hs, hsub⟩ := text_labels (optsOf os u) un al hne
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   have hjb : j < b.length := by have := hcover u o b ho hbu; omega
@@ -289,7 +291,7 @@ theorem funcs_sub_compLabels {os : List Opts} {ms : List Mx.Unit} {objs : List O
 function's label is in its unit's linked `.text` piece. -/
 theorem funcLabelsDistinct_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
@@ -410,9 +412,9 @@ environment's live allocations hold no read-only byte (`HeapRO`). -/
 theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {pl : Placement} {s₀ : MachineState}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : X64.Loaded (L.toImage st) s₀) : StoreWritable (ctxOf os ms objs L st F pl) := by
+    (hld : X64.Loaded (L.toImage st) s₀) : StoreWritable (ctxOf os ms al objs L st F pl) := by
   intro h y hH hro
   unfold Mx.writable
   simp only [Bool.or_eq_false_iff]
