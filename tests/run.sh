@@ -857,7 +857,7 @@ else fail "separate link: --time-report over a skipped -l script: $(cmp "$sl/res
 #     as before the alias checks grew, besides one code-model probe: the
 #     compile default (Driver.hostPieLevel, gcc -E -dM) for a compile, the
 #     link default (Driver.hostPieLink, gcc -###) for a link.
-mkdir -p "$sl/cnt"; printf '#!/bin/sh\ncase " $* " in *" -### "*|*" -dM "*) echo "$*" >> "%s" ;; esac\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
+mkdir -p "$sl/cnt"; printf '#!/bin/sh\ncase " $* " in *" -### "*|*" -E -dM -x c /dev/null ") echo "$*" >> "%s" ;; esac\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
 plans() { grep -Evc -- '-x c /dev/null( -o /dev/null)?$' "$sl/cnt/log" 2>/dev/null; } # plan queries but the probes
 probes() { grep -Ec -- '-x c /dev/null( -o /dev/null)?$' "$sl/cnt/log" 2>/dev/null; }
 chmod +x "$sl/cnt/gcc"; rm -f "$sl/cnt/log"

@@ -612,6 +612,11 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
         if let some f := d.resolve fun _ => isDir then ws := ws ++ [f]
   return some (ws, runsCpp)
 
+/-- The environment of the code-model probes: the dependency-output
+variables (`CUnit.replayClearedEnv`) unset, with which the host
+preprocessor would write a dependency file (#187's third review). -/
+def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray.map (·, none)
+
 /-- **Whether the host gcc links a PIE by default** (`--enable-default-pie`,
 as on Debian, Ubuntu and Arch; not on Amazon Linux or RHEL): its link
 command for a C file given neither `-pie` nor `-no-pie`, as it plans it
@@ -622,7 +627,8 @@ invocation's tool selectors (`hostQueryArgs`: `-B`, `--sysroot`,
 `-fuse-ld=`), with which gcc may read another `specs` file and so
 another default (#187's second review). -/
 def hostPieLink (tools : Array String := #[]) : IO Bool := do
-  let out ← IO.Process.output { cmd := "gcc", args := tools ++ #["-###", "-x", "c", "/dev/null", "-o", "/dev/null"] }
+  let args := tools ++ #["-###", "-x", "c", "/dev/null", "-o", "/dev/null"]
+  let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then
     die s!"lean-cc: cannot read the host gcc's link default (gcc -### failed: {(out.stderr.splitOn "\n").head!})"
   let cmds := (out.stderr.splitOn "\n").filter (·.startsWith " ")
@@ -639,7 +645,8 @@ apart from the link default, which a `specs` file may set differently
 (#187's third review). A default of `-fpic` or `-fPIC` without PIE
 (`__PIC__` without `__PIE__`), which no supported host has, is refused. -/
 def hostPieLevel (tools : Array String := #[]) : IO Nat := do
-  let out ← IO.Process.output { cmd := "gcc", args := tools ++ #["-E", "-dM", "-x", "c", "/dev/null"] }
+  let args := tools ++ #["-E", "-dM", "-x", "c", "/dev/null"]
+  let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then
     die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {(out.stderr.splitOn "\n").head!})"
   let val (m : String) : Option String :=
