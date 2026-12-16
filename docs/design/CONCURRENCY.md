@@ -407,63 +407,49 @@ anyway; section 5.3 and 7.2 give the argument.
    can still be placed inside an aligned 4-byte word or across an
    8-byte boundary. So the placement check is a separate premise of the
    external call, evaluated on the ABI arguments after the reveal
-   (`Contract.preAbi`, added in C4c). **The placement is bound, not
-   chosen per execution**: a `wrong` that only some source placements
-   reach would excuse, through `Beh.Improves`, a target execution whose
-   call passes a supported address, and would defeat `ConcSafe`'s
-   safety premise for a program the compiler places well. So the reveal
-   at such a call chooses only placements that satisfy the domain check
-   (a placement constraint, recorded as `Mem.observe` records others),
-   and the check fails only when no admissible placement exists given
-   the constraints already recorded: when the object's address is
-   forced, as for a 3-byte member at offset 7 of a 16-byte-aligned
-   buffer. Its failure is then the program's undefined behaviour in
-   every execution, not a choice. **An earlier reveal is bound the same
-   way where the type says so, and narrows the claim where it cannot**:
-   a block **that the source places** (a unit's own object, not one
-   whose address the link fixes) and whose type is a non-lock-free
-   `_Atomic` type (R13's objects) gets only admissible placements
-   **from its allocation**
-   (GCC gives `_Atomic struct { char a[3]; }` alignment 1, observed, so
-   this is a source placement rule, which the compiler's layout meets),
-   so a `uintptr_t` cast before the helper call cannot pick an
-   inadmissible one. **Admissible means every subobject at once**: for
-   a block containing several non-lock-free `_Atomic` subobjects (an
-   array of them, or a structure), the base must place all of them in
-   supported classes, since a load chosen by a runtime index can reach
-   any; choosing per element at the call would let the source pick an
-   admissible base for whichever element is loaded, while no fixed
-   target layout supports them all. Some types admit no such base: an
-   array of sixteen `_Atomic struct { char a[3]; }` has stride 3 and
-   meets every offset modulo 16, offset 7 among them. **`Intake`
-   refuses** a unit that defines an object whose type has no admissible
-   base (checked from the type's layout, for every base alignment the
-   placement rules allow), a restriction listed with 1.2.13; a driver
-   test refuses that array, and a regression on an array of four
-   `_Atomic struct { _Alignas(4) char a[3]; }` (size and stride 4)
-   loads an element by runtime index, defined in every execution. Ordinary storage reached through the GNU builtins
-   has no such type; there a cast that fixes an inadmissible placement
-   before the call leaves that execution `wrong` at the call, and the
-   safety claim is narrowed accordingly: `ConcSafe`'s premise fails for
-   such a program, which is then outside it, and 6.2 says so. A block
-   whose address the link fixes (a foreign definition, which may put a
-   nine-byte `_Atomic` aggregate at a 16-byte-aligned address) is not
-   constrained: its address may be observed and passed on freely, and
-   only a helper access to it at an unsupported placement goes `wrong`,
-   deterministically, since the address is fixed. Tests: an
-   `_Atomic` 3-byte object whose address is cast before a generic load
-   is defined in every execution; a unit passes the address of a
-   foreign nine-byte `_Atomic` aggregate at a 16-byte-aligned address
-   to an external function without accessing it, which is defined; the same with an ordinary 3-byte
-   array and the builtin has a `wrong` execution. The compiler must place such an
-   object admissibly (an unrevealed 3-byte local passed to `libatomic`
-   gets 4-byte alignment), which the lowering's layout obligation
-   states. Tests: the generic load on one unrevealed 3-byte local is
-   defined in every source execution, and the compiled program places
-   it in an aligned word. A failed precondition is the
-   program's undefined behaviour (`wrong`). A test calls the generic
-   load on a 3-byte object at offset 7 and checks that the source goes
-   `wrong`.
+   (`Contract.preAbi`, added in C4c). **The check is decided by
+   alignment, not by the address chosen**: a `wrong` that only some
+   source placements reach would excuse, through `Beh.Improves`, a
+   target execution whose call passes a supported address, and would
+   defeat `ConcSafe`'s safety premise for a program the compiler
+   places well; and choosing a good placement when the address is
+   revealed does not help either, since a runtime index can pick which
+   element of an array is accessed after the base is chosen. So for a
+   block the source places (a unit's own object), a helper access at
+   offset `o` of the block is supported **only if it is in a supported
+   placement class for every base that is a multiple of the block's
+   alignment `A`**, and otherwise goes `wrong`, in every execution
+   alike. `A` is the declared alignment, raised, for a block whose type
+   is or contains a non-lock-free `_Atomic` subobject, to the smallest
+   power of two at least that subobject's size, up to 16: a source
+   placement rule, which the compiler's layout meets (GCC gives
+   `_Atomic struct { char a[3]; }` alignment 1, observed, so the rule is
+   the semantics', not the ABI's). The verdict depends only on the
+   type, the offset and the size, so it is the same for every placement
+   and every reveal, a cast before the call included. A block whose
+   address the link fixes (a foreign definition, which may put a
+   nine-byte `_Atomic` aggregate at a 16-byte-aligned address) is
+   checked against that fixed address, which is also the same in every
+   execution; its address may be observed and passed on freely, and only
+   a helper access to it at an unsupported placement goes `wrong`.
+   **Ordinary storage reached through the GNU builtins** follows the
+   same rule with its declared alignment, so a builtin on a 3-byte
+   `char` array goes `wrong` unless the program aligns it
+   (`_Alignas(4)`), a restriction of this item that the R13 tests
+   observe by aligning their storage. Tests: the generic load on an
+   unrevealed `_Atomic` 3-byte local (alignment 4 by the rule) is
+   defined in every execution, with a cast before the call too, and the
+   compiled program places it in an aligned word; on an array of
+   sixteen such objects, a load of element 0 is defined and a load of
+   element `i` chosen at run time is `wrong` in every execution for
+   `i = 1` (offset 3 can land at 7 modulo 16 for a 4-aligned base) and
+   defined for `i = 4`; the builtin on an unaligned 3-byte `char` array
+   is `wrong` and on an `_Alignas(4)` one defined; a unit passes the
+   address of a foreign nine-byte `_Atomic` aggregate at a
+   16-byte-aligned address to an external function without accessing
+   it, which is defined; and a 3-byte member at offset 7 of a
+   16-byte-aligned buffer goes `wrong`. A failed precondition is the
+   program's undefined behaviour (`wrong`).
 14. **Runtime orders that the frontend makes `seq_cst`
    (strengthening).** At the reviewed frontend revision, an order that is not a
    constant does not always reach `libatomic`: `memOrderOf` turns the
@@ -641,6 +627,15 @@ call into the units at `start` with argument `arg`. So:
   now tagged with thread `t`. `CallInTarget` is unchanged: the start
   routine is a function whose address has escaped (it was passed to
   `pthread_create`);
+- **a foreign start routine** (separately compiled, run entirely by
+  the environment, 2.2) makes no `callIn` and no `retOut`; its
+  completion is the environment's: the contract lets the environment
+  end the thread with a result it chooses (the foreign code's return
+  value, recorded in the contract's history as the thread's result),
+  after running the destructor phase on the thread, and `thrd_join`
+  delivers that result through `*res` as for a compiled worker. A
+  mixed-unit test creates a worker whose start routine is a foreign
+  function returning 42, joins it, and checks `*res`;
 - the start routine's return is `Event.retOut v` on `t`. **The start
   invocation is marked**, as the hosted `main` is (2.1): the contract
   records which `callIn` on `t` is the start routine's, and that one's
@@ -4303,7 +4298,10 @@ once, which the per-thread proofs plug into:
    `uintptr_t` cast back on the worker, have the worker write it, join,
    and read the worker's value. Sync events must
    match exactly (same order, location, width, value and memory order,
-   or a stronger order where the pass strengthens). This is a
+   or a stronger order where the pass strengthens an **internal**
+   operation; an order carried by an observable label, such as the
+   order argument of an `__atomic_load` call in `Event.extCall`, must
+   be preserved exactly, since 6.2 compares traces). This is a
    strengthening of the simulation relation each pass already proves,
    and it is what "preservation by every optimisation" means here
    (7.3).
@@ -4592,7 +4590,7 @@ each one costs, the recommendation, and where the document argues it.
   object is undefined, `atexit` handlers run without the last thread's
   TLS, the end of a lifetime counts as a conflicting access, and
   `libatomic` placements whose operations take mixed paths are
-  unsupported, a lock-free query whose argument has side effects or races
+  unsupported, a lock-free query whose argument has side effects or races or contains an atomic operation
   is outside the fragment, and overlapping `val` and `ret` buffers of
   the generic exchange are undefined, `thrd_exit` and `pthread_exit` ending the
   thread's automatic objects before its TSS destructors, and a
