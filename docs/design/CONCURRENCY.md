@@ -511,7 +511,15 @@ anyway; section 5.3 and 7.2 give the argument.
    read of a runtime order variable (item 14). The semantics sees the
    AST, so the theorems cannot notice: this is a frontend departure,
    recorded in `docs/TRUST.md`, and a program whose query argument has
-   side effects or races is outside the fragment. Driver tests pin
+   side effects or races, **or contains an atomic operation**, is outside
+   the fragment: folding can erase a race-free acquire load too (a
+   reader that sees a published `_Atomic int *` with a relaxed load and
+   reloads it with acquire inside `atomic_is_lock_free` must, by
+   read-read coherence, see the publication and synchronize with it; the
+   folded form does not, so a later relaxed payload load could read the
+   old value). A driver test pins that the folded form of
+   `atomic_is_lock_free(atomic_load_explicit(&pp, memory_order_acquire))`
+   has no load, so a frontend change shows. Driver tests pin
    today's behaviour (`p` is unchanged after `atomic_is_lock_free(p++)`,
    and the folded form of `atomic_is_lock_free(p)` has no read of `p`),
    so a frontend change shows.
@@ -1238,7 +1246,13 @@ The contracts use them like this:
   expires at its `TIME_UTC` deadline with no signal, and the call
   still locks the mutex again before it returns `thrd_timedout`
   (7.26.3.5p2–3), so that branch performs the same `syncAcq` on the
-  mutex. A test lets an unsignalled timed wait expire after another
+  mutex. **A malformed deadline fails before the wait**: on the pinned
+  glibc, `cnd_timedwait` with `tv_nsec` outside `[0, 1000000000)`
+  returns `thrd_error` with the mutex still held (observed: the caller
+  can then unlock it), registering no waiter and releasing nothing; the
+  contract has that path (its `*ts` read, then the error, with no
+  `syncRel`, no wait and no `syncAcq`), and a regression checks the
+  status and that the caller still owns the mutex. A test lets an unsignalled timed wait expire after another
   thread has locked and unlocked the mutex, and checks that the waiter
   acquires that unlock. The unlock and the entry into the wait are one
   atomic action (7.26.3.6p2: "atomically unlocks the mutex … and
@@ -1250,12 +1264,21 @@ The contracts use them like this:
   environment for a spurious or timed-out wake-up) removes the
   waiter's registration within its own `objAcc` update of the
   condition variable, and the waiter's later steps access only the
-  mutex. So once a broadcast has returned, no waiter accesses the
-  condition variable again, and a thread that still holds the mutex can
+  mutex. So once a broadcast has returned, **no waiter that the
+  broadcast woke** accesses the condition variable again. A waiter
+  that woke independently (a timeout or a spurious wake-up) made its
+  own `objAcc` at that wake-up, on its own thread, and nothing orders
+  it before a later broadcaster's destruction and `free` unless the
+  program orders it (the waiter reacquiring the mutex first, say); a
+  free racing with it is the program's race, as the pinned runtime's
+  timed-out waiter does touch the object. So the guarantee is for the
+  waiters the broadcast woke, and a thread that still holds the mutex can
   destroy and free it (7.26.3.2p2: no thread is blocked on it) without
   a race or a dead-object access. A test broadcasts, destroys and frees
   the condition variable, then unlocks the mutex, and checks that the
-  waiter returns from `cnd_wait`. The second, after a wake-up, is
+  waiter returns from `cnd_wait`; another lets a timed waiter time out
+  after the broadcaster has locked the mutex and before it broadcasts,
+  destroys and frees, and expects the race. The second, after a wake-up, is
   the `syncAcq` on the mutex (the lock) before the return. Both steps access the mutex too
   (the unlock's and the relock's `objAcc` updates), and the timed
   wait's timeout branch has the relock. A regression has a waiter lock the
@@ -2100,7 +2123,12 @@ gives:
   `a` and `ungetc('X')`, `fflush(NULL)` returns 0, sets `errno` to
   `ESPIPE`, and the next reads return `b` and `c`): the pushed-back
   character is dropped, the buffered input is kept, and `errno` is
-  written (a `tlsPriv` write, 2.3). The contract updates each stream by
+  written: a `tlsPriv` write before `errno` is shared, and, once the
+  thread has evaluated `errno` (2.3), an ordinary write of the shared
+  block with origin `prog`, so a caller that cleared `errno` before the
+  flush sees `ESPIPE`, and an unordered read through a published
+  `&errno` races. A regression shares `errno` before the pipe flush and
+  checks both. The contract updates each stream by
   its kind, and regressions check the `fgetc` results for a seekable
   file and for a pipe, and `errno` after the pipe case. A test has two
   threads with one buffered output stream each and a caller-provided
@@ -2108,7 +2136,12 @@ gives:
   each stream's earlier writes. **Stream state has generations**, like a mutex's: a stream's state (its `obj` key, its
   locking mode, its buffer) is created when it opens (`fopen`,
   `fdopen`, `freopen`, `tmpfile`, and `stdin`, `stdout` and `stderr` at
-  startup) and retired by `fclose`; a later stream at the same `FILE *`
+  startup) and retired by `fclose`, **and by `freopen`'s close of the
+  old file even when the reopen then fails** (7.21.5.4p4–5 separate
+  the steps; the pinned glibc closes the old descriptor when reopening
+  on a nonexistent path fails, returning null, observed); a test makes
+  that failed `freopen` and checks that a later `fflush(NULL)` neither
+  visits the old stream nor acquires its channel; a later stream at the same `FILE *`
   address starts a new generation, with a fresh key and the default
   locking mode, and inherits neither the old releases nor a
   caller-managed mode. A test closes a caller-managed stream and opens
@@ -3987,8 +4020,8 @@ is inside an aligned 16-byte word and in no aligned 8-byte word, the
 mixed placement of 1.2.13, whose operations are undefined. Such a pointer cannot point
 to an `_Atomic int` (6.3.2.3p7), so this is a GNU contract outside
 C17, and the contract returns the runtime's answer there too. Tests
-query two elements of that array (offsets 0 and 15) and expect the
-runtime's two answers, query an `_Atomic int` twice,
+query two separately placed objects of that type at offsets 0 and 15
+of a 16-byte-aligned buffer and expect the runtime's two answers, query an `_Atomic int` twice,
 query an aligned 16-byte `_Atomic` aggregate (R13; until then the
 builtin on ordinary storage) on the dispatch path the operation tests
 use, expecting false, and call
