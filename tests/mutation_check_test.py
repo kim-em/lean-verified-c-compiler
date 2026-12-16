@@ -565,17 +565,19 @@ try:
     check("setup_errors: after the build, a package's missing target is reported though the package is absent",
           any(e.startswith("pinned:") and "no file" in e for e in post))
 
-    # --- pinned_source: a package's files at its pin, in a fetched pin a
-    #     missing file is reported, an unavailable one skipped by itself.
+    # --- pinned_source: a package's files at its pin. In a checkout a
+    #     missing file is reported, and so is every failed lookup; only a
+    #     package with no checkout is skipped.
     import subprocess  # noqa: E402
     genv = mc.git_env()
-    prepo = os.path.join(hdir, ".lake", "packages", "R")
+    pk = os.path.join(hdir, ".lake", "packages")
+    prepo = os.path.join(pk, "R")
     os.makedirs(prepo)
-    git = ["git", "-C", prepo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-           "-c", "core.hooksPath=/dev/null"]
+    gcfg = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
 
-    def g(*args):
-        return subprocess.run(git + list(args), check=True, env=genv, capture_output=True, text=True).stdout.strip()
+    def g(repo, *args):
+        return subprocess.run(["git", "-C", repo, *gcfg, *args], check=True, env=genv, capture_output=True,
+                              text=True).stdout.strip()
     subprocess.run(["git", "init", "-q", prepo], check=True, env=genv)
     with open(os.path.join(prepo, "A.lean"), "w", encoding="utf-8", newline="") as f:
         f.write("def pinned := 1 -- \u27e8\u27e9\r\ndef two := 2\r\n")
@@ -584,44 +586,77 @@ try:
     os.makedirs(os.path.join(prepo, "Dir"))
     with open(os.path.join(prepo, "Dir", "In.lean"), "w", encoding="utf-8") as f:
         f.write("def inner := 1\n")
-    g("-c", "core.autocrlf=false", "add", "A.lean", "Lost.lean", "Dir/In.lean")
-    g("commit", "-q", "-m", "pin")
-    rev = g("rev-parse", "HEAD")
-    lost = g("rev-parse", f"{rev}:Lost.lean")
+    os.symlink("A.lean", os.path.join(prepo, "Link.lean"))
+    g(prepo, "-c", "core.autocrlf=false", "add", "A.lean", "Lost.lean", "Dir/In.lean", "Link.lean")
+    g(prepo, "commit", "-q", "-m", "pin")
+    rev = g(prepo, "rev-parse", "HEAD")
+    lost = g(prepo, "rev-parse", f"{rev}:Lost.lean")
     # The checkout moves past the pin (HEAD is another commit), and one
-    # pinned blob is unavailable (as in a partial clone).
+    # pinned blob is lost.
     with open(os.path.join(prepo, "A.lean"), "w", encoding="utf-8") as f:
         f.write("def later := 1\n")
-    g("commit", "-q", "-am", "later")
+    g(prepo, "commit", "-q", "-am", "later")
     os.remove(os.path.join(prepo, ".git", "objects", lost[:2], lost[2:]))
-    # A repository with the package's checkout but not its pinned commit.
-    os.makedirs(os.path.join(hdir, ".lake", "packages", "W"))
-    subprocess.run(["git", "init", "-q", os.path.join(hdir, ".lake", "packages", "W")], check=True, env=genv)
-    at_pin = hm("at-pin", ("def pinned := 1 -- \u27e8\u27e9\ndef two := 2\n", "def pinned := 2\n"),
-                file=".lake/packages/R/A.lean")
-    drifted = hm("drifted", ("def later := 1", "def later := 2"), file=".lake/packages/R/A.lean")
-    renamed = hm("renamed", ("x", "y"), file=".lake/packages/R/Gone.lean")
-    unavail = hm("unavail", ("x", "y"), file=".lake/packages/R/Lost.lean")
-    dirent = hm("dirent", ("x", "y"), file=".lake/packages/R/Dir")
-    unfetched = hm("unfetched", ("x", "y"), file=".lake/packages/U/X.lean")
-    nopin = hm("nopin", ("x", "y"), file=".lake/packages/W/X.lean")
-    stray = hm("stray", ("x", "y"), file=".lake/packages/V/X.lean")
+    # A checkout without the pinned commit; a package directory that is no
+    # Git checkout (Git must not look in an enclosing repository).
+    subprocess.run(["git", "init", "-q", os.path.join(pk, "W")], check=True, env=genv)
+    os.makedirs(os.path.join(pk, "N"))
+    # A symbolic link in the repository's tree.
+    os.symlink("H.lean", os.path.join(hdir, "T", "L.lean"))
+
+    def pm(i, f, *hunks):
+        return hm(i, *(hunks or [("x", "y")]), file=f)
+    cases = [pm("at-pin", ".lake/packages/R/A.lean", ("def pinned := 1 -- \u27e8\u27e9\ndef two := 2\n", "")),
+             pm("drifted", ".lake/packages/R/A.lean", ("def later := 1", "def later := 2")),
+             pm("renamed", ".lake/packages/R/Gone.lean"), pm("dirent", ".lake/packages/R/Dir"),
+             pm("lost", ".lake/packages/R/Lost.lean"), pm("link", ".lake/packages/R/Link.lean"),
+             pm("nocommit", ".lake/packages/W/X.lean"), pm("nogit", ".lake/packages/N/X.lean"),
+             pm("unbuilt", ".lake/packages/U/X.lean"), pm("stray", ".lake/packages/V/X.lean"),
+             pm("treelink", "T/L.lean")]
     sk, unp = set(), set()
-    errs = mc.hunk_errors(hdir, [at_pin, drifted, renamed, unavail, dirent, unfetched, nopin, stray],
-                          source=mc.pinned_source({"R": rev, "U": "0" * 40, "W": "0" * 40}, sk, unp))
+    pins = {"R": rev, "U": "0" * 40, "W": "0" * 40, "N": rev}
+    errs = mc.hunk_errors(hdir, cases, source=mc.pinned_source(pins, sk, unp))
+
+    def err(i, text=""):
+        return any(e.startswith(i + ":") and text in e for e in errs)
+    check("read_file: a symbolic link in the tree is refused", err("treelink", "symbolic link"))
+    check("pinned_source: a package the manifest does not pin is reported", unp == {"V"})
     if mc.git_no_fetch_ok():
         check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
-              not any(e.startswith("at-pin:") for e in errs) and any(e.startswith("drifted:") for e in errs))
-        check("pinned_source: a file the fetched pin does not have, or has as a directory, is reported",
-              any(e.startswith("renamed:") and "no file" in e for e in errs)
-              and any(e.startswith("dirent:") and "no file" in e for e in errs))
-        check("pinned_source: an unavailable blob, an unfetched pin and an absent commit are skipped by file",
-              sk == {".lake/packages/R/Lost.lean", ".lake/packages/U/X.lean", ".lake/packages/W/X.lean"})
+              not err("at-pin") and err("drifted"))
+        check("pinned_source: a file the pin does not have, or has as a directory, is reported",
+              err("renamed", "no file") and err("dirent", "no file"))
+        check("pinned_source: a lost object, an absent commit and a non-checkout are reported with the reason",
+              err("lost", "git cat-file") and err("nocommit", "git ls-tree") and err("nogit", "not a Git checkout"))
+        check("pinned_source: a symbolic link at the pin is refused", err("link", "symbolic link"))
+        check("pinned_source: only a package with no checkout is skipped", sk == {".lake/packages/U/X.lean"})
+        # A partial clone: the lookup of a blob it lacks fetches nothing
+        # from its promisor remote, and fails.
+        src = os.path.join(work, "src")
+        subprocess.run(["git", "init", "-q", src], check=True, env=genv)
+        with open(os.path.join(src, "A.lean"), "w", encoding="utf-8") as f:
+            f.write("def a := 1\n")
+        g(src, "add", "A.lean")
+        g(src, "commit", "-q", "-m", "pin")
+        srev = g(src, "rev-parse", "HEAD")
+        origin = os.path.join(work, "origin")
+        subprocess.run(["git", "init", "-q", "--bare", origin], check=True, env=genv)
+        g(src, "push", "-q", origin, f"{srev}:refs/heads/main")
+        g(origin, "config", "uploadpack.allowFilter", "true")
+        os.makedirs(os.path.join(work, "pc", ".lake", "packages"))
+        part = os.path.join(work, "pc", ".lake", "packages", "P")
+        subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none", "file://" + origin, part],
+                       check=True, env=genv, capture_output=True)
+        ablob = g(part, "rev-parse", f"{srev}:A.lean")
+        perrs = mc.hunk_errors(os.path.join(work, "pc"), [pm("partial", ".lake/packages/P/A.lean")],
+                               source=mc.pinned_source({"P": srev}, set(), set()))
+        still = subprocess.run(["git", "-C", part, "cat-file", "-e", ablob], env=genv, capture_output=True)
+        check("pinned_source: a partial clone's missing blob is not fetched, and is reported",
+              any(e.startswith("partial:") for e in perrs) and still.returncode != 0)
     else:
         check("pinned_source: with a Git older than 2.45 no package file is read (it could fetch)",
-              {".lake/packages/R/A.lean", ".lake/packages/R/Lost.lean"} <= sk)
-    check("pinned_source: a package the manifest does not pin is reported", unp == {"V"})
-    check("pinned_source: the fixture's commits stay in its own repository",
+              ".lake/packages/R/A.lean" in sk)
+    check("pinned_source: the fixture's commits stay in their own repositories",
           subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%s"], capture_output=True, text=True,
                          env=genv).stdout.strip() not in ("pin", "later"))
 
@@ -636,14 +671,14 @@ try:
     skipped, unpinned = set(), set()
     drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped, unpinned))
     skipped_ids = {m["id"] for m in mc.MUTATIONS if m["file"] in skipped}
-    drift = [e for e in drift if e.split(":", 1)[0] not in skipped_ids]
+    drift = [e for e in drift if e.split(":", 1)[0] not in skipped_ids]  # read as empty: not checked
     for e in drift:
         check("hunk_errors: a hunk does not apply: " + e, False)
     for n in sorted(unpinned):
         check(f"hunk_errors: a mutation names the package {n}, which lake-manifest.json does not pin", False)
     npkg = sum(1 for m in mc.MUTATIONS if mc.in_package(m["file"]))
     check(f"hunk_errors: every mutation's hunks apply ({len(mc.MUTATIONS)} mutations, {npkg} in packages at their "
-          f"pins; files skipped, pinned source unavailable: {sorted(skipped) or 'none'})", drift == [])
+          f"pins; files skipped, no package checkout: {sorted(skipped) or 'none'})", drift == [])
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

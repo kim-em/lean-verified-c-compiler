@@ -5888,9 +5888,18 @@ def package_root(file):
     return "/".join(parts[:3]) if len(parts) > 3 and parts[1] == "packages" else None
 
 
+class SourceError(Exception):
+    """A mutation's file that cannot be checked (`hunk_errors` reports
+    it): a symbolic link, or a Git lookup that failed."""
+
+
 def read_file(base, file):
-    """The text of FILE in the tree BASE, or None if it has none."""
+    """The text of FILE in the tree BASE, or None if it has none. A
+    symbolic link is refused (SourceError): the pinned check
+    (`pinned_source`) would read the link, not its target."""
     path = os.path.join(base, file)
+    if os.path.islink(path):
+        raise SourceError(f"{file} is a symbolic link, which mutations may not name")
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
@@ -5908,7 +5917,11 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
     `source(base, file)` gives a file's text, or None if it is missing."""
     bad = []
     for m in muts:
-        s = source(base, m["file"])
+        try:
+            s = source(base, m["file"])
+        except SourceError as e:
+            bad.append(f"{m['id']}: {e}")
+            continue
         if s is None:
             pkg = package_root(m["file"])
             uninstalled = in_package(m["file"]) and (pkg is None or not os.path.isdir(os.path.join(base, pkg)))
@@ -5936,7 +5949,9 @@ GIT_LOCAL_ENV = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_P
 def git_env():
     """The environment for Git commands in a package's checkout: without
     the repository-local variables, and never fetching
-    (GIT_NO_LAZY_FETCH, Git 2.45 or later: Lake's clones may be partial)."""
+    (GIT_NO_LAZY_FETCH, Git 2.45 or later: a clone may be partial, with
+    a promisor remote that a lookup of a missing object would fetch
+    from)."""
     env = {k: v for k, v in os.environ.items() if k not in GIT_LOCAL_ENV}
     env["GIT_NO_LAZY_FETCH"] = "1"
     return env
@@ -5953,20 +5968,26 @@ def pinned_source(pins, skipped, unpinned):
     """A `source` for `hunk_errors` that reads a package's file as its Git
     blob at the pin PINS gives the package (name to revision: the
     manifest's), whatever revision the package's checkout is at, and the
-    repository's files as they are. Git never fetches here (`git_env`;
-    with a Git too old to be kept from it, no package is read). A file
-    whose pinned commit, tree entry or blob is not in its package's
-    checkout (never fetched, or no checkout), or that no Git can be kept
-    from fetching, is added to SKIPPED (by its path) and read as empty; a
-    package the manifest does not pin is added to UNPINNED (a stale
-    target); a file the pinned tree does not have, or has as no file (a
-    directory, a submodule), is missing (None). Blobs are read as UTF-8
-    with universal newlines, as `read_file` reads the tree."""
+    repository's files as they are (`read_file`). Git runs in the
+    package's own repository (its .git, never an enclosing one), without
+    replacement refs, and never fetches (`git_env`). A file of a package
+    with no checkout (never built), or that no Git can be kept from
+    fetching (`git_no_fetch_ok`), is added to SKIPPED (by its path) and
+    read as empty; every other failure is reported (SourceError, with
+    Git's message): an unavailable object, a checkout that is not a Git
+    repository, a symbolic link. A package the manifest does not pin is
+    added to UNPINNED (a stale target); a file the pinned tree does not
+    have, or has as a directory or submodule, is missing (None). Blobs
+    are read as UTF-8 with universal newlines, as `read_file` reads the
+    tree."""
     env = git_env()
     fetch_safe = git_no_fetch_ok()
 
-    def git(repo, *args):
-        return subprocess.run(["git", "-C", repo, *args], capture_output=True, env=env)
+    def git(gitdir, *args):
+        r = subprocess.run(["git", "--no-replace-objects", "--git-dir", gitdir, *args], capture_output=True, env=env)
+        if r.returncode != 0:
+            raise SourceError(f"git {' '.join(args)} in {gitdir}: {r.stderr.decode('utf-8', 'replace').strip()}")
+        return r.stdout
 
     def source(base, file):
         if not in_package(file):
@@ -5978,21 +5999,21 @@ def pinned_source(pins, skipped, unpinned):
             unpinned.add(name)
             return None
         repo = os.path.join(base, ".lake", "packages", name)
-        ls = git(repo, "ls-tree", "-z", rev, "--", rest) if fetch_safe and os.path.isdir(repo) else None
-        if ls is None or ls.returncode != 0:
+        if not os.path.isdir(repo) or not fetch_safe:
             skipped.add(file)
             return ""
-        entry = ls.stdout.decode("utf-8").rstrip("\0")
+        gitdir = os.path.join(repo, ".git")
+        if not os.path.isdir(gitdir):
+            raise SourceError(f"{repo} is not a Git checkout (no .git)")
+        entry = git(gitdir, "ls-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
         if not entry:
             return None
-        _mode, kind, oid = entry.split("\t", 1)[0].split()
+        mode, kind, oid = entry.split("\t", 1)[0].split()
+        if mode == "120000":
+            raise SourceError(f"{file} is a symbolic link at the pin, which mutations may not name")
         if kind != "blob":
             return None
-        blob = git(repo, "cat-file", "blob", oid)
-        if blob.returncode != 0:
-            skipped.add(file)
-            return ""
-        return blob.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        return git(gitdir, "cat-file", "blob", oid).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     return source
 
 

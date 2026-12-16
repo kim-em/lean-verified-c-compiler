@@ -57,10 +57,12 @@ replaces a short distinctive piece of text in one definition, runs
   the repository's against the checkout and a package's against its
   Git blob at the manifest's pin, so without a build and without
   fetching (`GIT_NO_LAZY_FETCH`, Git 2.45 or later; with an older Git no
-  package file is read); a file whose pinned objects are not in the
-  checkout, as in a fresh one, is skipped and named on the PASS line
-  (merge CI builds first, so it has them); a package the manifest does
-  not pin fails; the post-build
+  package file is read); a package with no checkout, as in a fresh
+  clone, is skipped and named on the PASS line (merge CI builds first,
+  so it has one); any other failure to read the pinned file (a missing
+  object, a checkout that is no Git repository) fails, with Git's
+  message, and so does a package the manifest does not pin and a
+  mutation that names a symbolic link; the post-build
   check reads the package's working tree, which Lake leaves as it is
   when it is at the pin with local edits, so the two can disagree on a
   locally edited package);
