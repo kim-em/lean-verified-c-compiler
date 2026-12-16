@@ -56,7 +56,7 @@ theorem keptPart_scopes (a : Act) (keep : List BlockId) :
     rcases keptPart_scopes a keep fs _ b h with h | h
     · exact .inl h
     · exact .inr (by simpa [Cont.scopes] using h)
-  | .loopFor c st bd :: fs, k, b, h => by
+  | .loopFor c st bd _ :: fs, k, b, h => by
     rcases keptPart_scopes a keep fs _ b h with h | h
     · exact .inl h
     · exact .inr (by simpa [Cont.scopes] using h)
@@ -85,7 +85,7 @@ theorem base_scopes : ∀ (k : Cont), ∀ b ∈ k.base.scopes, b ∈ k.scopes
   | .seq _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .loopWhile _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .loopDo _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
-  | .loopFor _ _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
+  | .loopFor _ _ _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .initRest _ _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .endSwitch k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .endBlock bs (.seq r k), b, h => by
@@ -100,8 +100,8 @@ theorem base_scopes : ∀ (k : Cont), ∀ b ∈ k.base.scopes, b ∈ k.scopes
   | .endBlock bs (.loopDo c x k), b, h => by
     have := base_scopes (.loopDo c x k) b (by simpa [Cont.base] using h)
     simp [Cont.scopes] at this ⊢; exact .inr this
-  | .endBlock bs (.loopFor c x y k), b, h => by
-    have := base_scopes (.loopFor c x y k) b (by simpa [Cont.base] using h)
+  | .endBlock bs (.loopFor c x y i k), b, h => by
+    have := base_scopes (.loopFor c x y i k) b (by simpa [Cont.base] using h)
     simp [Cont.scopes] at this ⊢; exact .inr this
   | .endBlock bs (.initRest c x y k), b, h => by
     have := base_scopes (.initRest c x y k) b (by simpa [Cont.base] using h)

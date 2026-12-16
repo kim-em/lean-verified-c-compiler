@@ -66,13 +66,15 @@ partial def shape (e : Ast.Expr) : String :=
   match e.node with
   | .var _ => "x"
   | .intConst v => s!"{v}"
-  | .floatConst b => s!"f{b}"
-  | .conv .lvalue x => s!"lv({shape x})"
-  | .conv .usualArith x => s!"ua({shape x}):{tyName e.ty.ty}"
-  | .conv k x => s!"{short (reprStr k)}({shape x}):{tyName e.ty.ty}"
+  | .floatConst (.binary32 b) => s!"f{b.toNat}"
+  | .floatConst (.binary64 b) => s!"f{b.toNat}"
+  | .floatConst _ => "f?"
+  | .conv .lvalue x _ _ => s!"lv({shape x})"
+  | .conv .usualArith x _ _ => s!"ua({shape x}):{tyName e.ty.ty}"
+  | .conv k x _ _ => s!"{short (reprStr k)}({shape x}):{tyName e.ty.ty}"
   | .call _ args _ => s!"call({", ".intercalate (args.toList.map shape)})"
-  | .arith op k a b => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
-  | .cmp op k a b => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
+  | .arith op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
+  | .cmp op k a b _ => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
   | _ => "?"
 
 /-- The shape of the expression `f` returns. -/

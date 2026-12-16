@@ -89,10 +89,10 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
           cases ht : truth m v with
           | some b => exact ⟨_, _, .doV ht⟩
           | none => exact ⟨_, _, .condUB (.inr (.inr (.inl ⟨_, _, rfl⟩))) ht⟩
-        | forCond x y z =>
+        | forCond x y z i =>
           cases ht : truth m v with
           | some b => exact ⟨_, _, .forV ht⟩
-          | none => exact ⟨_, _, .condUB (.inr (.inr (.inr ⟨_, _, _, rfl⟩))) ht⟩
+          | none => exact ⟨_, _, .condUB (.inr (.inr (.inr ⟨_, _, _, _, rfl⟩))) ht⟩
         | forStep => exact ⟨_, _, .forStepV⟩
         | switchCond body =>
           by_cases hv : ∃ n, v = .int n
@@ -154,10 +154,18 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
     | ite c t e => exact ⟨_, _, .iteS⟩
     | «while» c body => exact ⟨_, _, .whileS⟩
     | doWhile body c => exact ⟨_, _, .doS⟩
-    | «for» cond step body =>
+    | «for» cond step body i =>
       cases cond with
       | some c => exact ⟨_, _, .forS⟩
       | none => exact ⟨_, _, .forNone⟩
+    | vlaBound => exact absurd hg.1 (by simp [Typed.stmt])
+    | vlaAlloc => exact absurd hg.1 (by simp [Typed.stmt])
+    | vlaFree => exact absurd hg.1 (by simp [Typed.stmt])
+    | vlaExit => exact absurd hg.1 (by simp [Typed.stmt])
+    | vmDecl => exact absurd hg.1 (by simp [Typed.stmt])
+    | vmStatic => exact absurd hg.1 (by simp [Typed.stmt])
+    | asm => exact absurd hg.1 (by simp [Typed.stmt])
+    | pragma => exact absurd hg.1 (by simp [Typed.stmt])
     | ret e =>
       cases e with
       | some e => exact ⟨_, _, .retSome⟩
@@ -173,7 +181,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       | loopWhile => exact ⟨_, _, .nullWhile⟩
       | loopDo => exact ⟨_, _, .nullDo⟩
       | endSwitch => exact ⟨_, _, .nullSwitch⟩
-      | loopFor cond step body k =>
+      | loopFor cond step body i k =>
         cases step with
         | some e => exact ⟨_, _, .nullForStep⟩
         | none => exact ⟨_, _, .nullFor⟩

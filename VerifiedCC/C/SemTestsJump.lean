@@ -135,11 +135,11 @@ theorem continue_do_cond (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (
 step is evaluated after each execution of the body, which `continue`
 ends), and `break` leaves the loop without running it. -/
 theorem for_no_cond_step (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
-    Step LU E log (.stmt .continue (.seq [sx] (.loopFor none (some cn) sx k)) a stk m) none
-      (.stmt .null (.loopFor none (some cn) sx k) a stk (m.freeAll [])) ∧
-    Step LU E log (.stmt .null (.loopFor none (some cn) sx k) a stk (m.freeAll [])) none
-      (.expr (.src cn) (.forStep none (some cn) sx) k a stk (m.freeAll [])) ∧
-    (Cont.seq [sx] (.loopFor none (some cn) sx k)).breakOut = some ([], k) :=
+    Step LU E log (.stmt .continue (.seq [sx] (.loopFor none (some cn) sx .none k)) a stk m) none
+      (.stmt .null (.loopFor none (some cn) sx .none k) a stk (m.freeAll [])) ∧
+    Step LU E log (.stmt .null (.loopFor none (some cn) sx .none k) a stk (m.freeAll [])) none
+      (.expr (.src cn) (.forStep none (some cn) sx .none) k a stk (m.freeAll [])) ∧
+    (Cont.seq [sx] (.loopFor none (some cn) sx .none k)).breakOut = some ([], k) :=
   ⟨.continueS rfl, .nullForStep, rfl⟩
 
 /-- A `case` label reached in order falls through to its statement. -/
@@ -341,7 +341,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case exprConflictUB => cases plug_val ‹Plug _ _ _ _›
   case callUB => cases plug_val ‹Plug _ _ _ _›
   case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id
-  case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+  case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   case call hc' => cases hc' <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
 

@@ -37,10 +37,12 @@ frontend folds it modulo `2 ^ width`, so the elaborated program, an
 shows the overflow to the semantics (`InitExprsOK`): `lean-cc` rejects
 the file instead, with or without `-w`. (A warning inside a system header
 is dropped by the frontend; `Driver.Overflow` checks again with no
-system headers.) The fold does not check that a
-remainder's quotient is representable (C17 6.5.5p6), so `INT_MIN % -1`
-folds to 0 with no warning: `lean-cc` refuses every `%` that the
-frontend folded (`Driver.FoldedRem`, issue #48). The elaborator drops the
+system headers.) A fold once
+did not check that a remainder's quotient is representable (C17
+6.5.5p6: `INT_MIN % -1` folded to 0 with no warning); the frontend now
+reports it, and `lean-cc` still refuses every `%` that the frontend
+folded, not depending on how complete its fold checks are
+(`Driver.FoldedRem`, issue #48). The elaborator drops the
 warnings of system headers, which user code can pass for, so the
 overflow check is made again with no system headers (`Driver.Overflow`,
 PR #53). The fold of a pointer
@@ -110,20 +112,38 @@ def frontendFeatureMacros : List String :=
     d.map fun r => String.ofList (r.toList.takeWhile fun c => c != '(' && c != ' ')
 
 /-- The first `-D` or `-U` among the preprocessor arguments `args`
-(joined, or separate with its operand) of a macro of
-`frontendFeatureMacros`, as written, with the macro's name. -/
-def reservedMacroArg? : List String → Option (String × String)
+(joined, or separate with its operand) of a macro of `names`, as
+written, with the macro's name. -/
+def macroArgIn? (names : List String) : List String → Option (String × String)
   | [] => none
   | a :: rest =>
     let hit (shown v : String) : Option (String × String) :=
-      if frontendFeatureMacros.contains (macroName v) then some (shown, macroName v) else none
+      if names.contains (macroName v) then some (shown, macroName v) else none
     if a == "-D" || a == "-U" then
       match rest with
-      | v :: rest' => (hit s!"{a} {v}" v).orElse fun _ => reservedMacroArg? rest'
+      | v :: rest' => (hit s!"{a} {v}" v).orElse fun _ => macroArgIn? names rest'
       | [] => none
     else if a.startsWith "-D" || a.startsWith "-U" then
-      (hit a (dropS a 2)).orElse fun _ => reservedMacroArg? rest
-    else reservedMacroArg? rest
+      (hit a (dropS a 2)).orElse fun _ => macroArgIn? names rest
+    else macroArgIn? names rest
+
+/-- The first `-D` or `-U` of a macro of `frontendFeatureMacros`. -/
+def reservedMacroArg? (args : List String) : Option (String × String) :=
+  macroArgIn? frontendFeatureMacros args
+
+/-- The macros that say what the verified subset leaves out (Annex F,
+and the conditional features of C17 6.10.8.3), which the frontend's
+profile and `frontendMacros` set and the host preprocessing pass sets
+the same way (`profileCppArgs`), and the standard macros glibc's
+`stdc-predef.h` derives from them. A user's `-D` or `-U` of one is
+refused: the host's implicit `stdc-predef.h` would derive
+`__STDC_IEC_559__` from an overridden `__GCC_IEC_559`, which the
+frontend (without that implicit include) would not, so the dependency
+file would follow another branch than the compiled program. -/
+def profileMacroNames : List String :=
+  ["__GCC_IEC_559", "__GCC_IEC_559_COMPLEX", "__STDC_IEC_559__", "__STDC_IEC_559_COMPLEX__",
+    "__STDC_IEC_60559_BFP__", "__STDC_IEC_60559_COMPLEX__", "__STDC_NO_VLA__", "__STDC_NO_ATOMICS__",
+    "__STDC_NO_COMPLEX__", "__STDC_NO_THREADS__"]
 
 /-- Is `-pthread` among the preprocessor arguments `args` as an option,
 not as the operand of one (`-include -pthread` names a file)? -/
@@ -144,7 +164,27 @@ command line (GCC 11's Linux specs: `%{pthread:-D_REENTRANT}` in
 def pthreadFirst (pthread : Bool) (f : CFrontend.Options) : CFrontend.Options :=
   if pthread then { f with macros := #[.define "_REENTRANT"] ++ f.macros } else f
 
-/-- The frontend's options for the C inputs of `o`. -/
+/-- lean-c-frontend's profile for C input. Without Annex F (no
+`__STDC_IEC_559__`, and `__GCC_IEC_559` 0): the C semantics is not IEC
+60559's (an out-of-range floating-to-integer conversion is undefined, C17
+6.3.1.4p1, not unspecified with `FE_INVALID`, F.4), so the program is not
+told that it is. Without variable length arrays and atomics, which the
+verified slice refuses: the frontend defines `__STDC_NO_VLA__` and
+`__STDC_NO_ATOMICS__` (C17 6.10.8.3), so a program can select a
+fallback, and refuses a use. Complex types are not rejected by the
+profile, since the frontend's `<tgmath.h>` names them in its real
+functions' macros too; `frontendMacros` defines `__STDC_NO_COMPLEX__`,
+and the slice refuses a use (`slice.type`, `slice.complex`). The host
+preprocessing pass predefines the same (`profileCppArgs`). -/
+def frontendProfile : CFrontend.Profile := .ofList [.annexF, .vla, .atomics]
+
+/-- The macros the driver defines for the frontend, before the user's:
+`__STDC_NO_COMPLEX__` (see `frontendProfile`) and `__STDC_NO_THREADS__`
+(C17 6.10.8.3): the slice has no thread-local storage (`slice.global`),
+so a program that has a fallback without `<threads.h>`'s facilities
+selects it. -/
+def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
+
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
@@ -163,6 +203,8 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
   -- for another translation unit than the one asked for.
   if o.codegen.freestanding then
     throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
+  if let some (a, n) := macroArgIn? profileMacroNames o.cppArgs.toList then
+    throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
   let rec go : List String → CFrontend.Options → Except String CFrontend.Options
@@ -187,7 +229,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc" }
+  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros := frontendMacros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
 /-- The frontend's diagnostics as it prints them, without warnings under
@@ -372,7 +414,7 @@ def alignedScan (toks : Array Syntax.Token) : Nat → Nat → List Bool → Nat 
         alignGroupHit inBody a br fun _ => alignedScan toks fuel j stack pend
       | .punct .lbracket =>
         match toks[i + 1]? with
-        | some ⟨.punct .lbracket, _, _, _⟩ =>
+        | some { kind := .punct .lbracket, .. } =>
           let (j, a, br) := alignGroupEnd toks (toks.size + 1) i 0 false false
           alignGroupHit inBody a br fun _ => alignedScan toks fuel j stack pend
         | _ => alignedScan toks fuel (i + 1) stack 0
@@ -519,10 +561,10 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   | .incomplete d =>
     return .error s!"lean-cc: {path}: the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency the frontend gives system headers, and elaborated without it, it is rejected ({d.render}); outside the verified subset"
   | .clean => pure ()
-  -- A remainder the frontend folded may hide an unrepresentable quotient
-  -- (C17 6.5.5p6), which its fold does not check (`Driver.FoldedRem`).
+  -- A remainder the frontend folded is refused, whatever its fold checks
+  -- (C17 6.5.5p6; `Driver.FoldedRem`).
   if let some pos := (FoldedRem.foldedRemsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error s!"lean-cc: {pos}: a '%' (or '%=') that the program does not evaluate at run time is outside the verified subset: one the frontend folds in a constant expression could hide undefined behaviour (its fold does not check that the quotient is representable, C17 6.5.5p6), and this conservative check also refuses one in an operand that is never evaluated (as of sizeof), which is discarded"
+    return .error s!"lean-cc: {pos}: a '%' (or '%=') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded"
   -- A pointer converted to `_Bool` in a static initialiser is folded
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then

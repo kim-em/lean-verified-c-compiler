@@ -57,15 +57,19 @@ def checkExpr : Expr → Array Rejection
   | .mk node _ _ loc => checkNode loc node
 
 def checkNode (loc : SrcPos) : ExprNode → Array Rejection
-  | .var _ | .intConst _ | .floatConst _ | .stringLit _ => #[]
-  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .bitField e _ _
-  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ | .vaArg e => checkExpr e
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ =>
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => #[]
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => checkExpr e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
       checkExpr a ++ checkExpr b
-  | .cond c a b => checkExpr c ++ checkExpr a ++ checkExpr b
+  | .cond c a b | .vmPtrAdd c a b _ | .vmPtrDiff c a b | .atomicCompareExchange c a b _ _ _ =>
+      checkExpr c ++ checkExpr a ++ checkExpr b
   | .call fn args fty => tooMany loc "a call" fty ++ checkExpr fn ++ checkArgs args
-  | .builtin _ args => checkArgs args
+  | .builtin _ args _ _ => checkArgs args
   | .compoundLit _ _ | .stmtExpr _ _ _ => #[]
 
 def checkArgs : Array Expr → Array Rejection
@@ -89,10 +93,14 @@ def checkStmt : Stmt → Array Rejection
   | .block _ body => checkStmts body
   | .ite c t e => checkExpr c ++ checkStmt t ++ checkStmt e
   | .while c b | .doWhile b c | .switch c b => checkExpr c ++ checkStmt b
-  | .for c s b => (c.map checkExpr).getD #[] ++ (s.map checkExpr).getD #[] ++ checkStmt b
+  | .for c s b _ => (c.map checkExpr).getD #[] ++ (s.map checkExpr).getD #[] ++ checkStmt b
   | .case _ _ s | .default s | .label _ s => checkStmt s
   | .ret (some e) => checkExpr e
-  | .ret none | .null | .goto _ | .break | .continue => #[]
+  | .vlaBound _ e | .vlaAlloc _ e _ => checkExpr e
+  | .vlaExit _ j => checkStmt j
+  | .asm _ outs ins => checkArgs outs ++ checkArgs ins
+  | .ret none | .null | .goto _ | .break | .continue | .vlaFree _ | .vmDecl _ | .vmStatic ..
+  | .pragma _ => #[]
 
 def checkStmts : Array Stmt → Array Rejection
   | ⟨ss⟩ => checkStmtList ss
@@ -111,6 +119,7 @@ def itemLen : DataItem → Nat
   | .int w _ => w
   | .float32 _ => 4
   | .float64 _ => 8
+  | .float80 _ | .float128 _ => 16
   | .addr _ _ => 8
 
 /-- An object the unit defines, or declares and uses (as `Lower.unit`

@@ -150,7 +150,7 @@ private def ret0 : Stmt := .block #[] #[.ret (some (.mk (.intConst 0) intQ .rval
 /-- `return g();` -/
 private def retCall (g : String) : Stmt :=
   .block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
-      (.mk (.var (.global g)) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")) #[]
+      (.mk (.var (.global g)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) #[]
     (.mk intQ [] false true)) intQ .rvalue (at_ "t.c")))]
 
 private def unit (fs : Array FunctionDecl) : Program :=
@@ -172,8 +172,8 @@ private def inBody (ss : Array Stmt) : Program :=
   unit #[mkFn "f" "t.c" .external [] #[] (.block #[] (ss.push (.ret (some i0))))]
 
 theorem loops_accepted :
-    idsOf (check (inBody #[.for (some i0) (some i0) (.block #[] #[.break, .continue]), .doWhile .continue i0,
-      .for none none .break])) = [] := by
+    idsOf (check (inBody #[.for (some i0) (some i0) (.block #[] #[.break, .continue]) .none, .doWhile .continue i0,
+      .for none none .break .none])) = [] := by
   decide +kernel
 
 theorem doWhile_parts_checked :
@@ -182,8 +182,8 @@ theorem doWhile_parts_checked :
   decide +kernel
 
 theorem for_parts_checked :
-    (idsOf (check (inBody #[.for (some d0) none .null])), idsOf (check (inBody #[.for none (some d0) .null])),
-      idsOf (check (inBody #[.for none none (.expr d0)]))) = (["slice.type"], ["slice.type"], ["slice.type"]) := by
+    (idsOf (check (inBody #[.for (some d0) none .null .none])), idsOf (check (inBody #[.for none (some d0) .null .none])),
+      idsOf (check (inBody #[.for none none (.expr d0) .none]))) = (["slice.type"], ["slice.type"], ["slice.type"]) := by
   decide +kernel
 
 /-! The byte swaps and bit counts and `__builtin_unreachable` are in the
@@ -194,7 +194,7 @@ private def uQ : QualType := .mk (.int .uint) {} none
 private def voidQ : QualType := .mk .void {} none
 private def boolQ : QualType := .mk (.int .bool) {} none
 private def u0 : Expr := .mk (.intConst 0) uQ .rvalue (at_ "t.c")
-private def bi (b : Builtin) (args : Array Expr) (q : QualType) : Expr := .mk (.builtin b args) q .rvalue (at_ "t.c")
+private def bi (b : Builtin) (args : Array Expr) (q : QualType) : Expr := .mk (.builtin b args "" false) q .rvalue (at_ "t.c")
 
 theorem bit_builtins_accepted :
     idsOf (check (inBody #[.expr (bi (.popcount 32) #[u0] intQ), .expr (bi (.bswap 32) #[u0] uQ),
@@ -336,7 +336,7 @@ theorem hasJumps_found :
       hasJumps (.block #[] #[.while i0 (.goto "L")]),
       hasJumps (.switch i0 (.block #[] #[.case 1 1 (.label "L" .null)])),
       hasJumps (.ite i0 .null (.block #[] #[.default (.goto "L")])),
-      hasJumps (.for none none (.doWhile (.label "L" .null) i0)),
+      hasJumps (.for none none (.doWhile (.label "L" .null) i0) .none),
       hasJumps (.label "L" .null)) =
       (false, true, true, true, true, true) := by
   decide +kernel
@@ -567,4 +567,120 @@ theorem nolink_bodyless_rejected :
 theorem nolink_defined_accepted :
     idsOf (check (unit #[{ mkFn "s" "t.c" .internal [] #[] ret0 with linkage := .none },
       mkFn "f" "t.c" .external [] #[] (retCall "s")])) = [] := by
+  decide +kernel
+
+/-! ### The forms of lean-c-frontend's current AST outside the slice
+
+Each new node, statement and flag of the frontend's AST is rejected with
+a named reason, except `sizeof` and `_Alignof` of a type, which the
+frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`). -/
+
+/-- The rejection identifiers contain `id`. -/
+private def has (id : String) (src : String) : Bool :=
+  (ids? src).map (·.contains id) == some true
+
+-- `sizeof` and `_Alignof` of a type are constants of the slice.
+#guard ids? "int f(void) { return sizeof(long) + _Alignof(int); }" == some []
+#guard ids? "struct s { int b : 3; }; int f(void) { return sizeof(struct s); }" == some []
+-- Variable length arrays and variably modified types: the declaration,
+-- `sizeof` of one and pointer arithmetic on a pointer to one.
+#guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 1; return a[0]; }"
+#guard has "slice.vla" "int f(int n) { return sizeof(int[n]); }"
+-- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
+-- since the declaration of the pointer is refused already.)
+-- Complex constants, `__real__` and `__builtin_complex`.
+#guard has "slice.complex" "int f(void) { return (int)__real__ 1.0i; }"
+#guard has "slice.complex" "int f(void) { return __builtin_complex(1.0, 2.0) != 0; }"
+-- Atomic operations, also without an atomic object.
+#guard ids? "int f(void) { __atomic_thread_fence(5); return 0; }" == some ["slice.atomic"]
+#guard has "slice.atomic" "_Atomic int g; int f(void) { return g; }"
+-- `asm`: a statement, at file scope, and an explicit register variable.
+#guard ids? "int f(void) { __asm__(\"nop\"); return 0; }" == some ["slice.asm"]
+#guard ids? "__asm__(\".globl x\"); int f(void) { return 0; }" == some ["slice.asm"]
+#guard ids? "int f(void) { register int r __asm__(\"rbx\") = 1; return r; }" == some ["slice.asm"]
+-- A `#pragma` in a function body; one at file scope has no effect on the
+-- unit's code.
+#guard ids? "int f(void) {\n#pragma GCC diagnostic push\n  return 0; }" == some ["slice.pragma"]
+#guard ids? "#pragma GCC diagnostic push\nint f(void) { return 0; }" == some []
+-- `#pragma STDC FENV_ACCESS ON`: a floating operation in its scope; the
+-- pragma alone, over integer code, is accepted.
+#guard has "slice.fenv" "#pragma STDC FENV_ACCESS ON\nint f(double x) { return x > 1.0; }"
+#guard ids? "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some []
+-- A builtin the frontend declares but does not fold.
+#guard ids? "int f(void) { return __builtin_object_size(0, 0); }" == some ["slice.builtin"]
+-- A cast of a pointer to its own type (an identity `cast`).
+#guard ids? "int f(int *p) { return *(int *)p; }" == some ["slice.conv"]
+-- An aligned typedef (`Quals.align`).
+#guard onlyType "typedef int a16 __attribute__((aligned(16))); a16 g; int f(void) { return g; }"
+-- A common symbol, and a thread-local object.
+#guard ids? "int g __attribute__((common)); int f(void) { return g; }" == some ["slice.global"]
+#guard ids? "_Thread_local int g; int f(void) { return g; }" == some ["slice.global"]
+-- An initialiser whose folding has a floating result C does not fix
+-- (`GlobalInit.freeFloat`); one whose results are fixed is accepted.
+#guard ids? "int g = 0.0 / 0.0 != 0; int f(void) { return g; }" == some ["slice.init"]
+#guard ids? "int g = 0.5 + 0.25 > 0; int f(void) { return g; }" == some []
+
+/-! Kernel-checked forms of some of these refusals, the regression tests
+of their mutation checks. -/
+
+private def ulQ : QualType := .mk (.int .ulong) {} none
+private def ex (n : ExprNode) (q : QualType) : Expr := .mk n q .rvalue (at_ "t.c")
+private def ipQ : QualType := .mk (.pointer intQ) {} none
+private def pLv : Expr := .mk (.var (.local "p")) ipQ .lvalue (at_ "t.c")
+private def pV : Expr := ex (.conv .lvalue pLv false false) ipQ
+private def pVar : LocalVar := { name := "p", source := "p", type := ipQ, align := 8, loc := at_ "t.c" }
+/-- `int f(void) { int *p; ss; return 0; }` -/
+private def withP (ss : Array Stmt) : Program :=
+  unit #[mkFn "f" "t.c" .external [] #[pVar] (.block #["p"] (ss.push (.ret (some i0))))]
+
+theorem sizeof_alignof_accepted :
+    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4) ulQ), .expr (ex (.alignofType intQ 4) ulQ)])) = [] := by
+  decide +kernel
+
+/-- A node flagged `fenvAccess` (in the scope of `#pragma STDC FENV_ACCESS
+ON`) is refused; the same node without the flag is accepted. -/
+theorem fenv_rejected :
+    (idsOf (check (inBody #[.expr (ex (.arith .add (.signed 32) i0 i0 true) intQ)])),
+      idsOf (check (inBody #[.expr (ex (.arith .add (.signed 32) i0 i0 false) intQ)]))) =
+      (["slice.fenv"], []) := by
+  decide +kernel
+
+/-- A cast of a pointer to its own type (the frontend's identity `cast`) is
+refused; a `pointerToPointer` conversion between identical types is
+accepted. -/
+theorem identity_cast_rejected :
+    (idsOf (check (withP #[.expr (ex (.conv .cast pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)]))) =
+      (["slice.conv"], []) := by
+  decide +kernel
+
+theorem common_rejected :
+    (idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4, common := true }] #[])),
+      idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4 }] #[]))) = (["slice.global"], []) := by
+  decide +kernel
+
+theorem freeFloat_rejected :
+    (idsOf (check (unitG #[{ mkGlob "g" intQ .definition
+        (some { typed := .zero, flat := #[.zeros 4], freeFloat := some (at_ "t.c") }) with align := 4 }] #[])),
+      idsOf (check (unitG #[{ mkGlob "g" intQ .definition
+        (some { typed := .zero, flat := #[.zeros 4] }) with align := 4 }] #[]))) = (["slice.init"], []) := by
+  decide +kernel
+
+/-- A type with an alignment (an aligned typedef, `Quals.align`) is no
+slice type, though it has no C qualifier. -/
+theorem aligned_type_rejected :
+    idsOf (check (unitG #[{ mkGlob "g" (.mk (.int .int) { align := 16 } none) with align := 16 }] #[])) =
+      ["slice.type"] := by
+  decide +kernel
+
+/-- The variable length array expression nodes, each alone in a body of
+the slice (operands an `int *` and integer constants), each refused for
+itself: `sizeof` of a VLA, and pointer addition and subtraction on a
+pointer to one. -/
+theorem vla_nodes_rejected :
+    (idsOf (check (inBody #[.expr (ex (.vlaSizeof intQ (ex (.intConst 4) ulQ)) ulQ)])),
+      idsOf (check (withP #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) true) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.vmPtrDiff pV pV (ex (.intConst 4) ulQ)) (.mk (.int .long) {} none))]))) =
+      (["slice.vla"], ["slice.vla"], ["slice.vla"], ["slice.vla"]) := by
   decide +kernel

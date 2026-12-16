@@ -48,10 +48,10 @@ theorem constObj_compat {R : Nat → Nat → Bool} {a b : QualType} (hq : a.qual
   simp only [C.qtCompatIn, Bool.and_eq_true] at hc
   have hqc : qa.const = qb.const := by
     have h := hc.1.1
-    obtain ⟨c1, v1, r1⟩ := qa
-    obtain ⟨c2, v2, r2⟩ := qb
+    obtain ⟨c1, v1, r1, a1⟩ := qa
+    obtain ⟨c2, v2, r2, a2⟩ := qb
     revert h
-    cases c1 <;> cases c2 <;> cases v1 <;> cases v2 <;> cases r1 <;> cases r2 <;> decide
+    cases c1 <;> cases c2 <;> simp [BEq.beq, CFrontend.Ast.instBEqQuals.beq]
   simp only [C.constObj, hqc]
 
 theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :

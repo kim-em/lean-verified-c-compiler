@@ -119,10 +119,10 @@ inductive LowS : SCtx → Ast.Stmt → Nat → St → Nat → Prop
       LowS X (.while c body) n (.loop (.seq test (.block b))) n₂
   | doWhile {X body c n b n₁ test n₂} : LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
       LowS X (.doWhile body c) n (.loop (.seq (.block b) test)) n₂
-  | forTest {X c step body n test n₁ b n₂ st n₃} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
-      LowStep X step n₂ st n₃ → LowS X (.for (some c) step body) n (.loop (.seq test (.seq (.block b) st))) n₃
-  | forNone {X step body n b n₂ st n₃} : LowS X.loopBody body n b n₂ →
-      LowStep X step n₂ st n₃ → LowS X (.for none step body) n (.loop (.seq .skip (.seq (.block b) st))) n₃
+  | forTest {X c step body n test n₁ b n₂ st n₃ fi} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
+      LowStep X step n₂ st n₃ → LowS X (.for (some c) step body fi) n (.loop (.seq test (.seq (.block b) st))) n₃
+  | forNone {X step body n b n₂ st n₃ fi} : LowS X.loopBody body n b n₂ →
+      LowStep X step n₂ st n₃ → LowS X (.for none step body fi) n (.loop (.seq .skip (.seq (.block b) st))) n₃
   | brk {X k n} : X.brk = some k → LowS X .break n (.exit k) n
   | cont {X k n} : X.cont = some k → LowS X .continue n (.exit k) n
   | retSome {X e n code r n₁} : LowR X.E e n code r n₁ → LowS X (.ret (some e)) n (.seq (seqList code) (.ret r)) n₁
@@ -526,7 +526,7 @@ theorem sinv_doWhile {X : SCtx} {c body} (ih : SInv X.loopBody body) : SInv X (.
   obtain ⟨rfl, rfl⟩ := run_pure k₂
   exact ⟨.doWhile hl ht.noLb, ho₂.trans ho₁⟩
 
-theorem sinv_for {X : SCtx} {c step body} (ih : SInv X.loopBody body) : SInv X (.for c step body) := by
+theorem sinv_for {fi : ForInit} {X : SCtx} {c step body} (ih : SInv X.loopBody body) : SInv X (.for c step body fi) := by
   intro s st s' h
   cases c with
   | none =>
@@ -678,7 +678,7 @@ theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInv X st
   | X, .ite _ t e => sinv_ite (stmt_inv X t) (stmt_inv (X.shift (nlabels t)) e)
   | X, .while _ body => sinv_while (stmt_inv X.loopBody body)
   | X, .doWhile body _ => sinv_doWhile (stmt_inv X.loopBody body)
-  | X, .for _ _ body => sinv_for (stmt_inv X.loopBody body)
+  | X, .for _ _ body _ => sinv_for (stmt_inv X.loopBody body)
   | _, .break => sinv_break
   | _, .continue => sinv_continue
   | _, .ret (some _) => sinv_retSome
@@ -689,6 +689,14 @@ theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInv X st
   | X, .default t => sinv_default (stmt_inv (X.shift 1) t)
   | X, .label _ t => sinv_label (stmt_inv (X.shift 1) t)
   | _, .goto _ => sinv_goto
+  | _, .vlaBound .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .vlaAlloc .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .vlaFree .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .vlaExit .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .vmDecl .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .vmStatic .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .asm .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .pragma .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
 
 theorem stmtList_inv : ∀ (X : SCtx) (ss : List Ast.Stmt), SLInv X ss
   | _, [] => fun s sts s' h => by

@@ -128,8 +128,8 @@ theorem head_logNot (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {
 
 /-! ### A conversion to `_Bool` -/
 
-theorem toBool_wrongs {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (.conv .toBool e) ty)
-    (ht : C.truth m w = none) : Wrongs L a (.op (.conv .toBool e) ty [.val w fp]) m := by
+theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (.conv .toBool e cf fe) ty)
+    (ht : C.truth m w = none) : Wrongs L a (.op (.conv .toBool e cf fe) ty [.val w fp]) m := by
   refine Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m', hr⟩
   cases hr with
@@ -143,8 +143,8 @@ theorem toBool_wrongs {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (.con
 /-- **A conversion to `_Bool` at its `set`**, the truth value ready:
 the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17
 6.3.1.2). -/
-theorem head_toBoolReady {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
-    HeadOK L a X G ρ m (.op (.conv .toBool e) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))) []
+theorem head_toBoolReady {cf fe : Bool} {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
+    HeadOK L a X G ρ m (.op (.conv .toBool e cf fe) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))) []
       (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨z, b, hz, htz, hw⟩ := hr
   have hb : b = (z != 0) := by rw [truth_int] at htz; cases htz; rfl
@@ -163,13 +163,13 @@ theorem head_toBoolReady {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n 
     exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
-theorem head_toBool (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.conv .toBool e) ty [k])) (ht : TR Y (.op (.conv .toBool e) ty [k]))
+theorem head_toBool {cf fe : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.conv .toBool e cf fe) ty [k])) (ht : TR Y (.op (.conv .toBool e cf fe) ty [k]))
     (hmr : MR X G ρ m k n [] (some v) n₁) (hcr : CondR v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
-    HeadOK L a X G ρ m (.op (.conv .toBool e) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
+    HeadOK L a X G ρ m (.op (.conv .toBool e cf fe) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
   exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MR.catchUp hA hmr rfl hg' ht') hc
     (fun w fp hr hn => head_toBoolReady hr hn) (fun _ w fp hr hn => .toBoolReady hr hn)
 

@@ -78,10 +78,12 @@ def cmpFltOf (T : Target) : CmpKind → Option FFmt
 
 /-- A floating constant (the frontend's bit pattern, C11 6.4.4.2, its
 value converted by the frontend's literal conversion) as a value of the
-format. -/
-def fltConst : FFmt → Nat → Val
-  | .f32, n => .f32 (BitVec.ofNat 32 n)
-  | .f64, n => .f64 (BitVec.ofNat 64 n)
+format: `none` for a bit pattern of another format, which the frontend
+does not give a constant of the format's type. -/
+def fltConst : FFmt → FloatBits → Option Val
+  | .f32, .binary32 b => some (.f32 b)
+  | .f64, .binary64 b => some (.f64 b)
+  | _, _ => none
 
 /-! ### Arithmetic -/
 

@@ -105,12 +105,12 @@ theorem null_run (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps us E n)
     cases h
     exact reach_stay (.stmt hA hX hV (.ahead (.loopDo hk' hb ht hK₀) trivial (cfg_skip _) hm) (Nat.le_refl _) hstk hd)
       (by have := meas_skipBlock K₀; omega)
-  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ _ K₀ hk' ht hb hs hK₀ =>
+  | @loopForTest _ _ _ _ _ _ _ _ _ _ _ _ _ K₀ _ hk' ht hb hs hK₀ =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
     cases h
     exact reach_stay (.stmt hA hX hV (.ahead (.loopForTest hk' ht hb hs hK₀) trivial (cfg_skip _) hm) (Nat.le_refl _)
       hstk hd) (by have := meas_skipBlock K₀; omega)
-  | @loopForNone _ _ _ _ _ _ _ _ _ _ K₀ hk' hb hs hK₀ =>
+  | @loopForNone _ _ _ _ _ _ _ _ _ _ K₀ _ hk' hb hs hK₀ =>
     obtain ⟨rfl, rfl⟩ := skip_of_cfg_nil hn hc
     cases h
     exact reach_stay (.stmt hA hX hV (.ahead (.loopForNone hk' hb hs hK₀) trivial (cfg_skip _) hm) (Nat.le_refl _)

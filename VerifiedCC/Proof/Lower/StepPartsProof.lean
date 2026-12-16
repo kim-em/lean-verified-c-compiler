@@ -33,13 +33,13 @@ variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.E
 /-- **The step of a `for` has run**: the target starts the next
 iteration of its `loop` (`skipLoop`), C runs the `for` statement again
 (`forStepV`). -/
-theorem done_forStep (hS : Setting ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
-    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e (.forStep cond st body) k a stk m))
+theorem done_forStep {fi : ForInit} (hS : Setting ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
+    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e (.forStep cond st body fi) k a stk m))
     (hns : NoStutter S K) (hmr : MR X.E (a'.ctx us) a'.temps m e n [] r n')
-    (hl : LowS X (.for cond st body) n₀ (.loop body') n₁) (hk : LowK X k (kflat K₁).1 (kflat K₁).2)
+    (hl : LowS X (.for cond st body fi) n₀ (.loop body') n₁) (hk : LowK X k (kflat K₁).1 (kflat K₁).2)
     (hT : (cfg S K).1 = []) (hB : (cfg S K).2 = .loop body' K₁)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr e (.forStep cond st body) k a stk m, log) l t' := by
+    Reach (exprMatch us) ps us E i (.expr e (.forStep cond st body fi) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := cfg_nilD hT hns
   rw [hB] at hK
   subst hK

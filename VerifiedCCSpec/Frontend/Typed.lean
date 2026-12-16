@@ -199,7 +199,7 @@ declaration's, so this holds of its output; it ties the signature the
 lowering gives a direct call (`sigOf?` of the call's type) to the
 signature of the unit's declaration (`sigOf?` of its type). -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with
     | some d => C.funCompat d.type fty
     | none => false
@@ -215,11 +215,13 @@ def memberOk (X : Ctx) (c i : Nat) : Bool :=
   | none => false
 
 /-- The operand of a byte-swap or bit-count builtin of width `w` (in
-bits; `C.bitBuiltin`): an unsigned integer type of that width, not
+bits; `C.bitBuiltin`): an unsigned integer type of the slice
+(`Slice.intKindOk`: not a bit-field width type) of that width, not
 `_Bool`, as the frontend converts it (lean-c-frontend `docs/AST.md`,
 *Builtins*). -/
 def bitOperandOk (w : Nat) : Option Ty → Bool
-  | some (.int k) => k != .bool && !Target.x86_64_linux.isSigned k && Target.x86_64_linux.intWidth k == w
+  | some (.int k) => Slice.intKindOk k && k != .bool && !Target.x86_64_linux.isSigned k &&
+      Target.x86_64_linux.intWidth k == w
   | _ => false
 
 /-- The byte swap and bit counts of the slice, at the widths of GCC's
@@ -246,25 +248,28 @@ def expr (X : Ctx) : Expr → Bool
 
 def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   | .intConst v => qIsIntTy ty && constOk ty v
-  | .conv .lvalue e => lvalue X e && isScalar e && QualType.slice? ty == tyOf e
-  | .conv .arrayDecay e => lvalue X e && qIsPtr ty
-  | .conv .toVoid e => expr X e && isVoidTy ty
+  -- `sizeof` and `_Alignof` of a type that is not a variable length array:
+  -- integer constants (C17 6.5.3.4p2, p3), of type `size_t`.
+  | .sizeofType _ v | .alignofType _ v => qIsIntTy ty && constOk ty v
+  | .conv .lvalue e _ _ => lvalue X e && isScalar e && QualType.slice? ty == tyOf e
+  | .conv .arrayDecay e _ _ => lvalue X e && qIsPtr ty
+  | .conv .toVoid e _ _ => expr X e && isVoidTy ty
   -- A null pointer constant is an integer constant expression or such an
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
-  | .conv .nullToPointer e => expr X e && isScalar e && qIsPtr ty
-  | .conv .pointerToPointer e => expr X e && isPtr e && qIsPtr ty
+  | .conv .nullToPointer e _ _ => expr X e && isScalar e && qIsPtr ty
+  | .conv .pointerToPointer e _ _ => expr X e && isPtr e && qIsPtr ty
   -- A scalar to `_Bool` (C17 6.3.1.2).
-  | .conv .toBool e => expr X e && isScalar e && qIsBool ty
+  | .conv .toBool e _ _ => expr X e && isScalar e && qIsBool ty
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`).
-  | .conv k e => intConv k && expr X e && isIntTy e && (qIsIntTy ty && !qIsBool ty)
+  | .conv k e _ _ => intConv k && expr X e && isIntTy e && (qIsIntTy ty && !qIsBool ty)
   | .unary _ k e => arithOk k (tyOf e) && expr X e && isIntTy e && QualType.slice? ty == tyOf e
   | .logNot e => expr X e && isScalar e && qIsInt ty
-  | .arith op k a b => arithOk k (tyOf a) && expr X a && expr X b && isIntTy a && rightOk op a b &&
+  | .arith op k a b _ => arithOk k (tyOf a) && expr X a && expr X b && isIntTy a && rightOk op a b &&
       QualType.slice? ty == tyOf a
-  | .cmp _ .pointer a b => expr X a && expr X b && isPtr a && isPtr b && qIsInt ty
-  | .cmp _ k a b => cmpOk k (tyOf a) && expr X a && expr X b &&
+  | .cmp _ .pointer a b _ => expr X a && expr X b && isPtr a && isPtr b && qIsInt ty
+  | .cmp _ k a b _ => cmpOk k (tyOf a) && expr X a && expr X b &&
       isIntTy a && tyOf b == tyOf a && qIsInt ty
   -- A positive element size: an index of 64 bits that does not fit
   -- `ptrdiff_t` then moves the pointer out of every object (C17 6.5.6p8).
@@ -282,25 +287,25 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
       (isVoidTy ty && isVoidTy b.ty || (QualType.slice? ty).isSome && tyOf b == QualType.slice? ty)
   | .addrOf e => lvalue X e && qIsPtr ty
   | .assign l r => lvalue X l && isScalar l && expr X r && tyOf r == tyOf l && QualType.slice? ty == tyOf l
-  | .compoundAssign op k l r ct c₁ c₂ => arithOk k (QualType.slice? ct) && lvalue X l && isIntTy l &&
+  | .compoundAssign op k l r ct c₁ c₂ _ => arithOk k (QualType.slice? ct) && lvalue X l && isIntTy l &&
       expr X r && rightOkC op r ct && qIsIntTy ct && QualType.slice? ty == tyOf l &&
       (compoundConv c₁ c₂ && !qIsBool l.ty)
   | .ptrCompoundAssign l i sz _ => lvalue X l && isPtr l && expr X i && isIntTy i && QualType.slice? ty == tyOf l &&
       decide (0 < sz)
-  | .incDec _ _ l k ct => arithOk k (QualType.slice? ct) && lvalue X l && isIntTy l && qIsIntTy ct &&
+  | .incDec _ _ l k ct _ => arithOk k (QualType.slice? ct) && lvalue X l && isIntTy l && qIsIntTy ct &&
       (QualType.slice? ty == tyOf l && !qIsBool l.ty)
   | .ptrIncDec _ _ l _ => lvalue X l && isPtr l && QualType.slice? ty == tyOf l
   | .call fn args fty => callee X fn && funTypeOk fty && retMatches fty ty && args.size == fty.params.length &&
       argList X args.toList fty.params && calleeCompat X fty fn
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
-  | .builtin b ⟨[e]⟩ => expr X e && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
-  | .builtin b ⟨[]⟩ => (b == .unreachable || b == .trap) && isVoidTy ty
+  | .builtin b ⟨[e]⟩ _ _ => expr X e && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
+  | .builtin b ⟨[]⟩ _ _ => (b == .unreachable || b == .trap) && isVoidTy ty
   -- An overflow-checking addition, subtraction or multiplication
   -- (`C.Red.overflow`): two integer operands and a
   -- pointer to an unqualified integer type of the slice (`ovfTargetOk`),
   -- of type `_Bool`.
-  | .builtin (.overflow _) ⟨[a, b, p]⟩ => expr X a && expr X b && expr X p && isIntTy a &&
+  | .builtin (.overflow _) ⟨[a, b, p]⟩ _ _ => expr X a && expr X b && expr X p && isIntTy a &&
       isIntTy b && isPtr p && ovfTargetOk [a, b, p] && qIsBool ty
   | _ => false
 
@@ -308,13 +313,13 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
 def lvalue (X : Ctx) : Expr → Bool
   | .mk (.var (.local x)) _ _ _ => (X.varTy x).isSome
   | .mk (.var (.global s)) _ _ _ => (C.declLinkage X.P s).isSome
-  | .mk (.deref e) _ _ _ => expr X e && isPtr e
+  | .mk (.deref e _) _ _ _ => expr X e && isPtr e
   | .mk (.member e c i) _ _ _ => lvalue X e && decide (e.cat = .lvalue) && memberOk X c i
   | _ => false
 
 /-- The callee of a call: a named function the unit declares. -/
 def callee (X : Ctx) : Expr → Bool
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _)) _ _ _ => (C.declLinkage X.P f).isSome
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => (C.declLinkage X.P f).isSome
   | _ => false
 
 /-- The arguments of a call, each of its parameter's type. -/
@@ -356,8 +361,10 @@ def caseRanges : Stmt → List (Int × Int)
   | .default s | .label _ s => caseRanges s
   | .block _ body => caseRangesArr body
   | .ite _ t e => caseRanges t ++ caseRanges e
-  | .while _ b | .doWhile b _ | .for _ _ b => caseRanges b
-  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => []
+  | .while _ b | .doWhile b _ | .for _ _ b _ => caseRanges b
+  | .vlaExit _ j => caseRanges j
+  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
 
 def caseRangesArr : Array Stmt → List (Int × Int)
   | ⟨ss⟩ => caseRangesList ss
@@ -378,7 +385,7 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → Bool
   | .ite c t e => expr X c && isScalar c && stmt X ret t && stmt X ret e
   | .while c b => expr X c && isScalar c && stmt X ret b
   | .doWhile b c => expr X c && isScalar c && stmt X ret b
-  | .for c st b =>
+  | .for c st b _ =>
     (match c with
       | some c => expr X c && isScalar c
       | none => true) &&
@@ -393,6 +400,8 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → Bool
       (caseRanges b).all fun r => constOk e.ty r.1 && constOk e.ty r.2
   | .case _ _ s | .default s | .label _ s => stmt X ret s
   | .goto _ => true
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
+  | .pragma _ => false
 
 def stmts (X : Ctx) (ret : QualType) : Array Stmt → Bool
   | ⟨ss⟩ => stmtList X ret ss
@@ -407,7 +416,8 @@ mutual
 def blockVars : Stmt → List String
   | .block xs body => xs.toList ++ blockVarsArr body
   | .ite _ t e => blockVars t ++ blockVars e
-  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b | .case _ _ b | .default b | .label _ b => blockVars b
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b | .case _ _ b | .default b | .label _ b => blockVars b
+  | .vlaExit _ j => blockVars j
   | _ => []
 
 def blockVarsArr : Array Stmt → List String
@@ -426,15 +436,19 @@ def exprLocals : Expr → List String
 
 def nodeLocals : ExprNode → List String
   | .var (.local x) => [x]
-  | .var (.global _) | .intConst _ | .floatConst _ | .stringLit _ => []
-  | .conv _ e | .unary _ _ e | .logNot e | .deref e | .addrOf e | .member e _ _ | .bitField e _ _
-  | .incDec _ _ e _ _ | .ptrIncDec _ _ e _ | .vaArg e => exprLocals e
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ =>
+  | .var (.global _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => exprLocals e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
       exprLocals a ++ exprLocals b
-  | .cond c t e => exprLocals c ++ exprLocals t ++ exprLocals e
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+      exprLocals c ++ exprLocals t ++ exprLocals e
   | .call f args _ => exprLocals f ++ exprArrLocals args
-  | .builtin _ args => exprArrLocals args
+  | .builtin _ args _ _ => exprArrLocals args
   | .compoundLit _ _ | .stmtExpr _ _ _ => []
 
 def exprArrLocals : Array Expr → List String
@@ -462,7 +476,7 @@ def stmtScoped (inScope : List String) : Stmt → Bool
   | .block xs body => stmtArrScoped (inScope ++ xs.toList) body
   | .ite c t e => exprScoped inScope c && stmtScoped inScope t && stmtScoped inScope e
   | .while c b | .doWhile b c => exprScoped inScope c && stmtScoped inScope b
-  | .for c st b =>
+  | .for c st b _ =>
     (match c with
       | some c => exprScoped inScope c
       | none => true) &&
@@ -474,6 +488,8 @@ def stmtScoped (inScope : List String) : Stmt → Bool
   | .switch e b => exprScoped inScope e && stmtScoped inScope b
   | .case _ _ s | .default s | .label _ s => stmtScoped inScope s
   | .goto _ => true
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
+  | .pragma _ => false
 
 def stmtArrScoped (inScope : List String) : Array Stmt → Bool
   | ⟨ss⟩ => stmtListScoped inScope ss
@@ -494,7 +510,7 @@ def jumps (brk cont : Bool) : Stmt → Bool
   | .continue => cont
   | .block _ body => jumpsArr brk cont body
   | .ite _ t e => jumps brk cont t && jumps brk cont e
-  | .while _ b | .doWhile b _ | .for _ _ b => jumps true true b
+  | .while _ b | .doWhile b _ | .for _ _ b _ => jumps true true b
   | .switch _ b => jumps true cont b
   | .case _ _ b | .default b | .label _ b => jumps brk cont b
   | _ => true
@@ -516,8 +532,12 @@ def labelNames : Stmt → List String
   | .case _ _ s | .default s => labelNames s
   | .block _ body => labelNamesArr body
   | .ite _ t e => labelNames t ++ labelNames e
-  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => labelNames b
-  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null => []
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => labelNames b
+  -- The semantics' jump (`C.seek`) does not enter the statements outside
+  -- the slice (`vlaExit` among them), so their labels are none.
+  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
+  | .pragma _ => []
 
 def labelNamesArr : Array Stmt → List String
   | ⟨ss⟩ => labelNamesList ss
@@ -534,8 +554,10 @@ def gotoNames : Stmt → List String
   | .label _ s | .case _ _ s | .default s => gotoNames s
   | .block _ body => gotoNamesArr body
   | .ite _ t e => gotoNames t ++ gotoNames e
-  | .while _ b | .doWhile b _ | .for _ _ b | .switch _ b => gotoNames b
-  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null => []
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => gotoNames b
+  | .vlaExit _ j => gotoNames j
+  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
 
 def gotoNamesArr : Array Stmt → List String
   | ⟨ss⟩ => gotoNamesList ss

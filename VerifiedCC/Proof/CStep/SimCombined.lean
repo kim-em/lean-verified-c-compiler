@@ -68,20 +68,20 @@ of its load has no completion, in a memory satisfying the invariant
 whose live objects have positive sizes. Proved from `RedUB.placed`
 (`combinedLoadUB`). -/
 structure CombinedLoadUB (X : Ctx) : Prop where
-  compound {o k l r ct tc fc ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
+  compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
     (∃ kc, ct.ty = .int kc) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false⟩], f₂] →
     m.Load c al p b off m₁ x → ¬ CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m₁ x →
-    RedWrong X (.op (.compoundAssign o k l r ct tc fc) ty [.loc p f₁, .val (.int y) f₂]) m
+    RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁ ++ [⟨false, b, off, 8, false⟩], f₂] →
     m.Load .ptr al p b off m₁ x → ¬ PtrCompoundTail sz sub p n f₁ f₂ al b off m₁ x →
     RedWrong X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-  incDec {pre inc l k ct ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
+  incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
     (∃ kc, ct.ty = .int kc) → m.Load c al p b off m₁ x →
     ¬ IncDecTail X inc l k ct p fp c al b off m₁ x →
-    RedWrong X (.op (.incDec pre inc l k ct) ty [.loc p fp]) m
+    RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (.ptr, al) → m.Load .ptr al p b off m₁ x →
     ¬ PtrIncDecTail inc sz p fp al b off m₁ x →

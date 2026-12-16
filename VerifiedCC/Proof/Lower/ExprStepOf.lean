@@ -65,7 +65,7 @@ theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) : HeadOf (Overfl
 /-- **A head's own code starts with an instruction or an `ite`**, or is
 the `trap` of `__builtin_trap()`. -/
 theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
-    HeadOf c ∨ ∃ ty, k = .op (.builtin .trap ⟨[]⟩) ty [] ∧ c = [.trap] := by
+    HeadOf c ∨ ∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap] := by
   cases ho with
   | cond h =>
     left
@@ -80,7 +80,7 @@ theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
   | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _
   | logNot _ hc | toBool _ hc => left; cases hc <;> exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> exact trivial
-  | trap => exact .inr ⟨_, rfl, rfl⟩
+  | trap => exact .inr ⟨_, _, _, rfl, rfl⟩
   | _ => exact .inl trivial
 
 /-- A step of a statement of an operand's code, in the lowered memory,
@@ -165,7 +165,7 @@ theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P
   cases ho with
   | @member e cc i ty k n p₀ n₁ mb hk hmb =>
   obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-  have hn := hn (fun _ _ _ h => by cases h) (fun h => by cases h)
+  have hn := hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hb := ML.bounds hk
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
@@ -274,7 +274,7 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
     simp [cfg, hK₁]
   by_cases hcomb : CombinedHead h
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
-  rcases ho.headOf with hho | ⟨ty, rfl, rfl⟩
+  rcases ho.headOf with hho | ⟨ty, nm, fe, rfl, rfl⟩
   rotate_left
   · -- `__builtin_trap()`: the target traps, and so does C (`RStar.trap`).
     rw [hc] at hcode

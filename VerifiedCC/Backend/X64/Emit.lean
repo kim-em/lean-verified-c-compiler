@@ -123,8 +123,11 @@ def refLabel (o : Opts) (u : Mx.Unit) (n : String) : String :=
 def dataItem (o : Opts) (u : Mx.Unit) : CFrontend.Ast.DataItem → EItem
   | .zeros n => .zero n
   | .int w v => .dir (.byteArray (VerifiedAsm.Item.leBytes w v))
-  | .float32 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 4 b))
-  | .float64 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 8 b))
+  | .float32 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 4 b.toNat))
+  | .float64 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 8 b.toNat))
+  -- The 10 bytes of the x87 pattern, then the 6 zero bytes of its slot.
+  | .float80 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 16 b.toNat))
+  | .float128 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 16 b.toNat))
   | .addr s off =>
     let e : ConstExpr := if off < 0 then .sub (.label (refLabel o u s)) (.int64 (Int64.ofInt (-off)))
       else .add (.label (refLabel o u s)) (.int64 (Int64.ofInt off))
@@ -135,6 +138,7 @@ def DataItem.size : CFrontend.Ast.DataItem → Nat
   | .int w _ => w
   | .float32 _ => 4
   | .float64 _ => 8
+  | .float80 _ | .float128 _ => 16
   | .addr _ _ => 8
 
 /-- Where a defined object goes. -/

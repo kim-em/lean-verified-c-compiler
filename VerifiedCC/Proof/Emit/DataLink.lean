@@ -140,7 +140,7 @@ theorem dirBytes_itemSd (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.
     by_cases hn : n = 0
     · subst hn; simp [itemSd, dataItem, Link.Linked.dirBytes, Link.blank]
     · simp [itemSd, dataItem, Link.Linked.dirBytes, Link.blank, ByteArray.size_empty, Ne.symm hn]
-  | int w v | float32 v | float64 v =>
+  | int w v | float32 v | float64 v | float80 v | float128 v =>
     simp only [itemBytesAt, itemBytes, Option.some.injEq] at h; subst h
     simp [itemSd, dataItem, Link.Linked.dirBytes, dirSize]
 

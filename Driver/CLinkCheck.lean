@@ -172,6 +172,7 @@ def itemLen (L : Linked) (u : Nat) : DataItem → Option Nat
   | .float32 _ => some 4
   | .float64 _ => some 8
   | .addr sym _ => (L.resolve u sym).map fun _ => 8
+  | .float80 _ | .float128 _ => none
 
 theorem itemLen_eq (L : Linked) (u : Nat) (it : DataItem) :
     itemLen L u it = (initItemBytes L u it).map List.length := by
@@ -329,17 +330,17 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
-enumerated type (`Slice.enumFree`). The semantics compares enumerated
+enumerated, complex or atomic type (`Slice.linkFree`). The semantics compares enumerated
 types across units by their table indices (`C.tyCompatIn`), so two
 units whose `struct in` holds different enumerated types at one index
 would pass `C.Linked.WF` (C17 6.2.7p1). The intake refuses this of the
-symbols a unit defines or uses (`Slice.checkEnumReach`); this refuses
+symbols a unit defines or uses (`Slice.checkLinkReach`); this refuses
 it of the unused declarations of a symbol another unit contributes,
 which `C.Linked.WF` compares too. -/
 def enumOK (L : Linked) (s : Sym) : Bool :=
-  (L.objDecls s).all (fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.enumFree
+  (L.objDecls s).all (fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.linkFree
       (VerifiedCC.Frontend.Slice.QualType.comps d.2.type)) &&
-    (L.funDecls s).all fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.enumFree
+    (L.funDecls s).all fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.linkFree
       (VerifiedCC.Frontend.Slice.FunType.comps d.2.type)
 
 /-- The walks of `enumUnitsOK`: one per unit (issue #91), of its table,
@@ -357,9 +358,10 @@ def enumWalks (L : Linked) : List (Array Composite × List Nat) :=
           (fun f => VerifiedCC.Frontend.Slice.FunType.comps f.type))
 
 /-- One walk of `enumUnitsOK`: every structure or union reachable from
-`roots` in the table `cs` has no enumerated member. -/
+`roots` in the table `cs` has no enumerated, complex or atomic member
+(`Slice.linkFree`). -/
 def enumWalk (cs : Array Composite) (roots : List Nat) : Bool :=
-  VerifiedCC.Frontend.Slice.reachAll cs VerifiedCC.Frontend.Slice.enumFree roots
+  VerifiedCC.Frontend.Slice.reachAll cs VerifiedCC.Frontend.Slice.linkFree roots
 
 /-- `enumUnitsOK` with its walk `walk` in a monad, so that a test can
 count the walks the link check makes (issue #111): `enumUnitsOK` is it

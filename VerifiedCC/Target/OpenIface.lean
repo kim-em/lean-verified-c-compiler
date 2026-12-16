@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Target.X64.Open
+import VerifiedCC.Frontend.IntKindFacts
 
 /-!
 # The interface of linked C units: what it says about the units
@@ -30,18 +31,18 @@ theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyComp
     C.scalarSize T t = C.scalarSize T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
-  all_goals
-    rename_i a b
-    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types have the same ABI width. -/
 theorem abiWidth_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
     C.abiWidth T t = C.abiWidth T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
-  all_goals
-    rename_i a b
-    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types have the same ABI slot. -/
 theorem abiSlot_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
@@ -99,18 +100,18 @@ theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool}
     C.scalarSize T t = C.scalarSize T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
-  all_goals
-    rename_i a b
-    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types have the same ABI width. -/
 theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t t' : CType}
     (h : C.tyCompatIn R t t' = true) : C.abiWidth T t = C.abiWidth T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
-  all_goals
-    rename_i a b
-    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types have the same ABI slot. -/
 theorem abiSlot_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {t t' : CType}

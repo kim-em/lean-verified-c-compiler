@@ -468,7 +468,7 @@ def frontendArgCases : List Bool :=
 
 def replayedMacros : Option Nat :=
   match parse ["-DVAL=2"] with
-  | .ok o => (frontendOptions o).toOption.map (·.macros.size)
+  | .ok o => (frontendOptions o).toOption.map (·.macros.size - frontendMacros.size)
   | .error _ => none
 
 theorem check_image_frontend_args : True := by
@@ -1047,9 +1047,31 @@ theorem start_calls_main : True := by
 preprocessing (Meson's `dependency('threads')`, CMake's `Threads`), put
 before every `-D` and `-U` of the command line, as GCC's specs put it,
 whatever its position; an operand `-pthread` (`-include -pthread`, a file)
-is not the option. -/
+is not the option. (The driver's own `frontendMacros` are left out.) -/
 def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
+  (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros.filter (!frontendMacros.contains ·))
+
+/-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
+(`frontendMacros`) before the user's macros, and a user's `-D` or `-U`
+of a profile macro (`profileMacroNames`), joined or separate, is refused
+(Codex review of PR 147, round 2: the host's `stdc-predef.h` would
+derive `__STDC_IEC_559__` from an overridden `__GCC_IEC_559`). -/
+def allMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
   (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros)
+
+def macroRefused (args : List String) : Option Bool :=
+  (ok args).map fun o => (frontendOptions o).toOption.isNone
+
+def refusedCases : List String :=
+  ["-D__GCC_IEC_559=2", "-U__GCC_IEC_559", "-U__STDC_NO_THREADS__", "-D__STDC_IEC_559__", "-D__STDC_NO_COMPLEX__=0"]
+
+theorem profile_macros : True := by
+  run_tac expectEq frontendMacros #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
+  run_tac expectEq (allMacros ["-DA", "x.c"]) (some (frontendMacros.push (.define "A")))
+  run_tac expectEq (refusedCases.map fun a => macroRefused [a, "x.c"]) (refusedCases.map fun _ => some true)
+  run_tac expectEq (macroRefused ["-D", "__STDC_NO_VLA__=0", "x.c"]) (some true)
+  run_tac expectEq (macroRefused ["-D__GCC_IEC_5590", "x.c"]) (some false)
+  trivial
 
 theorem pthread_reentrant : True := by
   run_tac expectEq (feMacros ["-pthread", "x.c"]) (some #[.define "_REENTRANT"])
@@ -1060,9 +1082,8 @@ theorem pthread_reentrant : True := by
   run_tac expectEq ((ok ["-pthread", "x.c"]).map fun o => o.items.contains (.arg "-pthread")) (some true)
   trivial
 
-/-! Issue #48: a `%` the frontend folds may hide an unrepresentable
-quotient (C17 6.5.5p6), which its fold does not check
-(`Driver.FoldedRem`). -/
+/-! Issue #48: a `%` the frontend folds is refused, whatever its fold
+checks of the quotient (C17 6.5.5p6; `Driver.FoldedRem`). -/
 
 /-- The lines of the `%` tokens of `src` that the elaborated unit does not
 keep as remainder nodes (`FoldedRem.foldedRemsIn`). -/
@@ -1071,11 +1092,13 @@ def foldedRemLines (src : String) : Option (List Nat) :=
   | .ok p => some ((FoldedRem.foldedRemsIn ({} : CFrontend.Options).dialect "test.c" src p).map (·.line))
   | .error _ => none
 
-/-- The issue's array bound, a static initialiser and the operand of
-`sizeof` are folded, and refused; remainders evaluated at run time (also
-`%=`, its own token) are kept, and accepted. -/
+/-- An array bound, a static initialiser and the operand of `sizeof` are
+folded, and refused; remainders evaluated at run time (also `%=`, its own
+token) are kept, and accepted. The issue's array bound, whose quotient is
+not representable, the frontend itself rejects (`decl.array-size-overflow`). -/
 theorem folded_rems : True := by
-  run_tac expectEq (foldedRemLines "long a[1 + ((-9223372036854775807L - 1L) % -1L)];\nint f(int x, int y) { return x % y; }") (some [1])
+  run_tac expectEq (foldedRemLines "long a[1 + ((-9223372036854775807L - 1L) % -1L)];\nint f(int x, int y) { return x % y; }") none
+  run_tac expectEq (foldedRemLines "long a[1 + (7L % 3L)];\nint f(int x, int y) { return x % y; }") (some [1])
   run_tac expectEq (foldedRemLines "int f(int x, int y) {\n  x %= y;\n  return (x % y) % 3;\n}\nlong g = 7 % 3;\nunsigned long h(int x) { return sizeof (x % 2); }") (some [5, 6])
   run_tac expectEq (foldedRemLines "int f(int x, int y) { return x % y + (y % x); }") (some [])
   trivial
@@ -1086,8 +1109,8 @@ tokens as in a system header, `# 2 "m.c" 3`), one in a system header
 itself, and one in a user header marked `#pragma GCC system_header` after
 a return from a nested include (flags `2 3`) are all checked. -/
 theorem folded_rems_sys : True := by
-  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint a[\n# 2 \"m.c\" 3\n (1 + ((-2147483647 - 1) % -1))\n# 2 \"m.c\"\n ];\n") (some [1, 2])
-  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\n# 1 \"e.h\" 1 3\n# 3 \"h.h\" 2 3\nint a[1 + ((-2147483647 - 1) % -1)];\n# 2 \"m.c\" 2\nint b;\n") (some [3])
+  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"/usr/include/h.h\" 1 3 4\nenum { A = 7 % 3 };\n# 2 \"m.c\" 2\nint a[\n# 2 \"m.c\" 3\n (1 + (7 % 3))\n# 2 \"m.c\"\n ];\n") (some [1, 2])
+  run_tac expectEq (foldedRemLines "# 1 \"m.c\"\n# 1 \"h.h\" 1\n# 2 \"h.h\" 3\n# 1 \"e.h\" 1 3\n# 3 \"h.h\" 2 3\nint a[1 + (7 % 3)];\n# 2 \"m.c\" 2\nint b;\n") (some [3])
   trivial
 
 /-- A `%=` is checked like a `%`: kept when evaluated at run time,
@@ -1147,14 +1170,23 @@ def strictC17 : CFrontend.Options := { dialect := { std := .c17, gnu := false } 
 /-- `sizeof (void)` and an overflow in a header marked as a system header. -/
 def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
 
-/-- PR #53, review 4: under strict C17 the elaborator is lenient with
-system headers (`sizeof (void)` in a header marked `#pragma GCC
-system_header`); without that leniency the second pass stops at the
-bound before the overflowing initialiser, and the check fails closed. -/
+/-- `sizeof (void)` and an overflow in user code. -/
+def userVoidSrc : String := "_Bool flags[sizeof(void)] = {2147483647 + 1};\nint main(void) { return flags[0]; }\n"
+
+/-- PR #53, review 4: the check fails closed. An error of the second pass
+that the first did not report (here, given no first-pass diagnostics) makes
+the check incomplete; one the first pass reported does not. The pinned
+frontend's first pass has no leniency with system headers that the second
+lacks under strict C17 (it refuses `sizeof (void)` in a header marked as a
+system header too; its only system-header exemptions are those of profile
+classes the driver does not reject), so a real unit no longer reaches the
+incomplete case, and the check is kept as a guard. -/
 theorem overflow_fail_closed : True := by
-  run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) false
-  run_tac expectEq (ovf strictC17 sysVoidSrc) 2
-  run_tac expectEq (ovf strictC17 "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n") 2
+  run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) true
+  run_tac expectEq (ovf strictC17 sysVoidSrc) 0
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" userVoidSrc #[] with
+    | .incomplete _ => true | _ => false) true
+  run_tac expectEq (ovf strictC17 userVoidSrc) 0
   trivial
 
 /-! PR #53, review 1: a pointer converted to a static `_Bool` is folded
@@ -1579,7 +1611,7 @@ theorem core_problem_target : True := by
   trivial
 
 /-- An unused declaration that reaches an enumerated member, which the
-intake leaves to the link check (`Slice.checkEnumReach`), is refused
+intake leaves to the link check (`Slice.checkLinkReach`), is refused
 when another unit contributes its symbol (`CLinkCheck.enumOK`), and
 accepted when none does. -/
 def enumDecl : String :=
@@ -1684,7 +1716,7 @@ theorem problem_core_once (progs : List CFrontend.Ast.Program)
       else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, units := progs }) := by
   simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
 
-/-- The intake's side of it (`Slice.checkEnumReach`): a function the unit
+/-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
 only declares, never calls, is left to the link check; called, or
 defined, it is the unit's to refuse. -/
 def enumIds? (src : String) : Option (List String) :=
@@ -1969,14 +2001,17 @@ theorem frontend_gnu_colon_designator : True := by
   trivial
 
 /-- The intake's result for a unit that includes a header marked as a
-system header (`#pragma GCC system_header`) defining a `static inline`
+system header (a line marker with flag 3, `# 1 "volh.h" 3`; since the
+repin, `#pragma GCC system_header` in a header included with quotes
+marks its tokens but not its file, lean-c-frontend's `Token.sysFile`,
+and `Slice.prune` asks of the file) defining a `static inline`
 helper with a designated volatile initialiser: `ok`, refused for the
 designator (`slice.volatile-designator`), or another refusal. -/
 def volHeaderIntake (usesHelper : Bool) (attr : String := "") : IO String := do
   let d ← scratchDir "volh"
   try
     IO.FS.writeFile (d ++ "/volh.h")
-      s!"#pragma GCC system_header\nstatic inline {attr}int vh(void) \{ volatile int a[2] = \{ [1] = 2, [0] = 1 }; return a[0]; }\n"
+      s!"# 1 \"volh.h\" 3\nstatic inline {attr}int vh(void) \{ volatile int a[2] = \{ [1] = 2, [0] = 1 }; return a[0]; }\n"
     IO.FS.writeFile (d ++ "/vol.c")
       s!"#include \"volh.h\"\nint main(void) \{ return {if usesHelper then "vh() - 1" else "0"}; }\n"
     match ← frontendSlice {} (d ++ "/vol.c") (fun _ => pure none) with
@@ -1986,13 +2021,13 @@ def volHeaderIntake (usesHelper : Bool) (attr : String := "") : IO String := do
     IO.FS.removeDirAll d
 
 /-- The intake's result for a unit that includes a header marked as a
-system header with the text `hdr` and whose `main` returns 0: `ok` and the
+system header (a line marker with flag 3, as in `volHeaderIntake`) with the text `hdr` and whose `main` returns 0: `ok` and the
 names of the objects of the unit returned, or `refused` and the refusal
 ids among `slice.attribute` and `slice.type`. -/
 def headerIntake (hdr : String) : IO String := do
   let d ← scratchDir "hdri"
   try
-    IO.FS.writeFile (d ++ "/h.h") s!"#pragma GCC system_header\n{hdr}\n"
+    IO.FS.writeFile (d ++ "/h.h") s!"# 1 \"h.h\" 3\n{hdr}\n"
     IO.FS.writeFile (d ++ "/m.c") "#include \"h.h\"\nint main(void) { return 0; }\n"
     match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
     | .ok q => return s!"ok {q.globals.toList.map (·.name)}"

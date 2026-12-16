@@ -408,7 +408,7 @@ theorem forbidden_idle_immediate_return (k : Cont) (m : Mem) (log : List Event) 
     ∃ s', Step L2 putcharMustSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
       s' ≠ .envWrong := by
   refine ⟨fun h => ?_, ⟨_, .extRet (by simp [putcharMustSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
-    (by decide) rfl)) .here, fun h => by cases h⟩⟩
+    (by decide) rfl rfl)) .here, fun h => by cases h⟩⟩
   cases h with
   | envBad hst hb =>
     have := pending_silent_star (stk := []) (m := m) ⟨_, _, _, _, _, _, _, _, rfl⟩ hst rfl rfl

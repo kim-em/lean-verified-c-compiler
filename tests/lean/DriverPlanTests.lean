@@ -175,6 +175,19 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard copies ["-c", "-MD", "x.c", "-o", "out.d"] == some #[]
 #guard copies ["-c", "-MD", "-MF", "x.o", "x.c"] == some #[]
 #guard copies ["-S", "-MD", "x.c", "-o", "out.d"] == some #[("/T/0-x.d", "out.d")]
+-- The host preprocessing pass of C (the dependency file, -save-temps, -E)
+-- predefines what the frontend's profile does (`profileCppArgs`: no Annex
+-- F, no VLAs, atomics or complex types), before the user's -D/-U, which
+-- win; assembly with preprocessing does not get them.
+#guard (hostArgs "preprocess" ["-c", "-MD", "-DX=1", "x.c"]).map (·.map fun a =>
+  has a profileCppArgs.toList && has a (profileCppArgs.toList ++ ["-DX=1"])) == some #[true]
+#guard (match parse ["-E", "x.c"] with
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => has a profileCppArgs.toList | _ => false)
+  | .error _ => none) == some #[true]
+#guard (match parse ["-E", "x.S"] with
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => !has a ["-D__STDC_NO_VLA__=1"] | _ => false)
+  | .error _ => none) == some #[true]
+
 -- A dependency target given through the preprocessor options is respected.
 #guard (hostArgs "preprocess" ["-c", "-MD", "-Wp,-MT,custom", "x.c"]).map (·.map fun a => !has a ["-MQ"]) == some #[true]
 #guard (match parse ["-E", "-MD", "-Wp,-MT,custom", "x.c", "-o", "out.i"] with
