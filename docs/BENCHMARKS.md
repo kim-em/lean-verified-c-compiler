@@ -370,27 +370,28 @@ compiled).
 The workloads above are outside the slices `lean-cc` compiles today, so
 milestone 7 (docs/design/SSA.md) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--cc PATH]
-[--out FILE]` (build the compiler first with `lake build lean-cc`; the
-script measures whatever binary is there) compiles every C source under
-`tests/` (except `tests/out`, `tests/intake/reject` and the
+[--corpus DIR] [--out FILE]` (build the compiler first with `lake build
+lean-cc`; the script measures whatever binary is there) compiles every C
+source under `tests/` (except `tests/out`, `tests/intake/reject` and the
 build-system fixtures `tests/build-systems`, whose `config.h` the build
-systems generate) and the difftest
-generator's programs at seeds 1 to 50 (`gen_slice.py`, default features,
-and `+loops,+switch,+goto`) with `lean-cc -c`, three times each, and
-writes one row per file: its status, the object's `.text` bytes, and the
-medians of the `compileUnit` pass (`--time-report`) and of the whole
-invocation's wall time (the mean of the two middle readings for an even
-`--reps`). The status is `ok`, `rejected` (exit 1 with the driver's
+systems generate) and the difftest generator's programs at seeds 1 to 50
+(`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
+`lean-cc -c`, three times each, and writes one row per file: its status,
+the object's `.text` bytes, and the medians of the `compileUnit` pass
+(`--time-report`) and of the whole invocation's wall time on a monotonic
+clock (the mean of the two middle readings for an even `--reps`). The
+status is `ok`, `rejected` (every repetition exits 1 with the driver's
 rejection, *outside the slice* or *rejected by lean-c-frontend*, as its
-last diagnostic, and no missing include), or `failed` (anything else:
-a crash, a missing include, a time report without a positive
-`compileUnit:` reading); a run
-with a failed file prints its diagnostics and exits 1, so a crash cannot
-pass for a smaller, faster table. `tests/bench-smoke.sh` tests these
-cases with stub compilers. This is a development measurement, not
-protocol-grade: it runs on whatever host it is run on, with no pinning
-and no idle rule, so its code sizes are exact and its times are
-indicative only.
+last diagnostic, and no missing include), or `failed` (anything else: a
+crash, a missing include, an unreadable object, a time report without a
+positive integer `compileUnit:` reading, repetitions that disagree); a
+run with a failed file prints its diagnostics and exits 1, so a crash
+cannot pass for a smaller, faster table. Without `--out` the table goes
+to the inherited standard output. `tests/bench-smoke.sh` tests these
+cases with stub compilers and a small corpus (`--corpus`). This is a
+development measurement, not protocol-grade: it runs on whatever host it
+is run on, with no pinning and no idle rule, so its code sizes are exact
+and its times are indicative only.
 
 The baseline, at the base of the milestone-7 series (origin/main
 `8460710b`), is `bench/results/codegen-baseline.tsv`, measured on the

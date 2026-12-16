@@ -185,7 +185,11 @@ measures.
    be unreachable). If the entry block has a predecessor, a new entry
    block (a fresh label, no parameters) jumping to it is added first, so
    that the entry stays parameterless (`FuncOk.entry`) and the old entry
-   becomes an ordinary block. Every join `l` gets one new parameter for
+   becomes an ordinary block. The entry (which now has no predecessor)
+   is never a join: it gets no new parameter, and a temporary live at
+   its start reads version 0, the indeterminate value (C5); a test
+   covers a function whose first block returns an otherwise undefined
+   temporary. Every other join `l` gets one new parameter for
    every temporary in `liveIn l` that is not one of `l`'s own original
    parameters (an original parameter is already defined at the start of
    `l`, by its incoming arguments, and is renamed in step 3 like any
@@ -272,14 +276,17 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   `envIn l`: each use `x` replaced by the current version of `x`, each
   definition of `x` by some version of `x` (which becomes current), and
   the terminator the input's, of the same kind, to the same targets
-  (the same `ret`, `br`, `switch` or `trap`), with its operands
+  (the same `jump`, `branch`, `ret` or `trap`, `Cfg.Term`'s four
+  constructors: `goto`, loop back edges and `switch`, which
+  `Linearise` has lowered to comparisons, are all `jump`s and
+  `branch`es by now), with its operands
   rewritten from `envOut l` and its edges' arguments as C4 says. So the
   control-flow skeleton is the input's, and `return 1` cannot become
   `return 2`. The fresh entry block of step 2 (added only when the
-  entry has a predecessor) is not covered by C1–C5: it is a separate
+  entry has a predecessor) is not covered by C1–C6: it is a separate
   transformation, `Ssa.addEntry`, proved on its own (a refinement whose
   one extra output step, the new block's `jmp` to the old entry with no
-  arguments, is covered by the simulation's index), and C1–C5 relate
+  arguments, is covered by the simulation's index), and C1–C6 relate
   its output to the renamed function.
 * **C3 (parameters).** The output parameters of `l` are, in order, one
   version of each original parameter `x` of `l` and one new parameter
@@ -293,12 +300,27 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   that is neither in `φ c` nor an original parameter of `c`, `envIn c x
   = envOut l x`.
 * **C5 (entry).** `envIn entry x` is version 0 of `x` for every `x`.
+* **C6 (headers).** The output unit has the input's target, globals,
+  declarations and functions in the same order, and each output
+  function the input's `name`, `sig`, `slots`, `params` and `entry`:
+  renaming touches temporaries and block parameters only, so which
+  function a call or the environment finds is unchanged.
+
+Construction's input has **distinct block parameters**. `Cfg.FuncOk`
+allows a block with parameters `[x, x]` (the second argument wins,
+`Cfg.Temps.setAll`), which C3 cannot express: the two output parameters
+must be distinct, yet both would be `envIn l x`. Selection already
+requires distinct parameters (`FuncShape.blockParams`), and so does
+`Ssa.func`: on a function with a repeated block parameter it returns
+the function unchanged, which is trivially consistent and is a decision
+of the pass, documented, not a fallback after a failed check.
 
 `live` must be a post-fixpoint of the liveness equations of the *input*
 (section 7), which the solver proves of its result.
 
 **The theorem** `Ssa.correct` *(to prove, PR 5)*: for units `gs` with
-`Cfg.Ok` and outputs `gs'` consistent with them function by function,
+`Cfg.Ok` and outputs `gs'` consistent with them (C1–C5 function by
+function, C6 unit by unit),
 
 ```lean
 Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
@@ -337,10 +359,10 @@ version twice. **That is how the φ placement is proved:** it does not
 need to be. The placement decides only how many parameters there are.
 
 **The construction is consistent** *(to prove, PR 5)*: `Ssa.func` with
-its certificate satisfies C1–C5, by construction for steps 2 and 3
+its certificate satisfies C1–C6, by construction for steps 2 and 3
 (every join receives every live-in temporary on every edge, and a
 single-predecessor block starts from its predecessor's end), and step 4
-preserves C1–C5 because substituting `v` for `p` everywhere, in the
+preserves C1–C6 because substituting `v` for `p` everywhere, in the
 code and in the certificate, maps each condition to itself: C4's
 equalities for the edges into `c` become `v = v`, since each of them
 passed `v` or `p`.
@@ -510,7 +532,11 @@ totality would have to prove unreachable, which is the same proof again.
   through scratch, so no operand is tied in `Mx`.
 * **Spilling.** For strict SSA the full interference graph is chordal,
   and greedy colouring of it in reverse perfect-elimination order uses
-  exactly as many colours as the most registers live at once. The
+  exactly as many colours as its largest clique. That is the most
+  registers live at once **counting each destination at its write
+  point**, dead or not: in `a := 7; dead := 8; return a` only `a` is
+  ever live, but the dead write clobbers its destination, so `dead`
+  interferes with `a` and two colours are needed. The
   allocator colours a slightly smaller graph: it omits the pair of a
   64-bit copy's two sides (5.2, step 2), and that graph need not be
   chordal (`b := a` with `a` and `b` both live after it, `x` live across
@@ -622,10 +648,11 @@ greedy colouring is merely a heuristic; correctness does not change.
   `unitChecks` also checks `dirPlaceable` on the emitted directives, and
   renumbering the spill slots changes their offsets, placing colours in
   registers (PR 3) changes the instruction sequences, and destruction
-  (PR 4) adds moves. It is re-proved for the code each of these emits,
-  by generalising the selected units' proof (`Proof/Emit/TotalUnit.lean`)
-  from the selected units to every `Mx.Ok` unit with the same
-  instruction shapes and any valid assignment.
+  (PR 4) adds moves. No new proof is needed for it: emission already
+  proves that every directive it produces is placeable for every unit
+  and every assignment (`emitUnit_placeable'`,
+  `Proof/Emit/Placeable.lean`), so each pass instantiates that theorem
+  and transports only the program-level checks.
 * **A5. Placement is valid**: `(place m).Valid f`, injective and inside
   `allocatable`.
 * **Termination**: liveness on its measure (section 7); interference,
@@ -680,8 +707,12 @@ facts selection's proof already assumes, `ShapeExtra`: a `ptrDiff` or
 `ptrAdd` scale that fits the tile, say; a `ptrDiff` with scale `2^64`
 evaluates in the flat semantics while today's tile truncates the divisor
 to zero and traps), and every `Mx` state whose registers hold the holes'
-flat values (`Select.correct`'s register relation), running `code` from
-scratch index `k` gives the destination the flat `Cfg` value of the
+flat values (`Select.correct`'s register relation) **in registers
+outside the scratch range from `k`** (temporaries' registers, or scratch
+registers below `k` holding operands already computed; the tiler
+establishes this by tiling the holes first and threading `k` past
+them, so a `ptrDiff` operand held in scratch cannot be overwritten
+before it is read again), running `code` from scratch index `k` gives the destination the flat `Cfg` value of the
 matched expression, or goes wrong only where the flat `Cfg` evaluation
 does; it returns an index `k' ≥ k` and writes only the destination and
 the scratch registers in `[k, k')`, the destination not among them, so

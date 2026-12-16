@@ -554,77 +554,80 @@ py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
 
 # --- scripts/codegen-baseline.sh, with stub compilers (no lean-cc needed).
 cb="$t/codegen"; mkdir -p "$cb"
+# A small corpus with each kind of excluded path, run with one seed.
+fx="$cb/corpus"
+mkdir -p "$fx/tests/sub" "$fx/tests/out" "$fx/tests/intake/reject" "$fx/tests/build-systems/common"
+for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/build-systems/common/z.c; do
+  echo 'int main(void) { return 0; }' > "$fx/$p"
+done
+cbrun() { # STUB ARGS...: runs the script with stub STUB on the small corpus
+  local s=$1; shift
+  bash scripts/codegen-baseline.sh --cc "$cb/cc-$s" --corpus "$fx" "$@"
+}
+# stub NAME BODY: a compiler stub; $o, $r are the object and the report.
+stub() {
+  { printf '#!/usr/bin/env bash\no=; r=\n'
+    printf 'while [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift 2 ;; --time-report=*) r=${1#--time-report=}; shift ;; *) shift ;; esac; done\n'
+    printf '%s\n' "$2"; } > "$cb/cc-$1"
+  chmod +x "$cb/cc-$1"
+}
+stub reject 'echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
+stub crash 'echo "PANIC at VerifiedCC.Backend.X64.emit" >&2; exit 134'
+stub other 'echo "lean-cc: as: cannot write the object" >&2; exit 1'
+stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub corrupt "printf 'x' > \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
 printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
 if as -o "$cb/tiny.o" "$cb/tiny.s" 2> /dev/null; then
-  # ok: copies a one-byte object; compileUnit reports 3000000000 ns, then
+  have_as=1
+  # ok: a one-byte object; compileUnit reports 3000000000 ns, then
   # 3000000002 ns (above 2^31, so that the median and the totals are
   # checked beyond 32-bit integers).
-  cat > "$cb/cc-ok" <<STUB
-#!/usr/bin/env bash
-o=; r=
-while [ \$# -gt 0 ]; do case "\$1" in -o) o=\$2; shift 2 ;; --time-report=*) r=\${1#--time-report=}; shift ;; *) shift ;; esac; done
-cp "$cb/tiny.o" "\$o"
-n=\$(cat "$cb/count" 2> /dev/null || echo 0); echo \$((n + 1)) > "$cb/count"
-ns=\$(( n % 2 == 0 ? 3000000000 : 3000000002 ))
-echo '{"passes": [{"pass": "compileUnit:select", "ns": '\$ns'}]}' > "\$r"
-STUB
-  chmod +x "$cb/cc-ok"
-  rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-ok" --seeds 0 --reps 2 --out "$cb/ok.tsv" 2> "$cb/ok.err" || rc=$?
-  rows=$(($(wc -l < "$cb/ok.tsv") - 2))
-  if [ $rc -eq 0 ] && [ "$(sed -n 2p "$cb/ok.tsv" | cut -f2-4)" = "$(printf 'ok\t1\t3000000001')" ] \
-     && ! awk -F'\t' 'NR > 1 && $2 != "ok" && $1 !~ /^TOTAL/' "$cb/ok.tsv" | has . \
-     && [ "$(tail -n 1 "$cb/ok.tsv" | cut -f4)" = "$((rows * 3000000001))" ]; then
-    pass "codegen-baseline: an accepted file's row, the mean of the two middle readings, totals above 2^31"
-  else fail "codegen-baseline with an accepting stub (rc=$rc): $(sed -n 2p "$cb/ok.tsv")"; fi
+  stub ok "cp '$cb/tiny.o' \"\$o\"
+n=\$(cat '$cb/count' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/count'
+echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$(( n % 2 == 0 ? 3000000000 : 3000000002 ))'}]}' > \"\$r\""
+  # flaky: accepts on odd calls, rejects on even ones.
+  stub flaky "n=\$(cat '$cb/fcount' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/fcount'
+if [ \$((n % 2)) -eq 1 ]; then echo 'lean-cc: x.c: outside the slice (1 reason above)' >&2; exit 1; fi
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  for k in nopass badjson boolns; do
+    case $k in
+      nopass) rep='{"passes": []}' ;;
+      badjson) rep='{"passes": [' ;;
+      boolns) rep='{"passes": [{"pass": "compileUnit:select", "ns": true}]}' ;;
+    esac
+    stub $k "cp '$cb/tiny.o' \"\$o\"; echo '$rep' > \"\$r\""
+  done
+  rc=0; cbrun ok --seeds 1 --reps 2 --out "$cb/ok.tsv" 2> "$cb/ok.err" || rc=$?
+  want=$(printf '%s\n' gen/ctl-1.c gen/slice-1.c tests/a.c tests/sub/b.c)
+  rowsok=$(sed -n 2p "$cb/ok.tsv" | cut -f2-4)
+  if [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/ok.tsv" | cut -f1)" = "$want" ] \
+     && [ "$rowsok" = "$(printf 'ok\t1\t3000000001')" ] \
+     && [ "$(tail -n 1 "$cb/ok.tsv" | cut -f1,4)" = "$(printf 'TOTAL(4 ok)\t12000000004')" ]; then
+    pass "codegen-baseline: the corpus (exclusions, both generator variants), the median of two readings, totals above 2^31"
+  else fail "codegen-baseline with an accepting stub (rc=$rc): $(cut -f1,2,4 "$cb/ok.tsv" | tr '\n' ' ')"; fi
+  printf 'previous line\n' > "$cb/append.tsv"
+  rc=0; cbrun ok --seeds 0 --reps 1 >> "$cb/append.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
+    && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
+    || fail "codegen-baseline appended to stdout (rc=$rc)"
+  fstubs="flaky nopass badjson boolns"
 else
-  echo "SKIP bench: codegen-baseline accepting stub (no assembler)"
+  have_as=0; fstubs=
+  echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
 fi
-cat > "$cb/cc-reject" <<'STUB'
-#!/usr/bin/env bash
-echo "x.c:1:1: error: something [slice.x]" >&2
-echo "lean-cc: x.c: outside the slice (1 reason above)" >&2
-exit 1
-STUB
-cat > "$cb/cc-crash" <<'STUB'
-#!/usr/bin/env bash
-echo "PANIC at VerifiedCC.Backend.X64.emit" >&2
-exit 134
-STUB
-cat > "$cb/cc-other" <<'STUB'
-#!/usr/bin/env bash
-echo "lean-cc: as: cannot write the object" >&2
-exit 1
-STUB
-cat > "$cb/cc-noinclude" <<'STUB'
-#!/usr/bin/env bash
-echo "x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]" >&2
-echo "lean-cc: x.c: rejected by lean-c-frontend" >&2
-exit 1
-STUB
-for k in nopass badjson; do
-  case $k in nopass) rep='{"passes": []}' ;; badjson) rep='{"passes": [' ;; esac
-  cat > "$cb/cc-$k" <<STUB
-#!/usr/bin/env bash
-o=; r=
-while [ \$# -gt 0 ]; do case "\$1" in -o) o=\$2; shift 2 ;; --time-report=*) r=\${1#--time-report=}; shift ;; *) shift ;; esac; done
-printf 'x' > "\$o"
-echo '$rep' > "\$r"
-STUB
-done
-chmod +x "$cb/cc-reject" "$cb/cc-crash" "$cb/cc-other" "$cb/cc-noinclude" "$cb/cc-nopass" "$cb/cc-badjson"
-rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" --seeds 0 --reps 1 --out "$cb/rej.tsv" 2> /dev/null || rc=$?
-[ $rc -eq 0 ] && tail -n 1 "$cb/rej.tsv" | has '^TOTAL(0 ok)' && ! cut -f2 "$cb/rej.tsv" | has '^failed$' \
+rc=0; cbrun reject --seeds 0 --reps 2 --out "$cb/rej.tsv" 2> /dev/null || rc=$?
+[ $rc -eq 0 ] && tail -n 1 "$cb/rej.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
   && pass "codegen-baseline: the driver's rejections are rows 'rejected', and the run succeeds" \
   || fail "codegen-baseline with a rejecting stub (rc=$rc)"
-for k in crash other noinclude nopass badjson; do
-  rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-$k" --seeds 0 --reps 1 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
-  [ $rc -eq 1 ] && cut -f2 "$cb/$k.tsv" | has '^failed$' && ! cut -f2 "$cb/$k.tsv" | has '^rejected$' \
+for k in crash other noinclude corrupt $fstubs; do
+  rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \
     && pass "codegen-baseline: a failure ($k) is a row 'failed' and the run exits 1" \
     || fail "codegen-baseline with a failing stub ($k, rc=$rc)"
 done
-for a in "--seeds x" "--seeds -1" "--reps 0" "--reps" "--bogus 1"; do
-  rc=0; bash scripts/codegen-baseline.sh --cc "$cb/cc-reject" $a --out "$cb/bad.tsv" > /dev/null 2>&1 || rc=$?
+for a in "--seeds x" "--seeds -1" "--seeds 9223372036854775808" "--seeds 100001" "--reps 0" "--reps 1001" "--reps" "--bogus 1"; do
+  rc=0; cbrun reject $a --out "$cb/bad.tsv" > /dev/null 2>&1 || rc=$?
   [ $rc -eq 2 ] && pass "codegen-baseline: '$a' is refused" || fail "codegen-baseline accepted '$a' (rc=$rc)"
 done
 
