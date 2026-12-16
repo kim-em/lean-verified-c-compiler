@@ -1665,7 +1665,8 @@ declaration of `int h[2][3][2]` (md-decl-swapped.c), of the same size
 and outer length, is of an incompatible type (C17 6.2.7p2, 6.7.6.2p6:
 the element types `int [2][3]` and `int [3][2]` differ, in their inner
 lengths) and fails them. A used declaration of an incomplete
-array of rows, `int m[][3]` (md-inc-rows.c), is refused (`C.DeclTypeOK`). -/
+array of rows, `int m[][3]` (md-inc-rows.c), is refused (`C.DeclTypeOK`),
+also beside a unit that defines `int m[2][3]`. -/
 theorem link_check_multidim : True := by
   run_tac do
     let def_ := "int g[2][3] = {{1, 2, 3}, [1][2] = 6};"
@@ -1675,6 +1676,7 @@ theorem link_check_multidim : True := by
     expectEq (wfLinks? ["const int c[2][2][2] = {{{1}}}; int f(void) { return c[1][1][1]; }"]) (some (true, true))
     -- Refused: an incomplete array of rows, declared and used (`C.DeclTypeOK`).
     expectEq (wfLinks? [← linkUnit "md-inc-rows"]) (some (false, false))
+    expectEq (wfLinks? ["int m[2][3] = {{1}};", ← linkUnit "md-inc-rows"]) (some (false, false))
   trivial
 
 /-- A unit with `t` structures (an `int` member each) and `k` defined

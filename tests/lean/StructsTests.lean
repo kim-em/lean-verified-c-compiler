@@ -361,15 +361,19 @@ def rowsCs : Array Composite :=
   #[comp #[{ name := some "m", type := int2Ty 2, offset := 0, align := 4 }] 16 4,
     comp #[{ name := some "m", type := .mk (.array intTy (.fixed 2)) {} none, offset := 0, align := 4 }] 8 4]
 def rowsLv (c : Nat) : LocalVar := { name := "s", type := compTy c, align := 4, loc := pos0 }
+/-- A local `a` of an array of two of the first. -/
+def rowsArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 0) (.fixed 2)) {} none, align := 4, loc := pos0 }
 
 /-- Arrays of arrays (semantics first, PR #173): `C.subobject` has the
 paths through a member `int m[2][2]`, but the intake refuses an
-initialiser step on them (`Slice.rowsOnPath`), a store into `m[1][1]` or
-a zero step of `m`; a zero step of a one-dimensional member is in. -/
+initialiser step on them (`Slice.rowsOnPath`), a store into `m[1][1]`, a
+zero step of `m`, or a store into `a[1].m[1][1]` of an array of them; a zero step of a one-dimensional member is in. -/
 theorem comp_init_rows :
     (Slice.compStmt rowsCs [rowsLv 0] pos0
       (.init "s" #[.store #[.member 0 0, .element 1, .element 1] default])).rejections.isEmpty = false ∧
     (Slice.compStmt rowsCs [rowsLv 0] pos0 (.init "s" #[.zero #[.member 0 0]])).rejections.isEmpty = false ∧
+    (Slice.compStmt rowsCs [rowsArrLv] pos0
+      (.init "a" #[.store #[.element 1, .member 0 0, .element 1, .element 1] default])).rejections.isEmpty = false ∧
     (Slice.compStmt rowsCs [rowsLv 1] pos0 (.init "s" #[.zero #[.member 1 0]])).rejections.isEmpty = true := by
   decide +kernel
 

@@ -356,8 +356,10 @@ structure Linked.WF (L : Linked) : Prop where
   so `static int f(void);` called but never defined does not link. -/
   localDef : ∀ s ∈ L.syms, s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1
   /-- Objects are declared with a type of the slice: a scalar, a
-  structure or union, or a one-dimensional array of either, of fixed
-  length, or (for a declaration) an array of scalars of unknown length;
+  structure or union, or an array of fixed length of any of these, arrays
+  of arrays included (`objSize`; the compiler's intake still refuses
+  arrays of arrays), or (for a declaration) an array of scalars of
+  unknown length;
   a definition's type is complete. A declaration its unit does not use
   (`Linked.DeclUsed`) need not have such a type: a unit that declares
   `g` of the incomplete type `struct s`, with no definition, and never

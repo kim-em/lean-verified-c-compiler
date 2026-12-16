@@ -761,8 +761,8 @@ unions, with a `const` member at any depth, are therefore outside the
 intake (`Slice.memberOk`), until the semantics tracks `const` per
 member.
 
-**Alignment checks.** A conversion to a pointer to a structure or union
-checks no alignment (`ptrAlign` is 1 for types without a scalar
+**Alignment checks.** A conversion to a pointer to a structure or union,
+or to an array (of arrays) of them, checks no alignment (`ptrAlign` is 1 for types without a scalar
 alignment), and `Red.member` checks none of the structure either (only
 that it fits in the object from the pointer): an access through a member
 checks the accessed member's own alignment at the address it is at
@@ -845,13 +845,13 @@ arrays of arrays, so the compiler and its proofs are unchanged.
 | a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
 | `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
 | a row designator decays only if a whole row is there: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
-| a conversion to a pointer to an array of arrays (`(int (*)[2][3])p`) is undefined unless the pointer is aligned for the element type at its innermost depth | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `arrayBase` |
+| a conversion to a pointer to an array of arrays (`(int (*)[2][3])p`) is undefined unless the pointer is aligned for the element type at its innermost depth; for structures or unions there, none is checked, as for a pointer to a structure (*Structures and unions*, *Alignment checks*) | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `arrayBase` |
 | `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
 | `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
 | `const int a[2][3]` is a read-only object, automatic or static | 6.7.3p6, p9 | `constObj`, `localKind`, `objKind` |
 | initialisers: the frontend resolves brace elision and designators (`[1][2] = 5`, `[0] = {1, 2}`, `[1][0].x = 3`) into one step per scalar or zeroed subobject, with its path; the path of `[i][j]` is `i` rows and `j` elements in | 6.7.9p6, p17–p21 | `subobject` (recursively through elements and members), `Step.initStore`, `Step.initZero` |
 | an automatic array of arrays of structures or unions is zeroed whole before its steps, as a one-dimensional one is | 6.7.9p21, 6.2.6.1p6, p7 | `holdsComp`, `Step.initAgg` |
-| a zero step over an array of arrays with volatile elements splits into one per element, recursively | 6.7.9p10 | `Step.initZeroSplit`, `hasVolatile` |
+| a zero step over an array of arrays of volatile scalars splits into one per element, recursively, down to the scalars' volatile writes (a volatile structure or union element has no rule, as one-dimensionally: *Volatile accesses*) | 6.7.9p10 | `Step.initZeroSplit`, `Step.initZeroVol`, `hasVolatile` |
 | a static array of arrays: its block has the type's size, its bytes the frontend's flattened items; the link check asks the size of every definition and that the declarations' sizes agree | 6.9.2, 6.2.7p2, 6.7.6.2p6 | `Linked.WF.defTypes`, `sameSize`, `initOK`, `InitBlock.objUnit`, `Driver.CLinkCheck.wfCore` |
 
 **Model choice: a row is bounded by the whole object.** C17 bounds
@@ -898,7 +898,8 @@ m[][3];`) is not a declared type of the slice (`DeclTypeOK` asks a
 scalar element of an incomplete array, as it does for structures; the
 environment's block is sized by `scalarSize` of the element,
 `InitBlock.objEnv`, `Target.Open.objAlignsOf`, `volsOf`); a declaration
-of it its unit uses fails the link check. Arrays of variable length are
+of it its unit uses fails the link check, also where another unit defines
+the object (`int m[2][3]`, a compatible type, 6.7.6.2p6). Arrays of variable length are
 the VLA slice's.
 
 Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
