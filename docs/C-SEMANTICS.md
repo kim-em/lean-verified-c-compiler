@@ -903,9 +903,15 @@ and `++`/`--` with a floating computation type have no rule, and are
 outside the slice. `#pragma STDC FENV_ACCESS` is not supported, so the
 `<fenv.h>` functions that set a control mode or test a status flag are
 outside the dialect (C17 7.6.1p2); reading the rounding mode
-(`fegetround`) and writing flags are not, and the design allows them
-(docs/design/FLOATS.md, section 3), but the intake refuses `<fenv.h>`
-for now, so no program of the domain uses it.
+(`fegetround`) and writing flags are not (docs/design/FLOATS.md,
+section 3). The intake does not refuse any of them yet: today `lean-cc`
+compiles a call of `fegetround` or `fesetround` as an ordinary call of
+an external function. A foreign function that changes a control mode
+and returns breaks the profile's premise on concrete executions
+(docs/PROFILE.md, *Floating point at external calls*), so such an
+execution is outside the theorems. Refusing the mode-setting and
+flag-testing functions in the intake is planned (the intake PR of this
+slice).
 `__STDC_IEC_559__` is still defined on both preprocessing paths,
 although the profile claims no Annex F conformance (docs/PROFILE.md):
 the pinned frontend predefines it until its repin, and `lean-cc -E` and

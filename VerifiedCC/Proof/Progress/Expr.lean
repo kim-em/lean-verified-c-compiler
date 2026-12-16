@@ -183,7 +183,7 @@ theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} (hP : Param
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
     (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
   rintro ⟨-, -, -, -, -, -, -, -, -, -, -, ⟨-, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩ |
-    ⟨u, sym, d, body, -, hd, -, -, q, hq, h, -⟩⟩
+    ⟨u, sym, d, body, -, hd, -, -, -, q, hq, h, -⟩⟩
   · rw [ha x hx] at h; cases h
   · rw [hr] at h; cases h
   · rw [hP u sym d body hd q hq] at h; cases h

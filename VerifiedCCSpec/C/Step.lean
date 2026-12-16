@@ -546,8 +546,9 @@ yet (C11 6.9.1p10); in both cases, called from unit `u₀` as
 `CallStep.external` or `CallStep.internal` would call it but for the
 floating value (no conflicting operands, every argument passable and
 not the missing value of a non-`void` function that fell off its end,
-compatible types and agreeing arguments, and for the environment's
-function its contract's precondition). A call that is undefined for one
+compatible types and agreeing arguments, for the environment's
+function its contract's precondition, and for a definition parameters
+that can be placed, for some arguments). A call that is undefined for one
 of those reasons is not one of them: `((int (*)(double))g)(1.0)` is
 undefined for `int g(int)` whoever defines `g` (6.5.2.2p9), and so is
 `((long (*)(double))g)(1.0)` for `int g(x) float x; ...`. -/
@@ -562,6 +563,7 @@ def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (ft
         L.CompatTy u u₀ (.function d.type) (.function fty) ∧
         ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
           (body.params.toList.map (·.incoming.ty)) vs ∧
+        (∃ vs' a' m' bs, BindParams L (Act.start u d body) m body.params.toList vs' a' m' bs) ∧
         ∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true ∧ q.incoming.ty ≠ q.var.type.ty)
 
 /-- A call node at an evaluable position of `e`, every operand

@@ -602,10 +602,11 @@ theorem fltCallOut_knr (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat
     (hd : L.funDefIn u sym = some (d, body)) (hc : L.CompatTy u u₀ (.function d.type) (.function fty))
     (hargs : ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic
       (args.toList.map (·.ty.ty)) (body.params.toList.map (·.incoming.ty)) vs)
+    (hpl : ∃ vs' a' m' bs, BindParams L (Act.start u d body) m body.params.toList vs' a' m' bs)
     (q : Param) (hq : q ∈ body.params.toList)
     (hf : q.var.type.ty = .float .float) (hi : q.incoming.ty = .float .double) :
     FltCallOut L E log u₀ m args fty kids :=
-  ⟨p, vs, fps, b, blk, hk, hnc, hn, hb, ha, hpass, .inr ⟨u, sym, d, body, hkd, hd, hc, hargs, q, hq,
+  ⟨p, vs, fps, b, blk, hk, hnc, hn, hb, ha, hpass, .inr ⟨u, sym, d, body, hkd, hd, hc, hargs, hpl, q, hq,
     by rw [hf]; rfl, by rw [hf, hi]; exact fun h => by cases h⟩⟩
 
 /-- But not one through an incompatible type, which stays undefined:
@@ -650,6 +651,93 @@ theorem not_fltCallOut_knr_args (L : Linked) (E : EnvSpec) (log : List Event) (u
   rw [hd] at hd'; cases hd'
   exact hargs ha'
 
+/-- Nor one whose parameters cannot be placed, for any arguments (an
+explicit restriction), which stays undefined. -/
+theorem not_fltCallOut_knr_place (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat) (m : Mem)
+    (args : Array Ast.Expr) (fty : FunType)
+    {kids p vs fps b blk u sym d body} (hk : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0)
+    (hb : m.blocks b = some blk) (hkd : blk.kind = .function (some u) sym)
+    (hd : L.funDefIn u sym = some (d, body))
+    (hpl : ¬ ∃ vs' a' m' bs, BindParams L (Act.start u d body) m body.params.toList vs' a' m' bs) :
+    ¬ FltCallOut L E log u₀ m args fty kids := by
+  rintro ⟨p', vs', fps', b', blk', hk', -, hn', hb', -, -, ⟨sym', -, -, hs, -⟩ |
+    ⟨u', sym', d', body', hs, hd', -, -, hpl', -⟩⟩
+  all_goals
+    rw [hk] at hk'
+    simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rw [hkd] at hs
+  all_goals cases hs
+  rw [hd] at hd'; cases hd'
+  exact hpl hpl'
+
+/-- **No undefined behaviour at a call outside the domain**: an
+expression whose redexes are all calls outside the domain
+(`FltCallOut`), with no other undefined behaviour in it, has no step to
+`.wrong`; it is stuck. -/
+theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
+    (hv : ∀ v fp, e ≠ .val v fp)
+    (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target r)
+    (hc : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ KidsConflict kids)
+    (hout : ∀ fn args fty ty kids r' e', Plug e (.op (.call fn args fty) ty kids) r' e' →
+      FltCallOut L E log a.unit m args fty kids) :
+    ¬ Step L E log (.expr e c k a stk m) none .wrong := by
+  intro h
+  generalize hs : State.expr e c k a stk m = s at h
+  generalize hw : State.wrong = w at h
+  cases h with
+  | exprUB hp hin _ => cases hs; exact (hr _ _ _ hp).1 hin
+  | exprUBSome hp hu => cases hs; exact (hr _ _ _ hp).2.1 hu
+  | exprConflictUB hp hk => cases hs; exact hc _ _ _ _ _ hp hk
+  | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
+  | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ hp)
+  | call _ hcs => subst hw; cases hcs
+  | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
+
+/-- **No call to the environment with a floating result**: if every
+call at an evaluable position of `e` has a floating result type, `e` has
+no call step with an event. -/
+theorem external_flt_no_call (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m ev s}
+    (hall : ∀ fn args fty ty kids x e', Plug e (.op (.call fn args fty) ty kids) x e' → isFltTy fty.ret.ty = true) :
+    ¬ CallStep L E log e c k a stk m (some ev) s := by
+  intro h
+  cases h with
+  | external hp _ _ _ _ _ _ _ hr =>
+    rw [hall _ _ _ _ _ _ _ hp] at hr; cases hr
+
+/-- **No undefined behaviour returning a floating value to the
+environment**: a passable value of a floating result type, returned to
+the environment, has no step to `.wrong`. -/
+theorem retOut_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {v k a m}
+    (hf : isFltTy a.fn.type.ret.ty = true) (hp : Passable m v) :
+    ¬ Step L E log (.ret v k a [] m) none .wrong := by
+  intro h
+  cases h with
+  | retOutUB _ hg _ =>
+    rcases hg with hg | hg
+    · rw [hf] at hg; cases hg
+    · exact hg hp
+
+/-- A store of a negative NaN with a payload, loaded back: its bytes
+(`Mem.encode`) decode (`Decode.flt`) to the same value. -/
+theorem nan_round_trip (m : Mem) :
+    Mem.encode (.flt .f64) (.f64 0xFFF8000000000001) =
+        some ((bytesOfInt 8 (0xFFF8000000000001 : BitVec 64).toNat).map .int) ∧
+      Mem.Decode m (.flt .f64) ((bytesOfInt 8 (0xFFF8000000000001 : BitVec 64).toNat).map .int) m
+        (.f64 0xFFF8000000000001) := by
+  refine ⟨rfl, ?_⟩
+  have hv : fltOfBytes .f64 (bytesOfInt 8 (0xFFF8000000000001 : BitVec 64).toNat) = .f64 0xFFF8000000000001 := by
+    decide
+  have hx : ∀ (ns : List (BitVec 8)), Mem.ExposeFrags m (ns.map .int) m := by
+    intro ns
+    induction ns with
+    | nil => exact .nil
+    | cons n ns ih => exact .other (b := .int n) (fun _ _ h => by cases h) ih
+  rw [← hv]
+  exact .flt (hx _) rfl
+
 /-- A call to a definition of the units with no old-style `float`
 parameter is not outside the domain, even with a `double` argument: so
 `((int (*)(double))g)(1.0)`, for `int g(int)`, which has no call step
@@ -662,7 +750,7 @@ theorem not_fltCallOut_internal (L : Linked) (E : EnvSpec) (log : List Event) (u
     (hpar : ∀ q ∈ body.params.toList, isFltTy q.var.type.ty = true → q.incoming.ty = q.var.type.ty) :
     ¬ FltCallOut L E log u₀ m args fty kids := by
   rintro ⟨p', vs', fps', b', blk', hk', -, hn', hb', -, -, ⟨sym', -, -, hs, -⟩ |
-    ⟨u', sym', d', body', hs, hd', -, -, q, hq, hf, hi⟩⟩
+    ⟨u', sym', d', body', hs, hd', -, -, -, q, hq, hf, hi⟩⟩
   all_goals
     rw [hk] at hk'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hk'
