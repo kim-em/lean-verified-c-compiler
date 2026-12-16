@@ -6413,7 +6413,7 @@ MUTATIONS += [
          hunks=[("      (∀ gp o, vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →\n        vaLayout L.target gp o (vaArgsOf u₀ ((args.toList.map (·.ty.ty)).drop body.params.size)\n          (vs.drop body.params.size)) = none) ∨\n", "      False ∨\n")],
          test=(VA_TESTS, "call_va_nullptr_out")),
     dict(id="va-inexact-flexible",
-         what="VaInexact: a structure with a flexible array member, whose flag compMatch compares, is not covered",
+         what="VaInexact: a structure with a flexible array member, whose flag CompMatch compares, is not covered",
          file=C_VARARGS,
          hunks=[("  | flexible {c cs} : (L.comps u)[c]? = some cs → cs.hasFlexibleArray = true → VaInexact L u (.composite c)\n", "")],
          test=(VA_TESTS, "ok_flexible_ptr")),

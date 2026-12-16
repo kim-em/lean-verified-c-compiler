@@ -483,7 +483,7 @@ theorem ok_struct_aligned_member_ptr (v : Val) :
 
 /-- `struct F { long n; char tag; char data[]; }` (`flex`), or with
 `char data[1]` as the last member: compatible across units (C11 6.2.7p1,
-6.7.6.2p6), though `compMatch` compares the flexible-array flag. -/
+6.7.6.2p6), though `CompMatch` compares the flexible-array flag. -/
 def compF (flex : Bool) : Composite :=
   { tag := some "F", isUnion := false,
     members := #[{ name := some "n", type := .mk (.int .long) {} none, offset := 0 },
