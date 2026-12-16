@@ -1858,7 +1858,11 @@ of different units are never merged by linking. The reasons:
   behaviours, and a program whose output depends on the choice depends on
   unspecified behaviour.
 
-**Arrays initialised from a literal** (`Step.initString`, 6.7.9p14).
+**Arrays initialised from a literal** (`Step.initString`, 6.7.9p14 for
+an array of character type and a character or UTF-8 literal, 6.7.9p15
+for an array of `wchar_t`, `char16_t` or `char32_t` and a wide literal of
+the corresponding prefix; the frontend checks that the element type and
+the literal agree).
 The frontend gives `char s[N] = "..."` (and `char s[] = "..."`, whose `N`
 it completes from the literal, 6.7.9p22) at block scope as
 `InitStep.string path units count`, with no `StringData`: the literal is
@@ -1883,18 +1887,22 @@ holds them like any other static initialiser.
 
 **Refusals.**
 
-* An array with a volatile part initialised from a literal
+* An array with a volatile part, or inside a volatile object (`volAbove`:
+  the member `s` of `volatile struct { char s[3]; } x = { "ab" };`, which
+  has volatile type, 6.5.2.3p3), initialised from a literal
   (`volatile char s[3] = "ab"`) has no rule
-  (`init_string_volatile_stuck`): its elements' writes are volatile
+  (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`): its elements' writes are volatile
   accesses (5.1.2.3p6), events of the trace in order, which one bulk
   write does not make, and `VolStep` has no case for a string step.
   Stuck, not undefined.
 * The intake refuses every unit with a string literal (`slice.string`,
   `InSlice.strings`), as it refuses their uses (`slice.expr`,
   `slice.init`): the compiler emits no literal objects yet. The check is
-  on the unit's `strings`, so a literal that is never evaluated
-  (`sizeof "abc"`, or one in a header definition the intake prunes) is
-  refused too. The compiler's proofs therefore see units with no
+  on the unit's `strings`, after `prune` has removed the literals that no
+  definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
+  those of the unused header definitions it removes, and those the
+  frontend records but folds away (`sizeof "abc"`), so such units are
+  accepted (`unused_helper_string_pruned` in tests/lean/IntakeTests). The compiler's proofs therefore see units with no
   literals (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
   semantics, which is larger than the intake, has the rules above.
 * `__func__` (6.4.2.2) is a `StringData` like any other literal, of the
@@ -2539,6 +2547,7 @@ frontend's literals (narrow, wide, `u8`, concatenated, one object per
 occurrence, the too-long initialiser refused), the literal's startup
 block (size, alignment, bytes, read-only, sharing through an exported
 pointer), static initialisers taking its address and linking, distinct
-storage for equal literals, designation, reads, the undefined store, and
-automatic arrays initialised from a literal (full, null dropped, zero
-fill, wide; stuck when too long or volatile).
+storage for equal literals and for the same symbol in two units,
+designation, reads, the undefined store, and automatic arrays initialised
+from a literal (full, null dropped, zero fill, wide, a member at an
+offset; stuck when too long, volatile, or inside a volatile structure).

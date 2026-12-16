@@ -49,8 +49,8 @@ structure StrBlock (T : Target) (d : StringData) (blk : Block) : Prop where
   kind : blk.kind = .object false
   owner : blk.owner = .unit
 
-/-- The bytes that `char s[n] = "..."` writes into the array (C11
-6.7.9p14, p21; the frontend's `InitStep.string units count`): the first
+/-- The bytes that `char s[n] = "..."` (or a wide array from a wide
+literal) writes into the array (C11 6.7.9p14, p15, p21; the frontend's `InitStep.string units count`): the first
 `count` code units of the literal, then zeros up to the `n` elements
 (6.7.9p21: the rest of the array is initialised as an object of static
 storage duration, to zero, 6.7.9p10), each `w` bytes. With `count = n`
@@ -58,5 +58,19 @@ and one unit more than `n`, the terminating null is dropped (6.7.9p14:
 it is copied only "if there is room"). -/
 def strInitBytes (w : Nat) (units : Array Nat) (count n : Nat) : List AByte :=
   unitBytes w ((List.range n).map fun j => if j < count then units.getD j 0 else 0)
+
+/-- Some object enclosing the subobject at `path` of an object of type
+`ty` is volatile-qualified (the subobject's own type excluded): a member
+of `volatile struct S x` is volatile though its declared type is not
+(C11 6.7.3p9: an array type's qualifiers are its elements'; 6.5.2.3p3:
+a member of a qualified structure has the so-qualified type). -/
+def volAbove (cs : Array Composite) : QualType → List SubobjectStep → Bool
+  | _, [] => false
+  | .mk (.array e _) q _, .element _ :: rest => q.volatile || volAbove cs e rest
+  | .mk (.composite c) q _, .member _ i :: rest =>
+      q.volatile || match memberOf cs c i with
+        | some mb => volAbove cs mb.type rest
+        | none => false
+  | .mk _ q _, _ :: _ => q.volatile
 
 end VerifiedCC.C

@@ -1466,9 +1466,10 @@ def check (p : Program) : Array Rejection :=
   -- String literals (the strings slice): the semantics gives each
   -- literal of the unit an object in the startup memory (`InitMem.strs`),
   -- which the compiler does not emit yet, so a unit with any is refused,
-  -- also when no definition it keeps evaluates one (`sizeof "abc"`, or a
-  -- literal in a header definition `prune` removed). A use of a literal is
-  -- refused where it is too (`slice.expr`, `slice.init`).
+  -- also when no definition it keeps evaluates one (`sizeof "abc"`, whose
+  -- literal the frontend records though it folds the `sizeof`; `prune`
+  -- removes the literals of the header definitions it removes). A use of
+  -- a literal is refused where it is too (`slice.expr`, `slice.init`).
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++ (checkComps p used).rejections ++ strs
@@ -1526,6 +1527,99 @@ def globalRefs (g : GlobalVar) : List String :=
       | _ => none
     | none => []
 
+mutual
+/-- The string literals an expression designates (`stringLit`, the
+literal's symbol in its unit's `strings`), including inside the
+subexpressions, initialisers and statements of every form the frontend
+has (as `VerifiedCC.C.exprRefs` for the global symbols). -/
+def exprStrs : Ast.Expr → List String
+  | .mk n _ _ _ => nodeStrs n
+
+def nodeStrs : ExprNode → List String
+  | .stringLit s => [s]
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => exprStrs e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+      exprStrs a ++ exprStrs b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+      exprStrs a ++ exprStrs b ++ exprStrs c
+  | .call f args _ => exprStrs f ++ exprArrStrs args
+  | .builtin _ args _ _ => exprArrStrs args
+  | .compoundLit _ steps => stepArrStrs steps
+  | .stmtExpr _ body v => stmtArrStrs body ++ optStrs v
+
+def exprArrStrs : Array Ast.Expr → List String
+  | ⟨es⟩ => exprListStrs es
+
+def exprListStrs : List Ast.Expr → List String
+  | [] => []
+  | e :: es => exprStrs e ++ exprListStrs es
+
+def optStrs : Option Ast.Expr → List String
+  | none => []
+  | some e => exprStrs e
+
+def stepArrStrs : Array InitStep → List String
+  | ⟨st⟩ => stepListStrs st
+
+def stepListStrs : List InitStep → List String
+  | [] => []
+  | .store _ e :: st => exprStrs e ++ stepListStrs st
+  | _ :: st => stepListStrs st
+
+def stmtStrs : Stmt → List String
+  | .expr e => exprStrs e
+  | .init _ steps => stepArrStrs steps
+  | .block _ body => stmtArrStrs body
+  | .ite c t e => exprStrs c ++ stmtStrs t ++ stmtStrs e
+  | .while c b | .switch c b => exprStrs c ++ stmtStrs b
+  | .doWhile b c => stmtStrs b ++ exprStrs c
+  | .for c st b _ => optStrs c ++ optStrs st ++ stmtStrs b
+  | .case _ _ b | .default b | .label _ b => stmtStrs b
+  | .ret e => optStrs e
+  | .vlaBound _ e | .vlaAlloc _ e _ => exprStrs e
+  | .vlaExit _ j => stmtStrs j
+  | .asm _ outs ins => exprArrStrs outs ++ exprArrStrs ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
+
+def stmtArrStrs : Array Stmt → List String
+  | ⟨ss⟩ => stmtListStrs ss
+
+def stmtListStrs : List Stmt → List String
+  | [] => []
+  | st :: ss => stmtStrs st ++ stmtListStrs ss
+end
+
+/-- The string literals of a typed static initialiser (an address
+constant `"abc" + 1`, say). -/
+def staticStrs : StaticInit → List String
+  | .scalar e => exprStrs e
+  | .array ⟨es⟩ | .struct ⟨es⟩ => staticListStrs es
+  | .union _ i => staticStrs i
+  | .string _ | .zero => []
+where
+  staticListStrs : List StaticInit → List String
+    | [] => []
+    | i :: is => staticStrs i ++ staticListStrs is
+
+/-- The string literals a definition designates: in a function's body,
+and in an object's initialiser (its typed form, and the flattened
+addresses, `globalRefs`). -/
+def funStrs (f : FunctionDecl) : List String :=
+  match f.body with
+  | some b => stmtStrs b.body
+  | none => []
+
+def globalStrs (g : GlobalVar) : List String :=
+  globalRefs g ++ if g.status = .declaration then [] else match g.init with
+    | some i => staticStrs i.typed
+    | none => []
+
 /-- The candidates of `prune`: definitions without external linkage from
 a system header (`sys` holds of its file), without symbol attributes.
 An attribute can make an unreferenced definition part of the program:
@@ -1566,16 +1660,23 @@ decreasing_by exact this
 /-- `p` without the definitions from system headers with internal (or no)
 linkage and no symbol attribute (empty `SymbolAttrs`: `funPrunable`,
 `globalPrunable`), that no definition it keeps refers to, directly or
-through other such definitions. -/
+through other such definitions, and without the string literals that
+no definition it keeps designates (`funStrs`, `globalStrs`): those of
+the removed definitions, so that an unused header helper with a literal
+does not make the unit one with string literals (`slice.string`). -/
 def prune (sys : String → Bool) (p : Program) : Program :=
   let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap funRefs ++
     (p.globals.toList.filter (!globalPrunable sys ·)).flatMap globalRefs
   let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, funRefs f)) ++
     (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, globalRefs g))
   let kept := reachable cs roots
+  let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
+  let gs := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol
+  let strs := fs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
   { p with
-    functions := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
-    globals := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol }
+    functions := fs
+    globals := gs
+    strings := p.strings.filter fun d => strs.contains d.symbol }
 
 /-- The intake of an elaborated unit whose system headers are the files of
 `sys`: the unit to compile (`prune`), and why it is outside the first

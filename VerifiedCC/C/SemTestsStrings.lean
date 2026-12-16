@@ -391,6 +391,21 @@ theorem distinct_blocks : LD.strBlock 0 ".str.0" = some 0 ∧ LD.strBlock 0 ".st
     | unknownMay _ _ _ _ hm => exact absurd hm hna
   exact ⟨by decide, by decide, .unknownNe hl0 hl1 hd (.inl rfl) hna, fun h => absurd (hf _ h) (by decide)⟩
 
+/-! ### Each unit's literals are its own -/
+
+/-- `static const char *p = "yo";` in a second unit, whose literal has
+the same generated symbol `.str.0` as the first unit's `"hi"`. -/
+def sYo : StringData := { symbol := ".str.0", elem := .char, units := #[121, 111, 0] }
+
+def L2 : Linked := { target := T, units := [unitS .internal, { unitS .internal with strings := #[sYo] }] }
+
+/-- **A unit's literal symbols are its own** (`Linked.strBlock` compares
+the unit): the two `.str.0` are blocks 2 and 3 (after the two `p`), and
+each unit's `p` points to its own unit's literal. -/
+theorem str_per_unit : L2.syms.length = 2 ∧ L2.resolve 0 ".str.0" = some 2 ∧ L2.resolve 1 ".str.0" = some 3 ∧
+    initBytes L2 0 (gP .internal) 8 = some (fragsOf 2) ∧ initBytes L2 1 (gP .internal) 8 = some (fragsOf 3) := by
+  decide
+
 /-! ### Expressions -/
 
 /-- **A literal designates its block** (`Red.stringLit`): an lvalue, with
@@ -449,7 +464,7 @@ theorem init_string_full (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
       (afterSt (arrTy 4) [.int 97, .int 98, .int 99, .int 0] k a) := by
   have hb : strInitBytes (unitSize T .char) #[97, 98, 99, 0] 4 4 = [.int 97, .int 98, .int 99, .int 0] := by decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 /-- `char s[3] = "abc"`: the null is dropped, "if there is room" (C11
 6.7.9p14); the byte after the array is not written. -/
@@ -458,7 +473,7 @@ theorem init_string_drop_null (E : EnvSpec) (log : List Event) (k : Cont) (a : A
       (afterSt (arrTy 3) [.int 97, .int 98, .int 99] k a) := by
   have hb : strInitBytes (unitSize T .char) #[97, 98, 99, 0] 3 3 = [.int 97, .int 98, .int 99] := by decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 /-- `char s[5] = "ab"`: the units, then zeros to the end of the array
 (C11 6.7.9p21, 6.7.9p10). -/
@@ -468,7 +483,7 @@ theorem init_string_zero_fill (E : EnvSpec) (log : List Event) (k : Cont) (a : A
   have hb : strInitBytes (unitSize T .char) #[97, 98, 0] 3 5 = [.int 97, .int 98, .int 0, .int 0, .int 0] := by
     decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 def wTy : QualType := .mk (.int .int) {} (some "wchar_t")
 
@@ -479,7 +494,7 @@ theorem init_string_wide (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
   have hb : strInitBytes (unitSize T .int) #[97, 98, 0] 2 2 =
       [.int 97, .int 0, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] := by decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 /-- `char s[2] = "abc"` (were the frontend to give it): a constraint
 violation (C11 6.7.9p2), with no step. -/
@@ -487,7 +502,7 @@ theorem init_string_too_long_stuck (E : EnvSpec) (log : List Event) (k : Cont) (
     (s : State) : ¬ Step LS E log (initSt (arrTy 2) (.string #[] #[97, 98, 99, 0] 2) k a) l s := by
   intro h
   cases h with
-  | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ _ _ hle =>
+  | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ _ _ _ hle =>
     rcases i with _ | i
     · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.string.injEq] at hi
       obtain ⟨rfl, rfl, rfl⟩ := hi
@@ -511,6 +526,56 @@ theorem init_string_volatile_stuck (E : EnvSpec) (log : List Event) (k : Cont) (
     · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.string.injEq] at hi
       obtain ⟨rfl, rfl, rfl⟩ := hi
       cases hsub; exact absurd hv (by decide)
+    · simp at hi
+  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+
+/-! ### A string member of a structure -/
+
+/-- `struct S { int a; char s[3]; }` (composite 0), `s` at offset 4. -/
+def cS : Composite :=
+  { tag := some "S", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
+    packed := false,
+    members := #[{ name := some "a", type := .mk (.int .int) {} none, offset := 0, align := 4 },
+      { name := some "s", type := arrTy 3, offset := 4 }] }
+
+def sTy (q : Quals := {}) : QualType := .mk (.composite 0) q none
+
+def LC : Linked := { target := T, units := [{ unitS .internal with composites := #[cS] }] }
+
+/-- An automatic `struct S` at block 0, its first four bytes `1, 0, 0, 0`. -/
+def blkC : Block :=
+  { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
+    alive := true, addr := none, exposed := false, born := 0, died := none }
+
+def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1 }
+
+/-- `x.s = "ab"` in `struct S x = { 1, "ab" };`: the units at the member's
+offset 4, the member `a` (bytes 0 to 3) unchanged. -/
+theorem init_string_member (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0) :
+    ∃ blk', Step LC E log (.stmt .null (.initRest 0 (sTy) [.string #[.member 0 1] #[97, 98, 0] 3] k) a [] mC) none
+      (.stmt .null (.initRest 0 (sTy) [] k) a [] (mC.update 0 blk')) ∧
+      (List.range 7).map blk'.contents = [.int 1, .int 0, .int 0, .int 0, .int 97, .int 98, .int 0] := by
+  refine ⟨_, .initString (i := 0) rfl (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
+    (by decide), ?_⟩
+  decide
+
+/-- `volatile struct S x = { 1, "ab" };`: the member `s` has volatile type
+(C11 6.5.2.3p3) though its declared type has no qualifier, so the
+string step has no rule (`volAbove`). -/
+theorem init_string_volatile_member_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
+    (l : Option Event) (s : State) :
+    ¬ Step LC E log (.stmt .null (.initRest 0 (sTy { volatile := true }) [.string #[.member 0 1] #[97, 98, 0] 3] k)
+      a [] mC) l s := by
+  intro h
+  cases h with
+  | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ _ hva =>
+    rcases i with _ | i
+    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.string.injEq] at hi
+      obtain ⟨rfl, rfl, rfl⟩ := hi
+      rw [ha] at hva; exact absurd hva (by decide)
     · simp at hi
   | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
   | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi

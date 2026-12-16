@@ -6231,6 +6231,28 @@ MUTATIONS += [
          hunks=[('    #[{ id := "slice.string", message := "string literals are outside the slice" }]',
                  '    #[{ id := "slice.expr", message := "string literals are outside the slice" }]')],
          test=(INTAKE_TESTS, "string_unit_rejected")),
+    # Codex round 1 on the strings PR.
+    dict(id="str-block-unit",
+         what="Linked.strBlock: a literal symbol names the first unit's literal of that symbol, whatever the unit",
+         file=C_PROG,
+         hunks=[("(L.strs.findIdx? fun x => x.1 == u && x.2.symbol == name)", "(L.strs.findIdx? fun x => x.2.symbol == name)")],
+         test=(C_TESTS_STR, "str_per_unit")),
+    dict(id="str-init-vol-above",
+         what="Step.initString: a member of a volatile structure is initialised from a literal in one silent step",
+         file=C_STEP,
+         hunks=[("hasVolatile sty = false → volAbove (L.comps a.unit) ty path.toList = false →",
+                 "hasVolatile sty = false → True →")],
+         test=(C_TESTS_STR, "init_string_volatile_member_stuck")),
+    dict(id="str-prune-keep",
+         what="Slice.prune: the literals of the header definitions it removes are kept (so the unit is refused)",
+         file=SLICE,
+         hunks=[("    strings := p.strings.filter fun d => strs.contains d.symbol }", "    strings := p.strings }")],
+         test=(INTAKE_TESTS, "unused_helper_string_pruned")),
+    dict(id="str-prune-drop",
+         what="Slice.prune: every literal is removed, those of the definitions it keeps too",
+         file=SLICE,
+         hunks=[("    strings := p.strings.filter fun d => strs.contains d.symbol }", "    strings := #[] }")],
+         test=(INTAKE_TESTS, "used_helper_string_kept")),
 ]
 
 if __name__ == "__main__":
