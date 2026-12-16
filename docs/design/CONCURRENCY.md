@@ -481,11 +481,14 @@ anyway; section 5.3 and 7.2 give the argument.
    indeterminate. The initial history entry of a static or
    thread-local one holds its zero-initialised bytes (3.4), which
    GCC's representation reads as clear, so the semantics starts it
-   clear, defining what C17 leaves indeterminate. An automatic one
-   without an initialiser holds indeterminate bytes, and its first
-   `atomic_flag_test_and_set` may return either state. Tests: a static
-   flag without `ATOMIC_FLAG_INIT` tests clear, as one with it does, and
-   an automatic one allows both results.
+   clear, defining what C17 leaves indeterminate. **An automatic one
+   without an initialiser is a restriction**: it holds indeterminate
+   bytes, and the frontend lowers `atomic_flag_test_and_set` to a byte
+   exchange followed by a conversion to `_Bool`, which cannot convert an
+   indeterminate byte, so its first test-and-set is undefined here,
+   where C17 gives it one of the two states. Tests: a static flag
+   without `ATOMIC_FLAG_INIT` tests clear, as one with it does, and an
+   automatic one without an initialiser goes `wrong`.
 21. **`thrd_exit` ends the thread's automatic objects before its TSS
    destructors run (restriction).** C17 runs the destructors before the
    thread terminates (7.26.5.5p2–4), and the blocks of the activations
@@ -530,8 +533,14 @@ call into the units at `start` with argument `arg`. So:
   may then end the thread (`Event.threadEnd ops`, from `wait` with
   nothing pending on `t`), or call in again. `pthread_exit` is an
   external call that never returns: its contract ends the thread with
-  frames still on its stack (`threadEnd` with frames pending, which
-  abandons them);
+  frames still on its stack, abandoning them. **Both pthread
+  termination paths go through the destructor phase** of `thrd_exit`
+  (phase 1 below) before `threadEnd`: a pthread worker that returns
+  from its start function, or calls `pthread_exit`, runs its TSS
+  destructors (the `pthread_key_create` ones too), while its
+  thread-local objects live, as the pinned runtime does. A test has a
+  pthread worker set a non-null TSS value and end each way, and its
+  destructor read a thread-local object;
 - when a thread ends, its remaining automatic objects and its
   thread-local objects die (6.2.4p4: the lifetime of an object of thread
   storage duration is the execution of its thread). Pointers to them
@@ -561,9 +570,13 @@ call into the units at `start` with argument `arg`. So:
      state**: `tss_create` adds a live key with its destructor, whose
      value is null in every existing and future thread (7.26.6.1p3),
      and, on success, writes the key to `*key` (7.26.6.1p6), an ordinary
-     write with origin `prog`; on failure C17 makes `*key` indeterminate
-     and the pinned glibc leaves the caller's bytes untouched, which the
-     contract follows (no write: one instance of "indeterminate"); `tss_set` (which may fail, 7.26.6.4p3: then the stored value is
+     write with origin `prog`; on failure C17 sets `*key` to an
+     indeterminate value, a write, while the pinned glibc leaves the
+     caller's bytes untouched, and the contract follows glibc: **no
+     write, a runtime departure** recorded in `docs/TRUST.md` (an
+     unordered read of `*key` races with C17's write but not with
+     glibc's). A test exhausts the keys with a preinitialised output and
+     checks that its bytes are unchanged; `tss_set` (which may fail, 7.26.6.4p3: then the stored value is
      unchanged; the pinned glibc fails the first non-null set of a
      higher-numbered key when its allocation fails, and returns
      `thrd_nomem` rather than C17's `thrd_error`, a status departure
@@ -1328,7 +1341,21 @@ byte is acquired again. Otherwise another thread could acquire the
 marker, reuse the chunk, and drain its own initialisation before the
 old metadata, which would then overwrite it. A cross-thread test frees
 a chunk on A, reuses it on B through the allocator's channel, writes
-and reads it there, and checks that B reads its own bytes. So a stack probe on any thread still
+and reads it there, and checks that B reads its own bytes. **The
+hand-off holds for every silent write, not only the releaser's.** Each
+unallocated heap byte has an **owner** thread in the contract's
+history: the thread that last released it, or, for a byte never
+allocated, the thread whose allocator call first maps or carves it.
+Only the owner may write it silently, and an allocation of the byte by
+any thread must acquire a release that the owner made after its last
+silent write of it (on the target that release's marker follows those
+writes in the owner's FIFO buffer, so they have drained); otherwise
+the allocation is the environment's violation. So no buffered write of
+another thread can drain into a new allocation after its
+initialisation. A fixed-schedule regression has an unrelated thread
+buffer a silent write to an unallocated byte that `calloc` on another
+thread then returns, and checks that the model rejects that
+environment unless the write was handed off. So a stack probe on any thread still
 hits an unmapped guard and gives the exhaustion fault. A test runs an unrelated foreign call on one thread and
 checks that another thread's live locals and TLS are unchanged.
 
@@ -1593,10 +1620,14 @@ attempt, `*pe` again, and the failure), checking the access list;
 a misaligned mismatch on a 4-byte
 object at offset 1 of an 8-byte word (the partial-word path, so no
 `*pd` read), and the lock path's mismatch. **On the lock path the
-comparison's read is the acquiring read**, made before `*pd` is read:
-a success applies its order's acquire at the comparison, and the `*pd`
-read after it is checked with the joined clock (3.2), as for the
-lock-path exchange. So a producer that fills `*pd` and then
+atomic read comes first and is the acquiring read**: the helper enters
+its critical section before `memcmp` reads either input, so the order
+is the object's read (with the success or failure order's acquire),
+then `*pe`, then, on a match, `*pd`, both checked with the joined
+clock (3.2), as for the lock-path exchange; the general rule's `*pe`
+read before the entry is chosen applies to the other paths. Tests make
+an acquiring match and an acquiring mismatch against a producer that
+filled `*pe` and then release-stored the object. So a producer that fills `*pd` and then
 release-stores the value an acquire compare-exchange compares equal
 to is ordered before the helper's `*pd` read; a successful-CAS
 regression checks that beside the mismatch test. On success it writes the `*pd` register as
@@ -2741,13 +2772,22 @@ Steps:
     A fixed-schedule test for each helper changes a neighbouring byte
     after the first snapshot and before the first locked attempt, and
     checks the access list (`*val`, failed attempt, `*val`, successful
-    attempt) and the result. **The partial-word exchange's success
+    attempt) and the result. Another schedule has a peer change the
+    object's own bytes between the snapshot and the attempt, and checks
+    that the exchange returns the value its successful retry replaced,
+    not the first snapshot. **The partial-word exchange's success
     then drains and writes the result**: the pinned helper executes a
     `lock or` (at `0x2d7a`), a `drain`, and then copies the saved old
     bytes to `*ret` (at `0x2d8a`), an ordinary write through the buffer
     that can still be pending when the helper returns; so its list
     ends `armwR` (with `ret = none`), `drain`, `writeRep ret`, and a test
-    checks that the result write can be buffered after the drain. So they drain, unlike
+    checks that the result write can be buffered after the drain.
+    **The exact-width exchange also writes the result after its
+    release**: the pinned four-byte path's `xchg` (at `0x2e8e`) precedes
+    the store to `*ret` (at `0x2e90`), so its list is `armwR` with
+    `ret = none` and then `writeRep ret`, through the buffer; only the
+    24-byte lock path writes `*ret` inside the operation. A test checks
+    that the exact-width result can still be buffered at return. So they drain, unlike
     the units' inline relaxed and release stores (7.1). The helper
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
@@ -2762,8 +2802,16 @@ Steps:
     bit it dispatches on unless the vendor is Intel or AMD, and AVX
     must be enabled by the operating system. So the premise, recorded
     in `docs/TRUST.md`, is the resolved path itself, and the hardware
-    harness checks it at startup (the bench machine takes it). On it, `__atomic_load_16` is a plain `vmovdqa`
-    with no drain, indivisible by SDM 11.1.1 (5.4), and the
+    harness checks it at startup (the bench machine takes it). **Atomicity
+    is a separate premise from dispatch**: SDM 11.1.1 guarantees aligned
+    16-byte AVX loads and stores to be atomic on Intel processors that
+    support AVX, and the resolver also admits AMD, for which no
+    recorded source says so; the bench machine is an AMD host. So
+    `docs/TRUST.md` records "aligned 16-byte `vmovdqa` loads and stores
+    are single-copy atomic on the host" as a hardware premise, sourced
+    for Intel and unsourced for AMD, and the tearing test (8) checks it
+    on the bench. On it, `__atomic_load_16` is a plain `vmovdqa`
+    with no drain, indivisible by that premise (5.4), and the
     read-modify-writes and compare-exchanges are `lock cmpxchg16b`,
     which drains. **`__atomic_store_16` is `vmovdqa` followed by
     `mfence`.** The store can reach memory before the fence executes,
@@ -2901,9 +2949,13 @@ Steps:
   objects have ended, but a handler can call a library function that
   writes the runtime's private TLS (`strtol` setting `errno` on
   overflow) without naming any dead object, so that part stays mapped
-  and private through exit processing, on both sides. A test has an
-  `atexit` handler call an overflowing `strtol` after the last thread
-  ended. That is
+  and private through exit processing, on both sides. A slot that
+  `tlsShare` had made program-visible returns to it: the C block ends
+  with the thread, and its backing bytes become runtime-private again,
+  so the library may write them while the old pointer stays dead. Tests
+  have an `atexit` handler call an overflowing `strtol` after the last
+  thread ended, once with `errno` never shared and once after the last
+  thread evaluated `&errno`, without using the old pointer. That is
   the target's counterpart of the source's exit processing (2.1).
   From it, the environment may call in the `atexit` handlers on that
   thread, as `callIn` with a fresh stack pointer in its stack. A
@@ -3670,8 +3722,10 @@ each one costs, the recommendation, and where the document argues it.
   `libatomic` placements whose operations take mixed paths are
   unsupported, a lock-free query whose argument has side effects
   is outside the fragment, and overlapping `val` and `ret` buffers of
-  the generic exchange are undefined, and `thrd_exit` ending the
-  thread's automatic objects before its TSS destructors. Each strengthening defines more than C17 and binds only
+  the generic exchange are undefined, `thrd_exit` ending the
+  thread's automatic objects before its TSS destructors, and a
+  test-and-set of an uninitialised automatic `atomic_flag` is
+  undefined. Each strengthening defines more than C17 and binds only
   the compiler, which x86 and the mapping of 7.1 meet. Each restriction
   refuses programs C17 defines.
   (a) Accept all of them.
