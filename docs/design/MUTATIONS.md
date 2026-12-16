@@ -2817,6 +2817,10 @@ not look at other declarations).
 | `la-inline-noreturn-any` | C/LinkAttrs | ResolveOK.inlineNoreturn: another unit may declare the inline-only function _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_other_refused` | not measured |
 | `la-weak-inline` | C/LinkAttrs | ResolveOK.weakInline: an inline definition may be weak | C/SemTestsLinkAttrs `weak_inline_refused` | not measured |
 | `la-bound-ext` | C/LinkAttrs | Linked.boundRef: a static spelled like a section bound is the bound | C/SemTestsLinkAttrs `bound_static_not_ref` | not measured |
+| `la-ro-nested` | C/LinkAttrs | roObj: const only one array level down counts | C/SemTestsLinkAttrs `section_2d_const_refused` | not measured |
+| `la-bound-digit` | C/LinkAttrs | cIdent: the linker makes no bounds for a section name with a leading digit | C/SemTestsLinkAttrs `bound_syms_ident` | not measured |
+| `la-inline-ext` | C/LinkAttrs | ResolveOK.inlineExt: a called inline-only definition may have a foreign external definition | C/SemTestsLinkAttrs `inline_foreign_refused` | not measured |
+| `la-weak-refs-none` | C/LinkAttrs | ResolveOK.weakRefs: no undefined weak reference resolves | C/SemTestsLinkAttrs `weak_p_ok` | not measured |
 | `la-alias-dup` | C/LinkAttrs | Linked.AliasOK: an alias may meet another strong definition of its symbol | C/SemTestsLinkAttrs `alias_dup_refused` | not measured |
 | `la-inline-decl` | C/LinkAttrs | Linked.resolveFun: an inline-only definition stays a definition | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
 | `la-inline-choice` | C/LinkAttrs | Linked.refMap: every call uses the inline definition, whatever the choice | C/SemTestsLinkAttrs `inline_external_called` | not measured |

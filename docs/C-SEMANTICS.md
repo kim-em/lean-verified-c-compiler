@@ -4592,7 +4592,8 @@ meets.
   such a program the weak meaning (**extension**; the order of the
   declarations is not in the AST). So `&w` is a null pointer
   (C17 6.5.3.2p3: `&*E` is `E`), and `if (&w)` takes the false branch
-  (`weak_null_addr_false`). Reading `w`, or calling it, is undefined
+  (`weak_null_addr_false`). `int *p = &w;` resolves, starts, and `p`
+  loads as the null pointer (`weak_p_starts_null`). Reading `w`, or calling it, is undefined
   (6.5.3.2p4; `weak_null_call_ub`: a call through a null pointer is
   `Step.callUB`; `weak_call_resolved_ub`: the call `w()` of a resolved
   unit goes wrong). `&w + 1` in a static initialiser is pointer
@@ -4744,8 +4745,9 @@ resolution drops them.
   modifiable object there would fault on a write that C allows. The
   rest is refused (`.init_array` and `.ctors`, whose function
   pointers the runtime calls; `.bss`, `.tdata` and `.tbss`; a function
-  in a data section, and so on). A user section `S` named by a C
-  identifier also gets the linker's `__start_S` and `__stop_S`, the
+  in a data section, and so on). A user section `S` named by the
+  characters of C identifiers (letters, digits and `_`; a leading digit
+  too, as `9x`) also gets the linker's `__start_S` and `__stop_S`, the
   bounds of its contents, which the semantics does not place
   (`boundSyms`, `cIdent`: GNU ld makes none for `.data` or `.text.f`,
   whose `__start_.data` is an ordinary symbol; `bound_syms_ident`). A reference from the units to the
@@ -4756,7 +4758,10 @@ resolution drops them.
   (`typed_bounds_refused`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
   definitions only, since a declaration puts nothing in the section; a
-  `const volatile` object is modifiable data; `section_uses_defs`).
+  `const volatile` object is modifiable data; `section_uses_defs`; an
+  array is read-only data when `const` is on it or on any dimension of
+  its element, as the frontend puts it on the innermost one, `roObj`,
+  `section_2d_const_refused`).
   GCC refuses a unit
   that mixes them (a section type conflict), and so does resolution
   (`ResolveOK.sectionKinds`, `section_conflict_refused`).
@@ -4958,6 +4963,15 @@ of that function (6.7.4p7), and a call of it that returned would resume
 its caller, where 6.7.4p8 makes the return undefined, which the
 semantics models for no function.
 
+An inline-only definition that a unit may call needs an external
+definition in the units that the environment does not override
+(`ResolveOK.inlineExt`, `inline_foreign_refused`): a call of the
+environment's function checks its definition (its type against the
+call's, 6.2.7p2, `ExtDefOK`; its contract, which may not return), and a
+call of the copy, the other choice 6.7.4p7 allows, would skip those
+checks (**model restriction**: the semantics does not know the foreign
+definition's declaration when it chooses the copy).
+
 A function definition declared `inline` and `weak` is refused
 (`ResolveOK.weakInline`, `weak_inline_refused`,
 `frontend_weak_inline`): GCC ignores `weak` on an inline function
@@ -4986,8 +5000,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias named `main` | `AliasOK` | `alias_main_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
-| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by a C identifier | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
-| two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused` |
+| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
+| two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused`, `section_2d_const_refused` |
 | a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |
 | an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
@@ -5013,6 +5027,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay or the weak function's decay | `nullTyped` | `null_typed_refused` |
 | an inline-only definition declared `_Noreturn`, or whose function a unit declares so | `inlineNoreturn` | `inline_noreturn_refused`, `inline_noreturn_other_refused` |
 | a weak inline function definition | `weakInline` | `weak_inline_refused` |
+| a called inline-only definition whose external definition is the environment's | `inlineExt` | `inline_foreign_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 
@@ -5021,8 +5036,12 @@ the frontend keeps as hints and the semantics ignores (`always_inline`,
 `noinline`: no effect on C's meaning); `noreturn` and `_Noreturn`, whose
 6.7.4p8 rule (a `_Noreturn` function shall not return to its caller) is
 not modelled here (**limitation**: returning from one is undefined, and
-the semantics does not say so; the intake refuses `_Noreturn`); `weakref`, `ifunc`,
-`symver` and `.symver`, which the frontend does not accept; and the
+the semantics does not say so; the intake refuses `_Noreturn`); `weakref`, `ifunc` and
+the `symver` attribute, which the frontend does not accept; a `.symver`
+directive in a file-scope `asm`, which the frontend accepts and keeps
+verbatim (`Program.fileAsms`), but which the semantics does not look at
+and the compiler's intake refuses with every file-scope `asm`
+(`slice.asm`); and the
 `__start_`/`__stop_` symbols of the units' sections (refused above).
 
 The compiler's intake still refuses every common symbol and inline-only

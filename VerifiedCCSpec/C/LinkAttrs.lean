@@ -481,8 +481,17 @@ def sectionOK (fn isConst : Bool) (n : String) : Bool :=
 /-- An object of type `t` that GCC places in read-only data: `const`
 and not `volatile`. -/
 def roObj : QualType → Bool
-  | .mk (.array (.mk _ q' _) _) q _ => (q.const || q'.const) && !(q.volatile || q'.volatile)
+  | .mk (.array e _) q _ => (q.const || roConst e) && !(q.volatile || roVol e)
   | .mk _ q _ => q.const && !q.volatile
+where
+  /-- Some array dimension, or the element, is `const`. -/
+  roConst : QualType → Bool
+    | .mk (.array e _) q _ => q.const || roConst e
+    | .mk _ q _ => q.const
+  /-- Some array dimension, or the element, is `volatile`. -/
+  roVol : QualType → Bool
+    | .mk (.array e _) q _ => q.volatile || roVol e
+    | .mk _ q _ => q.volatile
 
 /-- The sections of unit `P`'s definitions (a declaration puts nothing
 in a section), with what each holds: code (0), modifiable data (1) or
@@ -496,10 +505,11 @@ def sectionUses (P : Program) : List (String × Nat) :=
 /-- The section names that unit `Q` gives its definitions. -/
 def sectionNames (Q : Program) : List String := (sectionUses Q).map (·.1)
 
-/-- A name that is a C identifier: GNU ld makes the bounds `__start_S`
-and `__stop_S` only of a section `S` named so. -/
+/-- A name of the characters of C identifiers (letters, digits and `_`,
+a leading digit included): GNU ld makes the bounds `__start_S` and
+`__stop_S` only of a section `S` named so. -/
 def cIdent (n : String) : Bool :=
-  !n.isEmpty && n.toList.all (fun c => c.isAlphanum || c == '_') && !(n.toList.head?.any Char.isDigit)
+  !n.isEmpty && n.toList.all (fun c => c.isAlphanum || c == '_')
 
 /-- The bounds symbols that the linker makes for unit `Q`'s sections. -/
 def boundSyms (Q : Program) : List String :=
@@ -734,6 +744,14 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   (the intake refuses `_Noreturn`). -/
   inlineNoreturn : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.noreturn = false ∧
     ∀ Q ∈ L.units, ∀ g ∈ Q.functions.toList, g.symbol = f.symbol → g.linkage = .external → g.noreturn = false
+  /-- An inline-only definition that a unit may call has an external
+  definition in the units that prevails over the environment: the copy is
+  an alternative to it (6.7.4p7), and the checks that a call of the
+  external function makes of the environment's definition (its type,
+  6.2.7p2, `ExtDefOK`; its contract, a `_Noreturn` one) would not be made
+  of a call of the copy. -/
+  inlineExt : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
+    inlineUsable P f.symbol = true → f.symbol ∈ usedSyms P → L.anyDef f.symbol = true ∧ LE.overrides f.symbol = false
   /-- A function definition declared `inline` is not weak: GCC ignores
   `weak` on an inline function ("inline function declared weak") and
   emits a strong symbol, so resolution would drop a definition that the
@@ -953,6 +971,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     rcases h1 with h1 | h1
     · first | (rw [hres]; exact h1) | trivial
     · first | (rw [hna s] at h1; cases h1) | exact h1.elim
+  · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
   · intro P hP f hf' hd _; first | (rw [hfd P hP f hf' hd]) | trivial
   · intro u P hP f hf' hd hdr

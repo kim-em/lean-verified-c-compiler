@@ -969,7 +969,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP f hf t ht; rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> cases ht
@@ -1020,6 +1020,8 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
         | cases hi
         | exact ⟨rfl, fun _ _ _ _ _ _ => trivial⟩
         | trivial
+  · intro P hP f hf hi _ _
+    rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | exact ⟨by decide, rfl⟩ | cases hi | trivial
   · intro P hP f hf _ _; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> first | rfl | trivial
   · intro u P hP f hf _ hdr
     rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> simp [Linked.dropped, sqInl, mainSq, sqExt, mainFd, fd] at hdr
@@ -1262,7 +1264,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP => ⟨fun g h t ht => (by obtain rfl := hg hP h; cases ht), fun f h => (hf hP h).elim⟩,
     fun s hs => (by cases hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun P hP f h => (hf hP h).elim,
+    fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun u P hP f h => (hf (hu hP) h).elim,
     fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim, fun P hP f h => (hf hP h).elim,
     fun P hP f h => (hf hP h).elim, fun u P hP f h => (hf (hu hP) h).elim,
@@ -1370,7 +1372,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -1415,6 +1417,7 @@ theorem noop_attrs_dropped :
     intro s h1 _ _ _; rcases h1 with h1 | h1
     · exact this _ h1
     · first | (rw [funAliasDef_false (L := LNoop) (by decide) s] at h1; cases h1) | exact h1.elim
+  · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
   · intro P hP f hf hi; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hi
   · intro P hP f hf _ _; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; first | rfl | trivial
   · intro u P hP f hf _ hdr; obtain rfl := noop_unit' hP; obtain rfl := noop_fun hf
@@ -1489,14 +1492,17 @@ theorem static_typed_ref_not_ext :
     LTlsStatic.typedRefExt "w" = false ∧ LTlsStatic.units.any (fun Q => (typedRefs Q).contains "w") = true := by
   decide
 
-/-- **The linker makes bounds only for a section named by a C
-identifier**: none for `.data`, whose `__start_.data` is an ordinary
-symbol; `__start_my_sec` and `__stop_my_sec` for `my_sec`. -/
+/-- **The linker makes bounds only for a section named by the
+characters of C identifiers**: none for `.data`, whose `__start_.data`
+is an ordinary symbol; `__start_my_sec` and `__stop_my_sec` for
+`my_sec`, and `__start_9x` for `9x` (a leading digit too, with GNU ld). -/
 theorem bound_syms_ident :
     boundSyms (unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some ".data" } }] #[]) = [] ∧
       boundSyms (unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } }] #[]) =
         ["__start_my_sec", "__stop_my_sec"] ∧
-      cIdent "9x" = false ∧ cIdent "" = false ∧ cIdent "_x9" = true := by
+      cIdent "9x" = true ∧ cIdent "" = false ∧ cIdent "_x9" = true ∧ cIdent "a.b" = false ∧
+      boundSyms (unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "9x" } }] #[]) =
+        ["__start_9x", "__stop_9x"] := by
   decide
 
 /-- **The steps of the closed semantics are those of the resolution the
@@ -1566,6 +1572,186 @@ theorem bound_static_not_ref :
     (LOf [boundUnit .internal]).boundRef (boundUnit .internal) "__start_my_sec" = false ∧
       (LOf [boundUnit .external]).boundRef (boundUnit .external) "__start_my_sec" = true := by
   decide
+
+/-- `const int x[2][2]` (the frontend puts `const` on the innermost
+element) and a modifiable `int y` in one section. -/
+def x2d : QualType :=
+  .mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.fixed 2)) {} none) (.fixed 2)) {} none
+
+def LSec2d : Linked :=
+  LOf [unitOf #[{ gv "x" .external .definition with type := x2d, align := 4, attrs := { sectionName := some "S" } },
+    { gv "y" .external .definition with attrs := { sectionName := some "S" } }] #[]]
+
+/-- **A two-dimensional `const` array is read-only data**, through every
+dimension, so with a modifiable object in its section it is a section
+type conflict (GCC rejects it): refused. -/
+theorem section_2d_const_refused : roObj x2d = true ∧ ¬ ∃ ch, LSec2d.ResolveOK LinkEnv.plain ch := by
+  refine ⟨by decide, ?_⟩
+  rintro ⟨ch, h⟩
+  exact absurd (h.sectionKinds _ List.mem_cons_self _ List.mem_cons_self _
+    (List.mem_cons_of_mem _ List.mem_cons_self) rfl) (by decide)
+
+/-- An inline-only `sq` that `main` calls, whose external definition is
+the environment's (no unit defines it). -/
+def LInlForeign : Linked := LOf [U0]
+
+/-- **An inline-only definition whose external definition is foreign is
+refused** when a unit may call it: a call of the copy would skip the
+checks a call of the environment's `sq` makes (its type, 6.2.7p2; its
+contract, a `_Noreturn` one). The same when a unit's weak `sq` is
+overridden by the environment. -/
+theorem inline_foreign_refused :
+    (¬ ∃ ch, LInlForeign.ResolveOK LinkEnv.plain ch) ∧
+      ¬ ∃ ch, (LOf [U0, unitOf #[] #[{ sqExt with attrs := weakA }]]).ResolveOK (overEnv "sq") ch := by
+  constructor
+  · rintro ⟨ch, h⟩
+    exact absurd (h.inlineExt _ List.mem_cons_self _ List.mem_cons_self rfl (by decide) (by decide)).1 (by decide)
+  · rintro ⟨ch, h⟩
+    exact absurd (h.inlineExt _ List.mem_cons_self _ List.mem_cons_self rfl (by decide) (by decide)).2 (by decide)
+
+/-! ### An undefined weak reference at startup -/
+
+/-- The one unit of `LP`. -/
+theorem lp_unit {P : Program} (h : P ∈ LP.units) : P = unitOf #[wDecl, pW] #[] := List.mem_singleton.1 h
+theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitOf #[wDecl, pW] #[] :=
+  lp_unit (List.mem_of_getElem? h)
+
+/-- `int *p = &w;` with `w` weak and undefined resolves. -/
+theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | decide
+    | (intro P hP; obtain rfl := lp_unit hP; decide; done)
+    | (intro u P hP; obtain rfl := lp_unit' hP; decide; done)
+    | (intro u P hP f hf; obtain rfl := lp_unit' hP; simp [unitOf] at hf; done)
+    | (intro P hP f hf; obtain rfl := lp_unit hP; simp [unitOf] at hf; done)
+    | skip
+  · intro s ⟨_, h2⟩; simp [undefEnv] at h2
+  · intro u P hP g hg t ht; obtain rfl := lp_unit' hP
+    simp [unitOf] at hg; rcases hg with rfl | rfl <;> simp [wDecl, pW, gv, weakA] at ht
+  · intro s h; simp [undefEnv] at h
+  · intro u P hP; obtain rfl := lp_unit' hP
+    refine ⟨fun g hg _ hv _ => ?_, fun f hf => by simp [unitOf] at hf⟩
+    simp [unitOf] at hg; rcases hg with rfl | rfl <;> simp [nonDefaultVis, wDecl, pW, gv, weakA] at hv
+  · intro P hP g hg i hi s off hs _ _; obtain rfl := lp_unit hP
+    simp [unitOf] at hg; rcases hg with rfl | rfl
+    · simp [wDecl, gv] at hi
+    · simp [pW] at hi; subst hi; simp [pInitW] at hs; exact hs.2
+  · intro u P hP g hg i hi e he _; obtain rfl := lp_unit' hP
+    simp [unitOf] at hg; rcases hg with rfl | rfl
+    · simp [wDecl, gv] at hi
+    · simp [pW] at hi; subst hi; simp [pInitW, staticScalars] at he; subst he; rfl
+  · intro u P' hP' s hs _
+    have : ∀ Q ∈ (LP.resolveWith (undefEnv "w") noInl).units, typedRefs Q = [] := by decide
+    rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
+  · have key : ∀ x ∈ LP.syms, x.unit = none → x ∉ (LP.resolveWith (undefEnv "w") noInl).syms →
+        LP.objDecls x = [] ∨ LP.funDecls x = [] := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact key _ h1 rfl h2
+    · rw [funAliasDef_false (L := LP) (by decide) s] at h1; cases h1
+  · have hs : LP.syms = [⟨none, "w"⟩, ⟨none, "p"⟩] := by decide
+    have hk : ⟨none, "p"⟩ ∈ (LP.resolveWith (undefEnv "w") noInl).syms := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · rw [hs] at h1; simp at h1; rcases h1 with rfl | rfl
+      · have ho : LP.objDecls ⟨none, "w"⟩ = [(0, wDecl)] := rfl
+        have hf : LP.funDecls ⟨none, "w"⟩ = [] := rfl
+        rw [ho, hf]
+        refine ⟨fun d hd d' hd' => ?_, fun d hd => by cases hd⟩
+        simp at hd hd'; subst hd hd'
+        exact ⟨rfl, Linked.compatTy_none (by decide)⟩
+      · exact absurd hk h2
+    · rw [funAliasDef_false (L := LP) (by decide) s] at h1; cases h1
+  · intro u P hP; obtain rfl := lp_unit' hP
+    refine ⟨fun g hg _ hw => ?_, fun f hf => by simp [unitOf] at hf⟩
+    simp [unitOf] at hg; rcases hg with rfl | rfl <;> simp [wDecl, pW, gv, weakA] at hw ⊢
+  · have key : ∀ x ∈ LP.syms, x.unit = none → Linked.nullSym (undefEnv "w") LP x.name = false →
+        x ∈ (LP.resolveWith (undefEnv "w") noInl).syms := by decide
+    intro s h1 _ hn _; rcases h1 with h1 | h1
+    · exact key _ h1 rfl hn
+    · rw [funAliasDef_false (L := LP) (by decide) s] at h1; cases h1
+
+/-- Its resolution: `w` is gone, `p` holds eight zero bytes. -/
+def LP' : Linked := LP.resolveWith (undefEnv "w") noInl
+
+theorem lp'_wf : LP'.WF := by
+  have hs : LP'.syms = [⟨none, "p"⟩] := by decide
+  have hfd : (LP'.funDecls ⟨none, "p"⟩).isEmpty = true := by decide
+  have hfD : (LP'.funDefs ⟨none, "p"⟩).isEmpty = true := by decide
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · decide
+  all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
+  all_goals first
+    | decide
+    | (intro d hd; simp [List.isEmpty_iff.1 hfd] at hd; done)
+    | (intro d hd; simp [List.isEmpty_iff.1 hfD] at hd; done)
+    | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
+          d.2.type.quals = d'.2.type.quals ∧ tyCompatIn (fun _ _ => false) d.2.type.ty d'.2.type.ty = true := by
+        decide
+       intro d hd d' hd'; exact ⟨(key d hd d' hd').1, Linked.compatTy_none (key d hd d' hd').2⟩)
+    | (intro d hd _
+       have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) d.2.type.ty).isSome := by
+         decide
+       exact .inl (key d hd))
+    | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
+          objSize LP'.target (LP'.comps d.1) d.2.type.ty = objSize LP'.target (LP'.comps d'.1) d'.2.type.ty := by
+        decide
+       intro d hd d' hd' n n' h1 h2; rw [key d hd d' hd', h2] at h1; exact (Option.some.inj h1).symm)
+    | skip
+
+/-- `p`'s startup block: the eight zero bytes of its resolved
+initialiser, shared at `0x1000`. -/
+def pBlk : Block :=
+  { size := 8, align := 8, contents := fun i => (List.replicate 8 (.int 0 : AByte)).getD i .undef, alive := true,
+    addr := some 4096, exposed := true, born := 0, died := none, shared := true, kind := .object true,
+    owner := .unit }
+
+def mP : Mem := { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1 }
+
+theorem mP_init : InitMem LP' mP := by
+  have hs : LP'.syms = [⟨none, "p"⟩] := by decide
+  have hst : LP'.strs = [] := by decide
+  have hg : SemTestsMainArgv.Grid mP := by
+    intro b blk hb
+    rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb <;> simp
+  refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩⟩
+  · intro b s h
+    rw [hs] at h
+    rcases b with _ | b
+    · cases h
+      exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]), rfl, rfl, rfl⟩
+    · simp at h
+  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [mP] at h1 h2
+  · intro b h; rcases b with _ | b <;> simp [mP] at h ⊢
+  · intro b blk h; rcases b with _ | b <;> simp [mP, pBlk] at h <;> subst h <;> intro h <;> cases h
+  · intro b blk h
+    rcases b with _ | b <;> simp [mP] at h
+    subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
+
+/-- **An undefined weak reference starts, and is null**: the units of
+`int *p = &w;` with `w` weak and undefined resolve (`weak_p_ok`), the
+resolution links, `mP` is a startup memory of it (so the open semantics
+has an initial state, `openInitA`), and `p` loads there as the null
+pointer (C17 6.3.2.3p3). -/
+theorem weak_p_starts_null :
+    (∃ c, openInitA (undefEnv "w") LP c ∧ c.1 = LP') ∧ LP'.blockOf ⟨none, "p"⟩ = some 0 ∧
+      ∃ m', mP.Load .ptr 8 (.blk 0 0) 0 0 m' (.ptr (.addr 0)) := by
+  refine ⟨?_, by decide, ?_⟩
+  · by_cases hs : StartupOK LP' mP
+    · exact ⟨(LP', .wait [] mP, []), ⟨⟨noInl, weak_p_ok, rfl⟩, lp'_wf, rfl, mP, mP_init, .inl ⟨hs, rfl⟩⟩, rfl⟩
+    · exact ⟨(LP', .wrong, []), ⟨⟨noInl, weak_p_ok, rfl⟩, lp'_wf, rfl, mP, mP_init, .inr ⟨hs, rfl⟩⟩, rfl⟩
+  · refine ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide)
+      (Nat.dvd_zero 8))) rfl (.ptrInts (m' := mP) rfl ?_ rfl ?_)⟩
+    · iterate 8 (refine .other (fun p i h => by cases h) ?_)
+      exact .nil
+    · show Mem.IntToPtr _ 0 _
+      refine .none ?_
+      rintro b blk a ⟨hb, -, -, -, ha, h0, -⟩
+      rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb
+      simp at ha; subst ha; simp at h0
 
 /-! ### Startup of both resolutions -/
 
