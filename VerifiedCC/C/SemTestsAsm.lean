@@ -670,6 +670,40 @@ theorem asm_basic_empty_no_memory (log : List Event) (k : Cont) (a : Act) (f : N
       asm_nomem_write_shared_bad,
     fun h => absurd h.2.1 (by simp [asmMemory, asmRespOK])⟩
 
+/-- **`"%memory"` is not a memory clobber**: GCC accepts the spelling but
+keeps memory values in registers across it, so the block has the
+permissions of one without `"memory"` (`AsmInfo.percentClobbers`): its
+write to the shared `g` is a violation. -/
+theorem asm_percent_memory_not_memory :
+    asmMemory { mkInfo #[] #[] #["memory"] with percentClobbers := #[0] } = false ∧
+    Mem.AsmBadOps (fun _ => False) (asmMemory { mkInfo #[] #[] #["memory"] with percentClobbers := #[0] }) [] mem
+      [.write 48 1] := by
+  have h : asmMemory { mkInfo #[] #[] #["memory"] with percentClobbers := #[0] } = false := by
+    simp [asmMemory, mkInfo]
+  exact ⟨h, h ▸ asm_nomem_write_shared_bad⟩
+
+/-- **A `"memory"` block may allocate**: outside the image's area, as
+the environment may (`Mem.AsmOps.alloc`, `Mem.EnvOps.alloc`), and then
+access the new object, which is the environment's and shared. -/
+theorem asm_memory_alloc_ok :
+    ∃ m', Mem.AsmOps (fun _ => False) true [] Mem.empty [.alloc 0x1000 4, .write 0x1000 1] m' := by
+  refine ⟨_, .alloc rfl (.alloc (by decide) (fun _ _ h => h) rfl
+    ⟨by decide, by decide, by simp [Mem.alloc, Mem.update, Mem.empty, Mem.addrBound], fun b' _ _ hne hb' _ _ => ?_,
+      fun _ => 0x1000, ?_, rfl⟩ .nil)
+    (.write (b := 0) (base := 0x1000) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => rfl⟩)
+      .nil)⟩
+  · simp only [Mem.alloc, Mem.update, Mem.empty] at hne hb'
+    by_cases h : b' = 0
+    · exact absurd h hne
+    · simp [h] at hb'
+  · refine ⟨fun b blk hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
+    · simp only [Mem.alloc, Mem.update, Mem.empty] at hb
+      by_cases h : b = 0
+      · simp [h] at hb; subst hb; simp [Mem.addrBound]
+      · simp [h] at hb
+    · simp only [Mem.alloc, Mem.update, Mem.empty] at hb hb'
+      by_cases h : b = 0 <;> by_cases h' : b' = 0 <;> simp_all
+
 /-- After `ExposeClosure`, everything reachable is shared. -/
 theorem exposeClosure_shared {roots : List Val} {m m' : Mem} (h : Mem.ExposeClosure roots m m') :
     ∀ b blk, Mem.Reachable m' roots b → m'.blocks b = some blk → blk.shared = true := by
@@ -1475,6 +1509,41 @@ theorem asm_dead_out_not_shared (log : List Event) (k : Cont) (a : Act) :
         rw [show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl] at hp
         simp at hp
       · subst hb''; simp at hsh
+
+/-- `asm ("" : "=r"(x), "=r"(y))`. -/
+def xyInfo : AsmInfo := mkInfo #[oR .write, oR .write] #[]
+
+/-- **Two register outputs, each stored to its own object**: the block
+starts with both destinations in operand order, and its end stores the
+first value to `x` and the second to `y`. -/
+theorem asm_two_outputs (log : List Event) (k : Cont) (a : Act) :
+    (∃ m', Step L .any log (.expr (.loc (.blk 1 0) [])
+        (.asmOp xyInfo #[lv intTy, lv intTy] #[] [some (.loc (.blk 0 0) []), none] 1) k a [] mem)
+      (some (.asm xyInfo [none, none]))
+      (.wait [.asm xyInfo [none, none] [] [] [(.blk 0 0, intTy), (.blk 1 0, intTy)] k a] m')) ∧
+    ∃ m', Step L .any log (.wait [.asm xyInfo [none, none] [] [] [(.blk 0 0, intTy), (.blk 1 0, intTy)] k a] mem)
+      (some (.asmRet [.mk 32 1, .mk 32 2] [] none)) (.stmt .null k a [] m') ∧
+      (m'.blocks 0).map (fun b => Mem.getBytes b 0 4) = some (([1, 0, 0, 0] : List (BitVec 8)).map .int) ∧
+      (m'.blocks 1).map (fun b => Mem.getBytes b 0 4) = some (([2, 0, 0, 0] : List (BitVec 8)).map .int) := by
+  refine ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0) [], .loc (.blk 1 0) []]) (xs := [[], []]) rfl rfl
+    (fun it hit => by
+      simp [asmItems, xyInfo, mkInfo, oR] at hit
+      rcases hit with rfl | rfl <;>
+        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩)
+    .refl (mem_placed _ _)
+    (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX (.outW (b := 1) (off := 0) rfl rfl rfl rfl rfl resolveY .nil))
+    (nc_reads (by simp [asmFootprints, asmItems, xyInfo, mkInfo, RExpr.touched])) ?_
+    (share_none (by simp [asmMemory, xyInfo, mkInfo])) trivial⟩,
+    ⟨_, .asmRet trivial .nil (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) (.cons (OfAbi.int (n := 4) (by decide) rfl rfl) .nil))
+      (.cons rfl (.mk resolveX rfl rfl rfl) (.cons (b := 1) (off := 0) rfl
+        (.mk (blk := blkAt 32 (intBytes 5)) (.blk rfl rfl rfl (by decide) (aligned rfl rfl (by decide))) rfl rfl rfl)
+        .nil)), by decide, by decide⟩⟩
+  · intro i j t u hij hi hj
+    match i, j, hi, hj with
+    | 0, 0, _, _ => exact absurd rfl hij
+    | 0, 1, hi, hj => cases hi; cases hj; exact .inl (by decide)
+    | 1, 0, hi, hj => cases hi; cases hj; exact .inl (by decide)
+    | 1, 1, _, _ => exact absurd rfl hij
 
 /-- `x` of GCC's 40-bit integer type (`__typeof__((0, s.a))` for a
 40-bit field `a`). -/

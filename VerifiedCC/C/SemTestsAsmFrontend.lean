@@ -135,6 +135,20 @@ theorem frontend_basic : True := by
         asmMemory info) "basic"
   trivial
 
+/-- **`"%memory"` is not `"memory"`**: the frontend records the `%`
+(`percentClobbers`), and only the unprefixed spelling gives the block
+the permissions of a memory clobber (`asmMemory`). -/
+theorem frontend_percent_memory : True := by
+  run_tac do
+    match asmOf "void f(void) { asm volatile(\"\" ::: \"memory\"); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (info, _, _) => check (asmMemory info && info.percentClobbers.isEmpty) "memory"
+    match asmOf "void f(void) { asm volatile(\"\" ::: \"%memory\"); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (info, _, _) =>
+      check (!asmMemory info && info.clobbers == #["memory"] && info.percentClobbers == #[0]) "%memory"
+  trivial
+
 /-- **An empty basic `asm ("")`** has no shared-memory permissions
 (`asmMemory`: GCC manual, *Basic Asm*, "non-empty assembler string"); a
 template of one space has them. -/

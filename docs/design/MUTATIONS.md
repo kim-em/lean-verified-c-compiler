@@ -2846,6 +2846,8 @@ Each was run once with
 | `asm-items-abi` | C/Asm | AsmItemsOK: a register output of any scalar type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
 | `asm-volrmw-nowrite` | C/Step | Step.volRMW: a read that conflicts with an earlier asm operand may still be followed by the write | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
 | `asm-volrmw-conflict` | C/Step | Step.asmVolRMWConflictUB: a conflicting read-modify-write in an operand makes its write too | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
+| `asm-ret-pairing` | C/Step | Step.asmRet: register outputs are stored to the destinations in reverse order | VerifiedCC/C/SemTestsAsm `asm_two_outputs` | not measured |
+| `asm-alloc-none` | C/Asm | Mem.AsmOps.alloc: no block may allocate | VerifiedCC/C/SemTestsAsm `asm_memory_alloc_ok` | not measured |
 | `asm-out-float` | C/Asm | asmOutType: a float register output has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_ok` | not measured |
 | `asm-abi-float` | C/Asm | asmAbiType: a floating register input has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_in_ok` | not measured |
 | `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_bits_out_stuck` | not measured |
@@ -2879,6 +2881,7 @@ Each was run once with
 | `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
 | `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
 | `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |
+| `asm-memory-percent` | C/Asm | asmMemory: a "%memory" clobber gives the permissions of "memory" | VerifiedCC/C/SemTestsAsm `asm_percent_memory_not_memory` | not measured |
 | `asm-access-writable` | C/Asm | Mem.AsmAccess: a block may write a memory input | VerifiedCC/C/SemTestsAsm `asm_mem_in_write_bad` | not measured |
 | `asm-access-memory` | C/Asm | Mem.AsmAccess: a block without "memory" may access shared memory | VerifiedCC/C/SemTestsAsm `asm_nomem_write_shared_bad` | not measured |
 | `asm-alloc-memory` | C/Asm | Mem.AsmOps.alloc: a block without "memory" may allocate | VerifiedCC/C/SemTestsAsm `asm_nomem_alloc_bad` | not measured |

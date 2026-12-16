@@ -2440,9 +2440,13 @@ These kinds of block are refused, that is, stuck rather than undefined
 * a memory operand of a type without a layout in the semantics
   (`objSize`, `objAlign`): an incomplete type, which has no extent the
   block may access, and also complete types the layout functions do not
-  cover yet, an array of arrays (`"m"(*p)` for `int (*p)[2][2]`) or
-  `long double`, which the frontend accepts (`asm_mem_layout_refused`;
-  TODO with those types), and one of size 0 (a GNU zero-length array):
+  cover yet, an array of arrays (`"m"(*p)` for `int (*p)[2][2]`) or,
+  on the default target, `long double` (the x87 format, which `fltFmt`
+  does not cover), which the frontend accepts (`asm_mem_layout_refused`;
+  TODO with those types). On `x86_64_linux_ldbl64` (`-mlong-double-64`)
+  a `long double` has the format and layout of a `double`, so it is an
+  accepted memory operand there; as a register operand it is refused on
+  both targets (`abiFmt` gives it no ABI format). And one of size 0 (a GNU zero-length array):
   `Mem.Resolve` accepts no bytes at the end of a block, so such an
   operand would be one past an object as readily as an object
   (`"m"(*(char (*)[0])(&x + 1))`, `asm_mem_zero_refused`; TODO when
@@ -2564,7 +2568,13 @@ string" read and write globally accessible objects
 a block without `"memory"`, and so none beyond its (absent) operands
 (`asm_basic_empty_no_memory`, `SemTestsAsmFrontend.frontend_basic_empty`): GCC 11.5 and 14 at `-O2` keep a global's
 value in a register across `asm ("")`, but reload it across `asm (" ")`
-and `asm ("nop")`, so only the exactly empty template is excluded. Observable input and
+and `asm ("nop")`, so only the exactly empty template is excluded.
+The clobber must be written `"memory"`: GCC accepts `"%memory"` (the
+frontend keeps the `%` in `AsmInfo.percentClobbers`) but does not treat
+it as a memory clobber (GCC 11.5 and 14 at `-O2` keep a stored global in
+a register across it, and reload it across `"memory"`, observed), so
+`asmMemory` ignores it (`asm_percent_memory_not_memory`,
+`SemTestsAsmFrontend.frontend_percent_memory`). Observable input and
 output (`EnvOp.output`, `EnvOp.input`) touch no memory of the units and
 are always permitted (`asm_output_io_ok`). A read that disagrees with
 memory makes the response impossible, not a violation, even when a

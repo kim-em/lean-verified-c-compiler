@@ -37,9 +37,14 @@ a basic `asm` with a non-empty template, which has no clobbers and may
 read and write globally accessible objects (GCC manual, *Basic Asm*: "For
 basic `asm` with non-empty assembler string"). An empty basic `asm ("")`
 may not: GCC 11.5 and 14 at `-O2` fold a load of a global across it, and
-reload it across `asm (" ")` or `asm ("nop")`. -/
+reload it across `asm (" ")` or `asm ("nop")`. The clobber must be
+written `"memory"`: GCC accepts `"%memory"` (the frontend records the
+`%`, `AsmInfo.percentClobbers`) but does not treat it as a memory
+clobber (GCC 11.5 and 14 at `-O2` keep a global's stored value in a
+register across it, and reload it across `"memory"`). -/
 def asmMemory (info : AsmInfo) : Bool :=
-  (info.basic && !info.template.isEmpty) || info.clobbers.contains "memory"
+  (info.basic && !info.template.isEmpty) ||
+    (List.range info.clobbers.size).any fun i => info.clobbers[i]? == some "memory" && !info.percentClobbers.contains i
 
 /-- An operation of the environment that touches no memory of the units:
 observable input or output. -/
