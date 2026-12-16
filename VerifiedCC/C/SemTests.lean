@@ -333,6 +333,7 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
       rename_i i _ _
       match i, hi with
       | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
+  case asmEnter => simp_all [RExpr.done]
   all_goals rfl
 
 /-! ### Memories for the access tests -/
@@ -537,6 +538,7 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
   cases h with
   | extRet hal | extRetNoreturnUB hal => simp [retZeroSpec] at hal
   | envBad => rfl
+  | asmBad h => simp [AsmViolation] at h
 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=

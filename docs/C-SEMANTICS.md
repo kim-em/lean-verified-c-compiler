@@ -27,14 +27,15 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
+| `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -90,7 +91,7 @@ a member, at any depth, zero steps, and arrays initialised from a string
 literal), `block`, `ite`,
 `while`, `doWhile`, `for`, `break`, `continue`, `ret`, `null`, `pragma`, and (milestone 4) `switch`,
 `case`, `default`, labelled statements and `goto` (*`switch`, labels
-and `goto`*).
+and `goto`*), and `asm` (*Inline assembly*, outside the intake).
 
 A construct outside this set has no rule; an execution that reaches one
 is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
@@ -2388,6 +2389,561 @@ TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
 pinned frontend commit. This format is the proposal to offer.
 
+## Inline assembly (`Asm.lean`, `Step.lean`, `Env.lean`)
+
+GNU extended `asm` (GCC manual, *Basic Asm*, *Extended Asm*; the edition
+is recorded in `docs/SOURCES.md`) is outside
+C17: J.5.10 lists `asm` as a common extension whose meaning the standard
+leaves to the implementation. The semantics follows GCC. GCC passes the
+template to the assembler without reading it, and knows only the block's
+operands, clobbers and qualifiers. The semantics does the same, so a
+block is foreign code that runs inside a function of the units. Each
+block is an interaction with the environment, like an external call
+(*The environment*, *External contracts*): its start is an event
+(`Event.asm`), its end is an event (`Event.asmRet`), and so are the
+memory operations it makes while it runs (`Event.asmStep`). What it may
+do is fixed in two places. The semantics fixes what follows from the
+operands and clobbers (`Mem.AsmOps`, `AsmStores`). A trusted contract,
+`EnvSpec.asm info : AsmContract`, narrows the rest. It has the same
+format as an external function's `Contract`: `pre` is the units'
+obligation, and `allowed`, `diverge` and `trap` are the environment's.
+A contract is given per block (`AsmInfo`, whose source position, file,
+line, column and offset in the preprocessed unit, is part of it), so two
+blocks with the same text may have different contracts. The identity is
+the block's source, not its unit: a block in a header that two units
+include, at the same position in both (a `static inline` helper), is one
+block with one contract, and its events in the two units are alike. It
+is the same code, so one contract describes both; a contract that needs
+to tell them apart can look at the trace (`log`) or the operands.
+*Restriction* (precision, not soundness): the same text at the same
+position need not assemble to the same code in two units. A header
+block whose template names an assembler symbol that each unit's
+file-scope `asm` defines differently (`.set K, 1` in one, `.set K, 2` in
+the other, with `movl $K, %0`) is two blocks to the assembler and one to
+the semantics. Its contract is a premise about both (*Admissibility*),
+so it must allow what either does (here, both results), and when their
+traces and operands agree, as here, it cannot give each unit only its
+own. A program whose correctness needs the units' results told apart is
+not covered by the guarantee: an execution is covered, but only with
+what that one contract allows. Keying the contract by unit as well
+would fix this, but a unit's index in `Linked` changes when units are
+linked (`Linked.link`), so the key would need a link-stable identity
+for a unit, which the frontend's `Program` does not have. TODO: a unit
+identity for contracts, if a program needs it.
+`AsmContract.any`, the default, allows every response within the
+block's permissions.
+
+The pinned frontend gives `Stmt.asm info outputs inputs`. An output's
+expression is its lvalue. An input's is an lvalue when the operand is
+the object itself: its constraint allows only memory (`"m"`), or it
+allows memory and the operand is an lvalue (not an array, a function or
+a bit-field) of a type no register holds, that is, not a scalar of at
+most 8 bytes: an aggregate (`"rm"` on a 24-byte structure), or a scalar
+too wide, `"rm"` on an `__int128`. Such an operand gives the block its
+object's address and a read-only region, not a value. It is an rvalue
+otherwise (`"r"`, `"i"`, `"rm"` on an `int`: its value;
+`frontend_rm_aggregate`, which covers all three). Operands are
+numbered outputs first, then inputs (`SemTestsAsmFrontend`:
+`frontend_rw_reg`, `frontend_mem_out`, `frontend_mem_in`). The frontend
+refuses `asm goto` (`unsupported.asm-goto`,
+`frontend_asm_goto_refused`) and constraints outside its subset. It
+keeps a file-scope `asm` in `Program.fileAsms`
+(`frontend_file_asm`). The compiler's intake still refuses every `asm`
+(`slice.asm`, `Frontend/Slice.lean`), together with explicit register
+variables and file-scope `asm`. This section is the semantics
+of that future feature (semantics first). No proof covers it yet: the
+invariants of the existing proofs exclude `asm` states, because the
+units they hold of are in the slice.
+
+**Evaluating the operands** (`Step.asmS`, `Step.asmNext`,
+`Step.asmConflictUB`, `Step.asmVolRMWConflictUB`). The operands are unsequenced with respect to each
+other (lean-c-frontend `docs/AST.md`, *Sequencing*). The semantics
+evaluates them one at a time, each one whole, in any order it chooses
+(`asm_start_any`, `asm_next`). No sequence point separates them, so
+their footprints are kept, and an access that conflicts with an earlier
+operand's is undefined, as under 6.5p2 (`asm_conflict_ub`): no later
+operand starts after it (`asmNext` asks for no conflict). The operand
+being evaluated may still take steps after the conflict, inside its own
+expression; they extend a trace prefix that is already undefined, so
+they add no behaviour that refinement or safety sees (`Beh.Improves`
+permits every continuation of an undefined prefix). A volatile
+read-modify-write in an operand (`v++`) whose read conflicts with an
+earlier operand's access (`"r"(v = 4), "r"(v++)`) is undefined once the
+read is made, after the read's event and without the write
+(`Step.asmVolRMWConflictUB`, `asm_vol_rmw_read_conflict_ub`), as
+`Step.volRMWReadConflictUB` is within one expression: the earlier
+operands are in the continuation, not in the expression, so that rule
+cannot see them. *Model
+choice:* operands are not interleaved with one another. Operands
+interleaved without a conflict can differ only in the order of calls,
+which are indeterminately sequenced anyway (6.5.2.2p10), and of
+volatile accesses. So the semantics drops some orders of volatile
+accesses in two different operands of one block. It also drops values:
+with inputs `"r"(bump())` (which increments `x`) and `"r"((t = x, x -
+t))`, both whole-operand orders pass 0 as the second input, while an
+interleaving that runs `bump`'s body between the two reads of `x`
+(6.5.2.2p10: the body is indeterminately sequenced with the caller's
+other evaluations, so no conflict) passes 1. That is a refinement of
+GCC's latitude, not an addition to it: the semantics allows fewer
+executions than the standard's rules would, and a compiler that
+evaluates each operand whole (as GCC gimplifies them, one at a time)
+has only those. *Restriction* (it narrows what the safety judgement
+means): dropping interleavings can also drop undefined behaviour. With
+inputs `"r"((bump(), i++))` and `"r"((t = x, x != t ? i : 0))`, neither
+whole-operand order reads `i` in the second input, but the
+interleaving that runs `bump`'s body between the two reads of `x` reads
+`i` unsequenced with `i++` (6.5p2, as applied to the operands above).
+The semantics calls such a block defined. Refinement is unaffected:
+the compiled code evaluates each operand whole, so its executions are
+the semantics' ones. But a program that is safe by this semantics may
+be undefined under the standard's rules for unsequenced operands, in an
+execution that no whole-operand compiler makes. The guarantee holds for
+the whole-operand executions only.
+
+**Starting the block** (`Step.asmEnter`, `AsmArgs`; `asmS0` for a block
+without operands). The assembly is sequenced after the operands'
+evaluation. The block receives, per operand, in GCC's numbering
+(`Event.asm info ins`, `asm_rw_enter`, `asm_mem_in_enter`,
+`asm_s0_event`). The slots of `ins` are the written operands, outputs
+then inputs, one each. GCC also numbers an implicit input after the
+written operands for each `+` output (`asm("movl %1, %0" : "+r"(x))`
+has a valid `%1`), but that operand has no slot of its own: its value is
+in the output's slot. A contract indexes `ins` by written operand, not
+by template operand number.
+
+* for a *register output* (`AsmItem.regOut`: a constraint that allows a
+  register, and a scalar type), which the semantics stores after the
+  block:
+  * a write-only (`=`) one receives nothing (`none`). Its lvalue must
+    designate a live object, aligned for its type. Whether the object
+    may be modified is the store's to check, after the block
+    (`AsmStores`, `Mem.Store`, `Step.asmStoreUB`): 6.7.3p6 makes the
+    modification of a `const` object undefined, not its designation, so
+    a register output of a `const` object (through a cast) is undefined
+    when the block returns, and a block that traps or ends the process
+    modifies nothing (`asm_readonly_reg_output_late`). This holds for a
+    read-write (`+`) one too. An
+    ambiguous pointer (TS 6010) is resolved as the store after the block
+    resolves it (`Mem.commit`), when the block starts, so the operands
+    after it see the same object;
+  * a read-write (`+`) one receives its current value: the object is
+    read as by an lvalue conversion (6.3.2.1p2, `Mem.Load`), and the
+    read is part of the operand's footprint. The read is made when the
+    block starts, after every operand is evaluated, as GCC makes it: in
+    `asm("" : "+r"(*pick()) : "r"(set()))` with `pick` returning `&x`
+    and `set` storing to `x`, GCC calls `pick`, then `set`, and passes
+    the value `set` stored, at `-O0` and `-O2` (GCC 11.5 and 14, observed).
+    *Model choice:* the frontend places the read in the output's
+    evaluation, and `set`'s body is indeterminately sequenced with it
+    (6.5.2.2p10), so an order that reads `x` before calling `set` would
+    be defined too, and would pass `x`'s old value. The semantics keeps
+    only GCC's order (`asm_rw_enter` reads at the start). This refines
+    the frontend's latitude, as the whole-operand order does above: fewer
+    executions, each one GCC's;
+* for a register or immediate *input* (an rvalue), its value, as an ABI value
+  (`ToAbi`: an integer's bits, a `float`'s or `double`'s bit pattern as
+  an SSE value, or a pointer's address, which exposes its block as at an
+  external call, TS 6010);
+* for a *memory operand* (a memory output, which includes an output of
+  aggregate type, or a memory input), the address of its object, of the
+  size and alignment its type has in the block's unit (`Linked.comps`
+  for a structure or union, `asm_struct_mem_in`). The
+  object must be live and aligned, and writable for an output.
+  Writability is the block's, as for every store (`Mem.Store`): a
+  `const` member of a writable structure (`"=m"(*(int *)&s.k)`) is not
+  told apart, and the intake refuses `const` members (*Out of this
+  step*), so no accepted program has one. The
+  address escapes to foreign code, so it exposes the object (TS 6010,
+  `Mem.Expose`, `asm_mem_in_enter`): a block that returns it as a
+  pointer output (`lea`) gives back a pointer to the object, as an
+  integer-to-pointer conversion finds it. The object is not shared:
+  without `"memory"` the block may access no other memory. An ambiguous
+  pointer (TS 6010, one past one object and at the next) is resolved as
+  an access resolves it (`Mem.commit`, as `Mem.Load` does), so later C
+  code cannot choose the other object through it. A write-only (`=`)
+  memory output's previous value is dead: GCC drops a store to the
+  object before such a block (observed at `-O2`, where `"+m"` keeps the
+  initialiser and `"=m"` does not). So its bytes are indeterminate when
+  the block starts (`asmKill`, after every operand is prepared,
+  `asm_mem_out_dead`): a read before the block writes them may see
+  anything, and a byte the block leaves unwritten stays indeterminate
+  after it. A byte that a memory input or a read-write (`"+m"`) memory
+  output of the block also covers keeps its value (a second write-only
+  `"=m"` output over it does not: its bytes are dead for both, also in
+  the memory the precondition sees): with `"=m"(x)` and `"m"(x)`, GCC keeps `x`'s
+  initialiser for the input (`asm_kill_spares_inputs`). The bytes are
+  killed only after every operand is prepared, so a later `"+r"` or
+  `"r"` operand of the same object reads its value too, and before what
+  the block's values reach is shared (`AsmShare`, with `"memory"`), so
+  the environment never sees the dead value.
+
+An output whose constraint allows a register or memory (`"=rm"`) is a
+register output when its type is scalar, and the frontend makes an
+`"rm"` input an rvalue when its type is a scalar a register holds (of at
+most 8 bytes; a wider one, `__int128`, stays an lvalue and is a memory
+operand, above): for these the block receives and returns values, and
+does not access the objects. GCC may place either in memory instead
+(a stack slot, or the object itself). A block that then reads or writes
+that memory makes an access the semantics does not permit (without
+`"memory"`, the object is no memory operand of the block). So placing such an
+`"rm"` operand (a register output, or an input the frontend made an
+rvalue) in a register, or in a temporary that only the
+compiler's own code reads and writes around the block, is an
+obligation of the compiler when it lowers `asm`, like admissibility
+below. Constraints carry no other C meaning: register classes, matching
+constraints (`"0"`), early clobbers (`&`) and register clobbers say
+where the operands go, and `"cc"` is about the flags. None of these are
+C state.
+
+Undefined behaviour at the start, `Step.asmUB`:
+
+* an output's lvalue designates no live object, or one that is not
+  aligned (6.3.2.1p1, 6.2.4p2; `asm_dead_output_ub`), or a memory
+  output's designates one that is not writable (6.7.3p6, restriction 14;
+  `asm_readonly_output_ub`);
+* a memory input designates no live, aligned object of its type
+  (6.5.3.2p4). It need not be writable (a `const` object is a valid
+  `"m"` input), and its value is not read at the start: indeterminate
+  bytes are the block's to read (`Mem.AsmOps.read`);
+* a register or immediate input (an rvalue), or a read-write register
+  output's value, is indeterminate or a dangling pointer (restriction 2: the block receives it as an ABI value,
+  `asm_indet_input_ub`);
+* the read of a read-write register output (`"+r"`), which the block's
+  entry makes and adds to that operand's footprint (`AsmArgs.outRW`),
+  conflicts with another operand's access (restriction 14;
+  `asm_rw_read_conflict_ub`). A read-write memory output (`"+m"`) has no
+  such read: its object is read, if at all, by the block itself, after
+  the operands (`AsmArgs.outMem` adds nothing to the footprint), so
+  `asm("incl %0" : "+m"(x) : "r"(x = 1))` has no conflict at entry;
+* the contract's precondition fails (`AsmContract.pre`, the units'
+  obligation, `asm_pre_ub`, `asm_s0_pre_ub`): a block that divides
+  needs a nonzero divisor.
+
+These kinds of block are refused, that is, stuck rather than undefined
+(`AsmItemsOK`, `AsmDisjoint`, premises of `Step.asmEnter`):
+
+* a register output of a volatile type: its store after the block would
+  be a volatile access that the block's events do not describe
+  (`asm_volatile_out_stuck`: neither started nor undefined);
+* a register operand (a register output, or an rvalue input) of a type
+  that `asmAbiType` and `asmOutType` do not accept: they accept the
+  frontend's `.int` types, pointers, `float` and `double`, and not its
+  `.enum` types (which C17 6.2.5p17 counts among the integer types),
+  complex or atomic types. This is a limitation of the model, not a C
+  distinction: such a value has no ABI value in the semantics yet
+  (`ToAbi`, `OfAbi`). A `float` or `double` operand crosses as its
+  bit pattern, an SSE value (`AbiVal.sse`, as for an external call's
+  argument; `asm_float_out_ok`, `asm_float_in_ok`); a `long double` one
+  has no ABI format (`abiFmt`) and is refused. The value's tag in the
+  events is chosen by its C type, not by the register the constraint
+  picks: a `float` under `"r"` (which GCC accepts, placing the bits in a
+  general-purpose register) is `.sse 32` too, and an `int` under `"x"`
+  (in an XMM register) is `.mk 32` (`asm_float_gpr_tag`). The tag is a
+  normalisation of the semantics: a contract reads the bits with the
+  operand's type, whatever register holds them. A register output of one of GCC's
+  exact-width `bits` types (the type of a wide bit-field's value,
+  `__typeof__((0, s.a))` for a 40-bit field `a`) is refused too
+  (`asmOutType`, `asm_bits_out_refused`): `OfAbi` reads no `bits` type,
+  so every end of the block would be a violation;
+* an operand that is a bit-field, as a register output (`"=r"(p->a)`
+  or `"+r"(p->a)` for `unsigned a : 3`) or a register input
+  (`"r"(p->a)`), which GCC accepts (it refuses a bit-field memory
+  operand): the frontend gives a `.bitField` lvalue, the output itself
+  and the input as the operand of its lvalue conversion
+  (`SemTestsAsmFrontend.frontend_bitfield_operand`). Bit-field accesses
+  are out of this step (*Out of this step*): no rule evaluates a
+  `.bitField`, so the block is stuck before its operands are prepared
+  (`asm_bitfield_operand_stuck`);
+* a memory operand of a type without a layout in the semantics
+  (`objSize`, `objAlign`): an incomplete type (`"m"(*p)` for
+  `int (*p)[]`, `asm_mem_layout_refused`), which has no extent the block
+  may access, and also, on the default target, `long double` (the x87
+  format, which `fltFmt` does not cover), which the frontend accepts
+  (TODO with that type). An array of arrays has a layout and is an
+  accepted memory operand (`"m"(*p)` for `int (*p)[2][2]`, 16 bytes,
+  `asm_mem_2d_ok`). On `x86_64_linux_ldbl64` (`-mlong-double-64`)
+  a `long double` has the format and layout of a `double`, so it is an
+  accepted memory operand there; as a register operand it is refused on
+  both targets (`abiFmt` gives it no ABI format). And one of size 0 (a GNU zero-length array):
+  `Mem.Resolve` accepts no bytes at the end of a block, so such an
+  operand would be one past an object as readily as an object
+  (`"m"(*(char (*)[0])(&x + 1))`, `asm_mem_zero_refused`; TODO when
+  zero-size objects are modelled);
+* two register outputs whose objects share a byte, whatever their widths
+  (an `int` and a `short` member of one union, `asm_disjoint_widths`):
+  their stores after the block would conflict, and GCC leaves their
+  order open. The refusal comes first: `asmUB` asks for disjoint
+  outputs too, checked on the operands' lvalues alone
+  (`AsmOutsDisjoint`), so such a block is stuck whatever its contract's
+  precondition (`asm_overlap_stuck`, for every `EnvSpec`) and whether or
+  not its other operands can be prepared (`asm_overlap_indet_not_ub`:
+  with an indeterminate input as well). The refusal is of the block,
+  checked once every operand has been evaluated; it does not precede
+  the operands' evaluation. A conflict between operands' evaluations is
+  undefined as it happens (`asmConflictUB`, 6.5p2, as for any operator's
+  operands), even when the outputs evaluated so far overlap:
+  `asm("" : "=r"(a[i]), "=r"(a[i]) : "r"(i = 0))` with `i` 0, evaluated
+  outputs first, is undefined at the input's write of `i`, before any
+  overlap is checked.
+
+As for a volatile access (`volUB`), the start and the undefined cases
+are both checked, for blocks with operands and without (`asmEnter`,
+`asmS0`, `asmUB`, `asmS0UB`), after the addresses of the live blocks
+have been fixed (`Mem.RevealMore`), in a complete placement
+(`Mem.AllPlaced`: every live block has an address). So a precondition
+is checked in the execution's placement: one that holds there stays
+true, as no later reveal can move a block, and one that holds in every
+placement is never undefined because an address is not fixed yet
+(`asm_unplaced_not_ub`: a contract asking that `z` have an address). A
+contract whose precondition asks a memory operand's address to be
+16-byte aligned is undefined in the executions where the object,
+aligned to 4, is placed at another address, even if some placement
+would meet it (`asm_pre_placement`, for a block without operands, which
+also starts with `z` placed elsewhere), and the block starts in the
+executions with a placement that meets it, in the memory with that
+placement (`asm_pre_placement_enter`).
+
+**While the block runs** the environment has control (`State.wait` with
+a `Frame.asm`), and its responses are checked against the block's
+contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
+
+* end the block (`Step.asmRet`) after operations `ops`, with the values
+  `outs` of the register outputs. The values are read with the outputs'
+  types (`OfAbiList`: a `_Bool` other than 0 or 1 is a contract
+  violation, `asm_bool_out_bad`; a pointer gets the provenance of an
+  integer-to-pointer conversion). They are then stored as a simple
+  assignment stores them (6.5.16.1p2, `AsmStores`, `asm_ret_stores`),
+  and execution falls through to the next statement. If an output's
+  object died during the block (a `"memory"` block freed it), the store
+  is undefined (6.2.4p2) after the block's end (`Step.asmStoreUB`,
+  `asm_store_ub`; `asm_free_output_ub` frees a live heap output during
+  the block);
+* make operations and keep control (`Step.asmStep`, `asm_step_ops`);
+* compute silently, for a while or for ever (`Step.asmIdle`,
+  `asm_idle`). As with `Contract.diverge`, `AsmContract.diverge` is not
+  checked;
+* trap (`asm volatile ("ud2")`, `Step.asmTrap`, `asm_trap`): the process
+  ends abnormally, as at `__builtin_trap()`, which `Beh.trap` observes
+  and the target's invalid-opcode trap matches. `AsmContract.trap` says
+  whether the block may; a trap it rules out is no behaviour of the
+  source (`asm_trap_forbidden`). It is not a contract violation: no
+  event marks a trap before it happens, so a silent violation would be
+  one the environment could take at any point of a block that never
+  traps, and would excuse the rest of the execution (`Beh.Improves`).
+  That the assembled block traps only as its contract allows is part of
+  the premise that it behaves as its contract says (*Admissibility*);
+* call into the units (a callback), or terminate the process (`exit`,
+  `abort`), as at the top level, within the block's permissions
+  (`asmRespOK`, part of `ContractOK`). A callback is allowed only from a
+  block that may access memory beyond its operands (`"memory"`, or a
+  basic `asm` with a non-empty template): the function called may read
+  and write any shared memory, which a block without `"memory"` says it
+  does not touch. A
+  callback, `exit` or `abort` from a block carries no memory operations,
+  only input and output: the block makes its memory operations in its
+  own responses (`asmStep`), where they are checked against its
+  permissions. *Model choice:* this costs nothing, as a block may make
+  its operations in an `asmStep` and then call or exit; and it keeps a
+  forbidden operation from being both a violation and a permitted
+  response (`asm_nomem_callIn_bad`, `asm_callIn_mem_ops_bad`,
+  `asm_memory_callIn_ok`). The callee runs above the pending block, and
+  its return gives control back to the environment with the block still
+  pending (`asm_callback_frames`, `asm_callback_return`;
+  `asm_callback_linked` calls a function of a linked unit by its
+  address). Volatile accesses and the units' returns
+  from callbacks are recorded in the block's history, for its contract
+  (`recordEv`, `asm_record`). A block that runs during an external call
+  (in a callback) is recorded in that call's history. Only the nearest
+  pending frame records an event: if an external call's callback starts
+  block A, and A's callback starts block B, then A's history gets B's
+  start (`Event.asm`) and its end (`Event.asmRet`), with the callback's
+  `callIn` and `retOut` and the volatile accesses made outside B, but
+  not B's operations (`Event.asmStep`, in B's own history only), and the
+  external call's history gets none of them. An external call made in a
+  callback is not recorded in the block's history either: neither its
+  start (`Event.extCall`, `CallStep.external`) nor its return
+  (`Event.extRet`, `Step.extRet`) is, as for an external call made
+  during another external call's callback. A contract that needs the
+  events hidden by a nearer pending frame, or those external calls,
+  finds them in the global trace (`log`).
+
+**Memory permissions** (`Mem.AsmAccess`, `Mem.AsmOps`,
+`Mem.AsmBadOps`, `asmMemory`). Without a `"memory"` clobber, a block may access only
+the objects of its memory operands. It may read inputs and outputs and
+write outputs (`asm_mem_out_write_ok`, `asm_mem_in_read_ok`;
+`asm_mem_in_write_bad`). GCC requires a block that accesses other memory
+to say so (*Clobbers and Scratch Registers*), so any other read, write,
+allocation or free is the environment's contract violation (`asmBad`,
+to `envWrong`: `asm_nomem_write_shared_bad`, `asm_nomem_alloc_bad`).
+With `"memory"` the block may in addition do what an external call may:
+access every live shared object (writing only writable ones), and
+allocate and free as the environment does (`EnvOps`). A read through a
+pointer fragment exposes the block it points to, as the environment's
+reads do, but only a `"memory"` block shares what is then reachable
+(`AsmShare` in `Mem.AsmOps.read`): without the clobber, reads share
+nothing (`asm_frag_read_exposes`; with it, `asm_frag_read_shares`). What its values
+reach is shared first, as an external call's arguments are (`AsmShare`,
+`asm_memory_write_shared_ok`, `asm_s0_memory`, `asm_memory_shares_input`:
+a pointer to a private object passed in a register makes the object
+shared only with `"memory"`). A basic `asm` (no operands, no clobbers)
+with a non-empty template has the permissions of a `"memory"` block:
+GCC's manual (*Basic Asm*) lets a basic `asm` "with non-empty assembler
+string" read and write globally accessible objects
+(`asm_basic_memory`). An empty basic `asm ("")` has the permissions of
+a block without `"memory"`, and so none beyond its (absent) operands
+(`asm_basic_empty_no_memory`, `SemTestsAsmFrontend.frontend_basic_empty`): GCC 11.5 and 14 at `-O2` keep a global's
+value in a register across `asm ("")`, but reload it across `asm (" ")`
+and `asm ("nop")`, so only the exactly empty template is excluded.
+The clobber must be written `"memory"`: GCC accepts `"%memory"` (the
+frontend keeps the `%` in `AsmInfo.percentClobbers`) but does not treat
+it as a memory clobber (GCC 11.5 and 14 at `-O2` keep a stored global in
+a register across it, and reload it across `"memory"`, observed), so
+`asmMemory` ignores it (`asm_percent_memory_not_memory`,
+`SemTestsAsmFrontend.frontend_percent_memory`). Observable input and
+output (`EnvOp.output`, `EnvOp.input`) touch no memory of the units and
+are always permitted (`asm_output_io_ok`). A read that disagrees with
+memory makes the response impossible, not a violation, even when a
+forbidden operation follows it (`asm_read_mismatch_no_step`). *Model choice:* the memory a `"memory"` block
+may reach is the memory the environment may reach, not every object. A
+block cannot name a local object whose address never escaped. As for the
+environment, a read that disagrees with memory makes the response
+impossible, not a violation.
+
+**Every block is an event**, volatile or not. GCC may delete a
+non-volatile `asm` whose outputs are unused, and may move one. Its
+manual also lets it duplicate a block's code (when it copies the code
+around it, as in loop unrolling) or remove duplicates of it. Duplicated
+code still runs the block once per execution of the statement, which
+the semantics allows. Merging two blocks with the same text from
+different statements does not fit the trace: each event carries its
+block's `AsmInfo`, source position included, so that two blocks may have
+different contracts. *Model choice:* a compiler that preserves traces
+does not merge blocks from different statements. For a
+`volatile` block, and one without outputs (implicitly volatile, GCC
+manual, *Volatile*; the frontend sets `AsmInfo.volatile`), the manual
+promises less than "never deleted": GCC may not discard it because its
+outputs are unused, or reuse a previous result instead of running it,
+but it may still merge it with an identical one (GCC 11.5 and 14 at `-O2`,
+observed, emit one `nop` for `asm volatile ("nop")` in both arms of an `if`),
+which keeps the number of executions but not the statement each
+belongs to. GCC's manual promises little about its order: it may still be
+moved relative to other code, even across jumps, and only "volatile"
+operations keep their order with it. In the semantics every block's
+start and end are in the trace, so a compiler that preserves traces
+never deletes a block and keeps it in order with every other event (the
+external calls and their responses, volatile accesses, other blocks).
+That a volatile or output-less block is not discarded for unused
+outputs, and runs each time its statement does, is GCC's guarantee,
+stated as a property of the compiler. The rest is a *model choice*,
+stronger than GCC (each executed statement keeps its own event): a non-volatile block may not be deleted
+either, and no block moves across an external call or another event.
+Code that produces no event (ordinary computation, non-volatile memory)
+may still move across a block, as far as the block's permissions allow
+and as long as the block's precondition is unchanged: `AsmContract.pre`
+sees the whole memory (`Mem.envView`, private blocks included), so
+moving even a store to a private object across a block without
+`"memory"` must keep the precondition's truth, as well as what the block
+may read and write. And a `"memory"` block may call back into the units
+(`Step.callIn`), whose functions read and write under the ordinary C
+rules, not the block's permissions: a store to a private `static` that
+an exported function reads cannot move across such a block either. Code
+motion must keep everything a callback can observe.
+The cost is optimisations the verified compiler does not make.
+
+**Admissibility** belongs to the compiler, not to the semantics. GCC
+rejects a block whose constraints cannot all be satisfied at once, and
+the assembler rejects a template that does not assemble once its
+operands are substituted. Neither is C behaviour. When the compiler
+lowers `asm`, the check that a block is admissible will be a decidable
+source predicate of the totality theorem (with `Frontend.Names` and
+`Frontend.Bounds`, *Implementation limits of totality*). A block the
+compiler cannot place is refused at compile time, so the correctness
+theorem needs no premise about it. What the correctness theorem will
+need is that the assembled code behaves as the block's contract says,
+on the target side of the trace. That is a premise about the environment
+of the same kind as the external functions' contracts, not about C.
+
+**File-scope `asm`** is assembler text emitted at file scope. It is
+foreign code in the link, part of the environment. The semantics has no
+rule for it. The symbols it defines are the environment's on the same
+conditions as any foreign definition. A function it defines with
+external linkage, declared in C and used there, is an environment
+function, specified by its contract (`EnvSpec.contract`). An object it
+defines with external linkage, declared `extern` in C without a C
+definition and used by the C code, is an object of the environment
+(`InitBlock.objEnv`), whose initial bytes are constrained by the startup
+memory (`InitMem.envBytes`). A declaration the C code does not use is
+no symbol of the link (`unitSyms` keeps only used declarations). A
+symbol with internal linkage must have its definition in C
+(`Linked.WF.localDef`, C11 6.9p3): a `static` function declared in C,
+called, and defined only in file-scope `asm`, which GCC links, does not
+link here (a refusal).
+
+**Symbols named in a template.** A block can name an object in its
+template rather than through an operand. Two cases:
+
+* an object with external linkage that the link has a block for: one a
+  linked unit defines (`unitSyms` keeps definitions, used or
+  not), or one declared `extern` that the C code of a unit uses. It is
+  shared like any external symbol (`ExportReach.sym`), and a
+  `"memory"` block may access it. An object declared `extern` that no
+  linked unit defines and that only templates name is not: a unit's
+  declarations are its symbols only when its C code uses them
+  (`usedSyms`), so the link has no block for it. Its accesses are then
+  outside every object of the units, but not necessarily outside every
+  object of the semantics: the startup memory may hold an object of the
+  environment at that address (`InitMem.envStatic`, owned by the
+  environment and shared, `ExportReach.env`), and a `"memory"` block
+  may access it (`Mem.AsmAccess` checks the address, not the symbol).
+  Otherwise the access is the environment's violation. Which of the two
+  holds is the startup memory's, not the C code's, so the C code should
+  use the object (an operand naming it, or any other use) to make it a
+  symbol of the link;
+* a file-scope `static` object named by its assembler name. Whether
+  GCC emits it depends on the optimisation level: at `-O0` it emits one
+  that only the template names, and at `-O2` it may fold the C code's
+  reads of a `static const` one and emit nothing, leaving the template's
+  reference undefined at link time. `used`, or an operand naming the
+  object, makes GCC keep it. An object with an attribute is unlinkable
+  here (`Linked.WF.noObjAttrs`), so the way to keep it is an operand,
+  and then the block should access it through that operand. One that
+  is kept without one need not have an escaped address: a `"memory"`
+  block that accesses it while it is private breaks its permissions,
+  the environment's contract violation, which no contract can permit.
+  A block that only produces its address (`leaq s(%rip), %0` with an
+  `"=r"(p)` output, which gives `s`'s address with GCC 11.5 at `-O0`, observed) accesses
+  nothing, but the address it gives back has no provenance in the
+  semantics: `OfAbi` reads a pointer output through `Mem.IntToPtr`,
+  which finds only exposed objects, so `p` designates no object, and
+  dereferencing it is undefined in the semantics, although it is `s` in
+  the compiled program. Such a program is not covered past that use
+  (restriction 15).
+
+A function named in a template is treated in the same way. A
+`"memory"` block that calls a `static` function of its unit directly
+(`call helper` in the template) makes a callback (`Event.callIn`), and
+a callback must go to a shared function block (`CallInTarget`). Naming
+the function in the template does not share it, so if its address
+never escaped, the call is the environment's contract violation
+(`envWrong`) in this model, even though the assembled call is valid.
+Passing the function's address as an operand (`"r"(helper)`) shares it
+with `"memory"` (`AsmShare`) and makes the call a permitted callback.
+
+Restriction 15 lists these cases. TODO: the symbols the units' templates name,
+as symbols of the link and roots of the memory a block may reach.
+
+**Explicit register variables** (`register long r asm("r10")`, the
+frontend's `LocalVar.asmRegister`) only choose where an operand is
+placed. In the semantics they are ordinary objects. The intake refuses
+them.
+
+TODO (`asm goto`): `Event.asmRet` carries the label the block continues
+at. Every block has `none` today, and `some i` is a contract violation
+(`asm_label_bad`). When the frontend accepts `asm goto`, a rule for
+`some i` goes to the `i`-th label as `goto` does (*`switch`, labels and
+`goto`*). GCC accepts outputs in an `asm goto` since GCC 11, so that
+rule stores the register outputs before the jump, as `asmRet` does.
+
 ## String literals (`Strings.lean`, `Red.stringLit`, `Step.initString`)
 
 A string literal is an array object of static storage duration, of
@@ -3023,7 +3579,15 @@ undefined). Model choices are marked *(choice)*.
   undefined; GCC's `__floatuntisf` gives `+inf`)*. From a floating type
   (`assign`, `cast`; `Conv.fltToWide`) the value truncated toward zero
   if in range, otherwise undefined, as `fltToInt` (`wide_toFlt`,
-  `flt_toWide`).
+  `flt_toWide`). The boundaries are tested in `SemTestsInt128Float`:
+  rounding at `2^64`, `±2^127` and `2^128 - 1`, ties to even, `float`'s
+  threshold at `2^128 - 2^103` (`fromInt128_double`, `fromInt128_float`);
+  truncation at both ends of both ranges and undefined behaviour just
+  outside them, for `-1.0` to `unsigned __int128`, and for NaNs and
+  infinities (`toInt128_boundaries`, `conv_toInt128_ub`,
+  `conv_toUInt128_neg_ub`); `__int128 x = 0; x += 0x1p64;` storing
+  `2^64` and `x += 0x1p127` undefined (`fcompound_int128_step`,
+  `fcompound_int128_range_ub`).
 * **C23 `nullptr_t`** (C23 6.2.5p23, 7.21.2): its only value is
   `nullptr`, which the frontend gives as the constant 0 of type
   `nullptr_t`, and a null pointer constant converted to `nullptr_t` as a
@@ -3170,7 +3734,9 @@ justified*):
    as an argument of an internal or external call, as the value
    returned into the units or to the environment, or as the value stored
    to, initialising or read from a volatile object (`VolStep`,
-   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`). C passes such values
+   `VolRMW`, `Step.initVolUB`, which make it an ABI value, `VolAbi`), or as an
+   input of an `asm` block or the value of a read-write register output
+   (`AsmArgs`, `asm_indet_input_ub`). C passes such values
    on (6.2.4p2 makes the pointer indeterminate, not its passing
    undefined). Kept, applied uniformly: the ABI boundary has no
    representation of an indeterminate value, and internal calls are
@@ -3345,6 +3911,51 @@ justified*):
    array and pointed `argv[1]` and `argv[2]` into it would make it 2.
    The guarantee is for hosts that supply each argument string in an
    array object of its own, as Linux's `execve` does.
+14. **Undefined behaviour of `asm` blocks without a clause** (*Inline
+   assembly*). `asm` is a GNU extension (J.5.10), so the standard has no
+   clause for these cases, and GCC's manual leaves them unspecified:
+   * conflicting accesses of two operands of one block
+     (`Step.asmConflictUB`, `Step.asmUB`; `asm_conflict_ub`). The
+     frontend makes the operands unsequenced, and 6.5p2 is applied to
+     them as to the operands of an operator;
+   * a block whose contract's precondition fails (`AsmContract.pre`;
+     `asm_pre_ub`, `asm_s0_pre_ub`). This is the counterpart of an
+     external function's precondition, whose library clause the
+     contract cites; an `asm` contract cites the block's specification
+     instead;
+   * a memory output of an object that may not be modified (a `const`
+     object, through a cast), even when the block does not write it
+     (`AsmArgs.outMem`, `asm_readonly_output_ub`). A memory output says
+     the block writes the object, and it may do so at any point while it
+     runs, so the semantics asks for writability when the block starts.
+     A register output is different: it is stored only when the block
+     returns, and is checked then;
+   * a memory operand that names a member misaligned for its type (a
+     packed structure's): GCC passes its address, and x86 accesses it
+     unaligned, but the semantics asks a memory operand's object to be
+     aligned for its type (`AsmArgs.inMem`, `AsmArgs.outMem`), as it asks
+     of every access. The intake refuses packed structures and members
+     (*Out of this step*), so no accepted program has one.
+
+   Kept: without them a block's meaning would depend on an evaluation
+   order the frontend leaves open, or on inputs its author excluded.
+15. **Objects an `asm` template names without an operand** (restricting
+   the guarantee; *Inline assembly*, *Symbols named in a template*). A
+   block that accesses a private object of the units (one never shared,
+   a file-scope `static` named in the template), or an `extern` object
+   that no linked unit defines and only templates name (it is no
+   symbol of the link) unless the startup memory has an object of the
+   environment at its address, is the
+   environment's violation, so an execution that makes such a block
+   access it is not covered from that access on. A block that gives back
+   the address of a private object named only in its template (an
+   `"=r"` output of `leaq s(%rip)`) gives a pointer that designates no
+   object (`Mem.IntToPtr` finds only exposed objects), so a use of it
+   is undefined in the semantics though not in the compiled program:
+   such an execution is not covered past that use. A direct call from a
+   template to a private function of the units whose address never
+   escaped is likewise the environment's violation (`CallInTarget` asks
+   for a shared function block), and is not covered.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
@@ -3480,6 +4091,13 @@ judgement asks only that it be `d`'s type up to typedef names, so
 `void * const`, an aligned `void *` and `const void *` are admitted,
 against C17 7.24.2.1p1). TODO: lean-c-frontend#138 makes the judgement ask these,
 then a repin lifts them;
+an `asm` block with a register output of a volatile type, a register
+operand of a type other than an integer, pointer, `float` or `double`
+type (`long double`, complex, enumerated, atomic), a register output
+of a `bits` type, a bit-field operand, a memory operand of a type
+without a layout in the semantics or of size 0, or two register outputs
+whose objects overlap (*Inline assembly*: stuck, not undefined), and
+`asm goto` (refused by the frontend);
 constructs outside the slice.
 
 The restriction "calling a function through a type compatible with, but
@@ -3789,6 +4407,17 @@ checks the computation types and conversions the frontend gives them.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
+`VerifiedCC/C/SemTestsAsm.lean` covers inline assembly (*Inline
+assembly*): the operands' order and their conflicts, what a block
+receives (register and memory operands, a block without operands), its
+precondition, the stores of its register outputs, output values that
+are not of their types, labels, memory permissions with and without
+`"memory"` (callbacks included), input and output, its operations and
+silent steps, the events recorded for a pending call, its contract, and
+undefined behaviour at its start and after its end;
+`SemTestsAsmFrontend.lean` checks the AST the frontend gives a block:
+register and memory operands, read-write outputs, clobbers, basic and
+implicitly volatile blocks, `asm goto` refused and file-scope `asm`.
 `VerifiedCC/C/SemTestsStrings.lean` covers string literals (*String
 literals*; *The strings slice* in `docs/design/MUTATIONS.md`): the
 frontend's literals (narrow, wide, `u8`, concatenated, one object per
@@ -3826,3 +4455,6 @@ a declaration reached again, the order of range designators' stores and
 returning from a `_Noreturn` function (an external one too); `SemTestsSmallGapsFrontend.lean`
 checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 (`link_enum_by_constants`) the link check on enumerated types.
+`VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
+types' floating conversions at the boundaries of their ranges, in a
+compound assignment, and at the frontend.

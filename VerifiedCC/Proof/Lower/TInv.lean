@@ -66,6 +66,7 @@ def TypedC (Y : Typed.Ctx) (ret : QualType) (e : C.RExpr) : C.ExprCont → Prop
   | .doCond body c => Typed.stmt Y ret (.doWhile body c) = true
   | .forCond cond step body i | .forStep cond step body i => Typed.stmt Y ret (.for cond step body i) = true
   | .switchCond body => Typed.stmt Y ret body = true
+  | .asmOp .. => False
 
 /-- A property of the typing context of activation `a`, in its unit. -/
 def ActT (ps : List Program) (a : C.Act) (f : Typed.Ctx → QualType → Prop) : Prop :=
@@ -79,6 +80,7 @@ def ExprT (ps : List Program) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C
 /-- A suspended caller, typed. -/
 def TypedF (ps : List Program) : C.Frame → Prop
   | .internal e c k a | .pending _ _ _ _ e c k a => ExprT ps e c k a
+  | .asm .. => False
 
 /-- **The typing invariant** of a C state. -/
 def TInv (ps : List Program) : C.State → Prop
