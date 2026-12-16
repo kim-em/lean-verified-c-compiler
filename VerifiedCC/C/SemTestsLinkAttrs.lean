@@ -70,7 +70,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
   `variadic_inline_not_caller`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
-  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
+  `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
   `alias_gone_decls_refused`, `static_main_helper_allowed`, `weak_array_same_cast_null`, and `noop_attrs_dropped`
   (`section`, `visibility`, `used` have no effect).
@@ -1853,6 +1853,17 @@ GNU ld rejects, where the AST's symbol `"x"` (with its quotes) differs
 from `x`. -/
 def LQuoteSym : Linked :=
   LOf [unitOf #[{ aAlias with symbol := "\"x\"" }, tDef] #[], unitOf #[gv "x" .external .definition] #[]]
+
+/-- **An assembler name with a trailing space is refused** (`symSpell`):
+GNU as reads `__asm__("x ")` as `x`, so the alias is a second strong
+definition of `x` with another unit's `int x = 4;`. -/
+def LSpaceSym : Linked :=
+  LOf [unitOf #[{ aAlias with symbol := "x " }, tDef] #[], unitOf #[gv "x" .external .definition] #[]]
+
+/-- `LSpaceSym` is refused (`symSpell`). -/
+theorem space_sym_refused : ¬ ∃ ch, LSpaceSym.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd ((h.symSpell (by decide) _ List.mem_cons_self).1 _ List.mem_cons_self) (by decide)
 
 /-- `LQuoteSym` is refused (`symSpell`). -/
 theorem quote_sym_refused : ¬ ∃ ch, LQuoteSym.ResolveOK LinkEnv.plain ch := by

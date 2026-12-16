@@ -813,16 +813,20 @@ def InlineRefsOK (P : Program) (f : String) (b : FunctionBody) : Prop :=
     ∀ i, g.init = some i → (∀ s off, DataItem.addr s off ∈ i.flat.toList → declLinkage P s ≠ some .internal) ∧
       ∀ e ∈ staticScalars i.typed, ∀ s ∈ exprRefs e, declLinkage P s ≠ some .internal
 
+/-- A character GNU as keeps in a symbol as written. -/
+def symChar (c : Char) : Bool := c.isAlphanum || c == '_' || c == '$' || c == '.'
+
 /-- A symbol is spelt as the ELF symbol GNU as makes of it: it does not
 begin with `.` (an assembler name such as `__asm__(".text")`: GNU as
 predefines the section symbols `.text`, `.data`, `.bss` and keeps `.L`
 names local, so such a symbol may collide with one the AST does not
-show, which resolution could then erase), and it has no quote or
-backslash (GNU as reads `__asm__("\"x\"")` as the symbol `x`, which
-the frontend keeps with its quotes, so two spellings of one ELF symbol
-would be two symbols of the AST). -/
+show, which resolution could then erase), and it has only ASCII
+letters, digits, `_`, `$` and `.` (`symChar`): GNU as reads
+`__asm__("\"x\"")` and `__asm__("x ")` as the symbol `x`, which the
+frontend keeps with the quotes or the space, so two spellings of one
+ELF symbol would be two symbols of the AST. -/
 def symSpellOK (s : String) : Bool :=
-  s.front != '.' && !s.toList.any fun c => c == '"' || c == '\\'
+  s.front != '.' && s.toList.all symChar
 
 /-- The symbols GNU ld gives its own value over any definition in an
 object file: those its default x86-64 ELF script (`ld --verbose`)
@@ -988,7 +992,8 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- A symbol of the units with internal linkage is still a symbol
   after resolution, so `Linked.WF.localDef` checks it (C17 6.9p3): a
   dropped weak body's call of a `static` function that is never
-  defined does not link, with GNU ld either. -/
+  defined violates 6.9p3 (GCC 11 at `-O0` only warns and leaves `s`
+  undefined, which GNU ld may bind to another unit's external `s`). -/
   localKept : ∀ s ∈ L.syms, s.unit.isSome → s ∈ (L.resolveWith LE ch).syms
   /-- An external symbol of the units is still a symbol after
   resolution, unless it is null or an alias (renamed to its target).
@@ -1064,7 +1069,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     f.definition = .inlineOnly → f'.definition = .inlineOnly → ch.copy u f.symbol = ch.copy u f'.symbol →
     f.symbol = f'.symbol
   /-- Every entity's symbol is spelt as GNU as names it (`symSpellOK`):
-  not beginning with `.`, and with no quote or backslash (**model
+  not beginning with `.`, and of `symChar`s only (**model
   restriction**; units with nothing to resolve are as without
   attributes). -/
   symSpell : L.plain = false → ∀ P ∈ L.units, (∀ g ∈ P.globals.toList, symSpellOK g.symbol = true) ∧

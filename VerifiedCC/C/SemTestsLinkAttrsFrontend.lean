@@ -331,11 +331,14 @@ theorem frontend_asm_inline_body_erased : True := by
 
 /-- A quoted assembler name keeps its quotes: the symbol of
 `extern int a __asm__("\"x\"")` is `"x"`, which GNU as reads as `x`, so
-`ResolveOK.symSpell` refuses it (`quote_sym_refused`). -/
+`ResolveOK.symSpell` refuses it (`quote_sym_refused`); so does a
+trailing space (`__asm__("x ")`, `space_sym_refused`). -/
 theorem frontend_asm_quoted : True := by
   run_tac do
     let a ← parseOk ("int t = 3;\n" ++ kE ++ " int a __asm__(\"\\\"x\\\"\") __attribute__((alias(\"t\")));")
     check "symbol keeps the quotes" ((a.globals.toList.find? (·.name == "a")).any fun g => g.symbol == "\"x\"" && !symSpellOK g.symbol)
+    let a ← parseOk ("int t = 3;\n" ++ kE ++ " int a __asm__(\"x \") __attribute__((alias(\"t\")));")
+    check "symbol keeps the space" ((a.globals.toList.find? (·.name == "a")).any fun g => g.symbol == "x " && !symSpellOK g.symbol)
   trivial
 
 /-- Attributes on block-scope declarations, which GCC ignores (`alias`)

@@ -4800,9 +4800,11 @@ point to (**model restriction**: such links, valid with GNU ld, are
 refused). The same holds for a choice of an inline copy that leaves
 the environment's external definition unnamed: that choice is refused. Likewise a symbol of the units with internal
 linkage must still be one (`ResolveOK.localKept`,
-`local_kept_refused`), so `Linked.WF.localDef` checks it (6.9p3). A
-dropped weak body's use of a `static` function that is never defined
-does not link with GNU ld either. A statement for attributed units would derive
+`local_kept_refused`), so `Linked.WF.localDef` checks it: a dropped weak
+body's use of a `static` function that is never defined violates 6.9p3.
+GNU ld does not necessarily reject it (GCC 11 at `-O0` only warns and
+leaves `s` undefined, which GNU ld may bind to another unit's external
+`s`); the refusal follows C17. A statement for attributed units would derive
 `LinkEnv` from the foreign components' symbol tables. Ambiguous cases are
 refused, not modelled. A *weak* definition in a foreign object meeting a
 weak definition of the units is chosen by link order, which `LinkEnv`
@@ -5020,12 +5022,15 @@ symbols such as `end`, `etext` and `__init_array_start`, and
 
 In a unit with attributes or inline-only definitions, every entity's
 symbol must be spelt as the ELF symbol GNU as makes of it
-(`ResolveOK.symSpell`, `symSpellOK`). A quote or backslash is refused
-(`quote_sym_refused`, `frontend_asm_quoted`): GNU as reads
-`extern int a __asm__("\"x\"") __attribute__((alias("t")));` as an alias
-`x`, while the frontend keeps the symbol `"x"` with its quotes, so
-another unit's `int x = 4;` would be a second symbol where GNU ld
-rejects a duplicate definition (**model restriction**). A symbol may not
+(`ResolveOK.symSpell`, `symSpellOK`): only ASCII letters, digits, `_`,
+`$` and `.` (`symChar`) are allowed (`quote_sym_refused`,
+`space_sym_refused`, `frontend_asm_quoted`). GNU as reads
+`extern int a __asm__("\"x\"") __attribute__((alias("t")));`, and the
+same with `__asm__("x ")`, as an alias `x`, while the frontend keeps the
+symbol with its quotes or its space, so another unit's `int x = 4;`
+would be a second symbol where GNU ld rejects a duplicate definition
+(**model restriction**: a non-ASCII identifier, which GCC emits as
+UTF-8, is refused too in such units). A symbol may not
 begin with `.` either (`dot_sym_refused`): GNU as predefines the section symbols `.text`,
 `.data` and `.bss` and keeps `.L` names local, so `int h(void)
 __asm__(".text") __attribute__((alias("g")));` does not assemble, though
@@ -5426,7 +5431,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a `_Noreturn` function alias of a target not declared `_Noreturn` | `aliasNoreturn` | `alias_noreturn_refused` |
 | an alias or a section on an entity with linkage and a block-scope declaration | `blockAttrs` | `block_attrs_refused` |
 | an entity of a unit with the name of one of that unit's sections | `sectionSyms` | `section_sym_refused` |
-| an entity whose symbol begins with `.` or has a quote or backslash, in a unit that is not plain | `symSpell` | `dot_sym_refused`, `quote_sym_refused` |
+| an entity whose symbol begins with `.` or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a unit that is not plain | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused` |
 | an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`), in a unit that is not plain | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
 | an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
