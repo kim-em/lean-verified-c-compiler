@@ -818,10 +818,21 @@ destination before SSA, and the unreachable self-loop after it).
 Today's lowering of `IR.Instr.copy` (`__builtin_memcpy`, C17 7.24.2.1;
 `Select.selCopy` and `selPieces` on main) moves every chunk through one
 scratch register, so a 16-byte copy writes it twice. Its baseline rule
-numbers a **fresh scratch register per chunk** (`k`, `k + 1`, ...,
-returning the index past the last), which `Rule.ScratchSsa` below
-requires, and the selection tests include a multi-chunk copy (16 bytes:
-two 8-byte chunks) and an odd-sized one (chunks of 8, 4, 2 and 1).
+keeps the chunks exactly as they are, those of the flat semantics
+(`Cfg.copyBytes`): eight bytes at a time while at least eight remain,
+then the rest **one byte at a time**, each chunk loaded and stored
+before the next is loaded. It changes only the numbering: a **fresh
+scratch register per chunk** (`k`, `k + 1`, ..., returning the index
+past the last), which `Rule.ScratchSsa` below requires. No wider tail
+chunk (4, then 2, then 1) is introduced: overlapping `memcpy` is
+undefined in C (C17 7.24.2.1p2), but flat `Cfg` does not refuse
+overlap, and with a destination one byte past the source a 4-byte tail
+chunk read before its bytes are written gives different memory from the
+byte copies. The selection tests include a multi-chunk copy (16 bytes:
+two 8-byte chunks), an odd-sized one (15 bytes: one 8-byte chunk, then
+seven single bytes), and a flat-level overlapping copy (15 bytes to
+`src + 1`) whose selected code must give the memory `Cfg.copyBytes`
+gives.
 
 A separate property, `Rule.ScratchSsa`, says that in the code of every
 instance each register it writes is written exactly once: the
@@ -868,15 +879,27 @@ enumerates every legal signature: an expression or instruction
 constructor with the types of its operands and result, so `.bin op` at
 each integer type, `.conv` at each pair of integer types (source and
 result), `.shift` at each pair of value and count types, `.load` and
-`.store` at each scalar type, and so on. Two build-time theorems in the
-test library:
+`.store` at each scalar type, and so on. A signature records only
+finitely many types, so `Sigs.all` is a finite list: the operations
+whose operand count is unbounded are recorded without their argument
+types. A call's signature is its callee kind (direct or indirect) and
+its result type, not the types of its arguments, which are unbounded in
+number (`IR.Instr.call` takes a `List AExpr`); each argument is an
+expression with a signature of its own in the table, and the fixed
+lowering passes any argument list (the slice's limit of six register
+arguments stays checked where it is today, not in the signature). A jump's or branch's signature is the
+terminator alone, not the types of the block arguments it passes, which
+are also unbounded (SSA adds parameters); the parallel copy of block
+arguments is lowered and proved for any list of them, parametrically,
+not per type. Two build-time theorems in the test library:
 
 ```lean
 theorem sigs_complete (e : Expr t) : sigOf e ∈ Sigs.all     -- and for `IR.Instr`, `Cfg.Inst`, `Cfg.Term`
 theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s ∧ r.sideFree) := by decide
 ```
 
-`sigs_complete` is proved by cases on the constructor, for every
+`sigs_complete` is proved by cases on the constructor (with no
+induction over argument lists, which the signatures do not record), for every
 syntactic class selection lowers: `Expr`, `IR.Instr`, `Cfg.Inst` (which
 adds the lifetime operations `alloc` and `free`, which selection erases)
 and `Cfg.Term`; so `Sigs.all` is exhaustive, and an omitted signature,
@@ -884,7 +907,8 @@ of a terminator say, fails `sigs_complete` rather than passing
 unnoticed. `coverage` checks that some baseline rule covers each table
 signature (those of expressions and straight-line instructions) with no
 side condition. Calls, terminators and the lifetime erasures, outside
-the table, have their own check, `fixed_coverage : ∀ s ∈ Sigs.fixed,
+the table, are proved for every argument list (their lowering's
+lemmas are stated over `List`, as `Select.correct`'s are today) and have their own check, `fixed_coverage : ∀ s ∈ Sigs.fixed,
 Fixed.covers s` (each has a case in the fixed lowering), and `Sigs.all
 = Sigs.table ++ Sigs.fixed`, so the two theorems together cover every
 IR operation at every type, PLAN.md's scope. A missing rule or case

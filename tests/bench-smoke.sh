@@ -590,6 +590,10 @@ stub icelc 'echo "lean-cc: x.c: internal compiler error in lower: oops (a bug in
 stub cppfail 'echo "x.c: error: the external preprocessor exited with status 139 [cpp.failed]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ice 'echo "x.c:1:1: error: unexpected elaborator state [internal.elab]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub checker 'echo "lean-cc: x.c: the frontend'"'"'s checker rejects the elaborated program (bad); this is a bug in lean-c-frontend" >&2; exit 1'
+stub expdepth 'echo "x.c:3:1: error: macro arguments nested more than 1000 deep [cpp.expansion-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub explimit 'echo "x.c:3:1: error: macro expansion produced more than 9 tokens [cpp.expansion-limit]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub incdepth 'echo "x.c:1:1: error: #include nested depth 201 exceeds maximum of 200 [cpp.include-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub ifdepth 'echo "x.c:1:1: error: #if expression nested too deeply [cpp.if-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub panicrej 'echo "PANIC at VerifiedCC.Compile.lower: index out of bounds" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub corrupt "printf 'x' > \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
 printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
@@ -617,6 +621,13 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warn.tsv" | sed '1d;$d' | sort -u)" = ok ] \
     && pass "codegen-baseline: a warning that mentions PANIC is not a panic" \
     || fail "codegen-baseline took a warning for a panic (rc=$rc)"
+  # A source's own warning under a file name (`#line 10 "PANIC at example.c"`)
+  # that reads like a panic.
+  stub warnpanicf "echo 'PANIC at example.c:10:1: warning: ordinary fixture warning [cpp.warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun warnpanicf --seeds 0 --reps 1 --out "$cb/warnf.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(cut -f2 "$cb/warnf.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a warning in a file named like a panic is not a panic" \
+    || fail "codegen-baseline took a diagnostic's file name for a panic (rc=$rc)"
   # A source's own warning text that reads like a bug report.
   stub bugwarn "echo 'x.c:1:9: warning: this is a bug in this fixture [cpp.failed] [cpp.pragma-warning]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun bugwarn --seeds 0 --reps 1 --out "$cb/bugwarn.tsv" 2> /dev/null || rc=$?
@@ -735,7 +746,7 @@ for k in reject refusal forcon warnincl; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej cppfail ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude panicrej cppfail expdepth explimit incdepth ifdepth ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

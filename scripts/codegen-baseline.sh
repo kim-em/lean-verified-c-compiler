@@ -196,12 +196,20 @@ rows="$work/rows"
 # own formats count, since warning text is the source's to choose (a
 # `#pragma GCC warning "this is a bug"` is not one): an error whose
 # identifier, the line's last bracket, is one of tests/build-systems/lib.sh's
-# bug identifiers; a `lean-cc:` line ending in one of the driver's bug
+# bug identifiers or one of the preprocessor's resource limits
+# (`cpp.expansion-limit`, `cpp.expansion-depth`, `cpp.include-depth`,
+# `cpp.if-depth`: a translation limit, C17 5.2.4.1, is not the slice
+# refusing the program, so a source hitting one is a failure to look at,
+# not a row 'rejected'); a `lean-cc:` line ending in one of the driver's bug
 # reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match; Lean's uncaught
 # exception. (A Lean panic: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|diagnostic-limit|output-limit)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer|^uncaught exception'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer|^uncaught exception'
+# A rendered diagnostic (`file:line:col: severity: text [id]`), which a
+# `#line` directive can give a file name that begins `PANIC at `: such a
+# line is the source's diagnostic, not a panic.
+diagline=':[0-9]+:[0-9]+: (warning|error|note|fatal error): .*[[][^]]+[]]$'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in
@@ -220,9 +228,10 @@ while IFS= read -r f; do
     rc=0
     python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" || rc=$?
-    if grep -Eq '^(INTERNAL )?PANIC at ' "$work/err"; then
+    awk -v d="$diagline" '/^(INTERNAL )?PANIC at / && $0 !~ d && n < 5 { print; n++ }' "$work/err" > "$work/panics"
+    if [ -s "$work/panics" ]; then
       # A Lean panic need not change the exit status.
-      fail "lean-cc panicked (exit $rc)"; grep -E -m 5 '^(INTERNAL )?PANIC at ' "$work/err" >> "$work/failures"; break
+      fail "lean-cc panicked (exit $rc)"; cat "$work/panics" >> "$work/failures"; break
     fi
     if grep -Eq "$bug" "$work/err"; then
       # A bug or an infrastructure failure, even when the driver then
