@@ -166,4 +166,39 @@ theorem intake_refuses_variadic : True := by
       unless ids.contains "slice.function" do throwError m!"intake ids {ids}"
   trivial
 
+/-- Seven named `long`s, then the variadic `long`s 8 and 9, using only
+what `<stdarg.h>` expands to (`__builtin_va_*`): the last named one is
+on the stack, and `aq`, a copy, is advanced before `ap`. -/
+def src7 : String :=
+  "int h(long a, long b, long c, long d, long e, long f, long g, ...) { __builtin_va_list ap, aq; " ++
+  "__builtin_va_start(ap, g); __builtin_va_copy(aq, ap); long x = __builtin_va_arg(aq, long); " ++
+  "long y = __builtin_va_arg(ap, long); __builtin_va_end(aq); __builtin_va_end(ap); return x == y; } " ++
+  "int k(void) { return h(1, 2, 3, 4, 5, 6, 7, 8L, 9L); }"
+
+/-- The named parameters' register and stack bytes (`vaFixed`), as
+`CallStep.internalVa` computes them from the definition, and how many
+arguments past the parameters the call passes. -/
+def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat) × Nat) := do
+  let some f := p.functions.toList.find? (fun (f : FunctionDecl) => f.name == "h") | .error "no h"
+  let some body := f.body | .error "h has no body"
+  let ss ← stmtsOf p "k"
+  let n? : Stmt → Option Nat := fun
+    | .ret (some (.mk (.call _ args fty) _ _ _)) => some (args.size - fty.params.length)
+    | _ => none
+  let some n := ss.findSome? n? | .error "no call"
+  .ok (vaFixed Target.x86_64_linux 0 0 (body.params.toList.map (·.incoming.ty)), n)
+
+/-- **Seven named integer parameters take the six registers and 8 bytes
+of the stack** (`vaFixed` gives `gp_offset` 48 and the overflow cursor at
+8, past the stack's `g`), as the parsed definition receives them, and
+the call passes two variadic arguments; their placement there, and
+`va_start`'s `overflow_arg_area` past `g`, are `fixed_gp`,
+`vaListBytes_frame` and `layout_*` (`SemTestsVarargs`). -/
+theorem frontend_va_seven_named : True := by
+  run_tac do
+    expectOk ((match parse src7 with
+      | .error ids => .error s!"rejected: {ids}"
+      | .ok p => .ok p) >>= fixedOf) (some (48, 8), 2)
+  trivial
+
 end VerifiedCC.C.SemTestsVarargsFrontend

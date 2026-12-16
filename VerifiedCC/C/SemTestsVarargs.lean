@@ -126,8 +126,8 @@ at which it is the next argument**, and only the slots do
 (`Mem.vaInstall`): the `__int128` is next once `gp_offset` is 48 and
 `overflow_arg_area` past the `int` 11, at 8. -/
 theorem install_slots :
-    mVa.vaSlots 1 8 = some (0, intTy.ty, 8, 0) ∧ mVa.vaSlots 1 16 = some (0, longTy.ty, 16, 0) ∧
-      mVa.vaSlots 1 32 = some (0, charPtrTy.ty, 32, 0) ∧ mVa.vaSlots 2 16 = some (0, i128Ty.ty, 48, 8) ∧
+    mVa.vaSlots 1 8 = some (0, intTy.ty, 8, 2, 0) ∧ mVa.vaSlots 1 16 = some (0, longTy.ty, 16, 2, 0) ∧
+      mVa.vaSlots 1 32 = some (0, charPtrTy.ty, 32, 2, 0) ∧ mVa.vaSlots 2 16 = some (0, i128Ty.ty, 48, 2, 8) ∧
       mVa.vaSlots 1 0 = none ∧ mVa.vaSlots 1 12 = none ∧ mVa.vaSlots 1 48 = none ∧ mVa.vaSlots 2 8 = none :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -334,16 +334,17 @@ theorem not_compat {t t' : CType} (h : ∀ R, tyCompatIn R t t' = false) : ¬ L.
   cases h'
 
 /-- **A compatible type is read**; **`int` and `long` are not compatible**
-(the same size and representation on x86-64, but distinct types,
-6.2.7p1), so `va_arg(ap, long)` of an `int` argument is undefined. -/
+(distinct types, 6.2.7p1; on x86-64 `int` is 4 bytes and `long` 8), so
+`va_arg(ap, long)` of an `int` argument is undefined. -/
 theorem ok_compatible (v : Val) : VaArgOK L 0 intTy.ty 0 intTy.ty v := .inl (Linked.compatTy_none rfl)
 
 theorem not_ok_int_long (v : Val) : ¬ VaArgOK L 0 intTy.ty 0 longTy.ty v := by
-  rintro (hc | ⟨k, k', x, hk, hu, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩)
+  rintro (hc | ⟨k, k', x, hk, hu, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
   · exact not_compat (fun _ => rfl) hc
   · rcases hk with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩ <;> cases h₁ <;> cases h₂ <;> cases hu
   · cases h₁
   · cases h₁
+  · exact absurd he (by decide)
 
 /-- **The signed/unsigned exception:** `va_arg(ap, unsigned)` of an `int`
 argument is defined when the value is representable in both, and
@@ -357,40 +358,51 @@ theorem ok_uint_as_int : VaArgOK L 0 uintTy.ty 0 intTy.ty (.int 5) :=
 /-- **But not otherwise:** an `int` argument of value -1 read as
 `unsigned` reads 4294967295, which `int` cannot represent: undefined. -/
 theorem not_ok_neg_as_uint : ¬ VaArgOK L 0 intTy.ty 0 uintTy.ty (.int 4294967295) := by
-  rintro (hc | ⟨k, k', x, hk, hu, hv, h₁, h₂⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩)
+  rintro (hc | ⟨k, k', x, hk, hu, hv, h₁, h₂⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
   · exact not_compat (fun _ => rfl) hc
   · rcases hk with ⟨ht, hT⟩ | ⟨ht, hT⟩ <;> cases ht <;> cases hT
     · cases hv; revert h₁; decide
     · cases hu
   · cases h₁
   · cases h₁
+  · exact absurd he (by decide)
 
 /-- **The pointer exception:** `void *` and `char *` either way. -/
 theorem ok_void_char (v : Val) :
     VaArgOK L 0 voidPtrTy.ty 0 charPtrTy.ty v ∧ VaArgOK L 0 charPtrTy.ty 0 voidPtrTy.ty v ∧
       VaArgOK L 0 ucharPtrTy.ty 0 voidPtrTy.ty v :=
-  ⟨.inr (.inr (.inl ⟨rfl, rfl⟩)), .inr (.inr (.inr ⟨rfl, rfl⟩)), .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
+  ⟨.inr (.inr (.inl ⟨rfl, rfl⟩)), .inr (.inr (.inr (.inl ⟨rfl, rfl⟩))), .inr (.inr (.inr (.inl ⟨rfl, rfl⟩)))⟩
 
 /-- **But only unqualified, and only with `void`** (C17 7.16.1.1p2: "a
 pointer to void" and "a pointer to a character type"; C23 allows
 qualified versions): `const char *` read as `void *` is undefined, and
 so is `unsigned char *` read as `char *` (distinct pointed-to types). -/
 theorem not_ok_cchar_void (v : Val) : ¬ VaArgOK L 0 ccharPtrTy.ty 0 voidPtrTy.ty v := by
-  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩)
+  rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩ | ⟨_, _, -, -, he⟩)
   · exact not_compat (fun _ => rfl) hc
   · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
   · cases h₁
   · cases h₁
+  · exact absurd he (by decide)
 
 theorem not_ok_uchar_char (v : Val) :
     ¬ VaArgOK L 0 ucharPtrTy.ty 0 charPtrTy.ty v ∧ ¬ VaArgOK L 0 charPtrTy.ty 0 ucharPtrTy.ty v := by
   constructor
   all_goals
-    rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨-, h₁⟩)
+    rintro (hc | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨-, h₁⟩ | ⟨_, _, -, -, he⟩)
     · exact not_compat (fun _ => rfl) hc
     · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
     · cases h₁
     · cases h₁
+    · exact absurd he (by decide)
+
+/-- **Pointers naming an enumerated type agree** (a model choice,
+`VaArgOK`): `enum E *` from one unit read as `enum E *` in another,
+though the two units' `enum E` are at different table indices (0 and 1),
+as `tyCompatIn` compares them. -/
+theorem ok_enum_ptr (v : Val) :
+    VaArgOK L 0 (.pointer (.mk (.enum 0) {} none)) 1 (.pointer (.mk (.enum 1) {} none)) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, rfl⟩)))
 
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -509,7 +521,7 @@ def afterReg (M : Mem) (gp : Nat) : Mem := M.setAt 0 0 ((bytesOfInt 4 gp).map .i
 /-- **`va_arg(ap, int)` reads the first argument, 5, from the register
 save area, and advances `gp_offset` by 8.** -/
 theorem va_arg_first : Red X (argR intTy ap) (apAt 8 0) (.val (.int 5) []) (afterReg (apAt 8 0) 16) :=
-  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) rfl (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) rfl
     (ok_compatible _) rfl rfl
 
@@ -519,18 +531,18 @@ theorem va_arg_first_next : VaListGet (afterReg (apAt 8 0) 16) ap 0 0 (afterReg 
 /-- **The second, a `long`, is read as `long`**, and the fourth, a
 `char *`, as `void *` (the exception), with the pointer's provenance. -/
 theorem va_arg_long : Red X (argR longTy ap) (apAt 16 0) (.val (.int 7) []) (afterReg (apAt 16 0) 24) :=
-  .vaArgReg (w := 1) rfl rfl (get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) rfl (ptrAdd_of 16 rfl ⟨rfl, rfl⟩ (by decide))
+  .vaArgReg (w := 1) rfl rfl (get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) (ptrAdd_of 16 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [7, 0, 0, 0, 0, 0, 0, 0] 7 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     rfl (.inl (Linked.compatTy_none rfl)) rfl rfl
 
 theorem va_arg_char_as_void : Red X (argR voidPtrTy ap) (apAt 32 0) (.val (.ptr sPtr) []) (afterReg (apAt 32 0) 40) :=
-  .vaArgReg (w := 1) rfl rfl (get_ap 32 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) rfl (ptrAdd_of 32 rfl ⟨rfl, rfl⟩ (by decide))
+  .vaArgReg (w := 1) rfl rfl (get_ap 32 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) (ptrAdd_of 32 rfl ⟨rfl, rfl⟩ (by decide))
     (loadPtr_of sPtr rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)) rfl (ok_void_char _).2.1 rfl rfl
 
 /-- **The signed/unsigned exception, in a step:** the `int` 5 read as
 `unsigned`. -/
 theorem va_arg_int_as_uint : Red X (argR uintTy ap) (apAt 8 0) (.val (.int 5) []) (afterReg (apAt 8 0) 16) :=
-  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) rfl (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) rfl
     ok_int_as_uint rfl rfl
 
@@ -541,7 +553,7 @@ def afterOvf (M : Mem) (o : Nat) : Mem := M.setAt 0 8 (ptrFrags (.blk 2 o))
 `gp_offset` 48, the `int` 11 at its start, and `overflow_arg_area`
 advances by 8. -/
 theorem va_arg_overflow : Red X (argR intTy ap) (apAt 48 0) (.val (.int 11) []) (afterOvf (apAt 48 0) 8) :=
-  .vaArgOvf (w := 1) rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) rfl (fun h => by cases h) rfl
+  .vaArgOvf (w := 1) rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) (fun h => by cases h) rfl
     (load_of [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) rfl
     (ok_compatible _) rfl rfl
 
@@ -555,11 +567,19 @@ multiple of 16** (psABI §3.5.7, *The va_arg Macro*, step 7): with
 goes to 32. -/
 theorem va_arg_overflow_int128 :
     Red X (argR i128Ty ap) (apAt 48 8) (.val (.int (2 ^ 70)) []) (afterOvf (apAt 48 8) 32) :=
-  .vaArgOvf (w := 2) (o' := 16) rfl rfl (get_ap 48 8 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) rfl (fun _ => ⟨_, rfl, by decide⟩) rfl
+  .vaArgOvf (w := 2) (o' := 16) rfl rfl (get_ap 48 8 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) (fun _ => ⟨_, rfl, by decide⟩) rfl
     (load_of (bytesOfInt 16 (2 ^ 70)) _ rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     rfl (.inl (Linked.compatTy_none rfl)) rfl rfl
 
 /-! #### Undefined uses of `va_arg` -/
+
+/-- A cursor that is a resolved pointer is that pointer's block and
+offset. -/
+theorem cursor_blk {M : Mem} {b bo : BlockId} {o oo : Nat} (h : VaCursor M (.blk b o) bo oo) : bo = b ∧ oo = o := by
+  cases h with
+  | blk h => cases h; exact ⟨rfl, rfl⟩
+  | ambLo h => cases h
+  | ambHi h => cases h
 
 theorem commitAdd_blk (M : Mem) (b : BlockId) (o : Nat) (k : Int) : M.commitAdd (.blk b o) k = M := by
   unfold Mem.commitAdd Mem.commit; split <;> rfl
@@ -578,17 +598,17 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
     ∃ w c bq oq m₂ v u t', vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
       ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp) bq oq m₂ v) ∨
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o)) bq oq m₂ v)) ∧
-      m₂.vaSlots bq oq = some (u, t', gp, o) ∧ VaArgOK L u t' 0 t.ty v := by
+      m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
   cases h with
   | vaArgReg hw hc hg hle hn hpa hl hs hok =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
-    cases hn
+    obtain ⟨rfl, rfl⟩ := cursor_blk hn
     cases hpa
     rw [commitAdd_blk] at hl
     exact ⟨_, _, _, _, _, _, _, _, hw, hc, .inl ⟨hle, by simpa using hl⟩, hs, hok⟩
   | vaArgOvf hw hc hg hlt hn _ ho hl hs hok =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
-    cases hn
+    obtain ⟨rfl, rfl⟩ := cursor_blk hn
     subst ho
     exact ⟨_, _, _, _, _, _, _, _, hw, hc, .inr ⟨hlt, hl⟩, hs, hok⟩
 
@@ -683,13 +703,38 @@ theorem va_arg_in_order :
     Red X (argR i128Ty ap) (apAt 40 0 mVa2) (.val (.int 1) []) (afterOvf (apAt 40 0 mVa2) 16) ∧
       Red X (argR longTy ap) (apAt 40 16 mVa2) (.val (.int 2) []) (afterReg (apAt 40 16 mVa2) 48) :=
   ⟨.vaArgOvf (w := 2) (o' := 0) rfl rfl (get_ap 40 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide)) (by decide) rfl (fun _ => ⟨_, rfl, by decide⟩) rfl
+      (by decide) (by decide)) (by decide) (.blk rfl) (fun _ => ⟨_, rfl, by decide⟩) rfl
     (load_of (bytesOfInt 16 1) _ rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     rfl (.inl (Linked.compatTy_none rfl)) rfl rfl,
    .vaArgReg (w := 1) rfl rfl (get_ap 40 16 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide)) (by decide) rfl (ptrAdd_of 40 rfl ⟨rfl, rfl⟩ (by decide))
+      (by decide) (by decide)) (by decide) (.blk rfl) (ptrAdd_of 40 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [2, 0, 0, 0, 0, 0, 0, 0] 2 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     rfl (.inl (Linked.compatTy_none rfl)) rfl rfl⟩
+
+/-- `mVa2` with an overflow area (2) of 16 bytes, which the `__int128`
+fills, and `ap` holding `gp_offset` 40 and the overflow pointer `po`. -/
+def mVa3 : Mem :=
+  ({ base with blocks := fun b => if b = 2 then some (blkOf 16 16 512) else base.blocks b }).vaInstall 1 2
+    (match vaLayout T 40 0 [arg i128Ty 1, arg longTy 2] with | some (l, _) => l | none => [])
+
+def apAmb (po : Ptr) : Mem :=
+  mVa3.setAt 0 0 ((bytesOfInt 4 40).map .int ++ (bytesOfInt 4 vaGpEnd).map .int ++ ptrFrags po ++ ptrFrags (.blk 1 0))
+
+/-- **An ambiguous overflow pointer is read as the overflow area's**
+(`VaCursor`): a helper that took the `__int128` through a `va_list *`
+and wrote `overflow_arg_area` back as an address leaves a pointer one
+past the end of the overflow area (2) and at the start of another
+object (3) alike, unresolved. The caller's `va_arg(ap, long)` then
+reads the `long` in the last register (C11 7.16p3), the slot's cursor
+naming the overflow area at its end. -/
+theorem va_arg_after_ambiguous_ovf :
+    Red X (argR longTy ap) (apAmb (.amb 2 3 0)) (.val (.int 2) []) ((apAmb (.amb 2 3 0)).setAt 0 0 ((bytesOfInt 4 48).map .int)) :=
+  .vaArgReg (w := 1) (bo := 2) (oo := 16) rfl rfl
+    (get_of (bytesOfInt 4 40) 40 (.amb 2 3 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide) (.ambLo rfl) (ptrAdd_of (b := 1) 40 rfl ⟨rfl, rfl⟩ (by decide))
+    (load_of (b := 1) (off := 40) (s := true) [2, 0, 0, 0, 0, 0, 0, 0] 2 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
+    rfl (.inl (Linked.compatTy_none rfl)) rfl rfl
 
 /-- **Past the registers too:** with no variadic argument (`base`, whose
 overflow area is larger than a call's, so that the slot check, not the
@@ -751,6 +796,39 @@ theorem va_copy_reads :
   ⟨3, 0, _, .mk (m₁ := _) (m₂ := _) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
     (.int (ints := bytesOfInt 4 16) (noFrags _ _ (by decide)) (by decide)) (.ptrWhole (by decide))
     (.ptrWhole (by decide))⟩
+
+/-- Reading a `va_list` at the start of block `b`. -/
+theorem get_of_at {M : Mem} {blk : Block} (b : BlockId) (l : List (BitVec 8)) (g : Nat) (po pr : Ptr)
+    (hb : M.blocks b = some blk) (hk : blk.alive = true ∧ blk.isObject = true) (hs : 24 ≤ blk.size)
+    (hal : 8 ∣ blk.align) (hl : bytesAt M b 0 4 = l.map .int) (hg : (intOfBytes false l).toNat = g)
+    (ho : bytesAt M b 8 8 = ptrFrags po) (hr : bytesAt M b 16 8 = ptrFrags pr) :
+    VaListGet M (.blk b 0) b 0 M g po pr := by
+  subst hg
+  refine .mk (m₁ := M) (m₂ := M) (resolve_of hb hk hs hal (Nat.dvd_zero 8)) hb ?_ ?_ ?_
+  · rw [getBytes_at hb, hl]
+    exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _)
+  · rw [getBytes_at hb, ho]; exact .ptrWhole (wholePtr_frags _)
+  · rw [getBytes_at hb, hr]; exact .ptrWhole (wholePtr_frags _)
+
+/-- The memory after `va_copy(ap2, ap)` (`va_copy_same`). -/
+def mCopy : Mem := ((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)
+
+/-- **Advancing a copy does not advance its source** (C11 7.16.1.2:
+`va_copy` makes a copy of the state): `va_arg(ap2, long)` reads the
+`long` 7 and moves `ap2`'s `gp_offset` to 24, while `ap` still reads
+`gp_offset` 16. -/
+theorem va_copy_independent :
+    Red X (argR longTy (.blk 3 0)) mCopy (.val (.int 7) []) (mCopy.setAt 3 0 ((bytesOfInt 4 24).map .int)) ∧
+      VaListGet (mCopy.setAt 3 0 ((bytesOfInt 4 24).map .int)) ap 0 0 (mCopy.setAt 3 0 ((bytesOfInt 4 24).map .int))
+        16 (.blk 2 0) (.blk 1 0) :=
+  ⟨.vaArgReg (w := 1) rfl rfl
+    (get_of_at 3 (bytesOfInt 4 16) 16 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    (by decide) (.blk rfl) (ptrAdd_of (b := 1) 16 rfl ⟨rfl, rfl⟩ (by decide))
+    (load_of (b := 1) (off := 16) (s := true) [7, 0, 0, 0, 0, 0, 0, 0] 7 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    rfl (.inl (Linked.compatTy_none rfl)) rfl rfl,
+   get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)⟩
 
 /-! ### Entering a variadic definition (`CallStep.internalVa`) -/
 
@@ -902,7 +980,7 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
     ∃ s k' a' stk', CallStep LV E log (.op (callF (exI (.intConst 5))) intTy
         [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []]) c k actNo stk mF none
         (.stmt s k' a' stk' mE) ∧
-      a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mE.vaSlots 2 8 = some (0, intTy.ty, 8, 0) ∧
+      a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ ∧ mE.vaSlots 2 8 = some (0, intTy.ty, 8, 3, 0) ∧
       bytesAt mE 2 8 4 = ([5, 0, 0, 0] : List (BitVec 8)).map .int := by
   have hout : ∀ (m : Mem), m = (mF.alloc 4 4 (localKind intTy)).1 ∨ m = ((mN.alloc vaRegSaveSize 16).1.alloc 0 16).1 →
       ∀ b, 4 ≤ b → m.blocks b = none := by
@@ -942,5 +1020,17 @@ theorem call_va_double_out :
   ⟨_, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     .inl ⟨.mk (.intConst 0) dblTy .rvalue default, by simp, rfl⟩⟩
+
+/-- **A missing value is not outside the domain** (`VaCallOut`): with
+`double g(void) {}` falling off its end, `f(1, g())` passes the missing
+value of `g()`, whose use is undefined (C11 6.9.1p12), so `Step.callUB`
+still applies; the `double` argument type does not make it out of the
+domain. -/
+theorem call_va_missing_not_out :
+    ¬ VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) dblTy .rvalue default] fV
+      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val .void []] := by
+  rintro ⟨_, vs, _, _, _, _, _, _, _, hk, -, -, -, -, hv, -⟩
+  cases hk
+  exact (hv .void (by simp)).2 rfl
 
 end VerifiedCC.C.SemTestsVarargs

@@ -580,13 +580,14 @@ def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (ft
 /-- A call to a variadic definition of the units that is outside the
 domain, not undefined: one that `CallStep.internalVa` would make (from
 unit `u₀`: no conflicting operands, every argument passable, compatible
-types and agreeing arguments) but that passes an argument of the SSE
+types and agreeing arguments, none of them the missing value of a
+function that ran off its end, 6.9.1p12) but that passes an argument of the SSE
 class (a floating one, named or variadic), which has no layout yet
 (`vaLayout`, `vaFixed`). A variadic definition is prototyped, so its
 parameters receive their declared types. -/
 def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
   ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
-    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v) ∧
+    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
     blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ d.type.variadic = true ∧
     L.CompatTy u u₀ (.function d.type) (.function fty) ∧
     ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))

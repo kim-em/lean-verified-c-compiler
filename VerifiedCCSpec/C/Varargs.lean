@@ -168,7 +168,8 @@ def Mem.setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Mem :=
 
 /-- Install a layout in the register save area `R` and the overflow area
 `O`: each argument's bytes at its place, and its unit, its type and the
-cursor at which it is next recorded for the slot (`Mem.vaSlots`). -/
+cursor at which it is next (`gp_offset`, and `overflow_arg_area` as the
+block `O` and an offset) recorded for the slot (`Mem.vaSlots`). -/
 def Mem.vaInstall (m : Mem) (R O : BlockId) : List VaSlot → Mem
   | [] => m
   | x :: r =>
@@ -178,7 +179,7 @@ def Mem.vaInstall (m : Mem) (R O : BlockId) : List VaSlot → Mem
     let m' := m.setAt b off x.bytes
     Mem.vaInstall
       { m' with vaSlots := fun b' o' =>
-          if b' = b ∧ o' = off then some ⟨x.arg.unit, x.arg.ty, x.gp, x.ovf⟩ else m'.vaSlots b' o' }
+          if b' = b ∧ o' = off then some ⟨x.arg.unit, x.arg.ty, x.gp, O, x.ovf⟩ else m'.vaSlots b' o' }
       R O r
 
 /-- The eight fragments of the pointer `p`, as a store of it writes them. -/
@@ -191,6 +192,19 @@ parameters', `reg_save_area` at the start of the register save area. -/
 def vaListBytes (vf : VaFrame) : List AByte :=
   (bytesOfInt 4 vf.gp).map .int ++ (bytesOfInt 4 vf.fp).map .int ++ ptrFrags (.blk vf.ovf vf.ovfOff) ++
     ptrFrags (.blk vf.reg 0)
+
+/-- `VaCursor m p bo oo`: the `overflow_arg_area` pointer `p` read from a
+`va_list` is at offset `oo` of block `bo`. A pointer the environment
+wrote as an address (`Mem.IntToPtr`) may be ambiguous, one past the end
+of a block `b₁` and the start of `b₂` (an overflow area used up, and an
+object after it). It is then either reading, `b₁` at its size or `b₂` at
+0; the slot read (`Mem.vaSlots`) names the overflow area and so decides
+which, and `va_arg` from the overflow area reads only at `b₂`, as an
+access does (`Mem.Resolve`). -/
+inductive VaCursor (m : Mem) (p : Ptr) : BlockId → Nat → Prop
+  | blk {b o} : m.norm p = .blk b o → VaCursor m p b o
+  | ambLo {b₁ b₂ i} : m.norm p = .amb b₁ b₂ i → VaCursor m p b₁ (m.blockSize b₁)
+  | ambHi {b₁ b₂ i} : m.norm p = .amb b₁ b₂ i → VaCursor m p b₂ 0
 
 /-- The `va_list` structure that `p` points to, read: the object `b` and
 the offset of the structure, which must be a live object, in bounds and
@@ -229,6 +243,28 @@ def isCharPtr : CType → Bool
       q == {}
   | _ => false
 
+mutual
+/-- The type names an enumerated type, at any depth (through pointers,
+arrays and function types). -/
+def vaNamesEnum : CType → Bool
+  | .enum _ => true
+  | .pointer q => vaNamesEnumQ q
+  | .array q _ => vaNamesEnumQ q
+  | .function f => vaNamesEnumF f
+  | _ => false
+  termination_by structural t => t
+
+def vaNamesEnumQ : QualType → Bool
+  | .mk t _ _ => vaNamesEnum t
+
+def vaNamesEnumF : FunType → Bool
+  | .mk r ps _ _ => vaNamesEnumQ r || vaNamesEnumPs ps
+
+def vaNamesEnumPs : List QualType → Bool
+  | [] => false
+  | q :: qs => vaNamesEnumQ q || vaNamesEnumPs qs
+end
+
 /-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that
 the call from unit `u` passed, when the value read is `v` (C11 7.16.1.1p2):
 `T` is compatible with `t` (across the units, `Linked.CompatTy`), or one
@@ -238,11 +274,20 @@ or one is a pointer to `void` and the other a pointer to a character type.
 C17 says "pointer to void" and "pointer to a character type", so the
 pointed-to types are unqualified (C23 allows qualified versions too).
 Otherwise the behaviour is undefined. Top-level qualifiers of `T` are not
-compared: the argument is a value, which has none. -/
+compared: the argument is a value, which has none.
+
+A model choice: two pointer types either of which names an enumerated
+type (`vaNamesEnum`) always agree. `tyCompatIn` compares enumerated
+types by their units' table indices, not by their definitions (C11
+6.2.7p1) or their compatible integer types (6.7.2.2p4), so it would make
+undefined a read that C defines (`enum E *` passed from one unit and read
+in another); the read is defined here instead, as GCC's is (a pointer
+loaded from its eightbyte). -/
 def VaArgOK (L : Linked) (u : Nat) (t : CType) (u' : Nat) (T : CType) (v : Val) : Prop :=
   L.CompatTy u u' t T ∨
   (∃ k k' x, ((t = .int k ∧ T = .int k') ∨ (t = .int k' ∧ T = .int k)) ∧ vaCorrUnsigned k = some k' ∧
     v = .int x ∧ InRange L.target k x ∧ InRange L.target k' x) ∨
-  (isVoidPtr t = true ∧ isCharPtr T = true) ∨ (isCharPtr t = true ∧ isVoidPtr T = true)
+  (isVoidPtr t = true ∧ isCharPtr T = true) ∨ (isCharPtr t = true ∧ isVoidPtr T = true) ∨
+  (∃ q q', t = .pointer q ∧ T = .pointer q' ∧ (vaNamesEnum t || vaNamesEnum T) = true)
 
 end VerifiedCC.C

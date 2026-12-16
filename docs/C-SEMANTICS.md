@@ -1403,10 +1403,11 @@ apart from its representation:
   aligned start of their area, so its offsets, and the rounding of a
   `__int128` in it, are the stack's. `fp_offset` starts at 48 (no vector
   register is used yet). Each argument's slot records the `va_list`
-  cursor (`gp_offset` and the offset of `overflow_arg_area`) at which it
-  is the next argument (`VaSlot`).
+  cursor (`gp_offset`, and `overflow_arg_area` as the overflow area and
+  an offset in it) at which it is the next argument (`VaSlot`).
 
-Only the representation is observable, and only through memory: the
+Only the representation is observable to the program and to the
+environment's operations (`EnvOp`), and only through memory: the
 program may pass `ap` to an external function such as `vprintf`
 (7.21.6.8), which reads the structure and the areas as the psABI lays
 them out, or read the structure's bytes itself. So the representation is
@@ -1424,7 +1425,9 @@ upper half of a register holding a 4-byte argument is indeterminate
 (§3.2.3 leaves it undefined). The ABI's `%al` (the number of vector
 registers a call uses) is not part of the trace: the event of an
 external variadic call has the promoted arguments as ABI values
-(`ToAbi`), which is what the callee may rely on.
+(`ToAbi`), which is what the callee may rely on. (A contract's
+precondition, unlike an `EnvOp`, sees the semantics' record of the slots,
+`Mem.vaSlots`, through `Mem.envView`; see *Refused or limited*.)
 
 **Entry** (`CallStep.internalVa`). A call to a variadic definition of
 the units is as `internal` (`CallStep.internal` and `internalVol` ask a
@@ -1446,8 +1449,10 @@ activation has none.
 
 * `va_start(ap, parmN)` (7.16.1.4; `Red.vaStart`) writes the
   structure as the psABI's prologue does (`vaListBytes`): the initial
-  offsets, `overflow_arg_area` at the start of `O`, `reg_save_area` at
-  `R`. The structure must be a live writable object, in bounds and
+  offsets, `overflow_arg_area` in `O` just past the named parameters'
+  stack bytes (the start of `O` unless the named parameters take more
+  than the six registers: with seven named `long`s, `O + 8`,
+  `vaListBytes_frame`), `reg_save_area` at `R`. The structure must be a live writable object, in bounds and
   aligned (as for a store). Outside a variadic function, there is no
   step (undefined, `va_start_nonvariadic_no_step`: there is no rightmost
   parameter before the `, ...`, 7.16.1.4p4); the frontend rejects it
@@ -1468,7 +1473,15 @@ activation has none.
     is not the `va_list`'s. A one-eightbyte `T` read from the registers
     while the next argument, a `__int128`, is in the overflow area would
     read a later argument (`va_arg_out_of_order_no_step`; GCC returns
-    that argument); in order, both are read (`va_arg_in_order`);
+    that argument); in order, both are read (`va_arg_in_order`). The
+    cursor's `overflow_arg_area` is read as a pointer (`VaCursor`); one
+    the environment wrote as an address may be ambiguous, one past the
+    end of the overflow area and the start of an object after it alike
+    (`Mem.IntToPtr`), and is then taken as the one the slot names: after
+    a helper took the last overflow argument through a `va_list *`, the
+    caller still reads a register argument
+    (`va_arg_after_ambiguous_ovf`), and a read from the overflow area
+    reads at the later object's start, as an access does (`Mem.Resolve`);
   * `T` does not agree with the argument's promoted type `t`
     (`VaArgOK`, 7.16.1.1p2): `T` must be compatible with `t` (across the
     units, `Linked.CompatTy`; `int` and `long` are not,
@@ -1496,7 +1509,8 @@ activation has none.
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs a `va_list` in
   `src` and copies its 24 bytes into `dest`: the structure holds no
   pointer to itself, so a copy of its bytes is a copy of its state
-  (`va_copy_same`, `va_copy_reads`).
+  (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
+  source as it was (`va_copy_independent`).
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
@@ -1525,7 +1539,15 @@ undefined or indeterminate, as GCC does on x86-64):
   caller's structure, and GCC's caller sees the structure as the callee
   left it: the semantics does the same (the callee's `va_arg`s are
   writes to the caller's object), and the caller's later `va_arg`
-  continues where the callee stopped.
+  continues where the callee stopped;
+* `va_arg` at a pointer type of an argument of a pointer type, either
+  naming an enumerated type at any depth, agrees whatever the
+  pointed-to types (`VaArgOK`, `ok_enum_ptr`): the semantics compares
+  enumerated types by their units' table indices (`tyCompatIn`), not by
+  their definitions (6.2.7p1) or their compatible integer types
+  (6.7.2.2p4), so the check would make undefined a read that C defines,
+  such as `enum E *` passed from one unit and read in another. The read
+  is a load of the pointer from its eightbyte, as GCC's is.
 
 **Refused or limited** for now:
 
@@ -1535,7 +1557,10 @@ undefined or indeterminate, as GCC does on x86-64):
   structures for their arguments. A call to a variadic definition of
   the units with a floating argument, named or variadic, is outside the
   domain, not undefined (`VaCallOut`, excluded from `Step.callUB` as
-  `FltCallOut` is; `call_va_double_out`): the callee may never read it;
+  `FltCallOut` is; `call_va_double_out`): the callee may never read it.
+  An argument that is the missing value of a function that ran off its
+  end (6.9.1p12) keeps the call undefined, whatever its type
+  (`call_va_missing_not_out`);
 * a 16-byte `va_arg` from an `overflow_arg_area` that does not point into
   a block aligned to 16 (written into the structure by other means):
   the rounding is of the address, which the semantics only knows for the
@@ -1546,7 +1571,11 @@ undefined or indeterminate, as GCC does on x86-64):
   ABI's `%al` and stack layout to be part of the event);
 * the record of the slots (`Mem.vaSlots`) is the semantics', not
   memory's: the environment's view (`Mem.envView`) keeps it, and the
-  environment's writes to an area do not change it.
+  environment's writes to an area do not change it. No `EnvOp` reads it,
+  but a contract's precondition (`Contract.pre`) is given the view, so
+  a contract could tell apart two `va_list`s with the same bytes by the
+  promoted types or units recorded. There is no contract for a function
+  taking a `va_list` (`vprintf`) yet; one should read only the bytes.
 
 **The compiler** does not cover variadic functions yet: the intake
 refuses variadic definitions (`Slice.checkFunType`, `slice.function`;

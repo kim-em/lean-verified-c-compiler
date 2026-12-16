@@ -593,7 +593,7 @@ format has no rule). -/
   eightbytes, the value is read at `reg_save_area + gp_offset`, and
   `gp_offset` goes up by `8 w`. The slot read must hold the next
   argument in the call's order (`Mem.vaSlots`: an argument whose cursor is
-  the `va_list`'s `gp_offset` and `overflow_arg_area`): reading past the
+  the `va_list`'s `gp_offset` and `overflow_arg_area`, `VaCursor`): reading past the
   last argument is undefined (7.16.1.1p2: "if there is no actual next
   argument"), and so is reading a later one, as a one-eightbyte `T` can
   in a register while the next argument, a 16-byte one, is on the stack
@@ -605,9 +605,9 @@ format has no rule). -/
   `va_start` or `va_copy`, 7.16.1.3p2). -/
   | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
-      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd → m₁.norm ovf = .blk bo oo →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd → VaCursor m₁ ovf bo oo →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
-      m₂.vaSlots bq oq = some (u, t, gp, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
+      m₂.vaSlots bq oq = some (u, t, gp, bo, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
       m₂.blocks b = some blk → blk.isWritable →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
@@ -622,11 +622,11 @@ format has no rule). -/
   | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo o' bq oq m₂ v u t blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
-      m₁.norm ovf = .blk bo oo →
+      VaCursor m₁ ovf bo oo →
       (w = 2 → ∃ blo, m₁.blocks bo = some blo ∧ 16 ∣ blo.align) →
       o' = (if w = 2 then roundUp16 oo else oo) →
       m₁.Load c 8 (.blk bo o') bq oq m₂ v →
-      m₂.vaSlots bq oq = some (u, t, gp, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
+      m₂.vaSlots bq oq = some (u, t, gp, bo, oo) → VaArgOK X.L u t X.act.unit ty.ty v →
       m₂.blocks b = some blk → blk.isWritable →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
