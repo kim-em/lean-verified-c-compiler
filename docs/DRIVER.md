@@ -315,11 +315,7 @@ matches both, as `reasons? above`), are an interface: scripts may match
 them. An id
 keeps its spelling, and its meaning, from one release to the next; a new
 reason gets a new id rather than reusing one, and an id that goes away is
-not reused. The one rename so far (milestone 4: `slice1.*`, `bounds1.*`
-and `names1.*` to `slice.*`, `bounds.*` and `names.*`, and "outside the
-first slice" to "outside the slice") is accepted in both spellings by
-this repository's harnesses for one milestone, so that they can still run
-against an older lean-cc.
+not reused.
 
 **The link and the linked-image check.** A link that includes C
 compiled in the same invocation is checked, and the check must pass,

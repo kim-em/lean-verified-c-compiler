@@ -79,7 +79,7 @@ def run_exe(exe, timeout, meta):
 # (`harness.slice_check`'s `exempt`), and lean-cc's compile of it fails
 # with that rejection alone (`expected_rejection`), which `run` reports
 # as an expected rejection, not a failure.
-BOUND_EXEMPT = ("bounds.params", "bounds1.params")  # the old spelling too, for one milestone
+BOUND_EXEMPT = ("bounds.params",)
 
 
 def expected_rejection(err):

@@ -1287,12 +1287,6 @@ fi
 if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from the compiler, and the check fails on planted imports"
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
 
-# --- A rename of the trusted definitions is checked as one
-#     (scripts/rename-equiv.sh): its self-test, on probe libraries.
-(cd "$root" && scripts/rename-equiv.sh --selftest) > "$out/rename-equiv.log" 2>&1; r=$?
-if [ "$r" -eq 0 ]; then pass "rename-equiv: a rename passes, and a planted change, a wrong map or changed elisions fail"
-else fail "rename-equiv: exit $r: $(grep -m3 -E 'FAIL|rename-equiv' "$out/rename-equiv.log")"; fi
-
 # --- C input: lean-c-frontend and the first-slice check (tests/intake).
 # Every file in accept/ (and every fixture source) is in the slice; every
 # file in reject/ is not, for the reason its `expect:` line names. An

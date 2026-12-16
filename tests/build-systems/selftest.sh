@@ -202,12 +202,10 @@ inv cfgfe; fake_rec "$I" 1 "lean-cc: conftest.c: rejected by lean-c-frontend\n"
 configure_ok "cfgfe" "$I"; expect fail "configure_ok: a probe's frontend rejection without its error fails"
 inv spaces; fake_rec "$I" 1 "/a b/y.c:3:4: error: a switch statement [slice.stmt]\nlean-cc: /a b/y.c: outside the slice (1 reason above)\n"
 clean_failure "spaces" "$I" 2; expect pass "clean_failure: a rejection of a source whose path has a space is recognised"
-# An older lean-cc's spelling, accepted for one milestone (docs/DRIVER.md,
-# *Stable ids*); a misspelt prefix is no intake rejection.
+# A misspelt prefix, or the spelling before the milestone-4 rename
+# ([slice1.*], "outside the first slice"), is no intake rejection.
 inv oldspell; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slice1.stmt]\nlean-cc: y.c: outside the first slice (1 reason above)\n"
-clean_failure "oldspell" "$I" 2; expect pass "clean_failure: a rejection in the old spelling ([slice1.*], outside the first slice) is recognised"
-inv oldspell2; fake_rec "$I" 1 "y.c:3:4: error: two reasons [bounds1.params]\ny.c:4:4: error: and [names1.symbol]\nlean-cc: y.c: outside the first slice (2 reasons above)\n"
-clean_failure "oldspell2" "$I" 2; expect pass "clean_failure: the old spelling with two reasons ([bounds1.*], [names1.*]) is recognised"
+clean_failure "oldspell" "$I" 2; expect fail "clean_failure: a rejection in the old spelling ([slice1.*], outside the first slice) fails"
 inv badspell; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slicex.stmt]\nlean-cc: y.c: outside the slice (1 reason above)\n"
 clean_failure "badspell" "$I" 2; expect fail "clean_failure: a rejection whose reason has another prefix ([slicex.*]) fails"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null
