@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.LinkTests
 import VerifiedCCSpec.Target.X64.Obj
+import VerifiedCC.Proof.Emit.Bytes
 
 /-!
 # Regression tests of the volatile accesses of the open target semantics
@@ -31,6 +32,21 @@ volatile, part (b)*).
 * `own_vols`, `linked_vol_table`: a component's entries at symbols'
   labels and at labels of no instruction of its own are dropped, and a
   concrete link's table tags the instruction at its label;
+* `linked_vol_load_accesses`, `linked_vol_load_step`: Kraken's step of
+  that tagged load, `mov rax, [rip + counter]`, makes no data access or
+  exactly the read of `counter`'s eight bytes (its fetch is not one), and
+  the open process steps by `Step.vol` with the event of that read and
+  the bytes' value;
+* `untagged_vol_load_stuck`: the same load linked without its table
+  entry, with `counter`'s bytes a volatile range, has no step at all;
+* `linked_vol_load_denied_outA`, `linked_vol_load_denied`: with a byte of
+  `counter` unmapped, that tagged load's only outcome is the refused read,
+  with no access listed, and the open process's only step is to `failHw`,
+  with no event;
+* `linked_vol_store_step`: a linked, tagged store, `mov [rip + counter],
+  rax`, run through Kraken, steps by `Step.vol` with the event of a write
+  of eight bytes at `counter` whose value is `rax`, and leaves `rax`'s
+  bytes, little-endian, where other bytes were;
 * `table_no_silent_step`: an instruction of the table never steps
   silently to a running state;
 * `vol_needs_entry`: a volatile event needs an entry of the table, an
@@ -317,9 +333,9 @@ theorem vols_fit_placed :
       volsFit (vfL 8 (some (false, .data))) vfF = false ∧
       volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("z", .elems 4), ("v", .elems 4)] } = true ∧
       volsFit (vfL 16 (some (true, .data))) { vfF with vols := [("z", .elems 4), ("v", .elems 4)] } = false ∧
-      volsFit (vfL 16 (some (true, .data))) { vfF with objAligns := [("z", 4), ("v", 4)] } = false ∧
-      volsFit (vfL 16 (some (true, .data))) { vfF with objs := [("v", 4, 4)], objAligns := [("v", 4)] } = false ∧
-      volsFit (vfL 12 (some (true, .data))) { vfF with objAligns := [("z", 4), ("v", 4)] } = true := by
+      volsFit (vfL 16 (some (true, .data))) { vfF with objAligns := [("z", 4, 4), ("v", 4, 4)] } = false ∧
+      volsFit (vfL 16 (some (true, .data))) { vfF with objs := [("v", 4, 4)], objAligns := [("v", 4, 4)] } = false ∧
+      volsFit (vfL 12 (some (true, .data))) { vfF with objAligns := [("z", 4, 4), ("v", 4, 4)] } = true := by
   decide +kernel
 
 /-- **Complete volatile objects and declarations of no size** (Codex's
@@ -329,14 +345,19 @@ clear of `v`, an array of unknown length that no declaration completes
 and that is not volatile (`F.objAligns`, at its symbol's size, 4 bytes
 at offset 12), and a declaration of no size whose symbol has size zero
 (`z` in `vfL 0`) fails it, beside a volatile object of either kind: the
-symbol table does not give its extent. -/
+symbol table does not give its extent; so does one whose symbol's size
+is not a whole number of its elements (`z` of 2 bytes with `int`
+elements, a declaration `int z[];` of no definition, Codex's seventh review; with 2-byte
+elements it passes). -/
 theorem vols_fit_complete :
-    volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("v", 4)] } = true ∧
-      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 12)], objs := [("w", 12, 4)], objAligns := [("v", 4)] } = false ∧
-      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4)] } = true ∧
-      volsFit (vfL 0 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4)] } = false ∧
-      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("v", .elems 4)], objAligns := [("z", 4)] } = true ∧
-      volsFit (vfL 0 (some (true, .data))) { vfF with vols := [("v", .elems 4)], objAligns := [("z", 4)] } = false := by
+    volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("v", 4, 4)] } = true ∧
+      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 12)], objs := [("w", 12, 4)], objAligns := [("v", 4, 4)] } = false ∧
+      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4, 4)] } = true ∧
+      volsFit (vfL 0 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4, 4)] } = false ∧
+      volsFit (vfL 4 (some (true, .data))) { vfF with vols := [("v", .elems 4)], objAligns := [("z", 4, 4)] } = true ∧
+      volsFit (vfL 0 (some (true, .data))) { vfF with vols := [("v", .elems 4)], objAligns := [("z", 4, 4)] } = false ∧
+      volsFit (vfL 2 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4, 2)] } = true ∧
+      volsFit (vfL 2 (some (true, .data))) { vfF with vols := [("w", .size 4)], objs := [("w", 4, 4)], objAligns := [("z", 4, 4)] } = false := by
   decide +kernel
 
 /-- The link's table is our components' (a foreign component's entries
@@ -452,5 +473,451 @@ theorem iface_vols :
     (ifaceOf volUnits ["t0", "t1"]).vols =
       [("r", .size 4), ("t0.a", .size 8), ("ext", .size 12), ("ext2", .elems 4)] := by
   decide +kernel
+
+
+/-- Kraken's access check of `n` bytes at `a`, when they do not wrap: the
+single span `[a, a + n)` (as `TargetTests.require_access_eq`). -/
+theorem require_access_eq' {acc : Std.Rco Kraken.AddressBound → (Unit → Kraken.Effects MachineData) → Kraken.Effects MachineData}
+    (a : BitVec 64) (n : UInt64) (ok : Unit → Kraken.Effects MachineData) (hA : a.toNat + n.toNat ≤ 2 ^ 64) :
+    Kraken.require_access acc a n ok =
+      acc ⟨a.toFin.castSucc, ⟨a.toNat + n.toNat, by simp only [UInt64.size]; omega⟩⟩ ok := by
+  unfold Kraken.require_access
+  rw [dite_eq_left (by simpa [UInt64.size] using hA)]; rfl
+
+/-- The linked load of `volLink`: the directives at `.Lv0` (`0x401005`),
+the address of `counter` and the code's hull. -/
+theorem vol_link_load_facts :
+    (match volLink with
+      | .ok L => decide ((LinkTests.dirsAt L.exe (Int64.ofNat 0x401005)).map (·.directive) =
+            [.label ".Lv0", .instr LinkTests.loadI]) &&
+          (LinkTests.dirsAt L.exe (Int64.ofNat 0x401005)).map (·.size) == [0, 7] &&
+          L.addr "counter" == some (Int64.ofNat 0x403000) &&
+          L.hull .text == (0x401000, 0x401020)
+      | .error _ => false) = true := by
+  decide +kernel
+
+theorem vol_link_load_at (L : Link.Linked) (hL : volLink = .ok L) :
+    L.exe.directivesAtAddress (Int64.ofNat 0x401005) = [⟨.label ".Lv0", 0⟩, ⟨.instr LinkTests.loadI, 7⟩] ∧
+      L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧ L.hull .text = (0x401000, 0x401020) := by
+  have h := vol_link_load_facts
+  rw [hL] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨hd, hn⟩, ha⟩, hh⟩ := h
+  refine ⟨?_, (L.addr_eq _).trans ha, hh⟩
+  rw [LinkTests.dirsAt_eq, LinkTests.sized_eta (LinkTests.dirsAt L.exe _), hd, hn]; rfl
+
+/-- The address the load reads: `rip + (counter - .)`, with `rip` after
+the instruction, is `counter`'s. -/
+theorem vol_load_addr :
+    BitVec.zeroExtend 64 (BitVec.ofInt Width.W64.bits
+        ((Int64.ofNat 0x401005 + Int64.ofNat 0 + Int64.ofNat 7).toInt + 0 +
+          (Int64.ofNat 0x403000 - (Int64.ofNat 0x401005 + Int64.ofNat 0 + Int64.ofNat 7)).toInt)) =
+      BitVec.ofNat 64 0x403000 := by
+  decide
+
+/-- **Kraken runs the linked, tagged load** (Codex's sixth review of PR
+#142): the instruction at `.Lv0` (`0x401005`) of `volLink`, `mov rax,
+[rip + counter]`, makes on every outcome either no data access (its
+fetch refused) or exactly one, the read of the eight bytes of `counter`
+at `0x403000`. The fetch is not a data access. -/
+theorem linked_vol_load_accesses (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L)
+    (s : MachineState) (hpc : s.pc = Int64.ofNat 0x401005) :
+    ∀ o accs, OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done) o accs →
+      accs = [] ∨ accs = [.read (sp 0x403000 0x403008)] := by
+  obtain ⟨hat, hl, -⟩ := vol_link_load_at L hL
+  intro o accs ho
+  simp only [image, Link.Linked.toImage] at ho
+  unfold Executable.step at ho
+  rw [hpc, hat] at ho
+  simp only [Directives.interp, Directive.interp, Instr.interp, LinkTests.loadI] at ho
+  cases ho with
+  | execBad _ => exact .inl rfl
+  | execOk _ h =>
+    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp,
+      ConstExpr.interp!, Kraken.Labels.label!_of_label? hl] at h
+    rw [vol_load_addr, require_access_eq' _ _ _ (by decide)] at h
+    cases h with
+    | readBad _ => exact .inl rfl
+    | readOk _ h =>
+      refine .inr ?_
+      revert h
+      cases Mem.loadInt s.data.dmem (4206592#64) Width.W64.bytes <;> intro h <;>
+        simp only [MachineData.set] at h <;> cases h <;> rfl
+
+/-- **The linked, tagged load is a volatile event** (Codex's sixth review
+of PR #142): run from `.Lv0` with `counter`'s eight bytes mapped, the
+open process of `volLink` steps by `Step.vol`, with the event of a read
+of eight bytes at `0x403000` whose value is those bytes, little-endian,
+before the step. -/
+theorem linked_vol_load_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L)
+    (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x401005)
+    (hni : ¬ Intercepted (image L st F) ctl s.pc) (hm : X64.SpanMapped s.data.dmem (sp 0x403000 0x403008))
+    {i : Int} (hi : Mem.loadInt s.data.dmem (BitVec.ofNat 64 0x403000) 8 = some i)
+    {n : Nat} (hn : loadLE s.data.dmem 0x403000 8 = some n) :
+    ∃ s', Step (image L st F) (.run s ctl h) (some (.vol false 0x403000 (.mk 64 (BitVec.ofNat 64 n)))) (.run s' ctl h) := by
+  obtain ⟨hat, hl, hh⟩ := vol_link_load_at L hL
+  have he : (image L st F).base.exe = L.exe := rfl
+  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hf : X64.Fetch (image L st F).base s.pc := by
+    rw [hpc]
+    refine ⟨⟨⟨.instr LinkTests.loadI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
+    · rw [he, hat]; simp
+    · exact ⟨LinkTests.loadI, rfl⟩
+    · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · cases hi
+      · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · intro _ _ _ _; rfl
+      · exact absurd rfl (hn LinkTests.loadI)
+    · rw [he, hat] at hd
+      rw [hcode.1, hcode.2]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl <;> decide
+  have ho : ∃ s', OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      (.next s') [.read (sp 0x403000 0x403008)] := by
+    rw [he]
+    unfold Executable.step
+    rw [hpc, hat]
+    simp only [Directives.interp, Directive.interp, Instr.interp, LinkTests.loadI]
+    refine ⟨?s, OutA.execOk ?hx ?hk⟩
+    case hx =>
+      show X64.Image.canExec _ _
+      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      decide
+    case hk =>
+      simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp,
+        ConstExpr.interp!, Kraken.Labels.label!_of_label? hl]
+      rw [vol_load_addr, require_access_eq' _ _ _ (by decide)]
+      refine .readOk hm ?_
+      simp only [show Width.W64.bytes = 8 from rfl, hi, MachineData.set]
+      exact .done _
+  obtain ⟨s', ho⟩ := ho
+  exact ⟨s', Step.vol (k := ⟨false, 8⟩) hni hf (by rw [hpc]; exact (linked_vol_table L st F hL).1) ho ⟨rfl, rfl⟩ hn⟩
+
+/-- The same load, linked untagged (LinkTests' `fixtureL`: `unitA`, whose
+load at `0x401005` has no table entry, with `libc`): the directives at
+`0x401005`, the address of `counter`, the code's hull, and an empty
+table. -/
+theorem untagged_load_facts :
+    (LinkTests.dirsAt LinkTests.fixtureL.exe (Int64.ofNat 0x401005)).map (·.directive) = [.instr LinkTests.loadI] ∧
+      (LinkTests.dirsAt LinkTests.fixtureL.exe (Int64.ofNat 0x401005)).map (·.size) = [7] ∧
+      LinkTests.fixtureL.addr "counter" = some (Int64.ofNat 0x403000) ∧
+      LinkTests.fixtureL.hull .text = (0x401000, 0x401020) ∧ LinkTests.fixtureL.vols.isEmpty = true := by
+  decide +kernel
+
+/-- An interface whose volatile ranges are `counter`'s eight bytes. -/
+def uvF : Iface := { ext := [], entries := [], vols := [("counter", .size 8)] }
+
+/-- **Without its table entry the same load is stuck** (Codex's seventh
+review of PR #142): linked untagged, with `counter`'s eight bytes a
+volatile range of the interface, the load at `0x401005` has an outcome
+reading them (its fetch granted, the bytes mapped), and so the open
+process has no step at all from it (`unlisted_touch_no_step`): neither an
+ordinary step nor a volatile one, as the table lists nothing there. -/
+theorem untagged_vol_load_stuck (st : Link.Linked.Stack) (s : MachineState) (ctl : List Ctl) (h : Heap)
+    (hpc : s.pc = Int64.ofNat 0x401005) (hni : ¬ Intercepted (image LinkTests.fixtureL st uvF) ctl s.pc)
+    (hm : X64.SpanMapped s.data.dmem (sp 0x403000 0x403008)) :
+    ∀ l t, ¬ Step (image LinkTests.fixtureL st uvF) (.run s ctl h) l t := by
+  obtain ⟨hd, hn, ha, hh, hv⟩ := untagged_load_facts
+  have hat : LinkTests.fixtureL.exe.directivesAtAddress (Int64.ofNat 0x401005) = [⟨.instr LinkTests.loadI, 7⟩] := by
+    rw [LinkTests.dirsAt_eq, LinkTests.sized_eta (LinkTests.dirsAt LinkTests.fixtureL.exe _), hd, hn]; rfl
+  have hl : LinkTests.fixtureL.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) :=
+    (LinkTests.fixtureL.addr_eq _).trans ha
+  have ha' : (LinkTests.fixtureL.toImage st).addr "counter" = some (Int64.ofNat 0x403000) := by
+    rw [X64.Image.addr]; exact hl
+  have he : (image LinkTests.fixtureL st uvF).base.exe = LinkTests.fixtureL.exe := rfl
+  have hcode : (image LinkTests.fixtureL st uvF).base.codeLo = 0x401000 ∧
+      (image LinkTests.fixtureL st uvF).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hvol : (image LinkTests.fixtureL st uvF).vol s.pc = none := by
+    simp only [image, List.isEmpty_iff.mp hv, List.find?_nil, Option.map_none]
+  have ho : ∃ o, OutA ((image LinkTests.fixtureL st uvF).base.perms s.data.dmem)
+      (Executable.step (image LinkTests.fixtureL st uvF).base.exe s .done) o [.read (sp 0x403000 0x403008)] := by
+    rw [he]
+    unfold Executable.step
+    rw [hpc, hat]
+    simp only [Directives.interp, Directive.interp, Instr.interp, LinkTests.loadI]
+    have hx : ((image LinkTests.fixtureL st uvF).base.perms s.data.dmem).exec
+        (Int64.ofNat 0x401005...Int64.ofNat 0x401005 + Int64.ofNat 7) := by
+      show X64.Image.canExec _ _
+      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      decide
+    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp,
+      ConstExpr.interp!, Kraken.Labels.label!_of_label? hl]
+    rw [show BitVec.zeroExtend 64 (BitVec.ofInt Width.W64.bits
+        ((Int64.ofNat 0x401005 + Int64.ofNat 7).toInt + 0 +
+          (Int64.ofNat 0x403000 - (Int64.ofNat 0x401005 + Int64.ofNat 7)).toInt)) =
+        BitVec.ofNat 64 0x403000 by decide]
+    rw [require_access_eq' _ _ _ (by decide)]
+    cases hi : Mem.loadInt s.data.dmem (BitVec.ofNat 64 0x403000) 8 with
+    | some i =>
+      refine ⟨?o, OutA.execOk hx (.readOk hm ?k)⟩
+      case k =>
+        simp only [MachineData.set]
+        exact .done _
+    | none =>
+      refine ⟨?o₂, OutA.execOk hx (.readOk hm ?k₂)⟩
+      case k₂ => exact .nonmemLoad _ _ _ _
+  obtain ⟨o, ho⟩ := ho
+  refine unlisted_touch_no_step _ s ctl h hni hvol ho (List.mem_singleton_self _) ?_
+  refine ⟨(0x403000, 0x403008), ?_, by decide, by decide, by decide, by decide⟩
+  simp [image, volRangesOf, uvF, ha']
+
+/-- The linked, tagged load of `volLink` is fetchable at `.Lv0`. -/
+theorem linked_vol_load_fetch (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L) :
+    X64.Fetch (image L st F).base (Int64.ofNat 0x401005) := by
+  obtain ⟨hat, -, hh⟩ := vol_link_load_at L hL
+  have he : (image L st F).base.exe = L.exe := rfl
+  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  refine ⟨⟨⟨.instr LinkTests.loadI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
+  · rw [he, hat]; simp
+  · exact ⟨LinkTests.loadI, rfl⟩
+  · decide
+  · rw [he, hat] at hd
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl
+    · cases hi
+    · decide
+  · rw [he, hat] at hd
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl
+    · intro _ _ _ _; rfl
+    · exact absurd rfl (hn LinkTests.loadI)
+  · rw [he, hat] at hd
+    rw [hcode.1, hcode.2]
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+    rcases hd with rfl | rfl <;> decide
+
+/-- **A denied tagged load makes no access** (Codex's eighth review of PR
+#142): with the first byte of `counter` unmapped, every outcome of
+Kraken's step of the linked, tagged load is the refused read of its eight
+bytes, and lists no data access (the refused span is not recorded). -/
+theorem linked_vol_load_denied_outA (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L)
+    (s : MachineState) (hpc : s.pc = Int64.ofNat 0x401005) (hb : byte s.data.dmem 0x403000 = none) :
+    ∀ o accs, OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done) o accs →
+      o = .fault (.noRead (sp 0x403000 0x403008)) ∧ accs = [] := by
+  obtain ⟨hat, hl, hh⟩ := vol_link_load_at L hL
+  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  intro o accs ho
+  have he : (image L st F).base.exe = L.exe := rfl
+  rw [he] at ho
+  unfold Executable.step at ho
+  rw [hpc, hat] at ho
+  simp only [Directives.interp, Directive.interp, Instr.interp, LinkTests.loadI] at ho
+  cases ho with
+  | execBad hx =>
+    refine absurd ?_ hx
+    show X64.Image.canExec _ _
+    simp only [X64.Image.canExec, hcode.1, hcode.2]
+    decide
+  | execOk _ h =>
+    simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.load, MachineData.linear, AddrExpr.interp,
+      ConstExpr.interp!, Kraken.Labels.label!_of_label? hl] at h
+    rw [vol_load_addr, require_access_eq' _ _ _ (by decide)] at h
+    cases h with
+    | readBad _ => exact ⟨rfl, rfl⟩
+    | readOk hp _ =>
+      have := hp 0x403000 (by decide) (by decide)
+      rw [hb] at this; cases this
+
+/-- **The denied tagged load faults with no volatile event** (Codex's
+eighth review of PR #142): with the first byte of `counter` unmapped and
+outside the guard, the open process of `volLink` at `.Lv0` steps to
+`failHw` with the refused read, and every step it has from there is that
+one, with no event. -/
+theorem linked_vol_load_denied (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L)
+    (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x401005)
+    (hni : ¬ Intercepted (image L st F) ctl s.pc) (hb : byte s.data.dmem 0x403000 = none)
+    (hg : ¬ (st.guardLo ≤ 0x403000 ∧ 0x403000 < st.stackLo)) :
+    Step (image L st F) (.run s ctl h) none (.failHw s (.noRead (sp 0x403000 0x403008))) ∧
+      ∀ e t, Step (image L st F) (.run s ctl h) e t → e = none ∧ t = .failHw s (.noRead (sp 0x403000 0x403008)) := by
+  have hout := linked_vol_load_denied_outA L st F hL s hpc hb
+  have hf : X64.Fetch (image L st F).base s.pc := hpc ▸ linked_vol_load_fetch L st F hL
+  have hfo : FaultOk (image L st F) s :=
+    ⟨(fun o accs ho a ha _ => by rw [(hout o accs ho).2] at ha; cases ha),
+      .inr fun o accs ho => (hout o accs ho).2⟩
+  have hng : ¬ X64.GuardFault (image L st F).base s.data.dmem (.noRead (sp 0x403000 0x403008)) := by
+    rintro ⟨a, h1, h2, h3, h4, h5, h6⟩
+    have h1' : 0x403000 ≤ a := by simpa [sp] using h1
+    have ha : a = 0x403000 := by
+      rcases Nat.lt_or_ge 0x403000 a with hlt | hge
+      · have := h4 0x403000 (by simp [sp]) hlt
+        rw [hb] at this; cases this
+      · omega
+    subst ha
+    exact hg ⟨h5, h6⟩
+  have hO : Out ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      (.fault (.noRead (sp 0x403000 0x403008))) := by
+    -- An outcome exists (`Out.exists`, or from the tree); here, its accesses list.
+    obtain ⟨o, accs, ho⟩ : ∃ o accs, OutA ((image L st F).base.perms s.data.dmem)
+        (Executable.step (image L st F).base.exe s .done) o accs := by
+      obtain ⟨o, ho⟩ := Out.exists ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      obtain ⟨accs, ho'⟩ := ho.outA
+      exact ⟨o, accs, ho'⟩
+    have := (hout o accs ho).1
+    subst this
+    exact ho.out
+  refine ⟨.hwFault hni hf hfo hO (fun hgs => hng hgs.1) (by simp), fun e t hs => ?_⟩
+  cases hs with
+  | exec _ _ _ ho' =>
+    obtain ⟨accs, ho'⟩ := ho'.outA
+    cases (hout _ _ ho').1
+  | vol _ _ _ ho' => cases (hout _ _ ho').2
+  | guard _ _ _ ho' hgf => obtain ⟨accs, ho'⟩ := ho'.outA; cases (hout _ _ ho').1; exact absurd hgf hng
+  | trap _ _ _ ho' => obtain ⟨accs, ho'⟩ := ho'.outA; cases (hout _ _ ho').1
+  | hwFault _ _ _ ho' =>
+    obtain ⟨accs, ho'⟩ := ho'.outA
+    cases (hout _ _ ho').1
+    exact ⟨rfl, rfl⟩
+  | unimpl _ _ _ ho' => obtain ⟨accs, ho'⟩ := ho'.outA; cases (hout _ _ ho').1
+  | extCall h1 _ h3 => exact absurd (Or.inl ⟨_, _, h1, h3⟩) hni
+  | retOut h1 => exact absurd (Or.inr ⟨_, _, _, _, rfl, h1⟩) hni
+
+/-- `mov [rip + counter], rax`: the store of the store fixture. -/
+def storeI : Instr := .regular .W64 .W64 (.mov (.mem
+    { base := some .rip, idx := none, disp := .sub (.label "counter") .after_current_instruction, seg := none })
+    (.reg (.low .rax .W64))) false
+
+/-- LinkTests' unit with the load replaced by `storeI`, tagged `.Ls0`, a
+write of eight bytes. -/
+def volStoreText : Link.Piece where
+  foreign := false
+  kind := .text
+  base := 0x401000
+  dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.label ".Ls0", 0⟩, ⟨.instr storeI, 7⟩,
+    ⟨.instr LinkTests.retI, 1⟩]
+
+def volStoreUnit : Link.Component :=
+  { LinkTests.unitA with pieces := volStoreText :: LinkTests.unitA.pieces.tail, vols := [(".Ls0", ⟨true, 8⟩)] }
+
+def volStoreLink : Except (List Link.LinkError) Link.Linked :=
+  Link.link [volStoreUnit, LinkTests.libc] LinkTests.envRetL
+
+/-- The store fixture's link: the directives at `.Ls0` (`0x401005`), the
+address of `counter`, the hulls of the code and the read-only data, and
+the table. -/
+theorem vol_store_facts :
+    (match volStoreLink with
+      | .ok L => decide ((LinkTests.dirsAt L.exe (Int64.ofNat 0x401005)).map (·.directive) =
+            [.label ".Ls0", .instr storeI]) &&
+          (LinkTests.dirsAt L.exe (Int64.ofNat 0x401005)).map (·.size) == [0, 7] &&
+          L.addr "counter" == some (Int64.ofNat 0x403000) &&
+          L.hull .text == (0x401000, 0x401020) &&
+          L.hull .rodata == (0x402000, 0x402003) &&
+          L.vols == [(".Ls0", ⟨true, 8⟩)] && L.addr ".Ls0" == some (Int64.ofNat 0x401005)
+      | .error _ => false) = true := by
+  decide +kernel
+
+theorem vol_store_at (L : Link.Linked) (hL : volStoreLink = .ok L) :
+    L.exe.directivesAtAddress (Int64.ofNat 0x401005) = [⟨.label ".Ls0", 0⟩, ⟨.instr storeI, 7⟩] ∧
+      L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧ L.hull .text = (0x401000, 0x401020) ∧
+      L.hull .rodata = (0x402000, 0x402003) ∧ L.vols = [(".Ls0", ⟨true, 8⟩)] ∧
+      L.addr ".Ls0" = some (Int64.ofNat 0x401005) := by
+  have h := vol_store_facts
+  rw [hL] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨hd, hn⟩, ha⟩, hh⟩, hr⟩, hv⟩, hla⟩ := h
+  refine ⟨?_, (L.addr_eq _).trans ha, hh, hr, hv, hla⟩
+  rw [LinkTests.dirsAt_eq, LinkTests.sized_eta (LinkTests.dirsAt L.exe _), hd, hn]; rfl
+
+/-- The successor of the store: `counter`'s eight bytes are `rax`'s. -/
+def storeNext (s : MachineState) : MachineState :=
+  let v := (s.data.regs.get (Reg.low Reg64.rax Width.W64)).toInt
+  { data := { s.data with dmem := Mem.storeInt s.data.dmem (BitVec.ofNat 64 0x403000) 8 v },
+    pc := Int64.ofNat 0x401005 + Int64.ofNat 0 + Int64.ofNat 7 }
+
+/-- **Kraken runs the linked, tagged store** (Codex's eighth review of PR
+#142): `mov [rip + counter], rax` at `.Ls0` (`0x401005`) of
+`volStoreLink`, a write of eight bytes in the table, with `rax`
+`0x1122334455667788` and `counter`'s eight bytes mapped, writable and
+zero before the step. The open process steps by `Step.vol` with the event
+of a write of eight bytes at `0x403000` whose value is `rax`, and the
+successor's bytes at `counter` are `rax`'s, little-endian, none of them
+the zero that was there. -/
+theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volStoreLink = .ok L)
+    (s : MachineState) (ctl : List Ctl) (h : Heap) (hpc : s.pc = Int64.ofNat 0x401005)
+    (hni : ¬ Intercepted (image L st F) ctl s.pc)
+    (hrax : s.data.regs.get (Reg.low Reg64.rax Width.W64) = 0x1122334455667788#64)
+    (hm0 : ∀ a, 0x403000 ≤ a → a < 0x403008 → byte s.data.dmem a = some 0) :
+    ∃ s', Step (image L st F) (.run s ctl h) (some (.vol true 0x403000 (.mk 64 0x1122334455667788#64)))
+        (.run s' ctl h) ∧
+      (List.range 8).map (fun i => byte s'.data.dmem (0x403000 + i)) =
+        [some 0x88, some 0x77, some 0x66, some 0x55, some 0x44, some 0x33, some 0x22, some 0x11] := by
+  obtain ⟨hat, hl, hh, hr, hv, hla⟩ := vol_store_at L hL
+  have he : (image L st F).base.exe = L.exe := rfl
+  have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
+    constructor <;> simp [image, Link.Linked.toImage, hh]
+  have hf : X64.Fetch (image L st F).base s.pc := by
+    rw [hpc]
+    refine ⟨⟨⟨.instr storeI, 7⟩, ?_, ?_, ?_⟩, fun d hd i hi => ?_, fun d hd hn => ?_, fun d hd => ?_⟩
+    · rw [he, hat]; simp
+    · exact ⟨storeI, rfl⟩
+    · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · cases hi
+      · decide
+    · rw [he, hat] at hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl
+      · intro _ _ _ _; rfl
+      · exact absurd rfl (hn storeI)
+    · rw [he, hat] at hd
+      rw [hcode.1, hcode.2]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl <;> decide
+  have hk : (image L st F).vol s.pc = some ⟨true, 8⟩ := by
+    have ha' : (L.toImage st).addr ".Ls0" = some (Int64.ofNat 0x401005) := by
+      rw [X64.Image.addr]; exact (L.addr_eq _).trans hla
+    simp [image, hv, ha', hpc]
+  have hrb : Proof.Emit.readBytes (byte s.data.dmem) 0x403000 8 = some (List.replicate 8 0) := by
+    unfold Proof.Emit.readBytes
+    simp (disch := decide) only [List.range, List.range.loop, List.mapM_cons, List.mapM_nil, hm0]
+    rfl
+  have hw : ((image L st F).base.perms s.data.dmem).write (sp 0x403000 0x403008) := by
+    refine ⟨fun a h1 h2 => by rw [hm0 a h1 h2]; rfl, fun a h1 h2 ⟨r, hr', hr1, hr2⟩ => ?_⟩
+    simp only [image, Link.Linked.toImage, hh, hr] at hr'
+    split at hr'
+    · cases hr'
+    · simp only [List.mem_singleton] at hr'
+      subst hr'
+      simp [sp] at h1 h2 hr1 hr2
+      omega
+  have ho : OutA ((image L st F).base.perms s.data.dmem) (Executable.step (image L st F).base.exe s .done)
+      (.next (storeNext s)) [.write (sp 0x403000 0x403008)] := by
+    rw [he]
+    unfold Executable.step
+    rw [hpc, hat]
+    simp only [Directives.interp, Directive.interp, Instr.interp, storeI, Operation.interp, Operand.interp,
+      RegOrMem.interp, MachineData.set, MachineData.store, MachineData.linear, AddrExpr.interp,
+      ConstExpr.interp!, Kraken.Labels.label!_of_label? hl]
+    refine OutA.execOk ?_ ?_
+    · show X64.Image.canExec _ _
+      simp only [X64.Image.canExec, hcode.1, hcode.2]
+      decide
+    rw [vol_load_addr, require_access_eq' _ _ _ (by decide)]
+    refine .writeOk hw ?_
+    simp only [show Width.W64.bytes = 8 from rfl, Proof.Emit.loadInt_some hrb]
+    exact .done _
+  have hbytes : ∀ a, 0x403000 ≤ a → a < 0x403008 → byte (storeNext s).data.dmem a =
+      (Proof.Emit.bytesOf 0x1122334455667788#64)[a - 0x403000]? := by
+    intro a h1 h2
+    simp only [storeNext, hrax]
+    rw [Proof.Emit.byte_storeInt8 _ 0x403000 _ (by decide) a, ite_eq_left_of_eq_true _ _ (eq_true ⟨h1, h2⟩)]
+  have hn : loadLE (storeNext s).data.dmem 0x403000 8 = some 0x1122334455667788 := by
+    simp (disch := decide) only [loadLE, hbytes]
+    decide
+  refine ⟨storeNext s, Step.vol (k := ⟨true, 8⟩) hni hf hk ho ⟨rfl, rfl⟩ hn, ?_⟩
+  simp (disch := decide) only [List.range, List.range.loop, List.map_cons, List.map_nil, hbytes]
+  decide
 
 end VerifiedCC.Target.OpenVolTests

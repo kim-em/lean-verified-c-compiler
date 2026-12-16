@@ -1506,11 +1506,23 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
 Accessing a volatile object through a non-volatile lvalue is undefined
 (6.7.3p6); the semantics defines it as an ordinary access of the
 object's bytes, which hold the last value stored, a refinement of C.
+The target semantics (docs/TARGET-SEMANTICS.md, *Volatile accesses*)
+gives such an access, an untagged instruction touching a volatile
+range, no step, so before volatile objects are lowered the source must
+make it undefined, and so must the byte copy of a volatile object that
+`Red.memcpy` defines (`memcpy_volatile_ok`, *Builtins*), or the intake
+must keep that combination out: PR "volatile c1" adds a volatile flag to `Mem.Block`
+and a rule `RedUB.volObj` for this (Codex's seventh review of PR #142;
+the intake refuses every volatile object until then, so no accepted
+program is affected).
 Compound assignment and `++`/`--` of a volatile lvalue (a read and a
 write, so two events) have no rules yet: they are stuck, outside the
-semantics, as constructs outside the slice are. The intake does not
-accept volatile yet; the target lifting's events for these accesses and
-the intake come with the next two parts of the volatile slice.
+semantics, as constructs outside the slice are. The target's events for
+these accesses are volatile part (b) (docs/TARGET-SEMANTICS.md,
+*Volatile accesses*: `Open.Step.vol` for an instruction of the link's
+table of volatile accesses). The intake does not accept volatile yet,
+and the compiler lists no access: the intake and the lowering come with
+part (c).
 
 ## The environment (open semantics)
 

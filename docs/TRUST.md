@@ -609,12 +609,21 @@ its boundary assumes of the other code in the process:
   lies inside one foreign non-`.text` piece, disjoint from the other
   declared objects, those of no size included; a volatile object with a
   C size is disjoint from those of no size; a declaration of no size
-  whose symbol has size zero fails it beside any volatile object; it
+  whose symbol's size is zero or not a whole number of its elements
+  fails it beside any volatile object; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
-  does not check it). An image failing `declsFit`, or failing
-  `objsFit` with a foreign symbol smaller than the declared size, is
-  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. Neither
+  does not check it). An image whose foreign definitions are
+  incompatible with the units' declarations (of the other kind, smaller
+  than declared, less aligned, or overlapping another declared object)
+  is undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  placement `declsFit` also asks (a declared object in a foreign piece
+  that is not `.text`, a declared function in a foreign `.text` piece)
+  is not C17's: it is a restriction of the loader model, so an image
+  that places a compatible object elsewhere (a read-only object in an
+  executable section by a linker script, say) is rejected though its C
+  is defined, which is sound but incomplete (Codex's seventh review of
+  PR #142). Neither
   `objsFit` nor `volsFit` distinguishes a symbol whose size is missing
   (an ELF symbol with no recorded size, as for a hand-written
   definition) from one that is too small, so a failure of either is a
