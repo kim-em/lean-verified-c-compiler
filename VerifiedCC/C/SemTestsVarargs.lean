@@ -680,7 +680,7 @@ def afterReg (M : Mem) (gp : Nat) : Mem := M.setAt 0 0 ((bytesOfInt 4 gp).map .i
 /-- **`va_arg(ap, int)` reads the first argument, 5, from the register
 save area, and advances `gp_offset` by 8.** -/
 theorem va_arg_first : Red X (argR intTy ap) (apAt 8 0) (.val (.int 5) []) (afterReg (apAt 8 0) 16) :=
-  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (fun _ h => nomatch h) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) (.inl ⟨.blk rfl, rfl, (ok_compatible _)⟩)
     rfl rfl
 
@@ -690,18 +690,18 @@ theorem va_arg_first_next : VaListGet (afterReg (apAt 8 0) 16) ap 0 0 (afterReg 
 /-- **The second, a `long`, is read as `long`**, and the fourth, a
 `char *`, as `void *` (the exception), with the pointer's provenance. -/
 theorem va_arg_long : Red X (argR longTy ap) (apAt 16 0) (.val (.int 7) []) (afterReg (apAt 16 0) 24) :=
-  .vaArgReg (w := 1) rfl rfl (get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (fun _ h => nomatch h) (ptrAdd_of 16 rfl ⟨rfl, rfl⟩ (by decide))
+  .vaArgReg (w := 1) rfl rfl (get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 16 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [7, 0, 0, 0, 0, 0, 0, 0] 7 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨.blk rfl, rfl, (.inl (Linked.compatTy_none rfl))⟩) rfl rfl
 
 theorem va_arg_char_as_void : Red X (argR voidPtrTy ap) (apAt 32 0) (.val (.ptr sPtr) []) (afterReg (apAt 32 0) 40) :=
-  .vaArgReg (w := 1) rfl rfl (get_ap 32 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (fun _ h => nomatch h) (ptrAdd_of 32 rfl ⟨rfl, rfl⟩ (by decide))
+  .vaArgReg (w := 1) rfl rfl (get_ap 32 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 32 rfl ⟨rfl, rfl⟩ (by decide))
     (loadPtr_of sPtr rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)) (.inl ⟨.blk rfl, rfl, (ok_void_char _).2.1⟩) rfl rfl
 
 /-- **The signed/unsigned exception, in a step:** the `int` 5 read as
 `unsigned`. -/
 theorem va_arg_int_as_uint : Red X (argR uintTy ap) (apAt 8 0) (.val (.int 5) []) (afterReg (apAt 8 0) 16) :=
-  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (fun _ h => nomatch h) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) (.inl ⟨.blk rfl, rfl, ok_int_as_uint⟩)
     rfl rfl
 
@@ -804,7 +804,7 @@ checks (`VaEnvArea`, a refinement): the `int` 5. -/
 theorem va_arg_env_area : Red X (argR intTy ap) mEnvArea (.val (.int 5) []) (afterReg mEnvArea 16) :=
   .vaArgReg (w := 1) (u := 0) (t := intTy.ty) (bo := 0) (oo := 0) rfl rfl
     (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide)
-    (fun _ h => nomatch h) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     (.inr ⟨_, rfl, by decide⟩) rfl rfl
 
@@ -819,7 +819,7 @@ theorem va_arg_env_no_cursor : Red X (argR intTy ap) mEnvNoOvf (.val (.int 5) []
     (get_fields (bytesOfInt 4 8) 8 (.addr 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (by rw [show bytesAt mEnvNoOvf 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
       (field_of (by decide))) (by decide)
-    (fun _ h => nomatch h) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     (.inr ⟨_, rfl, by decide⟩) rfl rfl
 
@@ -918,7 +918,7 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o)) bq oq m₂ v)) ∧
       m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
   cases h with
-  | vaArgReg hw hc hg hle _ hpa hl hs =>
+  | vaArgReg hw hc hg hle hpa hl hs =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
     cases hpa
     rw [commitAdd_blk] at hl
@@ -1037,7 +1037,7 @@ theorem va_arg_in_order :
     (load_of (bytesOfInt 16 1) _ rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨rfl, (.inl (Linked.compatTy_none rfl))⟩) rfl rfl,
    .vaArgReg (w := 1) rfl rfl (get_ap 40 16 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide)) (by decide) (fun _ h => nomatch h) (ptrAdd_of 40 rfl ⟨rfl, rfl⟩ (by decide))
+      (by decide) (by decide)) (by decide) (ptrAdd_of 40 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [2, 0, 0, 0, 0, 0, 0, 0] 2 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨.blk rfl, rfl, (.inl (Linked.compatTy_none rfl))⟩) rfl rfl⟩
 
@@ -1062,7 +1062,7 @@ theorem va_arg_after_ambiguous_ovf :
   .vaArgReg (w := 1) (bo := 2) (oo := 16) rfl rfl
     (get_of (bytesOfInt 4 40) 40 (.amb 2 3 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
       (by decide) (by decide))
-    (by decide) (fun _ h => nomatch h) (ptrAdd_of (b := 1) 40 rfl ⟨rfl, rfl⟩ (by decide))
+    (by decide) (ptrAdd_of (b := 1) 40 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of (b := 1) (off := 40) (s := true) [2, 0, 0, 0, 0, 0, 0, 0] 2 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
     (.inl ⟨.ambLo rfl, rfl, (.inl (Linked.compatTy_none rfl))⟩) rfl rfl
 
@@ -1121,13 +1121,31 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
       · obtain ⟨rfl, rfl⟩ := hn hg
         exact hs.elim (· 0 rfl) (· 0 rfl)
   · cases h with
-    | vaArgReg _ _ hg _ hr => exact hr 0 (hn hg).2
+    | vaArgReg _ _ hg _ hpa => rw [(hn hg).2] at hpa; cases hpa
     | vaArgOvf _ _ hg _ hc =>
       obtain ⟨rfl, -⟩ := hn hg
       cases hc with
       | blk h => cases h
       | ambLo h => cases h
       | ambHi h => cases h
+
+/-- `ap` (0) in an object of the environment's, holding `gp_offset` 48 and
+`fp_offset` 176 and neither pointer: the `va_list` an external variadic
+function with no variadic argument started, which the psABI lets leave
+both areas out. -/
+def mEnvEmpty : Mem :=
+  (mVa.update 0 { blkOf 24 8 16 with owner := .envHeap }).setAt 0 0
+    ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
+
+/-- **`va_copy` of an environment's empty `va_list` steps**: neither
+pointer has provenance, but the structure is the environment's
+(`VaEnvArea`). -/
+theorem va_copy_env_empty : ∃ m', Red X (copyR (.blk 3 0) ap) mEnvEmpty (.val .void []) m' :=
+  ⟨_, .vaCopy (m := mEnvEmpty) (m₁ := mEnvEmpty) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by rw [show bytesAt mEnvEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
+      (by rw [show bytesAt mEnvEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
+    (.inr ⟨_, rfl, by decide⟩) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl⟩
 
 /-- **Nor has `va_copy` from it** (C11 7.16.1.2p2: `src` must have been
 initialised): neither of its pointers has provenance (`VaStarted`). -/
@@ -1136,13 +1154,19 @@ theorem va_copy_null_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (copyR (.blk 3 0
   cases h with
   | vaCopy _ hg hs =>
     cases hg with
-    | mk hR hb _ hf₂ hf₃ =>
+    | mk hR hb hd₁ hf₂ hf₃ =>
       cases hR
+      rw [getBytes_at hb, show bytesAt apNull 0 0 4 = (bytesOfInt 4 0).map .int by decide] at hd₁
       rw [getBytes_at hb, show bytesAt apNull 0 8 8 = ptrFrags (.addr 0) by decide] at hf₂
       rw [getBytes_at hb, show bytesAt apNull 0 16 8 = ptrFrags (.addr 0) by decide] at hf₃
-      obtain rfl := field_frags hf₂
-      obtain rfl := field_frags hf₃
-      exact hs.elim (· 0 rfl) (· 0 rfl)
+      obtain ⟨e₁, -⟩ := decode_ints hd₁
+      obtain ⟨e₂, rfl⟩ := field_frags_eq hf₂
+      obtain ⟨e₃, rfl⟩ := field_frags_eq hf₃
+      subst e₃; subst e₂; subst e₁
+      rcases hs with (h | h) | h
+      · exact h 0 rfl
+      · exact h 0 rfl
+      · exact notEnv_of (by decide) h
 
 /-- **`va_end` ends `ap`**: its step makes the structure indeterminate, so a
 later `va_arg` (or `va_end`) on it has no step (C11 7.16.1.3p2). -/
@@ -1186,7 +1210,7 @@ theorem va_copy_same :
       ((((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) :=
   .vaCopy (m := apAt 16 0) (m₁ := apAt 16 0) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
-    (.inl (fun _ h => nomatch h)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl
+    (.inl (.inl (fun _ h => nomatch h))) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl
 
 theorem va_copy_reads :
     ∃ b off m₁, VaListGet ((((apAt 16 0).commit (.blk 3 0) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) (.blk 3 0) b off m₁ 16
@@ -1222,7 +1246,7 @@ theorem va_copy_independent :
   ⟨.vaArgReg (w := 1) rfl rfl
     (get_of_at 3 (bytesOfInt 4 16) 16 (.blk 2 0) (.blk 1 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
       (by decide) (by decide) (by decide))
-    (by decide) (fun _ h => nomatch h) (ptrAdd_of (b := 1) 16 rfl ⟨rfl, rfl⟩ (by decide))
+    (by decide) (ptrAdd_of (b := 1) 16 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of (b := 1) (off := 16) (s := true) [7, 0, 0, 0, 0, 0, 0, 0] 7 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
       (by decide) (by decide) (by decide))
     (.inl ⟨.blk rfl, rfl, (.inl (Linked.compatTy_none rfl))⟩) rfl rfl,

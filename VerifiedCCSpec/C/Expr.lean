@@ -654,14 +654,17 @@ format has no rule). -/
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
         (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
   /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold a `va_list`
-  (`VaListGet`, `VaStarted`); its bytes are copied into the structure `dest` points
+  (`VaListGet`, with a pointer that has provenance, `VaStarted`, unless
+  the structure is the environment's, `VaEnvArea`: an external variadic
+  function with no variadic argument to pass may leave both pointers
+  unwritten, the psABI asking neither area then); its bytes are copied into the structure `dest` points
   to, a live writable object, so that `dest` reads the same arguments
   from the same one on (the psABI's `va_list` holds no pointer to
   itself, so a copy of its bytes is a copy of its state). Reinitialising
   a `dest` without a `va_end` in between (7.16.1.2p2) is defined, as with
   GCC. -/
   | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
-      VaListGet m s bs os m₁ gp ovf reg → VaStarted ovf reg → m₁.blocks bs = some sblk →
+      VaListGet m s bs os m₁ gp ovf reg → (VaStarted ovf reg ∨ VaEnvArea m₁ bs) → m₁.blocks bs = some sblk →
       m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
       Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
         (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
@@ -678,20 +681,22 @@ format has no rule). -/
   (it would be read as if of type `T`). A slot in an area of the
   environment's (`VaEnvArea`: a `va_list` that an external variadic
   function started and passed to a function of the units, C11 7.16p3)
-  has no record, and is read without these checks, its `overflow_arg_area`
-  too (a list whose arguments are all in registers may hold any address
-  there): a refinement. Its type must
+  has no record, and is read without these checks: a refinement. Its
+  `overflow_arg_area` need then not name a block (`VaCursor` is the
+  record's check; a list whose arguments are all in registers may hold
+  any address there, or none, `VaPtrField`), though `VaListGet` decodes
+  it, as any read of the structure does. Its type must
   agree with `T` (`VaArgOK`, 7.16.1.1p2); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
   `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
   `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
-  `reg_save_area` has no provenance (`VaRegOK`: null, as in a `static
-  va_list` never started; `va_start` and `va_copy` leave it pointing at
-  a register save area). -/
+  `reg_save_area` has no provenance (null, as in a `static va_list` never
+  started; `va_start` and `va_copy` leave it pointing at a register save
+  area): `Mem.PtrAdd` has no step from an address. -/
   | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
-      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd → VaRegOK reg →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →

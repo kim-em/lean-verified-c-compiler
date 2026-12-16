@@ -235,9 +235,9 @@ when they decode as none (never written), the null address. A `va_list`
 that an external variadic function started may leave a member its
 arguments do not need unwritten: the psABI lets a function whose named
 parameters take all the registers omit the register save area. No
-`va_arg` reads through the null address: `Red.vaArgReg` asks a
-`reg_save_area` with provenance (`VaRegOK`), `Red.vaArgOvf` an
-`overflow_arg_area` that names a block (`VaCursor`). -/
+`va_arg` reads through the null address: `Red.vaArgReg` adds to
+`reg_save_area` (`Mem.PtrAdd`, which needs provenance), `Red.vaArgOvf`
+asks an `overflow_arg_area` that names a block (`VaCursor`). -/
 inductive VaPtrField (m : Mem) (bs : List AByte) : Mem → Ptr → Prop
   | dec {m' q} : Mem.Decode m .ptr bs m' (.ptr q) → VaPtrField m bs m' q
   | none : (∀ m' q, ¬ Mem.Decode m .ptr bs m' (.ptr q)) → VaPtrField m bs m (.addr 0)

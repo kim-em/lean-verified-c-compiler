@@ -1693,8 +1693,8 @@ activation has none.
   * `ap` holds no `va_list`: never set by `va_start` or `va_copy`
     (indeterminate, `va_arg_without_start_no_step`; or, as a `static
     va_list` is, zero, whose `reg_save_area` is null, which `va_start`
-    and `va_copy` never leave: `Red.vaArgReg` asks a pointer with
-    provenance there, `VaRegOK`, and `Red.vaArgOvf` an
+    and `va_copy` never leave: `Red.vaArgReg` adds to it, which needs
+    provenance (`Mem.PtrAdd`), and `Red.vaArgOvf` asks an
     `overflow_arg_area` that names a block, `VaCursor`;
     `va_end_null_no_step`), or ended by `va_end`.
   `va_arg` at a type of the INTEGER class (the integer types and
@@ -1717,7 +1717,8 @@ activation has none.
   (`va_arg_after_end_no_step`). GCC's `va_end` does nothing.
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs a `va_list` in
   `src` (`VaListGet`, with a pointer that has provenance, `VaStarted`:
-  not a zero one, `va_copy_null_no_step`) and copies its 24 bytes into `dest`: the structure holds no
+  not a zero one, `va_copy_null_no_step`; or one in an object of the
+  environment's, `va_copy_env_empty`) and copies its 24 bytes into `dest`: the structure holds no
   pointer to itself, so a copy of its bytes is a copy of its state
   (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
   source as it was (`va_copy_independent`).
@@ -1766,9 +1767,14 @@ undefined or indeterminate, as GCC does on x86-64):
   units, 7.16p3) reads the slot's bytes without the order and type
   checks: the semantics has no record of the environment's arguments,
   whose writes are bytes only (`va_arg_env_area`). A read from the
-  register save area then does not look at `overflow_arg_area`, which a
-  list whose arguments all fit in registers may leave at any address
-  (`va_arg_env_no_cursor`);
+  register save area then does not need `overflow_arg_area` to name a
+  block (`VaCursor`), which a list whose arguments all fit in registers
+  may leave at any address or unwritten (`va_arg_env_no_cursor`); the
+  member is still decoded (`VaListGet`, as every read of the structure
+  is), which may reveal or expose blocks as any pointer read does. A
+  `va_copy` of such a list needs neither pointer to have provenance: one
+  with no variadic argument may leave both unwritten
+  (`va_copy_env_empty`);
 * `va_arg` at a pointer type of an argument of a pointer type, either
   naming an enumerated type, a complex type, a union, an atomic type, a
   variable length array or an aligned typedef's type at any depth
@@ -1798,7 +1804,10 @@ undefined or indeterminate, as GCC does on x86-64):
   `VaInexact`. The six cases:
   * enumerated types, compared by table index
     (`VerifiedCCSpec/C/Value.lean:195`, `| .enum a, .enum b => a == b`),
-    not by definition or with their compatible integer type;
+    not by definition or with their compatible integer type. This also
+    accepts too much: two unrelated enumerated types at the same index
+    of their units' tables are compatible, at linking and calls too, so
+    the fix is to compare definitions in both directions;
   * union members, compared in order (`compMatch`,
     `VerifiedCCSpec/C/Value.lean:243`, the `zip` of the members), though
     a union's may be declared in any order;
