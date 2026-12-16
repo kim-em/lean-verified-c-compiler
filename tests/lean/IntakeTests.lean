@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import CFrontend.Syntax.Parser
 import CFrontend.Elab.Decl
 import CFrontend.Elab.Dump
+import CFrontend.Check.Checker
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
@@ -528,6 +529,14 @@ theorem bounds_init_rejected :
     boundsOf (unitG #[mkGlob "a" intQ .definition (some { typed := .zero, flat := #[.zeros (2 ^ 62)] })] #[]) =
       ["bounds.size"] := by
   decide +kernel
+-- An object with a volatile part, an element's or the object's own
+-- (milestone 4: the compiler lowers none yet), but not an unused declaration.
+theorem bounds_volatile_rejected :
+    (boundsOf (unitG #[mkGlob "a" (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) {} none)] #[]),
+      boundsOf (unitG #[mkGlob "b" (.mk (.int .int) { volatile := true } none)] #[]),
+      boundsOf (unitG #[mkGlob "c" (.mk (.int .int) { volatile := true } none) .declaration] #[])) =
+      (["bounds.volatile"], ["bounds.volatile"], []) := by
+  decide +kernel
 -- An unused declaration is no object of the unit: its size is not checked.
 theorem bounds_unused_decl_accepted :
     boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by
@@ -676,3 +685,52 @@ theorem vla_nodes_rejected :
       idsOf (check (withP #[.expr (ex (.vmPtrDiff pV pV (ex (.intConst 4) ulQ)) (.mk (.int .long) {} none))]))) =
       (["slice.vla"], ["slice.vla"], ["slice.vla"], ["slice.vla"]) := by
   decide +kernel
+
+/-- An lvalue whose value is discarded without its lvalue conversion (an
+expression statement, which a `for` loop's first clause also is, the
+loop's third clause, a comma's left operand) is refused (`checkDiscarded`, issue #28: `WellTyped` admits it,
+`Typed` does not); each converted is accepted. -/
+theorem discarded_lvalue_rejected :
+    (idsOf (check (withP #[.expr pLv])),
+      idsOf (check (withP #[.for none (some pLv) .break .none])),
+      idsOf (check (withP #[.expr (ex (.comma pLv i0) intQ)])),
+      idsOf (check (withP #[.expr pV, .for none (some pV) .break .none, .expr (ex (.comma pV i0) intQ)]))) =
+      (["slice.discarded-lvalue"], ["slice.discarded-lvalue"], ["slice.discarded-lvalue"], []) := by
+  decide +kernel
+
+/-- `void f(void) { return __builtin_trap(); }` -/
+private def voidRetTrap : Program :=
+  unit #[{ mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (bi .trap #[] voidQ))]) with
+    type := .mk voidQ [] false true }]
+
+-- A discarded array decays (C17 6.3.2.1p3; the frontend emits
+-- `.arrayDecay`), so it is in, in each discarded context: an expression
+-- statement, a `for` loop's first and third clauses, a comma's left operand.
+#guard ids? "int f(void) { int a[1] = {0}; a; for (a;;a) break; (a, 0); return 0; }" = some []
+
+private def derefP : Expr := .mk (.deref pV false) intQ .lvalue (at_ "t.c")
+private def opAssign (op : ArithOp) (toC fromC : ConvKind) : Expr :=
+  ex (.compoundAssign op (.signed 32) derefP i0 intQ toC fromC false) intQ
+private def addAssign : ConvKind → ConvKind → Expr := opAssign .add
+
+/-- A compound assignment converts to its computation type by the usual
+arithmetic conversions or the integer promotions and back as if by
+assignment (`compoundConvOk`, an allowlist of conversion tags that does
+not look at the operator; issue #28: `WellTyped` also admits other
+tags, such as `.cast`); a byte swap has its operand's type
+(`checkBuiltinTy`); `return e` with a `void` `e` is refused
+(`[slice.return-void]`). -/
+theorem compound_bswap_return_restricted :
+    (idsOf (check (withP #[.expr (addAssign .usualArith .assign), .expr (opAssign .shl .intPromotion .assign)])),
+      idsOf (check (withP #[.expr (addAssign .usualArith .cast), .expr (addAssign .cast .assign)])),
+      idsOf (check (withP #[.expr (addAssign .assign .assign)])),
+      idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] ulQ)])),
+      idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] (.mk (.int .ullong) {} none))])),
+      idsOf (check voidRetTrap)) =
+      ([], ["slice.expr", "slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
+  decide +kernel
+
+/- The frontend's checker accepts `void f(void) { return __builtin_trap(); }`
+(C17 6.8.6.4p1 makes it a constraint violation, but the judgement does not
+ask it), so the slice is what refuses it. -/
+#guard (Check.checkWellTyped Target.x86_64_linux voidRetTrap matches .ok ())

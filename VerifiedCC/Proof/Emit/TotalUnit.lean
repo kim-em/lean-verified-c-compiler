@@ -204,8 +204,8 @@ theorem bounds_glob (h : Bounds p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
   have := (bounds_parts h).2 g hg
   unfold Bounds.checkGlobal at this
   simp only [Proof.Iface.kept] at hk
-  rw [if_pos hk, isEmpty_append] at this
-  obtain ⟨h1, h2⟩ := this
+  rw [if_pos hk, isEmpty_append, isEmpty_append] at this
+  obtain ⟨⟨-, h1⟩, h2⟩ := this
   refine ⟨fun n hn => ?_, fun i hi => ?_⟩
   · rw [hn] at h1
     split at h1
@@ -342,6 +342,7 @@ theorem distinct_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok 
 theorem global_init {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
     y.init = if g.status == .declaration then none else some ((g.init.map (·.flat)).getD #[.zeros y.size]) := by
   unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
   cases h; rfl
 

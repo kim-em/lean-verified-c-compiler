@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Target.X64.Link
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Step
 
 /-!
 # The open target semantics with the C semantics' events (milestone 3)
@@ -131,6 +132,17 @@ structure Entry where
   sig : AbiSig
   deriving DecidableEq, Repr
 
+/-- The extent of an object with a volatile part (`Iface.vols`): `size n`,
+the `n` bytes its type gives it (`C.objSize`), or `elems k`, for an
+object of no C size (an array of unknown length that no declaration
+completes), the symbol table's size, which the loader assumption asks to
+be a positive multiple of the element size `k` (`volsFit`, as
+`C.InitBlock.objEnv` asks of the environment's block). -/
+inductive VolExtent where
+  | size (n : Nat)
+  | elems (k : Nat)
+  deriving DecidableEq, Repr
+
 /-- The functions on each side of the boundary. -/
 structure Iface where
   /-- The foreign functions our units call, by label (their symbol name),
@@ -143,12 +155,22 @@ structure Iface where
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`). -/
   objs : List (Label × Nat × Nat) := []
-  /-- The alignments of the declarations of those objects that have no
-  size (an array of unknown length, C17 6.7.6.2p4), by label: the
-  environment's block is aligned to every declaration's alignment
-  (`C.InitBlock.objEnv`), the incomplete ones included
-  (`LinkLoaded.declsFit`). -/
-  objAligns : List (Label × Nat) := []
+  /-- The declarations of those objects that have no size (an array of
+  unknown length, C17 6.7.6.2p4), by label, with their alignment and
+  their element size: the environment's block is aligned to every
+  declaration's alignment (`C.InitBlock.objEnv`), the incomplete ones
+  included (`LinkLoaded.declsFit`), and is a positive whole number of
+  elements of each (`objEnv`, for an element of scalar size; `1`
+  otherwise, as `volsOf` reads it), which `LinkLoaded.volsFit` asks of
+  the symbol's size before using it as the extent. -/
+  objAligns : List (Label × Nat × Nat) := []
+  /-- The objects with static storage duration whose type has a volatile
+  part (`C.hasVolatile`) that our units define, or declare and use, by
+  label, with their extent (`VolExtent`: the size their type gives them,
+  or, for an object of no C size, the symbol table's size, a whole number
+  of elements, `volsFit`). Their bytes are the open process's volatile
+  ranges (`Image.volRanges`). -/
+  vols : List (Label × VolExtent) := []
 
 /-- The open process: the linked program's `X64.Image` (its executable,
 code range, read-only data and stack; its `extArity`, `exported` and
@@ -161,6 +183,13 @@ structure Image where
   entries : List Entry
   foreignCode : List (Nat × Nat)
   visible : List (Nat × Nat)
+  /-- The table of volatile accesses (milestone 4): at the address of an
+  instruction of our units that makes a volatile access, its kind and
+  width (`Step.vol`). -/
+  vol : Int64 → Option Link.VolAcc := fun _ => none
+  /-- The bytes of the objects with a volatile part, `[lo, hi)`: no
+  instruction outside the table may access them (`Ordinary`). -/
+  volRanges : List (Nat × Nat) := []
 
 /-- `a` lies in one of the ranges `[lo, hi)`. -/
 def InRanges (rs : List (Nat × Nat)) (a : Nat) : Prop := ∃ r ∈ rs, r.1 ≤ a ∧ a < r.2
@@ -180,6 +209,19 @@ def objRanges (L : Link.Linked) (keep : Label → Bool) : List (Nat × Nat) :=
   L.symbols.filterMap fun d => if d.func || !keep d.name then none else
     (L.addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
 
+/-- The size the symbol table records for `l` (`0` if none). -/
+def symSize (L : Link.Linked) (l : Label) : Nat := ((L.symbols.find? (·.name == l)).map (·.size)).getD 0
+
+/-- The volatile ranges of a linked program with interface `F`: the
+extent of each object of `F.vols` at its label's address (an object
+whose label has no address is not in the program). An object of no C
+size (an array of unknown length that no declaration completes) takes
+its symbol's size, which the loader assumption asks to be a positive
+number of elements in a foreign data piece (`volsFit`). -/
+def volRangesOf (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : List (Nat × Nat) :=
+  F.vols.filterMap fun (l, x) => ((L.toImage st).addr l).map fun a =>
+    (a.toBitVec.toNat, a.toBitVec.toNat + match x with | .size n => n | .elems _ => symSize L l)
+
 /-- **The open process of a linked program** with interface `F`: the
 image `L.toImage st`; the foreign code is the foreign `.text` pieces;
 the units' objects may lie in our units' pieces and in the extent of
@@ -197,6 +239,8 @@ def image (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : Image where
   entries := F.entries
   foreignCode := (L.pieces.filter fun p => p.foreign && p.kind == .text).map fun p => (p.base, p.hi)
   visible := ourRanges L ++ objRanges L F.declares
+  vol pc := (L.vols.find? fun e => (L.toImage st).addr e.1 == some pc).map (·.2)
+  volRanges := volRangesOf L st F
 
 /-! ## ABI values -/
 
@@ -352,34 +396,101 @@ def Intercepted (I : Image) (ctl : List Ctl) (pc : Int64) : Prop :=
   (∃ g sig, I.ext g = some sig ∧ I.base.addr g = some pc) ∨
     ∃ sv ra w ctl', ctl = .env sv ra w :: ctl' ∧ pc.toBitVec = ra
 
+/-! ## Volatile accesses (milestone 4) -/
+
+/-- The access `a` touches a byte of a volatile range of `I`: the two
+share a byte, so both are nonempty (an empty range, an object of size
+zero, touches nothing; Codex's first review of PR #142). -/
+def Touches (I : Image) (a : DataAccess) : Prop :=
+  ∃ r ∈ I.volRanges, r.1 < r.2 ∧ a.span.lower.val < a.span.upper.val ∧
+    r.1 < a.span.upper.val ∧ a.span.lower.val < r.2
+
+/-- The instruction at `s.pc` touches no volatile range, on any of its
+outcomes (`OutA`: the data accesses Kraken's step asks for). -/
+def NoVolTouch (I : Image) (s : MachineState) : Prop :=
+  ∀ o accs, OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) o accs →
+    ∀ a ∈ accs, ¬ Touches I a
+
+/-- An ordinary instruction: not in the table of volatile accesses, and
+touching no volatile range. Every access to the bytes of an object with a
+volatile part is then an instruction of the table, whose step is the
+access's event (`Step.vol`): an instruction outside the table that would
+access them has no step, so a compiled program that makes an unlisted
+access to volatile storage has no behaviour the theorems allow. -/
+def Ordinary (I : Image) (s : MachineState) : Prop := I.vol s.pc = none ∧ NoVolTouch I s
+
+/-- The premise of the fault rules (`guard`, `trap`, `hwFault`,
+`unimpl`): the instruction touches no volatile range (`NoVolTouch`), in
+the table or not, and one of the table makes no access at all. A fault
+after a granted access is still after the access, and no rule makes it
+an event, so an instruction whose outcome is a fault after an access to
+a volatile range, or one of the table whose outcome is a fault after any
+access (its volatile access, to an automatic object say, which has no
+range), has no step (Codex's first and second reviews of PR #142). An
+access that is refused is not made, and `OutA` lists only the granted
+ones, so an instruction of the table whose access is refused faults. -/
+def FaultOk (I : Image) (s : MachineState) : Prop :=
+  NoVolTouch I s ∧ (I.vol s.pc = none ∨
+    ∀ o accs, OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) o accs → accs = [])
+
+/-- The little-endian value of the `n` bytes at `a`, if mapped. -/
+def loadLE (m : DataMem) (a : Nat) : Nat → Option Nat
+  | 0 => some 0
+  | n + 1 => do
+    let b ← byte m a
+    let r ← loadLE m (a + 1) n
+    pure (b.toNat + 256 * r)
+
+/-- The access `a` is the one the table's entry `k` describes: a write
+if `k` is, else a read, of `k.bytes` bytes. -/
+def VolMatch (k : Link.VolAcc) : DataAccess → Prop
+  | .read span => k.write = false ∧ span.upper.val = span.lower.val + k.bytes
+  | .write span => k.write = true ∧ span.upper.val = span.lower.val + k.bytes
+
 /-! ## Steps -/
 
 inductive Step (I : Image) : OState → Option Event → OState → Prop
-  /-- One instruction of our units (as `X64.Step.exec`). -/
-  | exec {s ctl h s'} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  /-- One instruction of our units (as `X64.Step.exec`), an ordinary one
+  (`Ordinary`). -/
+  | exec {s ctl h s'} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → Ordinary I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.next s') →
       Step I (.run s ctl h) none (.run s' ctl h)
+  /-- **A volatile access** (milestone 4): the instruction at `pc` is in
+  the table (`Image.vol`) with entry `k`, and it makes exactly one data
+  access, the one `k` describes, to the span `[lo, lo + k.bytes)`. The
+  event is the access's kind, address and value: the bytes of the span
+  before the step for a read, after it for a write, as an ABI value of
+  `8 * k.bytes` bits (C17 5.1.2.3p6; `C.Event.vol`). An instruction of
+  the table that makes no data access, or more than one (a split access
+  that wraps around the address space, a read-modify-write), has no
+  step. -/
+  | vol {s ctl h s' k a n} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → I.vol s.pc = some k →
+      OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.next s') [a] →
+      VolMatch k a →
+      loadLE (if k.write then s'.data.dmem else s.data.dmem) a.span.lower.val k.bytes = some n →
+      Step I (.run s ctl h) (some (.vol k.write a.span.lower.val (.mk (8 * k.bytes) (BitVec.ofNat _ n))))
+        (.run s' ctl h)
   /-- Stack exhaustion witnessed by a stack access (as `X64.Step.guard`).
   The guard is fixed: Linux's main stack instead grows into the pages
   below its mapping, so a real execution is this semantics' only up to
   its first access below the initial mapping, where this step ends it
   (docs/C-SEMANTICS.md, *Restrictions*, 11; PR 21's eighth review). -/
-  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       GuardFault I.base s.data.dmem f → StackFaultAt I.base s.pc s.data.regs f →
       Step I (.run s ctl h) none .fault
   /-- An invalid opcode (`#UD`, Kraken's `invalid_opcode`, which only
   `ud2` raises): the process traps (`SIGILL`). -/
-  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault .invalidOpcode) →
       Step I (.run s ctl h) none .trap
   /-- Any other hardware fault is recorded in `failHw` (as `X64.Step.hwFault`). -/
-  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) → f ≠ .invalidOpcode →
       Step I (.run s ctl h) none (.failHw s f)
   /-- An instruction Kraken does not model (as `X64.Step.unimpl`). -/
-  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc →
+  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.unimplemented msg) →
       Step I (.run s ctl h) none (.unsupported s msg)
   /-- A call to the foreign function `g`, at its label, under the
@@ -548,21 +659,88 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     match addrNat L g with
     | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)
     | none => true) &&
-  (F.objAligns.all fun (l, al) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
     match addrNat L l with
     | some a => decide (a % al = 0)
     | none => false)
 
+/-- **Every volatile object of no C size has the extent of a foreign
+object** (`volsFit`): an array of unknown length that no declaration
+completes (`VolExtent.elems k`, with element size `k`) takes its extent
+from the symbol table (`volRangesOf`), and the C semantics gives it a
+size the environment chooses, positive and a multiple of `k`
+(`C.InitBlock.objEnv`; C17 6.2.6.1p2, 6.2.5p20, 6.7.6.2p1). Rather than
+trust the symbol table, the loader assumption asks of each such object
+`l`, with `n` its symbol's size (`symSize`):
+
+* `0 < k`, `0 < n` and `n % k = 0`: a whole, positive number of
+  elements (a symbol of size zero would give an empty range and leave
+  the object's bytes to untagged accesses);
+* its symbol is an object (`SymDef.func = false`);
+* if it has an address `a`, then `[a, a + n)` lies inside one foreign
+  piece that is not `.text` (so it is neither our units' storage nor the
+  stack, `Link.LinkLoaded.pieces`), and is disjoint from the extent of
+  every other object our units declare and no unit defines: of `F.objs`
+  at its declared size, and of `F.objAligns` that `F.objs` does not list
+  (an array of unknown length that no declaration completes, volatile
+  or not; Codex's fifth review) at its symbol's size, and of every other
+  such object. An object of `F.objAligns` whose symbol's size is zero,
+  or not a whole number of the declaration's elements, fails this: the
+  symbol table does not give its extent, which `C.InitBlock.objEnv`
+  makes a positive whole number of elements (Codex's sixth and seventh
+  reviews).
+
+An object of the interface with a C size (`VolExtent.size n`, ours or
+foreign), at an address `a`, has `[a, a + n)` disjoint in the same way
+from every other such object (Codex's sixth review: a complete volatile
+object and an overlapping foreign definition of an array of unknown
+length that no declaration completes would otherwise pass `declsFit`,
+which compares the extents of `F.objs` only, and an ordinary access to
+the array would be stuck in the volatile range).
+
+An object only one of our units defines lies in our pieces and has a C
+size, so `elems` is the environment's (an object of no C size our units
+define is rejected, which is sound). Codex's second, third and fourth
+reviews of PR #142. Decidable, so a link check can establish it; it
+holds when the units have no volatile object. -/
+def volsFit (L : Link.Linked) (F : Iface) : Bool :=
+  let sizeless : List (Label × Nat × Nat) := F.objAligns.filterMap fun (l, _, k) =>
+    if F.objs.any (·.1 == l) then none else some (l, k, symSize L l)
+  let elemExts : List (Label × Nat) := F.vols.filterMap fun (l, x) => match x with
+    | .elems _ => some (l, symSize L l)
+    | .size _ => none
+  let apart (l : Label) (a n : Nat) : Bool :=
+    ((F.objs.map fun o => (o.1, o.2.1)) ++ elemExts).all (fun ((l', n') : Label × Nat) => l == l' ||
+      match addrNat L l' with
+      | some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
+      | none => true) &&
+    sizeless.all fun ((l', k', n') : Label × Nat × Nat) => l == l' ||
+      match addrNat L l' with
+      | some a' => decide (0 < n') && decide (n' % k' = 0) && (decide (a + n ≤ a') || decide (a' + n' ≤ a))
+      | none => true
+  F.vols.all fun (l, x) => match x with
+    | .size n => match addrNat L l with
+        | some a => apart l a n
+        | none => true
+    | .elems k => decide (0 < k) && decide (0 < symSize L l) && decide (symSize L l % k = 0) &&
+        L.symbols.any (fun d => d.name == l && !d.func) &&
+        match addrNat L l with
+        | some a => L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) &&
+              decide (a + symSize L l ≤ p.hi)) && apart l a (symSize L l)
+        | none => true
+
 /-- **The loader assumption of a linked program run as an open process**
 with interface `F`: the linked program's (`Link.LinkLoaded`: well formed,
-`X64.Loaded` of its image, its initial data), the boundary's, and the
-fit of the foreign objects (`objsFit`) and the placement of the foreign
-definitions of the units' declarations (`declsFit`). -/
+`X64.Loaded` of its image, its initial data), the boundary's, the fit of
+the foreign objects (`objsFit`), the placement of the foreign
+definitions of the units' declarations (`declsFit`), and the extents of
+the volatile objects (`volsFit`). -/
 structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s₀ : MachineState) : Prop where
   link : Link.LinkLoaded L st s₀
   boundary : Boundary (image L st F)
   objsFit : Open.objsFit L F = true
   declsFit : Open.declsFit L F = true
+  volsFit : Open.volsFit L F = true
 
 /-- **The loaded image's footprint**: the addresses the loaded linked
 program occupies, from the link and the loader alone. The stack with the
@@ -652,22 +830,57 @@ def objsOf (S : C.Linked) : List (Label × Nat × Nat) :=
       (C.objSize S.target P.composites g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
-/-- The alignments of the declarations without a size (an array of
-unknown length) of the objects of `objsOf`: of every such declaration,
+/-- The alignments and element sizes (`Iface.objAligns`) of the
+declarations without a size (an array of unknown length) of the objects
+of `objsOf`: of every such declaration,
 under the same filter (external linkage, no definition, a symbol some
 unit uses). An unused `_Alignas(32)` declaration `int a[];` beside a
 used `int a[4];` still asks the environment's `a` to be 32-aligned
 (`C.InitBlock.objEnv`). -/
-def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
+def objAlignsOf (S : C.Linked) : List (Label × Nat × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && (S.objDefs ⟨none, g.symbol⟩).isEmpty && S.syms.contains ⟨none, g.symbol⟩ &&
         (C.objSize S.target P.composites g.type.ty).isNone then
-      some (g.symbol, g.align)
+      some (g.symbol, g.align, match g.type.ty with
+        | .array e .incomplete => (C.scalarSize S.target e.ty).getD 1
+        | _ => 1)
+    else none
+
+/-- The size of the object of external linkage `sym` that a declaration
+of some unit gives it (C17 6.2.7p2: the declarations of one object have
+compatible types, so a complete one gives the object's size), if any. -/
+def completeSize (S : C.Linked) (sym : String) : Option Nat :=
+  (S.units.flatMap fun Q => Q.globals.toList.filterMap fun g' =>
+    if g'.symbol == sym && g'.linkage == .external then C.objSize S.target Q.composites g'.type.ty else none).head?
+
+/-- The objects of linked C units with a volatile part (`C.hasVolatile`:
+volatile-qualified, or an array of volatile elements; the slice has no
+volatile member, and a structure's members are not looked at, as in the C
+semantics) that a unit defines, or declares and uses (`C.usedSyms`, as
+the lowering keeps declarations), at their labels (as `entriesOf`: the
+symbol for external linkage, `localLabel` of the unit's tag otherwise),
+with their sizes (`C.objSize`; for an array of unknown length, the size
+a complete declaration of the same object in any unit gives it,
+`completeSize`: `VolExtent.size`; if there is none, the element size of
+the array, as `C.InitBlock.objEnv` reads it, `C.scalarSize` (`1` for an
+element of no scalar size): `VolExtent.elems`; Codex's second and fourth
+reviews of PR #142). `tags` are the units' tags, in order. -/
+def volsOf (S : C.Linked) (tags : List String) : List (Label × VolExtent) :=
+  (S.units.zip tags).flatMap fun (P, tag) => P.globals.toList.filterMap fun g =>
+    if C.hasVolatile g.type && (g.status != .declaration || (C.usedSyms P).contains g.symbol) then
+      some (if g.linkage == .external then g.symbol else localLabel tag g.symbol,
+        match (C.objSize S.target P.composites g.type.ty).or
+            (if g.linkage == .external then completeSize S g.symbol else none) with
+        | some n => .size n
+        | none => .elems (match g.type.ty with
+            | .array e .incomplete => (C.scalarSize S.target e.ty).getD 1
+            | _ => 1))
     else none
 
 /-- The interface of linked C units with unit tags `tags`. -/
 def ifaceOf (S : C.Linked) (tags : List String) : Iface :=
-  { ext := extOf S, entries := entriesOf S tags, objs := objsOf S, objAligns := objAlignsOf S }
+  { ext := extOf S, entries := entriesOf S tags, objs := objsOf S, objAligns := objAlignsOf S,
+    vols := volsOf S tags }
 
 /-! ## The closed program -/
 

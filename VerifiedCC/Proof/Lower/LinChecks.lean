@@ -951,7 +951,9 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
 /-- A lowered unit is `Lc.Ok`. -/
 theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.Ok q := by
   obtain ⟨-, ht, hu⟩ := lower_ok hq
-  obtain ⟨q', hq', hok⟩ := unit_ok ht
+  obtain ⟨q', hq', hok⟩ := unit_ok ht fun g hg hk => by
+    obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
+    exact Proof.Iface.global_noVol hgy
   rw [hu] at hq'; cases hq'; exact hok
 
 /-- **The checks after linearisation pass on a lowered unit**

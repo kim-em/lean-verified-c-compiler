@@ -1053,8 +1053,175 @@ Final: `halted`; the permitted fault is `fault`.
 Tests: `Target/OpenTests.lean` (definitions only), with mutations in
 docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
+## Volatile accesses (milestone 4, `Target/X64/Open.lean`, `Lift.lean`, `Link.lean`)
+
+Every access to a volatile object is an event of the C semantics,
+`C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*).
+An ordinary and a volatile access can use the same instruction, so the
+target cannot tell them apart from the bytes: the compiled program says
+which instructions make volatile accesses, and the semantics checks it.
+
+**The accesses of a step** (`Target.OutA`). Kraken's step asks for every
+data access before making it (`require_read_access`,
+`require_write_access`, with the span of the bytes). `OutA P e o accs` is
+`Out P e o` (*Lifting Kraken's effects*) that also lists the granted
+accesses on the way to `o`, in order (`DataAccess.read span`, `DataAccess.write
+span`); a refused access ends in a fault before it is made and is not
+listed, and nor is the fetch. `OutA.out` and `Out.outA` relate the two.
+A granted check is listed as the access it asks for: Kraken checks
+both spans of an access that wraps around the address space before
+making it, so for a wrapping access whose first span is granted and
+whose second is refused `OutA` lists a read or write that was never
+made (and `Open.FaultOk` treats the fault as one after an access). A
+loaded image maps no byte at or above `2 ^ 47` (`X64.Canonical`; no step
+maps one, `Loaded.canonical_star`, and the environment maps only private
+bytes below `2 ^ 47`, `Open.Private`), so the first span of a wrapping
+access, which reaches `2 ^ 64`, is refused, and for the images the
+theorems are about every listed access is one that was made (Codex's
+eighth review of PR #142).
+
+**The table** (`Link.VolAcc`, `Link.Component.vols`,
+`Link.Component.ownVols`, `Link.Linked.vols`, `Object.vols`,
+`Open.Image.vol`). A compiled unit lists, for each instruction that makes
+a volatile access, a label of the unit at the instruction (a zero-size
+label just before it) with the access's kind (write or read) and width
+in bytes. The link keeps our components' entries, in link order, and
+ignores a foreign component's. Of a component's entries it keeps those
+at a label of the component, of size zero, directly followed by an
+instruction of the same piece (`instrLabels`: a label at the end of a
+piece is the address of whatever follows it, another component's
+instruction say, and a sized label is not the address of the instruction
+after it) that is no
+symbol the component defines (`ownVols`): a symbol's label is erased when
+its definition is preempted, and the name then resolves to the winner, so
+an entry there would mark another instruction; every other label of the
+link is distinct. A dropped
+entry's instruction is no volatile access, and one of its accesses to a
+volatile range has no step (below). The open process's table maps an
+address to the entry whose label the layout puts there (`image`: the
+first such entry). Labels are resolved like every other, so the table
+follows the code through relocation. The table is carried by the model
+link only: the linked-image check (`Target.ImageCheck`, the driver's
+`CompiledUnit`) does not carry or check it, so a passing check says
+nothing about a table; until volatile part (c) every compiled unit's
+table is empty (`emit_vols`). An entry that is not at an instruction of
+ours making exactly the access it describes gives the program no step to
+a running state there (below); a fault before any data access, a `ud2`
+say, is still a step.
+
+**The volatile ranges** (`Iface.vols`, `Open.volsOf`, `Open.volRangesOf`,
+`Open.Image.volRanges`). The interface lists the objects with static
+storage duration whose type has a volatile part (`C.hasVolatile`: a
+volatile-qualified type or an array of volatile elements; members of a
+structure or union are not looked at, as in the C semantics, and the
+slice has no volatile member) that a unit defines, or declares and uses,
+at their labels (the symbol for external linkage, `localLabel` of the
+unit's tag otherwise), with their extents (`Open.VolExtent`): `size n`,
+the size `C.objSize` gives (an array of unknown length takes the size a
+complete declaration of the same object in any unit gives it,
+`completeSize`), or, for an array of unknown length that no declaration
+completes, `elems k`, its element size (`C.scalarSize`, as
+`C.InitBlock.objEnv` reads it; `1` for another element). The open
+process's volatile ranges are their extents at their labels' addresses;
+an `elems` object takes its symbol's size in the symbol table, of which
+the loader assumption (`LinkLoaded.volsFit`) asks: a positive multiple
+of `k` (the C semantics gives such an object a positive whole number of
+elements the environment chooses, so a symbol of size zero would leave
+its bytes to untagged accesses, and an oversized or misshapen one would
+not be the object), an object symbol, and, at an address, an extent
+inside one foreign piece that is not `.text` (so neither our units'
+storage nor the stack) disjoint from every other object our units declare
+and no unit defines (`Iface.objs` at its declared size; a declaration of
+no size, volatile or not, of `Iface.objAligns` that `Iface.objs` does
+not list, at its symbol's size, which must be a positive whole number
+of the declaration's elements, `objEnv`'s requirement: a symbol of size
+zero, or of a size no number of elements has, does not give that
+declaration's extent; Codex's seventh review) and every other `elems`
+object. A `size n` object, ours or foreign, at an address `a` has
+`[a, a + n)` disjoint in the same way from those other objects, the
+declarations of no size included (`LinkLoaded.declsFit` compares only
+the extents of `Iface.objs`, so an overlapping foreign definition of an
+array of unknown length would otherwise leave ordinary accesses to it
+stuck in the volatile range; Codex's sixth review of PR #142). A symbol
+the loader rejects for this need not be undefined C (an ELF symbol
+without a size, say): the image is rejected because the loader cannot
+establish the object's extent from it. It holds when the units have no
+volatile object, and the linked-image check does not check it. These are
+taken from the source and the link, not from the compiler.
+
+**The steps.**
+
+- **vol.** At an address the boundary does not intercept, whose
+  directives may be fetched, and which the table lists with entry `k`:
+  when Kraken's step reaches a successor state making exactly one data
+  access, and that access is the one `k` describes (a write if `k` is,
+  else a read, of `k.bytes` bytes, `VolMatch`), the step's event is
+  `vol k.write lo v`, `lo` the access's first address and `v` the
+  little-endian value of its `k.bytes` bytes (`loadLE`) as an ABI value
+  of `8 * k.bytes` bits: the bytes before the step for a read, after it
+  for a write. An instruction of the table that makes no access, or more
+  than one (a read-modify-write; an access that wraps around the address
+  space, which Kraken splits in two), has no such step.
+- **exec** now asks `Ordinary`: the address is not in the table, and no
+  outcome of the instruction (`OutA`, every choice) accesses a byte of a
+  volatile range (`NoVolTouch`; an access and a range touch when they
+  share a byte, so an empty range touches nothing).
+- **guard, trap, hwFault, unimpl** ask `FaultOk`: `NoVolTouch`, in the
+  table or not, and for an instruction of the table no access at all. A
+  fault after a granted access is still after the access, so an
+  instruction whose outcome is a fault after an access to a volatile
+  range (a `push` from volatile storage that then hits the stack guard,
+  say), or one of the table whose outcome is a fault after any access
+  (its volatile access to an automatic object, which has no range), has
+  no step. An instruction of the table whose access is refused faults
+  silently (a refused access is not made, and `OutA` does not list it).
+
+So every access a unit's instruction makes to the bytes of the volatile
+ranges (`Image.volRanges`: the objects with a volatile part and static
+storage duration) is made by an instruction of the table, and is its
+event; an instruction of ours outside the table that would access them,
+on any of its outcomes, and one of the table whose access is followed by
+a fault, has no step. (While the environment has control, its reads and
+writes of those bytes, `Open.Ops.read` and `Open.Ops.write`, are its own
+operations, `EnvOp`s, not volatile events.)
+so a compiled program making an unlisted access to volatile storage is
+stuck there. This is the guarantee the target semantics gives: an
+untagged instruction that touches a tracked volatile range has no step.
+It is not yet a refinement result about programs with volatile objects:
+the theorems' open process has no volatile range (`NoVol`, below), and a
+stuck target is allowed after undefined behaviour of the source, which
+C17 6.7.3p6 makes of a non-volatile access to a volatile-defined object
+(the semantics defines it for now: docs/C-SEMANTICS.md, *Volatile
+accesses*), so the compiler's obligation for such accesses comes with
+part (c) (Codex's eighth review of PR #142). An instruction of the table never steps silently to a running
+state; it faults silently only when it made no data access (its access
+was refused, before it is made, or it faulted before asking for any, a
+`ud2` say). The table's kind and width are checked of a volatile step
+(`VolMatch`), not of such a fault.
+
+Until volatile part (c) the compiler lists no access (`emit_vols`) and
+lowers no object with a volatile part (`Lower.global`; the intake's
+`Bounds.checkGlobal` refuses one, `bounds.volatile`), so the theorems'
+open process has an empty table and no volatile range (`NoVol`).
+
+Tests: `Target/OpenVolTests.lean`, with mutations in
+docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
+
 ## Known gaps
 
+- Volatile accesses (*Volatile accesses*): only objects with static
+  storage duration and a type with a volatile part have volatile ranges.
+  An automatic volatile object's bytes are on the stack, which is reused,
+  so an unlisted access to one is not refused (its own accesses are the
+  table's events). The same holds for a volatile access to an object
+  whose declared type is not volatile, `*(volatile int *)&x` for a plain
+  global `int x` say (C17 6.3.2.3p2 allows adding the qualifier; under
+  this project's profile the access is volatile): `x` has no range, so
+  such an access relies on the table alone, and an unmarked one steps
+  silently. A volatile
+  member of a structure or union, and an access that is not one data
+  access of the declared width (a read-modify-write, a split access), are
+  outside the model.
 - No scalar SSE in Kraken, so no floating point at the target yet
   (decision 4 in the ledger; `lean-verified-asm` milestone 3).
 - At most six integer arguments; no stack-passed arguments, no struct

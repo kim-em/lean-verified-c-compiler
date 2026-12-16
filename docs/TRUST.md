@@ -259,9 +259,32 @@ for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
 InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
 from `TotalIntakeStatement`. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
-nothing of alignments), is now `Bounds`'s (`bounds.align`). A further
-gap is known and filed: `Slice` checks the declarations its own
-references reach, `Typed` those of `C.usedSyms`.
+nothing of alignments), is now `Bounds`'s (`bounds.align`). Proved so
+far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
+`WellTyped` and `InSlice` (`Proof.WellTyped.typed_of_funcs`: distinct
+symbols, positive sizes of the objects it defines or uses, the prototypes
+and slice signatures of the declarations it uses), whose premise is
+that each function definition has the facts of `Typed.func`; what is left
+is that premise, and `Scoped`. On the notion of "used" (part 2 of
+the issue), the coverage is one way: `Slice` checks the declarations its
+own references reach, and those references include `C.usedSyms`, the
+notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
+inclusion, for a unit in the slice: on a refused unit the slice's walk
+may stop at an unsupported expression before reaching its operands).
+The converse fails and need not hold: in `extern int g; _Bool b = &g;`
+the slice sees `g` in the typed initializer, but the flattened
+initializer is the byte `1`, so the lowered unit has no reference to
+`g` and `g` is not in `C.usedSyms` (C still uses `g`, and C17 6.9p5
+still asks for its definition somewhere in the program); the slice
+then checks a declaration the lowering does not reference, which only
+refuses more. The judgement admits an lvalue whose value is
+discarded without its lvalue conversion (an expression statement, a
+`for` loop's first or third clause, a comma's left operand), which `Typed` has
+no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
+more forms the judgement admits and `Typed` does not (a compound
+assignment's conversion kinds, a byte swap's result type, `return e;`
+with a `void` `e`; docs/C-SEMANTICS.md, *Restrictions of the supported
+domain*; lean-c-frontend#138).
 
 **Callers of the AST API check `WellTyped` first** (PR #69, Codex round
 1). The theorems are about the semantics of the AST they are given, but
@@ -591,8 +614,33 @@ its boundary assumes of the other code in the process:
   non-`.text` piece, disjoint from the other declared objects; every
   declared foreign function (`F.ext`) and every external lies inside a
   foreign `.text` piece (`declsFit`). Both are
-  decidable checks of the linked program; an image failing them is
-  undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  decidable checks of the linked program (as is `LinkLoaded.volsFit`,
+  milestone 4: every volatile object of no C size has an object symbol
+  whose size is a positive whole number of elements, and at an address
+  lies inside one foreign non-`.text` piece, disjoint from the other
+  declared objects, those of no size included; a volatile object with a
+  C size is disjoint from those of no size; a declaration of no size
+  whose symbol's size is zero or not a whole number of its elements
+  fails it beside any volatile object; it
+  holds when the units have no volatile object, as every unit the
+  compiler accepts until volatile part (c), and the linked-image check
+  does not check it). An image whose foreign definitions are
+  incompatible with the units' declarations (of the other kind, smaller
+  than declared, less aligned, or overlapping another declared object)
+  is undefined C (C17 6.2.7p2, 6.7.5p7), so rejecting it is sound. The
+  placement `declsFit` also asks (a declared object in a foreign piece
+  that is not `.text`, a declared function in a foreign `.text` piece)
+  is not C17's: it is a restriction of the loader model, so an image
+  that places a compatible object elsewhere (a read-only object in an
+  executable section by a linker script, say) is rejected though its C
+  is defined, which is sound but incomplete (Codex's seventh review of
+  PR #142). Neither
+  `objsFit` nor `volsFit` distinguishes a symbol whose size is missing
+  (an ELF symbol with no recorded size, as for a hand-written
+  definition) from one that is too small, so a failure of either is a
+  failure to establish an object's extent from the symbol table, not
+  evidence of undefined C: the loader rejects such an image, which is
+  sound but incomplete (Codex's sixth review of PR #142). The
   linked-image check establishes both for C units (`lean-cc --check-image
   --c-unit`, which carries their source interface, `CUnit.ifaceOfTagged`
   with the driver's unit tags replayed (`CUnit.uniqueTag`), to
@@ -644,6 +692,20 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Volatile accesses at the target** (milestone 4, volatile part (b);
+  docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
+  table of volatile accesses says which instructions make them, and the
+  target semantics makes each such access its event, from the access
+  Kraken's step asks for (`Target.OutA`). The trust is that the hardware
+  makes exactly the data accesses Kraken's semantics asks for, each once
+  and as one access (an event does not say whether the bus splits a
+  misaligned access); the ranges of the objects with a volatile part come from the
+  source and the link, and an instruction outside the table that would
+  access them, or any instruction that faults after accessing them, has
+  no step, so no unlisted access to volatile storage is allowed. The
+  table is carried by the model link only; the linked-image check does
+  not check it (the compiler lists no access until volatile part (c)).
+  Automatic volatile objects have no range (*Known gaps* there).
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the

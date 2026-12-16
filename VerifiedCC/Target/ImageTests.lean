@@ -904,6 +904,19 @@ theorem check_fast : True := by
     expectEq ([``symErrorsFast, ``LinkCheck.symErrors].map v.getUsedConstants.contains) [true, false]
     let some v := (← Lean.getConstInfo ``symErrorsFast).value? | Lean.throwError "no value"
     expectEq ([``symMap, ``extMap, ``Linked.addr].map v.getUsedConstants.contains) [true, true, false]
+    -- Issue #117: the read-back runs both fast checks with the map it is
+    -- given, and builds none itself.
+    let some v := (← Lean.getConstInfo ``readBackProblemsFast).value? | Lean.throwError "no value"
+    expectEq ([``decodeErrorsFast, ``disasmErrorsFast, ``decodeErrors, ``disasmErrors, ``labelMap].map
+      v.getUsedConstants.contains) [true, true, false, false, false]
+  -- Issue #117: both read-back checks use the map they are given: with
+  -- `helper` moved in it, the decoder and the disassembler both report
+  -- the call to it.
+  run_tac do
+    let m := (labelMap fixtureL).insert "helper" (((labelMap fixtureL)["helper"]?.getD 0) + 16)
+    let ps := readBackProblemsFast m fixtureL image okListing
+    expectEq (ps.any (fun | .decode .. => true | _ => false), ps.any (fun | .disasm .. => true | _ => false)) (true, true)
+    expectEq (readBackProblemsFast (labelMap fixtureL) fixtureL image okListing) []
   run_tac expectEq (checkF fixtureL image) (check fixtureL image)
   run_tac expectEq (checkF fixtureL (withText 7 0x0d)) (check fixtureL (withText 7 0x0d))
   run_tac expectEq (checkF fixtureL (withText 7 0x0d)).isEmpty false
@@ -920,13 +933,23 @@ theorem check_fast : True := by
   run_tac expectEq (decodeF (callChain 20000) (callChainImage 20000)) []
   trivial
 
+/-- `n` pieces of ours, each a label and a `ret`, one after another. -/
+def manyPieces (n : Nat) : Linked :=
+  { pieces := (List.range n).map fun i =>
+      { foreign := false, kind := .text, base := 0x401000 + 2 * i, dirs := [⟨.label s!"p{i}", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }
+    externs := [], exported := [], envRet := "" }
+
 /-- Issue #109: the fast checks lay the program out without stack growth
 (`addressed`: `layoutRev`, `addressedRev`), not by `Linked.exe` and
 Kraken's `withAddresses`, which recur once for each directive; the
 layout agrees with `Linked.exe`'s, and the labels' map of 200000 labels
-is built. The symbols' check with hash maps (`symErrorsFast`) agrees with
+is built, in one piece and in 200000 pieces (issue #117: `layoutRev`
+over the pieces as well as `addressedRev` over the directives). The
+symbols' check with hash maps (`symErrorsFast`) agrees with
 `LinkCheck.symErrors`, with a symbol missing, of another size, and of an
-external function. A relocation at either end of each of our pieces is
+external function; resized, the symbols of our pieces fail (issue #117),
+and `helper`, which is foreign, only once it is not an external function
+either. A relocation at either end of each of our pieces is
 ours or not by both relocation checks. -/
 theorem layout_tail : True := by
   run_tac do
@@ -938,9 +961,12 @@ theorem layout_tail : True := by
     let c := v.getUsedConstants
     expectEq ([``addressedRev, ``layoutRev, ``Linked.layoutFrom].map c.contains) [true, true, false]
   run_tac do
-    for L in [fixtureL, noBranch 3, aliased 5, manyCalls 4, { fixtureL with pieces := [] }] do
+    for L in [fixtureL, noBranch 3, aliased 5, manyCalls 4, manyPieces 5, { fixtureL with pieces := [] }] do
       expectEq ((addressed L).map fun x => (x.addr, x.size)) (L.exe.withAddresses.map fun x => (x.addr, x.size))
   run_tac expectEq (labelMap (noBranch 200000)).size 200001
+  run_tac do
+    let m := labelMap (manyPieces 200000)
+    expectEq (m.size, m["p199999"]?) (200000, some (Int64.ofNat (0x401000 + 2 * 199999)))
   run_tac expectEq (callTargetProblemsFast (aliased 200000)) []
   run_tac do
     let noSyms : RawImage := { image with symbols := [] }
@@ -949,6 +975,9 @@ theorem layout_tail : True := by
       for L in [fixtureL, { fixtureL with externs := [] }] do
         expectEq (symErrorsFast (labelMap L) L R) (symErrors L R)
     expectEq (symErrorsFast (labelMap fixtureL) fixtureL noSyms).isEmpty false
+    expectEq (symErrors fixtureL bigger) [.symbol "main", .symbol "counter", .symbol "buf", .symbol "__vcc_env_ret"]
+    expectEq (symErrors { fixtureL with externs := [] } bigger)
+      [.symbol "main", .symbol "counter", .symbol "buf", .symbol "helper", .symbol "__vcc_env_ret"]
   run_tac do
     for p in fixtureL.pieces.filter (!·.foreign) do
       for o in [p.base - 1, p.base, p.hi - 1, p.hi] do
