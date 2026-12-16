@@ -238,6 +238,17 @@ theorem fneg_zero (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem) (r
     have : fltNeg .f64 (.f64 zero64) = some (.f64 negZero64) := by decide +kernel
     rw [this] at hn; cases hn; rfl
 
+/-- A `float` unary minus has no step on a binary64 operand: the format
+is the node's kind (`arithFltOf`), not the operand's. -/
+theorem fneg_mismatch (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem) (r : RExpr) :
+    ¬ Red X (.op (.unary .neg .float e) (.mk (.float .float) {} none) [.val (.f64 zero64) []]) m r m' := by
+  intro h
+  have e₁ : arithFltOf X.L.target .float = some .f32 := by rw [hX]; rfl
+  cases h with
+  | fneg hk hn =>
+    rw [e₁] at hk; cases hk
+    simp [fltNeg] at hn
+
 /-- A signalling-NaN operand permits any result (F.2.1, the C view's
 reading): `sNaN + 1.0` may be `0.0` or `1.0`, so both outcomes of
 `sNaN + 1.0 == 0.0` are reachable. Not undefined. -/
@@ -427,6 +438,14 @@ theorem mixed_double (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) 
   · exact .farith (f₁ := []) (f₂ := []) ea hnc
       (.f64 rfl ((permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel)).2 href.symm))
   · exact .cmpFlt (o := .ne) (t := true) ec hnc (by decide +kernel)
+
+/-- A `float` argument of a call without a prototype is promoted to
+`double` (C11 6.5.2.2p6, the frontend's `.defaultArgPromotion` node,
+`SemTestsFloatFrontend.frontend_promote_float`): `2^24` becomes the
+binary64 `2^24`, exactly. -/
+theorem promote_float (m : Mem) :
+    Conv T m .defaultArgPromotion (.float .float) (.float .double) (.f32 two24) m (.f64 two24d) :=
+  .fltToFlt (.inr (.inr (.inr rfl))) rfl rfl rfl rfl (.f32f64 (by decide +kernel))
 
 /-! ### Conversions between the formats (6.3.1.5) -/
 
@@ -807,7 +826,7 @@ theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f 
   intro h
   cases h with
   | callInUB _ ht hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
-  | callInFltUB _ ht hops _ _ hnp => exact hnp (hpl _ _ _ _ ht hops)
+  | callInFltUB _ ht hops _ _ _ hnp => exact hnp (hpl _ _ _ _ ht hops)
 
 /-- Nor when the arguments are not readable even but for the floating
 ones (that is the environment's violation, `EnvViolation.callIn`). -/
@@ -820,7 +839,7 @@ theorem callIn_unreadable_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {s
   intro h
   cases h with
   | callInUB _ ht hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
-  | callInFltUB _ ht hops hr _ _ => exact hnr _ _ _ _ ht hops hr
+  | callInFltUB _ ht hops hr _ _ _ => exact hnr _ _ _ _ ht hops hr
 
 /-- A callback into a function with a floating parameter whose parameters
 cannot be placed is undefined (`Step.callInFltUB`). -/
@@ -828,10 +847,36 @@ theorem callIn_flt_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f arg
     (hc : ContractOK E log stk (.callIn f args ops)) (ht : CallInTarget L m f u d body)
     (hops : m.EnvOps E.imageArea ops m₁)
     (hr : ArgsReadable L.target m₁ (body.params.toList.map (·.incoming.ty)) args)
-    (hf : ∃ q ∈ body.params.toList, isFltTy q.incoming.ty = true)
+    (hf : ∃ q ∈ body.params.toList, isFltTy q.incoming.ty = true) (hl : ParamsLaidOut L.target body.params.toList)
     (hnp : ¬ ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong :=
-  .callInFltUB hc ht hops hr hf hnp
+  .callInFltUB hc ht hops hr hf hl hnp
+
+def ldQT : QualType := .mk (.float .longDouble) {} none
+
+/-- **A callback into `int f(long double x)` has no step to undefined
+behaviour**, however much space there is: no `long double` argument can
+be read (`OfAbi`), so `Step.callInUB` does not apply, and the parameter
+has no size or access (`ParamsLaidOut`), so neither does
+`Step.callInFltUB`. The callback is outside the domain. -/
+theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event) {stk m f args ops}
+    (hld : ∀ u d body, CallInTarget L m f u d body →
+      ∃ q, body.params.toList = [q] ∧ q.incoming.ty = .float .longDouble ∧ q.var.type = ldQT) :
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
+  intro h
+  cases h with
+  | callInUB _ ht _ hv _ =>
+    obtain ⟨q, hq, hi, -⟩ := hld _ _ _ ht
+    rw [hq] at hv
+    simp only [List.map_cons, List.map_nil, hi] at hv
+    cases hv with
+    | cons ha _ => cases ha
+  | callInFltUB _ ht _ _ _ hl _ =>
+    obtain ⟨q, hq, -, hv⟩ := hld _ _ _ ht
+    rw [hq] at hl
+    have := (hl q (List.mem_singleton_self q)).2
+    rw [hv, hT] at this
+    exact absurd this (by decide)
 
 /-- A prototyped `float` parameter is bound as any scalar is
 (`BindParams`): it has a size and an access (a binary32 chunk of 4 bytes,

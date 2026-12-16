@@ -893,8 +893,10 @@ the wrong number of arguments or an unreadable other one). Each is
 outside the domain only where it would otherwise be defined: returning
 an indeterminate floating value to the environment stays undefined, as
 does a floating call with an indeterminate or missing argument, and a
-callback with a floating parameter whose parameters cannot be placed
-(`Step.callInFltUB`). They have
+callback with a floating parameter whose parameters, each with a size
+and an access (`ParamsLaidOut`), cannot be placed (`Step.callInFltUB`;
+a callback into `int f(long double x)` stays outside the domain,
+`callIn_ldouble_no_ub`). They have
 no undefined behaviour rule (`Step.callUB` excludes `FltCallOut`,
 `Step.retOutUB` a floating result; `CallStep.external` makes no call
 with a floating result), so they are stuck, not undefined. A call of a

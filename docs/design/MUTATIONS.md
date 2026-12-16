@@ -2528,30 +2528,30 @@ run against the mutants, so whether they also reject them is not
 measured (some do use these rules: `Bridge/Access.lean` builds
 `Decode.flt` and so depends on its result, and the progress proofs build
 `Step.callUB`, `Step.retOutUB` and `CallStep.external`). Run once each
-(`-j 8`): all 52 killed in their named tests (`flt-decode-sign` survived
+(`-j 8`, the last four with `-j 4`): all 56 killed in their named tests (`flt-decode-sign` survived
 the first run, when `nan_bytes` read back only a NaN with the sign bit
-clear; it now reads a negative NaN too). The thirty-three after Codex rounds
-1 to 7 on PR #146 cover the restored width premise of `Conv.fltToInt`,
+clear; it now reads a negative NaN too). The thirty-seven after Codex rounds
+1 to 8 on PR #146 cover the restored width premise of `Conv.fltToInt`,
 the decoding rule itself (a NaN's store and load round trip), the volatile event value and the width of a
 volatile zero write, the calls and returns outside the domain
 (`isFltTy`, each part of `FltCallOut`, its use in `Step.callUB`, the
 result premise of `CallStep.external`, `Step.retOutUB` and its indeterminate
 case, the floating exception of `EnvViolation.callIn`, `ArgsReadable` and
-`Step.callInFltUB`) and binary32
-arithmetic (addition and multiplication), comparison and unary minus through the expression rules. The calls and returns outside the domain are tested by
+`Step.callInFltUB` with its layout premise `ParamsLaidOut`), the default
+argument promotion of a `float`, a volatile `double` read's event, and binary32
+arithmetic (addition and multiplication), comparison and unary minus,
+in the node's format, through the expression rules. The calls and returns outside the domain are tested by
 behaviour, not only by the rules' statements: `fltCallOut_no_ub`,
-`external_flt_no_call`, `retOut_flt_no_ub`, `callIn_flt_no_ub` and
-`callIn_unreadable_no_ub` show that such a state has
+`external_flt_no_call`, `retOut_flt_no_ub`, `callIn_flt_no_ub`,
+`callIn_unreadable_no_ub` and `callIn_ldouble_no_ub` show that such a state has
 no step to undefined behaviour, or no call, so a mutant that admits one
-falsifies them. Three
+falsifies them. Two
 premises have no mutation: `Step.callInFltUB`'s floating parameter (without
 it, the rule adds only callbacks with no floating parameter whose
 parameters cannot be placed for any arguments; for those `ArgsReadable`
 is `OfAbiList`, and `callInUB` already makes them undefined for the
 arguments read, up to the ambiguity counter `OfAbi.ptr` advances, so the
-mutant has no definitions-only witness), `Red.fneg`'s `arithFltOf` (without it,
-`fltNeg` of a mismatched format is `none`, so the mutant is equivalent)
-and `Decode.flt`'s byte premises (shared with `Decode.int`, whose
+mutant has no definitions-only witness) and `Decode.flt`'s byte premises (shared with `Decode.int`, whose
 mutations cover them).
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2608,3 +2608,7 @@ mutations cover them).
 | `flt-ext-ret` | C/Step | CallStep.external: a floating result is called | C/SemTestsFloat `external_flt_no_call` | not measured |
 | `flt-initzero-width` | C/Step | Step.initZeroVol: `abiWidth`, none for a `double` | C/SemTestsFloat `initZeroVol_double` | not measured |
 | `flt-retoutub` | C/Step | Step.retOutUB: a floating return is undefined | C/SemTestsFloat `retOut_flt_no_ub` | not measured |
+| `flt-callinflt-layout` | C/Step | Step.callInFltUB: a `long double` parameter's callback undefined | C/SemTestsFloat `callIn_ldouble_no_ub` | not measured |
+| `flt-fneg-kind` | C/Expr | Red.fneg: negates in the operand's format, not the node's | C/SemTestsFloat `fneg_mismatch` | not measured |
+| `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
+| `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |

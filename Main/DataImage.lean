@@ -34,8 +34,10 @@ at each symbol's address, its object's startup bytes
     address because the loaded word is the directive's bytes
     (`addr_items_sym`).
 
-Floating-point items are outside the slice: `C.initItemBytes` has no
-bytes for them, so no defined object has them.
+Floating-point items (`float32`, `float64`) are their bit patterns'
+four and eight bytes, little-endian, as integers of those widths are
+(`C.initItemBytes`); the intake still refuses floating objects, but that
+is its restriction, not the startup semantics' or this proof's.
 -/
 
 namespace VerifiedCC.Main

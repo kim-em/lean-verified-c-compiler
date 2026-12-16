@@ -463,6 +463,12 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
       BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs →
       BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
 
+/-- Every parameter has a size and an access, as `BindParams` needs to
+place it: none is a `long double` one, whose format no rule has yet
+(`sizeOf`, `accessOf`). -/
+def ParamsLaidOut (T : Target) (ps : List Param) : Prop :=
+  ∀ q ∈ ps, (sizeOf T q.var.type.ty).isSome ∧ (accessOf T q.var.type).isSome
+
 /-- The activation of a definition, before its parameters are bound. -/
 def Act.start (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Act :=
   { unit := u, fn := d, body, locals := fun _ => none }
@@ -1069,12 +1075,14 @@ inductive Step : State → Option Event → State → Prop
   /-- So is a callback into a function with a floating parameter, whose
   arguments are otherwise readable (`ArgsReadable`; the call itself is
   outside the domain, floating values having no ABI value yet), when its
-  parameters cannot be placed for any arguments: the placement fails
-  whatever the floating arguments are. -/
+  parameters, each with a size and an access (`ParamsLaidOut`), cannot be
+  placed for any arguments: the placement fails whatever the floating
+  arguments are. A callback into `int f(long double x)` is outside the
+  domain, not undefined: no rule places a `long double` parameter. -/
   | callInFltUB {stk m f args ops u d body m₁} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
       ArgsReadable L.target m₁ (body.params.toList.map (·.incoming.ty)) args →
-      (∃ q ∈ body.params.toList, isFltTy q.incoming.ty = true) →
+      (∃ q ∈ body.params.toList, isFltTy q.incoming.ty = true) → ParamsLaidOut L.target body.params.toList →
       (¬ ∃ vs a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList vs a' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its

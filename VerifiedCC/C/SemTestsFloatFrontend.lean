@@ -27,7 +27,10 @@ and check the shape of the two expressions: `1` converted from `int` to
 converted from `float` to `double` on both sides and the `+` and `!=` in
 `double`. `SemTestsFloat` has the semantics' side of each step
 (`mixed_float_conv`, `farith_float_steps`, `cmpFlt_float_eq`,
-`mixed_double`). `f4607182418800017408` is `1.0`'s bit pattern. The
+`mixed_double`). A `float` argument of a call without a prototype is
+promoted to `double` by a `.defaultArgPromotion` conversion
+(`frontend_promote_float`; `SemTestsFloat.promote_float` converts it).
+`f4607182418800017408` is `1.0`'s bit pattern. The
 checks run in the interpreter when the file is elaborated (`run_tac`),
 so a failure is an error inside the test.
 -/
@@ -56,8 +59,8 @@ def tyName : CType → String
 def short (s : String) : String := (s.splitOn ".").getLast!
 
 /-- The shape of an expression: its operators with their kinds, its
-conversions with their result types, its constants, and its variables'
-reads (`x`). -/
+conversions with their result types, its constants, its calls' arguments,
+and its variables' reads (`x`). -/
 partial def shape (e : Ast.Expr) : String :=
   match e.node with
   | .var _ => "x"
@@ -65,7 +68,8 @@ partial def shape (e : Ast.Expr) : String :=
   | .floatConst b => s!"f{b}"
   | .conv .lvalue x => s!"lv({shape x})"
   | .conv .usualArith x => s!"ua({shape x}):{tyName e.ty.ty}"
-  | .conv k x => s!"{reprStr k}({shape x}):{tyName e.ty.ty}"
+  | .conv k x => s!"{short (reprStr k)}({shape x}):{tyName e.ty.ty}"
+  | .call _ args _ => s!"call({", ".intercalate (args.toList.map shape)})"
   | .arith op k a b => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
   | .cmp op k a b => s!"{short (reprStr op)}.{short (reprStr k)}({shape a}, {shape b})"
   | _ => "?"
@@ -100,6 +104,15 @@ theorem frontend_mixed_double : True := by
   run_tac do
     expectShape "int f(void) { float x = 16777216.0f; return x + 1.0 != x; }"
       "ne.double(add.double(ua(lv(x)):double, f4607182418800017408), ua(lv(x)):double)"
+  trivial
+
+/-- `g(x)` for a `float x` and `int g();` (no prototype): `x` becomes a
+`double` by a `.defaultArgPromotion` conversion (C11 6.5.2.2p6), which
+`SemTestsFloat.promote_float` converts exactly. -/
+theorem frontend_promote_float : True := by
+  run_tac do
+    expectShape "int g(); int f(void) { float x = 16777216.0f; return g(x); }"
+      "call(defaultArgPromotion(lv(x)):double)"
   trivial
 
 /-- The flat initialiser of the global `x`. -/

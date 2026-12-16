@@ -169,6 +169,30 @@ theorem vol_read_ptr_provenance :
   refine ⟨_, _, .mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl (.int (exposeInts _ [0, 0, 0, 0]) rfl)⟩
   simp only [Mem.locOf, placed (b := 1) rfl rfl hc]
 
+/-! #### A volatile `double` read
+
+`volatile double d` holding the NaN `0xFFF8000000000001` (a payload, the
+sign bit set), at offset 0: the read makes an event with the 64 bits of
+its pattern unchanged (`VolAbi.f64`), at address 16. -/
+
+def nanPat : BitVec 64 := 0xFFF8000000000001
+def nanBytes : List (BitVec 8) := [1, 0, 0, 0, 0, 0, 0xF8, 0xFF]
+def nanD : Nat → AByte := fun i => .int (nanBytes.getD i 0)
+def dblTy : QualType := .mk (.float .double) {} none
+def vdblTy : QualType := .mk (.float .double) { volatile := true } none
+def vdload : RExpr := .op (.conv .lvalue (lv vdblTy)) dblTy [.loc (.blk 0 0) []]
+
+theorem vol_read_double :
+    VolStep L vdload (mem 8 nanD) (.vol false 16 (.mk 64 nanPat)) (.val (.f64 nanPat) [⟨false, 0, 0, 8, false⟩])
+      (mem 8 nanD) := by
+  have hb : Mem.getBytes (blk 8 nanD) 0 8 = nanBytes.map .int := rfl
+  have hv : fltOfBytes .f64 nanBytes = .f64 nanPat := by decide
+  have hd : Mem.Decode ((mem 8 nanD).commit (.blk 0 0) true) (.flt .f64) (Mem.getBytes (blk 8 nanD) 0 8)
+      (mem 8 nanD) (.f64 nanPat) := by
+    rw [hb, ← hv]; exact .flt (exposeInts _ nanBytes) rfl
+  exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (reveal16 (off := 0)) (.f64 rfl)
+
 /-! #### Volatile pointer accesses do not expose
 
 `int x; int *volatile p = &x;`, then a store `p = &x` and a load of `p`:
@@ -1003,6 +1027,24 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
       · subst h1
         cases h <;> exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
       · simp [Mem.update, Mem.alloc, Mem.empty, Mem.commit, h0, h1] at h
+
+def fltTy : QualType := .mk (.float .float) {} none
+def pFlt : Param := { var := { name := "x", type := fltTy, align := 4, loc := default }, incoming := fltTy }
+def negZ32 : BitVec 32 := 0x80000000
+
+/-- **A `float` parameter keeps a negative zero:** binding `float x` of
+`float id(float x)` to `-0.0f` (`BindParams`) allocates it (block 0) and
+stores the four bytes of `-0.0f`, the sign bit set. -/
+theorem float_param_bind (d : FunctionDecl) (body : FunctionBody) :
+    ∃ a₁ m₁, BindParams L (Act.start 0 d body) Mem.empty [pFlt] [.f32 negZ32] a₁ m₁ [0] ∧
+      ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0, 0x80] : List (BitVec 8)).map .int := by
+  refine ⟨_, _, .cons rfl rfl ⟨pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl) .nil,
+    fun bk h => by injection h with h; subst h; rfl⟩
+  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  refine consistent2 (fun b bk h => ?_) (by decide) rfl
+  by_cases h0 : b = 0
+  · subst h0; cases h; exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
+  · simp [Mem.alloc, Mem.empty, Mem.update, h0] at h
 
 theorem bindParams_body {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a m ps vs a' m' bs) :
     a'.body = a.body := by
