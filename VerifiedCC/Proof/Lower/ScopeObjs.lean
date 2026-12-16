@@ -279,10 +279,15 @@ theorem asmAccess_blocks {mem rs m w a b blk base} (h : Mem.AsmAccess mem rs m w
   · exact hb
   · exact hs.1
 
+theorem funBack_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : FunBack m m' := by
+  cases h with
+  | memory h => exact funBack_exposeClosure h
+  | none => exact .refl _
+
 theorem funBack_asmOps {A mem rs} {m m' : Mem} {ops} (h : Mem.AsmOps A mem rs m ops m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
-  | read _ h2 _ h4 _ ih => exact ((funBack_exposeFrags h2).trans (funBack_exposeClosure h4)).trans ih
+  | read _ h2 _ h4 _ ih => exact ((funBack_exposeFrags h2).trans (funBack_asmShare h4)).trans ih
   | write h _ ih => exact (funBack_update_of (asmAccess_blocks h) (by rfl)).trans ih
   | alloc _ h _ ih => exact (funBack_envOps h).trans ih
   | free _ h _ ih => exact (funBack_envOps h).trans ih
@@ -295,14 +300,14 @@ theorem funBack_asmArgs {T cs} {m m' : Mem} {items ins vals rs ds xs ws roots}
   | nil => exact .refl _
   | outW _ _ _ _ _ _ _ _ _ ih => exact ih
   | outRW _ _ _ _ _ _ _ hl ht _ ih => exact (funBack_load hl).trans ((funBack_toAbi ht).trans ih)
-  | outMem _ _ _ _ _ _ _ _ hr _ ih => exact (funBack_expose hr).trans ih
+  | outMem _ _ _ _ _ _ _ _ hr hb₁ hm₂ _ ih =>
+    refine ((funBack_commit _ _ _).trans (funBack_expose hr)).trans (FunBack.trans ?_ ih)
+    subst hm₂; split
+    · exact .refl _
+    · exact funBack_update_of hb₁ (by rfl)
   | inVal _ _ ht _ ih => exact (funBack_toAbi ht).trans ih
-  | inMem _ _ _ _ _ hr _ ih => exact (funBack_expose hr).trans ih
+  | inMem _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih
 
-theorem funBack_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : FunBack m m' := by
-  cases h with
-  | memory h => exact funBack_exposeClosure h
-  | none => exact .refl _
 
 theorem funBack_asmStores {T} {m m' : Mem} {ds vs} (h : AsmStores T m ds vs m') : FunBack m m' := by
   induction h with

@@ -1240,9 +1240,11 @@ inductive Step : State → Option Event → State → Prop
         NoConflict (asmFootprints (asmItems info outs ins rs) xs) ∧ AsmShare (asmMemory info) roots m₁ m₂ ∧
         (E.asm info).pre log vals m₂.envView) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
-  /-- A block without operands whose precondition fails. -/
-  | asmS0UB {info outs ins k a stk m} : outs.size + ins.size = 0 →
-      (¬ ∃ m₂, AsmShare (asmMemory info) [] m m₂ ∧ (E.asm info).pre log [] m₂.envView) →
+  /-- A block without operands whose precondition fails, after the
+  addresses of more blocks may be fixed (`Mem.RevealMore`, as for
+  `asmUB`). -/
+  | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
+      (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
   /-- The block ends, after its operations, within its memory
   permissions (`Mem.AsmOps`), as its contract allows, falling through:

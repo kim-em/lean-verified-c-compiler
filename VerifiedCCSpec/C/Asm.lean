@@ -67,6 +67,14 @@ structure AsmRegion where
   writable : Bool
   deriving DecidableEq, Repr
 
+/-- With a `"memory"` clobber, the block may access the memory the
+environment may: what is reachable from the values it receives is
+shared with the environment first, as at an external call
+(`Mem.ExposeClosure`). Without one, nothing is shared. -/
+inductive AsmShare : Bool → List Val → Mem → Mem → Prop
+  | memory {roots m m'} : m.ExposeClosure roots m' → AsmShare true roots m m'
+  | none {roots m} : AsmShare false roots m m
+
 namespace Mem
 
 /-- The byte at address `a`, of the block `b` placed at `base`, is one a
@@ -85,7 +93,9 @@ the image's area `A`), within its memory permissions (`AsmAccess`):
 
 * a read sees a byte of a memory operand's object, or with a `"memory"`
   clobber of a live shared object, as the environment reads one
-  (`ReadOK`: pointer fragments read as integers expose their blocks);
+  (`ReadOK`: pointer fragments read as integers expose their blocks;
+  with `"memory"` what is then reachable is shared, `AsmShare`, and
+  without it nothing is);
 * a write changes a byte of an output memory operand's object, or with
   a `"memory"` clobber of a live, shared, writable object;
 * an allocation or a free (a system call that maps or unmaps memory)
@@ -103,7 +113,7 @@ inductive AsmOps (A : Nat → Prop) (mem : Bool) (rs : List AsmRegion) : Mem →
   | read {m m₁ m₂ m' a v ops b blk base} : AsmAccess mem rs m false a b blk base →
       ExposeFrags m [blk.contents (a - base)] m₁ →
       (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
-      ExposeClosure [] m₁ m₂ → AsmOps A mem rs m₂ ops m' → AsmOps A mem rs m (.read a v :: ops) m'
+      AsmShare mem [] m₁ m₂ → AsmOps A mem rs m₂ ops m' → AsmOps A mem rs m (.read a v :: ops) m'
   | write {m m' a v ops b blk base} : AsmAccess mem rs m true a b blk base →
       AsmOps A mem rs (m.update b (setBytes blk (a - base) [.int v])) ops m' → AsmOps A mem rs m (.write a v :: ops) m'
   | alloc {m m₁ m' a n ops} : mem = true → EnvOps A m [.alloc a n] m₁ → AsmOps A mem rs m₁ ops m' →
@@ -126,7 +136,7 @@ inductive AsmBadOps (A : Nat → Prop) (mem : Bool) (rs : List AsmRegion) : Mem 
   | read {m m₁ m₂ a v ops b blk base} : AsmAccess mem rs m false a b blk base →
       ExposeFrags m [blk.contents (a - base)] m₁ →
       (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
-      ExposeClosure [] m₁ m₂ → AsmBadOps A mem rs m₂ ops → AsmBadOps A mem rs m (.read a v :: ops)
+      AsmShare mem [] m₁ m₂ → AsmBadOps A mem rs m₂ ops → AsmBadOps A mem rs m (.read a v :: ops)
   | writeBad {m a v ops} : (∀ b blk base, ¬ AsmAccess mem rs m true a b blk base) →
       AsmBadOps A mem rs m (.write a v :: ops)
   | write {m a v ops b blk base} : AsmAccess mem rs m true a b blk base →
@@ -221,12 +231,18 @@ values that cross to the environment (`roots`, shared with it by a
   receives the object's address, which exposes the object (TS 6010: the
   address has escaped to foreign code, which may give it back as an
   output, `lea`), but does not share it: without `"memory"` the block may
-  access no more than the object;
+  access no more than the object. A write-only (`=`) memory output's
+  previous value is dead (GCC drops a store to it before the block): its
+  bytes are indeterminate when the block starts, so a read of one before
+  the block writes it may see anything, and a byte the block leaves
+  unwritten is indeterminate after it. An ambiguous pointer (TS 6010) is
+  resolved as an access resolves it (`Mem.commit`, as `Mem.Load`);
 * `inVal`: a register or immediate input is a value, received as an ABI
   value (`ToAbi`);
 * `inMem`: a memory input designates a live object of its type's size
   and alignment, which the block may read; it receives its address,
-  which exposes the object, as for `outMem`. -/
+  which exposes the object and resolves an ambiguous pointer, as for
+  `outMem`. -/
 inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem → Mem → List (Option AbiVal) →
     List (Option Val) → List AsmRegion → List (Ptr × QualType) → List Footprint → List Touch → List Val → Prop
   | nil {m} : AsmArgs T cs m [] m [] [] [] [] [] [] []
@@ -242,10 +258,12 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
       AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
         ([⟨false, b, off, c.size, false⟩] :: xs) (⟨true, b, off, c.size, false⟩ :: ws) (v :: roots)
-  | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
+  | outMem {m it items p fp n al b off blk m₁ base blk₁ m₂ m' ins vals rs ds xs ws roots} : it.output = true →
       it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
-      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true → m.Expose b m₁ base →
-      AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
+      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →
+      (m.commit p true).Expose b m₁ base → m₁.blocks b = some blk₁ →
+      m₂ = (if it.rw then m₁ else m₁.update b (Mem.setBytes blk₁ off (List.replicate n .undef))) →
+      AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, true⟩ :: rs) ds ([] :: xs) ws roots
   | inVal {m it items v fp m₁ av m' ins vals rs ds xs ws roots} : it.output = false → it.res = .val v fp →
@@ -253,7 +271,8 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ds ([] :: xs) ws (v :: roots)
   | inMem {m it items p fp n al b off m₁ base m' ins vals rs ds xs ws roots} : it.output = false →
       it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
-      m.Resolve (m.norm p) n al b off → m.Expose b m₁ base → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
+      m.Resolve (m.norm p) n al b off → (m.commit p true).Expose b m₁ base →
+      AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, false⟩ :: rs) ds ([] :: xs) ws roots
 
@@ -271,14 +290,6 @@ unsequenced with respect to each other (lean-c-frontend `docs/AST.md`,
 *Sequencing*), so these must not conflict (C11 6.5p2). -/
 def asmFootprints (items : List AsmItem) (extra : List Footprint) : List Footprint :=
   List.zipWith (fun it x => it.res.touched ++ x) items extra
-
-/-- With a `"memory"` clobber, the block may access the memory the
-environment may: what is reachable from the values it receives is
-shared with the environment first, as at an external call
-(`Mem.ExposeClosure`). Without one, nothing is shared. -/
-inductive AsmShare : Bool → List Val → Mem → Mem → Prop
-  | memory {roots m m'} : m.ExposeClosure roots m' → AsmShare true roots m m'
-  | none {roots m} : AsmShare false roots m m
 
 /-- The stores of a block's register outputs after it, in order: each
 value, of the output's type, stored to the object its lvalue designates

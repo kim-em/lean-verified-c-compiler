@@ -279,7 +279,7 @@ theorem asm_mem_in_read_ok :
     Mem.AsmOps (fun _ => False) false [⟨0, 0, 4, false⟩] mem [.read 16 7] mem :=
   .read (b := 0) (blk := blkAt 16 (intBytes 7)) (base := 16)
     (.inl ⟨_, List.mem_singleton_self _, rfl, nofun, rfl, rfl, rfl, by decide, by decide⟩)
-    (exposeInts _ [7]) (.inl rfl) closure_mem .nil
+    (exposeInts _ [7]) (.inl rfl) .none .nil
 
 theorem sharedG : Mem.SharedAt mem 48 2 (blkAt 48 (intBytes 0) true) 48 :=
   ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
@@ -410,7 +410,7 @@ theorem asm_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
 /-- **The same block without operands**: undefined at once. -/
 theorem asm_s0_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     Step L neverSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a stk mem) none .wrong :=
-  .asmS0UB rfl fun ⟨_, _, h⟩ => h
+  .asmS0UB rfl .refl fun ⟨_, _, h⟩ => h
 
 /-- `asm ("" : "=m"(x))`. -/
 def memOutInfo : AsmInfo := mkInfo #[oM] #[]
@@ -738,5 +738,80 @@ theorem asm_float_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List 
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
   | asmEnter _ hrs hok => exact hbad hrs hok
   | asmUB _ hrs hok => exact hbad hrs hok
+
+/-- **A read that disagrees with memory is impossible, not a
+violation**: a block that reads 9 from `y` (which holds 5), then writes
+`y` (a read-only memory input), has no step at all, not even to
+`envWrong`: the target never makes that read, so the write after it
+cannot excuse anything. -/
+theorem asm_read_mismatch_no_step (log : List Event) (k : Cont) (a : Act) (s' : State) :
+    ¬ Step L .any log (.wait [.asm addInfo [] [] [⟨1, 0, 4, false⟩] [] k a] mem)
+      (some (.asmStep [.read 32 9, .write 32 1])) s' := by
+  have hacc : ∀ {b blk base}, Mem.AsmAccess false [⟨1, 0, 4, false⟩] mem false 32 b blk base →
+      b = 1 ∧ blk = blkAt 32 (intBytes 5) ∧ base = 32 := by
+    intro b blk base h
+    rcases h with ⟨r, hr, hb, -, hbk, -, hba, -⟩ | ⟨h, -⟩
+    · simp at hr; subst hr; simp at hb; subst hb
+      simp [mem] at hbk; subst hbk; simp [blkAt] at hba; exact ⟨rfl, rfl, hba.symm⟩
+    · cases h
+  have hrd : ∀ {b blk base m₁}, Mem.AsmAccess false [⟨1, 0, 4, false⟩] mem false 32 b blk base →
+      Mem.ExposeFrags mem [blk.contents (32 - base)] m₁ →
+      ¬ (Mem.intByte m₁ (blk.contents (32 - base)) = some 9 ∨ Mem.intByte m₁ (blk.contents (32 - base)) = none) := by
+    intro b blk base m₁ h _ hv
+    obtain ⟨rfl, rfl, rfl⟩ := hacc h
+    simp [blkAt, intBytes, Mem.intByte] at hv
+  have hmem : asmMemory addInfo = false := by simp [asmMemory, addInfo, mkInfo]
+  intro h
+  cases h with
+  | asmStep _ hops =>
+    rw [hmem] at hops
+    cases hops with
+    | read h hf hv => exact hrd h hf hv
+  | asmBad hv =>
+    simp only [AsmViolation] at hv
+    rw [hmem] at hv
+    rcases hv with hb | ⟨_, hops, -⟩
+    · cases hb with
+      | readBad hn => exact hn _ _ _ (.inl ⟨_, List.mem_singleton_self _, rfl, nofun, rfl, rfl, rfl, by decide, by decide⟩)
+      | read h hf hv => exact hrd h hf hv
+    · cases hops with
+      | read h hf hv => exact hrd h hf hv
+  | envBad hv => simp [EnvViolation] at hv
+
+theorem memOutInfo_ok : AsmItemsOK T #[] (asmItems memOutInfo #[lv intTy] #[] [.loc (.blk 0 0) []]) := by
+  intro it hit
+  simp [asmItems, memOutInfo, mkInfo, oM] at hit
+  subst hit
+  exact ⟨fun h => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide), fun _ => ⟨rfl, rfl⟩⟩
+
+/-- **A write-only memory output's previous value is dead**: `asm ("" :
+"=m"(x))` starts with `x`'s bytes indeterminate (GCC drops a store to
+`x` before such a block), so a block that does not write `x` leaves it
+indeterminate. -/
+theorem asm_mem_out_dead (log : List Event) (k : Cont) (a : Act) :
+    ∃ m', Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp memOutInfo #[lv intTy] #[] [none] 0) k a [] mem)
+      (some (.asm memOutInfo [some (.mk 64 16)]))
+      (.wait [.asm memOutInfo [some (.mk 64 16)] [] [⟨0, 0, 4, true⟩] [] k a] m') ∧
+      (m'.blocks 0).map (fun b => b.contents 0) = some .undef :=
+  ⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) (ws := []) rfl rfl memOutInfo_ok
+    (.outMem (p := .blk 0 0) (fp := []) (n := 4) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl rfl rfl rfl
+      resolveX rfl rfl (.mk (.known rfl rfl rfl) rfl) rfl rfl .nil)
+    (nc_reads (by simp [asmFootprints, asmItems, memOutInfo, mkInfo, RExpr.touched])) disj_nil
+    (share_none (by simp [asmMemory, memOutInfo, mkInfo])) trivial, by decide⟩
+
+/-- **A memory operand needs a layout**: `"m"(*p)` for `int (*p)[2][2]`,
+which the frontend accepts, is of a complete type that `objSize` does
+not cover (an array of arrays), so the block has no meaning and is
+refused (stuck), as for an incomplete type. -/
+theorem asm_mem_layout_refused :
+    let arr2 : QualType := .mk (.array intTy (.fixed 2)) {} none
+    let arr22 : QualType := .mk (.array arr2 (.fixed 2)) {} none
+    objSize T #[] arr22.ty = none ∧
+    ¬ AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arr22] [.loc (.blk 0 0) []]) := by
+  intro arr2 arr22
+  refine ⟨rfl, fun h => ?_⟩
+  have := (h _ (List.mem_singleton_self _)).2.2 ⟨by decide, .inr ⟨_, _, rfl⟩⟩
+  simp [arr22, arr2] at this
+  exact absurd this.1 (by decide)
 
 end VerifiedCC.C.SemTestsAsm

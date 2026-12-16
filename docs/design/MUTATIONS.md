@@ -2705,8 +2705,10 @@ contract (`recordEv`, `ContractOK`), its memory permissions
 (`Mem.AsmAccess`, `Mem.AsmOps`, `asmRespOK`, `asmMemory`), what it
 receives (`AsmArgs`, `AsmItemsOK`, `AsmShare`), its operands' footprints
 (`asmFootprints`) and the disjointness of its outputs (`AsmDisjoint`).
-`Step.asmUB`'s `Mem.RevealMore` has no mutation: a test would need a
-precondition that one consistent placement meets and another does not.
+`Mem.RevealMore` in `Step.asmUB` and `Step.asmS0UB`, and `Mem.commit` in
+`AsmArgs.outMem` and `AsmArgs.inMem`, have no mutation: a test would
+need a precondition that one consistent placement meets and another does
+not, or an ambiguous pointer at the boundary of two exposed objects.
 Each was run once with
 `scripts/mutation_check.py`.
 
@@ -2737,6 +2739,8 @@ Each was run once with
 | `asm-next-conflict` | C/Step | Step.asmNext: the next operand starts after a conflict | VerifiedCC/C/SemTestsAsm `asm_conflict_no_next` | not measured |
 | `asm-mem-expose` | C/Asm | AsmArgs.inMem: a memory input's object is revealed, not exposed | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |
 | `asm-share-memory` | C/Asm | AsmShare.memory: a "memory" block shares nothing | VerifiedCC/C/SemTestsAsm `asm_memory_shares_input` | not measured |
+| `asm-outmem-dead` | C/Asm | AsmArgs.outMem: a write-only memory output keeps its previous value | VerifiedCC/C/SemTestsAsm `asm_mem_out_dead` | not measured |
+| `asm-read-share` | C/Asm | Mem.AsmOps.read: a read shares what is reachable, without "memory" too | VerifiedCC/C/SemTestsAsm `asm_mem_in_read_ok` | not measured |
 | `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
 | `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
 | `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |

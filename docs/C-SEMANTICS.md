@@ -1860,7 +1860,16 @@ evaluation. The block receives, per operand, in GCC's numbering
   `Mem.Expose`, `asm_mem_in_enter`): a block that returns it as a
   pointer output (`lea`) gives back a pointer to the object, as an
   integer-to-pointer conversion finds it. The object is not shared:
-  without `"memory"` the block may access no other memory.
+  without `"memory"` the block may access no other memory. An ambiguous
+  pointer (TS 6010, one past one object and at the next) is resolved as
+  an access resolves it (`Mem.commit`, as `Mem.Load` does), so later C
+  code cannot choose the other object through it. A write-only (`=`)
+  memory output's previous value is dead: GCC drops a store to the
+  object before such a block (observed at `-O2`, where `"+m"` keeps the
+  initialiser and `"=m"` does not). So its bytes are indeterminate when
+  the block starts (`asm_mem_out_dead`): a read before the block writes
+  them may see anything, and a byte the block leaves unwritten stays
+  indeterminate after it.
 
 An output whose constraint allows a register or memory (`"=rm"`) is a
 register output when its type is scalar. Which place GCC chooses is the
@@ -1896,16 +1905,20 @@ Four kinds of block are refused, that is, stuck rather than undefined
   value has no ABI value in the semantics yet (`ToAbi`, `OfAbi`), and a
   floating operand would need its bit pattern (TODO with the floating
   ABI; `asm_float_out_stuck`);
-* a memory operand of an incomplete type: it has no extent the block
-  may access;
+* a memory operand of a type without a layout in the semantics
+  (`objSize`, `objAlign`): an incomplete type, which has no extent the
+  block may access, and also complete types the layout functions do not
+  cover yet, an array of arrays (`"m"(*p)` for `int (*p)[2][2]`) or
+  `long double`, which the frontend accepts (`asm_mem_layout_refused`;
+  TODO with those types);
 * two register outputs whose objects share a byte, whatever their widths
   (an `int` and a `short` member of one union, `asm_disjoint_widths`):
   their stores after the block would conflict, and GCC leaves their
   order open (`asm_overlap_stuck`).
 
-As for a volatile access (`volUB`), the undefined cases are checked
-after the addresses of more blocks may have been fixed
-(`Mem.RevealMore`): a contract whose precondition asks a memory operand's
+As for a volatile access (`volUB`), the undefined cases are checked,
+for blocks with operands and without (`asmUB`, `asmS0UB`), after the
+addresses of more blocks may have been fixed (`Mem.RevealMore`): a contract whose precondition asks a memory operand's
 address to be 16-byte aligned is undefined in the executions where the
 object, aligned to 4, is placed at another address, even if some
 placement would meet it.
@@ -1956,7 +1969,11 @@ allocation or free is the environment's contract violation (`asmBad`,
 to `envWrong`: `asm_nomem_write_shared_bad`, `asm_nomem_alloc_bad`).
 With `"memory"` the block may in addition do what an external call may:
 access every live shared object (writing only writable ones), and
-allocate and free as the environment does (`EnvOps`). What its values
+allocate and free as the environment does (`EnvOps`). A read through a
+pointer fragment exposes the block it points to, as the environment's
+reads do, but only a `"memory"` block shares what is then reachable
+(`AsmShare` in `Mem.AsmOps.read`): without the clobber, reads share
+nothing. What its values
 reach is shared first, as an external call's arguments are (`AsmShare`,
 `asm_memory_write_shared_ok`, `asm_s0_memory`, `asm_memory_shares_input`:
 a pointer to a private object passed in a register makes the object
@@ -1965,7 +1982,9 @@ has the permissions of a `"memory"` block: GCC's manual (*Basic Asm*)
 lets it read and write globally accessible objects
 (`asm_basic_memory`). Observable input and
 output (`EnvOp.output`, `EnvOp.input`) touch no memory of the units and
-are always permitted (`asm_output_io_ok`). *Model choice:* the memory a `"memory"` block
+are always permitted (`asm_output_io_ok`). A read that disagrees with
+memory makes the response impossible, not a violation, even when a
+forbidden operation follows it (`asm_read_mismatch_no_step`). *Model choice:* the memory a `"memory"` block
 may reach is the memory the environment may reach, not every object. A
 block cannot name a local object whose address never escaped. As for the
 environment, a read that disagrees with memory makes the response
@@ -1974,15 +1993,20 @@ impossible, not a violation.
 **Every block is an event**, volatile or not. GCC may delete a
 non-volatile `asm` whose outputs are unused, and may move one. A
 `volatile` block, and one without outputs (implicitly volatile, GCC
-manual, *Volatile*; the frontend sets `AsmInfo.volatile`), is neither
-deleted nor moved across other volatile operations. In the semantics
-every block's start and end are in the trace, so a compiler that
-preserves traces never deletes a block or reorders it against other
-events. For volatile blocks, and blocks without outputs, this is GCC's
-guarantee, stated as a property of the compiler. For other blocks it is
-a *model choice* that takes away part of GCC's latitude: the compiler
-may not delete a non-volatile block either. The cost is one
-optimisation the verified compiler does not make.
+manual, *Volatile*; the frontend sets `AsmInfo.volatile`), is never
+deleted. GCC's manual promises little about its order: it may still be
+moved relative to other code, even across jumps, and only "volatile"
+operations keep their order with it. In the semantics every block's
+start and end are in the trace, so a compiler that preserves traces
+never deletes a block and keeps it in order with every other event (the
+external calls and their responses, volatile accesses, other blocks).
+That volatile and output-less blocks are never deleted is GCC's
+guarantee, stated as a property of the compiler. The rest is a *model
+choice*, stronger than GCC: a non-volatile block may not be deleted
+either, and no block moves across an external call or another event.
+Code that produces no event (ordinary computation, non-volatile memory)
+may still move across a block, as far as the block's permissions allow.
+The cost is optimisations the verified compiler does not make.
 
 **Admissibility** belongs to the compiler, not to the semantics. GCC
 rejects a block whose constraints cannot all be satisfied at once, and
@@ -2002,6 +2026,16 @@ foreign code in the link, part of the environment. The semantics has no
 rule for it. The symbols it defines are environment functions and
 objects, specified by their contracts (`EnvSpec.contract`) like any
 other foreign definition.
+
+**Symbols named in a template.** A block can name an object in its
+template rather than through an operand: an `extern` object, which is
+shared like any external symbol, or a file-scope `static` one with an
+assembler name and `used`, which GCC emits and the frontend accepts.
+The latter's address never escaped, so it is not shared, and a
+`"memory"` block that accesses it breaks its permissions: the
+environment's contract violation, which no contract can permit.
+Restriction 14 lists this. TODO: the symbols the units' templates
+name, as roots of the memory a block may reach.
 
 **Explicit register variables** (`register long r asm("r10")`, the
 frontend's `LocalVar.asmRegister`) only choose where an operand is
@@ -2432,6 +2466,12 @@ justified*):
 
    Kept: without them a block's meaning would depend on an evaluation
    order the frontend leaves open, or on inputs its author excluded.
+14. **Objects an `asm` template names without an operand** (restricting
+   the guarantee; *Inline assembly*, *Symbols named in a template*). A
+   block that accesses a private object of the units (one never shared,
+   a file-scope `static` named in the template) is the environment's
+   violation, so an execution that makes such a block access it is not
+   covered from that access on.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` (implementation-defined,
