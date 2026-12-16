@@ -55,6 +55,18 @@ for dir in "$root"/tests/fixtures/*/; do
     gcc "$o/$1-a.o" "$o/$2-b.o" -o "$o/$1-$2" || { fail "$name: link $1-$2"; continue; }
     check_run "$name: a by $1, b by $2" "$o/$1-$2"
   done
+  # A PIE of lean-cc's objects, linked by gcc (docs/design/CODE-MODELS.md):
+  # the code is PC-relative and the address words become R_X86_64_RELATIVE
+  # relocations of writable data, so no text relocation; with a gcc -fPIE
+  # unit too.
+  gcc -fPIE -O0 -c "$fx/b.c" -o "$o/gcc-pie-b.o" || fail "$name: gcc -fPIE -c"
+  for combo in "lean-a.o lean-b.o" "lean-a.o gcc-pie-b.o"; do
+    set -- $combo
+    if gcc -pie -Wl,-z,now "$o/$1" "$o/$2" -o "$o/pie-$1-$2" 2>"$o/pie.err" && [ ! -s "$o/pie.err" ] \
+       && readelf -h "$o/pie-$1-$2" | has "Type: *DYN" && ! (readelf -d "$o/pie-$1-$2" | has TEXTREL); then
+      check_run "$name: a PIE of $1 and $2, linked by gcc" "$o/pie-$1-$2"
+    else fail "$name: gcc -pie of $1 and $2: $(head -3 "$o/pie.err")"; fi
+  done
   # A default link with the C library (dynamic, non-PIE, -z now): the
   # driver runs the linked-image check (lane D's dynamic reader), which
   # must pass, also under -fvcc-require-image-check.
