@@ -587,7 +587,14 @@ call into the units at `start` with argument `arg`. So:
   invocation is marked**, as the hosted `main` is (2.1): the contract
   records which `callIn` on `t` is the start routine's, and that one's
   `retOut v` is `thrd_exit(v)` (7.26.5.1p3), so it begins phase 1
-  below at once, with `v` as the join result; no other `callIn` on `t`
+  below at once, with `v` as the join result. **The result's type is
+  the API's**: a `thrd_create` start routine returns `int`, which
+  `thrd_join` writes through `int *res`; a `pthread_create` start
+  routine returns `void *`, which `pthread_join` writes through
+  `void **`, with the pointer's provenance kept, and `pthread_exit(v)`
+  takes a `void *` likewise. The termination phases are shared; only
+  the result's representation differs. A test returns a heap pointer
+  from a pthread worker, joins it, and dereferences the joined result; no other `callIn` on `t`
   may come first, and `threadEnd` comes only after the destructors. A
   return from any other call-in on `t` (a callback) is an ordinary
   return, after which the environment may call in again. A test has a
@@ -1430,11 +1437,14 @@ first use, through `__tls_get_addr`. Modelling them needs a TLS map that
 the environment extends lazily, through that call's contract. That is
 decision D11. The
 environment provides the stack and the TLS area at spawn:
-`pthread_create` maps them. The
-target's `spawn` operation carries the stack region, the initial `rsp`,
-the thread pointer (`fsBase`), and the TLS area, laid out as the psABI's
-TLS supplement specifies (variant II: the TLS blocks below the thread
-pointer). The loader assumption (`Open.LinkLoaded`) still describes only
+`pthread_create` maps them. **Both sides emit the same label, `EnvOp.spawn t`**, since 2.5 and 6.2
+compare traces exactly. On the target, the stack region, the initial
+`rsp`, the thread pointer (`fsBase`) and the TLS area, laid out as the
+psABI's TLS supplement specifies (variant II: the TLS blocks below the
+thread pointer), are a **target-only witness** of the `spawn`
+transition, chosen by the environment and checked by the spawn rule,
+not part of the event. A test checks that a target spawn with a valid
+layout and the source spawn of the same `t` give equal traces. The loader assumption (`Open.LinkLoaded`) still describes only
 the initial thread. For later threads, these facts are **premises of
 the target's `spawn` step**: the target has a `spawn` transition only
 for a layout that satisfies them. They cannot be the source's
@@ -1760,8 +1770,16 @@ with no `*pd` read, and the call ends. **It is then the acquiring
 read**: the failure order's acquire, if any, takes effect at the
 snapshot (its synchronisation joins the thread's clock and enters
 `acqPend` there, 3.5), and the `*pe` read after it is checked with the
-joined clock (3.2). **The snapshot that becomes the final read obeys
-the full read rule of the failure order**, not only coherence: for a
+joined clock (3.2). **With a relaxed failure order the final snapshot
+still feeds `acqPend`**, as any relaxed atomic read does (3.5): a
+release store it reads synchronizes with a later acquire fence of the
+thread (7.17.4p4). A test has a producer write a payload and
+release-store the value that makes a relaxed-failure compare-exchange
+fail at its snapshot, followed by an acquire fence and a payload read,
+which must not race; the existing test that a non-final snapshot
+supplies no such edge is its counterpart. **The snapshot that becomes
+the final read obeys the full read rule of the failure order**, not
+only coherence: for a
 `seq_cst` failure order it reads at or after `max (view ℓ) (scF ℓ)`
 (3.6). So after a `seq_cst` store changes a 3-byte object from 0 to 1,
 a `seq_cst` compare-exchange expecting 1 that comes later in S cannot
@@ -2485,6 +2503,7 @@ one follows from the rules above and the paragraphs cited.
 | coherence (CoRR, CoWW, CoRW, CoWR) | relaxed | forbidden | 5.1.2.4p25–p31 |
 | IRIW | acquire | allowed | no rule forbids it |
 | IRIW | `seq_cst` | forbidden | 7.17.3p6 |
+| dependent IRIW with a fifth thread storing `a + b` (1.2.2) | relaxed or acquire | `a + b == 2` allowed by the machine (source witness: both readers see `(1, 0)`); forbidden by the bounded TSO enumeration; the hardware run cross-checks | the acyclicity reading of 7.17.3p13 (D15) |
 | two RMWs reading one store | any | forbidden | 7.17.3p12 |
 | A's payload and release store of `x`; B's relaxed RMW of `x`, relaxed store `x = 3`, acquire load of its own `3`; in one variant C's store is inserted between B's two entries at this point; then B's payload read | release, relaxed RMW, relaxed, acquire | B's payload read races in both variants | 5.1.2.4p10, 3.5 |
 | middle insertion, by a fixed schedule: A stores `x = 1` (buffered) and loads 1 from it; B exchanges `x` with 2 and reads 0; A's store drains; a final load reads 1 | relaxed store, `seq_cst` exchange | the source matches this schedule, step by step: B's exchange read the initial entry, so its write goes immediately after it, before A's unpublished store, and A's `1` is last (5.3) | 3.4, 5.3 |
@@ -3730,17 +3749,25 @@ misaligned address does not either.
 **`Tso.PageMapped s₀`** establishes 5.2's page-granularity invariant
 at the start: every 4096-byte page of the address space is either
 wholly unmapped in `s₀` or wholly mapped with one set of permissions.
-**The permissions are the effective ones the target interpreter
-checks**, not only `s₀`'s mapping: `Open.image` supplies write
-permission separately, from the byte-exact hull of the linked image's
-`.rodata`, so the premise is stated over the image as well
-(`Tso.PageMapped (Open.image L st (ifaceOf units)) s₀` in the
-statements' final form), and a page that holds both writable data and
-a read-only byte fails it. Otherwise a writable three-byte object whose
-containing word touches a read-only byte would pass the object-level
-check while the helper's whole-word `lock cmpxchg` fails the target's
-write check. Tests: a fully mapped page with a permission boundary
-inside such a word fails the premise, as the unmapped-byte case does.
+**The concurrent target checks permissions per page.** `Open.image`
+supplies write permission byte-exactly, from the hull of the linked
+image's `.rodata` (`Linked.toImage`), so a `.rodata` that ends mid-page
+leaves the rest of its page writable to the sequential interpreter,
+while the kernel maps the whole page read-only. The TSO model
+(`Tso.image`) therefore rounds the image's permissions to pages: a
+page is writable only if every mapped byte of it is writable in
+`Open.image`, so the padding after `.rodata` is read-only, as on the
+kernel. `Tso.PageMapped s₀` is stated over those page permissions and
+`s₀`'s mapping, and it also requires that **no page holds both a
+writable byte of the image and a read-only one**, which ordinary
+linker output, with page-aligned segments, never produces. So an
+ordinary image satisfies it, rounding removes write permission only
+from padding the units do not own, and a writable object never shares
+a containing word with a read-only byte (an aligned word never
+crosses a page). Tests: the existing three-byte `.rodata` fixture,
+ending mid-page, satisfies the premise and its page's padding is
+read-only under `Tso.image`; a layout that puts a writable object and
+a `.rodata` byte in one page fails it.
 `Open.LinkLoaded` does not imply it, since `Link.InitMem.mapped` checks
 only the bytes of each linked piece, so a mapped three-byte object can
 sit in a word whose fourth byte is unmapped, where a partial-word
