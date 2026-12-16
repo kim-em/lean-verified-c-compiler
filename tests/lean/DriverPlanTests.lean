@@ -518,26 +518,21 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
     "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]
 -- Issue #19: an operand that names no file (a symbol) is not listed, so
--- `-Wl,-e,main -o main` can be rebuilt; a linker script given by a
--- relative path is also listed in each -L directory, the driver's and the
--- linker's, where ld looks for it.
+-- `-Wl,-e,main -o main` can be rebuilt. The files ld finds by searching
+-- are listed by the link pre-pass (`linkReads`), from ld's own report.
 #guard (ok ["-Wl,-e,main", "a.o", "-o", "main"]).map forwardedReads == some ["a.o"]
 #guard (ok ["-Wl,--entry=main,--defsym=x=1,-u,y", "a.o"]).map forwardedReads == some ["a.o"]
-#guard (ok ["-Lscripts", "-T", "layout.ld", "a.o"]).map forwardedReads ==
-  some ["a.o", "layout.ld", "scripts/layout.ld"]
-#guard (ok ["-L", "s", "-Wl,-L,t,--script=l.ld", "-T", "/abs/m.ld", "a.o"]).map forwardedReads ==
-  some ["l.ld", "a.o", "/abs/m.ld", "s/l.ld", "t/l.ld"]
+#guard (ok ["-Lscripts", "-T", "layout.ld", "a.o"]).map forwardedReads == some ["a.o", "layout.ld"]
 #guard (ok ["-Wl,--dynamic-list=d.lst,-R,syms.o,--library-path=q", "-Wl,-dT,x.ld", "a.o"]).map forwardedReads ==
-  some ["d.lst", "syms.o", "x.ld", "a.o", "q/d.lst", "q/x.ld"]
--- A file ld opens as named (`-R`, `--retain-symbols-file`) is not searched for.
-#guard (ok ["-L=/s", "-Wl,--retain-symbols-file=keep", "a.o"]).map ldSearched == some ([], ["=/s"])
-#guard (ok ["-c", "-Ls", "-T", "l.ld", "a.s"]).map ldSearched == some ([], [])
--- The other files ld may search for count too; a directory read against
--- the sysroot is left to `checkWritesNotInputs`, which refuses it.
-#guard (ok ["-Ls", "-Wl,--version-script=v.map,-c,m.cmd,--section-ordering-file,o.txt", "a.o"]).map forwardedReads ==
-  some ["v.map", "m.cmd", "o.txt", "a.o", "s/v.map", "s/m.cmd", "s/o.txt"]
-#guard (ok ["-L=/s", "-Wl,-L,$SYSROOT/t", "-T", "l.ld", "a.o"]).map ldSearched == some (["l.ld"], ["=/s", "$SYSROOT/t"])
-#guard (ok ["-L=/s", "-T", "l.ld", "a.o"]).map forwardedReads == some ["a.o", "l.ld"]
+  some ["d.lst", "syms.o", "x.ld", "a.o"]
+#guard scriptReadWord? "SEARCH_DIR(\"libs\")\n".toUTF8 == some "SEARCH_DIR"
+#guard scriptReadWord? "/* x */ INCLUDE frag.ld".toUTF8 == some "INCLUDE"
+#guard scriptReadWord? "SECTIONS { .t : { INPUT_SECTION_FLAGS (SHF_ALLOC) *(.text) } }".toUTF8 == none
+#guard scriptReadWord? (ByteArray.mk #[0x2f, 0x2a, 0xe9, 0x2a, 0x2f, 0x0a] ++ "GROUP(a.o)".toUTF8) == some "GROUP"
+#guard scriptReadWord? "".toUTF8 == none
+#guard (ok ["-c", "-T", "l.ld", "a.s"]).map (ldOperandsOf · ldSearchNames true) == some []
+#guard (ok ["-T", "l.ld", "-Wl,--version-script=v.map,--retain-symbols-file=k", "a.o"]).map (ldOperandsOf · ldSearchNames true) ==
+  some ["l.ld", "v.map"]
 -- Issue #19: an assembler option that prints and exits is refused.
 #guard rejected ["-c", "-Wa,--version", "a.s"]
 #guard rejected ["-c", "-Xassembler", "-help", "a.s"]

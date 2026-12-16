@@ -88,19 +88,19 @@ inputs: the files named by the words forwarded to the assembler and the
 linker (an assembler source given with `-Xassembler`, a version script,
 a linker script given with `-T`; only the operands of the options that
 read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
-and, when the build links, each file that `-T` or an ld option that
-searches for its file (the scripts, `-c`/`--mri-script`, the version,
-dynamic-list, symbol-list and section-ordering files) names by a
-relative path, also in each directory ld may look for it in when it is
-not in the current directory: the `-L` directories, gcc's
-(`-print-search-dirs`: `-B` prefixes, `LIBRARY_PATH`) and those of ld's
-default script. Every candidate is protected, not only the one ld
-selects, so a build that replaces a candidate ld does not read is
-refused too. When the build replaces an existing file, it is refused
-with such a file and a `-L` directory read against the sysroot
-(`=DIR`, `$SYSROOT/DIR`, not resolved), with an MRI script, and with a
-linker script that uses `INCLUDE`, `INPUT`, `GROUP`, `SEARCH_DIR` or
-`STARTUP`, whose files and directories are not followed),
+as named; a file ld would find by searching is not followed, so, when
+the build links and replaces an existing file, it is refused if ld would
+search its directories (the `-L` ones, gcc's, those of a script's
+`SEARCH_DIR`) for a file named by a relative path that is not in the
+current directory, where ld looks first: the operand of `-T` or of an ld
+option that searches (the scripts, the version, dynamic-list,
+symbol-list and section-ordering files); if it names an MRI script
+(`-c`, `--mri-script`); and if a linker script it names (by `-T`, an ld
+option, or as an input that is no ELF file nor archive) is not a
+regular file, or uses the word `INCLUDE`, `INPUT`, `GROUP`,
+`SEARCH_DIR` or `STARTUP` (read as bytes, also in a comment), whose
+files and directories are not followed. A library that `-l` finds and
+that is a linker script is not followed: a known gap),
 `-include` and `-imacros` files, and,
 when some file the build writes exists already (as in a rebuild), the
 files the host tools read for each input, found by running the reading
@@ -302,7 +302,7 @@ function its library semantics. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; the prefix maps; `-f[no-]ident`; tuning flags | `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; the prefix maps (the macro and file maps refused with C input); `-f[no-]ident`; tuning flags | `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -639,18 +639,14 @@ frontend predefines as `1`, so it is refused with C input wherever the
 slice is checked (`-fsyntax-only`, `-c`, `-S`, linking); `-E` and
 assembly inputs keep it, through the host preprocessor. The frontend's
 preprocessor does not apply `-fmacro-prefix-map=` (nor that part of
-`-ffile-prefix-map=`) either, so C input is refused under them when
-they change the file name of any of the unit's line markers, the names
-`__FILE__` and `__BASE_FILE__` can expand to (the files' own, and those
-set by `#line`), whether or not the unit expands one: an expansion need
-not leave the name in the code (`#include __FILE__`; issue #19). The
-maps are read as GCC reads them: split at the last `=`, and the last
-map on the command line whose old prefix starts the name applies. A map
-that changes no name is accepted: of a build directory with the sources
-named by relative paths, an identity map, or a later map that undoes an
-earlier one. A map is checked against the preprocessed text, after the
-host preprocessor has run for `-save-temps` or a dependency file, so C
-input under a map is refused with either. `-H` is refused under `-fsyntax-only`, which prints no
+`-ffile-prefix-map=`) either, so C input that lean-cc compiles or checks
+(`-fsyntax-only`, `-c`, `-S`, linking) is refused under either, before
+any step runs, whatever the map: whether a map changes a name the unit
+expands cannot be told reliably from the preprocessed text (`#include
+__FILE__` leaves no name in the code, GCC maps `__FILE_NAME__`'s base
+name on its own, and decodes a `#line` name by its own rules; issue
+#19). `-E`, `-M` and `-MM` keep the maps, through the host preprocessor,
+and `-fdebug-prefix-map=` is accepted. `-H` is refused under `-fsyntax-only`, which prints no
 include tree. An assembler option that prints and exits without
 assembling (`-Wa,--version`, `--help`, `--target-help`,
 `--dump-config`) is refused. The GCC-specific

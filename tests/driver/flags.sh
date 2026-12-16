@@ -748,70 +748,58 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 same_as_gcc "-E -ffreestanding (the host preprocessor's __STDC_HOSTED__)" -E -ffreestanding fs.c
 rm -f "$tmpl/fs.c"
 # Issue #19: the frontend's preprocessor does not apply the macro prefix
-# maps, so C whose __FILE__ names a mapped file is refused; a map that
-# changes no file name of the unit is accepted. -H prints no include tree
-# under -fsyntax-only, so it is refused there.
+# maps, so C input under one is refused, before any step runs (also with
+# -save-temps, whose files the host preprocessor would write first);
+# -fdebug-prefix-map maps only debug information. -H prints no include
+# tree under -fsyntax-only, so it is refused there.
 printf 'int f(void) { return sizeof __FILE__; }\n' > "$tmpl/pm.c"
-printf 'int y;\n' > "$tmpl/pu.c"
-refused_with "-fmacro-prefix-map applying to the source" "__FILE__ may expand to" -fsyntax-only -fmacro-prefix-map="$work"=/src "$work/pm.c"
-refused_with "-ffile-prefix-map applying to the source" "__FILE__ may expand to" -c -ffile-prefix-map="$work"=/src "$work/pm.c" -o pm.o
+refused_with "-fmacro-prefix-map with C input" "'-fmacro-prefix-map=$work=/src' is not supported with C input" -fsyntax-only -fmacro-prefix-map="$work"=/src "$work/pm.c"
+refused_with "-ffile-prefix-map with C input" "'-ffile-prefix-map=pm.c=pm.c' is not supported with C input" -c -ffile-prefix-map=pm.c=pm.c pm.c -o pm.o
+refused_with "-save-temps -fmacro-prefix-map with C input" "is not supported with C input" -c -save-temps -fmacro-prefix-map=/x=/y pm.c
 rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && "$cc" -c -ffile-prefix-map="$work"=/src pm.c -o pm.o) && pass "-ffile-prefix-map changing no name: compiled" \
-  || fail "-ffile-prefix-map changing no name"
-# A unit is refused when the map changes a name, even if it expands none
-# (an expansion need not leave the name in the code: #include __FILE__).
-refused_with "-ffile-prefix-map of a unit not using __FILE__" "__FILE__ may expand to" -c -ffile-prefix-map="$work"=/src "$work/pu.c" -o pu.o
-printf '#line 100 "unmapped.h"\n#include __FILE__\n' > "$tmpl/pi.c"; printf 'int u;\n' > "$tmpl/unmapped.h"
-refused_with "-fmacro-prefix-map with #include __FILE__" "__FILE__ may expand to" -fsyntax-only -fmacro-prefix-map=unmapped.h=mapped.h pi.c
-rm -f "$tmpl/pi.c" "$tmpl/unmapped.h"
-# A stringified expansion is found too (GCC: sizeof 11 under the map).
-printf '#define S(x) #x\n#define STR(x) S(x)\nint f(void) { return sizeof STR(__FILE__); }\n' > "$tmpl/ps.c"
-refused_with "-fmacro-prefix-map with STR(__FILE__)" "__FILE__ may expand to" -fsyntax-only -fmacro-prefix-map=ps.c=longname ps.c
-# Maps read as GCC's: split at the last '=' (the prefix 'pm=not' does not
-# start pm.c), an identity map, a later map undoing an earlier one.
-for m in "-fmacro-prefix-map=pm=not=pm" "-fmacro-prefix-map=pm.c=pm.c" "-fmacro-prefix-map=p=q -ffile-prefix-map=pm=pm"; do
-  # shellcheck disable=SC2086 # $m holds one or two options.
-  (cd "$work" && "$cc" -fsyntax-only $m pm.c) && pass "$m changes no name: accepted" || fail "$m changes no name"
-done
-# The host preprocessor writes -save-temps files and dependency files
-# before the map is checked: refused together.
-refused_with "-save-temps with -fmacro-prefix-map" "with -save-temps or a dependency file" -c -save-temps -fmacro-prefix-map=pm.c=pm.c pm.c
-refused_with "-MD with -ffile-prefix-map" "with -save-temps or a dependency file" -c -MD -ffile-prefix-map=/x=/y pm.c
+(cd "$work" && "$cc" -c -fdebug-prefix-map="$work"=/src pm.c -o pm.o) && pass "-fdebug-prefix-map with C input: compiled" \
+  || fail "-fdebug-prefix-map with C input"
 refused_with "-fsyntax-only -H" "'-H' is not supported with -fsyntax-only" -fsyntax-only -H pm.c
-rm -f "$tmpl/pm.c" "$tmpl/pu.c" "$tmpl/ps.c"
+rm -f "$tmpl/pm.c"
 # Issue #19: a symbol operand names no file read: the output 'main' may
 # exist already.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -o f && "$cc" -nostdlib -Wl,-e,f f.s -o f) \
   && pass "-Wl,-e,f -o f rebuilt" || fail "-Wl,-e,f -o f rebuilt"
-# A version script ld finds in a -L directory is read: the link may not
-# replace it. With the -L directory read against the sysroot, where ld
-# finds the script is not resolved: refused.
+# Issue #19: a file ld would find by searching its directories (a -L
+# one, also one read against the sysroot, a -B prefix's, a script's
+# SEARCH_DIR), and a file a script INCLUDEs, are not followed: a link that
+# replaces an existing file is refused with one. A file named as ld reads
+# it (found in the current directory, where ld looks first) is protected
+# as an input, and a candidate ld does not read may be replaced.
 mkdir "$tmpl/vs"; printf '{ global: *; };\n' > "$tmpl/vs/v.map"
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Lvs -Wl,--version-script,v.map -o vs/v.map" vs/v.map -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
-refused_with "-L=DIR with a relative version script, replacing a file" "read against its sysroot" -nostdlib "-L=$work/vs" -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
-# The directories gcc adds count too: a -B prefix.
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Bvs/ -Wl,--version-script,v.map -o vs/v.map" vs/v.map -nostdlib -Bvs/ -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
+refused_with "-Lvs -Wl,--version-script,v.map -o vs/v.map" "ld would search its directories for 'v.map'" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
+refused_with "-L=DIR -Wl,--version-script,v.map -o vs/v.map" "ld would search its directories for 'v.map'" -nostdlib "-L=$work/vs" -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
+refused_with "-Bvs/ -Wl,--version-script,v.map -o vs/v.map" "ld would search its directories for 'v.map'" -nostdlib -Bvs/ -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
+printf 'SEARCH_DIR("vs")\n' > "$tmpl/sd.ld"
+refused_with "a -T script with SEARCH_DIR, replacing a file" "uses SEARCH_DIR" -nostdlib f.s -Wl,-e,f,-T,sd.ld -o vs/v.map
+printf '/* \351 */\nINCLUDE frag.ld\n' > "$tmpl/inc.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
+refused_with "an input script INCLUDE-ing frag.ld (a Latin-1 comment), -o frag.ld" "uses INCLUDE" -nostdlib f.s inc.ld -Wl,-e,f -o frag.ld
+rm -f "$tmpl/sd.ld" "$tmpl/inc.ld" "$tmpl/frag.ld"
+cp "$tmpl/vs/v.map" "$tmpl/v.map"; rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Wl,--version-script,v.map -o v.map" v.map -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o v.map
+rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/vs/v.map" "$work/v.map"
+(cd "$work" && "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map) \
+  && pass "a version script in the current directory shadows the -L one, which the link replaces" || fail "shadowed version script"
+# A FIFO in a -L directory that ld does not read is not opened.
+rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/vs/v.map" "$work/v.map"; mkfifo "$work/vs/w.map"; touch "$work/f"
+(cd "$work" && timeout 20 "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o f) \
+  && pass "a FIFO in an unused -L directory: rebuilt" || fail "a FIFO in an unused -L directory"
+rm -f "$tmpl/v.map"
 # Without a link the linker's options are ignored: -c is rebuilt.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c f.s -L=/any -T absent.ld -o f.o && "$cc" -c f.s -L=/any -T absent.ld -o f.o) \
   && pass "-c with -L=DIR -T rebuilt" || fail "-c with -L=DIR -T rebuilt"
-# An operand of -Xlinker is no -L directory.
+# A rebuild with a version script it does not replace.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 printf '{ global: *; };\n' > "$work/v.map"
 (cd "$work" && touch f && "$cc" -nostdlib f.s -Wl,--version-script,v.map -Xlinker --entry -Xlinker '-L=/any' -o f 2>"$out/xl.err") \
-  && pass "-Xlinker --entry -Xlinker -L=/any is an entry symbol: rebuilt" || fail "-Xlinker --entry -Xlinker -L=/any: $(grep -v warning "$out/xl.err" | head -1)"
-# A file ld opens as named is not searched for: -L=DIR does not refuse it.
-rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/keep"
-(cd "$work" && touch f && "$cc" -nostdlib f.s -Wl,-e,f -L=/any -Wl,--retain-symbols-file=keep -o f) \
-  && pass "--retain-symbols-file with -L=DIR rebuilt" || fail "--retain-symbols-file with -L=DIR rebuilt"
-# A script's SEARCH_DIR (or INCLUDE, INPUT, GROUP, STARTUP) is not
-# followed: refused when the build replaces a file.
-mkdir "$tmpl/libs"; printf '{ global: *; };\n' > "$tmpl/libs/v.map"; printf 'SEARCH_DIR("libs")\n' > "$tmpl/sd.ld"
-refused_with "a -T script with SEARCH_DIR, replacing a file" "uses SEARCH_DIR" -nostdlib f.s -Wl,-e,f,-T,sd.ld,--version-script,v.map -o libs/v.map
-rm -rf "$tmpl/libs" "$tmpl/sd.ld"
+  && pass "a version-script link rebuilt (-Xlinker --entry -Xlinker -L=/any is an entry symbol)" || fail "-Xlinker --entry -Xlinker -L=/any: $(grep -v warning "$out/xl.err" | head -1)"
 # -MD -o .d: the dependency file has the output's name. As gcc, -c keeps
 # the object and -S the dependency file; a checked link is refused.
 printf 'int main(void) { return 0; }\n' > "$tmpl/dd.c"

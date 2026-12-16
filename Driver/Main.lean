@@ -83,7 +83,7 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List (String × String) := []) :
+def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
     IO CFrontend.Ast.Program := do
   match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps)) with
   | .ok p => pure p
@@ -154,11 +154,10 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   -- (`-###` still shows how standard input would be read.)
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
-  -- A prefix map is checked against the frontend's preprocessed text
-  -- (`prefixMapHit?`), after the host preprocessor has written what
-  -- -save-temps or a dependency file asks for: refused together.
-  if !(macroPrefixMaps o.codegen.prefixMaps).isEmpty && (o.saveTemps.isSome || !o.depArgs.isEmpty) then
-    die "lean-cc: -fmacro-prefix-map or -ffile-prefix-map with -save-temps or a dependency file (-MD, -MMD, -M…) is not supported with C input: the host preprocessor would write its output before the map is checked"
+  -- Issue #19: a file-name map the frontend's preprocessor does not
+  -- apply, refused before any step runs.
+  if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
+    die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
 
 /-- The identity of the file at `path` (device, inode, size and
 modification time), if there is one: whether a link wrote it. -/
