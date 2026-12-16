@@ -32,8 +32,12 @@ read not clash with an unsettled write in the designator's footprint
   `nullptr_t` and volatile loads with a settled footprint
   (`nullptr_load_settled_ok`, `vol_load_settled_ok`).
 
-The bit-field load's counterpart (`Red.bfLoad`, `BFClash`) is tested with
-the bit-field rules.
+The step-level test `load_clash_steps` starts from the designator of
+`a[a[0]++]` (the decayed `a` and the increment's value, with its
+footprint) and checks that the addition and the indirection carry the
+footprint to the load, which is then undefined (`Step.exprUB`).
+Bit-field loads are outside this slice: the semantics has no bit-field
+access rule yet, and the intake refuses them.
 -/
 
 namespace VerifiedCC.C.SemTestsLoadClash
@@ -171,8 +175,8 @@ theorem nullptr_load_clash_ub :
   | load _ hacc => cases hacc
 
 /-- **A volatile load clashing with a pending write is undefined**
-(`v[v[0]++]` with `v[0]` one, for `volatile int v[2]`: the outer read
-of `v[1]`, at offset 4, against the pending update of offset 4 in the
+(`v[v[1]++ - 6]` with `v[1]` seven, for `volatile int v[2]`: the outer read
+of `v[1]`, at offset 4, against the pending update of `v[1]` in the
 footprint; `Step.volUB`). -/
 theorem vol_load_clash_ub :
     VolRedex T (vLoad [⟨true, 0, 4, 4, false, false⟩]) ∧
@@ -185,6 +189,91 @@ theorem vol_load_clash_ub :
     cases hl with
     | mk hr _ _ => cases hr with
       | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+
+/-! ### The whole designator -/
+
+/-- `int *`. -/
+def ptrQT : QualType := .mk (.pointer intTy) {} none
+
+/-- `a[a[0]++]` once `a` has decayed and `a[0]++` has given 0, with its
+footprint: the lvalue conversion of `*(a + 0)`. -/
+def fullE : RExpr :=
+  .op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy
+    [.op (.ptrAdd (ex (.intConst 0)) (ex (.intConst 0)) 4 false) ptrQT [.val (.ptr (.blk 0 0)) [], .val (.int 0) incA0]]]
+
+/-- A single operand has no other to conflict with. -/
+theorem one {k ki kj : RExpr} {i j : Nat} (hij : i ≠ j) (hi : [k][i]? = some ki) (hj : [k][j]? = some kj) : False := by
+  match i, j, hi, hj with
+  | 0, 0, _, _ => exact hij rfl
+  | _ + 1, _, hi, _ => simp at hi
+  | _, _ + 1, _, hj => simp at hj
+
+theorem get_single {k k' : RExpr} {i : Nat} (h : [k][i]? = some k') : k' = k := by
+  match i, h with
+  | 0, h => cases h; rfl
+  | _ + 1, h => simp at h
+
+theorem get_pair {a b k' : RExpr} {i : Nat} (h : [a, b][i]? = some k') : k' = a ∨ k' = b := by
+  match i, h with
+  | 0, h => cases h; exact .inl rfl
+  | 1, h => cases h; exact .inr rfl
+  | _ + 2, h => simp at h
+
+/-- The redexes of `fullE` with at most one operand: only the addition
+has two, and its pointer operand touched nothing. -/
+theorem fullE_no_conflict : ¬ ExprConflict fullE := by
+  rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
+  unfold fullE at hp
+  cases hp with
+  | here => exact one hij hi hj
+  | kid hk hp =>
+    obtain rfl := get_single hk
+    cases hp with
+    | here => exact one hij hi hj
+    | kid hk hp =>
+      obtain rfl := get_single hk
+      cases hp with
+      | here =>
+        obtain ⟨x, hx, y, hy, -⟩ := hc
+        match i, j, hi, hj with
+        | 0, _, hi, _ => cases hi; simp [RExpr.touched] at hx
+        | 1, 0, _, hj => cases hj; simp [RExpr.touched] at hy
+        | 1, 1, _, _ => exact hij rfl
+        | _ + 2, _, hi, _ => simp at hi
+      | kid hk hp => rcases get_pair hk with rfl | rfl <;> cases hp
+
+/-- **`a[a[0]++]` with `a[0]` zero, from its designator**: the addition
+and the indirection carry the increment's footprint to the load
+(`Red.ptrAdd`, `Red.deref`), which then has no step: undefined
+(`Step.exprUB`). -/
+theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    ∃ m₁, Step L2 E log (.expr fullE c k actA stk intObj) none
+        (.expr (.op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy
+          [.val (.ptr (.blk 0 0)) incA0]]) c k actA stk m₁) ∧
+      Step L2 E log (.expr (.op (.conv .lvalue aE false false) intTy [.op (.deref (ex (.intConst 0)) false) intTy
+          [.val (.ptr (.blk 0 0)) incA0]]) c k actA stk m₁) none
+        (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₁) ∧
+      Step L2 E log (.expr (loadAt (.blk 0 0) incA0) c k actA stk m₁) none .wrong := by
+  refine ⟨_, .exprStep fullE_no_conflict (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+    (.ptrAdd (noConflict_nil_left _) (.blk rfl rfl rfl (by decide) (by decide) (by decide))), ?_, ?_⟩
+  · refine .exprStep (fun ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, _⟩ => ?_)
+      (.kid (i := 0) rfl .here) .deref
+    cases hp with
+    | here => exact one hij hi hj
+    | kid hk hp =>
+      obtain rfl := get_single hk
+      cases hp with
+      | here => exact one hij hi hj
+      | kid hk hp => obtain rfl := get_single hk; cases hp
+  · refine .exprUB (r' := loadAt (.blk 0 0) incA0) (e' := loadAt (.blk 0 0) incA0) .here ⟨by simp [RExpr.done], rfl, rfl⟩ ?_
+    rintro ⟨r', m', h⟩
+    cases h with
+    | load _ hacc hl hc =>
+      cases hacc
+      cases hl with
+      | mk hr _ _ => cases hr with
+        | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+    | loadNullptr _ ht => cases ht
 
 /-! ### Defined -/
 
@@ -220,9 +309,11 @@ theorem load_settled_ok :
     (by simp [WriteClash, Touch.Same, Footprint.settle, incA0])⟩
 
 /-- **`(a[0]++, a[a[0]])` is defined**: the comma's first operand is
-evaluated alone (`Red.commaL` drops it), so the load's designator
-`a[a[0]]` has only the read of `a[0]` in its footprint, and the load of
-`a[1]` (after the increment from 0) steps. -/
+evaluated alone, and `Red.commaL` keeps its footprint, settled, on the
+`.seqd` node, outside the second operand (`Red.valR` merges it into the
+comma's value), so the load's designator `a[a[0]]` has only the read of
+`a[0]` in its footprint, and the load of `a[1]` (after the increment
+from 0) steps. -/
 theorem load_after_comma_ok :
     ∃ m', Red ctxA (loadAt (.blk 0 4) [⟨false, 0, 0, 4, false, false⟩]) intObj
       (.val (.int 0) [⟨false, 0, 0, 4, false, false⟩, ⟨false, 0, 4, 4, false, false⟩]) m' :=
@@ -243,8 +334,9 @@ theorem nullptr_load_settled_ok :
   exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
     (exposeInts _ [0, 0, 0, 0, 0, 0, 0, 0]) rfl
 
-/-- **A volatile load with the write settled is defined** (`v[(v[0]++,
-1)]`): it reads 7. -/
+/-- **A volatile load with the write settled is defined** (`v[(v[1]++,
+1)]`, the update of `v[1]` settled): it reads 7, the value `v[1]` holds
+in the fixture. -/
 theorem vol_load_settled_ok :
     VolStep SemTestsVolatile.L (vLoad [⟨true, 0, 4, 4, true, false⟩]) v7 (.vol false 20 (.mk 32 7))
       (.val (.int 7) [⟨true, 0, 4, 4, true, false⟩, ⟨false, 0, 4, 4, false, false⟩]) v7 :=

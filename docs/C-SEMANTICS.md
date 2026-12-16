@@ -1421,8 +1421,12 @@ which is known only once the designator is evaluated, so it is checked
 by the load rule, not statically. A settled write is sequenced before
 the designator's value, hence before the read: `a[(a[0]++, 0)]` is
 defined (`load_settled_ok`). In `(a[0]++, a[a[0]])` the increment is in
-the comma's first operand, not in the load's designator, so the load
-does not see it (`load_after_comma_ok`). Byte accesses count as for
+the comma's first operand: `Red.commaL` keeps its footprint, settled,
+on the `.seqd` node (merged into the comma's value by `Red.valR`), outside
+the load's designator, so the load does not see it
+(`load_after_comma_ok`). From the evaluated designator of `a[a[0]++]`,
+the addition and the indirection carry the increment's footprint to the
+load, which is undefined (`load_clash_steps`). Byte accesses count as for
 stores (`Touch.Same`): `((unsigned char *)&x)[x++]` with `x` zero is
 undefined (`load_byte_clash_ub`). The `nullptr_t` and volatile loads
 have the same check (`nullptr_load_clash_ub`, `vol_load_clash_ub`). A
