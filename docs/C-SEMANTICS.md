@@ -884,6 +884,21 @@ a[2];`, the semantics gives the members the value zero, where C17
 refuses every such declaration (`Slice.checkCompInit`, *Structures and
 unions*), so no compiled program meets it (*Known imprecisions*).
 
+**Inherited limitations.** Two limitations of automatic initialisation
+hold for arrays of arrays as for one-dimensional arrays and structures,
+and the intake refuses both:
+
+* an initialiser reached again by a backward `goto` inside the object's
+  block runs on the same object after `initAgg`'s pre-zeroing, so for a
+  `struct S a[1][1]` whose initialiser reads `a[0][0].x` the second pass
+  reads 0, not the value the first pass stored (`slice.goto-reinit`;
+  *`switch`, labels and `goto`*);
+* the volatile writes of a designated initialiser are made in the
+  frontend's layout order, not the list's (`volatile int a[2][2] =
+  {[1][1] = 7, [0][0] = 9}` writes `a[0][0]` first, where C17 6.7.9p19
+  makes `a[1][1]` first; `lean-cc` refuses a designator in such an
+  initialiser, *Volatile accesses*, `Driver/VolInit.lean`).
+
 **Refused.** A string literal initialising a row of an automatic array
 (`void f(void) { char a[2][4] = {"ab", "cd"}; }`, 6.7.9p14): the
 frontend gives one `InitStep.string` per row, and no rule takes a string
@@ -3235,6 +3250,12 @@ checked for compatibility (*Type compatibility*).
   refuses such objects (`Slice.checkCompInit`). The fix is for `initAgg`
   to apply only to an initialisation with steps, the object's bytes
   otherwise left as allocated (indeterminate).
+  (Left as allocated is indeterminate on entry to the block; a
+  declaration reached again by a backward `goto` without leaving the
+  block must make the object indeterminate again, C17 6.8p3: the item
+  on a declaration without an initialiser reached again by a backward
+  `goto`, in this list; the intake refuses that `goto`,
+  `slice.goto-back`.)
 
 * A declaration without an initialiser, reached again by a backward
   `goto` without its block being left, does not make its object's value

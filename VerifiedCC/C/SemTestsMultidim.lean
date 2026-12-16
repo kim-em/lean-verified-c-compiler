@@ -278,19 +278,22 @@ theorem matObj_consistent : matObj.Consistent (fun _ => 16) := by
 /-- **A conversion to a pointer to `int [2][3]` checks `int`'s alignment**
 (C11 6.3.2.3p7: a result not correctly aligned for the referenced type is
 undefined at the conversion, whatever is done with it; `ptrAlign` through
-`arrayBase`): `(int (*)[2][3])((char *)&a + 1)` has no conversion, the
-conversion of `&a` itself does. -/
-theorem cast_mat_ptr_align (m' : Mem) (v : Val) :
-    Conv T matObj .pointerToPointer (.pointer charTy) matPtrTy (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
-      ¬ Conv T matObj .pointerToPointer (.pointer charTy) matPtrTy (.ptr (.blk 0 1)) m' v := by
-  refine ⟨.ptrToPtr rfl (.inr (aligned_mat 0 (by decide))), fun h => ?_⟩
-  cases h
-  case ptrToPtr hd ha =>
-    cases hd
-    rcases ha with ha | ha
-    · cases ha
-    · exact absurd (ha _ matObj_consistent) (by decide)
-  all_goals simp_all
+`arrayBase`): `(int (*)[2][3])((char *)&a + 1)` has no conversion, nor
+has `(int (*)[][3])((char *)&a + 1)` (an array of unknown length is
+aligned as its element); the conversion of `&a` itself does. -/
+theorem cast_mat_ptr_align (dst : CType) (hd : dst = matPtrTy ∨ dst = .pointer incMat) (m' : Mem) (v : Val) :
+    Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
+      ¬ Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1)) m' v := by
+  rcases hd with rfl | rfl
+  all_goals
+    refine ⟨.ptrToPtr rfl (.inr (aligned_mat 0 (by decide))), fun h => ?_⟩
+    cases h
+    case ptrToPtr hd ha =>
+      cases hd
+      rcases ha with ha | ha
+      · cases ha
+      · exact absurd (ha _ matObj_consistent) (by decide)
+    all_goals simp_all
 
 /-! ### Initialisation -/
 
@@ -408,22 +411,58 @@ def splitSteps : List InitStep :=
 
 /-- A live, revealed 32-byte block 0 at 64, for `volatile int a[2][2][2]`. -/
 def vObj : Mem := mem1 (blk0 32 16 (.object true) .unit (some 64) true)
+/-- `vObj` after the zero write of `a[1][0][0]`. -/
+def vObj1 : Mem := vObj.update 0 (Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
 
 /-- **The first split element is a volatile write of zero** (`Step.initZeroVol`):
 32 bits of 0 at `a`'s address plus 16, `a[1][0][0]`, with its event. -/
 theorem split_vol_write (E : EnvSpec) (k : Cont) :
-    ∃ m₁, Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some (.vol true 80 (.mk 32 0)))
-      (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] m₁) :=
-  ⟨_, .initZeroVol (i := 0) (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
+    Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some (.vol true 80 (.mk 32 0)))
+      (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1) :=
+  .initZeroVol (i := 0) (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
     (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl rfl (by simp) rfl rfl rfl
-    (by decide) rfl (.known rfl rfl rfl)⟩
+    (by decide) rfl (.known rfl rfl rfl)
 
-/-- **And the second waits for it**: `Step.initZeroVol` of `a[1][0][1]`
-(index 1) asks that no step before it write anything volatile, and the
-first does, so the writes are made in list order (C11 6.7.9p19). -/
-theorem split_vol_order : ¬ ∀ st ∈ splitSteps.take 1, volStep T #[] vcube st = false := by
-  intro h
-  exact absurd (h _ (List.mem_singleton_self _)) (by decide)
+/-- **And the second only after it** (C11 6.7.9p19, `Step.initZeroVol`
+asks that no step before it write anything volatile): from the split
+steps, the only event any step makes is the write at 80 (`a[1][0][0]`),
+never the one at 84 (`a[1][0][1]`); once the first is made, the write at
+84 is. -/
+theorem split_vol_order (E : EnvSpec) (k : Cont) (ev : Event) (s' : State)
+    (h : Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some ev) s') :
+    ev = .vol true 80 (.mk 32 0) ∧
+      Step L2 E log (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1)
+        (some (.vol true 84 (.mk 32 0)))
+        (.stmt .null (.initRest 0 vcube ((splitSteps.eraseIdx 0).eraseIdx 0) k) actA0 []
+          (vObj1.update 0 (Mem.setBytes (Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16
+            (List.replicate 4 (.int 0))) 20 (List.replicate 4 (.int 0))))) := by
+  refine ⟨?_, .initZeroVol (i := 0) (path := #[.element 1, .element 0, .element 1]) (off := 20) (n := 4)
+    (blk := Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
+    rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl (.known rfl rfl rfl)⟩
+  cases h with
+  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs hsub hvol hord _ hb _ _ hw hrev =>
+    rcases i with _ | _ | _ | i
+    · simp only [splitSteps, List.getElem?_cons_zero, Option.some.injEq, InitStep.zero.injEq] at hs
+      subst hs
+      have e : subobject L2.target (L2.comps actA0.unit) vcube [.element 1, .element 0, .element 0] =
+        some (16, vintTy) := rfl
+      rw [e] at hsub; cases hsub
+      cases hw
+      simp only [vObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      cases hrev with
+      | known hb' _ ha =>
+        simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
+        simp only [Mem.setBytes, blk0, Option.some.injEq] at ha; subst ha; rfl
+      | fresh hb' _ ha _ =>
+        simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
+        simp [Mem.setBytes, blk0] at ha
+    · exact absurd (hord _ (List.mem_singleton_self _)) (by decide)
+    · simp only [splitSteps] at hs
+      simp at hs; subst hs
+      have e : subobject L2.target (L2.comps actA0.unit) vcube [.element 1, .element 1] =
+        some (24, .mk (.array vintTy (.fixed 2)) {} none) := rfl
+      rw [e] at hsub; cases hsub; cases hvol
+    · simp [splitSteps] at hs
 
 /-! ### At the frontend boundary
 

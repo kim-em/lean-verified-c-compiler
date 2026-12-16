@@ -7086,9 +7086,9 @@ MUTATIONS += [
     dict(id="md-ptralign-depth",
          what="ptrAlign: a pointer to an array of arrays asks no alignment (one dimension only)",
          file=C_VAL,
-         hunks=[("  | .array (.mk t _ _) (.fixed _) => arrayBase t\n",
-                 "  | .array (.mk (.array ..) _ _) (.fixed _) => .void\n"
-                 "  | .array (.mk t _ _) (.fixed _) => arrayBase t\n")],
+         hunks=[("  | .array (.mk t _ _) _ => arrayBase t\n",
+                 "  | .array (.mk (.array ..) _ _) _ => .void\n"
+                 "  | .array (.mk t _ _) _ => arrayBase t\n")],
          test=(C_TESTS_MD, "cast_mat_ptr_align")),
     dict(id="md-slice-rows-elem",
          what="Slice.rowsOnPath: a path through an element of an array of structures is not followed",

@@ -407,15 +407,18 @@ def IsScalar (T : Target) : CType → Prop
   | .float k => (fltFmt T k).isSome
   | _ => False
 
-/-- The element type of an array of a fixed length, through arrays of
-arrays at any depth (`int` for `int [2][3]`); any other type itself. -/
+/-- The element type of an array, through arrays of arrays at any depth
+and of any length (`int` for `int [2][3]` and for `int [][3]`): an
+array's alignment is its element's (System V AMD64 ABI §3.1.2), also
+when its length is unknown; any other type itself. -/
 def arrayBase : CType → CType
-  | .array (.mk t _ _) (.fixed _) => arrayBase t
+  | .array (.mk t _ _) _ => arrayBase t
   | t => t
 
 /-- The alignment a pointer to `q` must have (C11 6.3.2.3p7): that of an
 object type of the slice, an array's its element's at any depth
-(`arrayBase`: a pointer to `int [2][3]` must be aligned for `int`); 1 for
+(`arrayBase`: a pointer to `int [2][3]`, or to `int []`, must be aligned
+for `int`); 1 for
 the types without one here (`void`, a function type, the types of later
 slices), which asks nothing. -/
 def ptrAlign (T : Target) (q : QualType) : Nat := (alignOf T (arrayBase q.ty)).getD 1
