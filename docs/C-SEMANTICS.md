@@ -2430,8 +2430,12 @@ typedef that sets no bound (*Excluded* below).
   value, which wraps: C17 would make it undefined (6.5p5), and the
   interpreter computes it the same way, so this is a model choice, more
   defined than C. **Model choice:** every size expression of a
-  `sizeof` operand's type is evaluated, also one that does not change
-  the result (`sizeof(int (*[n])[m++])`, whose size is `n` pointers):
+  `sizeof` operand's type is evaluated when that type is a variable
+  length array type, also one that does not change the result
+  (`sizeof(int (*[n])[m++])`, whose size is `n` pointers); when the
+  operand's type has a fixed size (`sizeof(int (*)[m++])`, a pointer),
+  the frontend gives a constant and evaluates no size expression, the
+  other alternative:
   C17 6.7.6.2p5 leaves unspecified whether such a size expression is
   evaluated, and the frontend emits a `vlaBound` for every dimension, so
   the semantics takes the evaluating alternative, as GCC does. It admits
@@ -3416,10 +3420,13 @@ undefined or indeterminate, as GCC does on x86-64):
   callee against a constant length of the argument's recorded type
   (`VaShape`, a premise of `Red.vaArgReg` and `Red.vaArgOvf`), so
   `va_arg(ap, P)` for `typedef int (*P)[n]` with `n = 2` of `&row` for
-  `int row[3]` is undefined (7.16.1.1p2, 6.7.6.2p6; `va_shape_vla`). A
-  variable length of the argument's type has its bound in the caller,
-  not known in the callee, and agrees with any length: more defined
-  than C, with the intake's refusal of VLAs. The six cases:
+  `int row[3]` is undefined (7.16.1.1p2, 6.7.6.2p6; `va_shape_vla`,
+  `va_arg_vla_reg_mismatch_no_step`). The call records a variable
+  length of the argument's type evaluated in the caller (`snapLens`,
+  `CallStep.internalVa`; `vla_snap_lens`), so `&a` for `int a[m]` with
+  `m == 3` read as `int (*)[n]` with `n == 2` is undefined too. A length
+  whose bound neither side knows (`[*]`, or one behind an atomic or
+  function type, which `snapLens` does not enter) agrees with any. The six cases:
   * enumerated types, compared only with enumerated types
     (`VerifiedCCSpec/C/Value.lean:210`, `| .enum a, .enum b => E a b`,
     by their constants across units, `Linked.enumRel`), never with their
@@ -6285,7 +6292,12 @@ checked for compatibility (*Type compatibility*).
   It holds for a flexible array member too: for `struct S { int tag; int
   data[]; } s = {5};`, `s.data` decays (it asks no size, *Known
   imprecisions*), and `s.data[-1]` reads `s.tag` here, undefined in C
-  (6.5.6p8, 6.7.2.1p18); the intake refuses such structures.
+  (6.5.6p8, 6.7.2.1p18); so does an access to the structure's tail
+  padding through the decayed member (`*(int *)s.rows = 7` for `struct
+  S { long tag; char c; int rows[][3]; } s;`, `rows` at offset 12 of 16
+  bytes, where no row fits: defined here, undefined in C, 6.7.2.1p18);
+  the intake refuses such structures (`StructsTests`, the flexible-member
+  reject tests).
   Conversely, an array of unknown length of rows of size 0 (`int
   (*p)[][0] = &a` for GNU's `int a[1][0]`) asks one byte at its decay,
   so that a designator one past an object does not decay; `*p` there,

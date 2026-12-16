@@ -1068,6 +1068,18 @@ theorem va_shape_vla :
       rw [h1] at hx; cases hx; cases hy; rfl, trivial⟩,
     ⟨fun _ _ _ hy => (by cases hy), trivial⟩, ⟨fun _ _ _ hy => (by cases hy), trivial⟩⟩
 
+/-- A variadic call records the argument's type with the caller's
+evaluated lengths (`snapLens`, `CallStep.internalVa`): `&a` for `int
+a[n]` with the bound holding 3 is recorded as `int (*)[3]`, which a
+callee's `va_arg(ap, int (*)[k])` with `k == 2` does not agree with
+(`va_shape_vla`); a length whose bound the caller does not know stays
+variable. -/
+theorem vla_snap_lens :
+    snapLens actA mDiff3 (.pointer vlaTy) = .pointer (.mk (.array intTy (.fixed 3)) {} none) ∧
+      snapLens actA mDiff3 (.pointer (.mk (.array intTy (.variable "m")) {} none)) =
+        .pointer (.mk (.array intTy (.variable "m")) {} none) :=
+  ⟨rfl, rfl⟩
+
 /-- Both `va_arg` rules ask `VaShape` of the slot's recorded type: a
 `va_arg` step reads a slot whose recorded type agrees with the `va_arg`
 type in its known lengths, so with `va_shape_vla` a `va_arg(ap, P)`,

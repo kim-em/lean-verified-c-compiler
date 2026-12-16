@@ -952,7 +952,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs →
       vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →
       vaLayout L.target gp o
-        (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
+        (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
+          (vs.drop body.params.size)) =
         some (lay, osz) →
       (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1 pl) →
       L.target.vaList = .sysvX86_64 →

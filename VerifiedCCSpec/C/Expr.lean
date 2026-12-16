@@ -613,15 +613,30 @@ def SameShape (a : Act) (m : Mem) : CType → CType → Prop
   | .function (.mk (.mk t _ _) _ _ _), .function (.mk (.mk t' _ _) _ _ _) => SameShape a m t t'
   | _, _ => True
 
+/-- A variadic argument's type with the variable lengths that the caller's
+activation `a` knows (`lenVal`) replaced by their values, through
+pointers and arrays: the type a call records for the argument's slot
+(`CallStep.internalVa`, `Mem.vaSlots`), so that a `va_arg` in the callee
+compares its own saved lengths with the caller's evaluated ones
+(`VaShape`; C17 7.16.1.1p2, 6.7.6.2p6). -/
+def snapLens (a : Act) (m : Mem) : CType → CType
+  | .pointer (.mk t q w) => .pointer (.mk (snapLens a m t) q w)
+  | .array (.mk t q w) l =>
+      .array (.mk (snapLens a m t) q w) (match l, lenVal a m l with
+        | .variable _, some n => .fixed n
+        | l, _ => l)
+  | t => t
+
 /-- The type `T` of a `va_arg(ap, T)` in the activation `a` agrees, in its
 evaluated lengths, with the type `t` the caller passed, where both are
 known: a length of `T` from its saved bound in `a` (`lenVal`), against a
 constant length of `t`, dimension by dimension, also behind pointers,
 atomic types and function return types (C17 7.16.1.1p2, 6.7.6.2p6:
 `va_arg(ap, P)` for `typedef int (*P)[n]` with `n = 2` of an argument
-`&row` for `int row[3]` is undefined). A `[*]` length, and a variable
-length of `t`, whose bound is the caller's and not known here, agree with
-any. -/
+`&row` for `int row[3]` is undefined). The call records `t` with the
+caller's evaluated lengths (`snapLens`), so `&a` for `int a[m]` with `m
+== 3` is recorded as `int (*)[3]`. A `[*]` length, and a variable length
+whose bound the caller did not know, agree with any. -/
 def VaShape (a : Act) (m : Mem) : CType → CType → Prop
   | .array (.mk T _ _) l, .array (.mk t _ _) l' =>
       (∀ x y, lenVal a m l = some x → (match l' with | .fixed n => some n | _ => none) = some y → x = y) ∧

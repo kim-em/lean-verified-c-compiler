@@ -3564,6 +3564,7 @@ constructs, so no proof rejects the mutants: each is killed by its test.
 | `vla-addbase-stmtexpr` | C/Step | Cont.addBase: an alloca inside a statement expression ends with it | VerifiedCC/C/SemTestsVla `alloca_in_stmt_expr_base` | not measured |
 | `vla-vaarg-reg-shape` | C/Expr | Red.vaArgReg: the slot's recorded type need not agree with the va_arg type's saved lengths | VerifiedCC/C/SemTestsVla `va_arg_needs_shape` | not measured |
 | `vla-vaarg-ovf-shape` | C/Expr | Red.vaArgOvf: the slot's recorded type need not agree with the va_arg type's saved lengths | VerifiedCC/C/SemTestsVla `va_arg_needs_shape` | not measured |
+| `vla-snaplens` | C/Expr | snapLens: a variadic argument's variable length is recorded unevaluated | VerifiedCC/C/SemTestsVla `vla_snap_lens` | not measured |
 | `vla-vashape` | C/Expr | VaShape: a va_arg type's saved length is not compared with the argument's | VerifiedCC/C/SemTestsVla `va_shape_vla` | not measured |
 | `vla-shape-pointer` | C/Expr | SameShape: lengths behind pointers are not compared | VerifiedCC/C/SemTestsVla `vla_shape_pointer_mismatch` | not measured |
 | `vla-shape-atomic` | C/Expr | SameShape: lengths behind atomic types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
