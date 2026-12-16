@@ -2341,7 +2341,8 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 
 The intake of `__builtin_memcpy` of a constant size (`Slice.memcpyLen?`,
 `Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`, the `void *` result of
-`Typed`'s `pointerToPointer` rule). `forbidden?` no longer refuses the
+`Typed`'s `pointerToPointer` rule, and `Slice.checkExpr`'s `discarded`,
+which admits the builtin only where its value is discarded). `forbidden?` no longer refuses the
 builtin, so `m4-bi-slice1-memcpy` is gone, and `m4-trap-slice1` and
 `m4-ovf-slice-mul-refused` add their refusal after the floating builtins'
 instead. The lowering (`Compile.Lower`) is untrusted and has no
@@ -2350,6 +2351,7 @@ mutations (*Scope*).
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
+| `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 

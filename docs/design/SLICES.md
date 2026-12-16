@@ -467,18 +467,27 @@ constant from 0 to 4096. Its semantics is `Red.memcpy` and, for 0 bytes,
   `sizeofType` of type `size_t` (`unsigned long`: `16UL`, `sizeof x`), or
   an `intConst` under an assignment conversion or a cast to `size_t`, as
   the frontend gives a literal `16` (an `int`) or `(size_t)16`. This is a
-  pattern on the builtin's third operand, not constant folding:
-  `4096 + 1` or a `const` variable is refused (`slice.expr`, *the size of
-  __builtin_memcpy must be an integer constant from 0 to 4096*), and so
-  is a negative constant. A call of the library's `memcpy` stays a call,
+  pattern on the builtin's third operand, not constant folding, so the
+  limit is syntactic: other integer constant expressions, even of a value
+  from 0 to 4096 (`1 + 1`, `_Alignof(int)`, `4096 + 1`, an enumeration
+  constant), and a `const` variable are refused (`slice.expr`, *the size
+  of __builtin_memcpy must be an integer literal (possibly cast) or a
+  sizeof, from 0 to 4096*), and so is a negative constant. A call of the library's `memcpy` stays a call,
   of a function returning `void *`, outside the slice (`slice.type`).
 * The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
   frontend converts each to `void *` or `const void *`
   (`pointerToPointer`); the operand under that conversion must be a
   pointer of the slice. `void *` itself is not a slice type, so a
-  `void *` variable is refused, and the builtin's value (a `void *`) can
-  only be discarded. `Typed`'s `pointerToPointer` rule admits an
-  unqualified `void *` or `const void *` result for this.
+  `void *` variable is refused. `Typed`'s `pointerToPointer` rule admits
+  an unqualified `void *` or `const void *` result for this.
+* The value (a `void *`): `Slice.checkExpr` admits the builtin only where
+  its value is discarded (its `discarded` flag): as an expression
+  statement, the third clause of a `for`, the operand of a cast to `void`
+  or the left operand of a comma. Any other use (`if
+  (__builtin_memcpy(d, s, 4))`, one copy's value as another's source, a
+  `return` of it) is refused (`slice.expr`, *the value of __builtin_memcpy
+  is used*), as is a comma whose right operand is the copy (of type
+  `void *`, `slice.type`).
 * The lowering gives the pointers' code, then one `copy pd ps n`
   (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
   as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
@@ -491,6 +500,13 @@ constant from 0 to 4096. Its semantics is `Red.memcpy` and, for 0 bytes,
   the C one). Operands that are not two pointers, or whose accesses
   conflict, and a `copy` with no step, make C go wrong. `Bridge/Instr.lean`
   shows the flat pieces (`Cfg.copyPieces`) are the copy.
+* Tests: `IR/Lc/LowerTests.lean` (the forms accepted and refused, and
+  the `copy` tags), `tests/lean/IntakeTests.lean` (`memcpy_sizes`),
+  `tests/intake/accept/memcpy.c` (end to end, against gcc) and
+  `tests/intake/reject/memcpy-large.c`, `memcpy-value.c` and
+  `builtin.c`. The difftest generator has the opt-in feature `memcpy`
+  (gen_slice.py; check_slice.py `--allow memcpy`).
 
 Missing: a size that is not a constant (a loop of byte copies, or a call
-to the C library), sizes above 4096, and uses of the value.
+to the C library), sizes above 4096, other constant expressions as the
+size, and uses of the value.

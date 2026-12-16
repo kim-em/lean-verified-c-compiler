@@ -591,7 +591,8 @@ builtins, lowered to `set`s of two-word `unsigned long` arithmetic (eleven
 for `__builtin_add_overflow` and `__builtin_sub_overflow`, fifteen for
 `__builtin_mul_overflow`) and the store (`Compile.Overflow`); and
 `__builtin_memcpy` of a constant size from 0 to 4096 (`Slice.memcpyLen?`:
-an integer literal, or `sizeof`), lowered to one `copy`.
+an integer literal, possibly converted, or `sizeof`), whose value is
+discarded, lowered to one `copy`.
 `__builtin_expect`, `__builtin_constant_p` and offsetof are elaborated
 away by the frontend. The other builtins (the varargs and floating ones)
 are rejected. -/
@@ -621,6 +622,21 @@ are rejected. -/
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 4096 + 1); }" = ["slice.expr"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
+-- Its value (of type `void *`) is admitted only where it is discarded: as
+-- a statement, the third clause of a `for`, the operand of a cast to
+-- `void`, or the left operand of a comma. A use of it is rejected.
+#guard (bodyTags "void f(char *p, char *q, int n) { (void)__builtin_memcpy(p, q, 2);
+  (__builtin_memcpy(p, q, 3), n); for (; n; __builtin_memcpy(p, q, 4)) n--; }" "f").filter
+  (·.startsWith "copy") = ["copy 2", "copy 3", "copy 4"]
+#guard rejections "void f(char *p, char *q) { if (__builtin_memcpy(p, q, 4)) ; }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, __builtin_memcpy(p, q, 4), 4); }" =
+  ["slice.expr"]
+#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" =
+  ["slice.conv", "slice.expr"]
+-- A comma of type `void *` (its right operand is the copy) is outside the
+-- slice's types.
+#guard rejections "void f(char *p, char *q, int n) { n = (n, __builtin_memcpy(p, q, 4)) != 0; }" =
+  ["slice.type", "slice.type"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
 #guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
   ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",

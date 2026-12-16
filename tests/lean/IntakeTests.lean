@@ -248,6 +248,31 @@ theorem memcpy_sizes :
       [some 0, some 4096, none, none, some 8, none, some 16, some 4096, none, none, none] := by
   decide +kernel
 
+private def vpQ : QualType := .mk (.pointer voidQ) {} none
+private def mcIntPtrQ : QualType := .mk (.pointer intQ) {} none
+/-- A null `int *` converted to `void *`: a `__builtin_memcpy` pointer. -/
+private def vp0 : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.conv .nullToPointer i0 false false) mcIntPtrQ .rvalue (at_ "t.c")) false false)
+    vpQ .rvalue (at_ "t.c")
+private def mc : Expr := bi .memcpy #[vp0, vp0, ulc 0] vpQ
+/-- `e` converted to `const void *`, as a source operand is. -/
+private def cvp (e : Expr) : Expr :=
+  .mk (.conv .pointerToPointer e false false) (.mk (.pointer (.mk .void { const := true } none)) {} none) .rvalue (at_ "t.c")
+private def toVoid (e : Expr) : Expr := .mk (.conv .toVoid e true false) voidQ .rvalue (at_ "t.c")
+
+/-- The value of `__builtin_memcpy` (a `void *`, outside the slice's
+types) is admitted only where it is discarded (`checkExpr`'s
+`discarded`): as an expression statement, the third clause of a `for`,
+the operand of a cast to `void`, or the left operand of a comma. Used as
+a condition or as another copy's source, it is refused. -/
+theorem memcpy_value_discarded :
+    [idsOf (check (inBody #[.expr mc, .expr (toVoid mc), .expr (.mk (.comma mc i0) intQ .rvalue (at_ "t.c")),
+        .for (some i0) (some mc) .null .none])),
+      idsOf (check (inBody #[.ite mc .null .null])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, cvp mc, ulc 0] vpQ)]))] =
+      [[], ["slice.expr"], ["slice.expr"]] := by
+  decide +kernel
+
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
 `switch` one of whose labels is past the initialisation of an object in

@@ -1,9 +1,9 @@
 /* In the slice since milestone 4 (original work, Apache-2.0):
    __builtin_memcpy(d, s, n) with a constant size n from 0 to 4096 (an
-   integer literal, or sizeof): the n bytes at s are copied to d, as
-   bytes, so a pointer copied this way keeps its provenance. A copy of 0
-   bytes changes nothing, and a pointer just past an object is a valid
-   argument for it. */
+   integer literal, possibly cast, or sizeof), whose value is discarded:
+   the n bytes at s are copied to d, as bytes, so a pointer copied this way
+   keeps its provenance. A copy of 0 bytes changes nothing, and a pointer
+   just past an object is a valid argument for it. */
 int putchar(int c);
 
 struct pt { int x; long y; char c; };
@@ -24,7 +24,10 @@ int main(void) {
   /* Fewer than 8 bytes, and exactly 8. */
   __builtin_memcpy(dst, src + 12, 3);
   if (dst[0] != src[12] || dst[2] != src[14] || dst[3] != src[3]) return 5;
+  for (int i = 4; i < 12; i++) dst[i] = 0xEE;
   __builtin_memcpy(dst + 4, src + 4, 8UL);
+  for (int i = 4; i < 12; i++) if (dst[i] != src[i]) return 11;
+  if (dst[3] != src[3] || dst[12] != src[2]) return 12;
   /* 0 bytes: nothing changes, and a pointer just past the end is valid. */
   __builtin_memcpy(dst + 20, src, 0);
   __builtin_memcpy(dst, src + 20, 0);
@@ -48,6 +51,18 @@ int main(void) {
   int arr[4] = { 1, 2, 3, 4 };
   __builtin_memcpy(&arr[k++], &arr[3], sizeof arr[0]);
   if (k != 1 || arr[0] != 4 || arr[1] != 2) return 10;
+  /* A copy of 0 bytes still evaluates its operands, once each. */
+  int z = 0, w = 0;
+  __builtin_memcpy(&dst[z++], &src[w++], 0);
+  if (z != 1 || w != 1 || dst[0] != src[12]) return 13;
+  /* Its value discarded by a cast to void, a comma and a for clause. */
+  (void)__builtin_memcpy(&arr[1], &arr[2], sizeof arr[1]);
+  if (arr[1] != 3) return 14;
+  int m = (__builtin_memcpy(&arr[2], &arr[3], (unsigned long)4), arr[2]);
+  if (m != 4) return 15;
+  for (int i = 0; i < 2; i++, (void)0) __builtin_memcpy(&arr[i], &arr[i + 1], sizeof arr[0]);
+  for (int i = 0; i < 1; __builtin_memcpy(&arr[3], &arr[0], sizeof arr[0])) i++;
+  if (arr[0] != 3 || arr[1] != 4 || arr[3] != 3) return 16;
   putchar('0' + b);
   putchar('0' + a);
   putchar('\n');

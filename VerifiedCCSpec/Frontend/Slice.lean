@@ -548,17 +548,24 @@ mutual
 /-- Check an expression: its form is in the slice (`ExprNode.forbidden?`),
 its type is a slice type or `void` (or, for a variable, an object type of
 the slice), and its operands are in the slice. An expression of a form or
-type outside the slice is reported once, without its operands. -/
-def checkExpr : Expr → Result
-  | .mk node ty _ loc =>
+type outside the slice is reported once, without its operands.
+`discarded` says that the value of the expression is discarded: it is an
+expression statement, the third clause of a `for`, the operand of a cast to
+`void` or the left operand of a comma (C17 6.8.3p2, 6.8.5.3p1, 6.3.2.2p1,
+6.5.17p2). -/
+def checkExpr : Expr → (discarded : Bool := false) → Result
+  | .mk node ty _ loc, discarded =>
     match ExprNode.forbidden? node with
     | some (id, msg) => reject id loc msg
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
-      -- Of type `void *`, outside the slice's types; its value can only be
-      -- discarded (no conversion from `void *` is in the slice).
-      | .builtin .memcpy .. => checkNode loc ty node
+      -- Of type `void *`, outside the slice's types: its value can only be
+      -- discarded, as no conversion from `void *` is in the slice.
+      | .builtin .memcpy .. =>
+        if discarded then checkNode loc ty node else
+          reject "slice.expr" loc
+            "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
         if isVoidTy ty || (QualType.slice? ty).isSome then checkNode loc ty node
         else checkTy loc (ExprNode.what node) ty
@@ -570,6 +577,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   -- variable length array are integer constants too (C17 6.5.3.4p2, p3),
   -- whose operand is not evaluated, so its type is not checked.
   | .intConst _ | .sizeofType .. | .alignofType .. => ok
+  | .conv .toVoid e _ _ => checkConv loc .toVoid e.ty ty ++ checkExpr e (discarded := true)
   | .conv k e _ _ => checkConv loc k e.ty ty ++ checkExpr e
   | .unary _ k e =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
@@ -582,8 +590,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
     (if cmpKind k then ok else reject "slice.expr" loc "a comparison outside integer and pointer comparison") ++
       checkExpr a ++ checkExpr b
   | .ptrAdd p i _ _ => checkExpr p ++ checkExpr i
+  | .comma a b => checkDiscarded a ++ checkExpr a (discarded := true) ++ checkExpr b
   | .logAnd a b | .logOr a b | .assign a b => checkExpr a ++ checkExpr b
-  | .comma a b => checkDiscarded a ++ checkExpr a ++ checkExpr b
   | .cond c a b => checkExpr c ++ checkExpr a ++ checkExpr b
   -- Whether `*e` is a subscript (its flag) does not change what it does.
   | .deref e _ | .addrOf e => checkExpr e
@@ -611,7 +619,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .builtin .memcpy ⟨[d, s, n]⟩ _ _ => checkMemcpyPtr loc d ++ checkMemcpyPtr loc s ++
       (if (memcpyLen? n).isSome then ok else
         reject "slice.expr" loc
-          "the size of __builtin_memcpy must be an integer constant from 0 to 4096 (such as 16 or sizeof x)")
+          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096; other constant expressions, such as 1 + 1, are refused")
   | .builtin .memcpy .. => reject "slice.expr" loc "__builtin_memcpy with other than three operands"
   -- The byte swap, the bit counts, `__builtin_unreachable`,
   -- `__builtin_trap` and the overflow-checking builtins
@@ -848,7 +856,7 @@ mutual
 /-- Check a statement; `loc` is the position of the closest statement
 before it that has one. -/
 def checkStmt (loc : SrcPos) : Stmt → Result
-  | .expr e => checkDiscarded e ++ checkExpr e
+  | .expr e => checkDiscarded e ++ checkExpr e (discarded := true)
   | .init _ steps => steps.foldl (fun acc st => acc ++ checkInitStep loc st) ok
   | .block _ body => checkStmts loc body
   | .ite c t e => checkExpr c ++ checkStmt c.loc t ++ checkStmt c.loc e
@@ -870,7 +878,7 @@ def checkStmt (loc : SrcPos) : Stmt → Result
       | some c => checkExpr c
       | none => ok) ++
     (match st with
-      | some e => checkDiscarded e ++ checkExpr e
+      | some e => checkDiscarded e ++ checkExpr e (discarded := true)
       | none => ok) ++ checkStmt loc b
   | .switch e b =>
     checkExpr e ++ checkStmt e.loc b ++
