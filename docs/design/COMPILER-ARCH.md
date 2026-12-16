@@ -688,8 +688,10 @@ permitted fault after a source prefix.
 **Corollary (whole program).** With the foreign components the C
 library and the startup files, the closed target (`Open.closedLTS`, the
 startup's one `callIn main`, `retOut v` as `exit v`; lane G) refines
-`C.closedLTS (srcOf units) E` from `.start m₀`. Proved from Theorem 2 by
-a lemma that closing both sides preserves refinement.
+`C.closedLTS (srcOf units) E` from `.start m₀ args`, for every argument
+list `args` that `closedInit` allows (`ProgArgs.OK` and placeable in
+memory, `ArgsMem`; also for `main(void)`, which ignores them). Proved
+from Theorem 2 by a lemma that closing both sides preserves refinement.
 
 `scripts/main-theorems.txt` then lists `compile_total` (proved for
 `TotalIntakeStatement`, listed in `scripts/main-proved.txt`),

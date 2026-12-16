@@ -2634,12 +2634,24 @@ numbers here are C17's (unchanged from C11).
   makes the call undefined unless `argv` points to an array of at least
   `n` elements. The requirement is on the array's actual extent, which
   C17 does not tie to `argc` (only `argv[argc]` must be null); the model
-  supplies exactly `argc + 1` elements, so in the model `int main(int
-  argc, char *argv[static 3])` started with one argument is undefined. The frontend
-  drops the `static` minimum when it adjusts the parameter's type, so the
-  semantics cannot see it and boots such a `main` as `char **argv`: more
+  supplies exactly `argc + 1` elements, so if the minimum were checked,
+  `int main(int argc, char *argv[static 3])` started with one argument
+  would violate it. The semantics does not check it: the frontend drops
+  the `static` minimum when it adjusts the parameter's type, so the
+  semantics cannot see it and boots such a `main` as `char **argv`, more
   defined than C for those starts. The same holds of every function with
   a `[static n]` parameter (*Known imprecisions*).
+* **`char *argv[argc + 1]`** (a variable length array parameter, a known
+  imprecision). On entry the bound is evaluated (6.9.1p10) and must be
+  positive (6.7.6.2p5). The frontend adjusts the parameter's type to
+  `char **` and keeps the bound's evaluation only for its side effects
+  (a bound `[f()]` becomes a statement `(void)f();` at the start of the
+  body), so the semantics boots such a `main` as `char **argv` and does
+  not check the bound: `char *argv[argc - 1]` started with no arguments
+  is defined in the semantics, more defined than C. The same holds of
+  every function with a variable length array parameter (*Known
+  imprecisions*). The compiler's intake refuses variable length array
+  parameters (`profile.vla`), so no such program is compiled.
 * **`envp`.** A third parameter `char **envp` (J.5.1, a common
   extension) is refused (`envp_main_not_booted`): it does not fall out of
   the two-parameter form, since the environment strings would need a
@@ -2988,6 +3000,17 @@ checked for compatibility (*Type compatibility*).
   program's arguments*). More defined than C, the safe direction. TODO:
   the frontend to keep the minimum on the elaborated parameter
   (kim-em/lean-c-frontend#148), then the semantics to check it.
+
+* **Variable length array parameter bounds** (6.9.1p10, 6.7.6.2p5). The
+  frontend adjusts `T a[e]` with a non-constant `e` to `T *a` and keeps
+  `e` only as an entry statement `(void)e;` when it has side effects, so
+  the value is never checked: a bound that is not positive is defined in
+  the semantics where C makes it undefined. More defined than C, the
+  safe direction. This includes `int main(int argc, char *argv[argc -
+  1])` started with no arguments (*The program's arguments*). The
+  compiler's intake refuses such parameters (`profile.vla`). TODO: the
+  frontend to keep the bound on the elaborated parameter
+  (kim-em/lean-c-frontend#148), then the semantics to check it on entry.
 
 * A compound assignment whose right operand is a call that writes the
   left operand's object in its arguments (`x += f(x = 4)`) is undefined
