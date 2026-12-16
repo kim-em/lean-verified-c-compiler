@@ -676,6 +676,19 @@ theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat)
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
   exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, .inl hc⟩)⟩
 
+/-- **An end of the process during a block carries input and output
+only** (`asmRespOK`): under `EnvSpec.any`, even with `"memory"`, an
+`exit` or `abort` that writes the shared `g` is not allowed, and one
+with only output is. -/
+theorem asm_exit_abort_io_only (log : List Event) (k : Cont) (a : Act) :
+    ¬ ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.write 48 1]) ∧
+    ¬ ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.abort [.write 48 1]) ∧
+    ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.exit 0 [.output 1 65]) ∧
+    ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.abort [.output 1 65]) :=
+  ⟨fun h => absurd (h.2 _ (List.mem_singleton_self _)) (by decide),
+    fun h => absurd (h.2 _ (List.mem_singleton_self _)) (by decide),
+    ⟨trivial, by simp [asmRespOK, EnvOp.isIO]⟩, ⟨trivial, by simp [asmRespOK, EnvOp.isIO]⟩⟩
+
 /-- **With `"memory"`, a callback with input and output only is
 allowed**. -/
 theorem asm_memory_callIn_ok (log : List Event) (k : Cont) (a : Act) (f : Nat) :
@@ -1031,19 +1044,30 @@ theorem asm_bitfield_operand_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i
   cases h with
   | unfold hk => cases hk
 
-/-- **A memory operand needs a layout**: `"m"(*p)` for `int (*p)[2][2]`,
-which the frontend accepts, is of a complete type that `objSize` does
-not cover (an array of arrays), so the block has no meaning and is
-refused (stuck), as for an incomplete type. -/
-theorem asm_mem_layout_refused :
+/-- **An array of arrays is a memory operand**: `"m"(*p)` for
+`int (*p)[2][2]` has a layout (16 bytes), so the block's operands have
+a meaning. -/
+theorem asm_mem_2d_ok :
     let arr2 : QualType := .mk (.array intTy (.fixed 2)) {} none
     let arr22 : QualType := .mk (.array arr2 (.fixed 2)) {} none
-    objSize T #[] arr22.ty = none ∧
-    ¬ AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arr22] [.loc (.blk 0 0) []]) := by
+    objSize T #[] arr22.ty = some 16 ∧
+    AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arr22] [.loc (.blk 0 0) []]) := by
   intro arr2 arr22
+  refine ⟨rfl, fun it hit => ?_⟩
+  simp [asmItems, mkInfo] at hit; subst hit
+  exact ⟨fun h => by simp [AsmItem.regOut] at h, fun ⟨_, _, _, h⟩ => by simp at h, fun _ => ⟨⟨_, rfl, by decide⟩, rfl⟩⟩
+
+/-- **A memory operand needs a layout**: `"m"(*p)` for `int (*p)[]`, an
+incomplete array type, has no extent the block may access, so the block
+has no meaning and is refused (stuck). -/
+theorem asm_mem_layout_refused :
+    let arrI : QualType := .mk (.array intTy .incomplete) {} none
+    objSize T #[] arrI.ty = none ∧
+    ¬ AsmItemsOK T #[] (asmItems (mkInfo #[] #[iM]) #[] #[lv arrI] [.loc (.blk 0 0) []]) := by
+  intro arrI
   refine ⟨rfl, fun h => ?_⟩
   have := (h _ (List.mem_singleton_self _)).2.2 ⟨by decide, .inr ⟨_, _, rfl⟩⟩
-  simp [arr22, arr2] at this
+  simp [arrI] at this
   exact absurd this.1 (by decide)
 
 /-- **A zero-size memory operand is refused**: `"m"(*(char (*)[0])(&x + 1))`

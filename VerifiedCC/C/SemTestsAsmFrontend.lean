@@ -88,6 +88,9 @@ theorem frontend_rm_aggregate : True := by
     match asmOf "struct S { long a, b, c; } s; void f(void) { asm(\"\" :: \"rm\"(s)); }" with
     | .error e => throwError m!"{e}"
     | .ok (_, _, ins) => check (ins.size == 1 && ins[0]!.cat == .lvalue) "rm aggregate input"
+    match asmOf "__int128 x; void f(void) { asm(\"\" :: \"rm\"(x)); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (_, _, ins) => check (ins.size == 1 && ins[0]!.cat == .lvalue) "rm __int128 input"
     match asmOf "struct S { long a, b, c; } s; void f(void) { asm(\"\" : \"=rm\"(s)); }" with
     | .error e => throwError m!"{e}"
     | .ok (info, outs, ins) => check (itemsOf info outs ins == [(true, false, false)]) "rm aggregate output"

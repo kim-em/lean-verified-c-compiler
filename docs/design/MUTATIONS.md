@@ -2843,6 +2843,7 @@ Each was run once with
 | `asm-volrmw-conflict` | C/Step | Step.asmVolRMWConflictUB: a conflicting read-modify-write in an operand makes its write too | VerifiedCC/C/SemTestsAsm `asm_vol_rmw_read_conflict_ub` | not measured |
 | `asm-ret-pairing` | C/Step | Step.asmRet: register outputs are stored to the destinations in reverse order | VerifiedCC/C/SemTestsAsm `asm_two_outputs` | not measured |
 | `asm-alloc-none` | C/Asm | Mem.AsmOps.alloc: no block may allocate | VerifiedCC/C/SemTestsAsm `asm_memory_alloc_ok` | not measured |
+| `asm-respok-exit` | C/Asm | asmRespOK: an exit or abort during a block may carry memory operations | VerifiedCC/C/SemTestsAsm `asm_exit_abort_io_only` | not measured |
 | `asm-out-float` | C/Asm | asmOutType: a float register output has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_ok` | not measured |
 | `asm-abi-float` | C/Asm | asmAbiType: a floating register input has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_in_ok` | not measured |
 | `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_bits_out_stuck` | not measured |

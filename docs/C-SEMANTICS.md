@@ -2395,9 +2395,13 @@ block's permissions.
 The pinned frontend gives `Stmt.asm info outputs inputs`. An output's
 expression is its lvalue. An input's is an lvalue when the operand is
 the object itself: its constraint allows only memory (`"m"`), or it
-allows memory and the operand is an aggregate too large for a register
-(`"rm"` on a 24-byte structure). It is an rvalue otherwise (`"r"`,
-`"i"`, `"rm"` on an `int`: its value; `frontend_rm_aggregate`). Operands are
+allows memory and the operand is an lvalue (not an array, a function or
+a bit-field) of a type no register holds, that is, not a scalar of at
+most 8 bytes: an aggregate (`"rm"` on a 24-byte structure), or a scalar
+too wide, `"rm"` on an `__int128`. Such an operand gives the block its
+object's address and a read-only region, not a value. It is an rvalue
+otherwise (`"r"`, `"i"`, `"rm"` on an `int`: its value;
+`frontend_rm_aggregate`, which covers all three). Operands are
 numbered outputs first, then inputs (`SemTestsAsmFrontend`:
 `frontend_rw_reg`, `frontend_mem_out`, `frontend_mem_in`). The frontend
 refuses `asm goto` (`unsupported.asm-goto`,
@@ -2601,12 +2605,13 @@ These kinds of block are refused, that is, stuck rather than undefined
   `.bitField`, so the block is stuck before its operands are prepared
   (`asm_bitfield_operand_stuck`);
 * a memory operand of a type without a layout in the semantics
-  (`objSize`, `objAlign`): an incomplete type, which has no extent the
-  block may access, and also complete types the layout functions do not
-  cover yet, an array of arrays (`"m"(*p)` for `int (*p)[2][2]`) or,
-  on the default target, `long double` (the x87 format, which `fltFmt`
-  does not cover), which the frontend accepts (`asm_mem_layout_refused`;
-  TODO with those types). On `x86_64_linux_ldbl64` (`-mlong-double-64`)
+  (`objSize`, `objAlign`): an incomplete type (`"m"(*p)` for
+  `int (*p)[]`, `asm_mem_layout_refused`), which has no extent the block
+  may access, and also, on the default target, `long double` (the x87
+  format, which `fltFmt` does not cover), which the frontend accepts
+  (TODO with that type). An array of arrays has a layout and is an
+  accepted memory operand (`"m"(*p)` for `int (*p)[2][2]`, 16 bytes,
+  `asm_mem_2d_ok`). On `x86_64_linux_ldbl64` (`-mlong-double-64`)
   a `long double` has the format and layout of a `double`, so it is an
   accepted memory operand there; as a register operand it is refused on
   both targets (`abiFmt` gives it no ABI format). And one of size 0 (a GNU zero-length array):
