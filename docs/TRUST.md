@@ -264,8 +264,14 @@ far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
 `WellTyped` and `InSlice` (`Proof.WellTyped.typed_of_funcs`: distinct
 symbols, positive sizes of the objects it defines or uses, the prototypes
 and slice signatures of the declarations it uses), whose premise is
-that each function definition has the facts of `Typed.func`; what is left
-is that premise, and `Scoped`. On the notion of "used" (part 2 of
+that each function definition has the facts of `Typed.func`; and the
+facts of every expression of such a definition
+(`Proof.WellTyped.res_expr`: `Typed.expr` of a value, `Typed.lvalue` of
+a designator, from `ExprWT`, the slice's checks and the unit's used
+declarations; a call's callee is compatible with its declaration,
+`C.funCompat`, from the judgement's `Compatible`). What is left is
+`Typed.func` from these (statements, initialisation steps, labels and
+jumps), and `Scoped`. On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an

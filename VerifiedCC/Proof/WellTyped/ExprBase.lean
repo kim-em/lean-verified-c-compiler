@@ -1,0 +1,297 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.WellTyped.Types
+import VerifiedCC.Proof.Lower.SliceFactsCheck
+
+/-!
+# `Typed` from `WellTyped`: the setting of an expression
+
+The facts an expression of a well-typed unit of the slice has, which the
+case-by-case proof of `Typed.expr` (`Proof.WellTyped.Expr`) takes:
+
+* the slice's checks of the expression (`Slice.checkExpr`, and its
+  structures and unions, `Slice.compExpr`) find nothing (`SOk`), so its
+  form is in the slice and its type is a slice type or `void` (`ValTy`),
+  or, for a designator, an object type of the slice (`ObjTy`); and the
+  symbols it refers to are ones the unit uses (`C.usedSyms`);
+* the judgement's environment is a function's (`Setting`).
+
+The result, `Res`, is `Typed`'s fact of the expression as a value (an
+rvalue: `Typed.expr`) or as a designator (an lvalue: `Typed.lvalue`).
+
+Owner: lane T (totality).
+-/
+
+namespace VerifiedCC.Proof.WellTyped
+
+open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
+open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
+
+/-- The judgement's environment `Γ` is that of a function of the unit
+`X.P`, with the objects `X.vars`, for x86-64 Linux. -/
+structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
+  target : Γ.target = Target.x86_64_linux
+  prog : Γ.prog = X.P
+  vars : Γ.vars = X.vars
+  /-- The unit's functions have distinct symbols (`WellTyped.symbolsUnique`). -/
+  funSyms : (X.P.functions.toList.map (·.symbol)).Nodup
+  /-- The functions and objects the unit uses pass the slice's checks
+  (`Slice.check`, `SliceRefs.used_refs`). -/
+  funChecked : ∀ d ∈ X.P.functions.toList, d.symbol ∈ C.usedSyms X.P →
+    (Slice.checkFunction d).rejections.isEmpty = true
+  globalChecked : ∀ g ∈ X.P.globals.toList, g.symbol ∈ C.usedSyms X.P →
+    (Slice.checkGlobal g).rejections.isEmpty = true
+
+/-- The slice's checks of an expression find nothing. -/
+structure SOk (X : Typed.Ctx) (e : Expr) : Prop where
+  check : (checkExpr e).rejections.isEmpty = true
+  comp : (compExpr X.P.composites e).rejections.isEmpty = true
+  /-- The symbols it refers to are the unit's used ones: it is part of a
+  definition of the unit (`C.usedSyms`). -/
+  refs : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P
+
+/-- The slice's checks of an operand of `e`, from `e`'s. -/
+theorem SOk.child {X : Typed.Ctx} {e x : Expr} (hs : SOk X e)
+    (hc : (checkExpr x).rejections.isEmpty = true) (hm : (compExpr X.P.composites x).rejections.isEmpty = true)
+    (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x :=
+  ⟨hc, hm, fun s h => hs.refs s (hsub s h)⟩
+
+/-- An object type of the slice: a scalar, structure or union, or an
+array of either (`Slice.checkObjTy`). -/
+def ObjTy (q : QualType) : Prop :=
+  (Slice.QualType.object? q).isSome = true ∨ (Slice.QualType.compObject? q).isSome = true
+
+/-- `Typed`'s fact of an expression: as a value, `Typed.expr`, of a slice
+type or `void`; as a designator, `Typed.lvalue`, unqualified. -/
+def Res (X : Typed.Ctx) (e : Expr) : Prop :=
+  (e.cat = .rvalue → Typed.expr X e = true ∧ ValTy e.ty) ∧
+    (e.cat = .lvalue → Typed.lvalue X e = true ∧ ObjTy e.ty)
+
+/-! ### Types of the slice -/
+
+theorem object_quals {q : QualType} (h : (Slice.QualType.object? q).isSome = true) : q.quals = {} := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t
+  case array e len =>
+    cases len
+    case fixed n =>
+      simp only [Slice.QualType.object?, QualType.quals] at h ⊢
+      split at h
+      · rename_i hc; simp only [Bool.and_eq_true] at hc; exact plain_iff.1 hc.1
+      · cases h
+    all_goals exact slice_quals' (by simpa [Slice.QualType.object?] using h)
+  all_goals exact slice_quals' (by simpa [Slice.QualType.object?] using h)
+
+theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSome = true) : q.quals = {} := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t
+  case composite c =>
+    simp only [Slice.QualType.compObject?, QualType.quals] at h ⊢
+    split at h
+    · rename_i hc; exact plain_iff.1 hc
+    · cases h
+  case array e len =>
+    obtain ⟨et, eq, ew⟩ := e
+    cases et <;> cases len <;> simp only [Slice.QualType.compObject?, QualType.quals, Option.isSome_none,
+      Bool.false_eq_true] at h ⊢
+    split at h
+    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact plain_iff.1 hc.1.1
+    · cases h
+  all_goals simp [Slice.QualType.compObject?] at h
+
+theorem ObjTy.quals {q : QualType} (h : ObjTy q) : q.quals = {} :=
+  h.elim object_quals compObject_quals
+
+theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
+    (h : (Slice.checkObjTy loc w q).rejections.isEmpty = true) : ObjTy q := by
+  unfold Slice.checkObjTy at h
+  unfold ObjTy
+  cases ho : Slice.QualType.object? q <;> cases hc : Slice.QualType.compObject? q <;>
+    simp_all [reject_ne]
+
+/-- A slice type of an integer type is that integer type. -/
+theorem slice_int {q : QualType} {k : IntKind} {P : Program} (h : (Slice.QualType.slice? q).isSome = true)
+    (hk : Check.intKindOf P q.ty = some k) : Slice.QualType.slice? q = some (.int k) := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
+  rcases Lower.ctype_slice ht with ⟨k', -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  · simp only [QualType.ty, Check.intKindOf, Option.some.injEq] at hk; subst hk; exact hτ
+  · simp [QualType.ty, Check.intKindOf] at hk
+
+theorem isIntTy_of {q : QualType} {P : Program} (h : ValTy q) (hk : Check.isIntegerTy P q.ty = true) :
+    Typed.qIsIntTy q = true := by
+  obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hk
+  rcases h with h | h
+  · rw [(void_quals h).2] at hk; simp [Check.intKindOf] at hk
+  · simp [Typed.qIsIntTy, slice_int h hk]
+
+theorem isPtr_of {q : QualType} (h : ValTy q) (hp : Check.isPointerTy q.ty = true) : Typed.qIsPtr q = true := by
+  rcases h with h | h
+  · rw [(void_quals h).2] at hp; cases hp
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
+    rcases Lower.ctype_slice ht with ⟨k', -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+    · cases hp
+    · simp [Typed.qIsPtr, hτ]
+
+theorem isScalar_of {q : QualType} {T : Target} {P : Program} (h : ValTy q) (hs : Check.isScalarTy T P q.ty = true) :
+    (Slice.QualType.slice? q).isSome = true := by
+  rcases h with h | h
+  · rw [(void_quals h).2] at hs
+    simp [Check.isScalarTy, Check.isArithTy, Check.isRealTy, Check.isIntegerTy, Check.intKindOf,
+      Check.isComplexTy] at hs
+  · exact h
+
+/-! ### The slice's checks of an expression -/
+
+/-- A guard of the slice's checks that finds nothing holds. -/
+theorem ite_ok {b : Bool} {id : String} {loc : SrcPos} {msg : String}
+    (h : (if b = true then Slice.ok else Slice.reject id loc msg).rejections.isEmpty = true) : b = true := by
+  cases b
+  · simp [reject_ne] at h
+  · rfl
+
+/-- A designator: the forms that `checkExpr` checks against the object
+types. -/
+def Desig : ExprNode → Prop
+  | .var _ | .deref .. | .member .. => True
+  | _ => False
+
+/-- **What `checkExpr` says of one node**: its form is in the slice, its
+operands' checks (`checkNode`) find nothing, and it has a slice type or
+`void`, or, a designator, an object type of the slice. -/
+theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (h : (checkExpr (.mk n ty c loc)).rejections.isEmpty = true) :
+    Slice.ExprNode.forbidden? n = none ∧ (checkNode loc ty n).rejections.isEmpty = true ∧
+      ((Desig n ∧ ObjTy ty) ∨ (¬ Desig n ∧ ValTy ty)) := by
+  unfold checkExpr at h
+  cases hf : Slice.ExprNode.forbidden? n with
+  | some r => rw [hf] at h; simp [reject_ne] at h
+  | none =>
+    rw [hf] at h
+    simp only at h
+    split at h
+    all_goals first
+      | (rw [rej_append, isEmpty_append] at h
+         exact ⟨rfl, h.2, .inl ⟨trivial, checkObjTy_ok h.1⟩⟩)
+      | (split at h
+         · rename_i hv
+           refine ⟨rfl, h, .inr ⟨fun hd => ?_, ?_⟩⟩
+           · unfold Desig at hd; split at hd <;> simp_all
+           simp only [Bool.or_eq_true] at hv
+           exact hv
+         · unfold Slice.checkTy at h
+           split at h
+           · exfalso; simp_all
+           · simp [reject_ne] at h)
+
+end VerifiedCC.Proof.WellTyped
+
+namespace VerifiedCC.Proof.WellTyped
+
+open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy)
+
+/-! ### `Typed`'s type predicates from the judgement's -/
+
+theorem slice_void {q : QualType} (hv : q.ty = .void) : Slice.QualType.slice? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [QualType.ty] at hv; subst hv
+  simp [Slice.QualType.slice?, Slice.CType.slice?]
+
+theorem ValTy.void {q : QualType} (h : ValTy q) (hv : q.ty = .void) : isVoidTy q = true := by
+  rcases h with h | h
+  · exact h
+  · rw [slice_void hv] at h; cases h
+
+theorem ValTy.slice {q : QualType} (h : ValTy q) (hv : q.ty ≠ .void) : (Slice.QualType.slice? q).isSome = true := by
+  rcases h with h | h
+  · exact absurd (void_quals h).2 hv
+  · exact h
+
+theorem erase_eq_void {t : CType} (h : t.erase = .void) : t = .void := by
+  cases t <;> simp_all [CType.erase]
+
+theorem isPointerTy_erase (t : CType) : Check.isPointerTy t.erase = Check.isPointerTy t := by
+  cases t <;> rfl
+
+theorem ValTy.slice_eq {a b : QualType} (ha : ValTy a) (hb : ValTy b) (h : a.ty.erase = b.ty.erase) :
+    Slice.QualType.slice? a = Slice.QualType.slice? b :=
+  slice_eq_of_erase ha.quals hb.quals h
+
+theorem slice_int_of {q : QualType} {k : IntKind} {P : Program} (h : ValTy q) (hk : Check.intKindOf P q.ty = some k) :
+    Slice.QualType.slice? q = some (.int k) := by
+  refine slice_int (h.slice fun hv => ?_) hk
+  rw [hv] at hk; cases hk
+
+theorem slice_ty_eq {q : QualType} {k : IntKind} (h : Slice.QualType.slice? q = some (.int k)) : q.ty = .int k := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
+  rcases Lower.ctype_slice ht with ⟨k', -, rfl, h'⟩ | ⟨q', τ', rfl, h'⟩
+  · cases h'; rfl
+  · cases h'
+
+theorem slice_ptr_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some (.ptr τ)) :
+    ∃ p, q.ty = .pointer p := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
+  rcases Lower.ctype_slice ht with ⟨k', -, rfl, h'⟩ | ⟨q', τ', rfl, h'⟩
+  · cases h'
+  · exact ⟨q', rfl⟩
+
+/-- The arithmetic of the slice (`Slice.intKind`) is never `_Bool`'s. -/
+theorem intKind_not_bool {k : ArithKind} (hk : Slice.intKind k = true)
+    (h : k = (if Target.x86_64_linux.isSigned .bool then ArithKind.signed (Target.x86_64_linux.intWidth .bool)
+      else .unsigned (Target.x86_64_linux.intWidth .bool))) : False := by
+  subst h; simp [Target.isSigned, Target.intWidth, Slice.intKind] at hk
+
+/-- **The kind of an operation** in an integer type of the slice, from the
+judgement's `arithKindOf`, is `Typed.arithOk`'s. -/
+theorem arithOk_of {q : QualType} {k : ArithKind} {k' : IntKind} {P : Program}
+    (hq : Slice.QualType.slice? q = some (.int k')) (ha : Check.arithKindOf Target.x86_64_linux P q.ty = some k)
+    (hk : Slice.intKind k = true) : Typed.arithOk k (Slice.QualType.slice? q) = true := by
+  rw [slice_ty_eq hq] at ha
+  simp only [Check.arithKindOf, Check.intKindOf, Option.map_some, Option.some.injEq] at ha
+  rw [hq]
+  have hb : k' ≠ .bool := by
+    intro hb; subst hb; exact intKind_not_bool hk ha.symm
+  simp only [Typed.arithOk, Typed.kindOf, Bool.and_eq_true]
+  refine ⟨?_, decide_eq_true ha.symm⟩
+  cases k' <;> first | rfl | exact absurd rfl hb
+
+theorem isIntTy_of_slice {q : QualType} {k : IntKind} (hq : Slice.QualType.slice? q = some (.int k)) :
+    Typed.qIsIntTy q = true := by simp [Typed.qIsIntTy, hq]
+
+theorem isPtr_of_slice {q : QualType} {τ : Ty} (hq : Slice.QualType.slice? q = some (.ptr τ)) :
+    Typed.qIsPtr q = true := by simp [Typed.qIsPtr, hq]
+
+/-- The shapes of a slice type or `void`. -/
+theorem ValTy.cases {q : QualType} (h : ValTy q) :
+    q.ty = .void ∨ (∃ k, q.ty = .int k ∧ Slice.QualType.slice? q = some (.int k)) ∨
+      ∃ p τ, q.ty = .pointer p ∧ Slice.QualType.slice? q = some (.ptr τ) := by
+  rcases h with h | h
+  · exact .inl (void_quals h).2
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
+    rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩
+    · exact .inr (.inl ⟨k, rfl, hτ⟩)
+    · exact .inr (.inr ⟨p, τ', rfl, hτ⟩)
+
+theorem declLinkage_of_global {P : Program} {g : GlobalVar} {s : String} (hg : g ∈ P.globals.toList)
+    (hs : g.symbol = s) : (C.declLinkage P s).isSome = true := by
+  unfold C.declLinkage
+  cases h : P.globals.toList.find? (·.symbol == s) with
+  | some _ => rfl
+  | none => exact absurd (by simp [hs]) (List.find?_eq_none.1 h g hg)
+
+theorem declLinkage_of_fun {P : Program} {f : FunctionDecl} {s : String} (hf : f ∈ P.functions.toList)
+    (hs : f.symbol = s) : (C.declLinkage P s).isSome = true := by
+  unfold C.declLinkage
+  cases h : P.globals.toList.find? (·.symbol == s) with
+  | some _ => rfl
+  | none =>
+    simp only [Option.isSome_map]
+    exact List.find?_isSome.2 ⟨f, hf, by simp [hs]⟩
+
+end VerifiedCC.Proof.WellTyped
