@@ -2775,6 +2775,11 @@ After Codex round 7 a whole access and a part access of the same bytes
 are no longer the same location (`cx-same-bytes-kind` restores it), and
 `cx-store-touch` makes `Red.assign` record a plain access; both were
 run once, each killed in its named test.
+After merging the floats' ABI on the C side (#177), the boundary's
+exclusion is `noAbiTy`, so `cx-fltty` moved to its complex case (test
+`noAbiTy_complex`), and `cx-part-commit`'s hunk names its rule, since
+`Red.member` now commits by the size too (#181); both were rerun once,
+each killed in its named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
