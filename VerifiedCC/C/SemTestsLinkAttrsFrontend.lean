@@ -166,6 +166,11 @@ theorem frontend_weak_inline : True := by
     -- Resolution would drop it for `b`'s `f`; `ResolveOK.weakInline` refuses the pair.
     let L' := (linked [a, b]).resolveWith LinkEnv.plain noInl
     check "would be dropped" ((L'.funDefs ⟨none, "f"⟩).map (·.1) == [1])
+    -- `weak` on a separate declaration that is not `inline`: GCC emits a
+    -- weak `f`, but the merged entry is the same, so it is refused too.
+    let c ← parseOk (kE ++ " int f(void) __attribute__((weak)); inline int f(void) { return 1; }")
+    check "separate weak declaration merged"
+      ((fun? c "f").any fun f => f.definition == .external && f.isInline && f.attrs.weak)
   trivial
 
 theorem frontend_weak_alias : True := by

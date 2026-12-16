@@ -1753,6 +1753,52 @@ theorem weak_p_starts_null :
       rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb
       simp at ha; subst ha; simp at h0
 
+/-- `main` naming the inline-only `sq` without calling it (`(void) sq;`, the
+designator decayed). -/
+def sqDecay : Ast.Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "sq")) fnTy .lvalue default) false false) fnPtrTy .rvalue default
+
+def mainNamesSq : FunctionDecl := mainFd { mainRet0 with body := .expr sqDecay }
+
+/-- **Only a direct call may use the copy** (`directlyCalled`): `main`
+calling `sq()` is one; `main` naming `sq` (as `int (*p)(void) = sq;`
+would) is not, though `sq` is a reference of its body, so `inlineExt`
+does not refuse that unit for a foreign `sq`. -/
+theorem addr_only_not_called :
+    directlyCalled U0 "sq" = true ∧ directlyCalled (unitOf #[] #[sqInl, mainNamesSq]) "sq" = false ∧
+      (usedSyms (unitOf #[] #[sqInl, mainNamesSq])).contains "sq" = true := by
+  decide
+
+/-- `int *p = &a;` in a unit declaring the alias `a` of `t`. -/
+def addrA : Ast.Expr := .mk (.addrOf (.mk (.var (.global "a")) intTy .lvalue default)) ptrTy .rvalue default
+
+def pAInit : GlobalInit := { typed := .scalar addrA, flat := #[.addr "a" 0] }
+
+def pA : GlobalVar := { gv "p" .external .definition with type := ptrTy, align := 8, init := some pAInit }
+
+/-- **An alias in a static initialiser is renamed in both forms**: unit
+1's `p = &a` becomes `&t`, typed and flattened, so the relocation and the
+typed initialiser agree. -/
+theorem alias_static_init_renamed :
+    (((LOf [unitOf #[aAlias, tDef] #[], unitOf #[aDecl, pA] #[]]).resolveWith LinkEnv.plain noInl).units[1]?.bind
+      fun P => (P.globals.toList.find? (·.symbol == "p")).bind fun g => g.init.map fun i =>
+        (i.flat.toList, (staticScalars i.typed).flatMap exprRefs)) = some ([.addr "t" 0], ["t"]) := by
+  decide
+
+/-- `inline int g(void) { return 2; }` and `sq` calling it. -/
+def gInl : FunctionDecl := { sqInl (.ret (some (ex (.intConst 2)))) with name := "g", symbol := "g" }
+
+def callG : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "g")) fnTy .lvalue default) false false) fnPtrTy .rvalue
+    default) #[] mainTy)
+
+/-- **The references in a copy are resolved too** (`inlineCopy`): with
+every call using the copies, `sq@inline` calls `g@inline`. -/
+theorem copy_refs_mapped :
+    refsOf ((((LOf [unitOf #[] #[gInl, sqInl (.ret (some callG)), mainSq]]).resolveWith LinkEnv.plain
+      allInl).funDefIn 0 "sq@inline").map (·.2.body)) = ["g@inline"] := by
+  decide
+
 /-! ### Startup of both resolutions -/
 
 /-- The startup block of the `b`-th symbol `s` of units whose symbols are

@@ -2821,6 +2821,9 @@ not look at other declarations).
 | `la-bound-digit` | C/LinkAttrs | cIdent: the linker makes no bounds for a section name with a leading digit | C/SemTestsLinkAttrs `bound_syms_ident` | not measured |
 | `la-inline-ext` | C/LinkAttrs | ResolveOK.inlineExt: a called inline-only definition may have a foreign external definition | C/SemTestsLinkAttrs `inline_foreign_refused` | not measured |
 | `la-weak-refs-none` | C/LinkAttrs | ResolveOK.weakRefs: no undefined weak reference resolves | C/SemTestsLinkAttrs `weak_p_ok` | not measured |
+| `la-direct-called` | C/LinkAttrs | directlyCalled: any reference in a body counts as a direct call | C/SemTestsLinkAttrs `addr_only_not_called` | not measured |
+| `la-item-ren` | C/LinkAttrs | mapItem: a flattened address of an alias is not renamed to its target | C/SemTestsLinkAttrs `alias_static_init_renamed` | not measured |
+| `la-copy-map` | C/LinkAttrs | inlineCopy: the copy's body keeps its references unresolved | C/SemTestsLinkAttrs `copy_refs_mapped` | not measured |
 | `la-alias-dup` | C/LinkAttrs | Linked.AliasOK: an alias may meet another strong definition of its symbol | C/SemTestsLinkAttrs `alias_dup_refused` | not measured |
 | `la-inline-decl` | C/LinkAttrs | Linked.resolveFun: an inline-only definition stays a definition | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
 | `la-inline-choice` | C/LinkAttrs | Linked.refMap: every call uses the inline definition, whatever the choice | C/SemTestsLinkAttrs `inline_external_called` | not measured |

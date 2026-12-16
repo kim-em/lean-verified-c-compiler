@@ -394,6 +394,18 @@ def Linked.resolveFun (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (f : Fu
   { f with symbol := r.ren f.symbol, attrs := {}, definition := if drop then .none else f.definition,
            body := if drop then none else f.body.map fun b => { b with body := mapStmt r b.body } }
 
+/-- The reference map that marks every direct call of `f` as one of
+`f ++ "()"` (no identifier has that spelling), and changes nothing else. -/
+def callMark : RefMap := ⟨id, fun _ => false, fun _ f => some (f ++ "()")⟩
+
+/-- A body of unit `P` calls `f` directly (`directCallee`, the calls whose
+callee a resolution may make a copy, `Linked.refMap`), not through a
+pointer: a reference to `f` that is no direct call (`p = f`) is not one. -/
+def directlyCalled (P : Program) (f : String) : Bool :=
+  P.functions.toList.any fun g => match g.body with
+    | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
+    | none => false
+
 /-- The internal copy of an inline-only definition of unit `u`, under its
 fresh name. -/
 def inlineCopy (ch : LinkChoice) (u : Nat) (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
@@ -744,14 +756,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   (the intake refuses `_Noreturn`). -/
   inlineNoreturn : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.noreturn = false ∧
     ∀ Q ∈ L.units, ∀ g ∈ Q.functions.toList, g.symbol = f.symbol → g.linkage = .external → g.noreturn = false
-  /-- An inline-only definition that a unit may call has an external
+  /-- An inline-only definition that its unit calls directly (only such a
+  call may use the copy, `directlyCalled`) has an external
   definition in the units that prevails over the environment: the copy is
   an alternative to it (6.7.4p7), and the checks that a call of the
   external function makes of the environment's definition (its type,
   6.2.7p2, `ExtDefOK`; its contract, a `_Noreturn` one) would not be made
   of a call of the copy. -/
   inlineExt : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly →
-    inlineUsable P f.symbol = true → f.symbol ∈ usedSyms P → L.anyDef f.symbol = true ∧ LE.overrides f.symbol = false
+    inlineUsable P f.symbol = true → directlyCalled P f.symbol = true →
+    L.anyDef f.symbol = true ∧ LE.overrides f.symbol = false
   /-- A function definition declared `inline` is not weak: GCC ignores
   `weak` on an inline function ("inline function declared weak") and
   emits a strong symbol, so resolution would drop a definition that the

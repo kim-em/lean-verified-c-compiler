@@ -4764,7 +4764,11 @@ resolution drops them.
   `section_2d_const_refused`).
   GCC refuses a unit
   that mixes them (a section type conflict), and so does resolution
-  (`ResolveOK.sectionKinds`, `section_conflict_refused`).
+  (`ResolveOK.sectionKinds`, `section_conflict_refused`). Every function
+  definition counts as code, even an unreferenced `static inline` one
+  that GCC does not emit (even at `-O0`) and so does not put in the
+  section: such a unit is refused although GCC accepts it (**model
+  restriction**, conservative).
 
 A component of the environment must not refer to the bounds of a
 section of the units (`LinkEnv.bounds`, `ResolveOK.envBounds`,
@@ -4801,8 +4805,11 @@ the function uses the inline definition or the external definition".
   (`extKept`). A choice of the copy at every call that leaves it
   unreferenced is refused, so `Linked.WF` still compares the other units'
   declarations with it (6.2.7p2; `inline_env_decl_refused`,
-  `inline_env_weak_refused`). When a call in another unit keeps it a
-  symbol, both choices stay.
+  `inline_env_weak_refused`). When its unit calls it directly, every
+  choice is refused anyway (`inlineExt`, below and *Known
+  imprecisions*), even if a call in another unit keeps it a symbol; when
+  it is named but not called directly there (`int (*p)(void) = f;`,
+  `addr_only_not_called`), no call can use the copy.
 * Every choice that meets `ResolveOK` is a resolution, so the semantics
   has the behaviours of all of them, and a compiler may choose any of
   them for each call. Almost always that is every choice. The exception
@@ -4902,9 +4909,9 @@ flat relocation keeps `w` a symbol. So is `_Bool b = sq;` beside an
 inline-only `sq` whose external definition is in another unit, where
 calling the copy leaves `b`'s reference typed-only but `sq` keeps its
 block (`typed_kept_inline_resolves`). When the external definition is
-the environment's instead, the choice of the copy is refused, and only
-the call of the external definition remains (**model restriction**:
-the semantics then has fewer inline behaviours than 6.7.4p7 allows).
+the environment's instead, and the unit calls `sq` directly, every
+choice is refused (`inlineExt`; **model restriction**, *Known
+imprecisions*).
 This restriction, and the rule, would go if `unitSyms` counted typed
 references, a change to a shared definition that is left open (the
 semantics without attributes has the same gap: `extern int a[2];
@@ -4979,7 +4986,12 @@ A function definition declared `inline` and `weak` is refused
 ("inline function declared weak") and emits a strong symbol, while the
 frontend records the attribute, so resolution would drop a definition
 that the linker keeps, and accept a duplicate definition the linker
-rejects.
+rejects. The refusal is conservative: with `weak` on a separate
+declaration that is not `inline` (`int f(void) __attribute__((weak));
+inline int f(void) { ... }`), GCC does emit a weak `f`, but the frontend
+merges the two declarations' flags, so the AST cannot tell the cases
+apart, and that valid link is refused too (**model restriction**;
+`frontend_weak_inline`).
 
 A weak symbol has external linkage (`ResolveOK.weakExt`,
 `weak_static_refused`): GCC rejects a weak `static`, and the frontend
@@ -5940,6 +5952,18 @@ checked for compatibility (*Type compatibility*).
   so no compiled program reaches this. TODO: the frontend to keep the
   declaration apart (kim-em/lean-c-frontend#153), then `ResolveOK` to
   refuse the collision.
+
+* **A weak declaration merged into a strong definition by an assembler
+  name.** With `extern int wx __asm__("x") __attribute__((weak)); int x
+  = 1;`, GCC emits a
+  strong `x`: the attribute is on a declaration of `wx`, which names no
+  definition. The frontend merges that declaration into `x` and marks
+  `x` weak, so another unit's `int x = 2;` makes resolution drop this
+  definition, and the units link where GNU ld rejects the duplicate.
+  The merged entry looks like `int x __attribute__((weak)) = 1;`, so no
+  rule over the AST can refuse it alone. The compiler's intake refuses
+  every attribute on a definition. TODO: with the frontend keeping the
+  declaration apart (kim-em/lean-c-frontend#153), refuse it.
 
 * **`main` renamed by an assembler name and then merged** (6.7.4p4).
   The same merge loses a declaration of `main` with an assembler name
