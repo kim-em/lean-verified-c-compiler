@@ -68,7 +68,7 @@ def Instr.tag : Instr → String
   | .load (t := t) _ _ _ => s!"load {reprStr t}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
   | .init (t := t) _ _ _ => s!"init {reprStr t}"
-  | .ptrAdd _ _ _ sc => s!"ptrAdd {sc}"
+  | .ptrAdd _ _ _ sc _ => s!"ptrAdd {sc}"
   | .ptrCmp _ op _ _ => s!"ptrCmp {reprStr op}"
   | .ptrDiff .. => "ptrDiff"
   | .ptrToInt .. => "ptrToInt"
@@ -114,6 +114,28 @@ def bodyTagsAny (src : String) (f : String) : List String :=
       | some fn => tags fn.body
       | none => ["no function"]
     | .error e => [reprStr e]
+
+/-- The `whole` hints of the `ptrAdd`s of a statement, in order. -/
+def wholes : Lc.Stmt → List (Option Nat)
+  | .instr (.ptrAdd _ _ _ _ w) => [w]
+  | .seq a b | .ite _ a b => wholes a ++ wholes b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => wholes b
+  | _ => []
+
+/-- The same, for function `f` of a lowered source. -/
+def bodyWholes (src : String) (f : String) : List (Option Nat) :=
+  match lowerSrc src with
+  | .ok u => match u.funcs.find? (·.name.name == f) with
+    | some fn => wholes fn.body
+    | none => []
+  | .error _ => []
+
+/- A member access commits an ambiguous base by the size of the whole
+structure (`Red.member`), also at offset 0; pointer arithmetic commits
+by its offset. -/
+#guard bodyWholes "struct s { int a; long b; }; long f(struct s *p) { return p->a + p->b; }" "f" =
+  [some 16, some 16]
+#guard bodyWholes "int f(int *p) { return *(p + 1); }" "f" = [none]
 
 /-! ### Expressions: one instruction per operator, left to right -/
 
@@ -1270,7 +1292,7 @@ def cInt? : {t : Sty} → IR.Expr t → Option Int
 counter, the size of the elements, the value stored, the step. -/
 def zeroLoops : Lc.Stmt → List (Option Int × Nat × Option Int × Option Int)
   | .loop (.seq (.ite (.cmp _ _ k) _ _)
-      (.seq (.instr (.ptrAdd _ _ _ es)) (.seq (.instr (.init _ v _)) (.instr (.set _ (.bin _ _ c)))))) =>
+      (.seq (.instr (.ptrAdd _ _ _ es _)) (.seq (.instr (.init _ v _)) (.instr (.set _ (.bin _ _ c)))))) =>
       [(cInt? k, es, cInt? v, cInt? c)]
   | .seq a b | .ite _ a b => zeroLoops a ++ zeroLoops b
   | .block b | .loop b | .scope _ b => zeroLoops b
