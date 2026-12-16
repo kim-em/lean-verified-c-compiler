@@ -590,6 +590,19 @@ else fail "a PIE with a 4 GiB .bss of ours must pass the check within 60 s: $(he
 if checkd "$out/dynm-pie" 2>"$out/err"; then pass "dynMain (libc.so.6's labs and environ) as a PIE passes"
 else fail "dynMain's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "dynMain's PIE" "$out/dynm-pie" dyn_ok
+# The PIE's dynamic relocations name optind symbolically (#169's ninth
+# review): p's R_X86_64_64 and the copy's R_X86_64_COPY, so the check's
+# lookup walk is exercised, not a relative relocation.
+optrels() {
+  LC_ALL=C readelf -rW "$1" > "$out/optrel.txt" 2>&1 \
+    && awk '/^Relocation section/ { d = index($0, "\x27.rela.dyn\x27") > 0 }
+      d && / R_X86_64_64 .* optind@/ { a = 1 } d && / R_X86_64_COPY .* optind@/ { c = 1 }
+      END { exit !(a && c) }' "$out/optrel.txt"
+}
+for v in optpie optpie-sysv; do
+  optrels "$out/$v" && pass "$v's .rela.dyn has optind's R_X86_64_64 and R_X86_64_COPY" \
+    || fail "$v's .rela.dyn must have optind's R_X86_64_64 and R_X86_64_COPY"
+done
 if "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
   pass "the address of a copied object (optind) in a PIE passes"
 else fail "opt.c's PIE must pass: $(head -5 "$out/err")"; fi

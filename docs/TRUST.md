@@ -1260,9 +1260,14 @@ at its link addresses, together with the reader's PIE rules
   `COPY`, `GLOB_DAT` and `JUMP_SLOT` fields, `.dynamic`) keep the
   non-PIE assumptions: mapped, with the environment's contents.
 - **What is proved, not trusted**: given those facts, a passing check
-  gives the premises' image-dependent parts at every `β` that `BiasOk`
+  gives the facts `PieTransfer.AtBias` lists at every `β` that `BiasOk`
   admits (`PieTransfer.checkFile_nil_at`), for the linked program placed
-  at its run-time addresses (`Linked.rebase β`). The statements of
+  at its run-time addresses (`Linked.rebase β`): the facts `checkFile_nil`
+  gives about the program at its link addresses, moved by `β`. A premise
+  of the correctness statements that the check does not establish for an
+  `ET_EXEC` file either (such as `Open.LinkLoaded.volsFit`, over the
+  placed objects' extents) stays an assumption, at `β` as at the link
+  addresses (#169's ninth review). The statements of
   `VerifiedCCSpec/Correctness.lean` are unchanged: they quantify over
   the placement.
 - **Restrictions** (refused, not assumed): a static PIE (no

@@ -866,6 +866,13 @@ def _root_.VerifiedCC.Target.Elf.elfHash (name : String) : Nat :=
     let h := ((h <<< 4) + c.toNat) % 2 ^ 32
     (h ^^^ ((h / 2 ^ 28) <<< 4)) % 2 ^ 28) 0
 
+/-- An entry glibc's `check_match` does not skip whatever the version
+asked for: `st_value` nonzero unless `STT_TLS`, and a type it looks up
+(`ALLOWED_STT`: no type, object, function, common, TLS, indirect
+function; #169's ninth review). -/
+def lookupCandidate (d : Symbol) : Bool :=
+  (d.value != 0 || d.type == STT_TLS) && [STT_NOTYPE, STT_OBJECT, STT_FUNC, 5, STT_TLS, STT_GNU_IFUNC].contains d.type
+
 /-- **glibc's lookup of `name` in the executable finds dynamic symbol
 `idx`** (#169's fourth review): the walk `do_lookup_x` makes, with the
 `DT_GNU_HASH` table if there is one (glibc then ignores `DT_HASH`), else
@@ -873,7 +880,11 @@ the `DT_HASH` table. For `DT_GNU_HASH`, both of the name's Bloom filter
 bits are set, and the chain from its bucket reaches `idx` before any other
 entry of that hash and name, and before a chain end. For `DT_HASH`, the
 chain from its bucket reaches `idx` before any other symbol of that name,
-and before index 0. Version matching is not walked: the relocation's
+and before index 0. An entry of that name that glibc's `check_match`
+skips whatever the version, one with `st_value` 0 (not `STT_TLS`) or of
+a type it does not look up (`lookupCandidate`), is passed over, as
+glibc passes over it (#169's ninth review); any other entry of that name
+ends the walk. Version matching is not walked: the relocation's
 symbol is the definition itself, so its version entry is the definition's,
 and the reader requires every version index above 1 to name an entry
 with a nonzero hash (`lookupTableErrors`), so that glibc looks it up with
@@ -883,7 +894,7 @@ table as an array, made once per file. Each walk takes at most as many
 steps as the chain has entries; otherwise, or with no table, `false`. -/
 def lookupFinds (syms : Array Symbol) (idx : Nat) (name : String) : Bool := Id.run do
   let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
-  let named (i : Nat) : Bool := (syms[i]?.map (·.name)) == some name
+  let named (i : Nat) : Bool := (syms[i]?.map fun d => d.name == name && lookupCandidate d) == some true
   if (f.tag 0x6ffffef5).isSome then
     let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH | return false
     let h := gnuHash name
@@ -1189,7 +1200,7 @@ def lookupTableErrors (strs : Section) : R Unit := do
   -- which bounds glibc's version array (#169's seventh review).
   let walk (tag numTag ty entSz auxSz : Nat) (nm : String) (ndx : Section → Nat → Nat)
       (fileOff : Option Nat) (cntOff auxOff nextOff auxNameOff auxNextOff : Nat)
-      (auxNdx : Option Nat) (hashOff : Option Nat) (auxHashOff : Option Nat) : R (Option (List Nat × Nat)) := do
+      (auxNdx : Option Nat) (hashOff : Option Nat) (auxHashOff : Option Nat) : R (Option (Std.HashSet Nat × Nat)) := do
     let some _ := f.tag tag
       | if (f.tag numTag).isSome then throw (.dynamic s!"{nm}NUM without {nm}") else return none
     let some s := f.tagSection tag ty | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
@@ -1200,7 +1211,9 @@ def lookupTableErrors (strs : Section) : R Unit := do
     -- refused before it is walked (PR 21's eighth review).
     unless n ≤ s.size do throw (.dynamic s!"{nm}NUM is larger than the table")
     let mut p := 0
-    let mut defs : List Nat := []
+    -- A set, so that entries sharing auxiliary chains retain no more
+    -- than the index space (#169's ninth review).
+    let mut defs : Std.HashSet Nat := {}
     let mut high := 0
     for i in List.range n do
       unless p + entSz ≤ s.size do throw (.dynamic s!"{nm}: entry {i} is outside the table")
@@ -1213,7 +1226,7 @@ def lookupTableErrors (strs : Section) : R Unit := do
         -- defines no index, so a symbol given only its index is looked up
         -- unversioned (#169's sixth review).
         unless f.secWord s (p + 2) 2 &&& 1 == 1 do
-          defs := ndx s p :: defs
+          defs := defs.insert (ndx s p)
       if let some k := fileOff then
         let off := f.secWord s (p + k) 4
         name nm off
@@ -1246,7 +1259,7 @@ def lookupTableErrors (strs : Section) : R Unit := do
               throw (.dynamic s!"{nm}: an auxiliary entry of entry {i} has version hash 0 (glibc then looks its symbols up unversioned)")
           let v := f.secWord s (q + k) 2 % 0x8000
           high := max high v
-          defs := v :: defs
+          defs := defs.insert v
         let nx := f.secWord s (q + auxNextOff) 4
         if (j + 1 == cnt) != (nx == 0) then throw (.dynamic s!"{nm}: entry {i}'s auxiliary chain is not its count long")
         q := q + nx
@@ -1272,7 +1285,7 @@ def lookupTableErrors (strs : Section) : R Unit := do
     throw (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")
   if let some s := f.tagSection 0x6ffffff0 SHT_GNU_VERSYM then
     let some (defs, high) := (match need, defn with
-      | some a, some b => some (a.1 ++ b.1, max a.2 b.2) | some a, none => some a | none, b => b)
+      | some a, some b => some (a.1.insertMany b.1, max a.2 b.2) | some a, none => some a | none, b => b)
       | throw (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF")
     unless s.size == 2 * nsyms do throw (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol")
     -- Each index above 1 names a version an entry defines (#169's fifth
@@ -1286,7 +1299,7 @@ def lookupTableErrors (strs : Section) : R Unit := do
     -- eighth reviews).
     if high == 0 then
       throw (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)")
-    let defined := Std.HashSet.ofList defs
+    let defined := defs
     for i in List.range nsyms do
       let v := f.secWord s (2 * i) 2 % 0x8000
       unless v ≤ 1 || defined.contains v do
@@ -1705,9 +1718,13 @@ def dataByteAt (R : RawImage) (rel : List (Nat × Int)) (β a : Nat) : Option (B
       ((X86Asm.Encode.leBytes 8 (β + add)).getD (a - β - o) 0).toBitVec
   | none => R.dataByte (a - β)
 
-/-- The code the loader maps at `a`, at bias `β` (no relocation writes
-code: the reader requires every field in a writable section that is not
-executable). -/
+/-- The code the loader maps at `a`, at bias `β`, with no relocation
+applied. That holds for an image the linked-image check accepts: the
+reader requires every relocation field in a writable section without
+`SHF_EXECINSTR`, and the check refuses a section that is writable and
+executable (`ImageCheck`'s `.writeExec`), a section's permissions being
+its segment's (#169's ninth review); the reader alone does not rule out
+a field in a writable section of an executable segment. -/
 def codeByteAt (R : RawImage) (β a : Nat) : Option UInt8 :=
   if a < β then none else R.codeByte (a - β)
 

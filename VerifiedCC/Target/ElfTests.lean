@@ -791,11 +791,11 @@ theorem dyn_relro_unmapped : True := by
 `environ`), `.gnu.version` (`labs` at version 2, `environ` global) and
 `.gnu.version_r` (one needed file, one version, index 2), each changed
 by the arguments. -/
-def lkBytes (hash : List Nat := [1, 3, 1, 0, 2, 0]) (gbucket : Nat := 1) (glast : Nat := 3) (bloomw : Nat := 0xff)
+def lkBytes (hash : List Nat := [1, 3, 1, 0, 2, 0]) (gbucket : Nat := 1) (gfirst : Nat := 2) (glast : Nat := 3) (bloomw : Nat := 0xff)
     (gshift : Nat := 6) (versym : List Nat := [0, 2, 1]) (vnNext : Nat := 0) (vnaNext : Nat := 0) (vnaOther : Nat := 2) (vnFile : Nat := 0) (vnaHash : Nat := 0x09691a75) :
     List UInt8 :=
   let h := hash.flatMap (le 4)
-  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 gshift ++ le 8 bloomw ++ le 4 gbucket ++ le 4 2 ++ le 4 glast
+  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 gshift ++ le 8 bloomw ++ le 4 gbucket ++ le 4 gfirst ++ le 4 glast
   let v := versym.flatMap (le 2)
   let r := le 2 1 ++ le 2 1 ++ le 4 vnFile ++ le 4 16 ++ le 4 vnNext ++
     le 4 vnaHash ++ le 2 0 ++ le 2 vnaOther ++ le 4 0 ++ le 4 vnaNext
@@ -1338,8 +1338,8 @@ def envBloom : Nat := (1 <<< (envHash % 64)) ||| (1 <<< ((envHash >>> 6) % 64))
 /-- The lookup tables with `environ` (symbol 2) findable by glibc's walk:
 its chain word is its hash, ending the chain, and the Bloom filter has
 its bits. -/
-def lkFind (glast : Nat := envHash ||| 1) (bloomw : Nat := envBloom) (hash : List Nat := [1, 3, 1, 0, 2, 0]) :
-    List UInt8 := lkBytes (glast := glast) (bloomw := bloomw) (hash := hash)
+def lkFind (glast : Nat := envHash ||| 1) (bloomw : Nat := envBloom) (hash : List Nat := [1, 3, 1, 0, 2, 0])
+    (gfirst : Nat := 2) : List UInt8 := lkBytes (gfirst := gfirst) (glast := glast) (bloomw := bloomw) (hash := hash)
 
 /-- `lkF` (`dynF` with its lookup tables) as `pieF` makes a PIE, with
 `environ` an object of binding `bind` (global), defined in section
@@ -1352,6 +1352,15 @@ def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) (bind : Nat := 1) 
     header := { f.header with type := 3, phnum := 4 }
     segments := phdrSeg 0x400000 224 :: f.segments
     dynsyms := dynSyms.map fun d => if d.index == 2 then { d with bind := bind, shndx := shndx, value } else d }
+
+/-- `pieG` with symbol 1 (first on both chains) renamed `environ`, with
+`st_value` `value` and type `type`, and the GNU chain word `gfirst` for
+it; with only `DT_HASH` when `sysv`. -/
+def pieTwin (value type : Nat) (sysv : Bool) (gfirst : Nat := envHash - envHash % 2) : Elf.File :=
+  let f := pieG (bytes := lkFind (gfirst := gfirst))
+  { f with
+    dynsyms := f.dynsyms.map fun d => if d.index == 1 then { d with name := "environ", value, type } else d
+    dynamic := if sysv then f.dynamic.filter (·.1 != 0x6ffffef5) else f.dynamic }
 
 /-- `pieG` without its lookup tags (`DT_HASH`, `DT_GNU_HASH`). -/
 def pieGNoLookup : Elf.File :=
@@ -1391,6 +1400,15 @@ theorem pie_bias_relocs : True := by
   run_tac expectEq ({ pieG with dynamic := (pieG).dynamic.filter (·.1 != 0x6ffffef5) }.biasRelocs) [(0x400180, 0x400184)]
   run_tac expectEq ({ pieG (bytes := lkFind (hash := [1, 3, 0, 0, 2, 0])) with
     dynamic := (pieG).dynamic.filter (·.1 != 0x6ffffef5) }.biasRelocs) []
+  -- An entry of the name that glibc skips whatever the version (an
+  -- st_value of 0, or a section symbol) is passed over by both walks;
+  -- another one ends them (#169's ninth review).
+  run_tac expectEq ((pieTwin 0 1 true).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieTwin 0 1 false).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieTwin 0x400100 3 true).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieTwin 0x400100 1 true).biasRelocs) []
+  run_tac expectEq ((pieTwin 0x400100 1 false).biasRelocs) []
+  run_tac expectEq ((pieTwin 0x400100 1 false (gfirst := 2)).biasRelocs) [(0x400180, 0x400184)]
   run_tac expectEq (Elf.elfHash "environ" % 3) 2
   run_tac expectEq ((pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0]).biasRelocs) [(0x400180, 0x400184)]
   run_tac expectEq ((pieSysv3 [3, 3, 2, 0, 0, 0, 0, 0]).biasRelocs) []
