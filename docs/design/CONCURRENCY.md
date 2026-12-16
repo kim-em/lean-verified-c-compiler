@@ -355,13 +355,16 @@ anyway; section 5.3 and 7.2 give the argument.
    loads reading the stored value or the entry before it. That removes
    the race, not every undefined case: for an automatic atomic without
    an initialiser the entry before it is the implicit one, holding
-   indeterminate bytes, and a load that reads it fails to decode (2.6,
-   3.2), as any read of an indeterminate atomic does. Regressions keep
-   the two apart: with a static object the racing load is defined,
-   reading 0 or the stored value; with an automatic object without an
-   initialiser the schedule in which the load reads the stored value is
-   defined, and the one in which it reads the implicit entry goes
-   `wrong` through decoding, not through a race. Treating it as a
+   indeterminate bytes. The load itself is defined: the inherited
+   decoder gives `.mixed` for them, which can be copied
+   (`docs/C-SEMANTICS.md`, *Bytes and the uninitialised-read rule*), and
+   a later use of the value, in arithmetic or a comparison, goes
+   `wrong`, as for any indeterminate value. Regressions keep the cases
+   apart: with a static object the racing load reads 0 or the stored
+   value; with an automatic object without an initialiser, in the
+   schedule in which the load reads the implicit entry, copying the
+   result into another object is defined and adding 1 to it goes
+   `wrong`, through the value, not through a race. Treating it as a
    non-atomic store instead is decision D13 (b), which needs R10.
 13. **`libatomic` operations on an object whose placement mixes paths
    are undefined (restriction).** An object inside an aligned 16-byte
@@ -498,7 +501,7 @@ anyway; section 5.3 and 7.2 give the argument.
    where C17 gives it one of the two states. Tests: a static flag
    without `ATOMIC_FLAG_INIT` tests clear, as one with it does, and an
    automatic one without an initialiser goes `wrong`.
-21. **`thrd_exit` ends the thread's automatic objects before its TSS
+21. **`thrd_exit` (and `pthread_exit`) ends the thread's automatic objects before its TSS
    destructors run (restriction).** C17 runs the destructors before the
    thread terminates (7.26.5.5p2–4), and the blocks of the activations
    that called `thrd_exit` have not ended (6.2.4p6), so a destructor may
@@ -508,7 +511,7 @@ anyway; section 5.3 and 7.2 give the argument.
    is undefined here. Programs that return from their start function
    are unaffected, since their locals have already ended in C17 too. A
    test passes a pointer to a local through TSS, calls `thrd_exit`, and
-   expects `wrong`.
+   expects `wrong`, and another does the same with `pthread_exit`.
 22. **A stream's lock orders memory as a mutex does (strengthening).**
    7.21.2p7–8 gives each stream a lock that prevents races on the
    stream and restricts the interleaving of operations on it, but no
@@ -553,15 +556,18 @@ call into the units at `start` with argument `arg`. So:
 - the start routine's return is `Event.retOut v` on `t`. The environment
   may then end the thread (`Event.threadEnd ops`, from `wait` with
   nothing pending on `t`), or call in again. `pthread_exit` is an
-  external call that never returns: its contract ends the thread with
-  frames still on its stack, abandoning them. **Both pthread
-  termination paths go through the destructor phase** of `thrd_exit`
-  (phase 1 below) before `threadEnd`: a pthread worker that returns
-  from its start function, or calls `pthread_exit`, runs its TSS
-  destructors (the `pthread_key_create` ones too), while its
-  thread-local objects live, as the pinned runtime does. A test has a
-  pthread worker set a non-null TSS value and end each way, and its
-  destructor read a thread-local object;
+  external call that never returns. **Both pthread termination paths
+  are `thrd_exit`'s phase 1** (below) before `threadEnd`: the pinned
+  `thrd_exit` is a call of `pthread_exit` (at `0x9404d`), so the
+  runtime does not tell them apart. `pthread_exit` first ends the
+  automatic objects of every frame on the thread's stack (the early
+  unwind of 1.2 item 21), then runs the TSS destructors (the
+  `pthread_key_create` ones too) while the thread-local objects live;
+  a return from the start function has already ended the frames. Tests
+  have a pthread worker set a non-null TSS value and end each way, with
+  a destructor that reads a thread-local object (defined), and, as for
+  `thrd_exit`, one that uses a saved pointer to the worker's local
+  (`wrong` after `pthread_exit`);
 - when a thread ends, its remaining automatic objects and its
   thread-local objects die (6.2.4p4: the lifetime of an object of thread
   storage duration is the execution of its thread). Pointers to them
@@ -917,9 +923,11 @@ The contracts use them like this:
   has terminated and been joined or detached (7.26.5.1p2). The
   contract's history keeps a map from each live handle to its `TId`,
   **seeded at startup with the initial thread's handle**, so
-  `thrd_current()` identifies it before any creation (7.26.5.2p2; a test
-  checks `thrd_equal(thrd_current(), thrd_current())` before the first
-  `thrd_create`);
+  `thrd_current()` identifies it before any creation (7.26.5.2p2; a
+  contract test checks that the handle `thrd_current()` returns before
+  the first `thrd_create` resolves, in the contract's map, to the
+  initial thread's `TId`, which reflexivity of `thrd_equal` alone would
+  not show);
   `thrd_join`, `thrd_detach`, `thrd_equal` and `thrd_current` resolve
   the handle through it. `thrd_join` and `thrd_detach` on a handle
   whose thread was detached are the program's undefined behaviour
@@ -1089,8 +1097,21 @@ The contracts use them like this:
   `realloc` (whether it moves or not) require a returned base that is
   a multiple of `_Alignof(max_align_t)` (16 on the profile), and that of
   `aligned_alloc` one that is also a multiple of its `alignment`
-  argument; a misaligned result is the environment's violation, which
-  a negative contract test checks. **The deallocation arguments are
+  argument when that is a power of two; a misaligned result is the
+  environment's violation, which a negative contract test checks.
+  **An unsupported `aligned_alloc` alignment is a runtime departure.**
+  Every valid alignment is a power of two (6.2.8p4), and 7.22.3.1p2
+  makes `aligned_alloc` with an alignment the implementation does not
+  support fail with a null pointer. The pinned glibc (2.34) does not:
+  it rounds a non-power-of-two alignment up to the next power of two
+  (observed: `aligned_alloc(24, 96)` and `aligned_alloc(3, 96)` return
+  non-null, the first at an address divisible by 32 but not 24). The
+  contract follows glibc, requiring for such an argument a base that
+  is a multiple of the next power of two and of 16, and the departure
+  is recorded in `docs/TRUST.md` with the others (6.2), outside the C17
+  corollary. Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
+  base under the contract, and `aligned_alloc(32, 96)` with a base not
+  divisible by 32 is the environment's violation. **The deallocation arguments are
   the program's obligation**: 7.22.3.3p2 and 7.22.3.5p3 make `free` and
   `realloc` of a pointer that is not null and was not returned by a
   memory management function, or whose space was already deallocated,
@@ -1887,7 +1908,8 @@ The machine allows a subset of C17's executions (section 1.2). Every
 execution it allows is one C17's **memory model** allows, and it
 detects every race in every execution it allows. These are claims of
 memory-model consistency, not of the library's conformance: the
-documented runtime departures (the address-sensitive, the
+documented runtime departures (the `aligned_alloc` answer for an
+unsupported alignment, 2.2, the address-sensitive, the
 under-aligned-aggregate and the 16-byte lock-free query answers, 6.2) are the environment's, outside the
 transcription, and the C17 corollary does not cover them. Both claims are about the program **after
 the normalisations of 1.2**: `consume` read as `acquire` (1.2.1), the
@@ -2355,10 +2377,14 @@ below). The label `acc : AtomicAcc` is one of:
   read comes first (5.4). A failure acquire therefore orders the
   write-back, and on the lock path the `*expected` read, but on the
   other paths not the earlier read of `*expected`. The atomics branch
-  need not change: the concurrency layer proves a lemma that
-  `AtomicStep`'s memory transition equals that of the reordered list
-  (the two reads write nothing, so they commute), and the journal-split
-  proof (4.1, below) uses the reordered list;
+  need not change, and **only the race checks are reordered**: the
+  machine takes `AtomicStep`'s memory transition and values as they
+  are, including its load order, which matters beyond the bytes
+  (`Mem.Load` can assign fresh ambiguity identifiers to decoded
+  pointers in load order, `Mem.Decode.ptrInts`, so swapping the loads
+  would rename them); it checks and records the accesses' journal
+  entries, and applies the acquire's clock, in the concurrency layer's
+  order. No commuting lemma is needed;
 - `fence o`;
 - `signalFence o`.
 
@@ -2392,8 +2418,7 @@ The concurrent machine refines `Step.atomic` by reading the label.
 
 So the concurrent machine's atomic rules are one rule per label shape,
 over `Step.atomic` taken unchanged; only the order in which the machine
-makes a compare-exchange's accesses is its own (the commuting lemma
-above). This replaces requirements R1
+race-checks a compare-exchange's accesses is its own (above). This replaces requirements R1
 and R4 of the first draft, and makes milestone 10 simpler: no atomic
 access has to be found in a journal. The history stores the entry's
 bytes (`List AByte`, with pointer fragments). A label's value is the
@@ -2888,17 +2913,23 @@ Steps:
     without AVX) is a `lock orq` (a drain), two 8-byte loads of the
     object that sample it, then `lock cmpxchg16b` with the sample as
     expected value, retrying with the value a failed attempt returned,
-    and a trailing `lock orq` (a drain). Its list is `drain`, an
-    `aobserve` for the sample (no clock effect, like the partial-word
-    snapshot; the two loads may tear, which only makes the attempt
-    fail), each failed attempt as no source step (it writes nothing,
-    and its read is covered by the successful one), the successful
-    attempt as the `armw` with the exchange's order, and `drain`; the
-    generic wrapper's write of `*ret` follows, buffered (`writeRep`),
-    as for the exact-width exchange. A contended test has a peer
-    change the object between the sample and the attempt, and checks
-    that the exchange returns the value its successful attempt
-    replaced, not the sample. **`__atomic_store_16` is `vmovdqa` followed by
+    and a trailing `lock orq` (a drain). **The sample has no source
+    counterpart.** The two half-loads are separate reads, so a peer
+    that replaces `(A, A)` with `(B, B)` between them makes the helper
+    sample `(A, B)`, which no history entry holds; unlike the
+    compare-exchange's snapshot, an exchange's sample never becomes the
+    operation's read, since the exchange always ends with a successful
+    attempt. So the half-loads, the comparison and each failed attempt
+    are target-side state of the pending call only, mapped to no
+    source step (they write nothing and the successful attempt's read
+    covers them), and the source list is `drain`, the `armw` with the
+    exchange's order at the successful `lock cmpxchg16b`, and `drain`;
+    the generic wrapper's write of `*ret` follows, buffered
+    (`writeRep`), as for the exact-width exchange. Two fixed-schedule
+    tests have a peer store `(B, B)` over `(A, A)`, once between the
+    two half-loads (a torn sample) and once between the sample and the
+    attempt, and check that the exchange returns `(B, B)`, the value its
+    successful attempt replaced. **`__atomic_store_16` is `vmovdqa` followed by
     `mfence`.** The store can reach memory before the fence executes,
     so it is not a locked instruction. The model appends the write to
     the buffer and then drains the buffer, both within the helper's
@@ -3821,7 +3852,7 @@ each one costs, the recommendation, and where the document argues it.
   `libatomic` placements whose operations take mixed paths are
   unsupported, a lock-free query whose argument has side effects
   is outside the fragment, and overlapping `val` and `ret` buffers of
-  the generic exchange are undefined, `thrd_exit` ending the
+  the generic exchange are undefined, `thrd_exit` and `pthread_exit` ending the
   thread's automatic objects before its TSS destructors, and a
   test-and-set of an uninitialised automatic `atomic_flag` is
   undefined. A further strengthening binds the runtime instead: a
