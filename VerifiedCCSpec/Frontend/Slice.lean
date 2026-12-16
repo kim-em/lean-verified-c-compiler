@@ -95,8 +95,9 @@ docs/design/SLICES.md).
   bit-field (`checkMember`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares);
   the byte swap and bit-count builtins, `__builtin_unreachable`,
-  `__builtin_trap`, and `__builtin_add_overflow` and
-  `__builtin_sub_overflow`.
+  `__builtin_trap`, and the overflow-checking builtins
+  `__builtin_add_overflow`, `__builtin_sub_overflow` and
+  `__builtin_mul_overflow`.
   Not: an assignment or lvalue conversion of a structure or union (a
   copy), floating, string or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
@@ -395,7 +396,6 @@ def ExprNode.forbidden? : ExprNode → Option String
     some "the varargs builtins are outside the slice"
   | .builtin .fabs _ | .builtin .sqrt _ => some "the floating builtins are outside the slice"
   | .builtin .memcpy _ => some "__builtin_memcpy is outside the slice"
-  | .builtin (.overflow .mul) _ => some "__builtin_mul_overflow is outside the slice"
   | .vaArg _ => some "va_arg is outside the slice"
   | .compoundLit _ _ => some "compound literals are outside the slice"
   | .stmtExpr _ _ _ => some "statement expressions are outside the slice"
@@ -455,7 +455,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .ptrIncDec _ _ a _ => checkExpr a
   | .call fn args fty => checkCallee loc fn fty ++ checkArgs args
   -- The byte swap, the bit counts, `__builtin_unreachable`,
-  -- `__builtin_trap` and the overflow-checking addition and subtraction
+  -- `__builtin_trap` and the overflow-checking builtins
   -- (the others
   -- are rejected by `checkExpr`, `ExprNode.forbidden?`); `Typed` checks
   -- their operand and result types.

@@ -468,7 +468,7 @@ theorem ovfSets_ok {o : OverflowOp} {wa sa wb sb} {ea : Expr (.int wa sa)} {eb :
     {wk sk n es} (h : Overflow.sets o ea eb wk sk n = some es) (ha : SlotsLt N ea) (hb : SlotsLt N eb) :
     ∀ e ∈ es, SlotsLt N e.2 := by
   cases o <;> simp only [Overflow.sets, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
-    simp_all [Overflow.fit, Overflow.lowOf, Overflow.highOf]
+    simp_all [Overflow.fit, Overflow.lowOf, Overflow.highOf, Overflow.lo32, Overflow.hi32]
 
 /-- The callee of a `Typed` call is direct and has no code. -/
 theorem calleeR_direct {X : ECtx} {Y : Typed.Ctx} {fn n code callee n'} (h : CalleeR X fn n code callee n')
@@ -622,9 +622,9 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
     simp_all [constOf]
   | _, _, _, _, _, .overflow _ (.cons h₁ (.cons h₂ (.cons h₃ .nil))) _ _ hs, ht => by
     simp only [Typed.expr, Typed.node', Bool.and_eq_true, and_assoc] at ht
-    have k₁ := lowR_ok h₁ ht.2.1
-    have k₂ := lowR_ok h₂ ht.2.2.1
-    have k₃ := lowR_ok h₃ ht.2.2.2.1
+    have k₁ := lowR_ok h₁ ht.1
+    have k₂ := lowR_ok h₂ ht.2.1
+    have k₃ := lowR_ok h₃ ht.2.2.1
     have hes := ovfSets_ok (N := N) hs (k₁.2 _ rfl) (k₂.2 _ rfl)
     refine ⟨?_, by simp [ROk]⟩
     intro st hst

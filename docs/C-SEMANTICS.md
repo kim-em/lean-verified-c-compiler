@@ -592,9 +592,9 @@ the read of `*p` may come before the store or after it, and neither
 order is undefined (`ovf_both_orders`). Semantics tests:
 `VerifiedCC/C/SemTestsOverflow.lean` (values at the 32- and 64-bit edges
 and with operands of mixed signs, `ovf_values`; the steps, `ovf_add_step`
-and `ovf_unsigned_step`). The addition and subtraction are in the
-compiler's slice; the multiplication is not yet (`Slice`, `slice.expr`;
-`docs/design/SLICES.md`, *The overflow-checking builtins*).
+and `ovf_unsigned_step`). All three are in the
+compiler's slice (`docs/design/SLICES.md`, *The overflow-checking
+builtins*).
 
 Semantics tests: `VerifiedCC/C/SemTests.lean`
 (*Byte swaps and bit counts*); end to end, `tests/intake/accept/builtins.c`

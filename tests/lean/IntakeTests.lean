@@ -209,13 +209,13 @@ theorem bit_builtin_operand_checked :
     idsOf (check (inBody #[.expr (bi (.popcount 32) #[d0] intQ)])) = ["slice.type"] := by
   decide +kernel
 
-/-- `__builtin_add_overflow` and `__builtin_sub_overflow` are in the slice
-since milestone 4 (`C.Red.overflow`); `__builtin_mul_overflow` is not
-yet. -/
+/-- `__builtin_add_overflow`, `__builtin_sub_overflow` and
+`__builtin_mul_overflow` are in the slice since milestone 4
+(`C.Red.overflow`). -/
 theorem overflow_builtins :
     (idsOf (check (inBody #[.expr (bi (.overflow .add) #[u0, u0, u0] boolQ),
         .expr (bi (.overflow .sub) #[u0, u0, u0] boolQ)])),
-      idsOf (check (inBody #[.expr (bi (.overflow .mul) #[u0, u0, u0] boolQ)]))) = ([], ["slice.expr"]) := by
+      idsOf (check (inBody #[.expr (bi (.overflow .mul) #[u0, u0, u0] boolQ)]))) = ([], []) := by
   decide +kernel
 
 theorem other_builtins_rejected :

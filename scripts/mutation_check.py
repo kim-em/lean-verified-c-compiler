@@ -4701,18 +4701,21 @@ MUTATIONS += [
          test=(C_TESTS_OVF, "ovf_unfolds")),
 ]
 
-# Milestone 4, the overflow-checking builtins, lowered (B-3, add and sub):
-# the two-word sets (Compile/Overflow), the intake (Slice, Typed).
+# Milestone 4, the overflow-checking builtins, lowered (B-3): the intake
+# (Slice, Typed).
 MUTATIONS += [
-    dict(id="m4-ovf-slice-mul",
-         what="Slice: __builtin_mul_overflow is accepted",
+    dict(id="m4-ovf-slice-mul-refused",
+         what="Slice: __builtin_mul_overflow is refused",
          file=SLICE,
-         hunks=[("  | .builtin (.overflow .mul) _ => some \"__builtin_mul_overflow is outside the slice\"\n", "")],
+         hunks=[("  | .builtin .memcpy _ => some \"__builtin_memcpy is outside the slice\"\n",
+                 "  | .builtin .memcpy _ => some \"__builtin_memcpy is outside the slice\"\n"
+                 "  | .builtin (.overflow .mul) _ => some \"__builtin_mul_overflow is outside the slice\"\n")],
          test=(INTAKE_TESTS, "overflow_builtins")),
-    dict(id="m4-ovf-typed-mul",
-         what="Typed: an overflow-checking multiplication is typed",
+    dict(id="m4-ovf-typed-mul-untyped",
+         what="Typed: an overflow-checking multiplication is not typed",
          file=TYPED,
-         hunks=[("=> o != .mul && expr X a", "=> expr X a")],
+         hunks=[("  | .builtin (.overflow _) ⟨[a, b, p]⟩ => expr X a",
+                 "  | .builtin (.overflow o) ⟨[a, b, p]⟩ => o != .mul && expr X a")],
          test=(LOWER_TESTS, "typed_overflow_builtins")),
     dict(id="m4-ovf-typed-target",
          what="Typed: the object of an overflow-checking builtin need not be of a slice type",

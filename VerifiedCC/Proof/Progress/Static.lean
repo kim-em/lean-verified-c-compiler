@@ -383,7 +383,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     cases bi
     case overflow o =>
       simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
-      obtain ⟨-, hx, hy, hz, -, -, -, hok, -⟩ := h₁
+      obtain ⟨hx, hy, hz, -, -, -, hok, -⟩ := h₁
       simp only [scN, scArgs, scList, Bool.and_eq_true, Bool.and_true] at h₂
       simp only [nodeRefs, exprArrRefs, exprListRefs] at h₃
       unfold Typed.ovfTargetOk at hok

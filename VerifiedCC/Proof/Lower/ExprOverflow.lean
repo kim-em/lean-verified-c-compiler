@@ -15,10 +15,11 @@ import VerifiedCC.Proof.Lower.CallCatchUp
   up on the operands (`MArgs.catchUp`). If they are not two integers and
   a pointer, `Red.overflow` has no rule and C goes wrong. Otherwise the
   node is at its tail with no `set` run, and steps as there.
-* A `set` (`OvfHead.tail`, fewer than eleven run): it evaluates to its
-  value (`ovf_eval`), C does not step, and the node is at its tail with
-  one more run.
-* The store (all eleven run): it is C's `Red.overflow`, whose stored value
+* A `set` (`OvfHead.tail`, fewer than `ovfLen o` run: eleven for an
+  addition or subtraction, fifteen for a multiplication): it evaluates to
+  its value (`ovf_eval`), C does not step, and the node is at its tail
+  with one more run.
+* The store (all `ovfLen o` run): it is C's `Red.overflow`, whose stored value
   is the lowered one (`ovfVal_store`) and whose result is the lowered
   flag (`ovfVal_flag`). Operands whose accesses conflict, or a store with
   no lowered step, make C go wrong.
@@ -90,8 +91,8 @@ theorem ovf_tail {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y :
         m m' n (flatS s' ++ rest) (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)) ∧
     (CodeStuck G ρ m s →
       Wrongs L a (.op (.builtin (.overflow o) args) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m) := by
-  have hl := ovfSets_length hot.sets
-  rcases Nat.lt_or_ge i 11 with hi | hi
+  have hl : es.length = ovfLen o := ovfSets_length hot.sets
+  rcases Nat.lt_or_ge i (ovfLen o) with hi | hi
   · -- A `set`: C does not step.
     obtain ⟨e, hd, he⟩ := ovf_eval hot.sets hot.va hot.vb hi hot.done
     rw [hd] at hc
@@ -103,10 +104,10 @@ theorem ovf_tail {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y :
       cases hi' with
       | set he' =>
         rw [he] at he'; cases he'
-        have hag : AgreeBelow n₀ ρ (ρ.set ⟨ovfTy wk sk i, ⟨n₀ + i⟩⟩ (.int (ovfVal o x y wk sk i))) := by
+        have hag : AgreeBelow n₀ ρ (ρ.set ⟨ovfTy o wk sk i, ⟨n₀ + i⟩⟩ (.int (ovfVal o x y wk sk i))) := by
           exact agree_set (by omega) _
         have hot' : OvfTail G
-            (ρ.set ⟨ovfTy wk sk i, ⟨n₀ + i⟩⟩ (.int (ovfVal o x y wk sk i))) o x y q n n₀ ea eb ep wk sk es (i + 1) :=
+            (ρ.set ⟨ovfTy o wk sk i, ⟨n₀ + i⟩⟩ (.int (ovfVal o x y wk sk i))) o x y q n n₀ ea eb ep wk sk es (i + 1) :=
           { sets := hot.sets, le := hot.le, i_le := by omega, ra := hot.ra, rb := hot.rb, rp := hot.rp
             va := by rw [← eval_agree hag _ hot.ra]; exact hot.va
             vb := by rw [← eval_agree hag _ hot.rb]; exact hot.vb
@@ -126,9 +127,9 @@ theorem ovf_tail {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y :
         rw [show n₀ + (i + 1) = n₀ + i + 1 by omega] at hm
         exact .inr ⟨_, .refl, by simpa [flatS] using hm⟩
   · -- The store: C's `Red.overflow`.
-    have hi11 : i = 11 := Nat.le_antisymm hot.i_le hi
+    have hi11 : i = ovfLen o := Nat.le_antisymm hot.i_le hi
     subst hi11
-    have hdrop : es.drop 11 = [] := List.drop_eq_nil_of_le (by omega)
+    have hdrop : es.drop (ovfLen o) = [] := List.drop_eq_nil_of_le (by omega)
     rw [hdrop] at hc
     simp only [Overflow.setsFrom, List.nil_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
@@ -139,23 +140,25 @@ theorem ovf_tail {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y :
     simp only [Option.some.injEq, Prod.mk.injEq] at hk'
     obtain ⟨rfl, rfl⟩ := hk'
     obtain ⟨hpk, hkb⟩ := ovfTarget_some hk
-    -- The typing: `*p` has a slice type, the operation is not `mul`.
+    -- The typing: `*p` has a slice type.
     obtain ⟨al₀⟩ := args
-    obtain ⟨hmul, τ, hτ⟩ : o ≠ .mul ∧ ∃ τ, Slice.QualType.slice? pq = some τ := by
+    obtain ⟨τ, hτ⟩ : ∃ τ, Slice.QualType.slice? pq = some τ := by
       match al₀, hk, hty with
       | [_, _, _], hk, hty =>
         simp only [Typed.node', Bool.and_eq_true, Typed.ovfTargetOk, hk, beq_iff_eq] at hty
-        exact ⟨fun h => by subst h; exact absurd hty.1.1.1.1.1.1.1.1 (by decide), _, hty.1.2⟩
+        exact ⟨_, hty.1.2⟩
     rw [hT] at hs hal
     obtain ⟨c, hacc', hcr⟩ := slice_access henv.T hτ hs hal hacc
     have hsk : styOf? L.target (.int k) = some (.int wk sk) := by rw [← hpk]; exact hs
-    have hv : convTo wk sk (ovfLo o x y) = C.convInt L.target k (C.ovfOp o x y) := by
-      rw [← convTo_convInt hsk hkb]; exact ovfVal_store o x y wk sk hmul
+    have hv : ovfVal o x y wk sk (Overflow.rkOff o) = C.convInt L.target k (C.ovfOp o x y) := by
+      rw [← convTo_convInt hsk hkb]; exact ovfVal_store o x y wk sk hot.fx hot.fy
     have h7 : (Expr.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))).eval G ρ =
         some (.int (C.convInt L.target k (C.ovfOp o x y))) := by
-      rw [← hv]; exact congrArg some (hot.done 7 (by omega))
-    have h10 : ρ ⟨.int .b8 false, ⟨n₀ + 10⟩⟩ = .int (ovfVal o x y wk sk 10) := hot.done 10 (by omega)
-    rw [ovfVal_flag o x y wk sk hmul hot.fx hot.fy] at h10
+      rw [← hv]
+      exact congrArg some (hot.done.get (Overflow.rkOff o) (by unfold ovfLen; omega) _ (by simp [ovfTy]))
+    have h10 : ρ ⟨.int .b8 false, ⟨n₀ + (Overflow.rkOff o + 3)⟩⟩ = .int (ovfVal o x y wk sk (Overflow.rkOff o + 3)) :=
+      hot.done.get _ (by unfold ovfLen; omega) _ (by simp [ovfTy])
+    rw [ovfVal_flag o x y wk sk hot.fx hot.fy] at h10
     have hin : C.RedInSlice L.target
         (.op (.builtin (.overflow o) ⟨al₀⟩) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) :=
       ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl | rfl <;> rfl,
@@ -170,10 +173,11 @@ theorem ovf_tail {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y :
           simp only [flatS, List.nil_append]
           by_cases hnc : C.NoConflict [f₁, f₂, f₃]
           · have := hot.le
+            have : 0 < ovfLen o := by unfold ovfLen; omega
             refine Adv.of_cum (CUm.red (.overflow hk hvol hacc' hnc (hcr.store_iff.2 hst)) ⟨?_, ?_⟩)
               (rb_temp (by omega)) (by omega)
             · show some (ρ ⟨.int .b8 false, ⟨n₀ + es.length - 1⟩⟩) = _
-              rw [hl, show n₀ + 11 - 1 = n₀ + 10 by omega, h10]
+              rw [hl, show n₀ + ovfLen o - 1 = n₀ + (Overflow.rkOff o + 3) by unfold ovfLen; omega, h10]
               simp only [inRange_iff_intFits hsk hkb]
             · exact TyOK.int (by split <;> simp [Sty.IntFits, Bits.n])
           · refine .inl (Wrongs.of_nored hin ?_)

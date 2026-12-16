@@ -585,10 +585,13 @@ theorem lower_fnptr_ret :
 The byte swaps and bit counts are in the slice, each lowered to one `set`
 of a tree of `unsigned long` operations (`Compile.BitOps`); so is
 `__builtin_unreachable`, lowered to no code (C's node has no step: it is
-undefined); so are `__builtin_add_overflow` and `__builtin_sub_overflow`,
-lowered to eleven `set`s of two-word `unsigned long` arithmetic and the
-store (`Compile.Overflow`). `__builtin_expect`, `__builtin_constant_p` and offsetof are
-elaborated away by the frontend. The other builtins are rejected. -/
+undefined); `__builtin_trap`, lowered to `trap`; and the overflow-checking
+builtins, lowered to `set`s of two-word `unsigned long` arithmetic (eleven
+for `__builtin_add_overflow` and `__builtin_sub_overflow`, fifteen for
+`__builtin_mul_overflow`) and the store (`Compile.Overflow`).
+`__builtin_expect`, `__builtin_constant_p` and offsetof are elaborated
+away by the frontend. The other builtins (`__builtin_memcpy`, the
+varargs and floating ones) are rejected. -/
 
 #guard bodyTags "int f(unsigned x) { return __builtin_popcount(x); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "set conv", "ret value", "end"]
@@ -610,7 +613,13 @@ elaborated away by the frontend. The other builtins are rejected. -/
    "set conv", "set conv", "set VerifiedCC.IR.IntBin.sub", "set conv",
    "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set conv", "ret value", "end"]
 #guard rejections "int f(long a, unsigned char b) { short r; return __builtin_sub_overflow(a, b, &r); }" = []
-#guard rejections "int f(int a, int b) { int r; return __builtin_mul_overflow(a, b, &r); }" = ["slice.expr"]
+#guard (lowerSrc "int f(int a, int b) { int r; return __builtin_mul_overflow(a, b, &r); }").toBool
+#guard (lowerSrc "int f(unsigned long a, long b) { unsigned char r; return __builtin_mul_overflow(a, b, &r); }").toBool
+-- A multiplication's fifteen `set`s, then its store (and the result's conversion).
+#guard ((bodyTags "int f(int a, int b) { int r; return __builtin_mul_overflow(a, b, &r); }" "f").filter
+  (·.startsWith "set")).length = 16
+#guard (bodyTags "int f(int a, int b) { int r; return __builtin_mul_overflow(a, b, &r); }" "f").contains
+  "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true"
 #guard (rejections "int f(double x) { return __builtin_fabs(x) > 1; }").contains "slice.expr"
 
 /-- `unsigned int`. -/
@@ -642,13 +651,13 @@ theorem typed_bit_builtins :
 /-- `_Bool`. -/
 def boolT : Ast.QualType := .mk (.int .bool) {} none
 
--- An overflow-checking addition or subtraction of two integers into `*p`,
--- `p` a pointer to `int`, of type `_Bool`, is `Typed`; a multiplication
--- (not lowered yet), another result type, or an integer for `p` is not.
+-- An overflow-checking addition, subtraction or multiplication of two
+-- integers into `*p`, `p` a pointer to `int`, of type `_Bool`, is
+-- `Typed`; another result type, or an integer for `p`, is not.
 theorem typed_overflow_builtins :
-    ((typed (bi (.overflow .add) #[iZero, uZero, readP] boolT), (typed (bi (.overflow .sub) #[uZero, iZero, readP] boolT))) =
-      (true, true)) ∧
-    ((typed (bi (.overflow .mul) #[iZero, iZero, readP] boolT), typed (bi (.overflow .add) #[iZero, iZero, readP] intT),
+    ((typed (bi (.overflow .add) #[iZero, uZero, readP] boolT), (typed (bi (.overflow .sub) #[uZero, iZero, readP] boolT)),
+        (typed (bi (.overflow .mul) #[iZero, iZero, readP] boolT))) = (true, true, true)) ∧
+    ((typed (bi (.overflow .mul) #[iZero, iZero, readP] intT), typed (bi (.overflow .add) #[iZero, iZero, readP] intT),
         (typed (bi (.overflow .add) #[iZero, iZero, iZero] boolT))) = (false, false, false)) := by
   decide
 
@@ -738,7 +747,7 @@ def ovfRun (o : Ast.OverflowOp) {wa : Bits} (sa : Bool) (x : BitVec wa.n) {wb : 
     (wk : Bits) (sk : Bool) : Option (Int × Int) :=
   match Overflow.sets o (Expr.const (s := sa) x) (Expr.const (s := sb) y) wk sk 0 with
   | some es => match runSets 0 es Cfg.Temps.init with
-    | some ρ => match ρ ⟨.int wk sk, ⟨7⟩⟩, ρ ⟨.int .b8 false, ⟨10⟩⟩ with
+    | some ρ => match ρ ⟨.int wk sk, ⟨Overflow.rkOff o⟩⟩, ρ ⟨.int .b8 false, ⟨Overflow.rkOff o + 3⟩⟩ with
       | .int r, .int f => some (r, f)
       | _, _ => none
     | none => none
@@ -762,6 +771,31 @@ theorem lower_ovf_values :
     [some (-2147483648, 1), some (6, 0), some (4294967295, 1), some (4294967295, 1),
       some (2 ^ 64 - 2, 1), some (2 ^ 64 - 2, 0), some (2 ^ 63 - 1, 0), some (-1, 1),
       some (2 ^ 63 + 1, 1), some (0, 0), some (2, 1), some (-32768, 1), some (0, 1), some (255, 0)] := by
+  decide +kernel
+
+/-- The lowered multiplication run on constants: at the 32-bit edges, a
+full 128-bit product of two `unsigned long` maxima (whose high word is
+nonzero but whose low word fits), products with each operand negative,
+and an exact product that fits only an unsigned type. -/
+theorem lower_ovf_mul_values :
+    [ovfRun .mul (wa := .b32) true 65536 (wb := .b32) true 65536 .b32 true,
+      ovfRun .mul (wa := .b32) true 46341 (wb := .b32) true 46340 .b32 true,
+      ovfRun .mul (wa := .b32) true 0xffffffff (wb := .b32) true 0x80000000 .b32 true,
+      ovfRun .mul (wa := .b64) false (2 ^ 64 - 1) (wb := .b64) false (2 ^ 64 - 1) .b64 false,
+      ovfRun .mul (wa := .b64) true (2 ^ 63) (wb := .b64) true (2 ^ 64 - 1) .b64 true,
+      ovfRun .mul (wa := .b64) true (2 ^ 63) (wb := .b64) true (2 ^ 64 - 1) .b64 false,
+      ovfRun .mul (wa := .b64) false (2 ^ 64 - 1) (wb := .b64) true (2 ^ 64 - 1) .b64 true,
+      ovfRun .mul (wa := .b64) false (2 ^ 32) (wb := .b64) false (2 ^ 32) .b64 false,
+      ovfRun .mul (wa := .b64) false (2 ^ 32 - 1) (wb := .b64) false (2 ^ 32 + 1) .b64 false,
+      ovfRun .mul (wa := .b64) true (2 ^ 64 - 2 ^ 31) (wb := .b64) true (2 ^ 32) .b64 true,
+      ovfRun .mul (wa := .b32) true (2 ^ 32 - 3) (wb := .b32) true 5 .b32 false,
+      ovfRun .mul (wa := .b64) true (2 ^ 63) (wb := .b64) true (2 ^ 63) .b64 false,
+      ovfRun .mul (wa := .b64) true (2 ^ 64 - 1) (wb := .b64) true (2 ^ 64 - 1) .b64 false,
+      ovfRun .mul (wa := .b32) true 200 (wb := .b32) true 2 .b8 false] =
+    [some (0, 1), some (2147441940, 0), some (-2147483648, 1), some (1, 1),
+      some (-2 ^ 63, 1), some (2 ^ 63, 0), some (1, 1), some (0, 1),
+      some (2 ^ 64 - 1, 0), some (-2 ^ 63, 0), some (2 ^ 32 - 15, 1), some (0, 1),
+      some (1, 0), some (144, 1)] := by
   decide +kernel
 
 /-! ### Loops, `break` and `continue` (`Typed`)
