@@ -6477,15 +6477,26 @@ checked for compatibility (*Type compatibility*).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
 * **GNU range designators whose value has no side effects**
-  (`[lo ... hi] = x`): a store per element, in the slice.
-  Each store reads the value again, so for a declared array a sibling
-  initialiser with a side effect can come between two of them (`int
-  a[3] = {[0 ... 1] = i, [2] = ++i};` may give `{0, 1, 1}`, which GCC's
-  single evaluation excludes). That result can then lead to undefined
-  behaviour that the program does not have under GCC (`1 / (a[0] ==
-  a[1])`). Compound literals refuse such stores (`SharedValue`,
-  `Red.litStart`). Declarations do not yet: the same later slice is to
-  keep a range's stores together, or refuse them, for both.
+  (`[lo ... hi] = x`): a store per element, each evaluating the same
+  value expression again, so for a declared array a sibling initialiser
+  with a side effect can come between two of them (`int a[3] = {[0 ...
+  1] = i, [2] = ++i};` may give `{0, 1, 1}`, which GCC's single
+  evaluation excludes). That result can then lead to undefined behaviour
+  that the program does not have under GCC (`1 / (a[0] == a[1])`).
+  Compound literals refuse such stores (`SharedValue`, `Red.litStart`).
+  The intake refuses such a declaration (`slice.range`,
+  `Slice.checkReplicated`): two stores of one initialiser whose values
+  have the same byte offset in the preprocessed text (the frontend's
+  replication of a range value; distinct expressions differ in it even
+  where `#line` repeats a file, line and column, and two positions the
+  frontend made up, offset 0, are conservatively taken as one) are
+  refused unless the value is built so that it can read no object and
+  have no side effect (`Slice.Expr.readsNothing`: constants, addresses,
+  the byte swap and bit counts, and operators over them, so that every
+  evaluation gives the same value; a syntactic check, so `0 && i` is
+  refused too). A constant range value stays in the slice. The semantics
+  still evaluates such a declaration's value once per element; a later
+  slice is to keep a range's stores together.
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
