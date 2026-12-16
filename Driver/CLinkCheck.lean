@@ -240,10 +240,11 @@ def scalarKey (es : Array EnumInfo) (m : Member) : String :=
   s!"#{m.offset}:{m.align}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
 
 /-- The shape key of entry `c` held as an unnamed member `m`: its kind,
-size, alignment and packing, and the member's offset, alignment and
+size and alignment (not whether `packed` was written, which
+`C.CompMatch` does not compare), and the member's offset, alignment and
 qualifiers (`%`-prefixed). -/
 def shapeKey (c : Composite) (m : Member) : String :=
-  s!"%{c.isUnion}:{c.size}:{c.align}:{c.packed}:{m.offset}:{m.align}:{qualKey m.type}"
+  s!"%{c.isUnion}:{c.size}:{c.align}:{m.offset}:{m.align}:{qualKey m.type}"
 
 /-- The canonical key of entry `i`, `depth` levels down, the keys found
 so far kept (`memo`, so that each entry's is built once): the key of
@@ -302,7 +303,7 @@ def UnitKeys.of (cs : Array Composite) (es : Array EnumInfo) : UnitKeys :=
 
 /-- The keys of each unit of `L`, for one link check. -/
 def keyCache (L : Linked) : Array UnitKeys :=
-  (Array.range L.units.length).map fun u => UnitKeys.of (L.comps u) (L.enums u)
+  (L.units.map fun P => UnitKeys.of P.composites P.enums).toArray
 
 /-- Unit `u`'s tables, with the keys of `KC` (the tables themselves read
 from `L`, so that the check is sound whatever `KC` holds). -/

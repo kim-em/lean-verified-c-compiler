@@ -1958,6 +1958,10 @@ theorem link_compat_c17 : True := by
   -- GCC's `packed` on a union of one layout either way: compatible.
   run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; }; union U *get(void); int main(void) { return get() != 0; }",
     "union U { char c; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- An anonymous packed structure of one layout either way, reordered: its
+  -- key (`shapeKey`) leaves `packed` out as `C.CompMatch` does.
+  run_tac expectEq (wfLinks? ["union U { struct __attribute__((packed)) { char c; }; int i; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { int i; struct { char c; }; }; union U *get(void) { return 0; }"]) (some (true, true))
   -- Where `packed` changes the layout (the alignment 1, not 4; an offset
   -- 1, not 4), not.
   run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; int i; }; union U *get(void); int main(void) { return get() != 0; }",
