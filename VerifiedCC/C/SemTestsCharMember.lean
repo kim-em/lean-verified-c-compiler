@@ -115,6 +115,9 @@ def src : String :=
   "  ((x = 2) != 0) + (&((struct s *)&x)->m)->c;\n" ++
   "  ((g.i = 2) != 0) + ((union u *)&g.i)->c;\n" ++
   "  ((x = 2) != 0) + (p = (union u *)&x)->c;\n" ++
+  "  ((x = 2) != 0) + ((union u *)(union u *)&x)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)g.b;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)g.b)[1];\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -138,7 +141,8 @@ def expectStmt (i : Nat) (want : List String) : TacticM Unit :=
 with `k` read, `*(&g.b[0] + 1)`, `*(const unsigned char *)&g.b[1]` and
 `*((const unsigned char *)g.b + 1)` (qualifiers only), `*(&g.c + 0)`, `*((&g.c + 0) + 0)` and
 `*((void)0, &g.c)`, `*(((void)0, g.b) + 1)`, `((const union u *)&g)->c` and
-`((const union u *)p)->c` (qualifiers only): member accesses, not flagged; nor
+`((const union u *)p)->c` (qualifiers only), `*(unsigned char *)g.b` and
+`((unsigned char *)g.b)[1]` (identity casts): member accesses, not flagged; nor
 are the stores to `g.i`, `p->i` and `g.c`. (`kidsOf` lists only the
 condition of `?:`, so its arms' reads are not shown.) -/
 theorem frontend_member_lvalues : True := by
@@ -161,6 +165,8 @@ theorem frontend_member_lvalues : True := by
     expectStmt 27 ["w", "r"]
     expectStmt 36 ["w", "r"]
     expectStmt 37 ["w", "r", "r"]
+    expectStmt 43 ["w", "r"]
+    expectStmt 44 ["w", "r"]
   trivial
 
 /-- `*(unsigned char *)&g.i`, `*q`, `q[1]`, `*&*(unsigned char *)&g.i`,
@@ -175,7 +181,8 @@ a conditional and a comma, and a member of a member of a converted
 pointer, `((struct s *)&x)->m.c`, through `&*`, `(&*(union u *)&x)->c`,
 through a decayed member array, `((struct t *)&x)->a[0].c`, and the
 address of a member, `(&((struct s *)&x)->m)->c`, an assignment's value,
-`(p = (union u *)&x)->c` (`memberBaseCast`, a
+`(p = (union u *)&x)->c`, and through an identity cast,
+`((union u *)(union u *)&x)->c` (`memberBaseCast`, a
 model rule: C17 makes these undefined unless such an object is there,
 6.5.2.3p4); and, conservatively, the cast back to the enclosing union,
 `((union u *)&g.i)->c` (6.7.2.1p16; *Known imprecisions*). -/
@@ -205,6 +212,7 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 39 ["w", "r*"]
     expectStmt 40 ["w", "r*"]
     expectStmt 41 ["w", "w", "r*"]
+    expectStmt 42 ["w", "r*"]
   trivial
 
 /-! ### Unsequenced accesses -/
@@ -632,6 +640,29 @@ theorem vol_member_pending_wide_ok :
           | _ + 2, _ | _, _ + 2 => simp at hf hg)
       (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
       (by unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl)⟩⟩
+
+/-- The volatile `++*q` through `q` into `g.i`'s representation, with a
+store to `g.i` pending in its designator: the update clashes with it,
+no step (`VolRMW.incDec`'s `WriteClash`). -/
+theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolatile.L.target
+    (.op (.incDec true true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false⟩]])
+    (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs r' m' := by
+  rintro ⟨evs, r', m', h⟩
+  cases h with
+  | incDec _ hacc _ _ _ _ _ _ _ hs hc =>
+    have : accessOf SemTestsVolatile.L.target derefQv.ty = some (.int 1 true, 1) := rfl
+    rw [this] at hacc; cases hacc
+    cases hs with
+    | mk hr =>
+      cases hr with
+      | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+
+/-- A whole read of `g` (4 bytes) against a store to a 3-bit field at
+the start: the read's one-bit entries are within the field's bits, so
+they conflict through `Touch.repr` (`aggBits`), not only by equal
+ranges. -/
+theorem agg_bits_wide_field_conflict : Conflict (aggBits 0 0 4) (bfFoot SemTestsBitfields.bfA true 0 0) := by
+  unfold Conflict Touch.Same; decide
 
 def fourD : BitVec 64 := 0x4010000000000000      -- 4.0
 def fiveHalfD : BitVec 64 := 0x4016000000000000  -- 5.5

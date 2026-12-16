@@ -65,7 +65,8 @@ def qualOnlyPtrConv (src dst : QualType) : Bool :=
 mutual
 /-- Whether the pointer `q` is, syntactically, a conversion of a pointer to
 another type (`(union U *)&x`): a pointer-to-pointer conversion that
-changes more than qualifiers (`qualOnlyPtrConv`), through conditionals,
+changes more than qualifiers (`qualOnlyPtrConv`), through identity casts
+(`.cast`: a cast of a pointer to its own type), conditionals,
 comma expressions, pointer arithmetic and assignments (whose value is the
 stored one, 6.5.16p3), or the address or decay of an
 lvalue whose structure or union is reached through one
@@ -73,6 +74,7 @@ lvalue whose structure or union is reached through one
 `((struct S *)&x)->a` decayed). -/
 def ptrCast : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || ptrCast x
+  | .mk (.conv .cast x _ _) .. => ptrCast x
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
   | .mk (.comma _ r) .. => ptrCast r
   | .mk (.ptrAdd q _ _ _) .. => ptrCast q
@@ -120,7 +122,8 @@ def lvRepr : Ast.Expr → Bool
 an array designated by such an lvalue (as for `arrRepr`), or is a conditional
 whose two arms are such pointers (6.5.15p4, p6), a comma expression whose
 right operand is one (6.5.17p2), or a conversion of such a
-pointer that changes only qualifiers (`*(const char *)&g.c`), or the
+pointer that changes only qualifiers (`*(const char *)&g.c`) or nothing
+(an identity cast, `*(unsigned char *)g.b`), or the
 such a pointer plus the constant 0 (`*(&g.c + 0)`, `*((&g.c + 0) + 0)`,
 6.5.6p7, p8). -/
 def elemRepr : Ast.Expr → Bool
@@ -128,6 +131,7 @@ def elemRepr : Ast.Expr → Bool
   | .mk (.cond _ t e) .. => elemRepr t || elemRepr e
   | .mk (.comma _ r) .. => elemRepr r
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || elemRepr x
+  | .mk (.conv .cast x _ _) .. => elemRepr x
   | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => elemRepr q
   | .mk (.ptrAdd q _ _ _) .. => arrRepr q
@@ -135,7 +139,8 @@ def elemRepr : Ast.Expr → Bool
 /-- False when the pointer `q` points into an array designated by an
 lvalue that `lvRepr` does not flag: its decay, plus an index, or the
 address of such an element (`&g.b[0] + 1`, `&*q` being `q`, 6.5.3.2p3),
-through conditionals, comma expressions and qualifier-only conversions. An index added to
+through conditionals, comma expressions, qualifier-only conversions and
+identity casts. An index added to
 the address of a non-array (`&g.c + 1`) is flagged: the result does not
 point into `g.c` (6.5.6p7, p8). -/
 def arrRepr : Ast.Expr → Bool
@@ -145,6 +150,7 @@ def arrRepr : Ast.Expr → Bool
   | .mk (.cond _ t e) .. => arrRepr t || arrRepr e
   | .mk (.comma _ r) .. => arrRepr r
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || arrRepr x
+  | .mk (.conv .cast x _ _) .. => arrRepr x
   | _ => true
 end
 
