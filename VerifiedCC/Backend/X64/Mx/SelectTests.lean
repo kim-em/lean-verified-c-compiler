@@ -67,7 +67,7 @@ def incMx : Mx.Func :=
               .alu .add .b32 (tmpReg 0) (tempReg (ti 0)) (.imm 1), .mov .b32 (tempReg (ti 1)) (.reg (tmpReg 0))],
             term := .ret (some (.b32, tempReg (ti 1))) })] }
 
-theorem inc_select : selFunc incF = incMx := by decide
+theorem inc_select : selFunc [] incF = incMx := by decide +kernel
 
 def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [incF] }
 
@@ -104,7 +104,7 @@ theorem inc_select_runs : ∃ m', Star L (init FL mem0)
   refine ⟨memAfter, star_some (Step.callIn (f := 0x1000) (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-    rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    (by decide +kernel) rfl rfl (by unfold EnvSP; decide) (by decide) hb
     ⟨rfl, by decide, trivial⟩) ?_⟩
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.exec rfl) ?_
@@ -122,49 +122,49 @@ def a8 : Expr (.int .b8 true) := .temp ⟨0⟩
 def u32 : Expr (.int .b32 false) := .temp ⟨1⟩
 def s32 : Expr (.int .b32 true) := .temp ⟨2⟩
 
-theorem cmp_signed_l : (selExpr (.cmp .lt s32 s32) 0).1.getLast? =
+theorem cmp_signed_l : (selExpr [] (.cmp .lt s32 s32) 0).1.getLast? =
     some (.setcc .b32 .l (tmpReg 0) (tempReg (⟨2⟩ : Temp (.int .b32 true))) (.reg (tempReg (⟨2⟩ : Temp (.int .b32 true))))) := by
-  decide
+  decide +kernel
 
-theorem cmp_unsigned_b : (selExpr (.cmp .lt u32 u32) 0).1.getLast? =
+theorem cmp_unsigned_b : (selExpr [] (.cmp .lt u32 u32) 0).1.getLast? =
     some (.setcc .b32 .b (tmpReg 0) (tempReg (⟨1⟩ : Temp (.int .b32 false))) (.reg (tempReg (⟨1⟩ : Temp (.int .b32 false))))) := by
-  decide
+  decide +kernel
 
-theorem shr_signed_sar : (selExpr (.shift .shr s32 u32) 0).1.map (fun | .shift op .. => some op | _ => none) =
-    [some .sar] := by decide
+theorem shr_signed_sar : (selExpr [] (.shift .shr s32 u32) 0).1.map (fun | .shift op .. => some op | _ => none) =
+    [some .sar] := by decide +kernel
 
-theorem shr_unsigned_shr : (selExpr (.shift .shr u32 s32) 0).1.map (fun | .shift op .. => some op | _ => none) =
-    [some .shr] := by decide
+theorem shr_unsigned_shr : (selExpr [] (.shift .shr u32 s32) 0).1.map (fun | .shift op .. => some op | _ => none) =
+    [some .shr] := by decide +kernel
 
-theorem conv_narrow_free : selExpr (.conv (w' := .b8) (s' := true) s32) 0 =
-    ([], .reg (tempReg (⟨2⟩ : Temp (.int .b32 true))), 0) := by decide
+theorem conv_narrow_free : selExpr [] (.conv (w' := .b8) (s' := true) s32) 0 =
+    ([], .reg (tempReg (⟨2⟩ : Temp (.int .b32 true))), 0) := by decide +kernel
 
-theorem conv_widen_sign : (selExpr (.conv (w' := .b64) (s' := false) a8) 0).1 =
-    [.movx .sign .b8 (tmpReg 0) (.reg (tempReg (⟨0⟩ : Temp (.int .b8 true))))] := by decide
+theorem conv_widen_sign : (selExpr [] (.conv (w' := .b64) (s' := false) a8) 0).1 =
+    [.movx .sign .b8 (tmpReg 0) (.reg (tempReg (⟨0⟩ : Temp (.int .b8 true))))] := by decide +kernel
 
-theorem conv_widen_zero : (selExpr (.conv (w' := .b64) (s' := true) u32) 0).1 =
-    [.movx .zero .b32 (tmpReg 0) (.reg (tempReg (⟨1⟩ : Temp (.int .b32 false))))] := by decide
+theorem conv_widen_zero : (selExpr [] (.conv (w' := .b64) (s' := true) u32) 0).1 =
+    [.movx .zero .b32 (tmpReg 0) (.reg (tempReg (⟨1⟩ : Temp (.int .b32 false))))] := by decide +kernel
 
-theorem div_tile : (selExpr (.bin .div s32 (.const 3)) 0).1 =
+theorem div_tile : (selExpr [] (.bin .div s32 (.const 3)) 0).1 =
     [.mov .b64 (tmpReg 0) (.imm 3),
-      .div true .b32 (some (tmpReg 1)) none (tempReg (⟨2⟩ : Temp (.int .b32 true))) (tmpReg 0)] := by decide
+      .div true .b32 (some (tmpReg 1)) none (tempReg (⟨2⟩ : Temp (.int .b32 true))) (tmpReg 0)] := by decide +kernel
 
-theorem rem_tile : (selExpr (.bin .rem u32 u32) 0).1 =
+theorem rem_tile : (selExpr [] (.bin .rem u32 u32) 0).1 =
     [.div false .b32 none (some (tmpReg 0)) (tempReg (⟨1⟩ : Temp (.int .b32 false)))
-      (tempReg (⟨1⟩ : Temp (.int .b32 false)))] := by decide
+      (tempReg (⟨1⟩ : Temp (.int .b32 false)))] := by decide +kernel
 
 def pt : Temp .ptr := ⟨5⟩
 def ot : Temp .offset := ⟨6⟩
 
-theorem ptrAdd_scales : selInstr (.ptrAdd pt (.temp pt) (.temp ot) 4 none) =
+theorem ptrAdd_scales : selInstr [] (.ptrAdd pt (.temp pt) (.temp ot) 4 none) =
     [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 4), .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 0))] := by
-  decide
+  decide +kernel
 
-theorem ptrCmp_unsigned : selInstr (.ptrCmp (ti 0) .lt (.temp pt) .null) =
-    [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide
+theorem ptrCmp_unsigned : selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) =
+    [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide +kernel
 
-theorem load_slot_direct : selInstr (.load (ti 0) (.slot 3) 4) = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
-  decide
+theorem load_slot_direct : selInstr [] (.load (ti 0) (.slot 3) 4) = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+  decide +kernel
 
 /-! ### Every former -/
 
@@ -200,16 +200,16 @@ def allU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], f
 theorem all_select_ok : (select allU).check = true := by decide +kernel
 
 /-- The new entry block's label is above all of `allF`'s. -/
-theorem all_entry : (selFunc allF).entry = 4 := by decide
+theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel
 
 theorem call_args_signedness :
-    (selInstr (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
+    (selInstr [] (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
       [⟨.int .b8 true, .temp ⟨0⟩⟩, ⟨.int .b8 false, .temp ⟨1⟩⟩])).getLast? =
     some (.call { name := "f" } [⟨.b8, true, tempReg (⟨0⟩ : Temp (.int .b8 true))⟩, ⟨.b8, false, tempReg (⟨1⟩ : Temp (.int .b8 false))⟩]
-      none) := by decide
+      none) := by decide +kernel
 
 theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Temp .ptr) ∧
-    tempReg (⟨0⟩ : Temp .cint) ≠ tmpReg 0 ∧ tmpReg 0 ≠ paramReg 0 := by decide
+    tempReg (⟨0⟩ : Temp .cint) ≠ tmpReg 0 ∧ tmpReg 0 ≠ paramReg 0 := by decide +kernel
 
 /-! ### The `ptrDiff` tile computes the exact distance, rounded down -/
 
@@ -237,7 +237,7 @@ def od : Temp .offset := ⟨2⟩
 /-- `(a - b) / scale` by the tile, with `a`, `b` in their registers. -/
 def ptrDiffRun (a b : BitVec 64) (scale : Nat) : Option (BitVec 64) :=
   (runCode (fun r => if r = tempReg ptA then a else if r = tempReg ptB then b else 0)
-    (selInstr (.ptrDiff od (.temp ptA) (.temp ptB) scale))).map (· (tempReg od))
+    (selInstr [] (.ptrDiff od (.temp ptA) (.temp ptB) scale))).map (· (tempReg od))
 
 /-- The distance is from the second operand to the first. -/
 theorem ptrDiff_tile_pos : ptrDiffRun 0x1008 0x1000 4 = some 2 := by decide +kernel
@@ -264,6 +264,6 @@ theorem undeclared_slot_wrong : execKind (.mov .b64 ⟨0⟩ (.mem { base := .slo
 theorem unaddressed_sym_wrong : execKind (.lea ⟨0⟩ { base := .sym { name := "g" } }) = 1 := by decide +kernel
 
 /-- The terminator `trap` is selected as `trap`, with no instruction. -/
-theorem sel_trap : selTerm .trap = ([], .trap) := rfl
+theorem sel_trap : selTerm [] .trap = ([], .trap) := rfl
 
 end VerifiedCC.Backend.X64.SelectTests

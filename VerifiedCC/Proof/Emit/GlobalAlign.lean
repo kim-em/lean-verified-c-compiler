@@ -77,7 +77,7 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {
   intro u g x hg hx a ha
   have hwf := hld.link.wf
   have hu : ((gs.map select).map prepare)[u]? = some (prepare (select g)) := by simp [hg]
-  have hx' : x ∈ (prepare (select g)).globals := by simpa [select] using hx
+  have hx' : x ∈ (prepare (select g)).globals := by simpa [select, selectWith] using hx
   -- A definition `y` (unit `u'`) of `x`'s symbol.
   have viaDef : ∀ u' un' (y : Lc.Global) items, ((gs.map select).map prepare)[u']? = some un' → y ∈ un'.globals →
       y.init = some items → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name → 0 < x.align ∧ a % x.align = 0 := by

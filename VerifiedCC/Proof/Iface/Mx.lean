@@ -199,7 +199,7 @@ theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
   obtain ⟨hlk, rfl⟩ := symOf_none hs
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨lf, hlf, hfn⟩ := funcsOf_mem_left (unit_funcs (lower_ok hlow).2.2) f hf b hb
-  have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (lineariseFunc lf)))
+  have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc [] (lineariseFunc lf)))
     (by rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hlf)
   have := List.find?_eq_none.1 h _ hm
   simp [selFunc_lin, (func_inv hfn).1, cfg_symOfRef_refOf, hlk, C.symOf] at this
@@ -231,7 +231,7 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   obtain ⟨hrej, ht, hunit⟩ := lower_ok hlow
   obtain ⟨lf, hlf, hfn⟩ := funcsOf_mem_left (unit_funcs hunit) f hf b hb
   obtain ⟨hname, hsigf, -, hparams, -⟩ := func_inv hfn
-  refine ⟨u, _, prepareFunc (Select.selFunc (lineariseFunc lf)), ms_get_of hU,
+  refine ⟨u, _, prepareFunc (Select.selFunc [] (lineariseFunc lf)), ms_get_of hU,
     by rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hlf, ?_, ?_⟩
   · simp only [funcA_lin, hname, optsOf, ho, Option.getD_some]
     cases f.linkage <;> rfl
@@ -266,8 +266,8 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   rw [hsig] at hsig'
   cases hsig'
   refine ⟨?_, rfl⟩
-  rw [show (prepareFunc (Select.selFunc (lineariseFunc lf))).params.map (fun p => VerifiedCC.Target.Open.AbiSlot.int p.1.n) =
-      ((prepareFunc (Select.selFunc (lineariseFunc lf))).params.map (·.1)).map (fun w => VerifiedCC.Target.Open.AbiSlot.int w.n) from
+  rw [show (prepareFunc (Select.selFunc [] (lineariseFunc lf))).params.map (fun p => VerifiedCC.Target.Open.AbiSlot.int p.1.n) =
+      ((prepareFunc (Select.selFunc [] (lineariseFunc lf))).params.map (·.1)).map (fun w => VerifiedCC.Target.Open.AbiSlot.int w.n) from
     by rw [List.map_map]; rfl, (funcA_lin lf).2.2, List.map_map]
   conv => lhs; rw [← List.zipIdx_map_fst 0 lf.params]
   rw [List.map_map]; rfl

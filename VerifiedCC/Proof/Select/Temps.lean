@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Select.Tiles
+import VerifiedCC.Proof.Select.Ok
 
 /-!
 # Registers holding the temporaries a function mentions
@@ -291,17 +291,18 @@ theorem ActOn.withRegs {S : List (Nat × Sty)} {fa : Cfg.FAct} {a : Act} (h : Ac
 section Tiles
 
 variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem} {S : List (Nat × Sty)}
+  {opt : List Rules.Rule}
 
 theorem exprTile_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {t : Sty} {e : Expr t} {v : BitVec t.width}
     (hS : ∀ p ∈ e.temps, p ∈ S) (he : fa.eval FL e = some v) (hef : exprFltFree e = true) (k : Nat) :
-    TileOK P FL R a m (selExpr e k) k (width t) (toW v) :=
-  exprTile h.merged ((eval_congr (mergeT_agree S fa.temps a.regs) hS).trans he) hef k
+    TileOK P FL R a m (selExpr opt e k) k (width t) (toW v) :=
+  exprTile opt h.merged hef ((eval_congr (mergeT_agree S fa.temps a.regs) hS).trans he) k
 
 theorem selInstr_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr) (hS : ∀ p ∈ i.temps, p ∈ S)
-    (hs : ScaleOk i) (hff : instrFltFree i = true) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
-    ∃ ρ', execs P FL R a m (selInstr i) = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
+    (hs : Rules.Legal i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
+    ∃ ρ', execs P FL R a m (selInstr opt i) = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := instr_congr (mergeT_agree S fa.temps a.regs) hS hi
-  obtain ⟨ρ', he, hh⟩ := selInstr_flat h.merged i hs hff hi'
+  obtain ⟨ρ', he, hh⟩ := selInstr_flat opt h.merged i hs hi'
   exact ⟨ρ', he, hh.regsOn_of_agree hA⟩
 
 end Tiles

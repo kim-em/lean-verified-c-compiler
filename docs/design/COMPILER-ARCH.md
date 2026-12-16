@@ -461,6 +461,21 @@ the target of its simulation).
   calls as `Mx.call`. Total by exhaustive matching; milestone 7 turns
   these tiles into the baseline rules of the rule DSL, whose coverage
   check is then this exhaustiveness.
+* **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
+  (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
+  its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
+  slots and symbols it names, non-empty code for an instruction). The
+  baseline is one rule per typed signature of the table
+  (`Rules.baselineFor`, `Rules/Baseline.lean`) and one fixed rule per
+  call, lifetime and terminator signature (`Rules.fixedFor`). The tiler
+  (`Select.selExpr`) is maximal munch over a list of optional rules,
+  then the baseline; `select` has none, so its code is the tiles above.
+  `Select.correct_with` proves selection correct for any list of
+  optional rules, from their proofs alone; `Backend/X64/RulesTests.lean`
+  checks signature completeness and coverage. The floating operations,
+  calls returning a floating value and floating returns have refused
+  signatures (`Rules.Sigs.refused`), which selection does not lower and
+  the pipeline refuses before selection (`FuncExtra.fltFree`).
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules

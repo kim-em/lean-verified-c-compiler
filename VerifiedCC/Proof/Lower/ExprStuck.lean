@@ -60,6 +60,7 @@ theorem step_load_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.REx
     rw [hacc] at hacc'; cases hacc'
     exact h ⟨_, _, .load hq (hcr.load hl)⟩
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+  | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
 /-- **`-e`, `~e` with no lowered step**: C's `Red.unary` would give it
 one. -/
@@ -155,6 +156,7 @@ theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {
     rw [hacc] at hacc'; cases hacc'
     exact h ⟨_, _, .store hq hy.1 (hcr.store_iff.1 hst)⟩
   | assignNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+  | assignAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
 end
 
