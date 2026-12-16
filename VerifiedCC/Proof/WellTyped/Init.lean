@@ -158,4 +158,67 @@ theorem subobject_pathType {P : Program} :
       · cases h
     all_goals simp [C.subobject] at h
 
+variable {Γ : Env} {X : Typed.Ctx}
+
+theorem fits_of (hT : X.T = Target.x86_64_linux) {ty sty : QualType} {off : Nat}
+    (h : Slice.initFits X.P.composites ty off sty = true) : Typed.fits X ty off sty = true := by
+  unfold Typed.fits; rw [hT]; exact h
+
+/-- **`Typed.initStep` of a well-typed initialisation step of the slice**
+of an object of a `Good` type of the slice. -/
+theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc : SrcPos} {ty : QualType}
+    (hg : Good X.P.composites ty)
+    (hobj : (Slice.QualType.object? ty).isSome = true ∨ (Slice.QualType.compObject? ty).isSome = true)
+    {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep loc st).rejections.isEmpty = true)
+    (hm : (Slice.compInitStep X.P.composites loc ty st).rejections.isEmpty = true)
+    (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st = true := by
+  cases st with
+  | store path v =>
+    simp only [Slice.compInitStep, rej_append, isEmpty_append] at hm
+    simp only [Slice.checkInitStep, rej_append, isEmpty_append] at hc
+    obtain ⟨hm1, hm2⟩ := hm
+    cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
+    | none => rw [hsub] at hm1; simp [reject_ne] at hm1
+    | some os =>
+      obtain ⟨off, sty⟩ := os
+      rw [hsub] at hm1
+      simp only at hm1
+      have hcond := ite_ok hm1
+      simp only [Bool.or_eq_true, Bool.and_eq_true] at hcond
+      have hcond : (Slice.QualType.slice? sty).isSome = true ∧ Slice.initFits X.P.composites ty off sty = true := by
+        rcases hcond with h | ⟨h1, h2⟩
+        · exact h
+        · exfalso; rcases hobj with h | h
+          · rw [Option.isNone_iff_eq_none.1 h1] at h; cases h
+          · rw [Option.isNone_iff_eq_none.1 h2] at h; cases h
+      cases hw with
+      | store hok hv =>
+        unfold StoreOK at hok
+        cases hpt : pathType Γ.prog ty.ty path.toList with
+        | none => rw [hpt] at hok; exact hok.elim
+        | some S =>
+          rw [hpt] at hok
+          obtain ⟨hcat, hte, -, -⟩ := hok
+          rw [hS.prog] at hpt
+          have hS' := subobject_pathType path.toList ty hsub hpt
+          subst hS'
+          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
+          rw [nonAtomic_sig (sigTy_of_slice hcond.1)] at hte
+          have heq := slice_eq_of_erase hvv.quals (slice_quals' hcond.1) hte
+          simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Typed.tyOf, beq_iff_eq]
+          exact ⟨⟨⟨hcond.1, hve⟩, heq⟩, fits_of hT hcond.2⟩
+  | zero path =>
+    simp only [Slice.compInitStep] at hm
+    cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
+    | none => rw [hsub] at hm; simp [reject_ne] at hm
+    | some os =>
+      obtain ⟨off, sty⟩ := os
+      rw [hsub] at hm
+      simp only at hm
+      have hf := ite_ok hm
+      have hgs := subobject_good path.toList ty hg hsub
+      simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.not_eq_true']
+      exact ⟨fits_of hT hf, hgs.1⟩
+  | string _ _ _ => simp [Slice.checkInitStep, reject_ne] at hc
+
 end VerifiedCC.Proof.WellTyped
