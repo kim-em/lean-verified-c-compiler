@@ -337,6 +337,21 @@ theorem not_compat {t t' : CType} (h : ∀ R, tyCompatIn R t t' = false) : ¬ L.
   rw [h R] at h'
   cases h'
 
+/-- The plain types of these tests name nothing `VaInexact` covers. -/
+theorem noInexact_int {k : IntKind} {u : Nat} : ¬ VaInexact L u (.int k) := by
+  intro h; cases h with
+  | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+
+theorem noInexact_ptr {t : CType} {q : Quals} {u : Nat} (ht : ¬ VaInexact L u t) (hq : q.align = 0) :
+    ¬ VaInexact L u (.pointer (.mk t q none)) := by
+  intro h; cases h with
+  | pointer h => exact ht h
+  | aligned ht' ha => rcases ht' with ht' | ⟨_, ht'⟩ <;> cases ht'; exact ha hq
+
+theorem noInexact_void {u : Nat} : ¬ VaInexact L u .void := by
+  intro h; cases h with
+  | aligned ht => rcases ht with ht | ⟨_, ht⟩ <;> cases ht
+
 /-- **A compatible type is read**; **`int` and `long` are not compatible**
 (distinct types, 6.2.7p1; on x86-64 `int` is 4 bytes and `long` 8), so
 `va_arg(ap, long)` of an `int` argument is undefined. -/
@@ -348,7 +363,8 @@ theorem not_ok_int_long (v : Val) : ¬ VaArgOK L 0 intTy.ty 0 longTy.ty v := by
   · rcases hk with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩ <;> cases h₁ <;> cases h₂ <;> cases hu
   · cases h₁
   · cases h₁
-  · rcases he with h | h <;> cases h <;> rename_i h <;> cases h
+  · rcases he with h | h <;>
+      first | exact noInexact_int h | exact noInexact_ptr noInexact_int rfl h | exact noInexact_ptr noInexact_void rfl h
 
 /-- **The signed/unsigned exception:** `va_arg(ap, unsigned)` of an `int`
 argument is defined when the value is representable in both, and
@@ -369,7 +385,8 @@ theorem not_ok_neg_as_uint : ¬ VaArgOK L 0 intTy.ty 0 uintTy.ty (.int 429496729
     · cases hu
   · cases h₁
   · cases h₁
-  · rcases he with h | h <;> cases h <;> rename_i h <;> cases h
+  · rcases he with h | h <;>
+      first | exact noInexact_int h | exact noInexact_ptr noInexact_int rfl h | exact noInexact_ptr noInexact_void rfl h
 
 /-- **The pointer exception:** `void *` and `char *` either way. -/
 theorem ok_void_char (v : Val) :
@@ -387,7 +404,8 @@ theorem not_ok_cchar_void (v : Val) : ¬ VaArgOK L 0 ccharPtrTy.ty 0 voidPtrTy.t
   · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
   · cases h₁
   · cases h₁
-  · rcases he with h | h <;> cases h <;> rename_i h <;> cases h
+  · rcases he with h | h <;>
+      first | exact noInexact_int h | exact noInexact_ptr noInexact_int rfl h | exact noInexact_ptr noInexact_void rfl h
 
 theorem not_ok_uchar_char (v : Val) :
     ¬ VaArgOK L 0 ucharPtrTy.ty 0 charPtrTy.ty v ∧ ¬ VaArgOK L 0 charPtrTy.ty 0 ucharPtrTy.ty v := by
@@ -398,7 +416,8 @@ theorem not_ok_uchar_char (v : Val) :
     · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
     · cases h₁
     · cases h₁
-    · rcases he with h | h <;> cases h <;> rename_i h <;> cases h
+    · rcases he with h | h <;>
+      first | exact noInexact_int h | exact noInexact_ptr noInexact_int rfl h | exact noInexact_ptr noInexact_void rfl h
 
 /-- **Pointers naming an enumerated type agree** (a model choice,
 `VaArgOK`): `enum E *` from one unit read as `enum E *` in another,
@@ -462,6 +481,14 @@ relate. -/
 theorem ok_vla_fn_ptr (v : Val) : VaArgOK L 0 (fnPtrArr (.fixed 2)) 0 (fnPtrArr .unspecified) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inr (.pointer (.param (q := .mk (.pointer (.mk (.array intTy .unspecified) {} none)) {} none)
     (by simp [FunType.params]) (.pointer (.vla (.inl rfl)))))⟩)))
+
+/-- **And pointers to an aligned typedef's type:** `&x` for `AI x`, with
+`typedef int AI __attribute__((aligned(8)))`, read as `int *`, which
+`qtCompatIn` does not relate, as it compares the alignment with the
+qualifiers. -/
+theorem ok_aligned_ptr (v : Val) :
+    VaArgOK L 0 (.pointer (.mk (.int .int) { align := 8 } (some "AI"))) 0 (.pointer (.mk (.int .int) {} none)) v :=
+  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.aligned (.inl rfl) (by decide))⟩)))
 
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -1000,6 +1027,14 @@ theorem va_copy_independent :
       (by decide) (by decide) (by decide))
     rfl (.inl (Linked.compatTy_none rfl)) rfl rfl,
    get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)⟩
+
+/-- **A program starts with no variadic argument slot and no initialised
+`va_list`** (`InitMem`): a `static va_list` is not initialised until a
+`va_start` or `va_copy` (C11 7.16.1.3p2), so `va_end` of one from
+startup is undefined. -/
+theorem init_no_va {L' : Linked} {m : Mem} (h : InitMem L' m) (b : BlockId) (o : Nat) :
+    m.vaSlots b o = none ∧ m.vaLive b o = false :=
+  ⟨h.vaSlots b o, h.vaLive b o⟩
 
 /-! ### Entering a variadic definition (`CallStep.internalVa`) -/
 

@@ -1466,7 +1466,12 @@ activation has none.
   parameter before the `, ...`, 7.16.1.4p4); the frontend rejects it
   (`expr.va-start`, `frontend_va_start_nonvariadic`). The frontend drops
   `parmN`, so `va_start` does not depend on it, as GCC's does not.
-* `va_arg(ap, T)` (7.16.1.1; `Red.vaArgReg`, `Red.vaArgOvf`) reads the
+* `va_arg(ap, T)` (7.16.1.1; `Red.vaArgReg`, `Red.vaArgOvf`; the
+  frontend gives the node `T` unqualified and without `_Atomic`,
+  `unqualNonAtomic`, so the check below sees `int` for
+  `va_arg(ap, _Atomic int)`, and such a read of an `int` argument, which
+  C17 makes undefined, is defined: a deviation the frontend induces)
+  reads the
   structure (`VaListGet`) and does what GCC's expansion does (§3.5.7,
   *The va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of
   `w` eightbytes, it reads at `reg_save_area + gp_offset` and adds `8 w`
@@ -1563,12 +1568,12 @@ undefined or indeterminate, as GCC does on x86-64):
   writes to the caller's object), and the caller's later `va_arg`
   continues where the callee stopped;
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type, a union, an atomic type or a variable
-  length array at any depth,
+  naming an enumerated type, a union, an atomic type, a variable
+  length array or an aligned typedef's type at any depth,
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
   `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_vla_fn_ptr`): across units
+  `ok_vla_fn_ptr`, `ok_aligned_ptr`): across units
   the semantics compares enumerated types by their table indices
   (`tyCompatIn`), not by their definitions (6.2.7p1) or their compatible
   integer types (6.7.2.2p4), and union members in order, though 6.2.7p1
@@ -1583,7 +1588,8 @@ undefined or indeterminate, as GCC does on x86-64):
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
   from its eightbyte, as GCC's is. This is a stopgap: the four cases
-  make `tyCompatIn` stricter than 6.2.7p1 everywhere it is used, so they
+  (five, with the alignment) make `tyCompatIn` stricter than 6.2.7p1
+  everywhere it is used, so they
   are also spurious undefined behaviour at linking (`Linked.WF`) and at
   calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
   `tyCompatIn` is a follow-up of its own, which then removes
@@ -1600,7 +1606,12 @@ undefined or indeterminate, as GCC does on x86-64):
   * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:198`,
     `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
     `[*]` length is compatible only with itself, not with any length
-    (6.7.6.2p6).
+    (6.7.6.2p6);
+  * the alignment of an aligned typedef (`typedef int AI
+    __attribute__((aligned(8)))`), compared as part of the qualifiers
+    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:207`, `q == q'` on
+    `Quals`, whose `align` is not a C qualifier), so `AI *` and `int *`
+    are not compatible though the frontend treats them as such.
 
 **Refused or limited** for now:
 

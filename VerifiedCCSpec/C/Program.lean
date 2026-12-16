@@ -473,6 +473,12 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   constraints : m.constraints = []
   extDefs : ∀ f, m.extDefs f = none
   placed : ∃ pl, Mem.Consistent m pl
+  -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
+  /-- No variadic argument slot and no initialised `va_list` yet: they come
+  only from a call to a variadic definition and from `va_start` or
+  `va_copy` (a `static va_list` starts uninitialised, C11 7.16.1.3p2). -/
+  vaSlots : ∀ b o, m.vaSlots b o = none
+  vaLive : ∀ b o, m.vaLive b o = false
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

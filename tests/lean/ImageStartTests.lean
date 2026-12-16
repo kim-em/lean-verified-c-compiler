@@ -93,7 +93,7 @@ theorem mU_init : InitMem (Main.srcOf unitsU) mU := by
   have hfd : (Main.srcOf unitsU).funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
   refine ⟨by rw [syms_U]; decide, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩⟩
+    ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_U] at h
     match b, h with
     | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
@@ -368,7 +368,7 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf unitsY) (mYr b0) := by
   have hdf : (Main.srcOf unitsY).objDefs ⟨none, "y"⟩ = [] := rfl
   refine ⟨by rw [syms_Y]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩⟩
+    ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_Y] at h
     match b, h with
     | 0, h =>

@@ -265,12 +265,16 @@ compared in order, though two units may declare them in any order), an
 atomic type (which `tyCompatIn` relates to nothing, not even itself), or
 a variable length array (whose length `tyCompatIn` compares as written,
 though it is compatible with any length, 6.7.6.2p6: `int (*)[*]` in a
-prototype with `int (*)[2]`). -/
+prototype with `int (*)[2]`), or a pointed-to or element type with an
+alignment from an aligned typedef (which `qtCompatIn` compares with the
+qualifiers, though it is not one: `AI *` and `int *` for `typedef int AI
+__attribute__((aligned(8)))`). -/
 inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
   | enum {e} : VaInexact L u (.enum e)
   | union {c cs} : (L.comps u)[c]? = some cs → cs.isUnion = true → VaInexact L u (.composite c)
   | atomic {t s a} : VaInexact L u (.atomic t s a)
   | vla {q n} : (n = .unspecified ∨ ∃ x, n = .variable x) → VaInexact L u (.array q n)
+  | aligned {t q} : (t = .pointer q ∨ ∃ n, t = .array q n) → q.quals.align ≠ 0 → VaInexact L u t
   | pointer {q} : VaInexact L u q.ty → VaInexact L u (.pointer q)
   | array {q n} : VaInexact L u q.ty → VaInexact L u (.array q n)
   | ret {f} : VaInexact L u f.ret.ty → VaInexact L u (.function f)
@@ -290,8 +294,9 @@ Otherwise the behaviour is undefined. Top-level qualifiers of `T` are not
 compared: the argument is a value, which has none.
 
 A model choice: two pointer types either of which names an enumerated
-type, a union, an atomic type or a variable length array, also through
-the members of a structure or union (`VaInexact`), always agree. `tyCompatIn` decides their
+type, a union, an atomic type, a variable length array or an aligned
+typedef, also through the members of a structure or union (`VaInexact`),
+always agree. `tyCompatIn` decides their
 compatibility more strictly than C11 6.2.7p1 (enumerated types by table
 index, union members in order, atomic types never), so it would make
 undefined a read that C defines (`enum E *`, `union U *` with the
