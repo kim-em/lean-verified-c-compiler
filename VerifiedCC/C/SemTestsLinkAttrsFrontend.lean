@@ -178,6 +178,10 @@ theorem frontend_weak_null : True := by
     let a ← parseOk (kE ++ " int xs[] __attribute__((weak)); int g(void) { return (*&xs) != 0; }")
     let L' := (linked [a]).resolveWith ⟨fun s => s == "xs", fun _ => false, fun _ => false⟩ noInl
     check "*&xs: no reference to xs" (refsIn L' 0 "g" == [])
+    -- A cast to the same pointer type is `.cast` (`nullAddr`).
+    let a ← parseOk (kE ++ " int xs[2] __attribute__((weak)); int h(void) { return (*(int (*)[2])&xs) != 0; }")
+    let L' := (linked [a]).resolveWith ⟨fun s => s == "xs", fun _ => false, fun _ => false⟩ noInl
+    check "same-type cast: no reference to xs" (refsIn L' 0 "h" == [])
     -- A weak thread-local reference keeps `threadLocal`, which
     -- `ResolveOK.nullTls` refuses to make null.
     let a ← parseOk (kE ++ " _Thread_local int w __attribute__((weak)); int f(void) { return &w != 0; }")

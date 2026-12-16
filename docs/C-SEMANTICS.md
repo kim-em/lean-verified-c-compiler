@@ -4514,13 +4514,16 @@ before (`InitBlock.objEnv`, `fnEnv`), and its contract applies. A unit's
 definition that resolution keeps (a strong one, or a weak one nothing
 overrides: `weak_alone_kept`) is the unit's, not the environment's. A
 symbol of the environment is in the startup memory only if a unit
-still names it, so a symbol of the units that the environment overrides
-must still be one after resolution (`ResolveOK.envKept`,
-`env_kept_refused`). Without that, a weak `f` that the environment
-overrides and that no other unit names would have no block, and a
-foreign object's pointer `p = f`, which a unit calls as `p()`, would
-have nothing to point to (**model restriction**: such a link, valid
-with GNU ld, is refused). Likewise a symbol of the units with internal
+still names it, so an external symbol of the units must still be one
+after resolution, unless it is null or an alias renamed to its target
+(`ResolveOK.extKept`). Without that, a weak `f` that the environment
+overrides and that no other unit names (`env_kept_refused`), or a
+foreign `f` that only a dropped weak body names
+(`foreign_kept_refused`), would have no block, and a foreign object's
+pointer `p = f`, which a unit calls as `p()`, would have nothing to
+point to (**model restriction**: such links, valid with GNU ld, are
+refused). The same holds for a choice of an inline copy that leaves
+the environment's external definition unnamed: that choice is refused. Likewise a symbol of the units with internal
 linkage must still be one (`ResolveOK.localKept`,
 `local_kept_refused`), so `Linked.WF.localDef` checks it (6.9p3). A
 dropped weak body's use of a `static` function that is never defined
@@ -4556,9 +4559,12 @@ meets.
   address, the value the ELF linker gives an undefined weak symbol.
   Resolution replaces every reference to it by `*(T *)0` (`nullDesig`,
   with `T` the reference's type), the decay of a weak array `xs` (or of `*&xs`, or of
-  `*(T (*)[])&xs`: a pointer conversion keeps the address, 6.3.2.3p7;
+  `*(T (*)[])&xs`: a pointer conversion keeps the address, 6.3.2.3p7,
+  whether the frontend gives it as `pointerToPointer` or, to the same
+  pointer type, as `cast`;
   `nullArr`, `nullAddr`) by a null pointer constant (`weak_array_null`,
-  `weak_array_deref_addr_null`, `weak_array_cast_null`), and the address in a static initialiser by eight
+  `weak_array_deref_addr_null`, `weak_array_cast_null`,
+  `weak_array_same_cast_null`), and the address in a static initialiser by eight
   zero bytes (`mapItem`). So `&w` is a null pointer
   (C17 6.5.3.2p3: `&*E` is `E`), and `if (&w)` takes the false branch
   (`weak_null_addr_false`). Reading `w`, or calling it, is undefined
@@ -4577,8 +4583,9 @@ meets.
   and compatible types, through the units' composite tables (6.2.7p2;
   `ResolveOK.goneDecls`, `null_decls_refused`). The same checks
   are made of every external symbol of the units that resolution
-  removes: a foreign object that only dropped weak bodies refer to is
-  removed too. The symbol is then no symbol of the
+  removes, and of a function defined by an alias, which has no body and
+  so is a symbol of the units only if one refers to it
+  (`Linked.funAliasDef`, `alias_gone_decls_refused`). The symbol is then no symbol of the
   program, and has no block. An undefined weak *thread-local* reference (one in
   `usedSyms` or `typedRefs`; an unused declaration is not)
   is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
@@ -4731,7 +4738,9 @@ the function uses the inline definition or the external definition".
   has the behaviours of all of them, and a compiler may choose any of
   them for each call. Almost always that is every choice. The exception
   is `typedKept`, below: a choice of the copy that takes away the block
-  a typed initialiser needs is refused (**model restriction**). The
+  a typed initialiser needs, or the block of an environment's external
+definition that nothing else names (`extKept`), is refused (**model
+restriction**). The
   external definition is the one the program has anywhere: another
   unit's, or the environment's (6.7.4p7, 6.9p5).
 * Only direct calls may use the copy (**model restriction**: 6.7.4p7
@@ -4827,10 +4836,12 @@ references, a change to a shared definition that is left open (the
 semantics without attributes has the same gap: `extern int a[2];
 _Bool b = a;` alone gives `a` no block).
 
-A unit declaring `main` `inline` or `_Noreturn` has no closed start
+A unit declaring the external `main` `inline` or `_Noreturn` has no closed start
 (C17 6.7.4p4: "no function specifier(s) shall appear in a declaration
 of `main`"; `Linked.noInlineMain` in `closedInitA`;
-`inline_main_refused`, `noreturn_main_refused`). The frontend records
+`inline_main_refused`, `noreturn_main_refused`; a `static inline`
+helper whose assembler name is `main` is another symbol,
+`static_main_helper_allowed`). The frontend records
 GNU's `noreturn` attribute as `_Noreturn`, so it is refused on `main`
 too. This
 covers an inline-only `main`, which would leave startup to another
@@ -4898,7 +4909,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a symbol that resolution removes declared both an object and a function | `goneKind` | `null_kind_refused` |
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
 | a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
-| a symbol the environment overrides that resolution removes | `envKept` | `env_kept_refused` |
+| an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 

@@ -2858,7 +2858,10 @@ not look at other declarations).
 | `la-gone-kind` | C/LinkAttrs | ResolveOK.goneKind: a symbol resolution removes may be declared an object and a function | C/SemTestsLinkAttrs `null_kind_refused` | not measured |
 | `la-weak-ext` | C/LinkAttrs | ResolveOK.weakExt: a weak object may have no linkage | C/SemTestsLinkAttrs `weak_static_refused` | not measured |
 | `la-local-kept` | C/LinkAttrs | ResolveOK.localKept: resolution may remove an internal symbol | C/SemTestsLinkAttrs `local_kept_refused` | not measured |
-| `la-env-kept` | C/LinkAttrs | ResolveOK.envKept: resolution may remove a symbol the environment overrides | C/SemTestsLinkAttrs `env_kept_refused` | not measured |
+| `la-ext-kept` | C/LinkAttrs | ResolveOK.extKept: resolution may remove an external symbol that is not null or an alias | C/SemTestsLinkAttrs `foreign_kept_refused` | not measured |
+| `la-alias-gone` | C/LinkAttrs | Linked.funAliasDef: a function alias definition is not counted | C/SemTestsLinkAttrs `alias_gone_decls_refused` | not measured |
+| `la-null-same-cast` | C/LinkAttrs | nullAddr: a cast to the same pointer type loses the null address | C/SemTestsLinkAttrs `weak_array_same_cast_null` | not measured |
+| `la-main-ext` | C/LinkAttrs | Linked.noInlineMain: an internal function with the symbol main counts | C/SemTestsLinkAttrs `static_main_helper_allowed` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

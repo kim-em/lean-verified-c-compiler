@@ -24,7 +24,10 @@ inline-only definitions (`LinkChoice`), which C leaves unspecified (C17
 the environment that overrides and leaves undefined nothing
 (`LinkEnv.plain`), the only resolution is the units themselves
 (`resolves_plain`), so the two semantics coincide (`openInitA_plain`,
-`closedInitA_plain`).
+`closedInitA_plain`), except that the closed one has no start for units
+declaring the external `main` `inline` or `_Noreturn` (C17 6.7.4p4,
+`Linked.noInlineMain`), which the semantics without attributes does not
+check.
 
 * `weak` (GCC manual, *Common Function Attributes*): a weak definition
   is dropped (becomes a declaration) when another unit has a strong one,
@@ -148,10 +151,12 @@ def nullArr (r : RefMap) : Ast.Expr → Bool
 
 /-- `p` is the address of an undefined weak array: `&e` for such an
 `e`, possibly converted to another pointer type (6.3.2.3p7: the
-conversion keeps the address). -/
+conversion keeps the address; the frontend gives a cast to the same
+pointer type as `.cast`). -/
 def nullAddr (r : RefMap) : Ast.Expr → Bool
   | .mk (.addrOf e) _ _ _ => nullArr r e
   | .mk (.conv .pointerToPointer p _ _) _ _ _ => nullAddr r p
+  | .mk (.conv .cast p _ _) (.mk (.pointer _) _ _) _ _ => nullAddr r p
   | _ => false
 end
 
@@ -338,6 +343,13 @@ def Linked.aliasOf? (LE : LinkEnv) (L : Linked) (s : String) : Option String :=
     (P.functions.toList.findSome? fun f =>
       if f.linkage == .external && f.symbol == s && !L.dropped LE u s f.linkage f.attrs then f.attrs.aliasOf
       else none)
+
+/-- Some unit defines the external function `s` by an alias. Such a
+definition has no body, so `unitSyms` does not count it when no unit
+refers to `s`. -/
+def Linked.funAliasDef (L : Linked) (s : String) : Bool :=
+  L.units.any fun P => P.functions.toList.any fun f =>
+    f.symbol == s && f.linkage == .external && f.attrs.aliasOf.isSome
 
 /-- An undefined weak reference: no unit defines the external symbol
 `s`, and the environment does not either. -/
@@ -633,9 +645,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   dropped weak bodies) meet `Linked.WF`'s checks of one kind and
   compatible types (6.2.7p2), through the units' composite tables:
   `Linked.WF` of the resolved link no longer makes them. -/
-  goneKind : ∀ s, ⟨none, s⟩ ∈ L.syms → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
+  goneKind : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
     L.objDecls ⟨none, s⟩ = [] ∨ L.funDecls ⟨none, s⟩ = []
-  goneDecls : ∀ s, ⟨none, s⟩ ∈ L.syms → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
+  goneDecls : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
     (∀ d ∈ L.objDecls ⟨none, s⟩, ∀ d' ∈ L.objDecls ⟨none, s⟩,
       d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
     (∀ d ∈ L.funDecls ⟨none, s⟩, ∀ d' ∈ L.funDecls ⟨none, s⟩,
@@ -650,11 +662,14 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   dropped weak body's call of a `static` function that is never
   defined does not link, with GNU ld either. -/
   localKept : ∀ s ∈ L.syms, s.unit.isSome → s ∈ (L.resolveWith LE ch).syms
-  /-- A symbol of the units that the environment overrides is still a
-  symbol after resolution, so the environment's definition has a block
-  (`InitBlock.fnEnv`, `objEnv`). Otherwise a foreign object's pointer
-  to it (`p = f`, called as `p()` by a unit) would have none. -/
-  envKept : ∀ s, ⟨none, s⟩ ∈ L.syms → LE.overrides s = true → ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
+  /-- An external symbol of the units is still a symbol after
+  resolution, unless it is null or an alias (renamed to its target).
+  Otherwise its definition, the environment's (overriding a weak one,
+  or referred to only in a dropped weak body), would have no block
+  (`InitBlock.fnEnv`, `objEnv`), and a foreign object's pointer to it
+  (`p = f`, called as `p()` by a unit) would have none to point to. -/
+  extKept : ∀ s, ⟨none, s⟩ ∈ L.syms → L.nullSym LE s = false → L.aliasOf? LE s = none →
+    ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
   /-- A weak function definition that is dropped has a prototype and is
   not K&R: an old-style one would need its parameters checked against
   the prevailing definition's prototype (C17 6.7.6.3p15), which the
@@ -721,7 +736,8 @@ which the frontend records the same way): C17 6.7.4p4 forbids a function
 specifier on `main` in a hosted environment. An inline-only `main` would
 also leave startup to another unit's `main`. -/
 def Linked.noInlineMain (L : Linked) : Bool :=
-  L.units.all fun P => P.functions.toList.all fun f => !(f.symbol == "main" && (f.isInline || f.noreturn))
+  L.units.all fun P => P.functions.toList.all fun f =>
+    !(f.symbol == "main" && f.linkage == .external && (f.isInline || f.noreturn))
 
 /-- The initial states of the whole program: those of a resolution,
 when the environment does not override `main` (a foreign `main`
@@ -765,6 +781,13 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     rcases h1 with h1 | ⟨hi, ha⟩
     · exact .inl h1
     · simp only [Linked.inertFun, Bool.and_eq_true, decide_eq_true_eq] at hi; exact .inr ⟨hi.1, ha⟩
+  have hna : ∀ s, L.funAliasDef s = false := by
+    intro s
+    refine Bool.eq_false_iff.2 fun hc => ?_
+    simp only [Linked.funAliasDef, List.any_eq_true, Bool.and_eq_true] at hc <;>
+      obtain ⟨P, hP, f, hf', -, ha⟩ := hc <;>
+      rcases (hf P hP f hf').1 with e | ⟨-, e⟩ <;>
+      cases h : f.attrs.aliasOf <;> simp_all
   have hgd : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.status ≠ .declaration → g.attrs = {} := by
     intro P hP g hg' hd
     rcases (hg P hP g hg').1 with h | ⟨hi, -⟩
@@ -837,13 +860,19 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P _ g _ i _ s off _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro Q hQ n hn; simp only [sectionNames, hsu Q hQ] at hn; cases hn
   · intro u P' _ s _ hr; first | (rw [hres]; exact hr) | trivial
-  · intro s h1 h2; rw [hres] at h2; exact absurd h1 h2
-  · intro s h1 h2; rw [hres] at h2; exact absurd h1 h2
+  · intro s h1 h2; rw [hres] at h2
+    rcases h1 with h1 | h1
+    · exact absurd h1 h2
+    · rw [hna s] at h1; cases h1
+  · intro s h1 h2; rw [hres] at h2
+    rcases h1 with h1 | h1
+    · exact absurd h1 h2
+    · rw [hna s] at h1; cases h1
   · intro u P hP
     exact ⟨fun g hg' hi hw => absurd hw (by rw [hgi u P hP g hg' hi]; decide),
       fun f hf' hi hw => absurd hw (by rw [hfi u P hP f hf' hi]; decide)⟩
   · intro s h1 _; first | (rw [hres]; exact h1) | trivial
-  · intro s h1 _; first | (rw [hres]; exact h1) | trivial
+  · intro s h1 _ _; first | (rw [hres]; exact h1) | trivial
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
