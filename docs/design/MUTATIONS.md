@@ -3643,6 +3643,8 @@ a member*).
 | `cm-ptrcast-addrof` | C/Expr | ptrCast: an address is not looked through, so (&*(union u *)&x)->c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-qualonly-composite` | C/Expr | qualOnlyPtrConv: a qualifier-only conversion of a union pointer changes the type, so ((const union u *)&g)->c is flagged | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
 | `cm-ptrcast-decay` | C/Expr | ptrCast: a decayed member array is not looked through, so ((struct t *)&x)->a[0].c is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-aggtouches-repr` | C/Expr | aggTouches: a whole structure or union access's bytes are member accesses, so a copy does not meet a wider member | C/SemTestsStructAbi `load_agg_touches` | not measured |
+| `cm-aggbits-repr` | C/Expr | aggBits: a whole read's bits are not marked, so it does not meet a bit-field write | C/SemTestsStructAbi `load_agg_bitfield_conflict` | not measured |
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
 | `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
 | `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |

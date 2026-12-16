@@ -516,9 +516,10 @@ def BFCompoundNoConflict (f₁ : Footprint) (bf : BitFieldLayout) (b : BlockId) 
 object `b`: one byte access per byte, so that it conflicts (`Touch.Same`)
 with an access to any scalar member or element it overlaps (C11 6.5p2:
 copying a structure reads, and assigning one modifies, each of its
-members). -/
+members). The bytes are accessed as a representation (`Touch.repr`), so
+that each meets a wider member. -/
 def aggTouches (write : Bool) (b : BlockId) (off n : Nat) : Footprint :=
-  (List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false }
+  (List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false, repr := true }
 
 /-- The bits of a whole read of the `n` bytes at offset `off` of object
 `b`, numbered as bit-field accesses number them (`bfTouch`): one read per
@@ -528,9 +529,11 @@ field's range) with a write to any bit-field member it overlaps (C17
 (`bfFoot`), so the byte reads (`aggTouches`) alone miss it. A whole
 write's footprint needs no such entries (its byte writes conflict with a
 bit-field access's byte reads), but its clash check (`WriteClash`, with
-an unsettled bit-field store among its operands) takes them too. -/
+an unsettled bit-field store among its operands) takes them too. Like
+`bfTouch`'s, the entries are marked `Touch.repr`, for the one-bit
+clause of `Touch.Same`. -/
 def aggBits (b : BlockId) (off n : Nat) : Footprint :=
-  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false⟩
+  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩
 
 /-- The object a structure or union value of `N` bytes was read from, if
 its footprint `f` ends with that read (`Red.loadAgg`, unsettled): its
@@ -579,7 +582,7 @@ inductive ArrIn (cs : Array Composite) : CType → Prop
 (`Touch.Same`), but, last in a footprint, it hides the read the value
 came from (`aggSrc`, `AggSrcOverlap`): the value is read from the
 temporary, which overlaps nothing. -/
-def tmpMark : Touch := { write := false, blk := 0, off := 0, size := 0, byCall := false }
+def tmpMark : Touch := { write := false, blk := 0, off := 0, size := 0, byCall := false, repr := false }
 
 /-- What a non-lvalue of type `t` adds to its value's footprint: the
 mark (`tmpMark`) if `t` has an array part (`ArrIn`), so the expression
