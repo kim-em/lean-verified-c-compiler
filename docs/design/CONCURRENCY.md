@@ -434,11 +434,17 @@ anyway; section 5.3 and 7.2 give the argument.
    evaluate `p++`, as GCC's builtin does not either. 7.1.4p1 asks a
    library function implemented as a macro to evaluate each argument
    exactly once, so a program that relies on the side effect gets a
-   different meaning from the frontend. The semantics sees the AST, so
-   the theorems cannot notice: this is a frontend departure, recorded in
-   `docs/TRUST.md`, and a program whose query argument has side effects
-   is outside the fragment. A driver test pins today's behaviour (`p`
-   is unchanged after the query), so a frontend change shows.
+   different meaning from the frontend. **The fold also drops the
+   argument's reads**: even without side effects, `atomic_is_lock_free(p)`
+   reads `p`, and another thread's unsynchronised write of `p` races
+   with that read in C17 but not in the folded AST, as for the dropped
+   read of a runtime order variable (item 14). The semantics sees the
+   AST, so the theorems cannot notice: this is a frontend departure,
+   recorded in `docs/TRUST.md`, and a program whose query argument has
+   side effects or races is outside the fragment. Driver tests pin
+   today's behaviour (`p` is unchanged after `atomic_is_lock_free(p++)`,
+   and the folded form of `atomic_is_lock_free(p)` has no read of `p`),
+   so a frontend change shows.
 16. **`atomic_fetch_add` and `atomic_fetch_sub` on an atomic pointer add
    bytes (implementation choice).** 7.17.7.5p1 makes these operations
    "applicable to an object of any atomic integer type"; p3 mentions
@@ -1363,7 +1369,13 @@ assumption:
   of a thread's automatic or thread-local object that the target can
   reveal is one the source can have. A regression rejects a `spawn`
   with a mapped, aligned TLS instance at or above `2^47`;
-- the guard page is unmapped;
+- the guard page is unmapped **and lies directly below the stack
+  region**, and the initial `rsp` lies inside the stack region, as
+  `Open.LinkLoaded` requires of the initial stack (the same predicate
+  is reused for spawned threads), so a compiled stack probe past the
+  stack's end hits the guard. A regression rejects a layout whose
+  guard is detached from the stack while its `rsp` is aligned, and
+  another whose aligned `rsp` lies outside the stack;
 - `rsp` is aligned as the psABI requires at a call;
 - **no thread's buffer holds a store to the new stack, guard or TLS
   area.** A thread can free a still-mapped region while its stores to
@@ -1421,16 +1433,24 @@ hand-off holds for every silent write, not only the releaser's.** Each
 unallocated heap byte has an **owner** thread in the contract's
 history: the thread that last released it, or, for a byte never
 allocated, the thread whose allocator call first maps or carves it.
-Only the owner may write it silently, and an allocation of the byte by
-any thread must acquire a release that the owner made after its last
-silent write of it (on the target that release's marker follows those
-writes in the owner's FIFO buffer, so they have drained); otherwise
-the allocation is the environment's violation. So no buffered write of
-another thread can drain into a new allocation after its
-initialisation. A fixed-schedule regression has an unrelated thread
-buffer a silent write to an unallocated byte that `calloc` on another
-thread then returns, and checks that the model rejects that
-environment unless the write was handed off. So a stack probe on any thread still
+Only the owner may write it silently, and **the hand-off is target
+bookkeeping, not a source acquire**: an allocation of the byte by any
+thread requires, on the target, that no thread's buffer holds a store
+to it when the allocation returns (as `spawn` requires of a new
+stack, 2.4), and otherwise is the environment's violation. On the
+source the allocation acquires only what 7.22.3p2 gives, the release
+of the byte's last deallocation, if there was one; a first allocation
+acquires nothing, so the owner's preparation of fresh heap orders no
+program data (an acquire of the owner's whole clock would have no C17
+witness, 3.1). So no buffered write of another thread can drain into
+a new allocation after its initialisation. A fixed-schedule
+regression has an unrelated thread buffer a silent write to an
+unallocated byte that `calloc` on another thread then returns, and
+checks that the model rejects that environment unless the write has
+drained; another has one thread prepare fresh heap after a payload
+write and a relaxed flag store, and a reader that sees the flag
+allocate that heap for the first time and read the payload, which
+must still race. So a stack probe on any thread still
 hits an unmapped guard and gives the exhaustion fault. A test runs an unrelated foreign call on one thread and
 checks that another thread's live locals and TLS are unchanged.
 
@@ -1808,10 +1828,14 @@ gives:
   lock (at `0x781a5`) even for a nonempty call. The contract keeps the
   mode per stream and, in caller-managed mode, performs no lock, no
   drain and no channel operation; its accesses to the stream's state
-  are then unprotected `env` accesses, so two threads using the stream
-  without a lock of their own race (`envWrong`). A test makes a
-  nonempty `fwrite` on such a stream between a payload write and a
-  flag store and checks that the payload read still races. On a
+  are then made on the callers' behalf, who are responsible for the
+  locking in this mode: they have origin `prog`, as accesses through a
+  call argument do (2.6), so two threads that use the stream without a
+  lock of their own race, and the race is the program's (`wrong`), not
+  the environment's. Tests: a nonempty `fwrite` on such a stream
+  between a payload write and a flag store leaves the payload read
+  racing, and two unprotected writers on one such stream go `wrong`
+  (checked as `wrong`, not `envWrong`). On a
   stream in the default mode, the ordinary nonempty,
   non-recursive path takes the lock with `lock cmpxchg` and releases it
   with `xchg`, so its list has a `drain` at both ends as well. Tests: an
@@ -2567,8 +2591,14 @@ One requirement is new:
   and the concurrent rule checks them against the view memory's blocks
   and permissions, as the sequential rule does today. (ii)
   *Value-dependent* undefined behaviour: an overflow in the update of
-  an RMW, or entry bytes that do not decode at the access's type (an
-  invalid representation). The label carries the location, the order
+  an RMW, entry bytes that do not decode at the access's type (an
+  invalid representation), and **a compare-exchange's write-back to
+  `*expected` when that object is not writable** (an `expected` that
+  points, through a cast, to an object defined `const`): the write
+  happens only on a mismatch (or a spurious weak failure), so it is
+  undefined only for the entries that mismatch, as the sequential
+  `AtomicUBSome.casFailBack` already treats it, and a match with the
+  same operands is defined. The label carries the location, the order
   and the **entry's bytes**, not a decoded value (`AtomicUB.value o
   loc bs`), so a decode failure is expressible. The concurrent rule
   chooses the location and an eligible history entry first, plugs the
@@ -2577,7 +2607,11 @@ One requirement is new:
   undefined behaviour of one execution is enough (4p2), the source goes
   `wrong` if any eligible entry makes the operation undefined.
   Regressions: an atomic load through a dangling pointer goes `wrong`
-  with no entry chosen; `x` starts at `INT_MAX`, another thread stores
+  with no entry chosen; an inline strong compare-exchange whose
+  `expected` points to a `const`-defined object is defined when the
+  only eligible entry matches, and goes `wrong` when an eligible entry
+  mismatches (each with the eligible entries fixed by the schedule,
+  the inline counterpart of the helper tests); `x` starts at `INT_MAX`, another thread stores
   0 with a relaxed store, and `x += 1` may still read `INT_MAX`, so
   the source goes `wrong` even though the operation is defined against
   the latest bytes; and the same program after the incrementing thread
@@ -2782,6 +2816,17 @@ Steps:
   from each volatile access to the instruction and PC that performs it
   (PLAN.md, *Volatile accesses*; `Open.Step.vol` and the image's `vol`
   table). The TSO instruction rule uses the same correspondence.
+  **The volatile ranges include every live TLS instance**: the check
+  that unmarked instructions do not touch volatile memory
+  (`Open.NoVolTouch`, over `Open.Image.volRanges`) covers fixed image
+  ranges only, while a spawned thread's `volatile _Thread_local`
+  object lives at its `fsBase` plus the symbol's offset. The
+  concurrent state keeps, for each live thread, the volatile ranges of
+  its TLS instance, added at `spawn` (and for the initial thread from
+  `Tso.MainTls`) and removed at `threadEnd`, and the check covers them
+  too; a negative test has an unmarked instruction of a spawned thread
+  access its instance of a `volatile _Thread_local` object and checks
+  that the image is rejected.
   `Open.Step.vol` today needs exactly one data access (`OutA … [a]`),
   so a read-modify-write instruction has no `vol` step. The `seq_cst`
   store to a `volatile _Atomic` object is an `xchg` with memory (7.1),
@@ -3096,10 +3141,17 @@ Steps:
   and private through exit processing, on both sides. A slot that
   `tlsShare` had made program-visible returns to it: the C block ends
   with the thread, and its backing bytes become runtime-private again,
-  so the library may write them while the old pointer stays dead. Tests
+  so the library may write them while the old pointer stays dead.
+  **`tlsShare` is not available in that context**: the thread's C
+  thread-local objects have ended (2.1), so `__errno_location`'s
+  contract on the exiting thread cannot make the slot program-visible
+  again, and a handler that evaluates `errno` afresh uses an ended
+  thread-local object, which is undefined (`wrong`), the restriction
+  that `atexit` handlers run without the last thread's TLS (D2). Tests
   have an `atexit` handler call an overflowing `strtol` after the last
   thread ended, once with `errno` never shared and once after the last
-  thread evaluated `&errno`, without using the old pointer. That is
+  thread evaluated `&errno`, without using the old pointer (defined),
+  and another handler read `errno` afresh (`wrong`). That is
   the target's counterpart of the source's exit processing (2.1).
   From it, the environment may call in the `atexit` handlers on that
   thread, as `callIn` with a fresh stack pointer in its stack. A
