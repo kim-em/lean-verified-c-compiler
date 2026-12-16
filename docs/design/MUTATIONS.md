@@ -3059,8 +3059,13 @@ undefined behaviour, `knr_float_callIn_linked_no_ub`.
 ## Compound assignment after a call
 
 `Touch.byCall`, `Footprint.settleCall` and `CompoundNoConflict`
-(`C/Expr.lean`), set by `Step.retInternal`, `Step.extRet` (`C/Step.lean`),
-`Red.builtin`, `Red.overflow`, `Red.memcpy` and `Red.memcpyZero`, and
+(`C/Expr.lean`): `Footprint.settleCall` is applied to a call's operands
+by `Step.retInternal`, `Step.extRet` (`C/Step.lean`), and to a builtin's
+own operands by `Red.builtin`, `Red.overflow`, `Red.memcpy` and
+`Red.memcpyZero`; `PlugRet` (`C/Expr.lean`), which also settles the
+sequenced operators' first operands on the path to the hole, is used
+only by `Step.retInternal` and `Step.extRet` (a builtin's value is
+still plugged by `Plug`, in `Step.exprStep`). The markers are
 used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 `VolRMW.compound` and `VolRMW.ptrCompound`; checked by
 `C/SemTestsCompoundCall.lean`, `C/SemTestsVolRMW.lean`,
@@ -3084,6 +3089,9 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 | `cc-settlecall-unmarked` | C/Expr | Footprint.settleCall: the accesses are settled but not marked as the call's | C/SemTestsCompoundCall `incr_call_compound_ok` | not measured |
 | `cc-retinternal-bycall` | C/Step | Step.retInternal: the return settles the operands as a sequence point, not as the call's | C/SemTestsCompoundCall `incr_call_compound_ok` | not measured |
 | `cc-extret-bycall` | C/Step | Step.extRet: the return settles the operands as a sequence point, not as the call's | C/SemTestsCompoundCall `ext_call_settles_by_call` | not measured |
+| `cc-plugret-seqd` | C/Expr | PlugRet: a call's return does not settle the first operand of a sequenced operator on the path to it (x += (x = 3, f()) is undefined) | C/SemTestsCompoundCall `comma_before_call_compound_ok` | not measured |
+| `cc-retinternal-plugret` | C/Step | Step.retInternal: the value fills the hole by Plug, settling no sequenced operator's first operand | C/SemTestsCompoundCall `and_before_call_compound_ok` | not measured |
+| `cc-extret-plugret` | C/Step | Step.extRet: the value fills the hole by Plug, settling no sequenced operator's first operand | C/SemTestsCompoundCall `ext_comma_before_call_ok` | not measured |
 | `cc-builtin-bycall` | C/Expr | Red.builtin: the return settles the operand as a sequence point, not as a call's | C/SemTestsCompoundCall `builtin_call_compound_ok` | not measured |
 | `cc-ovf-bycall` | C/Expr | Red.overflow: the return settles the operands as a sequence point, not as a call's | C/SemTestsOverflow `ovf_add_step` | not measured |
 | `cc-mc-bycall` | C/Expr | Red.memcpy: the return settles the operands as a sequence point, not as a call's | C/SemTestsMemcpy `memcpy_count_settled` | not measured |

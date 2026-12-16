@@ -188,6 +188,32 @@ theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L 
       obtain ⟨h₁, h₂⟩ := ih hr
       exact ⟨h₁, fun h' => .seqd (h₂ h')⟩
 
+/-- `plug_GR` for the value of a returning call (`PlugRet`). -/
+theorem plugRet_GR {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : GR L a e) :
+    GR L a r ∧ (GR L a r' → GR L a e') := by
+  induction h with
+  | here => exact ⟨he, id⟩
+  | kid hk _ ih =>
+    cases he with
+    | op hn hseq hkids htk =>
+      obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
+      refine ⟨h₁, fun h' => .op hn hseq (fun x hx => ?_) fun _ _ h => by simp [htk _ _ h]⟩
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hkids x hx
+      · exact h₂ h'
+  | seqd _ ih =>
+    cases he with
+    | seqd hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      exact ⟨h₁, fun h' => .seqd (h₂ h')⟩
+
+theorem plugRet_notLv {e r r' e' : RExpr} (h : PlugRet e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
+    NotLv e' := by
+  cases h with
+  | here => exact hr he
+  | @kid n => cases n <;> simp_all [NotLv]
+  | seqd => trivial
+
 theorem plug_notLv {e r r' e' : RExpr} (h : Plug e r r' e') (he : NotLv e) (hr : NotLv r → NotLv r') :
     NotLv e' := by
   cases h with

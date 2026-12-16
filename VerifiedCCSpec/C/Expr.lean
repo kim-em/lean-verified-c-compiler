@@ -229,6 +229,28 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
       Plug (.op n ty kids) r r' (.op n ty (kids.set i k'))
   | seqd {n ty fp e r r' e'} : Plug e r r' e' → Plug (.seqd n ty fp e) r r' (.seqd n ty fp e')
 
+-- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
+/-- `PlugRet e r r' e'`: `Plug` for the value of a returning call, which
+also settles, as that call's (`Footprint.settleCall`), the evaluated
+first operand of each sequenced operator on the path from the root of
+`e` to `r` whose remaining operand is running (a `.seqd`). The call is
+evaluated within that remaining operand, after the sequence point that
+follows the first operand (C17 6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4),
+so the first operand's accesses come before the execution of the call's
+body (5.1.2.3p3: sequenced before is transitive), as its own
+designator's and arguments' do (6.5.2.2p10). A sequenced operator whose
+first operand is still running, with the call in it (the outer comma of
+`((x = 3, f()), 0)`), has nothing settled yet. The operands of an
+unsequenced node on the path are not settled either: they are only
+indeterminately sequenced with the call's body (6.5.2.2p10), so not
+ordered before it (in `x += (x = 3) + f()` the store to `x` may come
+after it). -/
+inductive PlugRet : RExpr → RExpr → RExpr → RExpr → Prop
+  | here {r r'} : PlugRet r r r' r'
+  | kid {n ty kids i k r r' k'} : kids[i]? = some k → PlugRet k r r' k' →
+      PlugRet (.op n ty kids) r r' (.op n ty (kids.set i k'))
+  | seqd {n ty fp e r r' e'} : PlugRet e r r' e' → PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp.settleCall e')
+
 /-- An integer comparison kind. -/
 def cmpIsInt : CmpKind → Bool
   | .signed _ | .unsigned _ => true
