@@ -2569,3 +2569,24 @@ an object with a volatile part, so that lowering, which lowers none yet
 | `m4vb-component-vols` | Target/X64/Obj | component: the object's table dropped | OpenVolTests `component_vols` | not measured |
 | `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
+
+## Issue 132 (the volatile-designator check: pruning and `_Generic`)
+
+`vol_designators_pruned` (tests/lean/DriverTests) runs the intake on a
+unit including a header marked as a system header whose `static inline`
+helper has a designated volatile initialiser: unused, the unit is
+accepted (the check is made of the pruned unit); called, it is refused;
+unused with `__attribute__((used))`, which GCC emits, or with a
+`section`, through which it may be reached, it is kept by `Slice.prune`
+(a definition with any symbol attribute is: `used_attr_helper_kept`,
+`used_attr_object_kept` in IntakeTests) and refused; so is an unused
+`used` object of a system header (`vol_header_used_object`). `vol_designators` has a `_Generic` association `T: 1` and a
+conditional whose middle operand is a comma expression ending in `x :`,
+which are not designators (the pinned frontend does not accept GNU's
+`name:` form, `frontend_gnu_colon_designator`), a designator after the
+selection and one inside an inner list, which are.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i132-prune-used-fun` | Frontend/Slice | funPrunable: a header function with symbol attributes (`used`) is removed | tests/lean/IntakeTests `used_attr_helper_kept` | DriverTests `vol_designators_pruned` |
+| `i132-prune-used-object` | Frontend/Slice | globalPrunable: a header object with symbol attributes (`used`, `section`) is removed | tests/lean/IntakeTests `used_attr_object_kept` | |
