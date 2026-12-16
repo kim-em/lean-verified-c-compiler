@@ -906,9 +906,23 @@ harness checks it at startup.
   new object at the same address (an automatic `once_flag` initialised
   with `ONCE_FLAG_INIT` in the slot of a completed one from an earlier
   invocation) starts a new generation, runs its own initialiser, and
-  inherits no completion or release. A fixed-placement test calls a
+  inherits no completion or release. **The response check sees the
+  generation through the object's bytes**, on both sides: block exits
+  and the `ONCE_FLAG_INIT` initialisation can both be silent, so the
+  call history and the ABI arguments of a repeat on the same flag and of
+  a call on a fresh flag at the same address are the same. What differs
+  is the flag's representation, which every call reads by its `objAcc`
+  (D14): a fresh flag holds `ONCE_FLAG_INIT`'s bytes, and one whose call
+  completed holds the bytes the environment last wrote, which differ
+  from them in the pinned glibc's encoding. The contract's
+  `Contract.allowed` therefore takes the bytes its `objAcc` read, and a
+  call that reads the initial representation starts a new generation
+  (and the source's block-tied entry agrees, since a fresh block is the
+  only way back to it short of a program write, which D14 already makes
+  undefined before the next call). A fixed-placement test calls a
   function twice whose automatic flag lands in the same slot, and
-  checks that the initialiser runs twice. So a mutex destroyed and
+  checks that the initialiser runs twice; another repeats `call_once`
+  on one flag within one lifetime and checks that it runs once. So a mutex destroyed and
   initialised again in the same storage, without the C object's
   lifetime ending, has a new key, and inherits none of the old
   initialisation's releases. The same holds for a new mutex at the
@@ -1923,9 +1937,23 @@ on the path the helper takes, by size and alignment (5.2: the word
 path is inline instructions on a containing word, the lock path takes
 a lock with a locked instruction). That is a premise about the pinned
 `libatomic` (5.2). For an object that is not lock-free, the premise holds as long as
-every **atomic** access to the object goes through `libatomic`, which
-the frontend guarantees for the units; an atomic access by other means
-is then a mixed-size access (1.2.6). Non-atomic accesses are not
+every **atomic** access to the object goes through `libatomic` **by
+the path its placement selects**, which the frontend guarantees for
+the units; an atomic access by other means is then a mixed-size access
+(1.2.6). The mixed-size check alone does not cover a same-size access
+by another path: for a 4-byte object at offset 15 of a 16-byte-aligned
+buffer, the generic `__atomic_compare_exchange` takes the lock path,
+while `__atomic_compare_exchange_4` would be a `lock cmpxchg` on the
+same bytes without the lock, and the two could both succeed against
+one old value. So the **path family is a property of the location**
+(its placement class, 1.2.13), for every party: the sized entry
+points' contracts require natural alignment at their size (a
+misaligned sized call by the units is `wrong`), and an environment
+atomic access to a location of the lock-path class that does not take
+its locks is the environment's violation (`envBad`), as a foreign
+mixed-size access is. A negative test has a foreign component call
+`__atomic_compare_exchange_4` on that object between a generic call's
+comparison and its copy, and checks that the environment is rejected. Non-atomic accesses are not
 constrained beyond 3.2's rules: one ordered after every atomic access
 (a `memcpy` of the representation after joining all users, say) is
 defined, and an unordered one is a race. A lock-free object may be reached
@@ -1981,8 +2009,16 @@ gives:
   whose last operation was not input, in an order the environment
   chooses, that stream's steps as for a one-stream call (its `syncAcq`,
   its accesses to the stream's state and to a `setvbuf` buffer, its
-  `syncRel`, in default mode; none in caller-managed mode), as the
-  pinned glibc takes each stream's lock in turn. A test has two
+  `syncRel`, in default mode; none in caller-managed mode). **Lock
+  traversal is separate from the flush**: the pinned `_IO_flush_all`
+  takes the lock of every default-mode stream (at `0x85caa`) before it
+  looks at the stream's state, input-only streams included, so the
+  contract performs the `syncAcq` and `syncRel` on every open
+  default-mode stream, and the flush accesses only on the eligible ones.
+  A payload write before one thread's `fgetc` on an input stream is
+  then ordered before a read after another thread's later
+  `fflush(NULL)` (strengthening 1.2.22, as for the other stream
+  locks), which a test checks with an input-only stream. A test has two
   threads with one buffered output stream each and a caller-provided
   buffer, and a third that calls `fflush(NULL)`; the flush orders after
   each stream's earlier writes. **Stream state has generations**, like a mutex's: a stream's state (its `obj` key, its
@@ -3728,8 +3764,19 @@ keeps the C17 fence edge rather than falling to `Contract.any`. A
 driver regression suppresses the macro, does message passing with
 `(atomic_thread_fence)(memory_order_release)` and
 `(atomic_thread_fence)(memory_order_acquire)` around relaxed
-accesses, and expects no race; since x86-TSO orders that pattern
-anyway, a target store-buffering test also puts
+accesses, and expects no race. **The out-of-line `atomic_flag`
+functions too**: 7.1.4p1 allows suppressing the macros of 7.17.8 as
+well, and the pinned `libatomic` exports `atomic_flag_test_and_set`,
+`atomic_flag_test_and_set_explicit`, `atomic_flag_clear` and
+`atomic_flag_clear_explicit` (at `0x31a0`, `0x31b0`, `0x31c0` and
+`0x31d0`: each an `xchg` of the byte, with `1` or `0`, for every order).
+Their contracts are an `armw` of the flag byte with the given order
+(`seq_cst` for the non-explicit ones), so a release clear keeps its
+edge rather than falling to `Contract.any`; a driver regression does
+message passing with `(atomic_flag_clear_explicit)(&f,
+memory_order_release)` and `(atomic_flag_test_and_set_explicit)(&f,
+memory_order_acquire)` with the macros suppressed. Since x86-TSO
+orders the fence pattern anyway, a target store-buffering test also puts
 `(atomic_thread_fence)(memory_order_relaxed)` between each thread's
 store and load and checks that `r1 == r2 == 0` is forbidden, which an
 inline relaxed fence (nothing) would allow. That includes
@@ -4284,7 +4331,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` with the post-reveal placement check (`Contract.preAbi`) and the lock-free query | yes | C4a |
+| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` with the post-reveal placement check (`Contract.preAbi`) and the lock-free query | yes | C4a, C4b (the `scF` check of a failed partial-word compare-exchange's final snapshot, 2.6, and the out-of-line fence's `afence`, 6.2) |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
