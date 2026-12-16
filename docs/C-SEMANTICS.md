@@ -1470,9 +1470,12 @@ with a store to it (`BFClash`): it modifies the field's representation
 holding it), so `(s.a = 1) + (*(unsigned char *)&s = 2)` and `s.a =
 (*(unsigned char *)&s = 2)` are undefined. The bit and byte entries are
 marked as representation accesses (`Touch.repr`, *Byte accesses through a
-member*), so this holds for a wider member of a union too, and a one-bit
-field inside an overlapping one conflicts with it
-(`bf_union_overlap_conflicts`). An unsequenced character
+member*), so a store to a wider member of a union also conflicts with an
+access to a bit-field it overlaps, and so does a one-bit field with an
+overlapping one (`bf_union_overlap_conflicts`). That is a conservative
+restriction, not a consequence of C17: `((g.i = 2) != 0) + g.a` reads
+`g.a`, a member distinct from `g.i`, and the byte reads are the model's
+bookkeeping for that access (*Known imprecisions*). An unsequenced character
 *read* of such a byte is not in conflict with a store to the field, more
 defined than C: it reads the byte before or after the field's
 read-modify-write, the result of one of the orders. Two unsequenced
@@ -2145,7 +2148,7 @@ distinct objects that overlap (6.2.5p20, 6.7.2.1p6), and 6.5p2 makes
 undefined only two unsequenced accesses to the same scalar object, one
 a side effect. `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`,
 `g.i = (*q = 1)` and `*q = (g.i = 2)` with `q = (unsigned char *)&g.i`
-(a pointer into `g.i`'s representation; with `q = &g.c` they are
+(a pointer into `g.i`'s representation; with `q = &g.b[0]` they are
 undefined too, spuriously, *Known imprecisions*), and
 `(g.c = 1) + g.c`, the same byte through the same member, stay undefined
 (`repr_byte_read_ub`, `repr_byte_clash`, `assign_repr_over_wide_ub`,
@@ -5659,6 +5662,14 @@ checked for compatibility (*Type compatibility*).
   apart, so this narrows a pre-existing imprecision. Telling them apart
   needs the pointer value to carry the designated object (as for *A
   byte member reached through a pointer*); that follow-up is queued.
+* **Bit-fields overlapping other members of a union.** A store to a
+  member of a union conflicts with an unsequenced access to a bit-field
+  it overlaps (`((g.i = 2) != 0) + g.a`), as does a one-bit field with
+  an overlapping one (*Bit-fields*, `bf_union_overlap_conflicts`). Under
+  the distinct-member reading used for byte members, 6.5p2 does not make
+  these undefined. This may be a spurious undefined behaviour (the unsafe
+  direction), kept as a conservative restriction: it is how bit-field
+  accesses behaved before byte members were told apart.
 * **Union members of the same size at the same offset.** `Touch.Same`
   treats two accesses to the same bytes with the same size as accesses
   to one scalar object (*Unsequenced accesses*), whatever lvalues they

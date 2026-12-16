@@ -260,14 +260,14 @@ at offset 0 that is a member access. -/
 theorem load_member_touch :
     Red X (.op (.conv .lvalue gMemberC false false) intTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, false⟩]) unionObj :=
-  .load rfl rfl union_pun_low_byte
+  .load rfl rfl union_pun_low_byte (by simp [WriteClash])
 
 /-- Reading `*q` at the same place records one that may be of a
 representation. -/
 theorem load_deref_touch :
     Red X (.op (.conv .lvalue derefQ false false) intTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, true⟩]) unionObj :=
-  .load rfl rfl union_pun_low_byte
+  .load rfl rfl union_pun_low_byte (by simp [WriteClash])
 
 /-- The shape of the frontend's `g.b[1]` (`frontend_member_lvalues`):
 the subscript of a decayed member array. `Red.load` classifies the
@@ -293,7 +293,7 @@ theorem load_index_byte : Mem.Load unionObj (.int 1 true) 1 (.blk 0 1) 0 1 union
 theorem load_index_touch :
     Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 1) []]) unionObj
       (.val (.int 3) [⟨false, 0, 1, 1, false, false, false⟩]) unionObj :=
-  .load rfl rfl load_index_byte
+  .load rfl rfl load_index_byte (by simp [WriteClash])
 
 theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
   intro i j f g' hij hf hg ⟨x, hx, y, hy, _⟩
@@ -446,7 +446,7 @@ theorem vol_deref_load_touch : ∃ ev m', VolStep SemTestsVolatile.L vqLoad (Sem
   ⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl))
-    (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩
+    (by simp [WriteClash]) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩
 
 /-- The volatile store `*q = 5` records a store that may be to a
 representation. -/
@@ -455,6 +455,22 @@ theorem vol_deref_store_touch : ∃ ev m', VolStep SemTestsVolatile.L vqStore (S
   ⟨_, _, .store (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl (noConflict_nil_left _)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash])
     (.known rfl rfl rfl) (.int rfl)⟩
+
+/-- The volatile update `*q += 1` with `*q` holding 7: its read and its
+write are both recorded as accesses that may be to a representation
+(`VolRMW.compound`), so an enclosing expression checks them against an
+unsequenced wider access. -/
+theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target
+    (.op (.compoundAssign .add kInt derefQv (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
+      [.loc (.blk 0 4) [], .val (.int 1) []]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
+    (.val (.int 8) [⟨false, 0, 4, 1, false, false, true⟩, ⟨true, 0, 4, 1, false, false, true⟩]) m' :=
+  ⟨_, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (s := true) (w := 32) rfl rfl
+    ⟨noConflict_nil_left _, by simp [Conflict]⟩
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl))
+    (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash]) (.int rfl)⟩
 
 def fourD : BitVec 64 := 0x4010000000000000      -- 4.0
 def fiveHalfD : BitVec 64 := 0x4016000000000000  -- 5.5

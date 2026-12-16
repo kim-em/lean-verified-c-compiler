@@ -1053,7 +1053,7 @@ a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →
-      ¬ WriteClash fp ⟨false, b, off, c.size, false, false⟩ → m₁.Reveal b m₂ base →
+      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
         (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e⟩])) m₃

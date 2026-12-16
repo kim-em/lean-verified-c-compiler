@@ -3622,6 +3622,8 @@ a member*).
 | `cm-asm-repr-false` | C/Asm | asmItems: no output operand is recorded as a possible representation access | C/SemTestsCharMember `asm_rw_byte_repr_conflict_ub` | not measured |
 | `cm-compound-read-flagged` | C/Expr | Red.compound: the implicit read is checked as a possible representation access whatever the lvalue | C/SemTestsCharMember `compound_member_over_wide_step` | not measured |
 | `cm-load-repr` | C/Expr | Red.load: the read is recorded as a member access whatever its lvalue | C/SemTestsCharMember `load_deref_touch` | not measured |
+| `cm-load-clash-repr` | C/Expr | Red.load: the read checked against the designator's side effects is a member access whatever its lvalue, so ((unsigned char *)&x)[x++] is defined | C/SemTestsLoadClash `load_byte_clash_ub` | not measured |
+| `cm-volrmw-result-repr` | C/VolRMW | VolRMW.compound: the update's read and write are recorded as member accesses whatever the lvalue | C/SemTestsCharMember `vol_compound_deref_touch` | not measured |
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
 | `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
 | `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
