@@ -2690,11 +2690,9 @@ the format complex (with any format, `Red.carith` applied to integer
 kinds and broke `SemTests`). The four after Codex round 1 on PR #167
 (`cx-volub-load`, `cx-volub-store`, `cx-part-commit`, `cx-same-overlap`)
 cover the undefined invalid volatile accesses, the commit of an
-ambiguous pointer by `__real__`, and `Touch.Same` as byte overlap; all
-killed in their named tests. That change of `Touch.Same` also retargeted
-`c-r4-char-alias` (now: a byte access must start where the other does)
-and `c-r4-char-alias-span` (now: any two accesses to one block), both
-rerun and killed in their named tests. The three after Codex round 2
+ambiguous pointer by `__real__`, and the conflict between a whole
+complex object and a part (`Touch.Same`); all killed in their named
+tests. The three after Codex round 2
 (`cx-scale-nan`, `cx-part-align`, `cx-volub-valid`) cover the scaling's
 kept NaN, the alignment of a complex operand of `__real__` and
 `__imag__`, and a valid volatile complex read staying stuck; all killed
@@ -2710,7 +2708,20 @@ three new mutants (`cx-div64-larger`, `cx-div64-tiny`,
 `cx-div64-min-eq`) each restore one of the entry's conditions. The hunks
 of `cx-div64-halve`, `cx-div64-up` and `cx-div64-alt` were moved to the
 new conditions. All six were run once (`-j 6`), and each was killed in
-its named test.
+its named test. After Codex round 4, `Touch.Same` has the
+rule it had before this PR (the same bytes, or a byte access within the
+other), plus overlap when either access is of a whole complex object
+(`Touch.cplx`), so overlapping union members of other types stay
+different objects. `cx-same-overlap` now drops the complex case,
+`cx-same-any` ignores the flag (killed by `union_members_defined`),
+`cx-touch-flag` makes no load of a complex chunk flagged, and
+`cx-div64-min-eq2` covers the second Smith branch; `c-r4-char-alias` and
+`c-r4-char-alias-span` are again main's changes, on the rule's new
+lines. The hunks naming a footprint entry (`c-r1-incdec-clash`,
+`c-r1-ptrincdec-clash`, `c-r2-compound-read`, `c-r2-ptrcompound-read`,
+`m4v-store-clash`, `me-rmw-ptrcompound-value`, `cx-volub-store`) now
+carry the new field. All thirteen were run once, each killed in its
+named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2778,7 +2789,9 @@ its named test.
 | `cx-volub-load` | C/Expr | RedUB.volCplxLoad: an invalid volatile complex read is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
 | `cx-volub-store` | C/Expr | RedUB.volCplxStore: an invalid volatile complex store is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
 | `cx-part-commit` | C/Expr | Red.complexPartLoc: __real__ of an ambiguous pointer commits nothing | C/SemTestsComplex `complexPart_amb_commits` | not measured |
-| `cx-same-overlap` | C/Expr | Touch.Same: only accesses of the same bytes and size are to the same location (a part is not its complex object's) | C/SemTestsComplex `part_conflicts` | not measured |
+| `cx-same-overlap` | C/Expr | Touch.Same: an access of a whole complex object is not to the same location as one of its parts | C/SemTestsComplex `part_conflicts` | not measured |
+| `cx-same-any` | C/Expr | Touch.Same: any overlapping accesses are to the same location, so overlapping union members conflict | C/SemTestsComplex `union_members_defined` | not measured |
+| `cx-touch-flag` | C/Mem | Chunk.isCplx: a load of a complex chunk records an access of no whole complex object | C/SemTestsComplex `cplx_load_touch` | not measured |
 | `cx-fltty` | C/Float | isFltTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `isFltTy_complex` | not measured |
 | `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |
 | `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
@@ -2786,6 +2799,7 @@ its named test.
 | `cx-div64-larger` | C/Complex | cdiv64: the scaling is by max(|c|, |d|), ignoring a NaN c, not by the branch's larger part | C/SemTestsComplex `gcc_boundaries` | not measured |
 | `cx-div64-tiny` | C/Complex | cdiv64: small operands are scaled up without a dividend part below DBL_MIN | C/SemTestsComplex `gcc_boundaries` | not measured |
 | `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (|c| < |d|) | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-min-eq2` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (|c| >= |d|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 
 ## The CFrontend repin (lean-c-frontend's current AST)
 

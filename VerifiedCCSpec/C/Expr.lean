@@ -53,13 +53,17 @@ that expression comes after it (the first operand of `,`, `&&`, `||`,
 `?:`, C11 6.5.17p2, 6.5.13p4, 6.5.14p4, 6.5.15p4; a call's designator and
 arguments, 6.5.2.2p10). A read is a value computation of an operand, so
 it always precedes the value computation of the node using it; a write
-that is not settled may still be pending (6.5.2.4p2, 6.5.16p3). -/
+that is not settled may still be pending (6.5.2.4p2, 6.5.16p3).
+`cplx`: the access reads or writes a whole complex object (a load or
+store of a complex chunk), whose parts are objects of their own
+(6.2.5p13, `Touch.Same`). -/
 structure Touch where
   write : Bool
   blk : BlockId
   off : Nat
   size : Nat
   settled : Bool := false
+  cplx : Bool
   deriving DecidableEq, Repr
 
 abbrev Footprint := List Touch
@@ -68,19 +72,20 @@ abbrev Footprint := List Touch
 sequenced before what follows. -/
 def Footprint.settle (fp : Footprint) : Footprint := fp.map fun t => { t with settled := true }
 
-/-- Two accesses are to the same memory location for C11 6.5p2: their
-bytes overlap in the same object. So a byte access (through a character
-type, 6.5p7, or `_Bool`) to a byte of a scalar is to that scalar: `(x =
+/-- Two accesses are to the same scalar object for C11 6.5p2: the same
+bytes of the same object; a byte access (through a character type,
+6.5p7, or `_Bool`) to a byte of a scalar, which is to that scalar: `(x =
 1) + (*(unsigned char *)&x = 2)` modifies the representation of `x`
-twice, unsequenced; and an access of a whole complex object is to each
-of its parts: `z + (__real__ z = 3.0)` (6.2.5p13). **Model choice:**
-accesses of overlapping union members are to the same location too,
-whatever their types (`u.l = 1` unsequenced with a read of `u.i[1]`, for
-an `int i[2]` over a `long l`), as the byte rule already makes them for
-a character member. Accesses to different bytes, and to distinct
-elements of an array, which do not overlap, are to different objects. -/
+twice, unsequenced; or an access of a whole complex object (`cplx`) and
+one overlapping it, as of a part, which is an element of the complex
+object (6.2.5p13): `z + (__real__ z = 3.0)`. Other accesses are to
+different objects: to distinct elements of an array, and to
+overlapping union members of other types (`(u.l = 1) + u.a[1]`, for
+an `int a[2]` over a `long l`, 6.5.2.3p3). -/
 def Touch.Same (x y : Touch) : Prop :=
-  x.blk = y.blk ∧ x.off < y.off + y.size ∧ y.off < x.off + x.size
+  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size) ∨
+    (x.size = 1 ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨ (y.size = 1 ∧ x.off ≤ y.off ∧ y.off < x.off + x.size) ∨
+    ((x.cplx || y.cplx) ∧ x.off < y.off + y.size ∧ y.off < x.off + x.size))
 
 /-- A side effect in one footprint and an access to the same scalar
 object in the other (C11 6.5p2). Settled or not: a sequence point inside
@@ -283,7 +288,7 @@ format has no rule). -/
   empty provenance, a `_Bool` holding neither 0 nor 1). -/
   | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
       m.Load c al p b off m' v →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false⟩])) m'
+      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, c.isCplx⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The array must be an object:
   the designator of an evaluated `*e` of array type (as in `*p` for
@@ -490,8 +495,8 @@ format has no rule). -/
   unsequenced with a side effect of an operand on the same object. -/
   | assign {l r ty p v f₁ f₂ m c al b off m'} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ →
-      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false⟩])) m'
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, c.isCplx⟩ →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, c.isCplx⟩])) m'
   /-- Compound assignment `l op= r` (C11 6.5.16.2p3): `l` is read once,
   converted to the computation type, combined with `r`, converted back
   and stored. The read of `l` is a value computation of the left operand,
@@ -500,20 +505,20 @@ format has no rule). -/
   undefined: the comma orders the write only within the right operand). -/
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      NoConflict [f₁ ++ [⟨false, b, off, c.size, false⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      NoConflict [f₁ ++ [⟨false, b, off, c.size, false, c.isCplx⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
-      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩ →
+      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, c.isCplx⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, c.isCplx⟩, ⟨true, b, off, c.size, false, c.isCplx⟩])) m₄
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
   read of `l` in the conflict check as for `compound`. -/
   | ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁ ++ [⟨false, b, off, 8, false⟩], f₂] →
+      accessOf X.L.target l.ty = some (.ptr, al) → NoConflict [f₁ ++ [⟨false, b, off, 8, false, false⟩], f₂] →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false⟩, ⟨true, b, off, 8, false, false⟩])) m₂
   /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
   `k` on the promoted value and converted back; a prefix operator's
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
@@ -522,9 +527,9 @@ format has no rule). -/
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       m.Load c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
-      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false⟩ →
+      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, c.isCplx⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false⟩, ⟨true, b, off, c.size, false⟩])) m₂
+        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, c.isCplx⟩, ⟨true, b, off, c.size, false, c.isCplx⟩])) m₂
   -- The complex slice (C11 6.2.5p11–p13, 6.5.5–6.5.9, Annex G;
   -- docs/C-SEMANTICS.md, *Complex types*).
   /-- A complex constant (`complexConst re im`, a GNU imaginary constant
@@ -581,9 +586,9 @@ format has no rule). -/
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash fp ⟨true, b, off, 8, false⟩ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false, false⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false⟩, ⟨true, b, off, 8, false⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false⟩, ⟨true, b, off, 8, false, false⟩])) m₂
 
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
@@ -672,7 +677,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | volCplxStore {l r ty p v f₁ f₂ m m₁ c al} : l.ty.quals.volatile = true → IsCplx X.L.target l.ty.ty →
       accessOf X.L.target l.ty = some (c, al) → Mem.RevealMore m m₁ →
       (¬ ∃ b off m', NoConflict [f₁, f₂] ∧ m₁.Store c al p v b off m' ∧
-        ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false⟩) →
+        ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, c.isCplx⟩) →
       RedUB X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no

@@ -144,6 +144,11 @@ inductive Chunk where
   | cplx (f : FFmt)
   deriving DecidableEq, Repr
 
+/-- A whole complex object's chunk (`Touch.cplx`). -/
+def Chunk.isCplx : Chunk → Bool
+  | .cplx _ => true
+  | _ => false
+
 def Chunk.size : Chunk → Nat
   | .int n _ => n
   | .bool => 1

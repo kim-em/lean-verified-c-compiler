@@ -1101,12 +1101,14 @@ results are those of a GCC-compiled program in the profile's dialect.
   alternative formula unless the ratio's magnitude is above `DBL_MIN`,
   each `p·q + s` a product and then a sum (no fused multiply-add), and
   then the recovery on the scaled values (`(DBL_MAX + DBL_MAX i)/(DBL_MAX
-  + DBL_MAX i)` is `1 + 0i`, `muldiv`). The profile entry differs from GCC
-  in three places, and the semantics follows GCC: it scales by
-  `max(|c|, |d|)`, it scales up whenever both operands' larger parts are
-  below `DBL_MAX/2/2^52`, and it takes the alternative only below
-  `DBL_MIN`. `gcc_boundaries` has one quotient for each, with GCC 14's
-  bits: `(0 + DBL_MAX i)/(DBL_TRUE_MIN + DBL_EPSILON i)` is `∞ + ∞i`.
+  + DBL_MAX i)` is `1 + 0i`, `muldiv`). The profile entry (and so the
+  pinned frontend's interpreter) differs from GCC in three places, and
+  the semantics follows GCC. The entry scales by `max(|c|, |d|)`; it
+  scales up whenever both operands' larger parts are below
+  `DBL_MAX/2/2^52`; and it takes the alternative formula only when the
+  ratio is below `DBL_MIN`. `gcc_boundaries` has a quotient for each,
+  for the ratio one in each of Smith's branches, with GCC 14's bits:
+  `(0 + DBL_MAX i)/(DBL_TRUE_MIN + DBL_EPSILON i)` is `∞ + ∞i`.
   `tests/complex-gcc/profile.c` restates the whole profile, both formats'
   `*` and `/`, in C and compares it with the compiler's results. With
   GCC 14.2 at `-O0` on x86-64 there is no mismatch on 20 million operand
@@ -1267,21 +1269,22 @@ the right operand; `compound_read_conflict_ub`). The footprints of a callee are 
 indeterminately sequenced, not unsequenced (6.5.2.2p10). At the end of a
 full expression the footprint is dropped (6.8p4: a sequence point).
 
-"The same scalar object" (`Touch.Same`): accesses whose bytes overlap in
+"The same scalar object" (`Touch.Same`): accesses of the same bytes of
 the same object. A byte access (through a character type, which 6.5p7
 permits, or `_Bool`) to one of the bytes of a scalar reads or modifies
 the representation of that scalar, so `(x = 1) + (*(unsigned char *)&x
-= 2)` is undefined (`char_alias_conflicts`; PR 10's fourth review); an
-access of a whole complex object is an access of each of its parts, so
-`z + (__real__ z = 3.0)` is undefined (`SemTestsComplex.part_conflicts`,
-`carith_part_conflict_ub`). **Model choice:** accesses of overlapping
-union members of any sizes are to the same location too (`u.l = 1`
-unsequenced with a read of `u.i[1]`, for an `int i[2]` over a `long l`;
-`union_overlap_conflicts`), as for a character member; this is the
-conflict notion the concurrency model needs. Accesses that do not
-overlap, such as distinct elements of an array, or a byte of one element
-and another element, or the two parts of a complex object, are to
-different objects (`elements_independent`).
+= 2)` is undefined (`char_alias_conflicts`; PR 10's fourth review). An
+access of a whole complex object (`Touch.cplx`, set by the loads and
+stores of a complex chunk, `cplx_load_touch`) is an access of each of
+its parts, the elements of the complex object (6.2.5p13), so it is to
+the same object as any access overlapping it: `z + (__real__ z = 3.0)`
+is undefined (`SemTestsComplex.part_conflicts`,
+`carith_part_conflict_ub`). Other accesses that do not cover the same
+bytes are to different objects: distinct elements of an array, a byte
+of one element and another element, the two parts of a complex object
+(`elements_independent`), and overlapping union members of other types
+(6.5.2.3p3): `((u.l = 0x100000000L) != 0) + u.a[1]`, for `union { long
+l; int a[2]; } u`, is defined (`union_members_defined`).
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces

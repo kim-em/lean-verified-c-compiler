@@ -540,6 +540,9 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
         | intToFlt _ _ _ hdst | fltToFlt _ _ _ hdst =>
           simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
         | fltToInt _ _ _ _ _ _ hf => revert hf; cases ‹C.FFmt› <;> simp [C.fltToInt]
+        | intToCplx _ _ _ hdst | fltToCplx _ _ _ hdst =>
+          simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
+        | cplxToCplx _ _ _ _ _ hre | cplxToFlt _ _ _ _ _ hre | cplxToInt _ _ _ _ _ _ hre => simp [C.cplxRe] at hre
         | _ => rcases hkk with h | h <;> cases h
       | _ => simp_all
 

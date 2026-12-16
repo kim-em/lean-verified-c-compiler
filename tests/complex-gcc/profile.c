@@ -193,7 +193,15 @@ static double pick(void) {
 }
 
 int main(int argc, char **argv) {
-  long n = argc > 1 ? atol(argv[1]) : 20000000;
+  long n = 20000000;
+  if (argc > 1) {
+    char *end;
+    n = strtol(argv[1], &end, 10);
+    if (*argv[1] == '\0' || *end != '\0' || n <= 0) {
+      fprintf(stderr, "profile: the count must be a positive integer, not '%s'\n", argv[1]);
+      return 2;
+    }
+  }
   long bad[4] = {0};
   const char *name[4] = {"double /", "double *", "float /", "float *"};
   for (long i = 0; i < n; i++) {
