@@ -252,6 +252,22 @@ theorem mem_of_lookup : ∀ {bs : List (Label × Block)} {l : Label} {b : Block}
 theorem Func.block_mem {f : Func} {l : Label} {b : Block} (h : f.block l = some b) : (l, b) ∈ f.blocks :=
   mem_of_lookup h
 
+theorem lookup_of_mem : ∀ {bs : List (Label × Block)}, (bs.map (·.1)).Nodup → ∀ {l : Label} {b : Block},
+    (l, b) ∈ bs → bs.lookup l = some b
+  | [], _, _, _, h => by cases h
+  | ⟨l', b'⟩ :: bs, hl, l, b, h => by
+    rw [List.map_cons, List.nodup_cons] at hl
+    rcases List.mem_cons.mp h with e | h
+    · cases e; rw [List.lookup, beq_self_eq_true]
+    · have hne : l' ≠ l := fun e => hl.1 (e ▸ List.mem_map.mpr ⟨_, h, rfl⟩)
+      have : (l == l') = false := by simpa using Ne.symm hne
+      simp only [List.lookup, this]
+      exact lookup_of_mem hl.2 h
+
+/-- With distinct labels, a block of the list is the block of its label. -/
+theorem Func.block_of_mem {f : Func} (hl : (f.blocks.map (·.1)).Nodup) {l : Label} {b : Block}
+    (h : (l, b) ∈ f.blocks) : f.block l = some b := lookup_of_mem hl h
+
 /-! ### The live-in sets are a post-fixpoint -/
 
 theorem Term.uses_sub {t : Term} {v : ATemp} (h : v ∈ t.uses) : v ∈ (Block.vars ⟨[], [], t⟩) := by

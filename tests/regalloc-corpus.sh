@@ -14,7 +14,7 @@
 # cases (RegallocTests.allocUseAsm, which checks that compileUnit gives
 # the same assembly), RegallocTests.mxUnit allocated and destructed
 # directly, DestructTests.dxUnit destructed with and without allocation, and
-# tri2.c and cond-div.c through the lean-cc executable. It prints the
+# tri2.c, cond-div.c and zero-agg.c through the lean-cc executable. It prints the
 # corpus totals of the spill slots before allocation, the distinct
 # registers and the colours after (RegallocTests.FuncCounts). The build
 # restores the artifacts from Lake's cache into .lake/build, where
@@ -161,4 +161,11 @@ CASES
 gcc -no-pie -o "$work/cond-div" tests/regalloc/host/cond-main.c "$work/cond-div.o"
 timeout 10 "$work/cond-div" > "$work/cond-div.out" || { echo "regalloc corpus: cond-div failed or timed out (exit $?)" >&2; exit 1; }
 [ "$(cat "$work/cond-div.out")" = "42 20" ] || { echo "regalloc corpus: cond-div: expected '42 20', got '$(cat "$work/cond-div.out")'" >&2; exit 1; }
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c through lean-cc (42 20)"
+# The loop that zeroes the rest of `int a[100] = {1};`, whose counter SSA
+# construction makes a block parameter of the loop's head (zero-agg.c;
+# SSA.md section 3.2), through the lean-cc executable.
+.lake/build/bin/lean-cc -c tests/regalloc/zero-agg.c -o "$work/zero-agg.o"
+gcc -no-pie -o "$work/zero-agg" tests/regalloc/host/agg-main.c "$work/zero-agg.o"
+timeout 10 "$work/zero-agg" > "$work/zero-agg.out" || { echo "regalloc corpus: zero-agg failed or timed out (exit $?)" >&2; exit 1; }
+[ "$(cat "$work/zero-agg.out")" = "10 11 6" ] || { echo "regalloc corpus: zero-agg: expected '10 11 6', got '$(cat "$work/zero-agg.out")'" >&2; exit 1; }
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20) and zero-agg.c (10 11 6) through lean-cc"

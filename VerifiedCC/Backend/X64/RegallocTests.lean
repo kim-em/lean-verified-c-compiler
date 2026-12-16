@@ -710,7 +710,7 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
         match Compile.lower p with
         | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
         | .ok lc =>
-          let m := select (Compile.linearise lc)
+          let m := select (Compile.middle lc)
           let m' := Regalloc.unit m
           unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
           -- What `compileUnit` emits: the allocated unit, destructed
@@ -787,7 +787,7 @@ fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
 def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
-  let m0 := select (Compile.linearise lc)
+  let m0 := select (Compile.middle lc)
   let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
@@ -831,7 +831,7 @@ def frameTables (src : String) : Except String
   let o : Compile.Opts := { unitTag := "fs" }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
-  let m := select (Compile.linearise lc)
+  let m := select (Compile.middle lc)
   let r ← (emit o (prepare m) spillAll).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)

@@ -447,7 +447,8 @@ function with distinct block parameters and no edge to its entry. -/
 theorem cert_ok (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
     (hent : ∀ l b, (l, b) ∈ f.blocks → ∀ e ∈ b.term.edges, e.target ≠ f.entry) :
     CertOk f (bases f.blocks) (cert f) := by
-  have h0 := initCert_ok hpn hent
+  have h0 : CertOk f (bases f.blocks) (initCert f (fun l => (liveSol f).get l) (predsOf f)) :=
+    initCert_ok hpn hent
   unfold cert
   dsimp only
   rw [h0.base]

@@ -70,6 +70,9 @@ import VerifiedCC.IR.Cfg
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
+import VerifiedCC.IR.Cfg.Live
+import VerifiedCC.IR.Cfg.Ssa
+import VerifiedCC.Compile.Ssa
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Rules
@@ -115,6 +118,7 @@ import VerifiedCC.IR.Cfg.Sem
 import VerifiedCC.IR.Cfg.SemTests
 import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.Compile.LineariseTests
+import VerifiedCC.Compile.SsaTests
 import VerifiedCC.Proof.Linearise.Ok
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.EmitFacts
@@ -224,6 +228,18 @@ import VerifiedCC.Proof.Linearise.Catchup
 import VerifiedCC.Proof.Linearise.Sim
 import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.Proof.Linearise.Fresh
+import VerifiedCC.Proof.Ssa.Rename
+import VerifiedCC.Proof.Ssa.Consistent
+import VerifiedCC.Proof.Ssa.Rel
+import VerifiedCC.Proof.Ssa.Steps
+import VerifiedCC.Proof.Ssa.Calls
+import VerifiedCC.Proof.Ssa.Back
+import VerifiedCC.Proof.Ssa.Fwd
+import VerifiedCC.Proof.Ssa.Facts
+import VerifiedCC.Proof.Ssa.Construct
+import VerifiedCC.Proof.Ssa.Correct
+import VerifiedCC.Proof.Ssa.Preserve
+import VerifiedCC.Proof.Ssa.Fresh
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique

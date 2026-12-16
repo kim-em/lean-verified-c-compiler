@@ -381,7 +381,9 @@ termination_by c.size labels
 
 /-- **The certificate** of `f₀` (a function construction renames). -/
 def cert (f : Func) : Cert :=
-  let live := fun l => liveIn f l
+  -- Solved once: each `liveIn f l` would run the solver again.
+  let sol := liveSol f
+  let live := fun l => sol.get l
   let pm := predsOf f
   let c := initCert f live pm
   let ld := defsOf f c.base

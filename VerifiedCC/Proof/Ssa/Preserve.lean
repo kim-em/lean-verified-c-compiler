@@ -187,21 +187,6 @@ theorem labels_pre {f : Func} (hl : (f.blocks.map (·.1)).Nodup) : ((pre f).bloc
     exact fun e => Nat.not_succ_le_self _ (e ▸ this)
   · exact hl
 
-theorem lookup_of_mem : ∀ {bs : List (IR.Label × Block)}, (bs.map (·.1)).Nodup → ∀ {l : IR.Label} {b : Block},
-    (l, b) ∈ bs → bs.lookup l = some b
-  | [], _, _, _, h => by cases h
-  | ⟨l', b'⟩ :: bs, hl, l, b, h => by
-    rw [List.map_cons, List.nodup_cons] at hl
-    rcases List.mem_cons.mp h with e | h
-    · cases e; rw [List.lookup, beq_self_eq_true]
-    · have hne : l' ≠ l := fun e => hl.1 (e ▸ List.mem_map.mpr ⟨_, h, rfl⟩)
-      have : (l == l') = false := by simpa using Ne.symm hne
-      simp only [List.lookup, this]
-      exact lookup_of_mem hl.2 h
-
-theorem block_of_mem {f : Func} (hl : (f.blocks.map (·.1)).Nodup) {l : IR.Label} {b : Block}
-    (h : (l, b) ∈ f.blocks) : f.block l = some b := lookup_of_mem hl h
-
 theorem pre_ok {f : Func} (hf : FuncOk f) : FuncOk (pre f) := by
   obtain ⟨eb, heb, hebp⟩ := hf.entry
   have hpre : ∀ l b, (l, b) ∈ (pre f).blocks → (l, b) ∈ f.blocks ∨ b = entryBlock f :=
@@ -319,7 +304,7 @@ theorem pre_params (f : Func) : (pre f).params = f.params := by unfold pre; spli
 theorem rwBlock_params_nodup {f : Func} (h : ok f = true) {l : IR.Label} {b : Block}
     (hb : (l, b) ∈ (pre f).blocks) : (rwBlock (cf f) l b).params.Nodup := by
   have hc := good f h
-  have hpb := block_of_mem (pre_ok (okFunc h)).labels hb
+  have hpb := Func.block_of_mem (pre_ok (okFunc h)).labels hb
   have hbv : ∀ x ∈ b.params ++ (cf f).phiOf l, x.2.idx < (cf f).N := by
     intro x hx
     rcases List.mem_append.mp hx with hx | hx
