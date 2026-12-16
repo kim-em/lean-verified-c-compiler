@@ -256,11 +256,15 @@ end
 /-- Corresponding members `m` and `m'` of two compatible structure or
 union types (C11 6.2.7p1), given the relations `R` and `E` for the
 entries their types name: the same name (or none for both), bit-field
-layout (width included) and alignment, the same offset, and compatible
-types. -/
+layout (width included), the same offset, and compatible types; and,
+unless they are bit-fields, the same alignment, which stands for an
+alignment specifier (6.2.7p1). A bit-field can have no alignment
+specifier (6.7.5p2), so its recorded alignment is only what GCC's
+`packed` makes of its type's, which is no C type information: its
+layout is compared through the bit-field data. -/
 def memberMatch (R E : Nat → Nat → Bool) (m m' : Member) : Bool :=
   m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&
-    m.align == m'.align && qtCompatIn R E m.type m'.type
+    (m.bitField.isSome || m.align == m'.align) && qtCompatIn R E m.type m'.type
 
 /-- The members `ms` of a union correspond one to one to the members
 `ms'` of another (C17 6.2.7p1, which lets a union list them in any

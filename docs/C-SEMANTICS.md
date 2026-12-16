@@ -4656,8 +4656,8 @@ unit's table has one entry per type, 6.7.2.3p5). The relation between
 enumerated types is no witness: it is fixed, `Linked.enumRel`, below. Two
 structures or unions match (`CompMatch`) with the same tag (or none for
 both) and kind and, if both are complete, a one-to-one correspondence
-of their members (`memberMatch`: the same names, offsets, bit-field data
-and alignments, and types compatible by `R` and `Linked.enumRel`) and the same size
+of their members (`memberMatch`: the same names, offsets and bit-field
+data, the same alignments except for bit-fields, and types compatible by `R` and `Linked.enumRel`) and the same size
 and alignment, whether or not GCC's `packed` attribute was written (it
 is no C type information; the layout it gives is what is compared:
 `union __attribute__((packed)) U { char c; }` and `union U { char c; }`
@@ -4668,7 +4668,14 @@ A member's alignment stands for its alignment specifier, which 6.2.7p1
 compares and the frontend does not keep (`_Alignas(4) int x` and `int
 x` both have 4): the driver refuses alignment specifiers on members
 before elaboration (*Structures and unions*), so a caller with
-elaborated units of its own must refuse them too.
+elaborated units of its own must refuse them too. A bit-field's
+alignment is not compared: a bit-field can have no alignment specifier
+(6.7.5p2), and GCC's `packed` lowers its recorded alignment without
+changing the layout, which the bit-field data give (`compat_bf_align`;
+`union U { int x; unsigned b : 3; }` links with the same union with `b`
+packed, in another order). A member that is not a bit-field and has its
+own `packed` attribute in one unit only is refused even where the layout
+agrees, as its alignment then differs.
 For recursive types (`struct node { struct node *next; }`) compatibility
 is the largest such relation, so any one shows it; the linking check
 builds a candidate of the composite pairs the types meet (for unions,
@@ -4700,13 +4707,13 @@ one-to-one correspondence: the names of one enumeration's constants are
 distinct, 6.2.1p4); within one unit, an entry only with itself (one entry
 per enumerated type, 6.7.2.2p4). An incomplete entry (a GNU forward
 reference, `enum e;`) is compatible with any entry of its tag
-(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Four
+(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Five
 departures from 6.2.7p1, each a restriction (C says the types are
 compatible; here they do not link, so the program has no semantics).
 That two enumerated types agree on having a fixed underlying type, and
 then on that type, is no departure: C23 6.2.7p1 asks it (`enum e :
 unsigned int { A };` and `enum e { A };` are incompatible), and on one
-target compatible underlying types are the same type. The four: First,
+target compatible underlying types are the same type. The five: First,
 `CompMatch` compares whether two complete structures have a flexible
 array member (`hasFlexibleArray`), so `struct S { long a; char b; char
 c[]; }` and the same with `char c[1]` (whose members' types are
@@ -4729,7 +4736,12 @@ underlying type must also have the same compatible integer type, which
 differ for the same constants only with GCC's `packed` attribute or
 `-fshort-enums`. Fourth, an enumerated type is not compatible with its
 compatible integer type (6.7.2.2p4: `enum e f(void)` and `unsigned
-f(void)` are compatible in C, not here). The semantics has no values of
+f(void)` are compatible in C, not here). Fifth, an aligned typedef's
+alignment is compared as part of the qualifiers (`qtCompatIn`, `q ==
+q'` on `Quals`, whose `align` is no C qualifier), so with `typedef int
+AI __attribute__((aligned(8)))`, `AI *` and `int *` are not compatible
+though the frontend treats them as compatible (*Variadic functions*, where
+`VaInexact.aligned` covers it for `va_arg`). The semantics has no values of
 enumerated, complex or atomic types in structures and unions
 (*Restrictions*), so the intake still refuses a structure or union
 reaching such a member from any symbol a unit defines or uses
@@ -5849,7 +5861,11 @@ checked for compatibility (*Type compatibility*).
   `E`'s compatible type is `unsigned int` (GCC accepts it), nor with
   `int f(_Atomic(enum E) x) { ... }`, which GCC also accepts: whether the
   promotions apply to an atomic type is unclear in C17, and the
-  semantics follows GCC's reading (*Type compatibility*). The intake refuses enumerated
+  semantics follows GCC's reading (*Type compatibility*). The frontend
+  takes the other reading (`selfPromoting`), so `int f(); int
+  f(_Atomic short);` is accepted in one unit and refused across two;
+  aligning the frontend is
+  https://github.com/kim-em/lean-c-frontend/issues/159. The intake refuses enumerated
   types wherever a unit defines or uses them.
 * Enumerated types across units must have the same compatible integer
   type (*Type compatibility*), so some valid multi-unit programs do not

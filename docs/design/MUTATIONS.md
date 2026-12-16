@@ -3530,6 +3530,8 @@ compiler's proofs.
 | `tc-vla-elem` | C/Value | tyCompatIn: array element types not compared | C/SemTestsCompat `compat_vla` | not measured |
 | `tc-complex` | C/Value | tyCompatIn: a complex type compatible with nothing | C/SemTestsCompat `compat_complex` | not measured |
 | `tc-packed` | C/Value | CompMatch: whether `packed` was written compared, not only the layout | C/SemTestsCompat `compat_packed_layout` | not measured |
+| `tc-bf-align` | C/Value | memberMatch: a bit-field's recorded alignment compared, not only its layout | C/SemTestsCompat `compat_bf_align` | not measured |
+| `tc-member-align` | C/Value | memberMatch: a member's alignment (its alignment specifier) not compared | C/SemTestsCompat `compat_bf_align` | not measured |
 | `tc-knr-atomic` | C/Program | Linked.WF.knrProto: an old-style definition's `_Atomic short` parameter not refused | C/SemTestsCompat `knr_atomic_unlinkable` | not measured |
 
 ## Milestone 4, structures and unions as values (the ABI step)

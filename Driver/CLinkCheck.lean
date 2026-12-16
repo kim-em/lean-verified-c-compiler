@@ -230,14 +230,17 @@ def heldComp : CType → Option (Bool × Nat)
 
 /-- The layout key of an unnamed member that is not a structure or
 union (an unnamed bit-field), with `es` its unit's enumerated types: its
-layout, which `C.memberMatch` compares, its qualifiers and its type
+layout, which `C.memberMatch` compares (a bit-field's alignment it does
+not), its qualifiers and its type
 (`unsigned long` and `unsigned long long` share a layout and are not
 compatible; `scalarTyKey`). It starts with `#`. -/
 def scalarKey (es : Array EnumInfo) (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
-  s!"#{m.offset}:{m.align}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
+  -- A bit-field's alignment takes no part (`C.memberMatch`).
+  let al := if m.bitField.isSome then "" else toString m.align
+  s!"#{m.offset}:{al}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
 
 /-- The shape key of entry `c` held as an unnamed member `m`: its kind,
 size and alignment (not whether `packed` was written, which
@@ -463,7 +466,7 @@ def memberPairs (K₁ K₂ : UnitKeys) (full : Bool) (p : Nat × Nat) : List (Na
             l.foldr (fun m acc => let k := unnamedKey K m; acc.insert k (m :: acc.getD k [])) ∅
           let byKey' := buckets K₂ un'
           (buckets K₁ un).foldl (fun acc k b => ((b.zip (byKey'.getD k [])).flatMap fun (m, m') =>
-            if m.offset == m'.offset && m.bitField == m'.bitField && m.align == m'.align then
+            if m.offset == m'.offset && m.bitField == m'.bitField && (m.bitField.isSome || m.align == m'.align) then
               (qtPairs m.type m'.type).filter (shallowOK cs₁ cs₂)
             else []) ++ acc) []
         else (un.zip un').flatMap fun mm => qtPairs mm.1.type mm.2.type

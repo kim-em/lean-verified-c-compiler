@@ -1939,6 +1939,17 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [compatRec1, compatRec2 "int"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatAnon1, compatAnon2 "int"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatAnon1, compatAnon2 "long"]) (some (false, false))
+  -- Same keys and layouts, an incompatible type (`unsigned int` for
+  -- `int`): refused by the member comparison alone.
+  run_tac expectEq (wfLinks? [compatAnon1, compatAnon2 "unsigned int"]) (some (false, false))
+  -- A packed bit-field in one unit only, in another order: its recorded
+  -- alignment (1) takes no part, the layout agrees, so the units link.
+  run_tac expectEq (wfLinks? ["union U { int x; unsigned b : 3; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { unsigned b : 3 __attribute__((packed)); int x; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- A packed member that is not a bit-field, at an aligned offset: its
+  -- alignment differs, so the units do not link.
+  run_tac expectEq (wfLinks? ["struct S { int x; int y; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { int x __attribute__((packed)); int y; }; struct S *get(void) { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatNest1, compatNest2 "y"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatNest1, compatNest2 "z"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatBf1, compatBf2 3]) (some (true, true))

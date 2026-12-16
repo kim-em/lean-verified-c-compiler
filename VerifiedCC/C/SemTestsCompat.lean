@@ -32,7 +32,7 @@ Enumerated types across units are tested in `SemTestsSmallGaps.lean`
   `int (*)[3]`);
 * complex types: `compat_complex`;
 * GCC's `packed` attribute, which takes no part (the layout is compared):
-  `compat_packed_layout`;
+  `compat_packed_layout`, and a bit-field's alignment `compat_bf_align`;
 * a refusal: an old-style definition with an `_Atomic short` parameter
   does not link with a prototype, though the types are compatible
   (`knr_atomic_unlinkable`, `Linked.WF.knrProto`);
@@ -198,6 +198,15 @@ def mBf (w : Nat) : Member :=
 
 /-- `union u { int a; unsigned : w₁; unsigned : w₂; unsigned : w₃; }`. -/
 def uBfs (w₁ w₂ w₃ : Nat) : Composite := { uAB with members := #[mA, mBf w₁, mBf w₂, mBf w₃], size := 4, align := 4 }
+
+/-- A bit-field's recorded alignment takes no part (`memberMatch`): it
+can have no alignment specifier (6.7.5p2), and GCC's `packed` lowers it
+(here to 1) without changing the layout. A member that is not a
+bit-field must have the same alignment, which stands for its alignment
+specifier (6.2.7p1). -/
+theorem compat_bf_align :
+    memberMatch (fun _ _ => false) (fun _ _ => false) (mBf 3) { mBf 3 with align := 1 } = true ∧
+      memberMatch (fun _ _ => false) (fun _ _ => false) mA { mA with align := 1 } = false := by decide
 
 def LB : Linked :=
   { target := T, units := [{ P with composites := #[uBfs 3 3 4] }, { P with composites := #[uBfs 4 3 3] },
