@@ -205,11 +205,14 @@ def isPartLv : Ast.Expr → Bool
   | .mk (.stmtExpr _ _ (some v)) _ _ _ => isPartLv v
   | _ => false
 
-/-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`), or a
-statement expression whose value is one (`Red.complexPartLoc`). -/
+/-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`), a
+statement expression whose value is one, or `*&e` of one, which
+designates the object `e` does (C11 6.5.3.2p4 and its footnote;
+`Red.complexPartLoc`). -/
 def isMemberLv : Ast.Expr → Bool
   | .mk (.member ..) _ _ _ => true
   | .mk (.stmtExpr _ _ (some v)) _ _ _ => isMemberLv v
+  | .mk (.deref (.mk (.addrOf v) _ _ _) _) _ _ _ => isMemberLv v
   | _ => false
 
 /-- The kind of an access of chunk `c` through the lvalue `e`. -/
@@ -1003,11 +1006,11 @@ format has no rule). -/
   placement (C11 6.3.2.3p7, 6.5.3.2p4: a misaligned `p` designates no
   complex object, even where no access follows, as in `&__real__ *p`):
   undefined otherwise. A member operand, or a statement expression whose
-  value is one (`isMemberLv`), is not checked for alignment, as
-  `Red.member` checks none: a member of a GNU packed structure may be
-  placed off its type's alignment, and `&__real__ s.z` and `&__real__ ({
-  s.z; })` are then its address (an access of the part is decided by the
-  access, as for any packed member). That check
+  value is one, or `*&` of one (`isMemberLv`), is not checked for
+  alignment, as `Red.member` checks none: a member of a GNU packed
+  structure may be placed off its type's alignment, and `&__real__ s.z`,
+  `&__real__ ({ s.z; })` and `&__real__ *&s.z` are then its address (an
+  access of the part is decided by the access, as for any packed member). That check
   commits an ambiguous `p` (one past one object and the start of
   another) to the object after it, for either part (`commitAdd` by the
   size). Whether the part may be accessed is decided by the access. -/

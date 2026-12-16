@@ -598,6 +598,19 @@ theorem complexPart_packed_stmtExpr (X : Ctx) (hX : X.L.target = T) (loc : CFron
   exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
     (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
+/-- `&__real__ *&s.z`, the packed member of `complexPart_packed_member`
+through `*&`, is its address too, as GCC 14 gives it (`isMemberLv`; C11
+6.5.3.2p4 and its footnote: `*&E` is `E`). -/
+theorem complexPart_packed_derefAddr (X : Ctx) (hX : X.L.target = T) :
+    Red X (.op (.complexPart false (ex (.deref (ex (.addrOf (ex (.member (ex (.var (.local "s")) cdTy) 0 1) cdTy))
+        (.mk (.pointer cdTy) {} none)) false) cdTy)) dblTy [.loc (.blk 0 1) []]) (cObj 24)
+      (.loc (.blk 0 1) []) ((cObj 24).commitAdd (.blk 0 1) 16) := by
+  have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
+  have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
+  have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
+  exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
+    (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
+
 /-- `__real__ *p` with `p` pointing to an 8-byte object (too small for a
 `double _Complex`) is undefined, though the real part would fit: `*p`
 designates no complex object. -/
@@ -1848,6 +1861,53 @@ theorem frontend_static : True := by
     | .ok items => unless items == [.float64 0x3FF0000000000000, .float64 0x4000000000000000] do
         throwError m!"items {repr items}"
     | .error e => throwError m!"{e}"
+  trivial
+
+/-- Whether the right operand of the first assignment statement of `f`,
+to a bit-field, takes `bfFromFloat`'s width check. -/
+def bfAssignCheck (src : String) : Except String Bool :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      match ss.toList.findSome? fun
+          | .expr (.mk (.assign (.mk (.bitField ..) _ _ _) r) _ _ _) => some r
+          | _ => none with
+      | some r => .ok (bfFromFloat r)
+      | none => .error "no assignment to a bit-field"
+    | _ => .error "no function f with a block body"
+
+/-- From C source, the conversion `bf_from_cplx` checks: the frontend
+gives `s.a = z` (`unsigned a : 3`, `double _Complex z`) the implicit
+conversion to the field, whose truncated real part must fit its width
+(`bfFromFloat` true: with `z` of real part `8.0` the store is undefined,
+6.3.1.4p1, 6.7.2.1p10), and `s.a = (unsigned)z` the explicit cast, after
+which the store reduces modulo `2 ^ 3` (`bfFromFloat` false: it stores
+0). -/
+theorem frontend_bf_from_cplx : True := by
+  run_tac do
+    let pre := "struct S { unsigned a : 3; } s; "
+    match bfAssignCheck (pre ++ "void f(double _Complex z) { s.a = z; }") with
+    | .ok true => pure ()
+    | r => throwError m!"implicit: {repr r}"
+    match bfAssignCheck (pre ++ "void f(double _Complex z) { s.a = (unsigned)z; }") with
+    | .ok false => pure ()
+    | r => throwError m!"cast: {repr r}"
+  trivial
+
+/-- The pinned frontend folds `__builtin_complex` of two constants into a
+complex constant, with no builtin left, and keeps the builtin when an
+operand is not constant: so `x += (x = 3.0, __real__
+__builtin_complex(2.0, 0.0))` has no call's sequencing and is undefined
+(C17 6.5.16p3: the operands of `+=` are unsequenced; 6.5p2), while the
+form with `y` is defined (`builtinComplex_settles`; docs/C-SEMANTICS.md,
+*Complex types*). -/
+theorem frontend_builtin_fold : True := by
+  run_tac do
+    expectShape "double f(void) { return __real__ __builtin_complex(2.0, 0.0); }"
+      "re(c(d4611686018427387904, d0)):double"
+    expectShape "double f(double y) { return __real__ __builtin_complex(y, 0.0); }"
+      "re(cmplx(lv(x), d0)):double"
   trivial
 
 end Frontend

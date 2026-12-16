@@ -2858,6 +2858,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-zero-whole` | C/Expr | zeroWrites: a complex subobject's zero step is written byte by byte | C/SemTestsComplex `lit_cplx_zero_whole` | not measured |
 | `cx-stmtexpr-part` | C/Expr | isPartLv: an lvalue statement expression whose value is a complex part is not a part | C/SemTestsComplex `stmtExpr_part_touch` | not measured |
 | `cx-member-stmtexpr` | C/Expr | isMemberLv: a statement expression whose value is a member is not a member operand | C/SemTestsComplex `complexPart_packed_stmtExpr` | not measured |
+| `cx-member-derefaddr` | C/Expr | isMemberLv: `*&` of a member is not a member operand | C/SemTestsComplex `complexPart_packed_derefAddr` | not measured |
 | `cx-zero-nested` | C/Expr | cplxElemSize: an array of complex objects is zeroed byte by byte | C/SemTestsComplex `lit_cplx_zero_nested` | not measured |
 | `cx-div-target` | C/Complex | CplxOpOk: a double _Complex quotient is in the slice on every target | C/SemTestsComplex `cplx_div_target` | not measured |
 | `cx-div-real` | C/Complex | CplxOpOk: a double _Complex quotient by a real value is outside the slice off x86-64 | C/SemTestsComplex `cplx_div_target` | not measured |

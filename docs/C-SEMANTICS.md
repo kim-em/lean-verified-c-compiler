@@ -1859,9 +1859,13 @@ results are those of a GCC-compiled program in the profile's dialect.
   `complexPart_misaligned_ub`). A member operand is not checked for
   alignment, as `Red.member` checks none: for `struct
   __attribute__((packed)) { char c; double _Complex z; } s`, `&__real__
-  s.z` is the address at offset 1, as GCC 14 gives it, and so is
-  `&__real__ ({ s.z; })` (`isMemberLv`; `complexPart_packed_member`,
-  `complexPart_packed_stmtExpr`). An access of the part is decided by
+  s.z` is the address at offset 1, as GCC 14 gives it, and so are
+  `&__real__ ({ s.z; })` and `&__real__ *&s.z` (`*&E` is `E`, 6.5.3.2p4
+  and its footnote; `isMemberLv`; `complexPart_packed_member`,
+  `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`). The
+  operand is recognised by its form: through a pointer object, as in
+  `p = &s.z, &__real__ *p`, the part designation is undefined, since
+  `*p` with `p` misaligned designates no complex object. An access of the part is decided by
   the access, as for any packed member: a load or store of the `double`
   at offset 1 asks for its type's alignment (`Mem.Load`, `Mem.Store`),
   so it is undefined here where GCC reads and writes it. This is the
@@ -1888,7 +1892,15 @@ results are those of a GCC-compiled program in the profile's dialect.
   it as a call's return does, and `x += (x = 3.0, __real__
   __builtin_complex(y, 0.0))` is defined, as `x += (x = 3,
   __builtin_popcount(15u))` is (`builtinComplex_settles`). (GCC 14's
-  `-Wsequence-point` warns on both alike.) `creal` and `cimag` are library
+  `-Wsequence-point` warns on both alike.) The sequencing is the
+  builtin's, and the semantics sees only what the frontend leaves: the
+  pinned frontend folds `__builtin_complex` of two constants into a
+  complex constant (`frontend_builtin_fold`), so `x += (x = 3.0, __real__
+  __builtin_complex(2.0, 0.0))` has no builtin and is undefined, as C17
+  makes it without the model choice (6.5.16p3: the operands of `+=` are
+  unsequenced; 6.5p2), though GCC 14 gives `5.0`. That is the safe
+  direction: the program is outside what the semantics defines, not
+  given a wrong meaning. `creal` and `cimag` are library
   functions here, not builtins: calls to the environment, which pass a
   complex argument, so they are outside the domain (`FltCallOut`, the
   environment boundary below) and no program of the domain calls them;
@@ -1905,7 +1917,15 @@ results are those of a GCC-compiled program in the profile's dialect.
   implicit conversion to a bit-field (assignment, initialiser) is to the
   field itself (6.7.2.1p10), so its truncated real part must fit the
   field's width, as for a real floating source (`bfFromFloat`,
-  `bf_from_cplx`); an explicit cast converts to its own type first. The
+  `bf_from_cplx`, and from C source `frontend_bf_from_cplx`); an
+  explicit cast converts to its own type first. That check is of the
+  assignment and of the run-time initialisation (`Red.bfAssign`,
+  `Step.initBFV`). A static initialiser is the frontend's bytes, as every
+  static object's is (`InitBlock.objUnit`), and no rule of the semantics
+  checks it: for `static struct { unsigned a : 3; } x = {
+  __builtin_complex(8.0, 1.0) };` (a constant out of the field's range,
+  against 6.6p4) the frontend gives zero bytes, as it does for the real
+  initialiser `8.0`. The
   integers of more than 64 bits (`__int128`, `unsigned __int128`)
   convert the same way, through the real conversions of *Small
   constructs* (`wideIntToFlt` to, `fltToInt` from: `Conv.wideToCplx`,
@@ -2031,9 +2051,12 @@ results are those of a GCC-compiled program in the profile's dialect.
   bound, read back from the parameter and returned to an internal
   caller, `cplx_param_call`; its bytes read back as the value,
   `cplx_round_trip`). This is for a non-variadic
-  definition (`CallStep.internal`, `cplx_call_enters`). A call to a
-  variadic definition of the units with a complex argument, named or
-  variadic, is outside the domain (stuck, `VaCallOut`: a complex type is
+  definition (`CallStep.internal`, `cplx_call_enters`). A variadic
+  definition of the units may return a complex value: `double _Complex
+  f(int n, ...)` called as `f(0)` enters and returns as a non-variadic one
+  does (`CallStep.internalVa` excludes structure and union results only).
+  A call to a variadic definition of the units with a complex argument,
+  named or variadic, is outside the domain (stuck, `VaCallOut`: a complex type is
   a floating one for it, `isFltTy`, and `vaWords` has no layout for it),
   whether or not the function reads the argument, and so is `va_arg(ap,
   double _Complex)` (outside the slice: no `vaWords`).
@@ -2061,7 +2084,15 @@ defined:
   initialisation of a volatile one with automatic storage duration
   (implicit zeros included): they have no event yet (`VolRedex`,
   `Step.initVolUB`, `Step.initZeroVol`; `vol_cplx_outside`,
-  `initVol_cplx_not_ub`, `initZeroVol_cplx_none`). A volatile complex
+  `initVol_cplx_not_ub`, `initZeroVol_cplx_none`). That is a zero step
+  of the volatile complex object itself (or of an aggregate whose element
+  type is volatile). A zero step of an enclosing structure is not: for
+  `struct I { volatile double _Complex z; }; struct S { int n; struct I
+  i; };`, `struct S s = {1};` zeroes `s.i` by one step of `struct I`,
+  which `Step.initZero` takes without an event, since `hasVolatile` does
+  not look into members. That is the existing treatment of every
+  volatile member under an omitted aggregate, shared with the volatile
+  scalars, not a rule of the complex types. A volatile complex
   object with static storage duration is initialised before program
   startup with its initialiser's bytes, as every static object is
   (`InitBlock.objUnit`, 5.1.2p1, 6.7.9p10), with no event:
