@@ -320,11 +320,11 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   Builtins*): the `n` bytes at `s` are copied, as abstract bytes, to `d`,
   so pointer fragments keep their provenance, indeterminate bytes stay
   indeterminate and nothing is exposed; the value is `d`. Both pointers
-  must reach `n` bytes of a live object (`Mem.Resolve`, at alignment 1),
-  also when `n` is 0 (7.24.1p2: a null or dangling pointer is undefined,
-  a pointer just past an object is not); the destination is writable
-  (6.7.3p6), and the two ranges do not overlap (7.24.2.1p2). Anything
-  else is undefined (`RedUB.placed`). The operands are unsequenced with
+  must reach `n` bytes of a live object (`Mem.Resolve`, at alignment 1);
+  the destination is writable (6.7.3p6), and the two ranges do not
+  overlap (7.24.2.1p2). Anything else is undefined (`RedUB.placed`). Both
+  uses pick the block of an ambiguous pointer (`Mem.commit`), as an
+  access does. A copy of 0 bytes is `memcpyZero`. The operands are unsequenced with
   each other, as a call's arguments are, and settled when the builtin
   returns. As for `Red.overflow`, the copy is a callee's accesses,
   indeterminately sequenced with every evaluation of the caller not
@@ -332,15 +332,29 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   value's footprint. An object defined `volatile` is copied as ordinary
   bytes, as GCC does: 6.7.3p6 makes this undefined (it is a non-volatile
   access to it), and this semantics gives it a defined behaviour instead,
-  a strengthening, which refinement allows. -/
+  a strengthening, which refinement allows. This is a choice of the
+  model: GCC's manual gives the builtin the meaning of the library
+  function and promises nothing about such an object. -/
   | memcpy {args ty d s n fd fs fn m bd od bs os blkd blks} :
-      NoConflict [fd, fs, fn] →
+      NoConflict [fd, fs, fn] → 0 < n.toNat →
       Mem.Resolve m (m.norm d) n.toNat 1 bd od → Mem.Resolve m (m.norm s) n.toNat 1 bs os →
       m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
       (bd ≠ bs ∨ od + n.toNat ≤ os ∨ os + n.toNat ≤ od) →
       Red X (.op (.builtin .memcpy args) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
         (.val (.ptr d) (fd ++ fs ++ fn).settle)
         (((m.commit d true).commit s true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n.toNat)))
+  /-- `__builtin_memcpy(d, s, 0)` copies nothing. The pointers must still
+  be valid (C17 7.24.1p2: a null or dangling pointer is undefined, a
+  pointer just past an object is not; `Mem.Resolve` of 0 bytes), and the
+  operands are settled as for `memcpy`, but the memory is unchanged: no
+  byte is accessed, so an ambiguous pointer keeps both of its blocks (the
+  first use that tells them apart picks one, `Mem.commit`), and the
+  destination need not be writable (no object is modified). -/
+  | memcpyZero {args ty d s n fd fs fn m bd od bs os} :
+      NoConflict [fd, fs, fn] → n.toNat = 0 →
+      Mem.Resolve m (m.norm d) 0 1 bd od → Mem.Resolve m (m.norm s) 0 1 bs os →
+      Red X (.op (.builtin .memcpy args) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
+        (.val (.ptr d) (fd ++ fs ++ fn).settle) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m

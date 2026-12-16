@@ -91,7 +91,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrDiff _ hs => exact objPos_sameObj hs hp
   | assign _ _ _ hs _ => exact objPos_store hs hp
   | overflow _ _ _ _ hs => exact objPos_store hs hp
-  | memcpy _ _ _ hb =>
+  | memcpy _ _ _ _ hb =>
     exact objPos_setBytes (objPos_commit (objPos_commit hp _ _) _ _)
       (by rw [commit_blocks, commit_blocks]; exact hb) _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_load hl hp)))

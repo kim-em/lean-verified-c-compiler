@@ -557,21 +557,33 @@ unfolds it, with no operands, so that `Step.trap` sees it.
 bytes at `s` to `d` as abstract bytes (`Mem.getBytes`, `Mem.setBytes`):
 a pointer's fragments keep their provenance, an indeterminate byte stays
 indeterminate, and nothing is exposed (`memcpy_copies`). Its value is
-`d`. Both pointers must reach `n` bytes of a live object (`Mem.Resolve`,
-at alignment 1), also when `n` is 0: C17 7.24.1p2 requires valid
-pointers, so a null or dangling pointer is undefined, and a pointer just
-past an object is not (`memcpy_zero_null_ub`, `memcpy_zero_past_ok`).
-The destination must be writable (6.7.3p6), and the ranges must not
-overlap (7.24.2.1p2; `memcpy_overlap_ub`, `memcpy_adjacent_ok`). Any
+`d`, and the destination's other bytes are unchanged (`memcpy_partial`).
+Both pointers must reach `n` bytes of a live object (`Mem.Resolve`, at
+alignment 1; `memcpy_oob_ub`, `memcpy_src_oob_ub`). The destination must
+be writable (6.7.3p6), and the ranges must not overlap (7.24.2.1p2;
+`memcpy_overlap_ub`, `memcpy_adjacent_ok`). A copy picks the block of an
+ambiguous pointer, as an access does (`Mem.commit`). **A copy of 0
+bytes** (`Red.memcpyZero`) accesses nothing: C17 7.24.1p2 still requires
+valid pointers, so a null or dangling pointer is undefined and a pointer
+just past an object is not (`memcpy_zero_null_ub`,
+`memcpy_zero_past_ok`), but the memory is unchanged. An ambiguous
+pointer keeps both of its blocks, by the first-use rule
+(`docs/design/MEMORY-SPIKE.md`), so a later `p - 1` stays defined
+(`memcpy_zero_keeps_amb`), and the destination need not be writable
+(`memcpy_zero_readonly_ok`). Any
 other copy is undefined, as the builtin is in the slice of the semantics
 (`NodeInSlice`, `RedUB.placed`). The operands are unsequenced with each
-other and settled when it returns; the copy is a callee's accesses, as
-the overflow builtins' store is (see above), so it is not in the value's
-footprint. **A deliberate strengthening:** an object defined `volatile`
-is copied as ordinary bytes, as GCC does (`memcpy_volatile_ok`). C17
-6.7.3p6 makes that undefined, since the copy refers to the object through
-non-volatile lvalues; this semantics gives it the defined behaviour of a
-plain copy instead, which a refinement allows (every behaviour of the
+other and settled when it returns (`memcpy_count_settled`; a count
+that writes what a pointer operand reads is undefined,
+`memcpy_count_conflict_ub`); the copy is a callee's accesses, as the
+overflow builtins' store is (see above), so it is not in the value's
+footprint. **A choice of the model, a strengthening:** an object defined
+`volatile`, passed through a cast to `void *`, is copied as ordinary
+bytes (`memcpy_volatile_ok`). C17 6.7.3p6 makes that undefined, since
+the copy refers to the object through non-volatile lvalues, and GCC's
+manual gives the builtin the library function's meaning and promises
+nothing more; this semantics gives it the defined behaviour of a plain
+copy instead, which a refinement allows (every behaviour of the
 undefined program is permitted). The memory model does not record which
 objects are defined `volatile`, so it could not tell them apart anyway.
 Semantics tests: `VerifiedCC/C/SemTestsMemcpy.lean`. The compiler's slice

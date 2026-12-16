@@ -13,17 +13,23 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
 
 * the copy: `memcpy_copies` (the abstract bytes, so a pointer's fragments
   and an indeterminate byte are copied as they are; the value is `d`; the
-  copy's accesses are not in the value's footprint), `memcpy_adjacent_ok`
-  (ranges that touch but do not overlap);
+  copy's accesses are not in the value's footprint), `memcpy_partial`
+  (a part of the source at one offset to another offset of the
+  destination, the destination's other bytes unchanged),
+  `memcpy_adjacent_ok` (ranges that touch but do not overlap),
+  `memcpy_count_settled` (the count's side effect is settled on return);
 * the empty copy: `memcpy_zero_past_ok` (a pointer just past an object),
   `memcpy_zero_null_ub` (a null pointer is undefined also for 0 bytes,
-  7.24.1p2);
-* undefined copies: `memcpy_overlap_ub`, `memcpy_oob_ub`,
-  `memcpy_readonly_ub`, `memcpy_dead_ub`, `memcpy_conflict_ub`;
+  7.24.1p2), `memcpy_zero_keeps_amb` (an ambiguous pointer keeps both of
+  its blocks, so a later `p - 1` is defined), `memcpy_zero_readonly_ok`;
+* undefined copies: `memcpy_overlap_ub`, `memcpy_oob_ub` (the
+  destination's range), `memcpy_src_oob_ub` (the source's range),
+  `memcpy_readonly_ub`, `memcpy_dead_ub`, `memcpy_conflict_ub` and
+  `memcpy_count_conflict_ub` (`memcpy(d + i, s, i++)`);
 * the slice: `memcpy_unfolds`, `memcpy_inSlice`, and
-  `memcpy_volatile_ok` (an object defined `volatile` is copied as
-  ordinary bytes: a deliberate strengthening of C17 6.7.3p6, which makes
-  it undefined).
+  `memcpy_volatile_ok` (an object defined `volatile`, passed through a
+  cast to `void *`, is copied as ordinary bytes: a choice of the model
+  that strengthens C17 6.7.3p6, which makes it undefined).
 -/
 
 namespace VerifiedCC.C.SemTestsMemcpy
@@ -34,7 +40,6 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsOverflow
 def voidTy : QualType := .mk .void {} none
 def voidPtrTy : QualType := .mk (.pointer voidTy) {} none
 def cvoidPtrTy : QualType := .mk (.pointer (.mk .void { const := true } none)) {} none
-def vvoidPtrTy : QualType := .mk (.pointer (.mk .void { volatile := true } none)) {} none
 
 /-- A pointer operand of type `pt` (only the node matters to the rules). -/
 def ptrArg (x : String) (pt : QualType) : Ast.Expr := .mk (.var (.local x)) pt .rvalue default
@@ -44,8 +49,9 @@ def mcN (dt : QualType := voidPtrTy) (st : QualType := cvoidPtrTy) : ExprNode :=
   .builtin .memcpy ⟨[ptrArg "d" dt, ptrArg "s" st, ex (.intConst 0)]⟩
 
 /-- The redex with evaluated operands. -/
-def mcR (d s : Ptr) (n : Int) (fd : Footprint := []) (fs : Footprint := []) (node : ExprNode := mcN) : RExpr :=
-  .op node voidPtrTy [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) []]
+def mcR (d s : Ptr) (n : Int) (fd : Footprint := []) (fs : Footprint := []) (node : ExprNode := mcN)
+    (fn : Footprint := []) : RExpr :=
+  .op node voidPtrTy [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]
 
 /-- The source's bytes: the eight fragments of a pointer to block 2, an
 indeterminate byte, then integers. -/
@@ -87,33 +93,81 @@ theorem memcpy_copies :
     Red ctxA (mcR (.blk 1 0) (.blk 0 0) 16) (mcMem) (.val (.ptr (.blk 1 0)) []) (copied mcMem 0 0 16) ∧
       ∀ j < 16, ((copied mcMem 0 0 16).blocks 1).map (·.contents j) = some (srcBytes j) := by
   refine ⟨?_, fun j hj => ?_⟩
-  · exact .memcpy noConflict_nil3 (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+  · exact .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
       (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
   · simp [copied, mcMem, Mem.update, Mem.setBytes, Mem.getBytes, obj16, hj]
+
+/-- A partial copy at unequal offsets, `memcpy(d + 3, s + 6, 4)`: the
+destination's bytes 3 to 6 are the source's bytes 6 to 9 (two pointer
+fragments, the indeterminate byte, an integer), and its other bytes are
+unchanged. -/
+theorem memcpy_partial :
+    Red ctxA (mcR (.blk 1 3) (.blk 0 6) 4) (mcMem) (.val (.ptr (.blk 1 3)) []) (copied mcMem 3 6 4) ∧
+      ((copied mcMem 3 6 4).blocks 1).map (fun blk => (List.range 16).map blk.contents) =
+        some [.int 0, .int 0, .int 0, .frag (.blk 2 0) 6, .frag (.blk 2 0) 7, .undef, .int 7,
+          .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0] := by
+  refine ⟨?_, ?_⟩
+  · exact .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+  · simp [copied, mcMem, Mem.update, Mem.setBytes, Mem.getBytes, obj16, srcBytes, List.range, List.range.loop]
 
 /-- Ranges of one object that touch but do not overlap are defined:
 `memcpy(p + 8, p, 8)`. -/
 theorem memcpy_adjacent_ok :
     ∃ r m', Red ctxA (mcR (.blk 0 8) (.blk 0 0) 8) mcMem r m' :=
-  ⟨_, _, .memcpy noConflict_nil3 (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+  ⟨_, _, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inr (.inr (by decide)))⟩
+
+/-- A write in the count, `memcpy(d, s, i++)` (`i` in block 3), does not
+conflict with the pointers, and is settled when the builtin returns. -/
+theorem memcpy_count_settled :
+    Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4 [] [] mcN [⟨true, 3, 0, 4, false⟩]) mcMem
+      (.val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true⟩]) (copied mcMem 0 0 4) := by
+  refine .memcpy ?_ (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+  rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
 /-! ### The empty copy -/
 
 /-- Copying 0 bytes to just past an object is defined. -/
 theorem memcpy_zero_past_ok :
     ∃ r m', Red ctxA (mcR (.blk 1 16) (.blk 0 0) 0) mcMem r m' :=
-  ⟨_, _, .memcpy noConflict_nil3 (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-    (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩
+  ⟨_, _, .memcpyZero noConflict_nil3 rfl (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _))⟩
 
 /-- Copying 0 bytes to a null pointer is undefined (C17 7.24.1p2): the
 redex is in the slice and has no step. -/
 theorem memcpy_zero_null_ub :
     RedInSlice T (mcR (.addr 0) (.blk 0 0) 0) ∧ ¬ ∃ r m', Red ctxA (mcR (.addr 0) (.blk 0 0) 0) mcMem r m' := by
-  refine ⟨⟨by simp [mcR, RExpr.done], trivial⟩, ?_⟩
+  refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
-  | memcpy _ hd => cases hd
+  | memcpy _ _ hd => cases hd
+  | memcpyZero _ _ hd => cases hd
+
+/-- **An empty copy picks no block.** `p`, ambiguous between the end of
+block 1 and the start of block 2 (an integer-to-pointer cast at their
+common address), is valid for `memcpy(p, s, 0)`, and the copy leaves it
+ambiguous: whatever step the copy takes, `p - 1` is then defined (into
+block 1), as it is without the copy. -/
+theorem memcpy_zero_keeps_amb :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcMem r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) mcMem r m' →
+        Mem.PtrAdd m' (m'.norm (.amb 1 2 0)) (-1) (.blk 1 15) := by
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl (.amb rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _))⟩, fun r m' h => ?_⟩
+  cases h with
+  | memcpy _ hn => simp at hn
+  | memcpyZero =>
+    show Mem.PtrAdd mcMem (.amb 1 2 0) (-1) (.blk 1 15)
+    exact .ambDown (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl (by decide) (by decide)
+
+/-- Copying 0 bytes into an object defined `const` is defined: nothing is
+modified. -/
+theorem memcpy_zero_readonly_ok :
+    ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (mcMem false) r m' :=
+  ⟨_, _, .memcpyZero noConflict_nil3 rfl (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (aligned_one _ _))⟩
 
 /-! ### Undefined copies -/
 
@@ -121,51 +175,81 @@ theorem memcpy_zero_null_ub :
 theorem memcpy_overlap_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 0 4) (.blk 0 0) 8) mcMem r m' := by
   rintro ⟨r, m', h⟩
   cases h with
-  | memcpy _ hd hs _ _ _ hov =>
+  | memcpy _ _ hd hs _ _ _ hov =>
     cases hd; cases hs
     rcases hov with h | h | h <;> simp at h
+  | memcpyZero _ hn => simp at hn
 
 /-- A copy past the end of the destination is undefined. -/
 theorem memcpy_oob_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 1) (.blk 0 0) 16) mcMem r m' := by
   rintro ⟨r, m', h⟩
   cases h with
-  | memcpy _ hd =>
+  | memcpy _ _ hd =>
     cases hd with
     | blk hb _ _ hsz =>
-      simp only [mcMem, Mem.norm] at hb
+      simp only [mcMem] at hb
       simp at hb; subst hb
       simp [obj16] at hsz
+  | memcpyZero _ hn => simp at hn
+
+/-- A copy from past the end of the source, into a destination that
+holds the bytes, is undefined (C17 7.24.1p1): `memcpy(d, s + 1, 16)`. -/
+theorem memcpy_src_oob_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 1) 16) mcMem r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | memcpy _ _ _ hs =>
+    cases hs with
+    | blk hb _ _ hsz =>
+      simp only [mcMem] at hb
+      simp at hb; subst hb
+      simp [obj16] at hsz
+  | memcpyZero _ hn => simp at hn
 
 /-- A copy into an object defined `const` is undefined (6.7.3p6). -/
 theorem memcpy_readonly_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4) (mcMem false) r m' := by
   rintro ⟨r, m', h⟩
   cases h with
-  | memcpy _ hd _ hb hw =>
+  | memcpy _ _ hd _ hb hw =>
     cases hd
-    simp only [mcMem, Mem.norm] at hb
+    simp only [mcMem] at hb
     simp at hb; subst hb
     simp [obj16, Block.isWritable] at hw
+  | memcpyZero _ hn => simp at hn
 
 /-- A copy into a dead object is undefined (6.2.4p2). -/
 theorem memcpy_dead_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4) (mcMem true false) r m' := by
   rintro ⟨r, m', h⟩
   cases h with
-  | memcpy _ hd =>
+  | memcpy _ _ hd =>
     cases hd with
     | blk hb ha =>
-      simp only [mcMem, Mem.norm] at hb
+      simp only [mcMem] at hb
       simp at hb; subst hb
       simp at ha
+  | memcpyZero _ hn => simp at hn
 
-/-- `__builtin_memcpy(&i, &i, i++)`-like operands whose accesses conflict
-are undefined (C17 6.5p2): the operands are unsequenced, as a call's
-arguments are. -/
+/-- Pointer operands whose accesses conflict (a write in one, a read of
+the same object in the other) are undefined (C17 6.5p2): the operands are
+unsequenced, as a call's arguments are. -/
 theorem memcpy_conflict_ub (m m' : Mem) (r : RExpr) :
     ¬ Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4 [⟨true, 2, 0, 4, false⟩] [⟨false, 2, 0, 4, false⟩]) m r m' := by
   intro h
   cases h with
   | memcpy hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | memcpyZero _ hn => simp at hn
+
+/-- `memcpy(d + i, s, i++)` (`i` in block 3, the buffers disjoint) is
+undefined (C17 6.5p2): the destination reads `i`, the count writes it,
+and the operands are unsequenced. Also for 0 bytes. -/
+theorem memcpy_count_conflict_ub (m m' : Mem) (r : RExpr) (n : Int) :
+    ¬ Red ctxA (mcR (.blk 1 0) (.blk 0 0) n [⟨false, 3, 0, 4, false⟩] [] mcN [⟨true, 3, 0, 4, false⟩]) m r m' := by
+  intro h
+  cases h with
+  | memcpy hnc =>
+    exact hnc 0 2 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | memcpyZero hnc =>
+    exact hnc 0 2 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
 /-! ### The slice -/
 
@@ -176,16 +260,27 @@ theorem memcpy_unfolds : kidsOf mcN = some [ptrArg "d" voidPtrTy, ptrArg "s" cvo
 is undefined, not stuck. -/
 theorem memcpy_inSlice : NodeInSlice T mcN voidPtrTy := trivial
 
-/-- **Volatile objects are copied as ordinary bytes**: with `d` of type
-`volatile void *`, the builtin is in the slice and copies as before. C17
-6.7.3p6 makes this undefined (a non-volatile access to an object defined
-`volatile`); this semantics defines it, as GCC does, which a refinement
-allows. -/
+/-- A pointer to a `volatile int`. -/
+def vintPtrTy : QualType := .mk (.pointer vintTy) {} none
+
+/-- `__builtin_memcpy((void *)v, s, n)` with `v` a `volatile int *`: the
+call shape of a copy to an object defined `volatile`, through an explicit
+cast to the builtin's `void *`. -/
+def mcVolN : ExprNode :=
+  .builtin .memcpy ⟨[.mk (.conv .pointerToPointer (ptrArg "v" vintPtrTy)) voidPtrTy .rvalue default,
+    ptrArg "s" cvoidPtrTy, ex (.intConst 0)]⟩
+
+/-- **Volatile objects are copied as ordinary bytes**: with the
+destination a `volatile int *` cast to `void *`, the builtin is in the
+slice and copies as before. C17 6.7.3p6 makes this undefined (a
+non-volatile access to an object defined `volatile`); this semantics
+defines it, a choice of the model (GCC's manual promises nothing here)
+that a refinement allows. -/
 theorem memcpy_volatile_ok :
-    NodeInSlice T (mcN vvoidPtrTy) voidPtrTy ∧
-      Red ctxA (mcR (.blk 1 0) (.blk 0 0) 16 [] [] (mcN vvoidPtrTy)) mcMem (.val (.ptr (.blk 1 0)) [])
+    NodeInSlice T mcVolN voidPtrTy ∧
+      Red ctxA (mcR (.blk 1 0) (.blk 0 0) 16 [] [] mcVolN) mcMem (.val (.ptr (.blk 1 0)) [])
         (copied mcMem 0 0 16) :=
-  ⟨trivial, .memcpy noConflict_nil3 (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+  ⟨trivial, .memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))⟩
 
 end VerifiedCC.C.SemTestsMemcpy

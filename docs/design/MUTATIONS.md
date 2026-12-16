@@ -2304,7 +2304,7 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 
 ## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
 
-`Red.memcpy` (`C/Expr.lean`), `builtinKids` and `NodeInSlice`, checked
+`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `builtinKids` and `NodeInSlice`, checked
 by `C/SemTestsMemcpy.lean`. The compiler's slice does not accept the
 builtin yet.
 
@@ -2319,6 +2319,14 @@ builtin yet.
 | `m4-mc-dst-bound` | C/Expr | Red.memcpy: only the first byte of the destination need be in bounds | C/SemTestsMemcpy `memcpy_oob_ub` | not measured |
 | `m4-mc-nis` | C/Expr | NodeInSlice: the builtin is outside the slice | C/SemTestsMemcpy `memcpy_inSlice` | not measured |
 | `m4-mc-kids` | C/Expr | builtinKids: the builtin does not unfold | C/SemTestsMemcpy `memcpy_unfolds` | not measured |
+| `m4-mc-noconflict-count` | C/Expr | Red.memcpy: the count may conflict with the pointer operands | C/SemTestsMemcpy `memcpy_count_conflict_ub` | not measured |
+| `m4-mc-settle` | C/Expr | Red.memcpy: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
+| `m4-mc-offsets` | C/Expr | Red.memcpy: the source's and the destination's offsets are swapped | C/SemTestsMemcpy `memcpy_partial` | not measured |
+| `m4-mc-src-bound` | C/Expr | Red.memcpy: only the first byte of the source need be in bounds | C/SemTestsMemcpy `memcpy_src_oob_ub` | not measured |
+| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an empty copy commits an ambiguous destination | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-guard` | C/Expr | Red.memcpy: also for 0 bytes, so an empty copy may commit | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-null` | C/Expr | Red.memcpyZero: the destination need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_ub` | not measured |
+| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is undefined | C/SemTestsMemcpy `memcpy_zero_readonly_ok` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
