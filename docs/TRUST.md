@@ -1130,9 +1130,11 @@ executables*) passes the linked-image check when the reader
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
     stays writable; PR 21's fifth review). The model maps it writable
     and executable as its segments say; the check keeps our pieces,
-    every object (but one whose symbol records no extent, `st_size` 0,
-    and that our units do not mention, such as a PIE's `__dso_handle`,
-    whose storage nothing of ours reaches; #169's fifteenth review) and
+    every object (but a PIE's `__dso_handle`, startup metadata whose
+    symbol records no extent, `st_size` 0, when our units do not mention
+    it, so that nothing of ours reaches it; #169's fifteenth review; any
+    other object of size 0 is refused, as a foreign function could
+    return its address as writable storage, #169's eighteenth review) and
     all code (any `.text` piece, ours or foreign, and
     any nonempty executable segment: `PROT_READ` removes execute
     permission; an empty one maps nothing, PR 21's tenth review) out

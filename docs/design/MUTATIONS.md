@@ -3468,10 +3468,14 @@ was redundant and is gone, and `m6-chains-sysv` and `m6-chains-gnu`
 with its thirteenth, and `m6-zero-hash-self` with its fourteenth, which
 allowed a zero version hash (a name's true hash, which GNU ld emits) and
 moved `m6-vernaux-hash` and `m6-verdef-hash` to `zeroHashVersions`,
-where such a version makes an object no bias relocation's target. The
+where such a version makes an object no bias relocation's target. Its
+seventeenth review moved `m6-bias-nobits` and `m6-nobits-empty` to the
+`@nobits` ranges built once, and its eighteenth added
+`m6-relro-dso-name` and moved `m6-relro-objects` to the exemption of
+`__dso_handle` alone. The
 first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
 and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
-All 51, and those four, were run once locally: 55 KILLED.
+All 52, and those four, were run once locally: 56 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3524,5 +3528,6 @@ All 51, and those four, were run once locally: 55 KILLED.
 | `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
 | `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
-| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold an object of size 0 that our units do not mention | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |

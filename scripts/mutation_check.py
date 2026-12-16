@@ -6577,15 +6577,21 @@ MUTATIONS += [
          hunks=[("if f.loads.any (p.hi ≤ ·.pages.2) then none", "if true then none")],
          test=(ELFTESTS, "pie_beyond_loads")),
     dict(id="m6-relro-objects",
-         what="dynamicProblems: PT_GNU_RELRO may not hold an object of size 0 that our units do not mention",
+         what="dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it",
          file=IMGCHECK,
-         hunks=[("if unk then a < hi else a < b && lo < b && a < hi", "if unk then a < hi else lo < b && a < hi")],
+         hunks=[("if unk then a < hi else if dso then false else", "if unk then a < hi else")],
          test=(ELFTESTS, "relro_empty_object")),
     dict(id="m6-relro-unknown",
          what="dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO",
          file=IMGCHECK,
          hunks=[("if unk then a < hi else", "if false then a < hi else")],
          test=(ELFTESTS, "relro_unknown_extent")),
+    dict(id="m6-relro-dso-name",
+         what="dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, "
+              "not only __dso_handle",
+         file=IMGCHECK,
+         hunks=[('d.size == 0 && d.name == "__dso_handle")', 'd.size == 0)')],
+         test=(ELFTESTS, "relro_empty_object")),
 ]
 
 

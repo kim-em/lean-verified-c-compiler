@@ -1730,10 +1730,19 @@ theorem relro_unknown_extent : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x406000)) []
   trivial
 
-/-- `PT_GNU_RELRO` over an object of size 0 (a PIE's `__dso_handle`, in
-`.data.rel.ro`) passes; over an object of size 8 it is refused. -/
+/-- The fixture with a foreign object `__dso_handle` of size 0 at `0x405100`. -/
+def dsoL : Link.Linked :=
+  { LinkTests.fixtureL with
+    symbols := LinkTests.fixtureL.symbols ++ [{ name := "__dso_handle", func := false, size := 0 }]
+    pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("__dso_handle", 0)]] }
+
+/-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (size 0, in
+`.data.rel.ro`) passes; over any other object of size 0, which a
+foreign function could return as writable storage (#169's eighteenth
+review), or one of size 8, it is refused. -/
 theorem relro_empty_object : True := by
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8)) [.relro 0x405000 0x406000]
   trivial
 

@@ -974,7 +974,8 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     | .word _ e => X86Asm.X86.constRefs e
     | _ => [])
   let objs := L.symbols.filterMap fun d => if d.func then none else
-    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0 && used.contains d.name)
+    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0 && used.contains d.name,
+      d.size == 0 && d.name == "__dso_handle")
   -- The relative relocations of our pieces are `relativeProblems`'s (a
   -- PIE); a non-PIE has none.
   (f.symbolicTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
@@ -989,14 +990,18 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
-    -- An object whose symbol records no extent (`st_size` 0) and that
-    -- our units do not mention is exempt: `__dso_handle`, which a PIE's
-    -- `crtbeginS.o` defines in `.data.rel.ro`, has pointer-sized storage
-    -- there that a relocation fills, but its symbol says size 0 and
-    -- nothing of ours reaches it (milestone 6; #169's fifteenth review).
-    -- One they mention may reach the range from anywhere below its end.
+    -- `__dso_handle`, which a PIE's `crtbeginS.o` defines in
+    -- `.data.rel.ro` with `st_size` 0, is exempt when our units do not
+    -- mention it: its pointer-sized storage there is startup metadata a
+    -- relocation fills, its name reserved (C17 7.1.3), and nothing of
+    -- ours reaches it (milestone 6; #169's fifteenth review). Any other
+    -- object of size 0 starting in the range is refused: one a foreign
+    -- function could return would be writable storage in the model and
+    -- read-only in the process (#169's eighteenth review). One our units
+    -- mention may reach the range from anywhere below its end.
     if meetsOurs lo hi || code ||
-        objs.any (fun (a, b, unk) => if unk then a < hi else a < b && lo < b && a < hi) then some (.relro lo hi)
+        objs.any (fun (a, b, unk, dso) => if unk then a < hi else if dso then false else
+          if a == b then lo ≤ a && a < hi else lo < b && a < hi) then some (.relro lo hi)
     else none) ++
   -- Every page of it is mapped (PR 21's sixth review).
   relroMapProblems f
