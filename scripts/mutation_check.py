@@ -5941,7 +5941,7 @@ MUTATIONS += [
          what="Red.vaArgReg: the slot read need not be the next argument (any cursor)",
          file=C_EXPR,
          hunks=[("(m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →\n      ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →",
-                 "(m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →\n      ((∃ g b' o, m₂.vaSlots bq oq = some (u, t, g, b', o)) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →")],
+                 "(m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →\n      (((∃ g b' o, m₂.vaSlots bq oq = some (u, t, g, b', o)) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →")],
          test=(VA_TESTS, "va_arg_reads_slot")),
     dict(id="va-start-ovfoff",
          what="vaListBytes: overflow_arg_area starts at the overflow area, not past the named stack parameters",
