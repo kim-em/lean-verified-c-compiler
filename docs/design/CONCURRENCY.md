@@ -1017,7 +1017,13 @@ The contracts use them like this:
   its owner with `mtx_lock` is undefined too (7.26.4.3p2: "If the mutex
   is non-recursive, it shall not be locked by the calling thread");
   `mtx_trylock` by its owner is not, and returns `thrd_busy` without
-  acquiring (7.26.4.5p2–3), which a test checks. The unlock and
+  acquiring (7.26.4.5p2–3), which a test checks. On a **recursive**
+  mutex the owner's `mtx_trylock` succeeds and adds a level (depth + 1),
+  by the ownership rule above, as the pinned glibc does (observed: two
+  `mtx_trylock` calls after `mtx_lock` on an `mtx_plain | mtx_recursive`
+  mutex both return `thrd_success`); a test checks that, and that three
+  unlocks are then needed before another thread's `mtx_trylock`
+  succeeds. The unlock and
   relock of a condition wait are such transitions, so a wait on a mutex
   the caller does not own is undefined as well (7.26.3.6p2). A
   fixed-schedule test locks a recursive mutex twice, unlocks once, and
@@ -1435,9 +1441,14 @@ history: the thread that last released it, or, for a byte never
 allocated, the thread whose allocator call first maps or carves it.
 Only the owner may write it silently, and **the hand-off is target
 bookkeeping, not a source acquire**: an allocation of the byte by any
-thread requires, on the target, that no thread's buffer holds a store
-to it when the allocation returns (as `spawn` requires of a new
-stack, 2.4), and otherwise is the environment's violation. On the
+thread requires, on the target, that **no other thread's** buffer
+holds a store to it when the allocation returns, and otherwise is the
+environment's violation. The allocating thread's own buffer is not
+constrained: its stores drain in order, so writes left from the old
+lifetime drain before the new initialisation (the same-thread reuse
+of 5.2), and the allocation's own stores, such as `calloc`'s zeroing,
+may still be buffered at the return (5.2) and drain before any later
+store of the thread. On the
 source the allocation acquires only what 7.22.3p2 gives, the release
 of the byte's last deallocation, if there was one; a first allocation
 acquires nothing, so the owner's preparation of fresh heap orders no
@@ -1447,7 +1458,9 @@ a new allocation after its initialisation. A fixed-schedule
 regression has an unrelated thread buffer a silent write to an
 unallocated byte that `calloc` on another thread then returns, and
 checks that the model rejects that environment unless the write has
-drained; another has one thread prepare fresh heap after a payload
+drained; another returns from `calloc` with its zeroing stores still
+buffered and checks that the return is allowed and the bytes read 0;
+another has one thread prepare fresh heap after a payload
 write and a relaxed flag store, and a reader that sees the flag
 allocate that heap for the first time and read the payload, which
 must still race. So a stack probe on any thread still
@@ -3572,7 +3585,15 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer) | `lock xaddq`/`lock addq` with the scaled operand (GCC 11.5.0 `-O2`, observed) | locked |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
-| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, **including an integer object with a floating operand**, and any operator on a `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop. The row is chosen by the computation type, not the object's type: with `_Atomic int x = -1`, `x += 0.5` computes `-0.5` in `double` and stores its conversion, `0`, where converting the operand first and using `xadd` would leave `-1`; GCC 11.5.0 `-O2` emits `cvtsi2sd`, `cvttsd2si` and a `lock cmpxchg` loop (observed), and a regression checks both the stored value and the expression's value, `0`. For a floating computation type **the proposed profile lowering** does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. GCC 11.5.0 at plain `-O2` does otherwise (observed: `stmxcsr`, `ldmxcsr` and a call to `__atomic_feraiseexcept` for `_Atomic double x; x += d;`), and emits the plain loop with `-fno-trapping-math`; the differential tests compile the GCC side with `-O2 -fno-trapping-math`, and the two lowerings agree on everything the profile observes. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
+| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, **including an integer object with a floating operand**, and any operator on a `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop. The row is chosen by the computation type, not the object's type: with `_Atomic int x = -1`, `x += 0.5` computes `-0.5` in `double` and stores its conversion, `0`, where converting the operand first and using `xadd` would leave `-1`; GCC 11.5.0 `-O2` emits `cvtsi2sd`, `cvttsd2si` and a `lock cmpxchg` loop (observed), and a regression checks both the stored value and the expression's value, `0`. The floating computations covered are those the sequential rules
+admit (`AtomicRMWOpIn`: `+ - * /` in `float` or `double`, with the
+conversions of the slice); **a complex computation is stuck in the
+source** (the atomics PR has no rule for it, so `x += 2.0 * I` on an
+`_Atomic double`, which the frontend emits as an `atomicRMW` with
+complex arithmetic, has no source step), and the compiler refuses it,
+as it refuses other operations the semantics leaves stuck; a test
+checks that refusal, for an `_Atomic double` and an `_Atomic _Complex
+double`. For a floating computation type **the proposed profile lowering** does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. GCC 11.5.0 at plain `-O2` does otherwise (observed: `stmxcsr`, `ldmxcsr` and a call to `__atomic_feraiseexcept` for `_Atomic double x; x += d;`), and emits the plain loop with `-fno-trapping-math`; the differential tests compile the GCC side with `-O2 -fno-trapping-math`, and the two lowerings agree on everything the profile observes. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
 | compare-exchange, strong or weak, any orders | `lock cmpxchg`; on failure, a plain store of the observed value to `expected` | locked; `expected` is not atomic |
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
 | fence `seq_cst` | `mfence` (the asm library); GCC 11 emits `lock or $0, (%rsp)` | both drain the buffer and are totally ordered |
@@ -3792,7 +3813,15 @@ simulation proof, not of a particular pass:
   threads must read 2, never 1 (7.17.3p11: a modification after the
   fence in S is later in the modification order than a store sequenced
   before it). The test fixes the schedule and checks that the machine
-  inserts B's store after A's entry, the bound `scF` gives.
+  inserts B's store after A's entry, the bound `scF` gives. A second
+  schedule uses **two fences and relaxed stores only**: A relaxed-stores
+  `x = 1` and does a `seq_cst` fence; B, after A's fence in S, does a
+  `seq_cst` fence and then a relaxed store `x = 2`, with nothing
+  publishing A's store to B in between. Only the fence-to-fence rule
+  of 7.17.3p11 places B's store after A's in the modification order,
+  so a final load must read 2; it checks that a relaxed store honours
+  the frontier its own thread's fence imported, which the store
+  buffering test does not.
 - **Litmus tests of the TSO model**: the SDM's own examples in its
   *Memory Ordering* section, each with its stated allowed and forbidden
   outcomes, checked by the same kind of enumeration (PR C5b).
@@ -3948,7 +3977,7 @@ each one costs, the recommendation, and where the document argues it.
   object is undefined, `atexit` handlers run without the last thread's
   TLS, the end of a lifetime counts as a conflicting access, and
   `libatomic` placements whose operations take mixed paths are
-  unsupported, a lock-free query whose argument has side effects
+  unsupported, a lock-free query whose argument has side effects or races
   is outside the fragment, and overlapping `val` and `ret` buffers of
   the generic exchange are undefined, `thrd_exit` and `pthread_exit` ending the
   thread's automatic objects before its TSS destructors, and a
