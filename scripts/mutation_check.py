@@ -6696,9 +6696,10 @@ MUTATIONS += [
 # with the quadratic specification (docs/design/MUTATIONS.md, *Issue 70*).
 MUTATIONS += [
     dict(id="i70-image-slow-calltarget",
-         what="imageProblems: our branches checked by the quadratic callTargetProblems, not callTargetProblemsFast",
+         what="imageProblemsFast (the driver's): our branches checked by the quadratic callTargetProblems, not callTargetProblemsFast",
          file=IMGCHECK,
-         hunks=[("exportProblems L ++ callTargetProblemsFast L ++", "exportProblems L ++ callTargetProblems L ++")],
+         hunks=[("    callTargetProblemsFast L ++ zeroPieceProblems L ++ dynamicProblemsWith",
+                 "    callTargetProblems L ++ zeroPieceProblems L ++ dynamicProblemsWith")],
          test=(IMGTESTS, "call_target_fast")),
 ]
 

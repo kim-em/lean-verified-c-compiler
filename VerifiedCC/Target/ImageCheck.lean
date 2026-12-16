@@ -964,7 +964,9 @@ def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Lab
 
 /-- `imageProblems` with the labels' addresses looked up in `m`
 (`labelMap L`, issue #116) by the boundary's, the exports' and the
-dynamic loader's checks, not laid out again for each symbol. -/
+dynamic loader's checks, instead of by `Linked.addr` for each symbol.
+Only the address lookup changes: the exports' check still lays the
+program out for each export whose address it finds (`fetchOk`). -/
 def imageProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (R : RawImage) (L : Linked)
     (start : Option Label) : List Problem :=
   boundaryProblemsWith (fun l => m[l]?) L R ++ segmentProblems f L ++ roSegmentProblems f L ++
@@ -973,7 +975,8 @@ def imageProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (R : RawImage
 
 theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) :
     imageProblemsFast (labelMap L) f R L start = imageProblems f R L start := by
-  simp only [imageProblemsFast, imageProblems, boundaryProblems, exportProblems, dynamicProblems, labelMap_get]
+  simp only [imageProblemsFast, imageProblems, boundaryProblems, exportProblems, dynamicProblems, labelMap_get,
+    callTargetProblemsFast_eq]
 
 /-- **The declared arities agree with the units' prototypes** (PR 21's
 third review): every foreign function of the interface (`Open.Iface.ext`,

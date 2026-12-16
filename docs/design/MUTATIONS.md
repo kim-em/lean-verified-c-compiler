@@ -3331,7 +3331,7 @@ for issue #95).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `i70-image-slow-calltarget` | Target/ImageCheck | imageProblems: the quadratic callTargetProblems | VerifiedCC/Target/ImageTests `call_target_fast` (the constants `imageProblems` uses) | not measured |
+| `i70-image-slow-calltarget` | Target/ImageCheck | imageProblemsFast (the driver's, since issue 116): the quadratic callTargetProblems | VerifiedCC/Target/ImageTests `call_target_fast` (the constants `imageProblems` and `imageProblemsFast` use) | not measured |
 
 ## Issue 95 (Codex on PR #93)
 
@@ -3420,10 +3420,21 @@ and `modelFast_eq` hold. `imageProblemsFast` runs
 `boundaryProblemsWith`, `exportProblemsWith` and `dynamicProblemsWith`,
 which the specifications are at `Linked.addr`, at the labels' map that
 `checkFile` already builds (`labelMap_get`), so `imageProblemsFast_eq`
-holds. Changes to what these compute break those proofs, so the
+holds. The equality proofs catch a disagreement between a fast path and
+its specification; a change to what both compute alike, in a body they
+share (`modelWith`, or the `...With` checks: dropping the relocation
+check from `dynamicProblemsWith`, say), changes both sides and leaves the
+proofs valid, so the regression tests of the checks (the `dyn_*`,
+`model_*` and boundary tests) protect the behaviour they share. The
 mutations below change only the cost; `image_fast_sort` checks the
 constants `checkFile`, `modelFast`, `foreignPiecesFast` and
-`imageProblemsFast` use, and that `checkFile` builds one `labelMap`.
+`imageProblemsFast` use, that `checkFile` builds one `labelMap`, and
+that the shared bodies use only their callbacks (no `foreignPieces`,
+`Link.sortBy` or `Linked.addr`), which no equality proof can see.
+`i70-image-slow-calltarget` now changes `imageProblemsFast`, the path
+the driver runs; `imageProblemsFast_eq` rewrites both sides by
+`callTargetProblemsFast_eq`, so the mutant reaches `call_target_fast`
+(Codex round 1 on PR #137).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

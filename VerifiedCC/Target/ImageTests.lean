@@ -81,8 +81,8 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   out only when the relocation section is that section's, and the ELF
   type of the link model's winner where a losing weak label shares its
   address.
-* `call_target_fast` (issue #70): `imageProblems` checks our branches in
-  one pass (`callTargetProblemsFast`), which agrees with
+* `call_target_fast` (issue #70): `imageProblems` and the driver's
+  `imageProblemsFast` check our branches in one pass (`callTargetProblemsFast`), which agrees with
   `callTargetProblems` on the fixtures and reports exactly the two bad
   calls of a program of 20000 functions, and of a program of none;
 * `check_fast` (issue #94): `checkFile` runs the one-pass image check,
@@ -95,7 +95,11 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
 * `layout_tail` (issue #109): the fast checks lay the program out
   without stack growth (200000 labels), the symbols' check with hash maps
   agrees with `LinkCheck.symErrors`, and a relocation at either end of
-  our pieces is judged alike by both relocation checks.
+  our pieces is judged alike by both relocation checks;
+* `image_fast_sort` (issue #116): `checkFile` builds the model with the
+  merge sort and runs the boundary, export and dynamic checks with the
+  labels' map, through bodies that use only their callbacks, and the
+  merge sort agrees with `Link.sortBy` on equal keys.
 -/
 
 namespace VerifiedCC.Target.ImageTests
@@ -791,9 +795,10 @@ at each address), not with the quadratic `callTargetProblems`
 functions it reports exactly the two bad calls. -/
 theorem call_target_fast : True := by
   run_tac do
-    let some v := (← Lean.getConstInfo ``imageProblems).value? | Lean.throwError "no value"
-    expectEq (v.getUsedConstants.contains ``callTargetProblemsFast, v.getUsedConstants.contains ``callTargetProblems)
-      (true, false)
+    for n in [``imageProblems, ``imageProblemsFast] do
+      let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
+      expectEq (n, v.getUsedConstants.contains ``callTargetProblemsFast, v.getUsedConstants.contains ``callTargetProblems)
+        (n, true, false)
   run_tac expectEq (callTargetProblemsFast fixtureL) (callTargetProblems fixtureL)
   run_tac expectEq (callTargetProblemsFast { fixtureL with externs := [] }) (callTargetProblems { fixtureL with externs := [] })
   run_tac expectEq (callTargetProblemsFast dataHelperL) (callTargetProblems dataHelperL)
@@ -1063,6 +1068,13 @@ theorem image_fast_sort : True := by
     let some v := (← Lean.getConstInfo ``imageProblemsFast).value? | Lean.throwError "no value"
     expectEq ([``Linked.addr, ``boundaryProblems, ``exportProblems, ``dynamicProblems].map v.getUsedConstants.contains)
       [false, false, false, false]
+    -- The shared bodies use only their callbacks: neither the insertion sort
+    -- nor the specification's foreign pieces in `modelWith`, and no
+    -- `Linked.addr` in the address-parametrised checks.
+    for n in [``modelWith, ``boundaryProblemsWith, ``exportProblemsWith, ``dynamicProblemsWith] do
+      let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
+      expectEq (n, [``foreignPieces, ``Link.sortBy, ``Linked.addr].map v.getUsedConstants.contains)
+        (n, [false, false, false])
   run_tac do
     let l : List (String × Nat) := [("a", 3), ("b", 1), ("c", 3), ("d", 0), ("e", 1)]
     expectEq (sortByFast (·.2) l) (Link.sortBy (·.2) l)
