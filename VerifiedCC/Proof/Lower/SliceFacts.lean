@@ -284,7 +284,7 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     obtain ⟨t, ht, hst⟩ := func_param hf hp
     rw [styOf?_slice hτ] at hst; cases hst
     exact ⟨τ, _, ht, hτ, hinc, hal, rfl⟩
-  refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_, ?_⟩
+  refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
@@ -322,11 +322,6 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
       obtain ⟨dd, hdd, hsz, hdal, hw⟩ := func_slotDecl hf hv
       exact ⟨dd, hdd, hsz, hdal, by rw [hw]; rfl⟩
   · exact fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
-  · intro p hp
-    obtain ⟨τ, hτ, -, -⟩ := hs.params p hp
-    obtain ⟨t, qs, w, hq, -, ht⟩ := slice_ty hτ
-    rw [hq]
-    rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> rfl
 
 /-- **A lowered function's result type.** -/
 theorem retTyR_of {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) (hr : retFnPtr f.ret = false) :

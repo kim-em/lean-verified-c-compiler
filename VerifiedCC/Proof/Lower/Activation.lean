@@ -120,6 +120,15 @@ theorem initialise_store {m : C.Mem} {c al p v b off m'} (h : m.Initialise c al 
   cases h with
   | mk hr hb he => exact .mk hr hb (hw _ hb) he
 
+/-- A parameter whose access is a slot's chunk is not of a floating
+type: the IR has no floating chunk. -/
+theorem access_not_flt {T : Target} {q : QualType} {fk : FloatKind} {t : Sty} {al : Nat}
+    (hq : q.ty = .float fk) (h : C.accessOf T q = some (Cfg.chunkOf t, al)) : False := by
+  unfold C.accessOf at h
+  rw [hq] at h
+  cases hf : C.fltFmt T fk <;> cases ha : C.alignOf T (.float fk) <;> cases t <;>
+    simp_all [C.chunkOf, Cfg.chunkOf]
+
 /-- **Entry, from the lowered binding.** -/
 theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)} {vs : List C.Val} {σ σ' : Slots} {a : C.Act}
@@ -173,6 +182,14 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
         rw [hev] at hin
         obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align (.object d.writable)).2) hps hvs
         exact ⟨σ', .cons hd hpl hin h'⟩
+  | consFlt _ hacc _ _ hty =>
+    intro lps σ hp _
+    cases hp with
+    | cons hp _ =>
+      obtain ⟨-, -, d, -, -, -, hacc', -⟩ := hp
+      rw [hacc] at hacc'
+      cases hacc'
+      exact (access_not_flt hty hacc).elim
 
 /-- The parameters of a definition bound as its lowering binds them, and
 its objects described by the slot declarations: what `actR_entry`
