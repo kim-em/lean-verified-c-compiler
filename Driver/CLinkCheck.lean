@@ -199,13 +199,17 @@ union (an unnamed bit-field), with `es` its unit's enumerated types: its
 layout, which `C.memberMatch` compares, its qualifiers and its type
 (`unsigned long` and `unsigned long long` share a layout and are not
 compatible; of an enumerated type, its tag, which compatible ones share,
+or for one without a tag its constants, which compatible ones share too,
 the tables' indices being the units' own). It starts with `#`. -/
 def scalarKey (es : Array EnumInfo) (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
   let kind := match m.type.ty with
-    | .enum i => "enum " ++ (match es[i]? with | some e => reprStr e.tag | none => "")
+    | .enum i => "enum " ++ (match es[i]? with
+      | some { tag := some t, .. } => t
+      | some e => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1))
+      | none => "")
     | t => reprStr t
   s!"#{m.offset}:{m.align}:{bf}:{kind}:{qualKey m.type}"
 
@@ -244,16 +248,30 @@ def canonKey (cs : Array Composite) (es : Array EnumInfo) :
         pure k
 
 /-- A unit's tables, with the canonical key of each composite entry
-(`canonKey`), built once for a link check. -/
+(`canonKey`), built when first asked for (only a union whose members are
+not written alike asks) and then kept for the whole link check
+(`keyCache`). -/
 structure UnitKeys where
   cs : Array Composite
   es : Array EnumInfo
-  tab : Array String
+  tab : Thunk (Array String)
+
+instance : Inhabited UnitKeys := ⟨{ cs := #[], es := #[], tab := Thunk.pure #[] }⟩
 
 /-- The tables `cs` and `es`, with their keys. -/
 def UnitKeys.of (cs : Array Composite) (es : Array EnumInfo) : UnitKeys :=
-  let memo := (List.range cs.size).foldl (fun memo i => ((canonKey cs es cs.size i).run memo).2) ∅
-  { cs, es, tab := (Array.range cs.size).map fun i => memo.getD i "" }
+  { cs, es, tab := Thunk.mk fun _ =>
+      let memo := (List.range cs.size).foldl (fun memo i => ((canonKey cs es cs.size i).run memo).2) ∅
+      (Array.range cs.size).map fun i => memo.getD i "" }
+
+/-- The keys of each unit of `L`, for one link check. -/
+def keyCache (L : Linked) : Array UnitKeys :=
+  (Array.range L.units.length).map fun u => UnitKeys.of (L.comps u) (L.enums u)
+
+/-- Unit `u`'s tables, with the keys of `KC` (the tables themselves read
+from `L`, so that the check is sound whatever `KC` holds). -/
+def unitKeys (KC : Array UnitKeys) (L : Linked) (u : Nat) : UnitKeys :=
+  { (KC.getD u default) with cs := L.comps u, es := L.enums u }
 
 /-- The key of an unnamed member: of one of structure or union type, its
 shape and canonical key (`shapeKey`, `canonKey`); of another, its
@@ -267,7 +285,7 @@ enumerated types of one tag (declared in different scopes). -/
 def unnamedKey (K : UnitKeys) (m : Member) : String :=
   match m.type.ty with
   | .composite j =>
-    (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ K.tab.getD j "" ++ "}"
+    (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++ K.tab.get.getD j "" ++ "}"
   | _ => scalarKey K.es m
 
 /-- The key a member of a union is sorted by: its name, or for an
@@ -525,25 +543,27 @@ unions paired in order, which costs nothing for unions declared alike;
 failing that, and only if some union has unnamed members to pair
 otherwise, with them paired by key (`memberPairs`), pruned, for unions
 whose anonymous members are reordered. -/
-def compatB (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat)) (P : (Nat → Nat → Bool) → Bool) : Bool :=
-  let K₁ := UnitKeys.of (L.comps u₁) (L.enums u₁)
-  let K₂ := UnitKeys.of (L.comps u₂) (L.enums u₂)
+def compatB (KC : Array UnitKeys) (L : Linked) (u₁ u₂ : Nat) (init : List (Nat × Nat))
+    (P : (Nat → Nat → Bool) → Bool) : Bool :=
+  let K₁ := unitKeys KC L u₁
+  let K₂ := unitKeys KC L u₂
   compatBWith L u₁ u₂ K₁ K₂ false init P ||
     (candidate K₁ K₂ true init != candidate K₁ K₂ false init &&
       compatBWith L u₁ u₂ K₁ K₂ true init P)
 
-theorem compatB_sound {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)} {P : (Nat → Nat → Bool) → Bool}
-    (h : compatB L u₁ u₂ init P = true) : L.CompatBy u₁ u₂ P := by
+theorem compatB_sound {KC : Array UnitKeys} {L : Linked} {u₁ u₂ : Nat} {init : List (Nat × Nat)}
+    {P : (Nat → Nat → Bool) → Bool} (h : compatB KC L u₁ u₂ init P = true) : L.CompatBy u₁ u₂ P := by
   simp only [compatB, Bool.or_eq_true, Bool.and_eq_true] at h
   rcases h with h | ⟨-, h⟩
   · exact compatBWith_sound rfl rfl h
   · exact compatBWith_sound rfl rfl h
 
 /-- `C.Linked.CompatTy`, decided (soundly). -/
-def compatTyB (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Bool :=
-  compatB L u₁ u₂ (tyPairs t₁ t₂) (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
+def compatTyB (KC : Array UnitKeys) (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Bool :=
+  compatB KC L u₁ u₂ (tyPairs t₁ t₂) (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
 
-theorem compatTyB_sound {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType} (h : compatTyB L u₁ u₂ t₁ t₂ = true) :
+theorem compatTyB_sound {KC : Array UnitKeys} {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
+    (h : compatTyB KC L u₁ u₂ t₁ t₂ = true) :
     L.CompatTy u₁ u₂ t₁ t₂ :=
   compatB_sound h
 
@@ -619,17 +639,17 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly). -/
-def symOK (L : Linked) (s : Sym) : Bool :=
+def symOK (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
-    decide (d.2.type.quals = d'.2.type.quals) && compatTyB L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
+    decide (d.2.type.quals = d'.2.type.quals) && compatTyB KC L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
   (L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
-    compatTyB L d.1 d'.1 (.function d.2.type) (.function d'.2.type)) &&
+    compatTyB KC L d.1 d'.1 (.function d.2.type) (.function d'.2.type)) &&
   (L.funDefs s).all (fun d => !(d.2.2.knr || !d.2.1.type.prototyped) ||
     (L.funDecls s).all fun d' => !d'.2.type.prototyped ||
       (!d'.2.type.variadic &&
-        compatB L d'.1 d.1 (paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+        compatB KC L d'.1 d.1 (paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
           (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) &&
         d.2.2.params.all (fun p => !p.incoming.ty.isAtomic))) &&
   (s.unit.isNone || (L.objDefs s).length + (L.funDefs s).length == 1) &&
@@ -652,9 +672,10 @@ as a union's correspondence is found greedily (`membersCorrB`).
 refuses, as the intake does, enumerated, complex and atomic members of
 structures and unions a linked symbol's declarations reach. -/
 def wfCore (L : Linked) : Bool :=
-  L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK L)
+  let KC := keyCache L
+  L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L)
 
-theorem symOK_sound {L : Linked} {s : Sym} (h : symOK L s = true) :
+theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L s = true) :
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
     (L.objDecls s = [] ∨ L.funDecls s = []) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
@@ -817,7 +838,9 @@ declarations do not agree (`symOK`). -/
 def coreProblem (L : Linked) : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some s!"a unit was not elaborated for {L.target.name}"
-  else match L.syms.find? (!symOK L ·) with
+  else
+    let KC := keyCache L
+    match L.syms.find? (!symOK KC L ·) with
     | some s => some s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none => some "C.Linked.WF fails"
 
@@ -841,7 +864,9 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
   unfold coreProblem
   split
   · simp
-  · split <;> simp
+  · intro h
+    simp only at h
+    split at h <;> simp at h
 
 theorem problem_eq_none (progs : List Program) :
     problem progs = none ↔ wfCheck { target := Target.x86_64_linux, units := progs } = true := by

@@ -1852,6 +1852,10 @@ def compatDeepAnon (a b c d : Nat) (rest : String) : String :=
 `enum t₁` and of `enum t₂`. -/
 def compatEnumBf (t₁ t₂ : String) (rest : String) : String :=
   s!"enum E \{ E0 }; enum F \{ F0 }; union u \{ int a; struct \{ enum {t₁} : 3; }; struct \{ enum {t₂} : 3; }; }; union u *get(void)" ++ rest
+/-- Anonymous structures (GNU C) holding an unnamed 3-bit field of an
+enumerated type without a tag, of constant `c₁` and of `c₂`. -/
+def compatAnonEnumBf (c₁ c₂ : String) (rest : String) : String :=
+  s!"union u \{ int a; struct \{ enum \{ {c₁} } : 3; }; struct \{ enum \{ {c₂} } : 3; }; }; union u *get(void)" ++ rest
 def compatCx1 : String := "double _Complex *get(void); int main(void) { return get() != 0; }"
 def compatVla1 : String := "int f(int n, int (*a)[3]); int main(void) { int x[2][3] = {{0}}; return f(3, x); }"
 /-- A union whose members point to two structures and to itself. -/
@@ -1939,6 +1943,11 @@ theorem link_compat_c17 : True := by
     compatEnumBf "F" "E" " { return 0; }"]) (some (true, false))
   run_tac expectEq (wfLinks? [compatEnumBf "E" "F" "; int main(void) { return get() != 0; }",
     compatEnumBf "F" "F" " { return 0; }"]) (some (false, false))
+  -- Without tags: told apart by their constants.
+  run_tac expectEq (wfLinks? [compatAnonEnumBf "A0" "B0" "; int main(void) { return get() != 0; }",
+    compatAnonEnumBf "B0" "A0" " { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? [compatAnonEnumBf "A0" "B0" "; int main(void) { return get() != 0; }",
+    compatAnonEnumBf "B0" "B1" " { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(x) short x; { return x; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatCx1, "double _Complex *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatCx1, "float _Complex *get(void) { return 0; }"]) (some (false, false))
@@ -1946,6 +1955,11 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [compatAtomic1, "_Atomic long *get(void) { return 0; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [compatAtomicS1, compatAtomicS2 "int"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatAtomicS1, compatAtomicS2 "long"]) (some (false, false))
+  -- `_Atomic struct S` formed before `struct S` is complete in one unit,
+  -- after in the other: the recorded size and alignment of the atomic
+  -- type differ, and take no part (6.2.5p27).
+  run_tac expectEq (wfLinks? ["struct S; _Atomic struct S *get(void); struct S { int a, b; }; int main(void) { return get() != 0; }",
+    "struct S { int a, b; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, true))
   -- The member-type guard refuses an atomic or complex member of a
   -- structure that an unused declaration reaches, its symbol contributed by
   -- another unit; the types themselves link.

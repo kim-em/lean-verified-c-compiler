@@ -4051,8 +4051,9 @@ matches). Two unnamed members of one union with one key make no name
 accessible and are alike down to their bit-fields, so the greedy choice
 loses nothing; it can miss a correspondence only where the key cannot
 tell unnamed bit-fields of two enumerated types apart (it records an
-enumerated type by its tag, the tables' indices being the units' own, so
-two of one tag declared in different scopes look alike): such units are
+enumerated type by its tag, or without one by its constants, the
+tables' indices being the units' own, so two of one tag declared in
+different scopes look alike): such units are
 refused, the check being
 sound, not complete. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
