@@ -2873,11 +2873,11 @@ not look at other declarations).
 | `la-inline-proto` | C/LinkAttrs | ResolveOK.inlineProto: an inline-only definition may have no prototype | C/SemTestsLinkAttrs `inline_knr_refused` | not measured |
 | `la-inline-owned-typed` | C/LinkAttrs | InlineRefsOK: an inline definition's static may refer to an internal identifier in its typed initialiser | C/SemTestsLinkAttrs `inline_owned_typed_refused` | not measured |
 | `la-no-bounds` | C/LinkAttrs | ResolveOK.noBounds: the units may refer to their sections' __start_/__stop_ bounds | C/SemTestsLinkAttrs `section_bounds_refused` | not measured |
-| `la-vis-def` | C/LinkAttrs | ResolveOK.visDef: a hidden reference may be to a symbol no unit defines | C/SemTestsLinkAttrs `hidden_undefined_refused` | not measured |
+| `la-vis-def` | C/LinkAttrs | Linked.visOK: a hidden reference may be to a symbol no unit defines | C/SemTestsLinkAttrs `hidden_undefined_refused` | not measured |
 | `la-inline-knr` | C/LinkAttrs | ResolveOK.inlineProto: an inline-only definition may have a K&R body | C/SemTestsLinkAttrs `inline_knr_refused` | not measured |
 | `la-typed-refs` | C/LinkAttrs | ResolveOK.weakRefs: a strong reference kept only by a typed initialiser may stay undefined | C/SemTestsLinkAttrs `typed_ref_undef_refused` | not measured |
-| `la-typed-bounds` | C/LinkAttrs | ResolveOK.noBounds: a typed initialiser may refer to a section's bounds | C/SemTestsLinkAttrs `typed_bounds_refused` | not measured |
-| `la-vis-ext` | C/LinkAttrs | ResolveOK.visDef: a hidden internal definition needs an external definition | C/SemTestsLinkAttrs `hidden_static_ok` | not measured |
+| `la-typed-bounds` | C/LinkAttrs | Linked.boundsFree: a typed initialiser may refer to a section's bounds | C/SemTestsLinkAttrs `typed_bounds_refused` | not measured |
+| `la-vis-ext` | C/LinkAttrs | Linked.visOK: a hidden internal definition needs an external definition | C/SemTestsLinkAttrs `hidden_static_used_ok` | not measured |
 | `la-section-kinds` | C/LinkAttrs | ResolveOK.sectionKinds: one section of a unit may hold code and data | C/SemTestsLinkAttrs `section_conflict_refused` | not measured |
 | `la-inline-main` | C/LinkAttrs | Linked.noInlineMain: main may be inline | C/SemTestsLinkAttrs `inline_main_refused` | not measured |
 | `la-null-deref-addr` | C/LinkAttrs | nullArr: *&xs of an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_deref_addr_null` | not measured |
@@ -2952,6 +2952,10 @@ not look at other declarations).
 | `la-lit-init` | C/LinkAttrs | litInit: every initialiser expression counts as one that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
 | `la-live-used` | C/LinkAttrs | liveUsedSyms: the uses of a pack-using inline-only body count | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
 | `la-copy-pack` | C/LinkAttrs | Linked.resolveUnit: a pack-using inline-only definition gets a copy | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
+| `la-lit-ptr` | C/LinkAttrs | litConst: a literal converted to a pointer type counts as an initialiser that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
+| `la-lit-null` | C/LinkAttrs | litConst: a null pointer constant in a dropped initialiser is refused | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
+| `la-bounds-live` | C/LinkAttrs | Linked.boundsFree: a section bound read only by an unused inline-only body is a reference | C/SemTestsLinkAttrs `pack_bounds_not_live` | not measured |
+| `la-vis-used` | C/LinkAttrs | Linked.visOK: an unused hidden declaration binds another unit's reference | C/SemTestsLinkAttrs `hidden_unused_ok` | not measured |
 | `la-lit-conv` | C/LinkAttrs | litInit: a converted address counts as an initialiser that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
 | `la-ld-env-anydef` | C/LinkAttrs | ResolveOK.ldEnv: a PROVIDE name a unit defines may not be left undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
 | `la-used-ext-live` | C/LinkAttrs | Linked.usedExt: the uses of a pack-using inline-only body count | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |

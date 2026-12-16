@@ -522,11 +522,20 @@ relocation for a `missing` such a body calls). -/
 def liveUsedSyms (P : Program) : List String :=
   usedSyms { P with functions := ⟨P.functions.toList.filter fun f => !(f.definition == .inlineOnly && usesVaPack f)⟩ }
 
-/-- A literal, possibly converted (the conversion of an integer constant
-expression is a constant in range, C17 6.6p4). -/
+/-- The type is a pointer type. -/
+def ptrQT : QualType → Bool
+  | .mk (.pointer _) _ _ => true
+  | _ => false
+
+/-- A literal, possibly converted to a type that is not a pointer type (the
+conversion of an integer constant expression is a constant in range, C17
+6.6p4), or to a pointer type as a null pointer constant (`nullToPointer`):
+a conversion to a pointer type may be undefined, 6.3.2.3p7
+(`(int *)(char *)1`, misaligned). -/
 def litConst : Ast.Expr → Bool
   | .mk (.intConst _) _ _ _ | .mk (.floatConst _) _ _ _ | .mk (.complexConst ..) _ _ _ => true
-  | .mk (.conv _ e _ _) _ _ _ => litConst e
+  | .mk (.conv .nullToPointer e _ _) _ _ _ => litConst e
+  | .mk (.conv _ e _ _) t _ _ => !ptrQT t && litConst e
   | _ => false
 
 /-- An initialiser expression with no operation that may be undefined: a
@@ -678,6 +687,11 @@ the ordinary definition is the symbol, a unit's or the environment's,
 `LinkEnv.overrides`). -/
 def Linked.boundRef (LE : LinkEnv) (L : Linked) (P : Program) (s : String) : Bool :=
   declLinkage P s == some .external && !L.anyDef s && !LE.overrides s && L.units.any fun Q => (boundSyms Q).contains s
+
+/-- Unit `P` refers to no section bound (`Linked.boundRef`), counting the
+uses GCC emits (`liveUsedSyms`) and its typed initialisers. -/
+def Linked.boundsFree (LE : LinkEnv) (L : Linked) (P : Program) : Bool :=
+  (liveUsedSyms P ++ typedRefs P).all fun s => !L.boundRef LE P s
 
 mutual
 /-- The templates of the `asm` statements in an expression (inside a
@@ -925,6 +939,15 @@ def Linked.ldRefOK (L : Linked) (LE : LinkEnv) (s : String) : Bool :=
     L.anyDef s || LE.overrides s || L.units.any fun Q => (boundSyms Q).contains s
   else true
 
+/-- Every external symbol unit `u` (`P`) gives a visibility other than
+the default, and itself refers to (`liveUsedSyms`, its typed
+initialisers), is defined by a unit (`ResolveOK.visDef`). -/
+def Linked.visOK (L : Linked) (u : Nat) (P : Program) : Bool :=
+  P.globals.toList.all (fun g => L.inertObj u P g || !nonDefaultVis g.attrs || g.linkage != .external ||
+    !(liveUsedSyms P ++ typedRefs P).contains g.symbol || L.anyDef g.symbol) &&
+  P.functions.toList.all (fun f => L.inertFun u P f || !nonDefaultVis f.attrs || f.linkage != .external ||
+    !(liveUsedSyms P ++ typedRefs P).contains f.symbol || L.anyDef f.symbol)
+
 /-- What resolution requires of the units, the environment and the
 choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
 *Refusals*). Units that fail it have no semantics. -/
@@ -995,7 +1018,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- No reference to the bounds the linker makes for a section of the
   units (`__start_S`, `__stop_S`), whose addresses the semantics does
   not place. -/
-  noBounds : ∀ P ∈ L.units, ∀ s ∈ usedSyms P ++ typedRefs P, L.boundRef LE P s = false
+  noBounds : ∀ P ∈ L.units, L.boundsFree LE P = true
   /-- Units with a non-empty assembler template (`asmTemplates`,
   file-scope or in a body) have nothing to resolve (`Linked.plain`): an
   `asm` block's text reaches the assembler, which may change a symbol's
@@ -1009,12 +1032,11 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
   component defines the symbol (an object file or a shared library),
-  which `LinkEnv` does not say. -/
-  visDef : ∀ (u : Nat) P, L.units[u]? = some P →
-    (∀ g ∈ P.globals.toList, L.inertObj u P g = false → nonDefaultVis g.attrs = true → g.linkage = .external →
-      L.anyDef g.symbol = true) ∧
-    (∀ f ∈ P.functions.toList, L.inertFun u P f = false → nonDefaultVis f.attrs = true → f.linkage = .external →
-      L.anyDef f.symbol = true)
+  which `LinkEnv` does not say. Only a reference of the unit with the
+  visibility counts: GCC emits no symbol for a hidden declaration its
+  unit does not use, so another unit's default-visibility reference may
+  bind to a shared library's definition. -/
+  visDef : ∀ (u : Nat) P, L.units[u]? = some P → L.visOK u P = true
   /-- An external thread-local symbol that the link refers to (in any
   unit, as its external identifier, `Linked.typedRefExt`: its other
   declarations, used or not, are removed with it) is
@@ -1342,15 +1364,21 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro u P hP f hf' t ht; rw [hfa P (hu u P hP) f hf'] at ht; cases ht
   · intro s hs; exact absurd hs Bool.false_ne_true
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
-  · intro P _ s _
+  · intro P _
+    unfold Linked.boundsFree; rw [List.all_eq_true]; intro s _
     have hb : L.units.any (fun Q => (boundSyms Q).contains s) = false := by
       rw [List.any_eq_false]; intro Q hQ; simp [boundSyms, sectionNames, hsu Q hQ]
-    simp only [Linked.boundRef, hb, Bool.and_false]
+    simp only [Linked.boundRef, hb, Bool.and_false, Bool.not_false]
   · first | (intro _; exact h0) | trivial
   · intro u P hP
-    refine ⟨fun g hg' hi hv => ?_, fun f hf' hi hv => ?_⟩
-    · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)
-    · rw [hfi u P hP f hf' hi] at hv; exact absurd hv (by decide)
+    unfold Linked.visOK; rw [Bool.and_eq_true, List.all_eq_true, List.all_eq_true]
+    refine ⟨fun g hg' => ?_, fun f hf' => ?_⟩
+    · cases hi : L.inertObj u P g
+      · rw [hgi u P hP g hg' hi]; simp [nonDefaultVis]
+      · simp
+    · cases hi : L.inertFun u P f
+      · rw [hfi u P hP f hf' hi]; simp [nonDefaultVis]
+      · simp
   · intro P _ g _ _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro P hP
     refine ⟨fun g hg' t ht => ?_, fun f hf' t ht => ?_⟩

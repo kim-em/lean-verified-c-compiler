@@ -56,7 +56,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
   `typed_dropped_refused`, `main_overridden_no_closed_start`, `weak_tls_refused`,
@@ -95,6 +95,20 @@ theorem funAliasDef_false {L : Linked}
     obtain ⟨P, hP, f, hf', -, ha⟩ := hc <;>
     have := h P hP f hf' <;>
     cases e : f.attrs.aliasOf <;> simp_all
+
+/-- A unit whose symbols of a non-default visibility the link defines
+meets `Linked.visOK`, whatever its index. -/
+theorem visOK_of {L : Linked} {u : Nat} {P : Program}
+    (hg : P.globals.toList.all (fun g => !nonDefaultVis g.attrs || L.anyDef g.symbol) = true)
+    (hf : P.functions.toList.all (fun f => !nonDefaultVis f.attrs || L.anyDef f.symbol) = true) :
+    L.visOK u P = true := by
+  simp only [Linked.visOK, Bool.and_eq_true, List.all_eq_true] at hg hf ⊢
+  exact ⟨fun g h => by
+      have := hg g h; revert this
+      cases nonDefaultVis g.attrs <;> cases L.anyDef g.symbol <;> simp,
+    fun f h => by
+      have := hf f h; revert this
+      cases nonDefaultVis f.attrs <;> cases L.anyDef f.symbol <;> simp⟩
 
 def weakA : SymbolAttrs := { weak := true }
 
@@ -314,7 +328,7 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
-  · rintro ⟨p, vs, fps, b, blk, sym, t, knr, hv, hn, -⟩
+  · rintro ⟨p, vs, fps, b, blk, sym, -, t, knr, hv, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
@@ -1171,9 +1185,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · first | (intro h; exact absurd h (by decide)) | trivial
-  · intro u P hP
-    refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ hv => ?_⟩
-    rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hv (by decide)
+  · intro u P hP; rcases mix_unit' hP with rfl | rfl <;> exact visOK_of (by decide) (by decide)
   · intro P hP g hg _ _ _; exact (mix_glob (mix_unit hP) hg).elim
   · intro P hP
     exact ⟨fun g hg => (mix_glob (mix_unit hP) hg).elim, fun f hf t ht => by
@@ -1465,7 +1477,7 @@ def LBounds : Linked :=
 is refused: the semantics does not place the section's contents. -/
 theorem section_bounds_refused : ¬ ∃ ch, LBounds.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide)) (by decide)
+  exact absurd (h.noBounds _ List.mem_cons_self) (by decide)
 
 /-- A hidden reference to a symbol no unit defines is refused: whether it
 binds to the environment's definition depends on which component has it. -/
@@ -1473,7 +1485,7 @@ theorem hidden_undefined_refused :
     ¬ ∃ ch, (LOf [unitOf #[{ gv "w" .external .declaration with attrs := { weak := true, visibility := some .hidden } }]
       #[useW]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd ((h.visDef 0 _ rfl).1 _ List.mem_cons_self (by decide) rfl) (by decide)
+  exact absurd (h.visDef 0 _ rfl) (by decide)
 
 /-- GCC ignores the visibility of an internal symbol: a hidden `static`
 definition needs no external definition (the units meet the
@@ -1515,8 +1527,16 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; obtain rfl := hidden_unit hP; decide
   · first | (intro h; exact absurd h (by decide)) | trivial
-  · intro u P hP
-    exact ⟨fun g h _ _ hl => (by obtain rfl := hg (hu hP) h; cases hl), fun f h => (hf (hu hP) h).elim⟩
+  · intro u P hP; obtain rfl := hidden_unit (hu hP)
+    simp only [Linked.visOK, Bool.and_eq_true, List.all_eq_true]
+    refine ⟨fun g h => ?_, fun f h => (hf (hu hP) h).elim⟩
+    obtain rfl := hg (hu hP) h
+    have e1 : (xHidden.linkage != .external) = true := by decide
+    have e2 : (!(liveUsedSyms (unitOf #[xHidden] #[]) ++ typedRefs (unitOf #[xHidden] #[])).contains
+      xHidden.symbol) = true := by decide
+    first
+      | simp only [e1, Bool.or_true, Bool.true_or]
+      | simp only [e2, Bool.or_true, Bool.true_or]
   · intro P hP g h _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro P hP
     exact ⟨fun g hg' t ht => (by obtain rfl := hg hP hg'; cases ht), fun f h => (hf hP h).elim⟩
@@ -1584,7 +1604,7 @@ def LTypedBounds : Linked :=
 /-- The same for a section's bounds (`_Bool b = __start_my_sec;`). -/
 theorem typed_bounds_refused : ¬ ∃ ch, LTypedBounds.ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.noBounds _ List.mem_cons_self "__start_my_sec" (by decide)) (by decide)
+  exact absurd (h.noBounds _ List.mem_cons_self) (by decide)
 
 def noopA : SymbolAttrs := { sectionName := some "my_sec", used := true, visibility := some .hidden }
 
@@ -1633,9 +1653,7 @@ theorem noop_attrs_dropped :
   · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
   · intro P hP; obtain rfl := noop_unit hP; decide
   · first | (intro h; exact absurd h (by decide)) | trivial
-  · intro u P hP; obtain rfl := noop_unit' hP
-    exact ⟨fun g hg _ => by obtain rfl := noop_glob hg; decide,
-      fun f hf _ hv => by obtain rfl := noop_fun hf; exact absurd hv (by decide)⟩
+  · intro u P hP; obtain rfl := noop_unit' hP; exact visOK_of (by decide) (by decide)
   · intro P hP g hg _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro P hP; obtain rfl := noop_unit hP
     exact ⟨fun g hg t ht => (by obtain rfl := noop_glob hg; cases ht),
@@ -2066,13 +2084,17 @@ definition and with it `InitExprsOK`'s check of `a + 3`, which C17 makes
 undefined whichever definition prevails. A literal and an address are
 such initialisers; `a + 3` is not, nor is `(int *)&base`, whose
 conversion is undefined for a `char base` not aligned for `int`
-(6.3.2.3p7). -/
+(6.3.2.3p7), nor `(int *)(char *)1`, misaligned; a null pointer constant
+is. -/
 theorem dropped_init_refused :
     (¬ ∃ ch, LDroppedInit.ResolveOK LinkEnv.plain ch) ∧
       litInit (ex (.intConst 1)) = true ∧ litInit (ex (.addrOf (ex (.var (.global "a"))))) = true ∧
       litInit aPlus3 = false ∧
-      litInit (ex (.conv .pointerToPointer (ex (.addrOf (ex (.var (.global "base"))))) false false)) = false := by
-  refine ⟨?_, by decide, by decide, by decide, by decide⟩
+      litInit (ex (.conv .pointerToPointer (ex (.addrOf (ex (.var (.global "base"))))) false false)) = false ∧
+      litInit (.mk (.conv .cast (.mk (.conv .cast (ex (.intConst 1)) false false) (.mk (.pointer SemTestsMainArgv.charTy) {} none) .rvalue
+        default) false false) ptrTy .rvalue default) = false ∧
+      litInit (.mk (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy .rvalue default) = true := by
+  refine ⟨?_, by decide, by decide, by decide, by decide, by decide, by decide⟩
   rintro ⟨ch, h⟩
   exact absurd (h.droppedInit 0 _ rfl _ (List.mem_cons_of_mem _ List.mem_cons_self) (by decide) (by decide) _ rfl
     aPlus3 (by simp [staticScalars])) (by decide)
@@ -2092,6 +2114,51 @@ theorem pack_refs_not_live :
     "missing" ∈ usedSyms (unitOf #[] #[sqPackMissing]) ∧ "missing" ∉ liveUsedSyms (unitOf #[] #[sqPackMissing]) ∧
       ((LOf [unitOf #[] #[sqPackMissing]]).resolveWith LinkEnv.plain allInl).funDefIn 0 "sq@inline" = none ∧
       (LOf [unitOf #[gv "missing" .external .declaration] #[sqPackMissing]]).usedExt "missing" = false := by
+  decide
+
+/-- An inline-only `sq(int n, ...)` using the pack whose body also reads
+`__start_my_sec`, beside a definition in section `my_sec`. -/
+def sqPackBounds : FunctionDecl :=
+  let b : FunctionBody :=
+    { params := #[param "n"], locals := #[], body := .ite (ex (.var (.global "__start_my_sec"))) packBody packBody }
+  { sqInl with type := varTy, body := some b }
+
+def UPackBounds : Program :=
+  unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "my_sec" } },
+    gv "__start_my_sec" .external .declaration] #[sqPackBounds]
+
+/-- **A section bound read only by an inline-only body no call uses is no
+reference** (`noBounds`, `Linked.boundsFree`): GCC emits nothing for the
+body. -/
+theorem pack_bounds_not_live :
+    (LOf [UPackBounds]).boundRef LinkEnv.plain UPackBounds "__start_my_sec" = true ∧
+      (LOf [UPackBounds]).boundsFree LinkEnv.plain UPackBounds = true := by
+  decide
+
+/-- Unit A declares `w` hidden and does not use it; unit B uses `w`
+through a default-visibility declaration, and no unit defines it. -/
+def UHiddenUnused : Program :=
+  unitOf #[{ gv "w" .external .declaration with attrs := { visibility := some .hidden } }] #[]
+
+def LHiddenUnused : Linked := LOf [UHiddenUnused, unitOf #[gv "w" .external .declaration] #[useW]]
+
+/-- **Visibility binds only the unit's own references** (`visDef`,
+`Linked.visOK`): GCC emits no symbol for A's unused hidden `w`, so B's
+reference may bind to a shared library's `w`; A's declaration is not
+inert (B's use is a symbol of the link). -/
+theorem hidden_unused_ok :
+    LHiddenUnused.inertObj 0 UHiddenUnused (gv "w" .external .declaration) = false ∧
+      LHiddenUnused.visOK 0 UHiddenUnused = true := by
+  decide
+
+/-- A unit whose `main` reads its hidden `static int x`. -/
+def UHiddenUsed : Program :=
+  unitOf #[xHidden] #[mainFd { mainRet0 with body := .expr (ex (.var (.global "x"))) }]
+
+/-- **The visibility of an internal symbol is ignored**, even where its
+unit uses it (`Linked.visOK`): no unit defines an external `x`. -/
+theorem hidden_static_used_ok :
+    (LOf [UHiddenUsed]).anyDef "x" = false ∧ (LOf [UHiddenUsed]).visOK 0 UHiddenUsed = true := by
   decide
 
 /-- `LSpaceSym` is refused (`symSpell`). -/
@@ -2246,9 +2313,7 @@ theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   · intro u P hP g hg t ht; obtain rfl := lp_unit' hP
     simp [unitOf] at hg; rcases hg with rfl | rfl <;> simp [wDecl, pW, gv, weakA] at ht
   · intro s h; simp [undefEnv] at h
-  · intro u P hP; obtain rfl := lp_unit' hP
-    refine ⟨fun g hg _ hv _ => ?_, fun f hf => by simp [unitOf] at hf⟩
-    simp [unitOf] at hg; rcases hg with rfl | rfl <;> simp [nonDefaultVis, wDecl, pW, gv, weakA] at hv
+  · intro u P hP; obtain rfl := lp_unit' hP; exact visOK_of (by decide) (by decide)
   · intro P hP g hg i hi s off hs _ _; obtain rfl := lp_unit hP
     simp [unitOf] at hg; rcases hg with rfl | rfl
     · simp [wDecl, gv] at hi

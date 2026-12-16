@@ -5268,10 +5268,11 @@ The rest is refused (*Refusals*, below).
 
 A dropped weak object definition's typed initialiser may contain only
 operations that cannot be undefined (`ResolveOK.droppedInit`,
-`litInit`: a literal, possibly converted, or the address of an object
+`litInit`: a literal, possibly converted to a type that is not a
+pointer type or as a null pointer constant, or the address of an object
 or function or the decay of an array or function, not converted, since
-a pointer conversion may be undefined, 6.3.2.3p7;
-`dropped_init_refused`). Resolution removes the definition, so
+a conversion to a pointer type may be undefined, 6.3.2.3p5 and p7:
+`(int *)(char *)1` is misaligned for `int`; `dropped_init_refused`). Resolution removes the definition, so
 `InitExprsOK` no longer checks it, while C17 6.6p9 makes `int *w
 __attribute__((weak)) = (a + 3) - 2;` for `static int a[2]` undefined
 whichever definition prevails (**model restriction**).
@@ -5300,10 +5301,15 @@ resolution drops them.
   of the link, never to a shared library's; a weak one is null
   otherwise, even when a shared library defines the symbol. `LinkEnv`
   does not say which component defines a symbol, so this is refused
-  (`ResolveOK.visDef`: an external symbol with a visibility other than
-  the default is defined by a unit; `hidden_undefined_refused`). GCC
+  (`ResolveOK.visDef`, `Linked.visOK`: an external symbol with a
+  visibility other than the default that its unit refers to is defined
+  by a unit; `hidden_undefined_refused`). Only the unit's own references
+  count: GCC emits no symbol for a hidden declaration that its unit does
+  not use, so another unit's reference through a default-visibility
+  declaration may bind to a shared library's definition
+  (`hidden_unused_ok`). GCC
   ignores the visibility of an internal symbol, and so does resolution
-  (`hidden_static_ok`).
+  (`hidden_static_ok`, `hidden_static_used_ok`).
 * A section is a placement. A name that the linker or the C runtime
   interprets would change what the program does, so only allowed names
   are modelled (`sectionOK`):
@@ -5337,7 +5343,9 @@ resolution drops them.
   (`boundSyms`, `cIdent`: GNU ld makes none for `.data` or `.text.f`,
   whose `__start_.data` is an ordinary symbol; `bound_syms_ident`). A reference from the units to the
   bounds of a section of the units, by an external identifier, is refused (`ResolveOK.noBounds`,
-  `Linked.boundRef`, `section_bounds_refused`; a `static` spelled
+  `Linked.boundsFree`, `Linked.boundRef`, `section_bounds_refused`; a use
+  in the body of an inline-only definition no call uses does not count,
+  `liveUsedSyms`, `pack_bounds_not_live`; a `static` spelled
   `__start_S` by an assembler name is the unit's own object,
   `bound_static_not_ref`; so is a definition of that name in any unit,
   `int __start_S = 7;`, or the environment's definition
@@ -5350,8 +5358,10 @@ resolution drops them.
   forms `__start_\s` from its argument, and `.include` reads another
   file. So units with a non-empty template, file-scope or in a body,
   may have nothing to resolve (`Linked.plain`): every such link with an
-  attribute or an inline-only definition is refused (**model
-  restriction**; `ResolveOK.asmPlain`, `asmTemplates`;
+  attribute (other than on a declaration that is inert, `Linked.inertObj`,
+  `Linked.inertFun`: a declaration, not an alias, whose symbol the link
+  does not have and no typed initialiser of its unit names), a common symbol or an
+  inline-only definition is refused (**model restriction**; `ResolveOK.asmPlain`, `asmTemplates`;
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`,
   `frontend_asm_bound`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
@@ -5687,7 +5697,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an entity whose symbol is empty, begins with other than an ASCII letter or `_`, or has a character other than an ASCII letter, digit, `_`, `$` or `.`, in a link that is not plain (any unit) | `symSpell` | `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `dot_link_refused` |
 | an entity whose symbol GNU ld assigns (`_end`, `_edata`, `__bss_start`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, `__GNU_EH_FRAME_HDR`), in a link that is not plain (any unit) | `ldAssign` | `ld_assign_refused`, `ld_dynamic_refused` |
 | an environment leaving undefined a symbol GNU ld defines | `ldEnv` | `ld_env_refused`, `ld_eh_frame_refused` |
-| a dropped weak definition whose typed initialiser has an operation that may be undefined (not a literal, possibly converted, or an unconverted address or decay) | `droppedInit` (`litInit`) | `dropped_init_refused` |
+| a dropped weak definition whose typed initialiser has an operation that may be undefined (not a literal, possibly converted other than to a pointer type, or a null pointer constant, or an unconverted address or decay) | `droppedInit` (`litInit`) | `dropped_init_refused` |
 | an external declaration of a symbol GNU ld may make (`ldAssigned`; `ldProvided` or a section bound unless the units or the environment define it, or a bound of a unit's section), in a link that is not plain | `ldRefs` (`ldRefOK`) | `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def` |
 | an alias of a target the unit does not define (or defines by an alias, or whose definition is dropped) | `AliasOK`, `aliasable` | `alias_undefined_target_refused`, `alias_overridden_target_refused` |
 | an alias, even a dropped one, whose target its unit does not define as the same kind of entity | `aliasLocal` (`aliasDefIn`) | `alias_cross_kind_refused`, `alias_undefined_dropped_refused` |
@@ -5696,10 +5706,10 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias named `main` | `AliasOK` | `alias_main_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
-| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`) | `section_bounds_refused`, `typed_bounds_refused` |
-| a non-empty `asm` template of units with something to resolve (an attribute, a common symbol, an inline-only definition) | `asmPlain` (`asmTemplates`) | `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused` |
+| an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`, `boundsFree`) | `section_bounds_refused`, `typed_bounds_refused`, `pack_bounds_not_live` |
+| a non-empty `asm` template of units with something to resolve (an attribute other than on an inert declaration, a common symbol, an inline-only definition: `Linked.plain`) | `asmPlain` (`asmTemplates`) | `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused`, `section_2d_const_refused` |
-| a non-default visibility on an external symbol no unit defines | `visDef` | `hidden_undefined_refused` |
+| a non-default visibility on an external symbol its unit refers to and no unit defines | `visDef` (`Linked.visOK`) | `hidden_undefined_refused`, `hidden_unused_ok` |
 | the environment's strong definition meeting a strong one of the units | `envStrong` | `env_strong_refused` |
 | an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
 | an undefined strong reference | `weakRefs` | `strong_undef_refused` |
