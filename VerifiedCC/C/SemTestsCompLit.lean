@@ -66,6 +66,8 @@ Compound literals:
   domain);
 * `lit_flex_stuck` (a structure with a flexible array member: outside
   the domain);
+* `lit_bitfield_stuck` (a store or zero step into a bit-field member:
+  outside the domain);
 * `lit_range_shared_stuck`, `lit_range_temp_stuck` (a GNU range
   designator's stores sharing one value expression, or assigning the
   temporary later ones read: outside the domain);
@@ -536,13 +538,21 @@ def pkuComp : Composite :=
       { name := some "i", type := intTy, offset := 0, align := 1 }],
     size := 4, align := 1, complete := true, hasFlexibleArray := false, packed := true }
 
+/-- A structure with a bit-field, `struct { int a : 3; int b; }`. -/
+def bfsComp : Composite :=
+  { tag := some "bfs", isUnion := false,
+    members := #[{ name := some "a", type := intTy, offset := 0, bitField := SemTestsStructs.bf3, align := 4 },
+      { name := some "b", type := intTy, offset := 4, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
 def LV : Linked :=
-  { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp, pkuComp, famComp] }] }
+  { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp, pkuComp, famComp, bfsComp] }] }
 def vmTy : QualType := .mk (.composite 0) {} none
 def pkTy : QualType := .mk (.composite 1) {} none
 def pkwTy : QualType := .mk (.composite 2) {} none
 def pkuTy : QualType := .mk (.composite 3) {} none
 def famTy : QualType := .mk (.composite 4) {} none
+def bfsTy : QualType := .mk (.composite 5) {} none
 
 def XV (ty : QualType) : Ctx :=
   { L := LV, act := { actOf ty with body := { params := #[], locals := #[{ lvOf ty with align := 1 }], body := .null } } }
@@ -622,6 +632,44 @@ theorem lit_flex_stuck (m : Mem) :
   | litStartAgg _ hl _ _ _ _ _ _ _ _ _ _ _ hf =>
     rw [e] at hl; cases hl
     exact hf (.here rfl rfl)
+
+/-- A literal of a structure with a named bit-field is stuck once
+started: neither the store of `a`, `(struct bfs){.a = 1}`, nor its zero
+step, which the frontend gives for `(struct bfs){.b = 1}`, has a rule
+(`subobject` has no bit-field member; `Step.initStoreBF` and
+`Step.initZeroBF` are a declared object's). Outside the domain, not
+undefined, and unreachable: the intake refuses every compound literal
+(`tests/intake/reject/complit-bitfield.c`). -/
+theorem lit_bitfield_stuck (e : Ast.Expr) (m : Mem) :
+    (¬ RedInSlice T (.op (litN #[.store #[.member 5 0] e]) bfsTy [.val .void []]) ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] e]) bfsTy [.val .void []]) m r' m') ∧
+    (¬ RedInSlice T (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void []]) ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void []]) m r' m') := by
+  have es : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy [.member 5 0] = none := rfl
+  have el : (XV bfsTy).act.localVar litName = some { lvOf bfsTy with align := 1 } := rfl
+  refine ⟨⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩, ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩⟩
+  · rintro ⟨r', m', h⟩
+    cases h with
+    | litPick hl hs _ hsub =>
+      rw [el] at hl; cases hl
+      obtain ⟨rfl, hs, rfl⟩ := single_eq hs
+      simp at hs; obtain ⟨rfl, rfl⟩ := hs
+      simp only [lvOf] at hsub; rw [es] at hsub; cases hsub
+    | litZero _ _ hs => simp at hs
+    | litZeroSplit _ _ hs => simp at hs
+    | litString _ _ hs => simp at hs
+  · rintro ⟨r', m', h⟩
+    cases h with
+    | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
+    | litZero _ hl hs hsub =>
+      rw [el] at hl; cases hl
+      simp at hs; obtain ⟨rfl, rfl⟩ := hs
+      simp only [lvOf] at hsub; rw [es] at hsub; cases hsub
+    | litZeroSplit _ hl hs hsub =>
+      rw [el] at hl; cases hl
+      simp at hs; obtain ⟨rfl, rfl⟩ := hs
+      simp only [lvOf] at hsub; rw [es] at hsub; cases hsub
+    | litString _ _ hs => simp at hs
 
 /-- The packed literal's block, one byte aligned. -/
 def pkMem : Mem := SemTests.mem1 (SemTests.blk0 8 1 (.object true) .unit none false)

@@ -2245,12 +2245,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
     The frontend gives a step for every named member, so a literal of a
     structure or union with a named bit-field, at any depth, is stuck
     (`(struct S){.a = 1}`, and `(struct S){.b = 1}` for its zero step of
-    `a`). A declared object's bit-fields have these steps
-    (`Step.initStoreBF`, `Step.initZeroBF`, *Bit-fields*); a literal's
-    would be `Red` rules, and `bfSubobject` and `BFInit` are defined
-    after `Red`, in `Step.lean`. A bit-field access inside a statement
-    expression is not affected: the bit-field rules are expression rules,
-    whatever the continuation.
+    `a`; `lit_bitfield_stuck`). No accepted program reaches it: the
+    intake refuses every compound literal, this one included
+    (`tests/intake/reject/complit-bitfield.c`, `slice.expr`). A declared
+    object's bit-fields have these steps (`Step.initStoreBF`,
+    `Step.initZeroBF`, *Bit-fields*); a literal's would be `Red` rules,
+    and `bfSubobject` and `BFInit` are defined after `Red`, in
+    `Step.lean`, so they are left to a later slice. A bit-field access
+    inside a statement expression is not affected: the bit-field rules
+    are expression rules, whatever the continuation.
   * A literal evaluated again in its object's lifetime with more than
     one step, or with one step that does not cover it (*Order*, above).
   * A literal of a type holding a structure with a flexible array member
