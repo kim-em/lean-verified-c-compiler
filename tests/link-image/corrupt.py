@@ -50,6 +50,8 @@ usage: corrupt.py IN OUT KIND ARG...
   phdrnull          set the type of PT_PHDR to PT_NULL
   phdrswap          swap the first two program headers (PT_PHDR, then the next one)
   symword SYM V     set the 8 bytes in the file at SYM's value (in its section) to V
+  gnuhashmiss SYM   in .gnu.hash, flip bit 1 of the chain hash of the dynamic symbol
+                    SYM (its chain-end bit kept), so that a lookup of SYM misses
 """
 import struct
 import sys
@@ -309,6 +311,23 @@ def main():
                 raise SystemExit("PT_PHDR is not the first program header")
             first, second = bytes(b[phoff:phoff + 56]), bytes(b[phoff + 56:phoff + 112])
             b[phoff:phoff + 56], b[phoff + 56:phoff + 112] = second, first
+    elif kind == "gnuhashmiss":
+        ss = sections(b)
+        dynsym = next(h for h in ss if h["type"] == 11)
+        dynstr = ss[dynsym["link"]]
+        def dname(i):
+            n = dynstr["off"] + struct.unpack_from("<I", b, dynsym["off"] + 24 * i)[0]
+            return b[n:b.index(b"\0", n)].decode()
+        i = next((i for i in range(dynsym["size"] // 24) if dname(i) == args[0]), None)
+        if i is None:
+            raise SystemExit(f"no dynamic symbol {args[0]}")
+        h = section(b, ".gnu.hash")
+        nb, symoffset, bloom = struct.unpack_from("<III", b, h["off"])
+        if i < symoffset:
+            raise SystemExit(f"{args[0]} is not in .gnu.hash's chains")
+        o = h["off"] + 16 + 8 * bloom + 4 * nb + 4 * (i - symoffset)
+        v, = struct.unpack_from("<I", b, o)
+        struct.pack_into("<I", b, o, v ^ 2)
     elif kind == "relroentry":
         entry, = struct.unpack_from("<Q", b, 24)
         phoff, = struct.unpack_from("<Q", b, 32)

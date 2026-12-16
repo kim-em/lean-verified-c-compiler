@@ -414,7 +414,7 @@ corrupt_from dynm dynm-slot reloff .rela.plt 0 8 \
     checkd "$out/dynm-slot"
 corrupt_from dynm dynm-lazy2 dyntag 30 0 && corrupt_from dynm-lazy2 dynm-lazy3 dyntag 0x6ffffffb 0 \
   && reject "BIND_NOW cleared in the dynamic section" "lazy binding" checkd "$out/dynm-lazy3"
-corrupt_from dynm dynm-code code main 8 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
+corrupt_from dynm dynm-code code main 12 && reject "a corrupted code byte (our call of labs)" "ImageError.code" checkd "$out/dynm-code"
 corrupt_from dynm dynm-interp secbyte .interp 1 \
   && reject "another program interpreter" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" checkd "$out/dynm-interp"
 # PR 21's fourth review: DT_RELACOUNT, and the loader's tables tied to
@@ -600,15 +600,15 @@ if ! awk '/^ *LOAD/ { n++; if ($NF != "0x200000") bad = 1 } END { exit !(n > 0 &
   fail "addr-data's PIE with -z max-page-size=0x200000 must align every PT_LOAD to 2 MiB"
 elif ! checka "$out/adpie-2m" 2>"$out/err"; then fail "addr-data's 2 MiB-aligned PIE must pass: $(head -5 "$out/err")"
 else
-  ok2m=1
+  why=  # a failed run or a wrong bias, reported apart (#169's sixteenth review)
   for run in 1 2; do
-    biasrun "$out/adpie-2m" && ad_ok || { ok2m=0; break; }
+    biasrun "$out/adpie-2m" && ad_ok || { why="run $run failed"; break; }
     e=$(cat "$out/run.entry")
-    case "$e" in 0x[0-9a-f]*) ;; *) ok2m=0; break ;; esac
-    (( (e - e2m) % 0x200000 == 0 && e > e2m )) || { ok2m=0; break; }
+    case "$e" in 0x[0-9a-f]*) ;; *) why="run $run's entry ($e) is not an address"; break ;; esac
+    (( (e - e2m) % 0x200000 == 0 && e > e2m )) || { why="run $run's bias ($e - $e2m) is not a positive multiple of 2 MiB"; break; }
   done
-  if [ "$ok2m" = 1 ]; then pass "addr-data's 2 MiB-aligned PIE passes and runs at biases that are multiples of 2 MiB"
-  else fail "addr-data's 2 MiB-aligned PIE: a run failed or its bias ($e - $e2m) is not a multiple of 2 MiB"; fi
+  if [ -z "$why" ]; then pass "addr-data's 2 MiB-aligned PIE passes and runs at biases that are multiples of 2 MiB"
+  else fail "addr-data's 2 MiB-aligned PIE: $why"; fi
 fi
 if checka "$out/adpie-ibt" 2>"$out/err" && runad "$out/adpie-ibt"; then pass "addr-data's PIE with IBT PLT entries passes (and runs)"
 else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err")"; fi
@@ -665,6 +665,15 @@ elif "$cc" --check-image="$out/optpie" --c-unit="$out/opt.c" 2>"$out/err"; then
   pass "the address of a copied object (optind) in a PIE with DT_GNU_HASH passes"
 else fail "opt.c's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "opt.c's PIE (a copied object's R_X86_64_64)" "$out/optpie" opt_ok
+# A lookup miss through the whole check (#169's sixteenth review):
+# optind stays defined and its relocations intact, but its GNU hash
+# chain entry no longer matches its name's hash, so the walk from the
+# executable, glibc's and the reader's, misses it: optind's R_X86_64_64
+# relocations would bind to the C library's optind, writing a foreign
+# address into our data, and the check refuses the image (not run).
+corrupt_from optpie optpie-miss gnuhashmiss optind \
+  && reject "a PIE whose GNU hash walk misses its copied optind" \
+    "the dynamic loader writes" "$cc" --check-image="$out/optpie-miss" --c-unit="$out/opt.c"
 LC_ALL=C readelf -rW "$out/mixpie" > "$out/mix.r" 2>&1
 if ! awk '/^Relocation section/ { d = index($0, "\x27.rela.dyn\x27") > 0; next }
     d && / R_X86_64_RELATIVE / { if (!rel) rel = NR; ro = "x" $1 }
