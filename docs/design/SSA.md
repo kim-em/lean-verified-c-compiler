@@ -73,8 +73,11 @@ PR named in section 10.
   is about `Cfg.lts` and relates equal memories (D2).
 * **S3. SSA survives selection.** Selection maps each temporary to one
   virtual register and each block parameter to an `Mx` block parameter
-  (COMPILER-ARCH.md 3.4), so the allocator sees machine SSA and its
-  interference graph is chordal (section 5.4). Two things break this
+  (COMPILER-ARCH.md 3.4), so the allocator sees machine SSA, and the
+  full interference graph of its reachable part is chordal (section
+  5.4). The graph the allocator actually colours omits copy pairs and
+  need not be chordal (5.3), so on it dominance-order colouring stays a
+  heuristic. Two things break this
   today, and section 5.4 removes both: tile scratch registers reused
   across tiles, and the entry block's zeroing of every temporary.
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
@@ -85,8 +88,11 @@ PR named in section 10.
   Allocation substitutes a colour for every virtual register of a
   function (`Mx.Func.rename σ`) and is proved as an `Mx → Mx` refinement
   on `Mx`'s semantics (section 5). Emission then places the colours with
-  an injective assignment, so `Assignment.Valid` and emission's proof
-  stay as they are. This replaces COMPILER-ARCH.md's plan of weakening
+  an injective assignment, so `Assignment.Valid` stays as it is and
+  emission's proof never reasons about liveness. The existing emission
+  theorem covers the spill-only phase (`spillAll` on colours) unchanged;
+  placing colours in registers generalises it to every
+  `Assignment.Valid` assignment (section 5.6, PR 3). This replaces COMPILER-ARCH.md's plan of weakening
   `Assignment.Valid` to "distinct when simultaneously live" inside
   emission's Kraken-level proof: interference is reasoned about once, on
   `Mx`'s small register file of 64-bit values, not on Kraken states.
@@ -810,8 +816,15 @@ include it. Below, "the destination" is an instruction rule's `d`, and for an
 expression rule the result operand's register when it is a scratch
 register the rule wrote. `Pat` is a small inductive mirroring `Expr`'s and `Instr`'s
 constructors, with holes `?e : Expr t` (any subexpression, tiled on its
-own), `?c : const` (a constant, bound to its bit pattern) and `?x :
-temp`. `RuleSound` says: for every binding the pattern matches, that
+own), `?c : const` (a constant, bound to its bit pattern), `?x :
+temp`, `?a : addr` (6.2), and **metadata holes** `?m : τ` that bind a
+constructor's fields other than its operands, each at its own type:
+the `SymRef` of `.sym g` (so the rule's `lea` names `g`), a slot's
+index, a `copy`'s length, an access's width and signedness. A binding
+carries every metadata field of the matched node, so a rule's code can
+tell a zero-byte copy from a 16-byte one with the same operands, and a
+rule covers a signature only if it lowers every legal instance whatever
+its metadata (PLAN.md's coverage requirement). `RuleSound` says: for every binding the pattern matches, that
 the side condition accepts and that is **legal** (`Legal`, the IR
 facts selection's proof already assumes, `ShapeExtra`: a `ptrDiff`
 scale that fits the tile, say (`ptrAdd` needs no bound: its tile
@@ -847,8 +860,11 @@ rule: the code gives the destination its value; an effect-only rule:
 performs the instruction's memory effect); if it is undefined
 (`Expr.feval` is `none`, as for a signed addition that overflows, C17
 6.5p5), the code may do anything that stays in the rule's write and
-memory footprint, and today's tiles in fact complete with a wrapped
-result. That is the backward simulation's own discipline: a source that
+memory footprint. Today's signed-addition tile in fact completes with a
+wrapped result; the division and remainder tiles do not: for a zero
+divisor or an unrepresentable quotient (C17 6.5.5p5-p6) they emit
+`Mx.Instr.div`, whose execution is `.wrong`, which the same discipline
+also allows. That is the backward simulation's own discipline: a source that
 goes wrong licenses any target behaviour. Further, it returns an index `k' ≥ k` and writes only the destination (if any) and
 the scratch registers in `[k, k')`, the destination not among them, so
 a sibling tiled from `k'` cannot overwrite it; it touches memory exactly
@@ -908,9 +924,14 @@ destination aliases it; a fresh `t` read by `mov .b64 t (.reg t)`
 before any write would be written once and change nothing, yet break
 machine SSA.) Machine SSA (6.3) needs it of every rule. A rule's
 code is a function of its binding, so this is a proof obligation of
-each rule (a field of `Rule`, proved by unfolding the code, whose shape
-does not depend on the binding's values), not a check of one
-instance. Each
+each rule (a field of `Rule`), not a check of one instance. Where the
+code's shape does not depend on the binding, the proof unfolds it.
+Where it depends on a metadata hole, the proof covers every value: the
+copy rule's chunk sequence depends on the length, so its `ScratchSsa`
+and `code_ne_nil` proofs go by induction on the length (the 8-byte
+chunks, then the single bytes), not by unfolding one instance. The
+selection tests cover the lengths that change the sequence: 0, 7, 8,
+15 and 16. Each
 rule's proof uses `Mx.exec`'s lemmas only, never Kraken: `Mx`'s
 instructions are proved against Kraken once, in emission.
 
@@ -1191,7 +1212,7 @@ main theorems stay proved at every merge.
 ## 9. The baseline
 
 Before any of this changes the generated code, `scripts/codegen-baseline.sh`
-measures it on the existing test corpus: every C source under `tests/`
+(its own PR, #184) measures it on the existing test corpus: every C source under `tests/`
 (except generated output, intake rejections and build-system
 fixtures) and the difftest generator's programs at seeds 1 to 50, with default features and with
 `+loops,+switch,+goto`. Per file it records whether `lean-cc` accepts
@@ -1210,9 +1231,12 @@ The allocator's correctness depends on nothing else here, construction
 costs code until destruction and allocation exist (3.2), and emission's
 generalisation is the largest proof, so the order is:
 
-1. **This design, the baseline, and the sources** (`docs/design/SSA.md`,
-   `scripts/codegen-baseline.sh`, `bench/results/codegen-baseline.tsv`,
-   `docs/BENCHMARKS.md`, `docs/SOURCES.md`). No compiler change.
+1. **This design and the sources** (`docs/design/SSA.md`,
+   `docs/SOURCES.md`). No compiler change.
+1b. **The baseline** (#184: `scripts/codegen-baseline.sh`,
+   `tests/bench-smoke.sh`, `bench/results/codegen-baseline.tsv`,
+   `docs/BENCHMARKS.md`). No compiler change; it lands before PR 2b,
+   the first that changes the generated code.
 2. **Liveness and the allocator**: the generic solver (A1), `Mx`
    liveness, interference, biased greedy colouring (A2),
    `Mx.Func.rename` and `Alloc.correct` (A3). The pass lands proved but
