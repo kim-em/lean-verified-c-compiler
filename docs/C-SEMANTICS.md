@@ -32,13 +32,14 @@ summarised here, not re-argued.
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
-| `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
+| `Atomic.lean` | atomic operations under the sequential semantics (`AtomicStep`, the atomic memory operations, the labels the concurrency milestone refines) |
+| `Step.lean` | statements, calls, returns, volatile accesses, atomic operations, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsAtomics.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsAtomicsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 
@@ -178,7 +179,8 @@ the intake (the semantics has their rules: *String literals*; the intake
 refuses them), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
-TLS, atomics.
+TLS, and atomics (the semantics has their rules: *Atomics*; the
+intake refuses them).
 
 ## Values
 
@@ -2790,34 +2792,37 @@ undefined or indeterminate, as GCC does on x86-64):
   bytes. A `va_arg` from the copy still has no step (no area to read
   through);
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type, a complex type, a union, an atomic type, a
+  naming an enumerated type, a complex type, a union, a
   variable length array or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`),
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
-  `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
+  `ok_struct_enum_ptr`, `ok_union_ptr`,
+  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`; pointers to
+  atomic types are compared, as `tyCompatIn` relates `_Atomic T` to
+  `_Atomic U` for compatible `T` and `U`, so `_Atomic int *` read as
+  `int *` is undefined, `ok_atomic_ptr`): the semantics
   never relates an enumerated type to its compatible integer type
   (`tyCompatIn`; 6.7.2.2p4 makes them compatible), and it compares union
   members in order, though 6.2.7p1
-  lets two units declare them in any order, and it relates a complex or
-  an atomic type to nothing, not even itself, and the lengths of variable length
+  lets two units declare them in any order, and it relates a complex
+  type to nothing, not even itself, and the lengths of variable length
   arrays as written, though such an array is compatible with one of any
   length (6.7.6.2p6); so the check would make undefined a
   read that C defines, such as `enum E *` read as `unsigned *` (for an
   `enum E` whose compatible type is `unsigned int`), `union U *`, or
   `struct S *` for a `struct S` with such a member, passed from one unit
-  and read in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
+  and read in another, `double _Complex *` read as itself, or `int (*)(int, int
   (*)[2])` read as `int (*)(int, int (*)[*])`. So
   a read between such pointer types that C does make undefined (their
   pointed-to types not compatible) is defined too: a load of the pointer
-  from its eightbyte, as GCC's is. This is a stopgap: the seven cases below make `tyCompatIn` stricter than 6.2.7p1
+  from its eightbyte, as GCC's is. This is a stopgap: the six cases below make `tyCompatIn` stricter than 6.2.7p1
   everywhere it is used, so they
   are also spurious undefined behaviour at linking (`Linked.WF`) and at
   calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
   `tyCompatIn` is a follow-up of its own, which then removes
-  `VaInexact`. The seven cases:
+  `VaInexact`. The six cases:
   * enumerated types, compared only with enumerated types
     (`VerifiedCCSpec/C/Value.lean:204`, `| .enum a, .enum b => E a b`,
     by their constants across units, `Linked.enumRel`), never with their
@@ -2826,10 +2831,8 @@ undefined or indeterminate, as GCC does on x86-64):
   * union members, compared in order (`compMatch`,
     `VerifiedCCSpec/C/Value.lean:252`, the `zip` of the members), though
     a union's may be declared in any order;
-  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:211`,
-    the fallthrough `| _, _ => false`), so `_Atomic int` is not
-    compatible even with itself;
-  * complex types, likewise with no case (the same fallthrough), so
+  * complex types, with no case at all (the fallthrough `| _, _ =>
+    false` of `tyCompatIn`), so
     `double _Complex` is not compatible with itself; only pointers to
     them reach `va_arg`, as complex values are outside the slice;
   * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:207`,
@@ -3291,6 +3294,471 @@ never silent (`vol_add_not_silent`).
   non-volatile integer object only (`Red.intPtrAdd`, *Small constructs*):
   its volatile form, which would make events, has none. The intake refuses every volatile object, so the compiler and
   its proofs are unchanged (`GR.not_volRMW`).
+
+## Atomics (`Atomic.lean`, `AtomicStep`, milestone 9)
+
+
+The semantics has one thread. Atomics are given their sequential meaning
+here; the C11 memory model (5.1.2.4, 7.17.3) is milestone 10 (PLAN.md),
+which refines these rules without rewriting them.
+
+**The nodes.** The frontend gives every atomic operation as an explicit
+node with its memory order (lean-c-frontend `docs/AST.md`, *Atomic
+operations*): the lvalue conversion of an `_Atomic` object is a
+`seq_cst` `atomicLoad` (6.3.2.1p2, 7.17.7.2), simple assignment an
+`atomicStore` (6.5.16.1, 7.17.7.1), compound assignment and `++`/`--` an
+`atomicRMW` (6.5.16.2p3, 6.5.2.4p2), and the `<stdatomic.h>` generic
+functions (7.17), GCC's `__atomic_*` and `__sync_*` builtins and Clang's
+`__c11_atomic_*` builtins the nodes of its table (`atomicExchange`,
+`atomicCompareExchange`, `atomicFence`, `atomicSignalFence`; some of
+GCC's `<stdatomic.h>` macros and `__sync_*_compare_and_swap` wrap the
+node in a compound literal or a statement expression, *Outside, and
+why*). The
+frontend computes GCC's fetch builtins on a signed type in the
+corresponding unsigned type, so they wrap (GCC manual, *__atomic
+Builtins*; 7.17.7.5p3 makes the generic functions wrap too), while `x += 1`
+on an `_Atomic int` computes in `int`, so a signed overflow there is
+undefined (6.5p5, as for the non-atomic operator)
+(`SemTestsAtomicsFrontend.frontend_operators`, `frontend_builtins`;
+`SemTestsAtomics.rmw_signed_overflow_ub`, `rmw_fetch_wraps`). Operands
+are `kidsOf`'s: the object (and a compare-exchange's `expected`) as
+lvalues, the values as rvalues (`kids_atomic`).
+
+**Types.** `_Atomic T` is `CType.atomic T size align`, with the
+frontend's (GCC's) size and alignment: the size of `T`, and alignment the
+size for sizes 1, 2, 4, 8 and 16, else `T`'s (`_Atomic __int128` aligned
+to 16, `_Atomic struct { char c[3]; }` to 1; docs/PROFILE.md, *Atomics
+and TLS*). The semantics accesses an atomic integer, pointer, `float` or
+`double` object with its base's chunk (`atomicScalarOk`, `scalarSize`,
+`scalarAlign`, `chunkOf`), and only when the frontend's size is the
+base's (C11 6.2.5p27 lets them differ; on this target they do not). Atomic
+types are compatible when their bases are and their sizes agree (6.2.7p1;
+`tyCompat`). The frontend gives an atomic structure or union that is
+incomplete in its unit the size 0, so one of size 0 matches its
+completion in another unit (`struct S; _Atomic(struct S) *p;` against
+the unit that completes `S`; `tyCompatIn`, `atomic_compat`). Initialising an atomic object is an ordinary store of its
+chunk (6.7.9; initialisation is not an atomic operation: a concurrent
+access to the object being initialised is a data race, 7.17.2.1p3, as
+for `atomic_init`, 7.17.2.2p3). For a `volatile _Atomic` object with
+automatic storage duration it is `Step.initVol`'s volatile write, with
+the value as an ABI value of the unqualified type (`CType.nonAtomic`;
+`atomic_vol_init`). A static one, such as `volatile _Atomic int g = 1;`,
+has its initial bytes before the program starts (`InitBlock.objUnit`)
+and makes no event, as for any static volatile object (*Volatile*). A parameter of atomic type is bound as an argument
+of the unqualified type (6.5.2.2p7: the argument is converted "to the
+unqualified version" of the parameter's type; 6.7.3p5 counts `_Atomic`
+as a qualifier), so `ArgsOK`, `ArgsReadable` and `OfAbiList` take
+`incoming.ty.nonAtomic`, and `ExtTypeOK` the unqualified parameter types
+of the environment's function, and a call of `int g(_Atomic int x)` with
+an `int` is defined, as is a callback into it, also with a `volatile
+_Atomic int` parameter (`call_atomic_param`, `ext_atomic_param`,
+`callInVol_atomic_param`;
+`SemTestsAtomicsFrontend.frontend_atomic_param`). A variadic definition's
+named atomic parameters are matched (`ArgsOK`) and laid out before the
+variadic arguments (`vaFixed`, psABI §3.5.7) as their unqualified types
+too, in `CallStep.internalVa` and `VaCallOut`: `f(1, 5)` for `int
+f(_Atomic int n, ...)` is entered with `gp_offset` 8, as for `int n`
+(`call_va_atomic_param`, `call_va_atomic_double_out`,
+`call_va_atomic_not_out`). A result of atomic
+type is passed as its base too (`ToAbiRet` and `OfAbiRet` take
+`ret.ty.nonAtomic`; `ext_atomic_ret`, `retOut_atomic`). So an
+`_Atomic double` argument or result is an SSE value, as a `double` is
+(`atomic_flt_ty`). An atomic floating type is floating for `isFltTy`, as
+for `noAbiTy`. *Model
+choice:* for the compatibility of function types the atomic parameter
+type is kept (`paramsCompat` drops only the other qualifiers, 6.7.6.3p15),
+as GCC does: it rejects `int g(_Atomic int); int g(int);` as conflicting
+types. Against a function type without a prototype, an atomic parameter
+promotes as its base does (`promoChanges`, 6.7.6.3p15): `int g();` is
+compatible with `int g(_Atomic int)` but not with `int g(_Atomic
+short)`, as GCC has it (`atomic_promo`). *Not modelled:* `__c11_atomic_init`, Clang's `atomic_init`, is a
+`relaxed` atomic store to the frontend (`frontend_init_and_loops`), so
+its label is an atomic access, although the initialisation is not an
+atomic operation (7.17.2.2p3); with one thread the two cannot be told
+apart, and milestone 10 has to treat that store as an initialisation.
+*Frontend gap:* the pinned frontend does not promote an atomic parameter
+of a K&R definition: for `int g(x) _Atomic short x; { ... }` it records
+`_Atomic short` as the type the caller passes, not `int` (6.5.2.2p6,
+6.9.1p10), so a call `g(7)` has no `ArgsOK` and is undefined in the
+semantics although C defines it. The intake refuses atomics, so the
+compiler never meets it; the fix belongs in the frontend
+(kim-em/lean-c-frontend#143; `frontend_knr_atomic_param`). With the
+promoted type recorded, the parameter is converted on entry as its
+non-atomic type is (6.9.1p10, 6.5.16.1p2: assignment converts to the
+type of the left operand after lvalue conversion, which drops
+`_Atomic`): `entryVal` converts an `int` argument to an `_Atomic _Bool`
+parameter, so `f(2)` for `int f(b) _Atomic _Bool b;` holds 1
+(`knr_atomic_bool_bind`), and `BindParams.consFlt` rounds a `double`
+argument for an `_Atomic float` one (`knr_atomic_float_bind`).
+*Model choice:* the atomic versions of structures, unions and complex
+types have no chunk, so their accesses are stuck, outside the
+semantics. So has `_Atomic long double` on the baseline target, whose
+`long double` is the 16-byte x87 format. On `x86_64_linux_ldbl64`, where
+`long double` has the format of a `double`, an 8-byte `_Atomic long
+double` has a binary64 access, as the non-atomic type does there
+(`atomic_ldbl64`). Its compound assignment and `++`/`--` are
+binary64 read-modify-writes: the frontend gives them the `double`
+arithmetic kind with the `long double` computation type, which has the
+binary64 format there (`AtomicRMWOpIn`, `atomic_ldbl64_rmw`). Like
+`long double`, it has no ABI value
+(`noAbiTy` sees through `_Atomic`), so a call or return passing one
+across the environment boundary is outside the domain (`atomic_types`,
+`stuck_outside`, `SemTestsAtomicsFrontend.frontend_outside`); a call
+between the units passes no ABI value, so `int h(_Atomic long double
+x)` called as `h(0.0L)` binds `x` to the binary64 value
+(`CallStep.internal`, `call_atomic_ldbl64_param`), and a return
+between the units (`Step.retInternal`) is the same. So are atomic enumerations
+(`_Atomic enum E`, an integer type by 6.2.5p17): `atomicScalarOk` takes
+`int`, pointer and floating bases only, as the slice has no enumeration
+accesses.
+
+**Lock-freedom.** An atomic node is made only for an object that is
+lock-free on the target (`Target.isLockFreeObj`: 1, 2, 4 or 8 bytes,
+aligned to its size; 16 bytes is not lock-free on the baseline target,
+docs/PROFILE.md); the others, and a load, store, exchange or
+compare-exchange whose order is not a constant, are calls of
+`libatomic`'s entry points (`__atomic_load`, `__atomic_store`,
+`__atomic_exchange`, `__atomic_compare_exchange`, with the size and the
+order as arguments; `frontend_invalid_order`), a policy of the pinned
+frontend (GCC inlines a lock-free operation with a runtime order as
+`seq_cst`). The calls of a runtime-order load and of the generic,
+buffer-taking builtins (`__atomic_load`, `__atomic_store`,
+`__atomic_exchange`, `__atomic_compare_exchange`) have evaluable
+arguments: the semantics sees them as external calls, constrained only
+by the contract the environment specification gives them (by default
+`Contract.any`: any behaviour the environment may have), not by
+`libatomic`'s documented behaviour, which no contract states yet. Those
+of the value-taking forms (`__atomic_store_n`, `__atomic_exchange_n`,
+`__atomic_compare_exchange_n`) pass a value through a compound literal,
+which the semantics evaluates before the call (*Compound literals and
+statement expressions*; `frontend_init_and_loops`). The generic builtins are atomic nodes only
+when the buffers have the object's type (and are not volatile): with an
+`int` object and an `unsigned int` buffer, `__atomic_load(&x, &out, 5)`
+is a `libatomic` call although the object is lock-free and the order a
+constant, so its behaviour is the external contract's, not
+`AtomicStep`'s (a policy of the pinned frontend; `frontend_init_and_loops`). A non-constant order on a fetch of a lock-free
+object, a flag operation (`__atomic_test_and_set`, `__atomic_clear`) or
+a fence is `seq_cst` instead, an atomic node, as GCC does. An order
+expression with side effects, or a volatile one, is still evaluated, into
+a temporary. *Frontend gap:* the pinned frontend drops a plain read, so
+the read of `p` in `__c11_atomic_fetch_add(&y, ++p, p)` is not there, and
+the unsequenced read and write that make the C17 call undefined (6.5p2)
+are not seen (kim-em/lean-c-frontend#152,
+`frontend_runtime_order_dropped`). On a fetch of
+an object that is not lock-free it makes a compare-exchange loop of
+`libatomic` calls in a statement expression, which the semantics
+evaluates as any other (`frontend_init_and_loops`). The rules check the same
+lock-freedom condition (`atomicAccessOf`). The lock-freedom
+macros come from the profile through the frontend's predefined macros:
+every `__GCC_ATOMIC_*_LOCK_FREE` macro the frontend defines, as GCC
+does (`BOOL`, `CHAR`, `CHAR16_T`, `CHAR32_T`, `WCHAR_T`, `SHORT`, `INT`,
+`LONG`, `LLONG` and `POINTER`; there is none for `__int128`, whose
+16-byte atomics are not lock-free on the baseline target), is 2, and
+`__GCC_ATOMIC_TEST_AND_SET_TRUEVAL` 1 (from which `<stdatomic.h>`'s
+`ATOMIC_*_LOCK_FREE` come, 7.17.1p3), and `__atomic_always_lock_free(16,
+0)` is 0 (`SemTestsAtomicsFrontend.frontend_lock_free_macros`,
+`frontend_layout`). The semantics defines no rule for these macros: they
+are constants of the source.
+
+**One step per operation.** With one thread an atomic operation is a
+single access, and a read-modify-write, an exchange or a successful
+compare-exchange is a read and a write in one step with nothing between
+them, so it is indivisible (7.17.7.5p2, 7.17.7.3p2, 7.17.7.4p3,
+6.5.16.2p3). Each rule reaches the bytes through `Mem.ALoad`,
+`Mem.AStore`, `Mem.ARmw` and `Mem.ACasFail`, which carry the order and
+are the ordinary `Mem.Load` and `Mem.Store` here (so the value read is
+decoded from the memory the step is given, with the same rules for
+dead, out-of-bounds, misaligned, read-only and indeterminate cases as
+any access: `load_dead_ub`, `store_readonly_ub`). Each `AtomicStep` is
+labelled (`AtomicAcc`) with the order (`consume` labelled `acquire`, as
+GCC implements it, for the fences too, which 7.17.4.1p2 makes the same;
+`labelOrder`), the object's bytes and the values read and written, and
+for a compare-exchange the bytes of `*expected` it reads (`casOk`) or
+writes (`casFail`), the ordinary accesses that are part of the
+operation; `Step.atomic` drops the label. The concurrency milestone is
+to refine `Step.atomic` into an interaction with the memory model, and
+the wrappers into the memory model's operations, from this label.
+
+**Memory orders.** An order has no effect with one thread: it only
+constrains what other threads may observe (5.1.2.4, 7.17.3). An order
+that the operation does not allow is undefined (7.17.7.1p2: a store may
+not be `consume`, `acquire` or `acq_rel`; 7.17.7.2p2: a load may not be
+`release` or `acq_rel`; 7.17.7.4p2: a compare-exchange's failure order
+may not be `release` or `acq_rel`, nor stronger than its success order),
+a "shall" outside a constraint (4p2), so those rules have an order
+premise and there is no step (`load_order_ub`, `store_order_ub`,
+`cas_order_ub`). "Stronger" is GCC's rank (`MemOrder.rank`: `relaxed` <
+`consume` < `acquire` < `release` < `acq_rel` < `seq_cst`; `casOrdersOk`),
+as GCC checks it. *Model choice:* C17 does not say whether `acquire` is
+stronger than `release`; under the rank it is not, so `release` success
+with `acquire` failure is allowed, as GCC allows it. For a constant
+order the frontend rejects these programs at compile time
+(`atomic.invalid-order`, `frontend_invalid_order`); a non-constant order
+makes a `libatomic` call (or, for the fetches, flag operations and
+fences, GCC's `seq_cst`), so the rules' premise is reached only through the AST
+directly. Exchange and read-modify-write allow every order (7.17.7.3,
+7.17.7.5). The fences `atomic_thread_fence` and `atomic_signal_fence`
+(7.17.4) are no-ops with every order: there is no other thread and no
+signal handler (`fences_noop`); each has its own rule with its order
+(`consume` labelled `acquire`), for milestone 10.
+
+**Read-modify-write** (`AtomicRMWNew`): integer operations as compound
+assignment computes them (the old value converted to the computation
+type, the operation, `intArith`, undefined in its cases, the conversion
+back), GCC's nand (`~(old & operand)`, `rmw_nand`), `+ - * /` on `float`
+and `double` (`FltArith`, never undefined, F.3; `rmw_double_add`; not
+under `#pragma STDC FENV_ACCESS`, which the semantics does not support),
+also when the object is an integer and the operand floating (`x += 0.5`
+on an `_Atomic int` or `_Atomic _Bool` computes in `double`), the
+result converted back as by assignment (6.5.16.2p3: to `_Bool` by
+comparison with 0, 6.3.1.2, `fltBack`, as for the non-atomic operator; to another integer by
+truncation, undefined out of range, 6.3.1.4p1; `rmw_bool_double`,
+`rmw_float_in`). The floating case covers only conversions of the slice
+both ways (`AtomicRMWOpIn` requires `FltCompoundInSlice`, as the
+non-atomic operator does): a node with a conversion the slice has not is
+stuck, outside the semantics, not undefined. `x += 1.0` on an `_Atomic
+__int128`, lock-free on a target with 16-byte atomics, is covered, as
+the 128-bit integer types convert to and from the floating types
+(`IsWideInt`, *Small constructs*; `rmw_float_in`). The operations also include
+pointer arithmetic for `p += n` and `p++` on an `_Atomic(T *)`, scaled by
+the element size and undefined out of the object as for the non-atomic
+operator (6.5.6p8; `rmw_ptr_scaled`, `rmw_ptr_oob_ub`), and the fetch
+builtins on a pointer, which compute on the address,
+`(T *)((uintptr_t)old ± (uintptr_t)n * size)` (GCC's do not scale, size
+1; Clang's do; GCC's `<stdatomic.h>` defines C17's `atomic_fetch_add`
+and `atomic_fetch_sub` as GCC's builtins, so on an `_Atomic(T *)` they
+move the address by bytes, not elements: *model choice*, following GCC,
+where C17 7.17.7.5p3 with 6.5.6 has the element size,
+`frontend_pointers`), never undefined from the arithmetic (7.17.7.5p3:
+"no undefined results"), with the ordinary conversions: the old pointer's
+address is exposed, and the result designates an object only as an
+integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
+An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
+A floating operation may permit several results (`FltArith`: a NaN
+operand, F.3), and some of them may have no conversion back to an
+integer object (a NaN, an infinity, an out-of-range value, 6.3.1.4p1):
+then the operation is undefined although other results have a step
+(`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
+`RedUB.fcompoundBack` has it for the non-atomic operator; the result of
+the operation is not angelic.
+The value is the old value for the fetch-then-operate forms and postfix
+`++`/`--`, else the new. GCC's `x += p` on an atomic integer
+(`intPtrAdd`, as the non-atomic `intPtrAddAssign`) is outside.
+
+**Compare-exchange** (7.17.7.4). It compares the object's value with
+`*expected` as `memcmp` would (7.17.7.4p3, and NOTE 1, p4): integers by value,
+which on this target is their representation; `float` and `double` by
+bit pattern (`-0.0` is not `+0.0`, a NaN is equal to itself when its
+bits are; `cas_float_bits`); pointers as `==` compares them
+(`Mem.PtrEq`, with its placement constraint). *Model choice:* comparing
+pointers by `==`, not by their bytes, does not expose either pointer; an
+indeterminate value (or a pointer to a dead object) is not compared, so
+the operation is undefined, as any other use of such a value is
+(`cas_indet_ub`; *Bytes and the uninitialised-read rule*). A `_Bool`
+object and `*expected` are compared and copied as `unsigned char`
+(`casChunk`). The comparison is of representations, and a `_Bool` byte
+other than 0 or 1 (written through a character pointer) has no `_Bool`
+value but is still compared: it differs from 0 and 1, and the failed
+exchange overwrites it (`cas_bool_bytes`). No other integer type of this
+target has padding bits. A successful
+compare-exchange (`casOk`) reads `*expected` (an ordinary read), then
+stores `desired` in one atomic access with the success order, and
+yields 1 (`cas_success`); its label (`AtomicAcc.casOk`) has both, with
+the value read from each: two pointers with the same address and
+different provenance (one past the end of an array and the start of the
+object after it) compare the same, so the exchange succeeds and the label
+keeps both pointers (`cas_ptr_provenance`). *Model choice:* a successful
+compare-exchange does not require `*expected` to be modifiable, as GCC's
+`__atomic_compare_exchange` writes it only on failure; C17 makes passing
+a pointer to non-modifiable storage to the generic function's
+non-`const` parameter undefined (7.1.4p1) even on success, but the
+frontend's node does not tell the generic function from GCC's builtin,
+and the semantics takes the more defined of the two. When an exchange
+may also fail (a weak one, 7.17.7.4p5, or a pointer comparison that may
+go either way), that failure writes `*expected`. If that write is
+undefined, the operation is undefined although its success has a step
+(`AtomicUBSome.casFailBack`, `cas_weak_readonly_ub`). A failing one (`casFail`) is
+one step too: the atomic read with the failure order, the ordinary,
+non-atomic copy of the object's bytes into `*expected`, and the value 0
+(`cas_failure`). The copy is of abstract bytes (`Mem.CasWriteBack`; 7.17.7.4p3:
+"the value pointed to by `expected` is updated", and the `memcpy` of
+NOTE p4), not the value read re-encoded. An object holding an address as
+integer bytes therefore leaves those bytes in `*expected`, and they keep
+the provenance that a later read of them can find
+(`cas_ptr_writeback_bytes`). A failed exchange does not store `desired`,
+but it uses it: the missing value of a call that reached the `}` of a
+non-`void` function is undefined on either outcome (6.9.1p12;
+`cas_void_desired_ub`; on success `Mem.encode` has no bytes for it, as
+for a store or an exchange). *Model choice:* the operands are not
+otherwise checked as a call's arguments would be (`Step.Passable`: an
+indeterminate value, a dangling pointer). The pinned frontend gives C17's
+by-value functions (`atomic_store`, `atomic_exchange`,
+`atomic_compare_exchange_*`, where C17 makes such an argument undefined)
+the same nodes as GCC's buffer forms (`__atomic_store(&x, &v, o)`,
+`__atomic_exchange`, `__atomic_compare_exchange`, whose operand is the
+buffer `*v`, which GCC copies), and as `=` on an `_Atomic` object, which
+copies an indeterminate value as any assignment does. The semantics
+takes the more defined reading for all of them (`cas_indet_desired`), and
+the frontend is asked to tell the forms apart
+(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). The label (`AtomicAcc.casFail`) carries the three
+accesses, in the order the rule makes them: the atomic read of the
+object, the plain read of `*expected` with its value, and the plain
+write of `*expected` (`casOk`'s has the plain read between the atomic
+read and write; C17 does not order the two reads, nor can one thread
+observe it), so
+milestone 10 can treat the write as the separate, non-atomic access it
+is. *Model choice:* the write-back is in the same step as the read, so
+no other evaluation in the full expression comes between them; the
+operation is a function call in C (7.17.1), whose body is not
+interleaved with the caller's evaluations (6.5.2.2p10, 5.1.2.3p3). A strong compare-exchange
+fails only if the values differ (`cas_strong_no_spurious`); a weak one
+may fail whatever the comparison gives (7.17.7.4p5, `cas_weak_spurious`).
+A compare-exchange on an object defined `const` is undefined even when it
+would fail (`Mem.WritableAt`, `cas_readonly_ub`): the operation is a
+read-modify-write of the object (7.17.7.4p3, 6.7.3p6), and on x86-64 a
+`lock cmpxchg` writes its destination whatever the comparison gives.
+The failure's write-back into `*expected` checks the writability of the
+block, as every store does (*Writability*): a `const` member of a
+non-`const` structure reached through a cast is not detected, as it is
+not for an ordinary store, and such structures are outside the intake
+(`Slice.memberOk`).
+
+**Sequencing.** *Model choice:* an atomic operation is sequenced like a
+call. Its operands are unsequenced with each other (`NoConflict`, as a
+call's arguments, 6.5.2.2p10; `store_conflict_ub`), their accesses are
+settled as a call's when the operation yields its value
+(`Footprint.settleCall`), so the implicit read of a compound assignment
+whose right operand it is does not conflict with them
+(`CompoundNoConflict`; `atomic_call_compound_ok`). Its value fills its
+place as a call's return does (`PlugRet` in `Step.atomic` and
+`Step.atomicVol`, as `Step.retInternal`), so the first operand of a
+sequenced operator around it is settled by it too: `i += (i = 1,
+atomic_load(&x))` is defined (`atomic_comma_before_call_ok`,
+`atomicVol_comma_before_call`). The operation's own
+accesses are not in the value's footprint, so they never conflict with
+the rest of the full expression. For the generic functions this is
+6.5.2.2p10 (they are generic functions, 7.17.1). For the operators on
+`_Atomic` objects, which the frontend's nodes do not distinguish from the
+functions, it is more defined than C17, where `x = x++` on an `_Atomic
+int` is as unsequenced as on an `int` (6.5p2); the semantics gives it a
+meaning, which the compiler must then implement (it is a restriction on
+the compiler only). This describes the atomic node, not always the whole
+source builtin. With a constant order and a buffer of the object's type,
+the pinned frontend lowers a generic builtin such as
+`__atomic_load(&x, (x = 1, &out), 0)` to `*(x = 1, &out) = load(x)`, one
+assignment whose operands are unsequenced. The load may therefore read
+`x` before or after `x = 1`, and the two accesses do not conflict, since
+the load's own access is not in its footprint
+(`frontend_buffer_sequencing`). GCC's builtins are not C17 functions,
+and GCC 11 reads 0 here. The semantics allows that outcome and also the
+other one.
+
+**Undefined behaviour.** `Step.atomicUB` makes an `AtomicRedex` with no
+`AtomicStep` undefined: an order the operation does not allow, an access
+that is undefined, an arithmetic result that is (`step_atomicUB`).
+`Step.atomicUBSome` makes one undefined also when it has a step, if one
+of its permitted results is undefined (`AtomicUBSome`: a floating
+read-modify-write whose result may not convert back, `rmw_snan_ub`; a
+compare-exchange whose possible failure's write-back is undefined,
+`cas_weak_readonly_ub`), as `Step.exprUBSome` does for `RedUB`. A
+floating update whose permitted results all convert back is not one
+(`rmw_one_no_ubsome`). As
+for `RedUB.placed` and `Step.volUB`, this holds also once more addresses
+are revealed (`Mem.RevealMore`): the placement is the implementation's,
+so an `_Atomic _Bool` read of a pointer's low byte, 0 or 1 for some
+placements and 2 for others, is undefined (`atomic_placement_ub`). An
+atomic node the semantics does not cover (`AtomicNodeIn` false) is not
+an `AtomicRedex`, so it is stuck, outside the semantics, not undefined.
+
+**Volatile.** A volatile atomic load or store is one access that is both
+atomic and volatile: `Step.atomicVol` makes it, with the atomic access
+(`AtomicStep`) and `Step.vol`'s event (`AtomicVolStep`: the address,
+revealed, and the value as an ABI value), recorded as `Step.vol` records
+its events (`atomic_vol_load`, `step_atomicVol`), and `Step.atomic`
+excludes it, so it has no step without the event
+(`atomic_vol_not_silent`, `atomic_vol_store_not_silent`); with no step it is
+undefined (`Step.atomicVolUB`, `step_atomicVolUB`). *Model choice:*
+read-modify-writes, exchanges and compare-exchanges of a volatile object,
+and a volatile `expected`, are outside (stuck). A read-modify-write or
+exchange of a volatile object is a read and a write of it. For a
+compare-exchange the volatile accesses depend on the outcome. If the
+object is volatile, success reads and writes it and failure only reads
+it. If `*expected` is volatile, success reads it once and failure reads
+it and writes it. *Multi-event steps* (`State.emit`) now give such a
+step its events in order; using them for these operations is a
+follow-up.
+
+**Outside, and why.** Atomic structures, unions, enumerations and
+complex types, and `long double` on the baseline target (no chunk); objects that are not lock-free and
+the loads, stores, exchanges and compare-exchanges with a non-constant
+order (`libatomic` calls: those with evaluable arguments reach the
+environment under its contract, `Contract.any` by default, as no
+contract states `libatomic`'s behaviour; the others pass a value
+through a compound literal first, *Lock-freedom*); `intPtrAdd`;
+floating read-modify-writes under `FENV_ACCESS`; the volatile operations
+above. Two source forms reach the atomic rules only through another
+construct, which the frontend wraps the operation in
+(`SemTestsAtomicsFrontend.frontend_wrapped`):
+`__sync_bool_compare_and_swap` and `__sync_val_compare_and_swap` pass
+the expected value as a compound literal (`compoundLit`), and GCC's
+`<stdatomic.h>` defines the generic functions with a pointer argument
+(`atomic_load`, `atomic_store`, `atomic_exchange`,
+`atomic_compare_exchange_strong` and `_weak`, and their `_explicit`
+forms, and `atomic_init`, which GCC 11's header defines through
+`atomic_store_explicit` with `memory_order_relaxed`; Clang's
+`__c11_atomic_init`, written directly, is the relaxed store of *Types*)
+as statement expressions (`stmtExpr`) around the generic
+builtins. So is `kill_dependency` (7.17.3.1), which GCC 11's header
+defines as a statement expression that evaluates its operand into a
+temporary and yields it, evaluating `i++` once (`frontend_wrapped`).
+The semantics has rules for both constructs (*Compound literals and
+statement expressions*), so these forms are evaluated through them;
+the intake refuses both, as it does atomics. No test here runs one of
+these forms through to its atomic node: the combination is that of the
+two sets of rules, each tested on its own. The `__atomic_*_n`, `__c11_atomic_*`, the other `__sync_*`
+builtins, and the generic `__atomic_load` and friends written directly,
+reach the rules. *Frontend gap:* `__atomic_test_and_set` and
+`__atomic_clear` access an object of another type (a `volatile _Atomic
+_Bool`, say) through an `unsigned char` lvalue from which the pinned
+frontend drops the `volatile` qualifier (`frontend_flags`). On such a
+flag they are ordinary atomic accesses with no volatile event, where GCC
+treats them as volatile. On a `volatile unsigned char` the qualifier is
+kept: `__atomic_clear` is a volatile atomic store with its event, and
+`__atomic_test_and_set` a volatile exchange, outside (*Volatile*); the
+intake refuses atomics, and the fix belongs in the frontend
+(kim-em/lean-c-frontend#144). Two more frontend gaps, documented and
+pinned by tests: GCC's fetch builtins on a pointer convert their operand
+as `(long)(T *)n`, which for a negative `n` is a pointer-to-integer
+conversion out of range, undefined (6.3.2.3p6), where GCC subtracts
+(kim-em/lean-c-frontend#146, `frontend_pointers`); and a folded
+`__atomic_is_lock_free` (and so `atomic_is_lock_free`) drops its pointer
+argument, so its side effects are lost, which 7.1.4p1 forbids
+(kim-em/lean-c-frontend#147, `frontend_lock_free_eval`). And
+`__atomic_clear` rejects the order `consume`, which C17 allows for
+`atomic_flag_clear_explicit` (7.17.8.2p2), the operation GCC's header
+maps to it (kim-em/lean-c-frontend#149, `frontend_flags`). A plain,
+non-constant order selected as `seq_cst` is not evaluated
+(kim-em/lean-c-frontend#152, `frontend_runtime_order_dropped`; *Lock-freedom*). GCC's
+`atomic_flag` is an atomic structure (`_Atomic struct { _Bool __val; }`
+on this target, where `__GCC_ATOMIC_TEST_AND_SET_TRUEVAL` is 1), so an `atomic_flag` object has no size (`objSize`) and is
+outside (7.17.8), although the flag builtins on a `_Bool` or `unsigned
+char` reach the rules. So is an `atomic_flag` the environment defines
+(`extern atomic_flag g;`): `__atomic_test_and_set(&g, o)` and
+`__atomic_clear(&g, o)` are lowered to an `unsigned char` exchange and
+store (with a `volatile` qualifier dropped, kim-em/lean-c-frontend#144;
+`frontend_flags`), but using `g` asks its declared type to have a size
+(`Linked.WF.objTypes`, `DeclTypeOK`), so the program does not link
+(`atomic_flag_decl_not_ok`).
+None of this is reachable from the compiler yet, by two checks. The
+driver's frontend profile has no atomics (`frontendProfile`:
+`__STDC_NO_ATOMICS__`, and every use of `_Atomic` or an atomic builtin is
+refused before elaboration). The AST intake (`Slice.check`) refuses
+`_Atomic` types and every atomic node (`slice.atomic`), but not a
+builtin the frontend has folded away: in the frontend's default profile,
+`__atomic_is_lock_free(4, (++side, &x))` on a plain `int x` becomes `1`,
+dropping `++side` (#147), and `check` accepts the result
+(`tests/lean/IntakeTests.lean`). A client of the AST intake alone does
+not get that refusal.
 
 ## The environment (open semantics)
 
@@ -5581,6 +6049,68 @@ checked for compatibility (*Type compatibility*).
   assigned to `unsigned a:8`, may store any byte). C17 makes both values
   wholly indeterminate, so neither is undefined where C is not. The
   per-bit determinacy above would give both precisely.
+* Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
+  like the generic functions, which is more defined than C17 6.5p2; the
+  atomic versions of structures, unions and (on the baseline target)
+  `long double`, and the volatile read-modify-writes, exchanges and
+  compare-exchanges, are outside. The `libatomic` calls (non-lock-free
+  objects, non-constant orders) are of two kinds. Those with evaluable
+  arguments (a load, the generic buffer builtins) reach the environment
+  as external calls and are constrained only by the contract the
+  environment specification gives them (`Contract.any` by default), since
+  no contract states `libatomic`'s behaviour. Those that pass a value
+  through a compound literal (`__atomic_store_n`, `__atomic_exchange_n`,
+  `__atomic_compare_exchange_n`) evaluate the literal first, then are
+  the same (*Lock-freedom*). The memory model is milestone 10.
+* **Spurious UB for GCC's `_Bool` buffer load (frontend).** The pinned
+  frontend lowers `__atomic_load(&x, &out, 0)` on `_Bool` buffers as
+  `out = load(x)`, a typed `_Bool` load. If `x` holds a byte other than
+  0 and 1 (written through an `unsigned char *`), that load is undefined
+  (6.2.6.1p5), where GCC copies the byte. `__atomic_store` and
+  `__atomic_exchange` on `_Bool` buffers are the same, and so is the
+  desired buffer of `__atomic_compare_exchange`, an operand read as a
+  typed `_Bool` before either outcome, so a byte 2 in it is undefined
+  even when the comparison fails and only `*expected` is written. This UB is
+  spurious, but the intake refuses atomics (`slice.atomic`; the case is
+  pinned in `tests/lean/IntakeTests.lean`), so it does not reach the
+  compiler. The fix belongs in the frontend (kim-em/lean-c-frontend#154,
+  `SemTestsAtomicsFrontend.frontend_buffer_forms`). The same typed
+  lowering loses byte provenance on pointer buffers: GCC copies the
+  bytes of `src`, while `dst = load(src)` reads a pointer value, so
+  integer bytes spelling a not-yet-exposed address yield a pointer with
+  empty provenance, which a later exposure does not repair. The failed
+  compare-exchange's write-back, which the semantics controls, copies
+  bytes (`Mem.CasWriteBack`, `cas_ptr_writeback_bytes`); the buffer forms
+  wait for the same frontend fix.
+* **An external function's enumerated result is blamed on the
+  environment.** A call of an environment's function returning `enum E`
+  or `_Atomic enum E` (`extern _Atomic enum E get(void);`) is
+  `CallStep.external`'s: the types are compatible (`tyCompatIn`, by the
+  enumeration constants) and `noAbiTy` is `false` for them. But
+  `OfAbiRet` reads the result as `enum E` (`CType.nonAtomic`), for which
+  `OfAbi` has no case, as enumerated types have no values yet (*Small
+  constructs*), so every return, even of an enumerator, is the
+  environment's violation (`EnvViolation`, `atomic_enum_ret_unreadable`) instead of outside the
+  domain. The `_Atomic` case adds nothing to the `enum E` case of the
+  semantics without atomics, and neither reaches the compiler (the
+  intake refuses atomics, `slice.atomic`). The fix is a value or an
+  exclusion for enumerated types at the ABI boundary (`OfAbi` or
+  `noAbiTy`), with enumerated values.
+* **Unlabelled atomic undefined behaviour (owed to milestone 10).**
+  `Step.atomicUB`, `Step.atomicVolUB` and `Step.atomicUBSome` step to
+  `.wrong` with no label: they do not record which access of the
+  operation is undefined, nor whether it is undefined from the access
+  itself (dead, out of bounds, misaligned, read-only, a forbidden order)
+  or from the value read (an indeterminate value, an arithmetic result,
+  a result with no conversion back). `Step.atomicUB` is negative (an
+  `AtomicRedex` with no `AtomicStep`, also once more addresses are
+  revealed), so it has no access to name. With one thread the label
+  is not needed, since the value read is the memory's. The memory model
+  needs it to check a value-dependent UB against the history entry it
+  chose, because another thread's write may supply a value that makes
+  the operation defined. Milestone 10 will replace the negative rule with
+  positive undefined cases, one per access and kind, each labelled like
+  `AtomicAcc` with no default (concurrency design, R12).
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
@@ -5743,3 +6273,16 @@ checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 `VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
 types' floating conversions at the boundaries of their ranges, in a
 compound assignment, and at the frontend.
+
+`VerifiedCC/C/SemTestsAtomics.lean` covers atomics (*Atomics*): the
+atomic types' sizes, chunks and compatibility, lock-freedom, loads and
+stores with the orders they allow, exchange, read-modify-writes on
+integers (signed overflow, wrapping, nand), pointers (scaled, out of
+bounds, on the address) and `double`, compare-exchange (success, failure
+and its write-back, strong and weak, the orders, indeterminate values,
+`const` objects, floating bit patterns), the fences, `Step.atomic`,
+`Step.atomicUB` with placement-dependent undefined behaviour, volatile
+atomic loads (`Step.atomicVol`, `Step.atomicVolUB`), and what is outside;
+`SemTestsAtomicsFrontend.lean` checks the nodes, orders and operations
+the frontend gives the operators and builtins, its rejection of invalid
+constant orders, the layout and the lock-freedom macros.

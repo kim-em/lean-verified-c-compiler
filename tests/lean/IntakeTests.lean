@@ -737,6 +737,14 @@ private def has (id : String) (src : String) : Bool :=
 -- Atomic operations, also without an atomic object.
 #guard ids? "int f(void) { __atomic_thread_fence(5); return 0; }" == some ["slice.atomic"]
 #guard has "slice.atomic" "_Atomic int g; int f(void) { return g; }"
+-- GCC's buffer form on `_Bool`, which the pinned frontend lowers as a
+-- typed load (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
+#guard has "slice.atomic" "_Bool x; int f(void) { _Bool out; __atomic_load(&x, &out, 0); return out; }"
+-- A lock-free query the frontend folds to a constant leaves no atomic
+-- node, so `check` alone accepts it, its dropped side effect included
+-- (kim-em/lean-c-frontend#147); the driver's profile (`frontendProfile`,
+-- without atomics) refuses the builtin before the fold.
+#guard ids? "int x, side; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }" == some []
 -- `asm`: a statement, at file scope, and an explicit register variable.
 #guard ids? "int f(void) { __asm__(\"nop\"); return 0; }" == some ["slice.asm"]
 #guard ids? "__asm__(\".globl x\"); int f(void) { return 0; }" == some ["slice.asm"]

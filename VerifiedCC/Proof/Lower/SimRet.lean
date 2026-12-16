@@ -141,8 +141,8 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    have hr' : C.ToAbiRet (srcL ps) m a.fn.type.ret.ty v (m₁.withExt m.extDefs) r := by
-      rw [hm.eq_withExt]; exact toAbiRet_lc hrt (hr.ext _)
+    have hr' : C.ToAbiRet (srcL ps) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
+      rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRet_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx'
@@ -162,6 +162,7 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
     refine ⟨_, .retOutUB (hs.notInternal hn) (.inl (CStep.noAbiTy_false hinv.1.2)) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
+    rw [retTyR_nonAtomic hrt] at h
     have := (toAbiRet_c hrt h).ext m'.extDefs
     rw [hm] at this
     exact hno ⟨_, r, this⟩

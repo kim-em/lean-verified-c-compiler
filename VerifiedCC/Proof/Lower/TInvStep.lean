@@ -448,6 +448,13 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
     exact ((Progress.plug_GR hp.plug he).1.not_volRMW hv).elim
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | atomic _ hp _ ha =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+  | atomicVol _ hp hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+  | atomicUB | atomicVolUB | atomicUBSome => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with

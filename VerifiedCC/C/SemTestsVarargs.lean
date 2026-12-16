@@ -515,11 +515,26 @@ theorem ok_union_ptr (v : Val) :
     VaArgOK LU 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.union rfl rfl))⟩)))
 
-/-- **And pointers to atomic types:** `(_Atomic int *)0` passed and read
-as `_Atomic int *`, which `tyCompatIn` relates to nothing. -/
+/-- **Pointers to atomic types are compared:** `(_Atomic int *)0` passed
+and read as `_Atomic int *` agrees, as the types are compatible
+(`tyCompatIn`'s atomic case), while read as `int *` it does not (C11
+7.16.1.1p2: `_Atomic int` and `int` are not compatible, 6.2.5p27,
+6.7.3p10), so that read is undefined. -/
 theorem ok_atomic_ptr (v : Val) :
-    VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .atomic)⟩)))
+    VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) v ∧
+      ¬ VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer intTy) v := by
+  refine ⟨.inl (Linked.compatTy_none (by decide)), ?_⟩
+  rintro (h | ⟨_, _, _, h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨_, _, h₁, h₂, h | h⟩)
+  · exact not_compat (fun _ => rfl) h
+  · rcases h with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
+  · cases h
+  · cases h
+  all_goals
+    cases h₁; cases h₂
+    cases h with
+    | aligned ht ha => rcases ht with h | ⟨_, h⟩ <;> cases h <;> exact ha rfl
+    | pointer h => cases h with
+      | aligned ht _ => rcases ht with h | ⟨_, h⟩ <;> cases h
 
 /-- `int (*)(int, int (*)[k])`, for an array length `k`. -/
 def fnPtrArr (k : ArrayLen) : CType :=
@@ -1364,14 +1379,14 @@ theorem bindParams_act {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a m
 every call step into a function body gives the activation a frame
 (`Act.va`) exactly when the definition is variadic (`CallStep.internal`
 and `internalVol` ask a non-variadic one), with `gp_offset` past the
-named parameters' registers (`vaFixed`), `fp_offset` at the end of the
+named parameters' registers (`vaFixed`, of their unqualified types), `fp_offset` at the end of the
 general-purpose registers (no SSE argument yet), and both areas among
 the blocks that end when the function returns. -/
 theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' stk' m'}
     (h : CallStep L' E log e c k a stk m none (.stmt s (.endBlock bs k') a' stk' m')) :
     (a'.fn.type.variadic = false ∧ a'.va = none) ∨
       (a'.fn.type.variadic = true ∧ ∃ vf, a'.va = some vf ∧
-        vaFixed L'.target 0 0 (a'.body.params.toList.map (·.incoming.ty)) = some (vf.gp, vf.ovfOff) ∧
+        vaFixed L'.target 0 0 (a'.body.params.toList.map (·.incoming.ty.nonAtomic)) = some (vf.gp, vf.ovfOff) ∧
         vf.fp = vaGpEnd ∧
         vf.reg ∈ bs ∧ vf.ovf ∈ bs) := by
   cases h

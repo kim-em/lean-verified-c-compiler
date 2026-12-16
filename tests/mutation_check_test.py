@@ -1,7 +1,7 @@
 """Unit tests of scripts/mutation_check.py's helpers (run by tests/run.sh):
 the test-span classifier (decl_span, classify), the private scratch
-copies (copy_private, copy_file), sharding (shard_of) and the scope of
-the mutations (trusted). Needs no Lean build. Prints one PASS/FAIL line per
+copies (copy_private, copy_file), sharding (shard_of), the scope of
+the mutations (trusted), and that every hunk applies to the tree. Needs no Lean build. Prints one PASS/FAIL line per
 test; exits non-zero if any fails.
 Usage: python3 -I tests/mutation_check_test.py"""
 import os
@@ -520,6 +520,40 @@ try:
           rc == 0 and ids == [pick[0]])
     _, rc = listed("--shard", "4/3")
     check("--shard 4/3 is refused", rc != 0)
+    # --- Every mutation's hunks apply to the current tree, in order, as
+    #     `apply` applies them: each original text occurs exactly once in
+    #     its file once the earlier hunks are applied (`apply` refuses
+    #     otherwise, so a stale or ambiguous hunk would only show up in a
+    #     mutation run).
+    def first_bad_hunk(text, hunks):
+        """The count of the first hunk that does not occur exactly once,
+        the earlier hunks applied; None if all apply."""
+        for old, new in hunks:
+            n = text.count(old)
+            if n != 1:
+                return n
+            text = text.replace(old, new)
+        return None
+
+    #     A mutation of a dependency's source (under `.lake/packages`) is
+    #     checked only once `lake` has fetched the dependency, so the test
+    #     runs on a fresh checkout; the others are always checked.
+    bad, skipped = [], []
+    for m in mc.MUTATIONS:
+        path = os.path.join(ROOT, m["file"])
+        if m["file"].startswith(".lake/") and not os.path.exists(path):
+            skipped.append(m["id"])
+            continue
+        with open(path, encoding="utf-8") as f:
+            n = first_bad_hunk(f.read(), m["hunks"])
+        if n is not None:
+            bad.append(f'{m["id"]} ({n}x)')
+    if skipped:
+        print(f"note: {len(skipped)} mutation(s) of dependency sources not checked (run `lake build` first): "
+              + ", ".join(skipped))
+    check("every hunk occurs exactly once in its file, in order" + (f": {', '.join(bad)}" if bad else ""), not bad)
+    check("the in-order check rejects a pattern an earlier hunk duplicates",
+          first_bad_hunk("ab", [("ab", "abab"), ("ab", "x")]) == 2 and first_bad_hunk("ab", [("ab", "x")]) is None)
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

@@ -26,6 +26,24 @@ open CFrontend CFrontend.Ast
 
 /-! ### Scalar types -/
 
+/-- Atomics: the base of an atomic type that the semantics accesses as a
+scalar, an integer, pointer or floating type with a format the
+semantics has (`fltFmt`: `float` and `double`, and `long double` on
+`x86_64_linux_ldbl64`, where it is binary64; not the baseline's x87
+`long double`), with the size `sz` the frontend gives the atomic type,
+which is the base's (C11 6.2.5p27 lets them differ; GCC's x86-64 sizes
+do not, lean-c-frontend `docs/AST.md`, *Atomic types*). The atomic
+versions of other types (structures, unions, complex types) are outside
+the semantics (docs/C-SEMANTICS.md, *Atomics*). This is the memory
+access only: a floating type passed or returned at a call has a separate
+condition (`noAbiTy`), under which `long double` has no ABI value on
+either target. -/
+def atomicScalarOk (T : Target) : CType → Nat → Bool
+  | .int k, sz => (T.intLayout k).size == sz
+  | .pointer _, sz => T.pointer.size == sz
+  | .float k, sz => (fltFmt T k).isSome && (T.floatLayout k).size == sz
+  | _, _ => false
+
 /-- The size in bytes of a scalar type of the slice. -/
 def scalarSize (T : Target) : CType → Option Nat
   | .int k => some (T.intLayout k).size
@@ -33,6 +51,9 @@ def scalarSize (T : Target) : CType → Option Nat
   | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).size
   -- C23 `nullptr_t`: the size of a pointer to a character type (C23 7.21.2).
   | .nullptr => some T.pointer.size
+  -- Atomics: the atomic version of an integer or pointer type, of the
+  -- frontend's size, which is its base's (docs/C-SEMANTICS.md, *Atomics*).
+  | .atomic b sz _ => if atomicScalarOk T b sz then some sz else none
   | _ => none
 
 /-- The alignment in bytes of a scalar type of the slice. -/
@@ -42,6 +63,8 @@ def scalarAlign (T : Target) : CType → Option Nat
   | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).align
   -- C23 `nullptr_t`: the alignment of a pointer to a character type (C23 7.21.2).
   | .nullptr => some T.pointer.align
+  -- Atomics: the frontend's alignment of the atomic type (`Target.atomicAlign`).
+  | .atomic b sz al => if atomicScalarOk T b sz then some al else none
   | _ => none
 
 /-- The size in bytes of an object type of the slice: a scalar, or a
@@ -115,6 +138,13 @@ def chunkOf (T : Target) : CType → Option Chunk
   | .pointer (.mk (.function _) _ _) => some .fnPtr
   | .pointer _ => some .ptr
   | .float k => (fltFmt T k).map .flt
+  -- Atomics: an atomic integer, pointer or floating object is accessed with
+  -- its base's chunk.
+  | .atomic (.int .bool) sz _ => if atomicScalarOk T (.int .bool) sz then some .bool else none
+  | .atomic (.int k) sz _ => if atomicScalarOk T (.int k) sz then some (.int (T.intLayout k).size (T.isSigned k)) else none
+  | .atomic (.pointer (.mk (.function _) _ _)) sz _ => if T.pointer.size = sz then some .fnPtr else none
+  | .atomic (.pointer _) sz _ => if T.pointer.size = sz then some .ptr else none
+  | .atomic (.float k) sz _ => if atomicScalarOk T (.float k) sz then (fltFmt T k).map .flt else none
   | _ => none
 
 /-! ### Type compatibility (C11 6.2.7)
@@ -132,6 +162,9 @@ counts as changed (its compatible type is not known here). -/
 def promoChanges : CType → Bool
   | .int .bool | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort => true
   | .float .float | .enum _ => true
+  -- An atomic parameter promotes as its base does (GCC: `int g();` and
+  -- `int g(_Atomic short)` conflict, `int g(_Atomic int)` does not).
+  | .atomic b _ _ => promoChanges b
   | _ => false
 
 mutual
@@ -157,6 +190,9 @@ def tyCompat : CType → CType → Bool
   | .function f, .function g => funCompat f g
   | .composite a, .composite b => a == b
   | .nullptr, .nullptr => true
+  -- Atomics: atomic versions of compatible types (C11 6.2.7p1, 6.2.5p27),
+  -- of one size (the frontend's alignments may differ, `docs/AST.md`).
+  | .atomic a sz _, .atomic b sz' _ => tyCompat a b && sz == sz'
   | _, _ => false
   termination_by structural t => t
 
@@ -208,6 +244,12 @@ def tyCompatIn (R E : Nat → Nat → Bool) : CType → CType → Bool
   | .function f, .function g => funCompatIn R E f g
   | .composite a, .composite b => R a b
   | .nullptr, .nullptr => true
+  -- Atomics: atomic versions of compatible types (C11 6.2.7p1, 6.2.5p27),
+  -- of one size; the frontend gives an atomic structure or union whose
+  -- type is incomplete in its unit the size 0, which a completed one in
+  -- another unit matches (`struct S; _Atomic(struct S) *p;`).
+  | .atomic a sz _, .atomic b sz' _ =>
+      tyCompatIn R E a b && (sz == sz' || (match a with | .composite _ => sz == 0 || sz' == 0 | _ => false))
   | _, _ => false
   termination_by structural t => t
 

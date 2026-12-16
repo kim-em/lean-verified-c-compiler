@@ -117,6 +117,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | retOut => exact frames_recordEv hs.2 _
   | vol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | volRMW => exact ⟨hs.1, frames_recordEvs hs.2 _⟩
+  | atomicVol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | initZeroVol | initVol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | extRet => exact ⟨hs _ (List.mem_cons_self ..), fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | callIn _ ht _ _ _ hb | callInVol _ ht _ _ _ hb =>

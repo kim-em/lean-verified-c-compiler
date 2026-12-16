@@ -2910,7 +2910,6 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-copy-live` | C/Expr | Red.vaCopy: dest is not recorded as initialised | C/SemTestsVarargs `va_copy_same` | not measured |
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
 | `va-inexact-union` | C/Varargs | VaInexact: unions not covered | C/SemTestsVarargs `ok_union_ptr` | not measured |
-| `va-inexact-atomic` | C/Varargs | VaInexact: atomic types not covered | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
 | `va-inexact-complex` | C/Varargs | VaInexact: complex types not covered | C/SemTestsVarargs `ok_complex_ptr` | not measured |
 | `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
 | `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
@@ -3494,3 +3493,173 @@ initialisation steps), each killed by a test of
 | `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
+
+## Milestone 9, atomics: the C semantics
+
+
+Atomics under the sequential semantics (`VerifiedCCSpec/C/Atomic.lean`,
+the atomic rules of `Step.lean`, and the atomic cases of `Value.lean`
+and `Expr.lean`; docs/C-SEMANTICS.md, *Atomics*). One mutation per rule
+or premise, each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsAtomics.lean`. The runs measured only the named
+test; whether the compiler's proofs also reject a mutant is not measured
+(the intake refuses atomics, so the proofs only rule the atomic steps
+out). Run once each (`-j 8`): all 88 killed in their named tests
+(`atom-same-int` was first rejected in the helper `same_int_ne`, before
+its named test `cas_failure`; it now names `same_int_ne`). The second
+batch (`atom-casfail-order` with its new text, `atom-casfail-store`,
+`atom-farith-bool`, `atom-param-nonatomic`, `atom-ext-param-nonatomic`,
+`atom-initvol-nonatomic`) came with the first review's fixes, the third
+(`atom-extret-nonatomic`, `atom-retout-nonatomic`, `atom-isflt-atomic`,
+`atom-casok-expected`, `atom-fence-consume`, `atom-sigfence-consume`,
+with the existing mutations whose text the atomics changed:
+`atom-farith-back`, `atom-fence-value`, `atom-sigfence-value`,
+`extret-decode-before-ops`, `m4v-not-recorded`, `m4v-ptr-expose-init`,
+`flt-isflt-double`) with the second's, and the fourth
+(`atom-casfail-expected`, `atom-promo-atomic`, `atom-vol-silent`, with
+`atom-casfail-order` again) with the third's, and the fifth
+(`atom-callin-nonatomic`, `atom-envviol-nonatomic`, and
+`atom-farith-bool` and `atom-farith-back` again once the floating rule
+used `fltBack`) with the fourth's, and the sixth (`atom-ubsome-back`,
+`atom-casok-expected-val`, `atom-volredex-store`, with
+`atom-casok-expected` again) with the fifth's, and the seventh
+(`atom-ubsome-drop`, `atom-cas-chunk`, `atom-cas-failback`, with the
+CAS mutations whose text `casChunk` changed: `atom-casok-same`,
+`atom-casfail-writable`, `atom-casfail-spurious`, `atom-casfail-store`)
+with the sixth's, and the eighth (`atom-casfail-void`,
+`atom-writeback-writable`, with `atom-casfail-store`,
+`atom-casfail-writable` and `atom-casfail-spurious` again once the
+write-back copied bytes; `atom-casfail-store` was first rejected in the
+helper `writeBackCell`, before its named test `cas_failure`, and now
+names the helper) with the seventh's, and the ninth (after the rebase
+onto the floating-point ABI, #177: `atom-isflt-atomic`, whose test
+changed, and the mutations of the ABI sites, `atom-param-nonatomic`,
+`atom-ext-param-nonatomic`, `atom-extret-nonatomic`,
+`atom-retout-nonatomic`, `atom-envviol-nonatomic` and
+`atom-callin-nonatomic`; the last is now first rejected by
+`SemTestsFloat.callIn_dbl`, whose statement uses the premise, and names
+it) with the eighth's, and the tenth (`atom-settlecall`,
+`atom-noabity-atomic`, `atom-callinvol-nonatomic`, with `atom-casfail-void`,
+`atom-xchg-new`, `atom-rmw-old`, `atom-casok-same`,
+`atom-casfail-writable` and `atom-casfail-spurious` again after the
+rebase onto #180 and the new premises) with the ninth's, and the
+eleventh (`atom-casfail-void`, `atom-casok-same`,
+`atom-casfail-writable`, `atom-casfail-spurious`, `atom-xchg-new` and
+`atom-casfail-store` again once the argument checks were withdrawn,
+docs/C-SEMANTICS.md, *Compare-exchange*) with the tenth's, and the
+twelfth (`atom-opin-conv`, `atom-nodein-rmw-nonatomic`,
+`atom-entry-atomic`, `atom-consflt-nonatomic`, with `atom-opin-fenv`,
+whose text changed, and #185's `fknr-consflt-never`, whose premise now
+reads through `_Atomic`) with the eleventh's, and the thirteenth (after
+the rebase onto #189: `atom-extret-nonatomic` and #189's
+`cc-extret-plugret`, whose texts now read `rt.ty.nonAtomic` and
+`PlugRet`), and the fourteenth (after the rebase onto #176, #194 and
+#158: `atom-opin-conv`, whose test now uses a conversion kind outside
+the slice since the 128-bit integers convert, `atom-compatin-size`,
+whose text gained `tyCompatIn`'s enumeration relation, `atom-opin-fenv`,
+`c-contract-extret`, whose text reads `rt.ty.nonAtomic`, and #176's
+`sg-cast-ptr-same`, whose test now has `tyCompat` relating the atomic
+pointer type to itself), and the fifteenth (`atom-plugret`,
+`atom-vol-plugret`, `atom-noreturn-nonatomic`, with `atom-vol-silent`,
+whose text now reads `PlugRet`, and #176's `sg-noreturn-ext` and
+`sg-noreturn-ext-abi`, whose texts now read `rt.ty.nonAtomic`), and the
+sixteenth (`atom-compatin-incomplete`, with `atom-compatin-size`, whose
+text changed), and the seventeenth, after #161's varargs
+(`atom-va-argsok-nonatomic`, `atom-va-fixed-nonatomic`,
+`atom-vacallout-argsok-nonatomic`, `atom-vacallout-fixed-nonatomic`,
+with #161's `va-entry-gp`, `va-callout-layout`, `va-internal-variadic`
+and `va-internalvol-variadic`, whose texts now read
+`incoming.ty.nonAtomic`), and the eighteenth (`atom-vainexact-atomic`,
+which replaces #161's `va-inexact-atomic`: `VaInexact` no longer covers
+atomic types, which `tyCompatIn` now compares); each batch was run once on its own.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `atom-lockfree` | C/Atomic | atomicAccessOf: no lock-free check | C/SemTestsAtomics `atomic_access` | not measured |
+| `atom-nv-volatile` | C/Atomic | atomicAccessNV: volatile accepted | C/SemTestsAtomics `atomic_access` | not measured |
+| `atom-label-consume` | C/Atomic | labelOrder: `consume` kept | C/SemTestsAtomics `load_reads` | not measured |
+| `atom-armw-old` | C/Atomic | Mem.ARmw: stores the old value | C/SemTestsAtomics `exchange_swaps` | not measured |
+| `atom-cas-rank` | C/Atomic | casOrdersOk: no rank check | C/SemTestsAtomics `cas_order_ub` | not measured |
+| `atom-cas-loadorder` | C/Atomic | casOrdersOk: `release` failure allowed | C/SemTestsAtomics `cas_order_ub` | not measured |
+| `atom-store-result` | C/Atomic | storeResult: never `void` | C/SemTestsAtomics `store_writes` | not measured |
+| `atom-rmw-back` | C/Atomic | AtomicRMWNew.arith: no conversion back | C/SemTestsAtomics `rmw_fetch_wraps` | not measured |
+| `atom-nand-not` | C/Atomic | AtomicRMWNew.nand: no `~` | C/SemTestsAtomics `rmw_nand` | not measured |
+| `atom-ptradd-scale` | C/Atomic | AtomicRMWNew.ptrAdd: unscaled | C/SemTestsAtomics `rmw_ptr_scaled` | not measured |
+| `atom-ptraddr-ub` | C/Atomic | AtomicRMWNew.ptrAddr: undefined out of an object | C/SemTestsAtomics `rmw_ptr_address` | not measured |
+| `atom-farith-back` | C/Atomic | AtomicRMWNew.farith: stores the old value | C/SemTestsAtomics `rmw_double_add` | not measured |
+| `atom-opin-fenv` | C/Atomic | AtomicRMWOpIn: `FENV_ACCESS` accepted | C/SemTestsAtomics `rmw_float_in` | not measured |
+| `atom-same-int` | C/Atomic | AtomicSame.int: always equal | C/SemTestsAtomics `same_int_ne` | not measured |
+| `atom-same-f64` | C/Atomic | AtomicSame.f64: always equal | C/SemTestsAtomics `cas_float_bits` | not measured |
+| `atom-same-f32` | C/Atomic | AtomicSame.f32: never equal | C/SemTestsAtomics `cas_float_bits` | not measured |
+| `atom-same-ptr` | C/Atomic | AtomicSame.ptr: outcome negated | C/SemTestsAtomics `cas_ptr_same` | not measured |
+| `atom-load-order` | C/Atomic | AtomicStep.load: no order check | C/SemTestsAtomics `load_order_ub` | not measured |
+| `atom-store-order` | C/Atomic | AtomicStep.store: no order check | C/SemTestsAtomics `store_order_ub` | not measured |
+| `atom-store-conflict` | C/Atomic | AtomicStep.store: no conflict check | C/SemTestsAtomics `store_conflict_ub` | not measured |
+| `atom-xchg-new` | C/Atomic | AtomicStep.exchange: yields the new value | C/SemTestsAtomics `exchange_swaps` | not measured |
+| `atom-rmw-old` | C/Atomic | AtomicStep.rmw: old and new swapped | C/SemTestsAtomics `rmw_add_new` | not measured |
+| `atom-casok-same` | C/Atomic | AtomicStep.casOk: no comparison | C/SemTestsAtomics `cas_mismatch_no_store` | not measured |
+| `atom-casfail-writable` | C/Atomic | AtomicStep.casFail: no writability check | C/SemTestsAtomics `cas_readonly_ub` | not measured |
+| `atom-casfail-spurious` | C/Atomic | AtomicStep.casFail: strong ones fail spuriously | C/SemTestsAtomics `cas_strong_no_spurious` | not measured |
+| `atom-casfail-order` | C/Atomic | AtomicStep.casFail: success order label | C/SemTestsAtomics `cas_failure` | not measured |
+| `atom-casfail-store` | C/Atomic | Mem.CasWriteBack: `*expected` keeps its bytes | C/SemTestsAtomics `writeBackCell` (the helper `cas_failure` uses) | not measured |
+| `atom-fence-value` | C/Atomic | AtomicStep.fence: not `void` | C/SemTestsAtomics `fences_noop` | not measured |
+| `atom-sigfence-value` | C/Atomic | AtomicStep.signalFence: not `void` | C/SemTestsAtomics `fences_noop` | not measured |
+| `atom-nodein-ex-vol` | C/Atomic | AtomicNodeIn: volatile `expected` covered | C/SemTestsAtomics `stuck_outside` | not measured |
+| `atom-nodein-vol-load` | C/Atomic | AtomicNodeIn: volatile loads and stores not covered | C/SemTestsAtomics `step_atomicVolUB` | not measured |
+| `atom-volredex` | C/Atomic | AtomicVolRedex: never | C/SemTestsAtomics `step_atomicVolUB` | not measured |
+| `atom-redex-done` | C/Atomic | AtomicRedex: operands not evaluated | C/SemTestsAtomics `stuck_outside` | not measured |
+| `atom-vol-load-addr` | C/Step | AtomicVolStep.load: the object's address | C/SemTestsAtomics `atomic_vol_load` | not measured |
+| `atom-vol-store-read` | C/Step | AtomicVolStep.store: a read event | C/SemTestsAtomics `atomic_vol_store` | not measured |
+| `atom-step-mem` | C/Step | Step.atomic: memory unchanged | C/SemTestsAtomics `step_atomic` | not measured |
+| `atom-stepvol-record` | C/Step | Step.atomicVol: not recorded | C/SemTestsAtomics `step_atomicVol` | not measured |
+| `atom-ub-placed` | C/Step | Step.atomicUB: no `RevealMore` | C/SemTestsAtomics `atomic_placement_ub` | not measured |
+| `atom-volub-placed` | C/Step | Step.atomicVolUB: never | C/SemTestsAtomics `step_atomicVolUB` | not measured |
+| `atom-scalar-int-size` | C/Value | atomicScalarOk: integer size unchecked | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-scalar-ldouble` | C/Value | atomicScalarOk: `long double` accepted | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-align-base` | C/Value | scalarAlign: the base's alignment | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-chunk-sign` | C/Value | chunkOf: atomic integers unsigned | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-chunk-bool` | C/Value | chunkOf: atomic `_Bool` a byte | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-chunk-fnptr` | C/Value | chunkOf: atomic function pointer `.ptr` | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-chunk-float` | C/Value | chunkOf: atomic floating types outside | C/SemTestsAtomics `atomic_types` | not measured |
+| `atom-compat-size` | C/Value | tyCompat: atomic sizes unchecked | C/SemTestsAtomics `atomic_compat` | not measured |
+| `atom-compatin-size` | C/Value | tyCompatIn: atomic sizes unchecked | C/SemTestsAtomics `atomic_compat` | not measured |
+| `atom-kids-cas` | C/Expr | kidsOf: CAS without `desired` | C/SemTestsAtomics `kids_atomic` | not measured |
+| `atom-farith-bool` | C/Atomic | AtomicRMWNew.farith: no `fltBack` (`_Bool` by truncation) | C/SemTestsAtomics `rmw_bool_double` | not measured |
+| `atom-param-nonatomic` | C/Step | CallStep.internal: atomic parameter type | C/SemTestsAtomics `call_atomic_param` | not measured |
+| `atom-ext-param-nonatomic` | C/Step | ExtTypeOK: atomic parameter type | C/SemTestsAtomics `ext_atomic_param` | not measured |
+| `atom-initvol-nonatomic` | C/Step | Step.initVol: atomic type to VolAbi | C/SemTestsAtomics `atomic_vol_init` | not measured |
+| `atom-extret-nonatomic` | C/Step | Step.extRet: atomic result type to OfAbiRet | C/SemTestsAtomics `ext_atomic_ret` | not measured |
+| `atom-retout-nonatomic` | C/Step | Step.retOut: atomic result type to ToAbiRet | C/SemTestsAtomics `retOut_atomic` | not measured |
+| `atom-isflt-atomic` | C/Float | isFltTy: atomic floating type not floating | C/SemTestsAtomics `atomic_flt_ty` | not measured |
+| `atom-casok-expected` | C/Atomic | AtomicStep.casOk: `*expected` bytes in label | C/SemTestsAtomics `cas_success` | not measured |
+| `atom-fence-consume` | C/Atomic | AtomicStep.fence: consume label | C/SemTestsAtomics `fences_noop` | not measured |
+| `atom-sigfence-consume` | C/Atomic | AtomicStep.signalFence: consume label | C/SemTestsAtomics `fences_noop` | not measured |
+| `atom-casfail-expected` | C/Atomic | AtomicStep.casFail: expected value in label | C/SemTestsAtomics `cas_failure` | not measured |
+| `atom-promo-atomic` | C/Value | promoChanges: atomic parameter never promotes | C/SemTestsAtomics `atomic_promo` | not measured |
+| `atom-vol-silent` | C/Step | Step.atomic: volatile load or store also silent | C/SemTestsAtomics `atomic_vol_not_silent` | not measured |
+| `atom-callin-nonatomic` | C/Step | Step.callIn: atomic parameter type to OfAbiList | C/SemTestsFloat `callIn_dbl` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
+| `atom-envviol-nonatomic` | C/Step | EnvViolation.callIn: atomic parameter type to ArgsReadable | C/SemTestsFloat `callIn_flt_not_bad` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
+| `atom-ubsome-back` | C/Atomic | AtomicUBSome.farithBack: undefined when the result converts back | C/SemTestsAtomics `rmw_snan_ub` | not measured |
+| `atom-casok-expected-val` | C/Atomic | AtomicStep.casOk: object's value for `*expected`'s in label | C/SemTestsAtomics `cas_ptr_provenance` | not measured |
+| `atom-volredex-store` | C/Atomic | AtomicVolRedex: volatile store not one | C/SemTestsAtomics `atomic_vol_store_not_silent` | not measured |
+| `atom-ubsome-drop` | C/Atomic | AtomicUBSome.farithBack: undefined whatever the result | C/SemTestsAtomics `rmw_one_no_ubsome` | not measured |
+| `atom-cas-chunk` | C/Atomic | casChunk: `_Bool` compared as `_Bool` values | C/SemTestsAtomics `cas_bool_bytes` | not measured |
+| `atom-cas-failback` | C/Atomic | AtomicUBSome.casFailBack: only when the values differ | C/SemTestsAtomics `cas_weak_readonly_ub` | not measured |
+| `atom-casfail-void` | C/Atomic | AtomicStep.casFail: missing `desired` not used | C/SemTestsAtomics `cas_void_desired_ub` | not measured |
+| `atom-writeback-writable` | C/Atomic | Mem.CasWriteBack: read-only `*expected` written | C/SemTestsAtomics `cas_weak_readonly_ub` | not measured |
+| `atom-settlecall` | C/Atomic | AtomicStep.rmw: operands settled as by a sequence point | C/SemTestsAtomics `atomic_call_compound_ok` | not measured |
+| `atom-noabity-atomic` | C/Float | noAbiTy: atomic `long double` has an ABI value | C/SemTestsAtomics `atomic_ldbl64` | not measured |
+| `atom-callinvol-nonatomic` | C/Step | Step.callInVol: atomic parameter type to OfAbiList | C/SemTestsAtomics `callInVol_atomic_param` | not measured |
+| `atom-opin-conv` | C/Atomic | AtomicRMWOpIn: floating conversions not checked (`FltCompoundInSlice` dropped) | C/SemTestsAtomics `rmw_float_in` | not measured |
+| `atom-nodein-rmw-nonatomic` | C/Atomic | AtomicNodeIn: read-modify-write checked on the atomic object type | C/SemTestsAtomics `atomic_ldbl64_rmw` | not measured |
+| `atom-entry-atomic` | C/Step | entryVal: no conversion to a K&R atomic integer parameter | C/SemTestsAtomics `knr_atomic_bool_bind` | not measured |
+| `atom-consflt-nonatomic` | C/Step | BindParams.consFlt: declared type not read through `_Atomic` | C/SemTestsAtomics `knr_atomic_float_bind` | not measured |
+| `atom-plugret` | C/Step | Step.atomic: result filled by `Plug`, not `PlugRet` | C/SemTestsAtomics `atomic_comma_before_call_ok` | not measured |
+| `atom-vol-plugret` | C/Step | Step.atomicVol: result filled by `Plug`, not `PlugRet` | C/SemTestsAtomics `atomicVol_comma_before_call` | not measured |
+| `atom-noreturn-nonatomic` | C/Step | Step.extRetNoreturnUB: atomic result type to OfAbiRet | C/SemTestsAtomics `noreturn_atomic_ext_ret_ub` | not measured |
+| `atom-compatin-incomplete` | C/Value | tyCompatIn: an incomplete atomic structure (size 0) not compatible with its completion | C/SemTestsAtomics `atomic_compat` | not measured |
+| `atom-va-argsok-nonatomic` | C/Step | CallStep.internalVa: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_param` | not measured |
+| `atom-va-fixed-nonatomic` | C/Step | CallStep.internalVa: vaFixed of the atomic parameter type | C/SemTestsVarargs `call_va_frame` | not measured |
+| `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_double_out` | not measured |
+| `atom-vacallout-fixed-nonatomic` | C/Step | VaCallOut: vaFixed of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_not_out` | not measured |
+| `atom-vainexact-atomic` | C/Varargs | VaInexact: atomic types covered again | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
