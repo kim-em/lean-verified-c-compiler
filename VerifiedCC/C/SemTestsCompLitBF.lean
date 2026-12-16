@@ -24,8 +24,10 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
   literal designates its object, where `a` reads 1;
 * `lit_bf_zero_runs`: `(struct bfs){.b = 1}`'s zero step of `a` makes the
   field zero, with its footprint, settled;
-* `lit_bf_any_order`: a bit-field store is picked from any place among
-  the pending stores (6.7.9p23), the steps taken before it settled;
+* `lit_bf_any_order`, `lit_bf_pick_after_start`: a bit-field store is
+  picked from any place among the pending stores (6.7.9p23), the steps
+  taken before it settled, also after the start of a literal whose
+  ordinary member comes first;
 * `lit_bf_nested_store`, `lit_bf_nested_zero`: `(struct Outer){.inner.b
   = 2}`, the field through a member at offset 8, and `(struct Outer){.c
   = 'x'}`, whose zero step of `inner` splits into its members' (the
@@ -44,6 +46,8 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
   call, 6.9.1p12; a floating value that does not fit the field,
   6.3.1.4p1), `lit_bf_float_fits` (one that fits is stored),
   `lit_bf_int_wraps` (an integer is reduced, GCC's choice);
+* `lit_bf_store_bounds_ub`, `lit_bf_zero_bounds_stuck` (a unit beyond the
+  object: a store undefined, a zero step stuck, as for a declared object);
 * `lit_bf_volatile_stuck` (a volatile bit-field: outside the domain);
 * `lit_bf_full_byte_conflict` (a byte the field fills is written, so a
   character read of it conflicts), `frontend_lit_bf_float` (the frontend's
@@ -384,6 +388,50 @@ theorem lit_bf_int_wraps :
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
     bfRead_ints rfl rfl (by decide)⟩
 
+/-- A 2-byte block: room for `a`'s byte, not for its 4-byte unit. -/
+def memSmall : Mem := SemTests.mem1 (SemTests.blk0 2 4 (.object true) .unit none false)
+
+theorem noBFInit_small (b : BlockId) : ¬ BFInit memSmall b 0 bfA := by
+  rintro ⟨blk, hb, -, -, hle⟩
+  by_cases h : b = 0
+  · subst h; simp only [memSmall, SemTests.mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    simp [SemTests.blk0, bfA] at hle
+  · simp [memSmall, SemTests.mem1, h] at hb
+
+/-- **A store whose unit is beyond the object is undefined** (`BFInit`,
+as `Step.initBFUB`): in the slice, no step. The frontend's layouts never
+give it. -/
+theorem lit_bf_store_bounds_ub :
+    RedInSlice T (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val (.int 1) [])) ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val (.int 1) [])) memSmall
+        r' m' :=
+  ⟨by simp [RedInSlice, RExpr.done], bf_store_none _ _ _ (fun b _ _ _ hin _ _ => noBFInit_small b hin) rfl⟩
+
+/-- **A zero step whose unit is beyond the object is stuck**, as
+`Step.initZeroBF` is: not in the slice, and no step. -/
+theorem lit_bf_zero_bounds_stuck :
+    ¬ RedInSlice T (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void []]) ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void []]) memSmall r' m' := by
+  refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
+  | litPickBF _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
+  | litZero _ hl hs hsub =>
+    rw [el_bfs] at hl; cases hl
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    exact bfNone hsub bfs_a_sub
+  | litZeroSplit _ hl hs hsub =>
+    rw [el_bfs] at hl; cases hl
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    exact bfNone hsub bfs_a_sub
+  | litString _ _ hs => simp at hs
+  | litZeroBF _ hl hs hbf hin =>
+    rw [el_bfs] at hl; cases hl
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    cases hbf.symm.trans bfs_a
+    exact noBFInit_small _ hin
+
 /-! ### Outside the domain, and sequencing -/
 
 /-- `struct S1` with a `volatile` bit-field `a` (`SemTestsBitfields.s1Vol`). -/
@@ -442,7 +490,16 @@ def gComp : Composite :=
       { name := some "f", type := .mk (.composite 0) {} none, offset := 4, align := 4 }],
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
-def PF : Program := { SemTestsBitfields.P with composites := #[fComp, gComp] }
+/-- `struct H { int x; unsigned a : 3; }`: `a` in the unit at offset 4. -/
+def bfH : BitFieldLayout := { unitOffset := 4, unitSize := 4, bitPos := 0, width := 3, «signed» := false }
+
+def hComp : Composite :=
+  { tag := some "H", isUnion := false,
+    members := #[{ name := some "x", type := intTy, offset := 0, align := 4 },
+      { name := some "a", type := uintTy, offset := 4, bitField := some bfH, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def PF : Program := { SemTestsBitfields.P with composites := #[fComp, gComp, hComp] }
 def XF : Ctx := { L := { target := T, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
 def fTy : QualType := .mk (.composite 0) {} none
 
@@ -575,7 +632,7 @@ theorem frontend_lit_bf_float : True := by
 for `union U { struct T { int a : 3; int b; } items[2]; long l; }`,
 `(union U){.items[1].a = 1}` has steps only under `items` (none for
 `l`): `items[0]` is zeroed, and the store of `a` is at element 1's path,
-next to the zero step of its `b`. -/
+next to the zero step of its `b` (6.7.9p21). -/
 theorem frontend_lit_bf_union_array : True := by
   run_tac do
     let src := "union U { struct T { int a : 3; int b; } items[2]; long l; }; " ++
@@ -592,7 +649,86 @@ theorem frontend_lit_bf_union_array : True := by
         unless paths.contains (true, #[.member u 0, .element 1, .member t 0]) do throwError m!"no store at items[1].a: {repr paths}"
         unless paths.any (fun (s, p) => !s && p.toList.take 2 == [.member u 0, .element 0]) do
           throwError m!"items[0] not zeroed: {repr paths}"
+        unless paths.contains (false, #[.member u 0, .element 1, .member t 1]) do
+          throwError m!"items[1].b not zeroed: {repr paths}"
       | ls => throwError m!"{ls.length} literals"
   trivial
+
+/-! ### Picking the bit-field after a literal's start -/
+
+def hTy : QualType := .mk (.composite 2) {} none
+def XH : Ctx := { L := { target := T, units := [PF] }, act := actOf hTy }
+
+theorem noVol_h : ¬ VolPart (XH.L.comps XH.act.unit) hTy := by
+  intro h
+  cases h with
+  | qual h => cases h
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | _ | i
+    · cases hm; exact SemTestsCompLit.noVol_int _ hv
+    · cases hm; cases hv with | qual h => cases h
+    · cases hm
+
+theorem noConst_h : ¬ ConstPart (XH.L.comps XH.act.unit) hTy := by
+  intro h
+  cases h with
+  | qual h => cases h
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | _ | i
+    · cases hm; cases hv with | qual h => cases h
+    · cases hm; cases hv with | qual h => cases h
+    · cases hm
+
+theorem noFlex_h : ¬ FlexPart (XH.L.comps XH.act.unit) hTy := by
+  intro h
+  cases h with
+  | here hd hf => cases hd; cases hf
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | _ | i
+    · cases hm; cases hv
+    · cases hm; cases hv
+    · cases hm
+
+theorem noMis_h : ¬ MisalignedPart XH.L.target (XH.L.comps XH.act.unit) hTy := by
+  intro h
+  cases h with
+  | @here _ _ _ d i mb al hd hm hbf hal hne =>
+    have e : (XH.L.comps XH.act.unit)[2]? = some hComp := rfl
+    rw [e] at hd; cases hd
+    rcases i with _ | _ | i
+    · simp [hComp] at hm; subst hm
+      have e2 : objAlign XH.L.target (XH.L.comps XH.act.unit) intTy.ty = some 4 := rfl
+      rw [e2] at hal; cases hal
+      revert hne; decide
+    · simp [hComp] at hm; subst hm; cases hbf
+    · simp [hComp] at hm
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | _ | i
+    · cases hm; cases hv
+    · cases hm; cases hv
+    · cases hm
+
+def two : Ast.Expr := SemTests.ex (.intConst 2)
+def stH : Array InitStep := #[.store #[.member 2 0] SemTestsCompLit.seven, .store #[.member 2 1] two]
+
+/-- **A reachable literal's bit-field store is picked before an earlier
+member's** (6.7.9p23): `(struct H){.x = 7, .a = 2}`, its steps in the
+frontend's layout order, `x` then `a`, with distinct values, starts and
+then evaluates the store of `a` first, `x`'s left pending. -/
+theorem lit_bf_pick_after_start :
+    ∃ m₁, Red XH (litSrc hTy stH) litMem (.op (litN stH) hTy [.val .void []]) m₁ ∧
+      Red XH (.op (litN stH) hTy [.val .void []]) m₁
+        (.op (litN ⟨[.store #[.member 2 0] SemTestsCompLit.seven]⟩) hTy
+          [.seqd (litN ⟨[.store #[.member 2 1] two]⟩) hTy [] (.src two)]) m₁ :=
+  ⟨_, .litStartAgg (n := 8) (blk := SemTestsMemcpy.obj16 (fun _ => .undef)) rfl rfl rfl noVol_h
+      (.inr noConst_h) rfl rfl rfl (by decide) (.inl fun _ _ => rfl) noMis_h
+      (noShared2 _ _ fun _ _ _ _ h₁ h₂ => by cases h₁; cases h₂; intro h; cases h)
+      (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h <;> intro _ _ _ _ _ h <;> cases h)
+      noFlex_h,
+    .litPickBF (pre := [.store #[.member 2 0] SemTestsCompLit.seven]) rfl rfl rfl⟩
 
 end VerifiedCC.C.SemTestsCompLitBF
