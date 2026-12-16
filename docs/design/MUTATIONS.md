@@ -2787,6 +2787,11 @@ round 7 rule, `cx-same-bytes-kind` moved to the new condition), and
 (`cx-cplxfmt-ldbl`); the three, with `cx-same-overlap`, `cx-same-any`,
 `cx-same-part-place`, `c-r4-char-alias` and `c-r4-char-alias-span`,
 were run once, each killed in its named test.
+After merging #180, `Touch` has both `byCall` and `kind`, so every
+hunk naming a footprint entry carries both (main's `cc-*` read hunks
+with `touchKind c l`). These, with this PR's footprint and
+`Touch.Same` mutants (twenty-four), were run once, each killed in its
+named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
