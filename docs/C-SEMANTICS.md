@@ -3311,13 +3311,18 @@ checked for compatibility (*Type compatibility*).
 
 * A compound assignment whose right operand writes the left operand's
   object before a sequence point that precedes a builtin in the right
-  operand is undefined in the semantics. The affected forms are
+  operand, with no call evaluated after that sequence point and before
+  the compound assignment to settle the write, is undefined in the
+  semantics (`x += (x = 3, id(__builtin_popcount(15u)))` is not affected:
+  `id`'s return marks the write). The affected forms are
   `x += (x = 3, __builtin_popcount(15u))` and the other byte swaps and bit
   counts (`Red.builtin`), `x += (x = 3, __builtin_add_overflow(a, b, &y))`
   and its `sub` and `mul` forms (`Red.overflow`), and
   `x += (x = 3, (__builtin_memcpy(d, s, n), 1))` (`Red.memcpy`, and
-  `Red.memcpyZero` for `n` zero), with `&&`, `||` or `?:` in place of the
-  outer comma too. They are defined under the profile's reading of GCC's
+  `Red.memcpyZero` for `n` zero), with `&&` or `?:` in place of the outer
+  comma too, and `||` when its first operand is 0 (`x += (x = 0) ||
+  __builtin_popcount(15u)`; with a nonzero first operand the builtin is
+  skipped, and the conflict is C17's undefined behaviour). They are defined under the profile's reading of GCC's
   builtins as functions, so sequenced as calls are (*Builtins*; C17 does
   not define these spellings). By C17's sequencing rules applied to that
   reading, the sequence point orders the write before the builtin

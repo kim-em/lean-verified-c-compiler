@@ -3058,9 +3058,14 @@ undefined behaviour, `knr_float_callIn_linked_no_ub`.
 
 ## Compound assignment after a call
 
-`Touch.byCall`, `Footprint.settleCall`, `PlugRet` and `CompoundNoConflict`
-(`C/Expr.lean`), set by `Step.retInternal`, `Step.extRet` (`C/Step.lean`),
-`Red.builtin`, `Red.overflow`, `Red.memcpy` and `Red.memcpyZero`, and
+`Touch.byCall`, `Footprint.settleCall` and `CompoundNoConflict`
+(`C/Expr.lean`): `Footprint.settleCall` is applied to a call's operands
+by `Step.retInternal`, `Step.extRet` (`C/Step.lean`), and to a builtin's
+own operands by `Red.builtin`, `Red.overflow`, `Red.memcpy` and
+`Red.memcpyZero`; `PlugRet` (`C/Expr.lean`), which also settles the
+sequenced operators' first operands on the path to the hole, is used
+only by `Step.retInternal` and `Step.extRet` (a builtin's value is
+still plugged by `Plug`, in `Step.exprStep`). The markers are
 used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 `VolRMW.compound` and `VolRMW.ptrCompound`; checked by
 `C/SemTestsCompoundCall.lean`, `C/SemTestsVolRMW.lean`,
