@@ -803,7 +803,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   cases h with
   | exprStep _ hp hr => cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -860,7 +860,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
     obtain ⟨rfl, rfl, rfl⟩ := hh; rfl
   cases h with
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -1324,7 +1324,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   intro h
   cases h with
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | callUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -1630,7 +1630,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   cases h with
   | exprStep _ hp hr => cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
@@ -1667,7 +1667,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
   cases h with
   | exprStep _ hp hr => cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprUBSome hp hr => cases hp; cases hr <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
