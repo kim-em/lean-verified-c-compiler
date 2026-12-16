@@ -264,8 +264,18 @@ far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
 `WellTyped` and `InSlice` (`Proof.WellTyped.typed_of_funcs`: distinct
 symbols, positive sizes of the objects it defines or uses, the prototypes
 and slice signatures of the declarations it uses), whose premise is
-that each function definition has the facts of `Typed.func`; what is left
-is that premise, and `Scoped`. On the notion of "used" (part 2 of
+that each function definition has the facts of `Typed.func`; and the
+facts of each well-typed expression (`ExprWT`) of a function of the unit
+that passes the slice's checks and refers only to the unit's used
+symbols (`Proof.WellTyped.SOk`): `Typed.expr` of a value, `Typed.lvalue`
+of a designator (`Proof.WellTyped.res_expr`), and `Typed.expr` of one
+whose value is discarded (`res_disc`; `__builtin_memcpy` is admitted
+only there). A call's direct callee, which is not an expression the
+slice checks on its own (`Slice.checkCallee`), is a case of the call's:
+it is compatible with the unit's declaration, `C.funCompat`, from the
+judgement's `Compatible` (`res_call`). What is left is
+`Typed.func` from these (statements, initialisation steps, labels and
+jumps), and `Scoped`. On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
@@ -554,13 +564,9 @@ its boundary assumes of the other code in the process:
   psABI's, as `lean-verified-asm`'s shared classifier computes it, is
   proved outside the trusted base (`classify_scalar_agrees`,
   `Target/ClassifyAgree.lean`); the classifier itself is not trusted.
-  Until the C semantics gives floating values ABI values (the floats
-  slice's next PR), no successful call, return or call in of the C
-  semantics has an `AbiVal.sse`, so no such event with a floating
-  argument or result is in a source trace; an environment event the
-  units reject (`Step.envBad`) may carry one, and so may the event of a
-  callback that `Step.callInFltUB` makes undefined (it does not decode
-  the floating arguments, `ArgsReadable`).
+  The C semantics gives a `float` or `double` its bit pattern as an
+  `AbiVal.sse` (`C.ToAbi`, `C.OfAbi`); a `long double` has no ABI
+  value, and a call or return passing one is outside the domain.
 - **Calls in** only at the entry of one of our functions (`entries`), with
   the stack as above, and a return address in foreign code
   (`ForeignRet`), which may differ for every call in: a callback returns
@@ -614,8 +620,9 @@ its boundary assumes of the other code in the process:
   (docs/C-SEMANTICS.md, *Restrictions*, 10).
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
-  (`mainEntry`, as the closed C semantics boots only that form,
-  `C.MainDef`). This is an assumption of the closed semantics only: the
+  (`mainEntry`; the closed C semantics boots that form and `int
+  main(int argc, char *argv[])`, `C.MainDef`, whose target side, the
+  System V entry stack, is not modelled yet). This is an assumption of the closed semantics only: the
   main theorems (`compile_refines`, `compile_no_stuck`, `compile_safe`)
   are about the open semantics, which start with the environment in
   control and neither require nor make a call of `main`, so they

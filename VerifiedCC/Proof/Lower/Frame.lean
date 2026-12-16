@@ -160,6 +160,7 @@ theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
     | ptr => exact .ptr h1
     | int => simp [styOf?] at hs
   | funPtr hq _ => exact absurd hq (hf _ rfl _)
+  | f32 | f64 => simp [styOf?] at hs
 
 /-- Some argument C reads at no target and in no memory. -/
 def NoReadList : List CType → List C.AbiVal → Prop
@@ -249,6 +250,7 @@ theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAb
     · rename_i h0; omega
   | ptr => rfl
   | funPtr => rfl
+  | f32 | f64 => rfl
 
 theorem c_toAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} {v : Int} (hs : C.scalarSize T (.int k) = some n)
     (hN : N = 8 * n) : C.ToAbi T m (.int k) (.int v) m (.mk N (BitVec.ofInt N v)) := by
@@ -290,6 +292,7 @@ theorem toAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
     cases t with
     | ptr => exact .ptr h1 h2
     | int => simp [styOf?] at hs
+  | f32 | f64 => simp [styOf?] at hs
 
 theorem abiWidth_of {c : CType} {t : Sty} (ht : AbiTyR Target.x86_64_linux c t) :
     C.abiWidth Target.x86_64_linux c = some (Cfg.abiBits t) := by
@@ -343,6 +346,7 @@ theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x
       rename_i a
       rw [abiWidth_of ht] at hw; cases hw
       exact lc_toAbiRet_missing a rfl
+    | missingFlt => simp [AbiTyR, styOf?, QualType.ty] at ht
 
 /-! ### Frames -/
 

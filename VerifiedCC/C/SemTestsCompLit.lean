@@ -56,8 +56,9 @@ Compound literals:
 * `lit_zero_conflicts_alias`, `lit_zero_array_alias` (the zeroing's
   writes, byte by byte, conflict with an unsequenced read of a member or
   an element through a pointer to the literal's earlier instance);
-* `lit_volatile_member_stuck`, `lit_packed_stuck` (a volatile member at
-  any depth, a misaligned packed member: outside the domain);
+* `lit_volatile_member_stuck`, `lit_packed_stuck`, `lit_packed_zero_stuck`
+  (a volatile member at any depth, a misaligned packed member, stored or
+  zeroed: outside the domain);
 * `lit_no_access_stuck` (a store with no access: outside the domain);
 * `lit_void_store_ub` (a value that cannot be stored is undefined),
   `lit_volatile_stuck` (a volatile subobject is outside the domain:
@@ -294,6 +295,7 @@ theorem lit_zero_step :
       (.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 4 4)])
       ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
   .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef)) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
+    ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩
 
 /-- A footprint test (the source shape `((struct pt){.y = 1}).y +
 p->x`, with `p` pointing to the literal's earlier instance, is refused on
@@ -333,7 +335,7 @@ theorem lit_zero_split :
   ⟨.litZeroSplit (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef)) (rest := [])
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl,
     .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef))
-      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl⟩
+      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩⟩
 
 /-- A structure with an unnamed bit-field before a member `b`
 (`struct { int : 3; int b; }`), and the union with the same members. -/
@@ -508,6 +510,41 @@ theorem lit_packed_stuck (e : Ast.Expr) :
     simp [Mem.locOf] at ha
   | litZero _ _ hs => simp at hs
   | litZeroSplit _ _ hs => simp at hs
+  | litString _ _ hs => simp at hs
+
+/-- The zero step of `x`, at offset 1 of the packed literal (`x` left
+out of the list, as in `(struct pk){.c = 1}`), is not taken either: the
+`int` there is misaligned in a placement of the block (at 8), as for a
+store (`lit_packed_stuck`), so the literal is stuck, not zeroed and
+then undefined at a later load of `x`. -/
+theorem lit_packed_zero_stuck :
+    ¬ RedInSlice T (.op (litN #[.zero #[.member 1 1]]) pkTy [.val .void []]) ∧
+      ¬ ∃ r' m', Red (XV pkTy) (.op (litN #[.zero #[.member 1 1]]) pkTy [.val .void []]) pkMem r' m' := by
+  refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
+  rintro ⟨r', m', h⟩
+  have es : subobject (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) pkTy [.member 1 1] =
+      some (1, intTy) := rfl
+  have el : (XV pkTy).act.localVar litName = some { lvOf pkTy with align := 1 } := rfl
+  cases h with
+  | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
+  | litZero hb hl hs hsub _ _ _ _ _ _ ha =>
+    rw [el] at hl; cases hl
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    simp only [lvOf] at hsub
+    rw [es] at hsub; cases hsub
+    simp [XV, actOf] at hb; subst hb
+    obtain ⟨al, hal, ha⟩ := ha
+    have e2 : objAlign (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) intTy.ty = some 4 := rfl
+    rw [e2] at hal; cases hal
+    have ha := ha (fun _ => 8)
+      (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+    simp [Mem.locOf] at ha
+  | litZeroSplit _ hl hs hsub _ _ _ _ _ hc =>
+    rw [el] at hl; cases hl
+    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    simp only [lvOf] at hsub
+    rw [es] at hsub; cases hsub
+    cases hc
   | litString _ _ hs => simp at hs
 
 /-- C17 6.5.2.5p15 (EXAMPLE 8: `again: q = p, p = &((struct s){ j++ });
@@ -695,7 +732,7 @@ theorem lit_reeval_zero_runs :
         (oldMem.update 0 (Mem.setBytes (obj16 (fun _ => .int 1)) 0 (List.replicate 8 (.int 0)))) :=
   ⟨.litStart (n := 8) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl (noVol_int2 _) rfl rfl (.inr rfl),
     .litZero (n := 8) (off := 0) (sty := int2Ty) (fp := []) (b := 0) (blk := obj16 (fun _ => .int 1))
-      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl⟩
+      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩⟩
 
 theorem noVol_s : ¬ VolPart (XS.L.comps XS.act.unit) sTy := by
   intro h

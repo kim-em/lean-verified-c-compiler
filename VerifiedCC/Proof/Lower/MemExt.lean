@@ -198,6 +198,8 @@ theorem OfAbi.ext {T : CFrontend.Target} {m m' : Mem} {t a v} (h : OfAbi T m t a
   | bool h1 => exact .bool h1
   | ptr h1 h2 => exact .ptr h1 (h2.ext d)
   | funPtr h1 h2 => exact .funPtr h1 (h2.ext d)
+  | f32 h1 => exact .f32 h1
+  | f64 h1 => exact .f64 h1
 
 theorem OfAbiList.ext {T : CFrontend.Target} {m m' : Mem} {ts as vs} (h : OfAbiList T m ts as m' vs) :
     OfAbiList T (m.withExt d) ts as (m'.withExt d) vs := by
@@ -210,6 +212,8 @@ theorem ToAbi.ext {T : CFrontend.Target} {m m' : Mem} {t v a} (h : ToAbi T m t v
   cases h with
   | int h1 => exact .int h1
   | ptr h1 h2 => exact .ptr h1 (h2.ext d)
+  | f32 h1 => exact .f32 h1
+  | f64 h1 => exact .f64 h1
 
 theorem ToAbiList.ext {T : CFrontend.Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) :
     ToAbiList T (m.withExt d) vs (m'.withExt d) as := by

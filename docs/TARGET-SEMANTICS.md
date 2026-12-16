@@ -919,13 +919,10 @@ arguments with its own register list (`Backend/X64/Frame.lean`), and
 moves to the classifier with the compiler's floating calls
 (docs/design/FLOATS.md, section 8).
 
-No successful step of the C semantics produces an `AbiVal.sse` yet (an
-environment event the units reject, `Step.envBad`, may carry one, as may
-the event recorded before the undefined behaviour of a callback
-`Step.callInFltUB` rejects, whose floating arguments are not decoded), so
-the C semantics has no call event with a floating argument or result yet
-(`C.abiWidth` is `none` for a floating type; docs/C-SEMANTICS.md,
-*Floating point*). The intake refuses floating point, so no compiled
+The C semantics produces an `AbiVal.sse` for a `float` or `double`
+argument, result or callback argument (`C.ToAbi`, `C.OfAbi`;
+docs/C-SEMANTICS.md, *Floating point*), the bit pattern the lifting
+reads from the low bits of the `%xmm` register. The intake refuses floating point, so no compiled
 program reaches such a step. Two checks outside the open semantics still
 count arguments rather than slots, until the compiler passes floating
 values (docs/design/FLOATS.md, section 8): the linked-image check's
@@ -1110,9 +1107,11 @@ covers it: the environment keeps its allocations out of our image.
 `main`, with no listed memory operation), starting at the address of
 the label `main` with the entry `mainEntry` (`main`, no arguments, an
 `int` result) among the entries, and recording an `int` result width:
-the closed C semantics boots only `int main(void)` (`C.MainDef`), and so
-does the target; a `main` of another type, or a static function named
-`main`, is not booted; then every open step except a
+the target boots only `int main(void)`, one of the two forms the closed
+C semantics boots (`C.MainDef`; the other, `int main(int argc, char
+*argv[])`, needs the System V entry stack, not modelled yet:
+docs/C-SEMANTICS.md, *The program's arguments*); a `main` of another
+type, or a static function named `main`, is not booted; then every open step except a
 call in with nothing pending, a return to the top level, and a return
 from a pending call of `exit`. The return of `main` with its value `r` is
 the event `extCall "exit" [r]` (as in `C.closedLTS`, where the C runtime

@@ -862,14 +862,13 @@ def localLabel (tag name : String) : Label := tag ++ "." ++ name
 /-- The slot of an argument or result of type `t` (the floats slice, the
 ABI, PR 2): an integer or a pointer is INTEGER, of its ABI width
 (`C.abiWidth`); a `float` or a `double` is SSE, of its format's width
-(`C.fltFmt`: 32 or 64 bits, psABI §3.2.3); anything else (`long double`,
-of class X87, aggregates) is outside the slice, a `long double` even on
-a target where it has the format of a `double` (a distinct type, C17
-6.2.5p10, which the slice excludes). -/
+(`C.abiFmt`, which the C side's `ToAbi` and `OfAbi` use too: 32 or 64
+bits, psABI §3.2.3); anything else (`long double`, by the slice's
+policy whatever its format, `C.abiFmt`; aggregates) is outside the
+slice. -/
 def abiSlot (T : CFrontend.Target) (t : CFrontend.Ast.CType) : Option AbiSlot :=
   match t with
-  | .float .longDouble => none
-  | .float k => (C.fltFmt T k).map fun f => .sse (8 * f.bytes)
+  | .float k => (C.abiFmt T k).map fun f => .sse (8 * f.bytes)
   | t => (C.abiWidth T t).map .int
 
 /-- The signature of a function with parameter types `params` and result
@@ -1015,16 +1014,21 @@ at and above it (PR 21's sixth review). The startup code's `rsp` is at
 least `stackLo + 8` (`Step.callIn`), so `rsp - 8` does not wrap. -/
 def exitCtl (s : MachineState) : Ctl := .ext "exit" { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 none
 
-/-- The entry of `int main(void)`, the only `main` the closed C
-semantics boots (`C.MainDef`): at the label `main` (external linkage),
-with no arguments and an `int` result. -/
+/-- The entry of `int main(void)`, the `main` the closed target
+semantics boots: at the label `main` (external linkage), with no
+arguments and an `int` result. The closed C semantics also boots `int
+main(int argc, char *argv[])` (`C.MainDef`, `C.ArgsMem`); its target side,
+the System V process entry stack with `argc`, `argv`, `envp` and the
+auxiliary vector, is not modelled yet (docs/C-SEMANTICS.md, *The
+program's arguments*). -/
 def mainEntry : Entry := ⟨"main", "main", ⟨[], some (.int 32)⟩⟩
 
 /-- **The steps of the closed program** (the target side of
 `C.closedLTS`): the startup code calls `main` once, with no arguments and
 no listed memory operation, silently (C11 5.1.2.2.1): the call in starts
 at the address of the label `main`, of the entry `mainEntry` (`int
-main(void)`, as `C.MainDef` requires; another `main` is not booted), and
+main(void)`, one of the forms `C.MainDef` boots; another `main` is not
+booted), and
 expects an `int` result; then every open step
 but a call in with nothing pending, a return from a call of `exit`
 (7.22.4.4p6) and a return to the top level; the return of `main` with

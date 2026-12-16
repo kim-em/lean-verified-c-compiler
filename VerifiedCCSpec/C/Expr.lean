@@ -577,7 +577,8 @@ format has no rule). -/
   indeterminate; indeterminate bytes copied over a whole earlier
   instance hide that (a known imprecision).
   A literal with a volatile part, or a store the semantics cannot make
-  (no access of the subobject's type, a misaligned packed member, a
+  (no access of the subobject's type, a misaligned packed member, stored
+  or zeroed, a
   bit-field, a flexible array member), is stuck (outside the domain), not undefined. -/
   /-- Start evaluating a compound literal of a type that is not a
   structure or union (or an array of them): its steps are all pending.
@@ -638,12 +639,17 @@ format has no rule). -/
   p21: every byte zero, which is arithmetic zero and the null pointer),
   of a scalar or an array of them, with the writes in the footprint,
   byte by byte (`byteWrites`), so that they meet an access to any scalar
-  they cover. -/
+  they cover. The subobject is aligned for its type (not a member of a
+  packed structure placed off its alignment, which `Red.litPick` refuses
+  for a store: so a zero step, as for `y` in `(struct P){.x = 1}` with
+  `P` packed, is refused too, and leaving the member out of the list
+  cannot turn the refusal into undefined behaviour at a later load). -/
   | litZero {x steps rest ty fp m b lv path off sty n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       steps.toList = .zero path :: rest →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
       objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = false →
+      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off) al) →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
         (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ byteWrites b off n)])
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))

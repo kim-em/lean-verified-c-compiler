@@ -479,20 +479,30 @@ def memcpySize? (ty : QualType) (v : Int) : Option Int :=
 
 /-- The size of `__builtin_memcpy(d, s, n)` the slice admits, as a
 number (`memcpySize?`): an integer constant or `sizeof` of type `size_t`
-(`16UL`, `sizeof x`), or an integer constant of another integer type
-converted to `size_t` as an argument or by a cast (`16`, `(size_t)16`).
+(`16UL`, `sizeof x`), or an integer constant of another integer type of
+the slice, unqualified, converted to `size_t` as an argument or by a cast
+(`16`, `(size_t)16`).
 This is a pattern on the operand, not constant folding. The lowering
 copies that many bytes by a fixed sequence of moves. -/
 def memcpyLen? : Expr → Option Int
   | .mk (.intConst v) ty _ _ => memcpySize? ty v
   | .mk (.sizeofType _ v) ty _ _ => memcpySize? ty v
-  | .mk (.conv k (.mk (.intConst v) _ _ _) _ _) ty _ _ =>
-    if k == .assign || k == .cast then memcpySize? ty v else none
+  -- The constant converted has an unqualified integer type of the slice
+  -- (issue #28: the judgement admits an enumerated, `__int128` or
+  -- qualified one, which the frontend never gives a literal).
+  | .mk (.conv k (.mk (.intConst v) ty₀ _ _) _ _) ty _ _ =>
+    if (k == .assign || k == .cast) && isIntTy ty₀ then memcpySize? ty v else none
   | _ => none
 
 /-- An unqualified pointer to `void`, `const` or not. -/
 def isVoidPtrTy : QualType → Bool
   | .mk (.pointer (.mk .void _ _)) q _ => q.isNone
+  | _ => false
+
+/-- `void *`, with no qualifier or alignment on the pointer or on `void`:
+the type of `__builtin_memcpy` (C17 7.24.2.1p1). -/
+def isPlainVoidPtrTy : QualType → Bool
+  | .mk (.pointer (.mk .void pq _)) q _ => plainQuals q && plainQuals pq
   | _ => false
 
 /-- The expression forms outside the slice whatever their operands, with
@@ -616,10 +626,15 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → Result
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and
   -- a constant size (`memcpyLen?`).
-  | .builtin .memcpy ⟨[d, s, n]⟩ _ _ => checkMemcpyPtr loc d ++ checkMemcpyPtr loc s ++
+  -- Its own type is `void *` (issue #28: the judgement admits a
+  -- qualified pointer, or `const void *`, which the frontend never gives it).
+  | .builtin .memcpy ⟨[d, s, n]⟩ _ _ =>
+    (if isPlainVoidPtrTy ty then ok else
+      reject "slice.expr" loc "a __builtin_memcpy whose type is not 'void *'") ++
+    checkMemcpyPtr loc d ++ checkMemcpyPtr loc s ++
       (if (memcpyLen? n).isSome then ok else
         reject "slice.expr" loc
-          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096; other constant expressions, such as 1 + 1, are refused")
+          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an unqualified integer type of the slice (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
   | .builtin .memcpy .. => reject "slice.expr" loc "__builtin_memcpy with other than three operands"
   -- The byte swap, the bit counts, `__builtin_unreachable`,
   -- `__builtin_trap` and the overflow-checking builtins

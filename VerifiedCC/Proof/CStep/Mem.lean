@@ -524,10 +524,14 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
 
 /-! ### Values crossing the boundary -/
 
+/-- A type that is not floating is not one without an ABI value. -/
+theorem noAbiTy_false {T : Target} {t : CType} (h : isFltTy t = false) : noAbiTy T t = false := by
+  cases t <;> simp_all [isFltTy, noAbiTy]
+
 theorem toAbi_pres {T : Target} {m m' : Mem} {t : CType} {v : Val} {a : AbiVal} (h : ToAbi T m t v m' a) :
     Pres m m' := by
   cases h with
-  | int => exact Pres.refl m
+  | int | f32 | f64 => exact Pres.refl m
   | ptr _ hp => exact ptrToInt_pres hp
 
 theorem toAbiList_pres {T : Target} {m m' : Mem} {vs : List (CType × Val)} {as : List AbiVal}
@@ -542,7 +546,7 @@ theorem ofAbi_pres {T : Target} {m m' : Mem} {t : CType} {a : AbiVal} {v : Val} 
   | int => exact Pres.refl m
   | bool => exact Pres.refl m
   | ptr => exact bumpAmb_pres m
-  | funPtr => exact Pres.refl m
+  | funPtr | f32 | f64 => exact Pres.refl m
 
 theorem ofAbiList_pres {T : Target} {m m' : Mem} {ts : List CType} {as : List AbiVal} {vs : List Val}
     (h : OfAbiList T m ts as m' vs) : Pres m m' := by
@@ -562,7 +566,7 @@ theorem toAbiRet_pres {L : Linked} {m m' : Mem} {t : CType} {v : Val} {r : Optio
   cases h with
   | void => exact Pres.refl m
   | val h => exact toAbi_pres h
-  | missing => exact Pres.refl m
+  | missing | missingFlt => exact Pres.refl m
 
 theorem ofAbiRet_pres {L : Linked} {m m' : Mem} {t : CType} {r : Option AbiVal} {v : Val}
     (h : OfAbiRet L m t r m' v) : Pres m m' := by

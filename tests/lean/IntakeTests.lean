@@ -225,7 +225,7 @@ unless its pointers are converted to `void *` and its size is a constant
 are `unsigned int` zeros. -/
 theorem other_builtins_rejected :
     (idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
-      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] voidQ)]))) =
+      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] (.mk (.pointer voidQ) {} none))]))) =
       (["slice.expr"], ["slice.expr", "slice.expr", "slice.expr"]) := by
   decide +kernel
 
@@ -272,6 +272,54 @@ theorem memcpy_value_discarded :
       idsOf (check (inBody #[.expr (bi .memcpy #[vp0, cvp mc, ulc 0] vpQ)]))] =
       [[], ["slice.expr"], ["slice.expr"]] := by
   decide +kernel
+
+private def convOf (q : QualType) : Expr :=
+  .mk (.conv .cast (.mk (.intConst 16) q .rvalue (at_ "t.c")) true false) sizeQ .rvalue (at_ "t.c")
+
+/-- A size of `__builtin_memcpy` that converts a constant has it of an
+unqualified integer type of the slice (issue #28: the judgement also
+admits an enumerated, `__int128` or `const` one, which `Typed` does not
+and the frontend never gives a literal). -/
+theorem memcpy_size_const_type :
+    [memcpyLen? (convOf intQ), memcpyLen? (convOf (.mk (.enum 0) {} none)),
+      memcpyLen? (convOf (.mk (.int .int128) {} none)), memcpyLen? (convOf (.mk (.int .int) { const := true } none))] =
+      [some 16, none, none, none] := by
+  decide +kernel
+
+/-- `__builtin_memcpy` has type `void *` (issue #28: the judgement
+admits a qualified or aligned pointer, `Typed` does not; and `const void *`,
+which C17 7.24.2.1p1 does not). -/
+theorem memcpy_type_unqualified :
+    [idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { const := true } none))])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0]
+        (.mk (.pointer (.mk .void { const := true } none)) {} none))])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { align := 16 } none))]))] =
+      [["slice.expr"], ["slice.expr"], ["slice.expr"]] := by
+  decide +kernel
+
+/-- The rejection identifiers of `check` of a C23 unit (GNU), or `none`
+if elaboration failed. -/
+private def ids23? (src : String) : Option (List String) :=
+  let d : Dialect := { std := .c23, gnu := true }
+  let (tu, ds, sys) := Syntax.parseTextFull d "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { dialect := d } sys tu
+  if ds'.any (·.severity == .error) then none else some ((check p).toList.map (·.id))
+
+-- A C23 enumeration with a fixed underlying type gives its constants
+-- the enumerated type (C23, *Enumeration specifiers*), so a size `N` of it reaches the
+-- restriction from source, whatever the underlying type; and so does an
+-- enumeration without one with a constant outside the range of `int`,
+-- whose constants all have the enumerated type after its closing brace
+-- (C23; the frontend does it in GNU17 too, with a warning). A C17
+-- enumeration constant has type `int` (C17 6.7.2.2p3), and is in.
+#guard ids23? "enum count : unsigned int { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids23? "enum count : unsigned long { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids23? "enum count { N = 1, WIDE = 4294967296UL }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
 
 /-! String literals (the strings slice) are outside the slice: a unit
 with any is refused (`slice.string`), since the semantics gives each its

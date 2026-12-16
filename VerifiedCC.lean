@@ -13,6 +13,8 @@ import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
 import VerifiedCC.C.SemTestsStructs
+import VerifiedCC.C.SemTestsMainArgv
+import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
 import VerifiedCC.Spike.ConstPropProof
@@ -105,6 +107,7 @@ import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.WellTyped.Program
+import VerifiedCC.Proof.WellTyped.Expr
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Stmt

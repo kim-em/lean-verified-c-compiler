@@ -2353,6 +2353,41 @@ mutations (*Scope*).
 | `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
 | `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
+## `int main(int argc, char *argv[])`: the semantics (semantics first)
+
+The program's arguments (`ProgArgs`, `ArgStrs`, `ArgsMem`, `Mem.allocArg`,
+`argStrBytes`, `argvBytes`, `ArgvParams` in `C/Args.lean`) and the boot of
+`main` with them (`MainDef`, `mainArgs`, `CStep.boot`, `CStep.bootParamsUB`,
+`closedInit` in `C/Closed.lean`), checked by `C/SemTestsMainArgv.lean`.
+The intake is unchanged (closing is not in the main theorems).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ma-mainargs-argc` | C/Closed | mainArgs: argc is one more than the number of arguments | C/SemTestsMainArgv `boot_argv` | not measured |
+| `ma-mainargs-argv` | C/Closed | mainArgs: argv points to argv[1], not argv[0] | C/SemTestsMainArgv `boot_argv` | not measured |
+| `ma-maindef-argv` | C/Closed | MainDef: int main(int argc, char *argv[]) is not booted | C/SemTestsMainArgv `argv_main_booted` | not measured |
+| `ma-boot-params-ub` | C/Closed | CStep.bootParamsUB: startup is undefined even when the parameters of main can be placed | C/SemTestsMainArgv `void_main_boot_defined` | not measured |
+| `ma-boot-params-ub-fires` | C/Closed | CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed | C/SemTestsMainArgv `params_unplaceable_ub` | not measured |
+| `ma-boot-ub` | C/Closed | CStep.bootUB: undefined static initialisers never make the startup undefined | C/SemTestsMainArgv `static_init_ub_at_boot` | not measured |
+| `ma-init-ok` | C/Closed | closedInit: the arguments need not be strings a host can supply | C/SemTestsMainArgv `nul_arg_not_initial` | not measured |
+| `ma-init-fit` | C/Closed | closedInit: the arguments need not fit in memory | C/SemTestsMainArgv `huge_arg_not_initial` | not measured |
+| `ma-args-consistent` | C/Args | ArgsMem: the arguments' objects need no consistent placement | C/SemTestsMainArgv `huge_arg_not_initial` | not measured |
+| `ma-args-nul` | C/Args | ProgArgs.OK: a string may contain a null character | C/SemTestsMainArgv `args_nul_not_ok` | not measured |
+| `ma-args-argc` | C/Args | ProgArgs.OK: argc need not be representable in int | C/SemTestsMainArgv `args_argc_range` | not measured |
+| `ma-str-null` | C/Args | ArgStrs: a string's object has no terminating null character | C/SemTestsMainArgv `args2_mem` | not measured |
+| `ma-str-bytes` | C/Args | argStrBytes: the strings hold zeros, not their characters | C/SemTestsMainArgv `argv_reads` | not measured |
+| `ma-argv-null` | C/Args | argvBytes: argv[argc] is not a null pointer | C/SemTestsMainArgv `argv_null_end` | not measured |
+| `ma-argv-size` | C/Args | ArgsMem: the array argv has no element argv[argc] | C/SemTestsMainArgv `args2_mem` | not measured |
+| `ma-alloc-writable` | C/Args | Mem.allocArg: the arguments' objects are read-only | C/SemTestsMainArgv `argv_str_writable` | not measured |
+| `ma-alloc-shared` | C/Args | Mem.allocArg: the arguments' objects are not shared with the environment | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-alloc-owner` | C/Args | Mem.allocArg: the arguments' objects are the units' | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-alloc-exposed` | C/Args | Mem.allocArg: the arguments' objects are not exposed | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-alloc-addr` | C/Args | Mem.allocArg: the arguments' objects are not at the addresses the environment chose | C/SemTestsMainArgv `argStrs_shared` | not measured |
+| `ma-params-int` | C/Args | ArgvParams: argc may have any type | C/SemTestsMainArgv `long_argc_not_booted` | not measured |
+| `ma-boot-vol` | C/Closed | CStep.boot: volatile parameters of main are not initialised by volatile writes | C/SemTestsMainArgv `vol_argc_booted` | not measured |
+| `ma-params-const` | C/Args | ArgvParams: the characters may be qualified (const char **argv) | C/SemTestsMainArgv `const_argv_not_booted` | not measured |
+| `ma-params-envp` | C/Args | ArgvParams: further parameters (char **envp) are allowed | C/SemTestsMainArgv `envp_main_not_booted` | not measured |
+
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2629,11 +2664,11 @@ mutations cover them).
 | `flt-toint-width` | C/Value | Conv.fltToInt: to `__int128` | C/SemTestsFloat `toInt128_none` | not measured |
 | `flt-decode-canon` | C/Mem | Decode.flt: a NaN read back canonical | C/SemTestsFloat `decode_nan` | not measured |
 | `flt-vol-bits` | C/Value | VolAbi.f64: the event value is not the bits | C/SemTestsFloat `vol_double_bits` | not measured |
-| `flt-isflt-double` | C/Float | isFltTy: `double` is not floating | C/SemTestsFloat `isFltTy_cases` | not measured |
+| `flt-isflt-double` | C/Float | noAbiTy: a `double` has no ABI value | C/SemTestsFloat `noAbiTy_cases` | not measured |
 | `flt-f32-arith-ref` | C/Float | FltArith.f32: the reference result only | C/SemTestsFloat `zero_div_zero_float` | not measured |
 | `flt-cmp-eq` | C/Float | fltCmp: float `==` never true | C/SemTestsFloat `cmpFlt_float_eq` | not measured |
-| `flt-fltout-args` | C/Step | FltCallOut: a floating argument to the environment is undefined | C/SemTestsFloat `fltCallOut_ext_arg` | not measured |
-| `flt-fltout-ret` | C/Step | FltCallOut: a floating result from the environment is undefined | C/SemTestsFloat `fltCallOut_ext_ret` | not measured |
+| `flt-fltout-args` | C/Step | FltCallOut: a `long double` argument to the environment is undefined | C/SemTestsFloat `fltCallOut_ext_arg` | not measured |
+| `flt-fltout-ret` | C/Step | FltCallOut: a `long double` result from the environment is undefined | C/SemTestsFloat `fltCallOut_ext_ret` | not measured |
 | `flt-fltout-ext` | C/Step | FltCallOut: any floating call is out, so an incompatible internal one is not UB | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
 | `flt-fltout-knr` | C/Step | FltCallOut: an old-style `float` parameter is undefined | C/SemTestsFloat `fltCallOut_knr` | not measured |
 | `flt-fltout-proto` | C/Step | FltCallOut: a prototyped `float` parameter is out | C/SemTestsFloat `not_fltCallOut_internal` | not measured |
@@ -2642,24 +2677,20 @@ mutations cover them).
 | `flt-fltout-pass` | C/Step | FltCallOut: an indeterminate argument is out | C/SemTestsFloat `not_fltCallOut_indet` | not measured |
 | `flt-fltout-nc` | C/Step | FltCallOut: conflicting operands are out | C/SemTestsFloat `not_fltCallOut_conflict` | not measured |
 | `flt-fneg-fmt` | C/Expr | Red.fneg: always binary64 | C/SemTestsFloat `fneg_zero` | not measured |
-| `flt-callinflt-place` | C/Step | Step.callInFltUB: placeable parameters undefined | C/SemTestsFloat `callIn_flt_no_ub` | not measured |
-| `flt-callinflt-event` | C/Step | Step.callInFltUB: undefined before the event | C/SemTestsR2 `callIn_ub_has_event` | not measured |
-| `flt-callinflt-read` | C/Step | Step.callInFltUB: unreadable arguments undefined | C/SemTestsFloat `callIn_unreadable_no_ub` | not measured |
 | `flt-fltout-compat` | C/Step | FltCallOut: an incompatible K&R `float` call is out | C/SemTestsFloat `not_fltCallOut_knr_incompat` | not measured |
 | `flt-fltout-argsok` | C/Step | FltCallOut: a K&R `float` call with disagreeing arguments is out | C/SemTestsFloat `not_fltCallOut_knr_args` | not measured |
 | `flt-callin-bad` | C/Step | EnvViolation.callIn: unreadable floating arguments are a violation | C/SemTestsFloat `callIn_flt_not_bad` | not measured |
-| `flt-readable-flt` | C/Step | ArgsReadable: floating arguments read too | C/SemTestsFloat `callIn_flt_readable` | not measured |
+| `flt-readable-flt` | C/Step | ArgsReadable: `long double` arguments read too | C/SemTestsFloat `callIn_flt_readable` | not measured |
 | `flt-readable-len` | C/Step | ArgsReadable: the argument count unchecked | C/SemTestsFloat `callIn_flt_readable` | not measured |
 | `flt-fltout-void` | C/Step | FltCallOut: a missing return value as an argument is out | C/SemTestsFloat `not_fltCallOut_void` | not measured |
 | `flt-fltout-place` | C/Step | FltCallOut: unplaceable parameters are out | C/SemTestsFloat `not_fltCallOut_knr_place` | not measured |
 | `flt-decode-off` | C/Mem | Decode.flt: no decoding | C/SemTestsFloat `nan_round_trip` | not measured |
-| `flt-retoutub-indet` | C/Step | Step.retOutUB: an indeterminate floating return is out | C/SemTestsFloat `retOutUB_indet` | not measured |
+| `flt-retoutub-indet` | C/Step | Step.retOutUB: an indeterminate `long double` return is out | C/SemTestsFloat `retOutUB_indet` | not measured |
 | `flt-mul-add` | C/Float | fltBinOp: `*` is addition | C/SemTestsFloat `farith_float_mul` | not measured |
 | `flt-callub-out` | C/Step | Step.callUB: a call outside the domain is undefined | C/SemTestsFloat `fltCallOut_no_ub` | not measured |
-| `flt-ext-ret` | C/Step | CallStep.external: a floating result is called | C/SemTestsFloat `external_flt_no_call` | not measured |
+| `flt-ext-ret` | C/Step | CallStep.external: a `long double` result is called | C/SemTestsFloat `external_flt_no_call` | not measured |
 | `flt-initzero-width` | C/Step | Step.initZeroVol: `abiWidth`, none for a `double` | C/SemTestsFloat `initZeroVol_double` | not measured |
-| `flt-retoutub` | C/Step | Step.retOutUB: a floating return is undefined | C/SemTestsFloat `retOut_flt_no_ub` | not measured |
-| `flt-callinflt-layout` | C/Step | Step.callInFltUB: a `long double` parameter's callback undefined | C/SemTestsFloat `callIn_ldouble_no_ub` | not measured |
+| `flt-retoutub` | C/Step | Step.retOutUB: a `long double` return is undefined | C/SemTestsFloat `retOut_flt_no_ub` | not measured |
 | `flt-fneg-kind` | C/Expr | Red.fneg: negates in the operand's format, not the node's | C/SemTestsFloat `fneg_mismatch` | not measured |
 | `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
 | `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |
@@ -2825,6 +2856,7 @@ still refuses both.
 | `cl-string-writes` | C/Expr | Red.litString: a string step's writes are not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_string_runs` | not measured |
 | `cl-agg-const` | C/Expr | Red.litStartAgg: a writable literal with a const member starts | VerifiedCC/C/SemTestsCompLit `lit_const_member_stuck` | not measured |
 | `cl-one-step-string` | C/Subobject | oneStep: a single covering string step does not let a literal start again | VerifiedCC/C/SemTestsCompLit `lit_reeval_string_runs` | not measured |
+| `cl-zero-aligned` | C/Expr | litZero: a zero step need not be aligned for its subobject's type (a misaligned packed member is zeroed) | VerifiedCC/C/SemTestsCompLit `lit_packed_zero_stuck` | not measured |
 | `se-loc-norm` | C/Step | Step.stmtExprLoc: a result already resolved to an outer object is checked as its ambiguous pointer | VerifiedCC/C/SemTestsCompLit `stmt_expr_lvalue_resolved` | not measured |
 
 ### Milestone 4, the floats slice: the ABI at the target
@@ -2852,7 +2884,8 @@ proof now rejects too, since it reads the registers by name
 and the fourth five more (the SSE widths of `AbiSlot.ok`, a binary64
 `long double`, the boundary's per-class bound through the satisfiable
 loader assumption `full_loaded`, and the `float` slot through the
-interface), all killed; with the `AbiSlot.ok` and `long double` rewrites
+interface, `fabi-slot-f32-widen`, later dropped as `fabi-slot-width`'s
+change again), all killed; with the `AbiSlot.ok` and `long double` rewrites
 `fabi-fits-width` and `fabi-slot-ldouble` got new hunks and were run
 again, killed. The fifth added `fabi-entries-total` (an eight-argument
 total cap on entries, through `iface_entries_mixed`), killed. `retVal`'s choice of `%xmm0` has two mutations,
@@ -2889,11 +2922,53 @@ add.
 | `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
 | `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |
 | `fabi-sse-ok-width` | Target/X64/Open | AbiSlot.ok: an SSE slot of any width up to 64 bits | Target/OpenFloatTests `fitsRegs_sse_widths` | not measured |
-| `fabi-slot-ldbl64` | Target/X64/Open | abiSlot: a binary64 `long double` is an SSE slot | Target/OpenFloatTests `abiSlot_ldouble_ldbl64` | not measured |
+| `fabi-slot-ldbl64` | C/Float | abiFmt: a binary64 `long double` has an ABI format (so an SSE slot) | Target/OpenFloatTests `abiSlot_ldouble_ldbl64` | not measured |
 | `fabi-arity-total` | Target/X64/Open | Boundary.arity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
 | `fabi-entryarity-total` | Target/X64/Open | Boundary.entryArity: at most six arguments in all | Compile/OpenLoadedTests `full_loaded` | not measured |
-| `fabi-slot-f32-widen` | Target/X64/Open | abiSlot: a `float` passed as 64 bits | Target/OpenFloatTests `iface_float` | not measured |
 | `fabi-entries-total` | Target/X64/Open | entriesOf: an entry has at most eight arguments in all | Target/OpenFloatTests `iface_entries_mixed` | not measured |
+
+### Milestone 4, the floats slice: the ABI on the C side
+
+`float` and `double` values at the boundary (`VerifiedCCSpec/C/Value.lean`:
+`ToAbi.f32`, `ToAbi.f64`, `OfAbi.f32`, `OfAbi.f64`; `Step.lean`:
+`ToAbiRet.missingFlt`, the K&R `float` premise of `Step.callInUB`;
+docs/C-SEMANTICS.md, *Floating point*). PR 1's interim rules for
+floating values at the boundary now concern `long double` only
+(`noAbiTy`), so the mutations `flt-isflt-double`, `flt-fltout-args`,
+`flt-fltout-ret`, `flt-readable-flt`, `flt-ext-ret`, `flt-retoutub` and
+`flt-retoutub-indet` above mutate the narrowed rules and their tests use
+`long double`; the four `flt-callinflt-*` mutations went with
+`Step.callInFltUB`, and the test `callIn_unreadable_no_ub` with them
+(`callIn_flt_no_ub` now covers every unreadable callback). Each new mutation is killed by a definitions-only
+test in `VerifiedCC/C/SemTestsFloat.lean`; run once (`-j 8`, with the
+ten older ones whose hunks or tests changed, and `flt-callin-bad`,
+`flt-readable-len`, `flt-callub-out`): all killed in their named tests
+(`fcabi-missingflt` first removed only the constructor, leaving its
+docstring dangling, and was rewritten to remove both). Codex's first
+review of PR #177 moved `long double`'s exclusion into the shared
+`abiFmt` (`VerifiedCCSpec/C/Float.lean`), used by `ToAbi`, `OfAbi`,
+`ToAbiRet.missingFlt`, `noAbiTy` and the target's `abiSlot`, so
+`fabi-slot-ldbl64` now mutates `abiFmt` and the `abiSlot` mutations
+and `flt-isflt-double`, `fcabi-ofabi-f32-fmt` and `fcabi-missingflt`
+got new hunks; it narrowed the K&R premise of `Step.callInUB` to
+callbacks whose parameters some values can be placed in, and added
+`fcabi-callinub-knr-place`. All were run again: killed. The second
+review added `fcabi-readable-flt` and `fcabi-missingflt-f64`, killed
+(with `fcabi-missingflt`, `fcabi-callinub-knr` and `flt-readable-flt`,
+whose tests changed). The third added `fcabi-toabi-f32-fmt`, killed.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fcabi-toabi-f64-int` | C/Value | ToAbi.f64: a `double` crosses as an INTEGER value | C/SemTestsFloat `toAbi_flt` | not measured |
+| `fcabi-toabi-f32-bits` | C/Value | ToAbi.f32: the sign bit dropped | C/SemTestsFloat `toAbi_flt` | not measured |
+| `fcabi-ofabi-f64-int` | C/Value | OfAbi.f64: a `double` read from an INTEGER value | C/SemTestsFloat `ofAbi_flt` | not measured |
+| `fcabi-ofabi-f32-fmt` | C/Value | OfAbi.f32: any floating type reads 32 SSE bits | C/SemTestsFloat `ofAbi_class_mismatch` | not measured |
+| `fcabi-missingflt` | C/Step | ToAbiRet: no value for a `double` function that fell off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
+| `fcabi-callinub-knr` | C/Step | Step.callInUB: a callback into a K&R `float` parameter undefined | C/SemTestsFloat `callIn_knr_float_no_ub` | not measured |
+| `fcabi-callinub-knr-place` | C/Step | Step.callInUB: a callback into a K&R `float` parameter never undefined, even when no values can be placed | C/SemTestsFloat `callIn_knr_float_unplaceable_ub` | not measured |
+| `fcabi-readable-flt` | C/Step | ArgsReadable: no floating argument is readable | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `fcabi-missingflt-f64` | C/Step | ToAbiRet.missingFlt: only a `double` function returns SSE bits after falling off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
+| `fcabi-toabi-f32-fmt` | C/Value | ToAbi.f32: a `float` value passed as a value of any floating type | C/SemTestsFloat `toAbi_flt_width` | not measured |
 
 ## Multi-event steps and volatile read-modify-write: the semantics
 

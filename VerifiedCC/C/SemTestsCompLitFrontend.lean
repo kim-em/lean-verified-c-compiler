@@ -35,6 +35,9 @@ representation:
   refuses (`names.symbol`: it has a dot);
 * a GNU range designator with side effects in a literal uses the
   temporary the intake refuses (`frontend_lit_range_temp`);
+* in GNU C a literal of the declared object's own type as its
+  initialiser is the braced list itself, with no literal object
+  (`frontend_lit_same_type_init`);
 * `(union U){.i = 7}` is one store, `(int[2]){}` one zero step and
   `(char[4]){"ab"}` one string step (`frontend_lit_single_steps`);
 * the frontend's own compound literal, in `++*q` with `q` a pointer to a
@@ -62,18 +65,18 @@ namespace VerifiedCC.C.SemTestsCompLitFrontend
 open Lean Elab Tactic
 open CFrontend CFrontend.Ast VerifiedCC.C
 
-/-- Parse and elaborate a C source: its program, or the identifiers of
-its error diagnostics. -/
-def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+/-- Parse and elaborate a C source in a dialect (`gnu17` by default):
+its program, or the identifiers of its error diagnostics. -/
+def parse (src : String) (d : CFrontend.Dialect := .default) : Except (List String) Ast.Program :=
+  let opts : CFrontend.Options := { dialect := d }
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
 
 /-- The body of the function `f` of a C source. -/
-def bodyOf (src : String) : Except String Stmt :=
-  match parse src with
+def bodyOf (src : String) (d : CFrontend.Dialect := .default) : Except String Stmt :=
+  match parse src d with
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => match p.functions.toList.find? (·.name == "f") with
     | some { body := some fb, .. } => .ok fb.body
@@ -200,7 +203,7 @@ an executable stepper for the semantics. -/
 theorem frontend_lit_p15_example : True := by
   run_tac do
     let src := "struct s { int i; };\nint f(void) {\n  struct s *p = 0, *q;\n  int j = 0;\nagain:\n  q = p, p = &((struct s){ j++ });\n  if (j < 2) goto again;\n  return p == q && q->i == 1;\n}"
-    match bodyOf src with
+    match bodyOf src ⟨.c17, false⟩ with
     | .error e => throwError m!"{e}"
     | .ok b =>
       match blockLocals b with
@@ -213,6 +216,31 @@ theorem frontend_lit_p15_example : True := by
         | [.store #[.member _ 0] (.mk (.incDec false true _ _ _ _) _ _ _)] => pure ()
         | _ => throwError m!"{steps.size} steps, not one store of j++ into i"
       | ls => throwError m!"{ls.length} literals"
+  trivial
+
+/-- In GNU C (not in strict C17, where it is a constraint violation at
+file scope, 6.7.9p4, and a literal at block scope), a compound literal of
+the declared object's own type as its initialiser is taken as the braced
+list itself (GCC's extension; the frontend's `compoundAsList?`), at
+file and at block scope: no `compoundLit` node and no
+`__compound_literal.N` object, so neither the semantics' literal rules
+nor `names.symbol` apply to it. -/
+theorem frontend_lit_same_type_init : True := by
+  run_tac do
+    match parse "int x = (int){42}; int f(void) { int y = (int){7}; return x + y; }" with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p =>
+      unless (p.globals.toList.map (·.name)) == ["x"] do
+        throwError m!"globals: {p.globals.toList.map (·.name)}"
+      match p.globals.toList with
+      | [g] => unless (g.init.map (·.flat.toList)) == some [.int 4 42] do
+          throwError m!"x's data: {repr (g.init.map (·.flat))}"
+      | _ => throwError "no x"
+    expectOk ((bodyOf "int f(void) { int y = (int){7}; return y; }").map fun b =>
+      ((blockLocals b), stmtLitSteps b |>.length)) ([["y"]], 0)
+    match parse "int x = (int){42};" ⟨.c17, false⟩ with
+    | .error _ => pure ()
+    | .ok _ => throwError "strict C17 took a file-scope compound literal as a constant initialiser"
   trivial
 
 /-- A file-scope compound literal is an object of static storage duration
