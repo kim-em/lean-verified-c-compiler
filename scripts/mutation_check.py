@@ -5875,18 +5875,35 @@ def decl_span(path, name):
     return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
 
 
+def in_package(file):
+    """The mutation's file is a Lake package's source (under .lake/), which
+    Lake checks out at the manifest's pin when the tree is built."""
+    return file.startswith(".lake/")
+
+
+def package_root(file):
+    """The directory of the package holding FILE (.lake/packages/P), or
+    None."""
+    parts = file.split("/")
+    return "/".join(parts[:3]) if len(parts) > 3 and parts[1] == "packages" else None
+
+
 def hunk_errors(base, muts):
     """The mutations (in the tree BASE) whose hunks do not apply: as
     `apply` does, each hunk in turn, its text occurring exactly once in
     the file after the earlier hunks. A hunk the code has drifted from
     (matching nowhere, or in several places) would otherwise surface
-    only as NOPATCH in the weekly run. A file under .lake/ (a package's
-    source, as the frontend's) that the tree does not have is skipped."""
+    only as NOPATCH in the weekly run. A missing file is an error, except
+    in a package the tree has not installed (no .lake/packages/P, as in a
+    checkout that was never built). A package's hunks are meaningful only
+    once Lake has checked it out at the manifest's pin, so `main` checks
+    them after the baseline build (`in_package`), the others before."""
     bad = []
     for m in muts:
         path = os.path.join(base, m["file"])
         if not os.path.exists(path):
-            if not m["file"].startswith(".lake/"):
+            pkg = package_root(m["file"])
+            if not (in_package(m["file"]) and (pkg is None or not os.path.isdir(os.path.join(base, pkg)))):
                 bad.append(f"{m['id']}: no file {m['file']}")
             continue
         s = open(path, encoding="utf-8").read()
@@ -5897,6 +5914,16 @@ def hunk_errors(base, muts):
                 break
             s = s.replace(old, new)
     return bad
+
+
+def setup_errors(base, muts, built):
+    """The setup errors before the baseline build (`built` false: the
+    hunks outside packages, and the named tests' spans) or after it
+    (`built` true: the packages' hunks, at the pin the build checked
+    out)."""
+    if built:
+        return hunk_errors(base, [m for m in muts if in_package(m["file"])])
+    return hunk_errors(base, [m for m in muts if not in_package(m["file"])]) + test_span_errors(base, muts)
 
 
 def test_span_errors(base, muts):
@@ -6419,7 +6446,7 @@ def main(argv):
         except CopyError as e:
             print(f"mutation-check: {e}", file=sys.stderr)
             return 2
-        bad = hunk_errors(base, muts) + test_span_errors(base, muts)
+        bad = setup_errors(base, muts, built=False)
         if bad:
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
@@ -6429,6 +6456,11 @@ def main(argv):
             print(out[-4000:])
             print("BASELINE FAIL: the unmutated copy does not build the test modules")
             return 1
+        bad = setup_errors(base, muts, built=True)
+        if bad:
+            for b in bad:
+                print(f"mutation-check: setup error: {b}", file=sys.stderr)
+            return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
             results = list(ex.map(lambda m: check(base, work, m, keep, full), muts))

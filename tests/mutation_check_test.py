@@ -535,7 +535,9 @@ try:
     gone = hm("gone", ("def a := 1", "def a := 0"), ("def a := 1", "def a := 2"))
     nofile = hm("nofile", ("x", "y"), file="T/None.lean")
     pkg = hm("pkg", ("x", "y"), file=".lake/packages/P/X.lean")
-    errs = mc.hunk_errors(hdir, [fresh, stale, dup, seq, gone, nofile, pkg])
+    os.makedirs(os.path.join(hdir, ".lake", "packages", "Q"), exist_ok=True)
+    pkgq = hm("pkgq", ("x", "y"), file=".lake/packages/Q/Gone.lean")
+    errs = mc.hunk_errors(hdir, [fresh, stale, dup, seq, gone, nofile, pkg, pkgq])
     check("hunk_errors: a hunk that occurs once applies", not any(e.startswith("fresh:") for e in errs))
     check("hunk_errors: a stale hunk (no occurrence) is reported",
           any(e.startswith("stale:") and "occurs 0 times" in e for e in errs))
@@ -543,9 +545,25 @@ try:
           any(e.startswith("dup:") and "occurs 2 times" in e for e in errs))
     check("hunk_errors: hunks apply in turn, a later one to the earlier's result",
           not any(e.startswith("seq:") for e in errs) and any(e.startswith("gone:") for e in errs))
-    check("hunk_errors: a missing file is reported, a missing package source skipped",
+    check("hunk_errors: a missing file is reported, one of an uninstalled package skipped",
           any(e.startswith("nofile:") for e in errs) and not any(e.startswith("pkg:") for e in errs))
-    check("hunk_errors: every mutation's hunks apply to this checkout", mc.hunk_errors(ROOT, mc.MUTATIONS) == [])
+    check("hunk_errors: a missing file of an installed package is reported",
+          any(e.startswith("pkgq:") for e in errs))
+    # A package's hunks wait for the baseline build, which checks the
+    # package out at the manifest's pin; the others are checked before it.
+    with open(os.path.join(hdir, ".lake", "packages", "Q", "Y.lean"), "w", encoding="utf-8") as f:
+        f.write("def old := 1\n")
+    pinned = hm("pinned", ("def new := 1", "def new := 2"), file=".lake/packages/Q/Y.lean")
+    pre = mc.setup_errors(hdir, [stale, pinned], built=False)
+    post = mc.setup_errors(hdir, [stale, pinned], built=True)
+    check("setup_errors: a package's hunk is not checked before the build, the others are",
+          any(e.startswith("stale:") for e in pre) and not any(e.startswith("pinned:") for e in pre))
+    check("setup_errors: a package's hunk is checked after the build, only it",
+          any(e.startswith("pinned:") for e in post) and not any(e.startswith("stale:") for e in post))
+    drift = mc.hunk_errors(ROOT, mc.MUTATIONS)
+    for e in drift:
+        print("  " + e)
+    check("hunk_errors: every mutation's hunks apply to this checkout", drift == [])
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
