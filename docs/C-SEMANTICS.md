@@ -1654,9 +1654,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
     off its alignment; `lit_packed_stuck`): it is never picked, since
     `Mem.Initialise` could not make it, and these are outside the
     domain.
-  * A zero step to such a misaligned member (`Red.litZero` requires
-    the subobject aligned for its type, `objAlign`;
-    `lit_packed_zero_stuck`). For GNU C's `struct
+  * A zero step or a string step to such a misaligned member
+    (`Red.litZero` and `Red.litString` require the subobject aligned for
+    its type, `objAlign`; `lit_packed_zero_stuck`, and
+    `lit_packed_wstring_stuck` for `(struct P){.y = L"a"}` with `y` an
+    `int[2]` at offset 1). For GNU C's `struct
     __attribute__((packed)) P { char x; int y; }`, `((struct P){.x =
     1}).y` is 0 under gcc. Here it is stuck: packed accesses are outside
     the domain, and refusing the zero step keeps a member left out of the

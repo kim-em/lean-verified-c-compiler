@@ -56,9 +56,10 @@ Compound literals:
 * `lit_zero_conflicts_alias`, `lit_zero_array_alias` (the zeroing's
   writes, byte by byte, conflict with an unsequenced read of a member or
   an element through a pointer to the literal's earlier instance);
-* `lit_volatile_member_stuck`, `lit_packed_stuck`, `lit_packed_zero_stuck`
-  (a volatile member at any depth, a misaligned packed member, stored or
-  zeroed: outside the domain);
+* `lit_volatile_member_stuck`, `lit_packed_stuck`, `lit_packed_zero_stuck`,
+  `lit_packed_wstring_stuck` (a volatile member at any depth, a
+  misaligned packed member, stored, zeroed or initialised from a wide
+  string: outside the domain);
 * `lit_no_access_stuck` (a store with no access: outside the domain);
 * `lit_void_store_ub` (a value that cannot be stored is undefined),
   `lit_volatile_stuck` (a volatile subobject is outside the domain:
@@ -390,7 +391,8 @@ theorem lit_string_runs :
         (.op (litN ⟨[]⟩) char4Ty [.val .void (byteWrites 0 0 4)]) m' ∧
       (m'.blocks 0).map (fun blk => Mem.getBytes blk 1 1) = some [.int 98] :=
   ⟨_, .litString (n := 4) (ek := .char) (off := 0) (sty := char4Ty) (b := 0) (blk := obj16 (fun _ => .undef))
-      (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide), by decide⟩
+      (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+      ⟨1, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩, by decide⟩
 
 /-- A structure with a `const` member, `struct { const int c; }`, the
 literal's type not `const` itself. -/
@@ -457,9 +459,19 @@ def pkComp : Composite :=
       { name := some "x", type := intTy, offset := 1, align := 1 }],
     size := 5, align := 1, complete := true, hasFlexibleArray := false, packed := true }
 
-def LV : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp] }] }
+/-- A packed structure with a wide-character array,
+`struct __attribute__((packed)) { char c; int y[2]; }` (`y` at offset 1;
+`wchar_t` is `int`). -/
+def pkwComp : Composite :=
+  { tag := some "pkw", isUnion := false,
+    members := #[{ name := some "c", type := SemTestsStructs.charTy, offset := 0, align := 1 },
+      { name := some "y", type := int2Ty, offset := 1, align := 1 }],
+    size := 9, align := 1, complete := true, hasFlexibleArray := false, packed := true }
+
+def LV : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp] }] }
 def vmTy : QualType := .mk (.composite 0) {} none
 def pkTy : QualType := .mk (.composite 1) {} none
+def pkwTy : QualType := .mk (.composite 2) {} none
 
 def XV (ty : QualType) : Ctx :=
   { L := LV, act := { actOf ty with body := { params := #[], locals := #[{ lvOf ty with align := 1 }], body := .null } } }
@@ -546,6 +558,36 @@ theorem lit_packed_zero_stuck :
     rw [es] at hsub; cases hsub
     cases hc
   | litString _ _ hs => simp at hs
+
+/-- The string step of `y`, a wide-character array at offset 1 of a
+packed literal (`(struct pkw){.y = L"a"}`), is not taken: the `int`
+elements there are misaligned in a placement of the block (at 8), as for
+a store or a zero step, so the literal is stuck, not initialised and then
+undefined at a later access to `y`. -/
+theorem lit_packed_wstring_stuck :
+    ¬ RedInSlice T (.op (litN #[.string #[.member 2 1] #[97, 0] 2]) pkwTy [.val .void []]) ∧
+      ¬ ∃ r' m', Red (XV pkwTy) (.op (litN #[.string #[.member 2 1] #[97, 0] 2]) pkwTy [.val .void []]) pkMem r' m' := by
+  refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
+  rintro ⟨r', m', h⟩
+  have es : subobject (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) pkwTy [.member 2 1] =
+      some (1, int2Ty) := rfl
+  have el : (XV pkwTy).act.localVar litName = some { lvOf pkwTy with align := 1 } := rfl
+  cases h with
+  | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
+  | litZero _ _ hs => simp at hs
+  | litZeroSplit _ _ hs => simp at hs
+  | litString hb hl hs hsub _ _ _ _ _ _ _ _ ha =>
+    rw [el] at hl; cases hl
+    simp at hs; obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := hs
+    simp only [lvOf] at hsub
+    rw [es] at hsub; cases hsub
+    simp [XV, actOf] at hb; subst hb
+    obtain ⟨al, hal, ha⟩ := ha
+    have e2 : objAlign (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) int2Ty.ty = some 4 := rfl
+    rw [e2] at hal; cases hal
+    have ha := ha (fun _ => 8)
+      (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+    simp [Mem.locOf] at ha
 
 /-- C17 6.5.2.5p15 (EXAMPLE 8: `again: q = p, p = &((struct s){ j++ });
 if (j < 2) goto again; return p == q && q->i == 1;`), with an `int`
@@ -676,7 +718,8 @@ theorem lit_reeval_string_runs :
   ⟨.litStart (n := 2) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl
       (fun h => by cases h with | qual h => cases h | elem h => cases h with | qual h => cases h) rfl rfl (.inr rfl),
     _, .litString (n := 2) (ek := .char) (off := 0) (sty := char2Ty) (b := 0) (blk := obj16 (fun _ => .int 1))
-      (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)⟩
+      (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+      ⟨1, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩⟩
 
 /-- `struct s { int i; }`, of C17 6.5.2.5p15 (EXAMPLE 8), and `union U {
 int i; long l; }` (8 bytes). -/

@@ -577,8 +577,8 @@ format has no rule). -/
   indeterminate; indeterminate bytes copied over a whole earlier
   instance hide that (a known imprecision).
   A literal with a volatile part, or a store the semantics cannot make
-  (no access of the subobject's type, a misaligned packed member, stored
-  or zeroed, a
+  (no access of the subobject's type, a misaligned packed member, stored,
+  zeroed or initialised from a string, a
   bit-field, a flexible array member), is stuck (outside the domain), not undefined. -/
   /-- Start evaluating a compound literal of a type that is not a
   structure or union (or an array of them): its steps are all pending.
@@ -671,13 +671,17 @@ format has no rule). -/
   pending step from a string literal (6.7.9p14, p15; the frontend's
   `InitStep.string path units count`), all its elements in one step, as
   `Step.initString` does for a declared array (`strInitBytes`: the units
-  copied, then zeros), with the writes in the footprint, byte by byte. -/
+  copied, then zeros), with the writes in the footprint, byte by byte.
+  The array is aligned for its element type, as `Red.litZero` requires
+  (a wide string into a misaligned packed member is refused, not
+  undefined at a later access). -/
   | litString {x steps rest ty fp m b lv path units count off sty q n ek blk} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .string path units count :: rest →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) →
       sty.ty = .array q (.fixed n) → q.ty = .int ek → hasVolatile sty = false →
       count = min n units.size → units.size ≤ n + 1 →
       m.blocks b = some blk → blk.alive → off + n * unitSize X.L.target ek ≤ blk.size →
+      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off) al) →
       Red X (.op (.compoundLit x steps) ty [.val .void fp]) m
         (.op (.compoundLit x ⟨rest⟩) ty [.val .void (fp ++ byteWrites b off (n * unitSize X.L.target ek))])
         (m.update b (Mem.setBytes blk off (strInitBytes (unitSize X.L.target ek) units count n)))
