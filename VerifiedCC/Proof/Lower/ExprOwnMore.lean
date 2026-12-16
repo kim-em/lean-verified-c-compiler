@@ -316,12 +316,17 @@ theorem OvfHead.toMR {k n c r n'} (h : OvfHead X G ρ m k n c r n') : MR X G ρ 
   | start hk ha hs hal hes => simpa using MR.overflow hk ha hs hal hes
   | tail hk hs hal ht => exact .ovfTail hk hs hal ht
 
+theorem CopyHead.toMR {k n c r n'} (h : CopyHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+  cases h with
+  | start hv ha => simpa using MR.memcpy hv ha
+
 /-- **A head matches its own code.** -/
 theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
   cases h with
   | cond h => exact h.toMR
   | ptrConv h => exact h.toMR
   | ovf h => exact h.toMR
+  | copy h => exact h.toMR
   | valSet hv hty hx hx' => exact .valSet hv hty hx hx'
   | load hl hs hal => simpa using MR.load hl hs hal
   | ptrToInt h hs => simpa using MR.ptrToInt h hs
@@ -371,6 +376,7 @@ theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m)
   | cond h => subst hc; exact head_steps hP.cond henv hg ht h
   | ptrConv h => subst hc; exact head_steps hP.ptrConv henv hg ht h
   | ovf h => subst hc; exact head_steps hP.ovf henv hg ht h
+  | copy h => subst hc; exact head_steps hP.copy henv hg ht h
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
   | load hl hs hal =>

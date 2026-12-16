@@ -2188,7 +2188,6 @@ tests/lean/IntakeTests; `Proof/Progress/ScopeTests`).
 | `m4-bi-nis-width` | C/Expr | NodeInSlice: a builtin of any width is in the slice | C/SemTests `bswap128_stuck` | not measured |
 | `m4-bi-ctz-zero` | C/Value | bitBuiltin: ctz of zero is defined | C/SemTests `ctz32_high_ub` | not measured |
 | `m4-bi-unreachable-outside` | C/Expr | NodeInSlice: `__builtin_unreachable` is outside the slice | C/SemTests `unreachable_inSlice` | not measured |
-| `m4-bi-slice1-memcpy` | Frontend/Slice | forbidden?: `__builtin_memcpy` is not refused | tests/lean/IntakeTests `other_builtins_rejected` | not measured |
 | `m4-bi-slice1-args` | Frontend/Slice | checkNode: a builtin's operands are not checked | tests/lean/IntakeTests `bit_builtin_operand_checked` | not measured |
 | `m4-bi-typed1-width` | Frontend/Typed | bitOperandOk: an operand of any width | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
 | `m4-bi-typed1-signed` | Frontend/Typed | bitOperandOk: a signed operand | IR/Lc/LowerTests `typed_bit_builtins` | not measured |
@@ -2306,8 +2305,8 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 ## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
 
 `Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
-by `C/SemTestsMemcpy.lean`. The compiler's slice does not accept the
-builtin yet.
+by `C/SemTestsMemcpy.lean`. The compiler's slice accepts the builtin
+since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2337,6 +2336,22 @@ builtin yet.
 | `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 | `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+
+## Milestone 4, `__builtin_memcpy`, lowered: the intake (B-4b)
+
+The intake of `__builtin_memcpy` of a constant size (`Slice.memcpyLen?`,
+`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`, the `void *` result of
+`Typed`'s `pointerToPointer` rule, and `Slice.checkExpr`'s `discarded`,
+which admits the builtin only where its value is discarded). `forbidden?` no longer refuses the
+builtin, so `m4-bi-slice1-memcpy` is gone, and `m4-trap-slice1` and
+`m4-ovf-slice-mul-refused` add their refusal after the floating builtins'
+instead. The lowering (`Compile.Lower`) is untrusted and has no
+mutations (*Scope*).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
+| `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
 ## Milestone 4, volatile, part (a): the semantics of volatile accesses
 
@@ -2675,6 +2690,69 @@ AST (`vla_nodes_rejected`).
 | `cfr-slice-unmodelled-member` | Frontend/Slice | memberOk: a complex or atomic member is accepted | tests/lean/StructsTests `comp_unmodelled_member` | not measured |
 | `cfr-link-unmodelled-reach` | Frontend/Slice | linkFree: a complex or atomic member reached through a pointer member is accepted | tests/lean/StructsTests `unmodelled_reach` | not measured |
 
+## Milestone 4, volatile, part (b) (the target's volatile accesses)
+
+The open process (`Open.Step`) has a table of volatile accesses
+(`Image.vol`, from the units' objects through `Link.Linked.vols`) and the
+volatile ranges of the image (`Image.volRanges`, the objects of
+`Iface.vols` at their addresses). An instruction of the table steps to a
+running state only by `Step.vol`, whose event is its one data access
+(`OutA`), matching the entry's kind and width, with the bytes before (a
+read) or after (a write) the step; it may still fault before any data
+access (a `ud2`, by `Step.trap`). An instruction outside the table that touches a volatile range,
+on any outcome, has no step (`Ordinary` on `exec`), and so has any
+instruction whose outcome is a fault after a touching access
+(`FaultOk` on the fault rules), as has an instruction of the table whose
+outcome is a fault after any access. A component's entries at its symbols'
+labels, which resolution erases when preempted, at labels of no
+instruction of its own, and at labels of nonzero size, are dropped (`Component.ownVols`). The tests are in VerifiedCC/Target/OpenVolTests.lean; each
+mutant was run once while writing its rule. `Bounds.checkGlobal` refuses
+an object with a volatile part, so that lowering, which lowers none yet
+(volatile part (c)), stays total. `OutA` is `Out` with the accesses
+listed, so the mutations of `Out`'s permission premises and of its
+choice of `undefined` (`lift-read-unchecked`, `lift-write-unchecked`,
+`lift-exec-unchecked`, `lift-one-choice`, `tgt-shl-onechoice`) mutate
+`OutA` alike, keeping `Out.outA` and `OutA.out` elaborating (Codex's
+sixth review of PR #142).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4vb-ordinary-touch` | Target/X64/Open | Ordinary: the overlap side condition dropped | VerifiedCC/Target/OpenVolTests `unlisted_touch_no_step` | not measured |
+| `m4vb-ordinary-table` | Target/X64/Open | Ordinary: an instruction of the table may step silently | OpenVolTests `table_no_silent_step` | not measured |
+| `m4vb-fault-touch` | Target/X64/Open | fault rules: FaultOk dropped | OpenVolTests `tagged_fault_after_access_no_step` | not measured |
+| `m4vb-faultok-tagged` | Target/X64/Open | FaultOk: a tagged instruction may fault after an access | OpenVolTests `tagged_fault_after_any_access_no_step` | not measured |
+| `m4vb-touches-edge` | Target/X64/Open | Touches: abutting counts as touching | OpenVolTests `touches_bytes` | not measured |
+| `m4vb-touches-empty` | Target/X64/Open | Touches: an empty range touches | OpenVolTests `touches_bytes` | not measured |
+| `m4vb-loadle-order` | Target/X64/Open | loadLE: big-endian | OpenVolTests `loadLE_bytes` | not measured |
+| `m4vb-vol-entry` | Target/X64/Open | Step.vol: no entry of the table needed | OpenVolTests `vol_needs_entry` | not measured |
+| `m4vb-vol-match` | Target/X64/Open | Step.vol: VolMatch dropped | OpenVolTests `vol_kind_mismatch_no_step` | not measured |
+| `m4vb-volmatch-kind` | Target/X64/Open | VolMatch: a read matches a write's entry | OpenVolTests `vol_kind_mismatch_no_step` | not measured |
+| `m4vb-volmatch-width` | Target/X64/Open | VolMatch: a write of any width matches | OpenVolTests `vol_width_mismatch_no_step` | not measured |
+| `m4vb-vol-single` | Target/X64/Open | Step.vol: further accesses allowed | OpenVolTests `vol_two_accesses_no_step` | not measured |
+| `m4vb-vol-value` | Target/X64/Open | Step.vol: a write's value read before the step | OpenVolTests `vol_write_event` | not measured |
+| `m4vb-image-vol` | Target/X64/Open | image: an empty table | OpenVolTests `image_vol` | not measured |
+| `m4vb-range-size` | Target/X64/Open | volRangesOf: no symbol size fallback | OpenVolTests `image_volRanges` | not measured |
+| `m4vb-volsfit` | Target/X64/Open | volsFit: a zero-size symbol allowed | OpenVolTests `vols_fit` | not measured |
+| `m4vb-volsfit-elems` | Target/X64/Open | volsFit: a symbol size not a whole number of elements allowed | OpenVolTests `vols_fit` | not measured |
+| `m4vb-volsfit-func` | Target/X64/Open | volsFit: a function symbol allowed | OpenVolTests `vols_fit` | not measured |
+| `m4vb-volsfit-piece` | Target/X64/Open | volsFit: an extent outside a foreign data piece allowed | OpenVolTests `vols_fit_placed` | not measured |
+| `m4vb-volsfit-disjoint` | Target/X64/Open | volsFit: an extent overlapping another object allowed | OpenVolTests `vols_fit_placed` | not measured |
+| `m4vb-volsfit-sizeless` | Target/X64/Open | volsFit: an extent overlapping a declared object of no size allowed | OpenVolTests `vols_fit_placed` | not measured |
+| `m4vb-volsfit-complete` | Target/X64/Open | volsFit: a volatile object with a C size not checked | OpenVolTests `vols_fit_complete` | not measured |
+| `m4vb-volsfit-sizeless-elems` | Target/X64/Open | volsFit: a declaration of no size with a symbol not a whole number of its elements | OpenVolTests `vols_fit_complete` | not measured |
+| `m4vb-volsfit-zero` | Target/X64/Open | volsFit: a declaration of no size with a zero-size symbol counts as empty | OpenVolTests `vols_fit_complete` | not measured |
+| `m4vb-volsof-elemsize` | Target/X64/Open | volsOf: element size 1 for an array of unknown length | OpenVolTests `iface_vols` | not measured |
+| `m4vb-volsof-complete` | Target/X64/Open | volsOf: no completion by another declaration | OpenVolTests `iface_vols` | not measured |
+| `m4vb-volsof-volatile` | Target/X64/Open | volsOf: every object volatile | OpenVolTests `iface_vols` | not measured |
+| `m4vb-volsof-unused` | Target/X64/Open | volsOf: unused declarations kept | OpenVolTests `iface_vols` | not measured |
+| `m4vb-link-foreign` | Target/X64/Link | link: foreign components' entries kept | OpenVolTests `link_vols_ours` | not measured |
+| `m4vb-ownvols-symbol` | Target/X64/Link | ownVols: entries at symbols' labels kept | OpenVolTests `own_vols` | not measured |
+| `m4vb-ownvols-label` | Target/X64/Link | ownVols: entries at labels of no instruction kept | OpenVolTests `own_vols` | not measured |
+| `m4vb-instrlabels-size` | Target/X64/Link | instrLabels: a sized label before an instruction kept | OpenVolTests `own_vols` | not measured |
+| `m4vb-component-vols` | Target/X64/Obj | component: the object's table dropped | OpenVolTests `component_vols` | not measured |
+| `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
+| `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
+
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 
 `vol_designators_pruned` (tests/lean/DriverTests) runs the intake on a
@@ -2745,3 +2823,26 @@ type; the tests of the undefined cases (`va_arg_past_last_no_step`,
 | `va-inexact-atomic` | C/Varargs | VaInexact: atomic types not covered | C/SemTestsVarargs `ok_atomic_ptr` | not measured |
 | `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `vaCallOut_binds` | not measured |
 | `va-inexact-vla` | C/Varargs | VaInexact: `[*]` arrays not covered | C/SemTestsVarargs `ok_vla_fn_ptr` | not measured |
+
+## Multi-event steps and volatile read-modify-write: the semantics
+
+`State.emit`, `Step.emitCons`, `Step.emitNil`, `Step.volRMW` and
+`Step.volRMWUB` (`C/Step.lean`), and `VolRMW` and `VolRMWReadEvs`
+(`C/VolRMW.lean`), checked by `C/SemTestsVolRMW.lean`. The compiler's
+slice does not accept volatile objects yet.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `me-emitcons-silent` | C/Step | Step.emitCons: a pending event is dropped (the drain step is silent) | C/SemTestsVolRMW `emit_cons_only` | not measured |
+| `me-emitnil-resume` | C/Step | Step.emitNil: the drain does not resume the state the step reached | C/SemTestsVolRMW `emit_nil_only` | not measured |
+| `me-volrmw-order` | C/Step | Step.volRMW: the pending events are in reverse order (the write before the read) | C/SemTestsVolRMW `vol_add_step_trace` | not measured |
+| `me-volrmwub-noread` | C/Step | Step.volRMWUB: undefined before the read's event | C/SemTestsVolRMW `vol_add_overflow_step` | not measured |
+| `me-readevs-empty` | C/VolRMW | VolRMWReadEvs: an undefined read-modify-write may make no event although its read can be made | C/SemTestsVolRMW `vol_add_overflow_has_read` | not measured |
+| `me-rmw-compound-order` | C/VolRMW | VolRMW.compound: the write's event before the read's | C/SemTestsVolRMW `vol_add_events` | not measured |
+| `me-rmw-incdec-post` | C/VolRMW | VolRMW.incDec: a postfix operator's value is the new value | C/SemTestsVolRMW `vol_postinc_events` | not measured |
+| `me-rmw-ptrincdec-post` | C/VolRMW | VolRMW.ptrIncDec: a postfix operator's value is the new pointer | C/SemTestsVolRMW `vol_ptr_postinc_events` | not measured |
+| `me-rmw-ptrcompound-value` | C/VolRMW | VolRMW.ptrCompound: the value is the pointer read, not the one stored | C/SemTestsVolRMW `vol_ptr_add_events` | not measured |
+| `me-redex-int-rhs` | C/VolRMW | VolRMWRedex: only an integer right operand (an indeterminate one is stuck, not undefined) | C/SemTestsVolRMW `vol_add_indet_ub` | not measured |
+| `me-volrmw-readconflict` | C/Step | Step.volRMW: the write is made although the read conflicts | C/SemTestsVolRMW `vol_rmw_read_conflict_no_write` | not measured |
+| `me-readconflict-write` | C/Step | Step.volRMWReadConflictUB: the write's event is made too | C/SemTestsVolRMW `vol_rmw_read_conflict_ub` | not measured |
+| `me-plug2-position` | C/VolRMW | Plug2.kid: the second replacement is not made at the position of the first | C/SemTestsVolRMW `vol_rmw_conflict_at_position` | not measured |

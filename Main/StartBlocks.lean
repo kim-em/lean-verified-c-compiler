@@ -57,6 +57,7 @@ theorem constObj_compat {R : Nat → Nat → Bool} {a b : QualType} (hq : a.qual
 theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
     y.readOnly = (C.constObj g.type && (g.readOnly || g.status == .declaration)) := by
   unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, -, h⟩ := bind_ok h
   cases h; rfl
 

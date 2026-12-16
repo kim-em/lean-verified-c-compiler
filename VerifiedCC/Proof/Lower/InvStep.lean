@@ -169,6 +169,10 @@ theorem objPos_step (hO : ObjsPos ps)
     -- No volatile access in the slice (`GR.not_volStep`).
     obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
     exact ((Progress.plug_GR hpl he).1.not_volStep hv).elim
+  | volRMW _ hpl hv =>
+    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
@@ -188,6 +192,7 @@ theorem objPos_step (hO : ObjsPos ps)
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_ofAbiList hv (objPos_envOps hops (hp _ rfl)))
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
+  | emitCons | emitNil => exact hp _ hm'
   | gotoLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | gotoS _ _ _ hen =>
     cases hm'

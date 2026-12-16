@@ -67,6 +67,14 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
     simp [Typed.expr, Typed.node', Typed.qIsBool, hs] at ht
+  | _, _, _, _, _, .memcpyLen hl, _, hv => by
+    have := (memcpyLen_spec hl).1
+    rw [slice_none_of_void hv] at this; cases this
+  | _, _, _, _, _, .memcpy (ty := ty) .., ht, hv => by
+    simp only [Ast.Expr.ty] at hv
+    obtain ⟨t, qs, w⟩ := ty
+    change t = .void at hv; subst hv
+    simp [Typed.expr, Typed.node', Typed.qIsVoidPtr, QualType.ty, VerifiedCC.C.fromVoidPtr] at ht
   | _, _, _, _, _, .comma (b := b) _ hb, ht, hv => by
     simp only [Ast.Expr.ty] at hv
     simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
@@ -111,7 +119,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
   | _, _, _, _, _, .ptrIncDec .., ht, hv => by
     simp only [Ast.Expr.ty] at hv
     have hs := slice_none_of_void hv
-    (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
+    (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsVoidPtr, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
 
 /-- The operands of a typed `void` `?:` are typed `void` expressions. -/
 theorem condVoid_kids {Y : Typed.Ctx} {c a b ty cc l} (h : SrcT Y (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) :

@@ -160,6 +160,7 @@ theorem id_loaded : Open.LinkLoaded idL ldSt idF idState where
         rw [this] at hr; cases hr
       guard := by decide }
   objsFit := by decide +kernel
+  volsFit := rfl
   declsFit := by decide +kernel
 
 /-- The machine data at the call in: `rsp` at `0x11008` (16-byte
@@ -239,7 +240,7 @@ theorem id_call_return :
       ⟨idMem, idMem, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
       (by decide) (by decide) (by decide) ra0_foreign idMem_slot rfl rfl
   have h2 : Open.Step OI (.run s1 [.env sv1 0 (some 32)] []) none (.run s2 [.env sv1 0 (some 32)] []) := by
-    refine Open.Step.exec ?_ ?_ ret_out
+    refine Open.Step.exec ?_ ?_ ⟨rfl, fun _ _ _ _ _ ⟨_, h, _⟩ => by simp [Open.image, Open.volRangesOf, idF] at h⟩ ret_out
     · rintro (⟨g, sig, h, -⟩ | ⟨sv, ra, w, ctl', h, hpc⟩)
       · rw [oi_ext] at h; cases h
       · cases h; revert hpc; decide
@@ -435,6 +436,7 @@ theorem tc_loaded : Open.LinkLoaded tcL ldSt tcF idState where
         decide
       guard := by decide }
   objsFit := by decide +kernel
+  volsFit := rfl
   declsFit := by decide +kernel
 
 /-- At the call out: `f` jumped to `g`, the stack as the environment left it. -/
@@ -513,7 +515,7 @@ theorem tc_call_out :
       (by simp [TI, Open.image, tcF]) ((tc_addr "f").trans tc_addrs.1) (by decide)
       (hnil _ _) (by decide) (by decide) (by decide) ra0_foreign_tc idMem_slot rfl rfl
   have h2 : Open.Step TI (.run s1 [.env sv1 0 (some 32)] []) none (.run t2 [.env sv1 0 (some 32)] []) := by
-    refine Open.Step.exec ?_ ?_ jmp_out
+    refine Open.Step.exec ?_ ?_ ⟨rfl, fun _ _ _ _ _ ⟨_, h, _⟩ => by simp [Open.image, Open.volRangesOf, tcF] at h⟩ jmp_out
     · rintro (⟨g, sig, h, hpc⟩ | ⟨sv, ra, w, ctl', h, hpc⟩)
       · obtain ⟨rfl, -⟩ := ti_ext h
         rw [show TI.base.addr "g" = tcL.addr "g" from tc_addr "g", tc_addrs.2.1] at hpc

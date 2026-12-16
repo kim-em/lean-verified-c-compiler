@@ -93,6 +93,14 @@ theorem srcT_kids {Y : Typed.Ctx} {n ty c l es} (h : SrcT Y (.mk n ty c l)) (hk 
           · exact .inl h.1
           · exact .inl h.2.1
           · exact .inl h.2.2.1
+        case memcpy =>
+          simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
+          intro x hx
+          simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+          rcases hx with rfl | rfl | rfl
+          · exact .inl h.1
+          · exact .inl h.2.1
+          · exact .inl h.2.2.1
         all_goals simp [Typed.node'] at h
       · simp [Typed.node'] at h
     all_goals first
@@ -126,6 +134,7 @@ inductive TR (Y : Typed.Ctx) : C.RExpr → Prop
 locals and the blocks of its unit's globals. -/
 structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
   T : X.T = Target.x86_64_linux
+  LT : L.target = Target.x86_64_linux
   slot : ∀ x s, X.slotOf x = some s → G.slot s = a.locals x
   sym : ∀ g ln, C.declLinkage X.P g = some ln → G.sym (refOf g ln) = L.resolve a.unit g
 
@@ -399,6 +408,15 @@ theorem alignofType_valR {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_li
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h))
 
+/-- The size of `__builtin_memcpy`, as a `size_t` (`Slice.memcpyLen?`). -/
+theorem memcpyLen_valR {v : Int} (h0 : 0 ≤ v) (h1 : v ≤ 4096) :
+    ValR G ρ (.int v) (some ⟨.int .b64 false, constOf .b64 false v⟩) := by
+  have hf : Sty.IntFits .b64 false v := by
+    simp only [Sty.IntFits, Bits.n]; exact ⟨h0, by omega⟩
+  refine ⟨?_, TyOK.int hf⟩
+  simp only [constOf, Expr.eval, Option.some.injEq, C.Val.int.injEq]
+  exact constVal_ofInt hf
+
 theorem unfold_cu {nd ty c l es r} (hk : C.kidsOf nd = some es) (h : CU L a G ρ (.op nd ty (es.map .src)) m r) :
     CU L a G ρ (.src (.mk nd ty c l)) m r :=
   CU.pre (.single (RStep.red (C.Red.unfold hk))) h
@@ -484,6 +502,46 @@ theorem LowR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, .trap, hc, _, _ => by simp at hc
   | _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
+  | _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, .memcpyLen (e := e) (v := v) hv, _, hg, _ => by
+    obtain ⟨hsl, h0, h1⟩ := memcpyLen_spec hv
+    have hvr := memcpyLen_valR (G := G) (ρ := ρ) h0 h1
+    obtain ⟨nd, ty, c, l⟩ := e
+    change Frontend.Slice.QualType.slice? ty = _ at hsl
+    obtain ⟨-, hsh⟩ := memcpyLen_shape hv
+    rcases hsh with rfl | ⟨t, n, rfl, rfl⟩ | ⟨k, ity, ic, il, cf, fe, rfl, hkk⟩
+    · exact .inl ⟨_, _, .single (RStep.red C.Red.intConst), hvr⟩
+    · exact .inl ⟨_, _, .single (RStep.red C.Red.sizeofType), hvr⟩
+    · have hk : C.kidsOf (.conv k (.mk (.intConst v) ity ic il) cf fe) = some [.mk (.intConst v) ity ic il] := rfl
+      obtain ⟨hn, -, -⟩ := ge_node hg hk
+      refine unfold_cu hk (CU.node1 (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+        (.inl ⟨_, _, .single (RStep.red C.Red.intConst), hvr⟩) fun w fp r' m' hw hr => ?_)
+      obtain rfl : w = .int v := Option.some.inj (hw.1.symm.trans hvr.1)
+      obtain ⟨t, qs, wr, rfl, -, hct⟩ := slice_ty hsl
+      cases hr with
+      | conv hc =>
+        cases hc with
+        | int _ _ hdst =>
+          refine ⟨rfl, _, _, rfl, ?_⟩
+          simp only [QualType.ty] at hdst
+          subst hdst
+          have hk₂ : _ = some (Frontend.Slice.Ty.int IntKind.ulong) := hct
+          simp only [Frontend.Slice.CType.slice?] at hk₂
+          split at hk₂
+          · cases hk₂
+            have : C.convInt L.target .ulong v = v := by
+              have hs : Target.x86_64_linux.isSigned .ulong = false := rfl
+              have hw : Target.x86_64_linux.intWidth .ulong = 64 := rfl
+              rw [hA.LT]
+              simp only [C.convInt, hs, hw, C.wrapU, reduceCtorEq, ite_false, Bool.false_eq_true]
+              exact Int.emod_eq_of_lt h0 (by omega)
+            rw [this]; exact hvr
+          · cases hk₂
+        | intToFlt _ _ _ hdst | fltToFlt _ _ _ hdst =>
+          simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
+        | fltToInt _ _ _ _ _ _ hf => revert hf; cases ‹C.FFmt› <;> simp [C.fltToInt]
+        | _ => rcases hkk with h | h <;> cases h
+      | _ => simp_all
 
 /-- A source designator whose lowering emits no code. -/
 theorem LowL.catchUp (hA : AtomR X G L a) :
@@ -582,6 +640,7 @@ theorem MR.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, .callVoid .., hc, _, _
   | _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, .ovfTail .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
   | _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc

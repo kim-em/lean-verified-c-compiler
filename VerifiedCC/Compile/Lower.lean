@@ -544,6 +544,17 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
           emitList (Overflow.code n es wk sk (Overflow.rkOff o) ep al)
           pure (some ⟨.int .b8 false, .temp ⟨n + es.length - 1⟩⟩)
       | _, _ => fail "an overflow builtin with operands of unexpected types"
+  | .builtin .memcpy ⟨[d, s, k]⟩ _ _ => do
+    -- `__builtin_memcpy(d, s, n)` (`Red.memcpy`, `Red.memcpyZero`): the
+    -- pointers, then a `copy` of the constant size (`Slice.memcpyLen?`,
+    -- taken from the literal: the size emits no code); the value is `d`.
+    match Frontend.Slice.memcpyLen? k with
+    | none => fail "a __builtin_memcpy size that is not a constant"
+    | some v =>
+      let pd ← asTy .ptr (← needVal (← rvalue X d))
+      let ps ← asTy .ptr (← needVal (← rvalue X s))
+      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat)
+      pure (some ⟨.ptr, pd⟩)
   | .var _ => fail "a designator used as a value"
   | .deref .. => fail "a dereference used as a value"
   | .floatConst _ | .complexConst .. | .stringLit _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff ..
@@ -944,6 +955,10 @@ not `const` is ignored, since C lets the program modify that object
 (its block is writable, `C.objKind`), and placing it in `.rodata` would
 make the machine fault where C is defined. -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
+  -- No object with a volatile part yet (milestone 4, volatile part (c)):
+  -- the intake refuses one (`Slice.checkObjTy`), and the open process's
+  -- volatile ranges (`Open.volsOf`) are then empty.
+  let _ ← liftOpt s!"the global '{g.name}' has a volatile part" (if C.hasVolatile g.type then none else some ())
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])

@@ -247,7 +247,7 @@ theorem placed_func_runnable {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Un
   intro m c hm hc
   rcases hP.kinds u un fi f hu hf m c hc with ⟨i, hdc⟩ | hz
   · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
-    refine .inl ⟨i, hdc, hat, ?_⟩
+    refine .inl ⟨i, hdc, hat, ?_, hP.noVol⟩
     rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
     · exact hext g sig hg ha
     · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra

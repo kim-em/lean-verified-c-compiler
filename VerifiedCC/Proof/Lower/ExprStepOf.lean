@@ -78,6 +78,7 @@ theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
     | conv _ _ hx => cases hx <;> exact trivial
     | neg => exact trivial
   | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _
+  | copy h => left; cases h; exact trivial
   | logNot _ hc | toBool _ hc => left; cases hc <;> exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> exact trivial
   | trap => exact .inr ⟨_, _, _, rfl, rfl⟩

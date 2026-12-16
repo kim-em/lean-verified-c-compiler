@@ -637,6 +637,23 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
     · exact k₃.1 st hst
     · exact setsFrom_ok _ _ hes st hst
     · simpa using k₃.2 _ rfl
+  | _, _, _, _, _, .memcpyLen _, _ => by simp [constOf]
+  | _, _, _, _, _, .memcpy (pd := pd) (ps := ps) _ (.cons h₁ (.cons h₂ (.cons h₃ .nil))), ht => by
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, and_assoc] at ht
+    have k₁ := lowR_ok h₁ ht.1
+    have k₂ := lowR_ok h₂ ht.2.1
+    have k₃ := lowR_ok h₃ ht.2.2.1
+    have p₁ : SlotsLt N pd := k₁.2 _ rfl
+    have p₂ : SlotsLt N ps := k₂.2 _ rfl
+    have hi : ∀ n, IOk N (.copy pd ps n) := fun n => by
+      refine ⟨rfl, fun s hs => ?_⟩
+      simp only [instrSlots, List.mem_append] at hs
+      rcases hs with hs | hs
+      · exact p₁ s hs
+      · exact p₂ s hs
+    refine ⟨?_, k₁.2⟩
+    simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
+    exact ⟨⟨k₁.1, k₂.1, k₃.1⟩, hi _, trivial⟩
   | _, _, _, _, _, .callVoid hc ha _ _, ht => by
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     obtain ⟨rfl, f, rfl⟩ := calleeR_direct hc ht.1.1.1.1.1
@@ -951,7 +968,9 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
 /-- A lowered unit is `Lc.Ok`. -/
 theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.Ok q := by
   obtain ⟨-, ht, hu⟩ := lower_ok hq
-  obtain ⟨q', hq', hok⟩ := unit_ok ht
+  obtain ⟨q', hq', hok⟩ := unit_ok ht fun g hg hk => by
+    obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
+    exact Proof.Iface.global_noVol hgy
   rw [hu] at hq'; cases hq'; exact hok
 
 /-- **The checks after linearisation pass on a lowered unit**

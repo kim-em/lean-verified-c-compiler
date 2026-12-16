@@ -37,6 +37,10 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   and its result type for the call, whose function type is compatible
   with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
   the conversions C17 6.5.16.2p3 makes (`compoundConv`);
+* `__builtin_memcpy`'s pointers are pointers of the slice converted to
+  `void *` and `const void *`, and its size a constant from 0 to 4096
+  (`memcpyPtrOk`, `Slice.memcpyLen?`); a conversion to
+  `void *` is typed only as such an operand;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (a variable or `*e`); a call is to a named function;
 * an expression used for its value has a value (a slice type, not
@@ -243,6 +247,18 @@ def ovfTargetOk (es : List Expr) : Bool :=
   | some (k, pq) => QualType.slice? pq == some (.int k)
   | none => false
 
+/-- `q` is an unqualified pointer to `void`, `const` or not: the type of
+the pointer operands and the result of `__builtin_memcpy` (lean-c-frontend
+`docs/AST.md`, *Builtins*). -/
+def qIsVoidPtr (q : QualType) : Bool := q.quals.isNone && VerifiedCC.C.fromVoidPtr q.ty
+
+/-- A pointer operand of `__builtin_memcpy`: a conversion to `void *` or
+`const void *`, as the frontend gives every one (its operand is a
+pointer of the slice, `node'`). -/
+def memcpyPtrOk : Expr → Bool
+  | .mk (.conv .pointerToPointer ..) ty _ _ => qIsVoidPtr ty
+  | _ => false
+
 mutual
 /-- The typing facts of an expression (the node at its type). -/
 def expr (X : Ctx) : Expr → Bool
@@ -260,7 +276,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
   | .conv .nullToPointer e _ _ => expr X e && isScalar e && qIsPtr ty
-  | .conv .pointerToPointer e _ _ => expr X e && isPtr e && qIsPtr ty
+  -- To a pointer of the slice, or to `void *` or `const void *` (an
+  -- operand of `__builtin_memcpy`, the only use `Slice` admits).
+  | .conv .pointerToPointer e _ _ => expr X e && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _ => expr X e && isScalar e && qIsBool ty
   -- Between integer types, never to `_Bool` (whose conversion is
@@ -309,6 +327,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → Bool
   -- of type `_Bool`.
   | .builtin (.overflow _) ⟨[a, b, p]⟩ _ _ => expr X a && expr X b && expr X p && isIntTy a &&
       isIntTy b && isPtr p && ovfTargetOk [a, b, p] && qIsBool ty
+  -- `__builtin_memcpy(d, s, n)` (`C.Red.memcpy`): two pointers of the
+  -- slice converted to `void *` and `const void *` (`memcpyPtrOk`), and a
+  -- constant size from 0 to 4096 (`Slice.memcpyLen?`), of type `void *`.
+  | .builtin .memcpy ⟨[d, s, n]⟩ _ _ => expr X d && expr X s && expr X n && memcpyPtrOk d &&
+      memcpyPtrOk s && (Slice.memcpyLen? n).isSome && qIsVoidPtr ty
   | _ => false
 
 /-- A designator the lowering takes the address of. -/
