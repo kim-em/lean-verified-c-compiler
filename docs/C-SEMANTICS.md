@@ -2982,8 +2982,9 @@ checked for compatibility (*Type compatibility*).
   call whose argument points to fewer than `n` elements is defined in
   the semantics, where C makes it undefined; in particular `int
   main(int argc, char *argv[static n])` with `argc + 1 < n` (*The
-  program's arguments*). TODO: the frontend to keep the minimum, or the
-  intake to refuse it.
+  program's arguments*). More defined than C, the safe direction. TODO:
+  the frontend to keep the minimum on the elaborated parameter
+  (kim-em/lean-c-frontend#148), then the semantics to check it.
 
 * A compound assignment whose right operand is a call that writes the
   left operand's object in its arguments (`x += f(x = 4)`) is undefined
