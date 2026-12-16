@@ -736,7 +736,11 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   unless m.check do throw "the allocated unit fails Mx.Unit.check"
   match emit { unitTag := "ra" } m spillAll with
   | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
-  | .ok o => return o.asm.print
+  | .ok o =>
+    -- The production path compiles to the same assembly.
+    unless (allocAsm p).toOption == some o.asm.print do
+      throw "compileUnit's assembly is not the allocated unit's"
+    return o.asm.print
 
 /-! ### The allocator in `compileUnit`
 

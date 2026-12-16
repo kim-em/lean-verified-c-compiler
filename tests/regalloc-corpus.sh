@@ -9,9 +9,10 @@
 # The sources are preprocessed and taken in by the driver's own path
 # (Driver.frontendSlice), so the check sees what lean-cc compiles. Then
 # programs compiled with the allocator are run against the host
-# compiler's builds: tests/regalloc/call.c and the preprocessing cases
-# through Compile.compileUnit (RegallocTests.allocAsm, the production
-# path), and RegallocTests.mxUnit allocated directly. The build
+# compiler's builds: tests/regalloc/call.c through Compile.compileUnit
+# (RegallocTests.allocAsm, the production path), the preprocessing
+# cases (RegallocTests.allocUseAsm, which checks that compileUnit gives
+# the same assembly) and RegallocTests.mxUnit allocated directly. The build
 # restores the artifacts from Lake's cache into .lake/build, where
 # `lake env lean` reads them (LAKE_RESTORE_ARTIFACTS; the cache stays
 # in use).
