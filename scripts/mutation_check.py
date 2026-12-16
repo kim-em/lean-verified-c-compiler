@@ -6221,8 +6221,8 @@ MUTATIONS += [
     dict(id="str-init-volatile",
          what="Step.initString: an array with a volatile part is initialised from a literal in one silent step",
          file=C_STEP,
-         hunks=[("q.ty = .int ek → hasVolatile sty = false → count = min n units.size →",
-                 "q.ty = .int ek → True → count = min n units.size →")],
+         hunks=[("q.ty = .int ek → hasVolatile sty = false → volAbove",
+                 "q.ty = .int ek → True → volAbove")],
          test=(C_TESTS_STR, "init_string_volatile_stuck")),
     dict(id="str-slice-refusal",
          what="Slice.check: a unit with string literals is refused under another rule's id (removing the "
