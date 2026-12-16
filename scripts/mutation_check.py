@@ -1,10 +1,10 @@
-"""Mutation checks of the semantics' regression tests (PLAN.md,
+"""Mutation checks of the trusted code's regression tests (PLAN.md,
 *Validation*: mutation testing of the semantics and the target lifting).
 
-Each mutation is a small textual change to a definition of the source
-semantics (`VerifiedCCSpec/Spike/Mem.lean`, `Lang.lean`) or of the target
-lifting (`VerifiedCCSpec/Target/X64/Machine.lean`, `Lift.lean`), paired with the regression test
-that must reject it. For each mutation the script copies the repository
+Each mutation is a small textual change to a definition of trusted code
+(`trusted`: the specification, `VerifiedCCSpec/`, with the pinned
+frontend, and the linked-image check; docs/design/MUTATIONS.md, *Scope*),
+paired with the regression test that must reject it. For each mutation the script copies the repository
 (its tracked and untracked-but-not-ignored files, and `.lake`) to a
 scratch directory, applies the change there, runs `lake build` of the
 test's module, and reports
@@ -40,13 +40,19 @@ tests) with errors, so that one sees what else rejects it. The working
 tree is never modified. Before the
 mutations, the unmutated copy must build every test module (`BASELINE`).
 
-Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [ID...]
+With `--shard I/N` only the mutations whose index in the list is I-1
+modulo N run (or are listed), so N jobs together run the list once
+(.github/workflows/mutation-weekly.yml).
+
+Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [--shard I/N] [ID...]
 (see scripts/mutation-check.sh). The mutations are documented in
 docs/design/MUTATIONS.md.
 """
+import fcntl
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -4774,6 +4780,28 @@ class CopyError(Exception):
     pass
 
 
+FICLONE = 0x40049409  # linux/fs.h: _IOW(0x94, 9, int)
+
+
+def copy_file(src, dst):
+    """Copy the file SRC to DST (following symlinks) and its metadata, as a
+    reflink where the filesystem has them (XFS, Btrfs: FICLONE shares the
+    blocks copy-on-write, so the copy is instant and takes no space until
+    written, and DST is still a file of its own), else as a plain copy.
+    Anything but a regular file (a named pipe, which open would block on,
+    a socket, a device) is refused (shutil.SpecialFileError, an OSError),
+    as shutil.copyfile refuses it."""
+    if not stat.S_ISREG(os.stat(src).st_mode):
+        raise shutil.SpecialFileError(f"{src} is not a regular file")
+    try:
+        with open(src, "rb") as fi, open(dst, "wb") as fo:
+            fcntl.ioctl(fo.fileno(), FICLONE, fi.fileno())
+    except OSError:
+        shutil.copyfile(src, dst)
+    shutil.copystat(src, dst)
+    return dst
+
+
 def copy_private(src, dst):
     """Copy the tree SRC to DST so that nothing in DST is shared with
     another tree: every symlink under SRC (or SRC itself, e.g. a
@@ -4783,9 +4811,10 @@ def copy_private(src, dst):
     outputs (.olean, .ilean, traces) through the symlink into the shared
     target, corrupting the baseline, the other mutants and the working
     tree's build. A dangling or cyclic symlink is refused (CopyError), and
-    DST is checked to contain no symlink at all."""
+    DST is checked to contain no symlink at all. Files are reflinked where
+    the filesystem allows it (copy_file)."""
     try:
-        shutil.copytree(src, dst, symlinks=False)
+        shutil.copytree(src, dst, symlinks=False, copy_function=copy_file)
     except (shutil.Error, OSError) as e:
         raise CopyError(f"cannot copy {src} as private files (a dangling or cyclic symlink?): "
                         + str(e)[:600])
@@ -4807,7 +4836,7 @@ def make_copy(dest):
             continue
         d = os.path.join(dest, os.path.dirname(rel))
         os.makedirs(d, exist_ok=True)
-        shutil.copy2(os.path.join(ROOT, rel), os.path.join(dest, rel))
+        copy_file(os.path.join(ROOT, rel), os.path.join(dest, rel))
     lake = os.path.join(ROOT, ".lake")
     if os.path.isdir(lake):
         copy_private(lake, os.path.join(dest, ".lake"))
@@ -5144,8 +5173,25 @@ MUTATIONS += [
 ]
 
 
+def parse_shard(arg):
+    """`I/N` (1 <= I <= N) as (I, N); None if malformed."""
+    m = re.fullmatch(r"([0-9]+)/([0-9]+)", arg)
+    if not m:
+        return None
+    i, n = int(m.group(1)), int(m.group(2))
+    return (i, n) if 1 <= i <= n else None
+
+
+def shard_of(muts, shard):
+    """The mutations of shard I/N: those whose index in MUTS is I-1 modulo N."""
+    if shard is None:
+        return list(muts)
+    i, n = shard
+    return [m for k, m in enumerate(muts) if k % n == i - 1]
+
+
 def main(argv):
-    jobs, keep, full, ids = 4, False, False, []
+    jobs, keep, full, listing, shard, ids = 4, False, False, False, None, []
     it = iter(argv)
     for a in it:
         if a == "-j":
@@ -5155,15 +5201,27 @@ def main(argv):
         elif a == "--keep":
             keep = True
         elif a == "--list":
-            for m in MUTATIONS:
-                print(f"{m['id']:20} {m['file']:30} {m['test'][1]:28} {m['what']}")
-            return 0
+            listing = True
+        elif a == "--shard":
+            arg = next(it, "")
+            shard = parse_shard(arg)
+            if shard is None:
+                sys.exit(f"mutation-check: --shard takes I/N with 1 <= I <= N, not '{arg}'")
         else:
             ids.append(a)
-    muts = [m for m in MUTATIONS if not ids or m["id"] in ids]
     unknown = set(ids) - {m["id"] for m in MUTATIONS}
     if unknown:
         sys.exit("mutation-check: unknown mutation " + ", ".join(sorted(unknown)))
+    # The shard is taken of the whole list, so a mutation's shard does not
+    # depend on the identifiers selected with it.
+    muts = [m for m in shard_of(MUTATIONS, shard) if not ids or m["id"] in ids]
+    if listing:
+        for m in muts:
+            print(f"{m['id']:20} {m['file']:30} {m['test'][1]:28} {m['what']}")
+        return 0
+    if not muts:
+        print("mutation-check: no mutation selected")
+        return 0
     t0 = time.time()
     work = tempfile.mkdtemp(prefix="vcc-mutation-")
     status = 0

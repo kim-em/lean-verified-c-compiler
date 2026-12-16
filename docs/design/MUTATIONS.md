@@ -1,13 +1,44 @@
-# Mutation checks of the semantics
+# Mutation checks of the trusted code
 
 PLAN.md (*Validation*) asks for mutation testing of the semantics and the
 target lifting: deliberate bugs, injected one at a time, that the
 regression tests must catch. `scripts/mutation-check.sh` does this.
 
+## Scope
+
+The mutations change trusted code only (`trusted` in
+`scripts/mutation_check.py`): the specification (`VerifiedCCSpec/`: the C
+semantics, the intake's checks, the x86-64 model, linking and the open
+loader assumption), the pinned frontend it includes (`CFrontend`), and the
+linked-image check (`VerifiedCC/Target/ImageCheck.lean`, `ImageUnits.lean`,
+`LinkCheck.lean`, `Elf.lean`, `Disasm.lean`; docs/TRUST.md, *Trusted tooling outside the
+specification*). For that code the regression tests are the only check
+that the models say what C17 and x86-64 say: no proof can tell a wrong
+definition from a right one, so a test that no bug fails would leave a
+wrong model unnoticed. The compiler (the IRs, the lowering, the backend,
+the bridge) is covered by the proofs against those models, and by its
+regression tests, which stay as ordinary tests. The driver is outside
+the mutation scope: its trusted parts (docs/TRUST.md: its IO, the unit
+records, the staging and publication of outputs, and the adapters that
+choose the image check's input, `CUnit.unitOfObj` and
+`CheckImage.postLink`) are not proved, and are covered by their
+regression tests (tests/lean/DriverTests.lean, `tests/link-image.sh`,
+`tests/run.sh`), not by mutations. The mutations of everything outside
+the scope were removed (1090 mutations before, 712 after).
+`scripts/mutation_trim.py` removes any mutation of another file, with its
+rows and sections here, and `tests/mutation_check_test.py` fails if one is
+listed.
+
 ## How it runs
 
 For each mutation the script copies the repository (tracked files,
-untracked files that are not ignored, and `.lake`) to a scratch directory,
+untracked files that are not ignored, and `.lake`) to a scratch directory
+(each file reflinked where the filesystem has reflinks, as XFS and Btrfs
+do: instant, and no space taken until the mutant's build writes it; a
+reflink needs the scratch directory on the same filesystem as the
+checkout, so set `TMPDIR` to a directory there, e.g.
+`TMPDIR=/var/tmp` for a checkout under `/var/tmp`, when `/tmp` is a
+tmpfs; elsewhere each file is copied),
 replaces a short distinctive piece of text in one definition, runs
 `lake build` of the module holding the named regression test, and reports:
 
@@ -121,20 +152,23 @@ Before the mutations, the unmutated copy must build every test module
 full `lake build` of each mutant and lists the other files with errors;
 `--list` lists the mutations; `-j N` sets the number of mutants built in
 parallel (default 4); `--keep` keeps the scratch directory and build logs;
-mutation identifiers as arguments select a subset.
+`--shard I/N` keeps the mutations whose index in the list is I-1 modulo N
+(so shards 1/N to N/N run the list once; with `--list`, lists them);
+mutation identifiers as arguments select a subset (of the shard, if one
+is given).
 
-It is not part of `tests/run.sh`. On a built tree it takes about 75
-seconds with `-j 4` on a developer machine (each X64 mutant named against
-`Guard.lean` rebuilds the codegen proofs, about 30 seconds), and about 3.5
-minutes with `--full`.
+It is not part of `tests/run.sh`. The whole list takes about two hours
+of four cores (about 40 s per mutant per core), so locally one runs the
+mutations of the definitions one changed (by identifier) or a shard.
 
-CI runs it nightly: the `mutation` job of `.github/workflows/nightly.yml`
-(hosted `ubuntu-latest`, on `schedule` and `workflow_dispatch` only, with
-read-only permissions) sets up elan and the Lake cache as `ci.yml` does,
-runs `lake build`, then `scripts/mutation-check.sh -j 4`. Expect a few
-minutes for the mutations on a hosted runner's four slower cores, after a
-`lake build` that takes a few minutes with a warm cache and much longer
-with a cold one; the job's timeout is 60 minutes.
+CI runs it weekly, off the critical path (no pull request or push runs
+it): `.github/workflows/mutation-weekly.yml` (hosted `ubuntu-latest`, on
+`schedule` and `workflow_dispatch` only, with read-only permissions) sets
+up elan and the Lake cache as `ci.yml` does, runs `lake build`, then
+`scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
+with a 60-minute timeout. At about 40 s per mutant per core, a shard of
+about 90 mutants takes about 15 minutes on a hosted runner's four cores,
+after a `lake build` of about 15 minutes with a warm cache.
 
 ## Where the tests live
 
@@ -891,16 +925,9 @@ new text of `WriteClash` and `CallStep.external`. `scripts/mutation-check.sh
 | `c-r1-main-exit` | C/Closed | CStep.mainRet: returning from main terminates at once, with no exit processing | C/SemTestsR1 `main_return_calls_exit` | none |
 | `c-r1-exit-returns` | C/Closed | CStep.step: the closing environment may return from exit | C/SemTestsR1 `exit_never_returns` | none |
 
-### Milestone 3, lane A
+### PR 10 review 2, target side
 
-The `Lc` semantics (`IR/Expr/Sem.lean`, `IR/Instr/Sem.lean`,
-`IR/Lc.lean`'s `Lc.Ok`, `IR/Lc/Sem.lean`) and their definitions-only
-tests (`IR/Lc/SemTests.lean`).
-
-All 15 are killed by their named tests. The span rules needed `resolve`
-in `CONT_WORDS`.
-
-PR 10, second review, target side. `GuardFault` now admits a refused
+`GuardFault` now admits a refused
 write only if no byte of its span is read-only, so the hunk of
 `x64-fault-kind` follows its new text. `scripts/mutation-check.sh -j 4` on
 the 61 blocks of `X64`, `TargetTests` and `Guard` kills 61/61.
@@ -1084,7 +1111,7 @@ an allocation meeting the area is a contract violation, also over a block
 of the units whose address the semantics has not revealed, and over the
 stack, which the semantics does not know (docs/C-SEMANTICS.md, *The
 environment*). The hunks of `c-env-alloc-unshared`, `c-contract-extret`,
-`c-r2-impossible-read`, `c-r2-io-output` and `lc-extret-no-log` follow
+`c-r2-impossible-read` and `c-r2-io-output` follow
 the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -1097,7 +1124,7 @@ the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
 
 The precondition of a contract is given the memory with the definitions
 the execution's calls bound erased (`Mem.envView`), in C (`CallStep.external`,
-`CStep.mainRet`, `CStep.mainRetUB`), `Lc` and `Cfg`: the bookkeeping is
+`CStep.mainRet`, `CStep.mainRetUB`): the bookkeeping is
 the semantics', which the IRs do not keep (docs/C-SEMANTICS.md, *External
 contracts*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 `c-r4-mainret-ub` follow the new argument.
@@ -1324,9 +1351,7 @@ cover (decision 12, `Target/X64/Open.lean`).
 
 ## Milestone 3, lane A15: the facts of the first slice
 
-`Lower.func` rejects a function returning a function pointer
-(`retFnPtr`), so that a lowered function's C result type lowers to its
-own (`RetsOK`). Every object of the startup memory has a positive size
+Every object of the startup memory has a positive size
 (C17 6.2.6.1p2): the environment's own static storage (`EnvStatic`) and
 its external objects (`InitBlock.objEnv`), and, by `Typed`, the units'
 objects (C17 6.7.6.2p1: `int a[0]` is a constraint violation).
@@ -1427,8 +1452,8 @@ model's `LinkError.readOnlyObject` (lane E6, mutation
 no block: it is covered by `tests/link-image.sh` only (`roMain` against a
 foreign `.rodata` `y` passes, `rwMain` is rejected with
 `readOnlyObject "y"`), since no Lean test builds a linked file. The
-compiled unit's side (emission's and `Obj.component`'s writable lists)
-has blocks since PR 21's first review (below).
+compiled unit's side (`Obj.component`'s writable list) has a block
+since PR 21's first review (below).
 
 ## Milestone 3, lane A22: a call's type is its callee's declaration's
 
@@ -1523,10 +1548,9 @@ source end to end (`lean-cc --emit-c-unit`, `--check-image --c-unit`).
 
 ## PR 21, round 1: our pieces' alignment on the delivery path
 
-`ImageCheck.model` runs `LinkCheck.alignErrors` on `placements`: each of
-our units' pieces (`UnitPiece.align`, carried from the compiled
-section's `ObjSection.align` by `CUnit.unitOfObj`) with the base the
-image places it at. `tests/link-image.sh` refuses `alignedData` (a piece
+`ImageCheck.model` runs `LinkCheck.alignErrors` on `placements`, which
+checks that the base the image places each of our units' pieces at is a
+multiple of the piece's alignment (`UnitPiece.align`). `tests/link-image.sh` refuses `alignedData` (a piece
 needing 64, printed without an alignment, after `odd.s`'s byte) with
 `ImageError.misaligned`, and passes the compiled `aligned-data.c` there.
 
@@ -1577,15 +1601,14 @@ field says.
 
 ## PR 21, round 2: idling during an external call is unconditional
 
-`C.Step.envIdle` (and `Lc`'s, `Cfg`'s) needs no permission of the
+`C.Step.envIdle` needs no permission of the
 call's contract, and `envIdleBad` is gone: a finite step to `envWrong`
 at a pending call let the source excuse every continuation of the trace,
 a return the environment then makes included. A forbidden infinite idle
 is the source's silent divergence, which permits only a silently
 diverging target (`SemTestsR4.forbidden_idle_immediate_return`). The
-earlier blocks `c-r2-idle-contract`, `lc-idle-free`, `cfg-idle-free`
-(now: idling needs `diverge`) and `c-r4-idle-bad`, `lc-r4-idle-bad`,
-`cfg-r4-idle-bad` (now: `envIdleBad` restored) are rewritten in place.
+earlier blocks `c-r2-idle-contract` (now: idling needs `diverge`) and
+`c-r4-idle-bad` (now: `envIdleBad` restored) are rewritten in place.
 
 ## PR 21, round 2: the statements' initial states match the loaded image
 
@@ -1641,8 +1664,7 @@ a call, announced by the response's operations (`Step.extRet` decodes the
 result after them; `Target/ForeignStaticTests.lean`); the linked-image
 check's refusal of pieces at address 0 (`ImageCheck.zeroPieceProblems`)
 and of declared arities that disagree with the units' prototypes
-(`ImageCheck.arityProblems`); the C units' tags from their paths
-(`CUnit.tagOf`); unused static prototypes (`Slice.checkStaticDecl`); the
+(`ImageCheck.arityProblems`); unused static prototypes (`Slice.checkStaticDecl`); the
 foreign objects' loaded bytes (`Main.ImageMem`). The checker's decisions
 `zeroPieceProblems` and `arityProblems` have soundness proofs
 (`zeroPieceProblems_nil`, `arityProblems_nil`, carried by
@@ -1705,11 +1727,7 @@ entry stack pointer of the call (`Open.exitCtl`); the full open loader
 assumption with a resolved import and a call out
 (`Compile/OpenLoadedTests.lean`, `tc_loaded`, `tc_call_out`); no dynamic
 relocation into the loader's metadata (`Elf.File.loaderMeta`); every
-page of `PT_GNU_RELRO` mapped (`ImageCheck.relroCovered`); the driver's
-freestanding `main` from a unit compiled here (`CLinkCheck.mainProblem`),
-every staged write compared with the output (`checkAuxNotFinal`), and
-the linker outputs named after the staging name refused
-(`stagedLinkProblem`).
+page of `PT_GNU_RELRO` mapped (`ImageCheck.relroCovered`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1732,10 +1750,7 @@ symbol table, and their ranges are loader metadata
 (`Elf.lookupTableErrors`, `Elf.File.loaderMeta`); the program-header
 table is mapped by the first loadable segment, and a `PT_PHDR` gives its
 address (`Elf.dynamicErrors`); an empty loadable segment covers no RELRO
-page (`ImageCheck.relroCovered`); the driver's alias check resolves
-dangling symlinks and refuses symlink loops (`Build.canonicalPath`); the
-freestanding startup calls the compiled `main` (`CheckImage.startCallProblemOf`);
-and one compiled unit with a resolved import meets `Main.LinkedFrom` and
+page (`ImageCheck.relroCovered`); and one compiled unit with a resolved import meets `Main.LinkedFrom` and
 `Open.LinkLoaded` and takes a call/return trace with a call out
 (`tests/lean/CompiledLoadedTests.lean`). A mutation of `Open.Step.extRet`'s
 stack pointer (16 above the saved one) is rejected first by
@@ -1761,8 +1776,7 @@ fixed by the same proofs.
 
 The image check's model links our units before the foreign component,
 the order of `Main.LinkedFrom` (`ImageCheck.model`, `model_link`,
-`checkFile_nil`); the driver's alias check keeps a symlink target's
-trailing whitespace (`Build.canonicalPath`); the reader checks that
+`checkFile_nil`); the reader checks that
 `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH` name strings of the dynamic
 string table, bounds `DT_VERNEEDNUM`/`DT_VERDEFNUM` by their tables
 before walking them, asks a writable `.dynamic` with `DT_DEBUG`, and a
@@ -1793,11 +1807,7 @@ the end of `DT_JMPREL` is refused), requires `DT_PLTREL`, `DT_JMPREL` and
 end at index 0 (`Elf.dynamicErrors`, `Elf.lookupTableErrors`);
 `--loader-only` refuses `PT_GNU_RELRO` over an executable segment with
 the test the full check applies (`ImageCheck.relroMeetsExec`,
-`relroExecProblems`, `loaderFileProblems`); the driver refuses a final
-link of objects alone under `-fvcc-require-image-check`
-(`Build.linkRefusal`, `objectOnlyLink`) and stages links under a short
-name independent of the output's (`Build.stagingPath`; round 11: `stagedName`).
-The existing mutations `r5-relro-seg-code` and `r8-loader-relro` were
+`relroExecProblems`, `loaderFileProblems`). The existing mutations `r5-relro-seg-code` and `r8-loader-relro` were
 updated for the moved text.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -1812,12 +1822,7 @@ updated for the moved text.
 
 ## PR 21, round 10
 
-Under `-fvcc-require-image-check` the driver refuses every final link of
-an executable for which the build plan compiles no C in the invocation
-(`Build.uncheckedFinalLink`, `Plan.linksExecutable`,
-`Plan.compiledUnits`; it was `objectOnlyLink`, which recognised only
-`.o` and `.a` inputs, so an `-l` archive or `lean-cc -S` assembly
-passed unchecked). The reader asks that no loadable segment but the
+The reader asks that no loadable segment but the
 first map `e_phoff` from the file (`Elf.File.phdrLoads`, `phdrAddr`:
 Linux passes the last such mapping as `AT_PHDR`), and a `DT_VERSYM`
 whenever `DT_VERNEED` or `DT_VERDEF` is present (`Elf.File.lookupTableErrors`;
@@ -1828,8 +1833,7 @@ steps per bucket (`Elf.File.hashWalk`, `hashBuckets`,
 `hashUnendedBucket`); the existing mutation `r9-elf-hash-cycle` was
 updated for the moved text. An empty executable segment meets no
 `PT_GNU_RELRO` range (`ImageCheck.relroMeetsExec`); the existing
-mutation `r5-relro-seg-code` was updated for the changed text. The existing mutation
-`r9-drv-object-only` was updated for the renamed predicate.
+mutation `r5-relro-seg-code` was updated for the changed text.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1914,7 +1918,7 @@ breaks `Linearise.correct`.
 A `switch` on a missing value, the blocks `switchV` enters, the
 frontend's conversion of `case` values and its duplicate check (mutated
 in the scratch copy's CFrontend package, which the check does not
-change), and the jump kinds and exit depth of Lc.
+change).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1954,9 +1958,7 @@ loop (C17 6.8.6.2p1, 6.8.6.3p1).
 | `m4-scoped1-for-cond` | Frontend/Scoped | Scoped (scS): the condition of a for statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
 | `m4-scoped1-dowhile-cond` | Frontend/Scoped | Scoped (scS): the condition of a do statement is not scoped | Proof/Progress/ScopeTests `scS_loops` | not measured |
 
-Review round 1 of B2a. A `for` clause 1 declares only objects (C17
-6.8.5p3), checked by the driver on the syntax tree because elaboration
-erases a function declarator there. Also: `continue` in a `do` loop and
+Review round 1 of B2a: `continue` in a `do` loop and
 in a `for` loop that has a step but no condition, and each loop body
 scoped on its own.
 
@@ -1988,19 +1990,8 @@ first) and the docs.
 
 ## PR 21, round 11 (issue #40), and issue #39
 
-A checked link is staged in a private directory (`mktemp -d`, mode
-0700) of the output's directory, its file reserved there before the link
-(`Build.stagingPath`, `stagedName`, `stagingDir`); only a link the check
-reads is staged (`Build.stagedLink`). A `DT_VERNEED` entry's `vn_file`
-must name one of the `DT_NEEDED` entries (`Elf.File.lookupTableErrors`).
-`--check-image --c-unit` declares the foreign functions the units call
-with their prototypes' arities, as the post-link check does
-(`CheckImage.replayForeign`, `CUnit.foreignOf`), and the frontend is
-not run while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` is set
-(`Frontend.frontendSlice`, `depEnvSet`). A pure linker query
-(`-Wl,--version`, `--help`) is no unchecked final link
-(`Build.linkerQuery`, `ldQueryNames`). The existing mutation
-`r9-drv-staging-name` was updated for the new staging path.
+A `DT_VERNEED` entry's `vn_file` must name one of the `DT_NEEDED`
+entries (`Elf.File.lookupTableErrors`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2008,22 +1999,8 @@ not run while `DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` is set
 
 ## PR #43, Codex round 1
 
-The staging is a `Driver.Staging` (its directory's `lstat` identity,
-`entryId`): the check, the rename (`Staging.publish`) and the cleanup
-(`Staging.cleanup`: `unlink` of the image and `rmdir`, no recursion)
-run only while the entry is still the directory made; `mktemp`'s output
-loses only its newline; a failed reservation removes the directory. A
-mixed `--check-image` (`--unit` with `--c-unit`) derives no foreign
-functions (`CheckImage.replayForeign`); a link of C with a pure linker
-query is refused (`Build.linkRefusal`). `vn_file` is compared with the
-`DT_NEEDED` names, now tested with one name at two offsets. Inherited
-elision (`scripts/StatementDeps.lean`) is limited to statement wrappers
-(`wrapped`), self-tested in `scripts/statement-deps.sh` (the harness
-builds Lean test modules only, so its two mutations were run by hand:
-both make the self-test fail). The existing mutations
-`r9-drv-staging-name`, `r11-drv-staging-private`,
-`r11-drv-staging-reserved`, `r11-replay-foreign` and
-`r11-replay-foreign-override` were updated for the changed text.
+`vn_file` is compared with the `DT_NEEDED` names, now tested with one
+name at two offsets.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2031,29 +2008,10 @@ both make the self-test fail). The existing mutations
 
 ## PR #43, Codex round 2
 
-A checked link is staged only where every directory on the real path of
-the output's directory, from `/`, is one no other user can rename or
-remove entries of (`Build.stableDir`, `unstableReason`, `dirChain`): a
-directory owned by the user or root, writable by neither group nor
-others unless sticky; examined with `lstat` numerically
-(`entryInfo`, `parseEntryInfo`: `stat`'s `%f`, in the C locale), so a
-non-English locale no longer breaks the staging. The staging is made in
-that real path, its directory recorded and required to be the user's
-with permission bits 0700 (`privateStaging`), and the output published
-in the same real directory (`Staging.final`). A `vn_file` with a dynamic
-string token (`$`) is refused (`Elf.File.lookupTableErrors`). Inherited
-elision (`scripts/StatementDeps.lean`) applies only to the exact wrapper
-occurrence (`constCount`: once, as the head of the value it wraps), and
-only up to the last wrapper eliding something the statement elides;
-self-tested in `scripts/statement-deps.sh` (cases J to M), and its two
-mutations (the occurrence check disabled; every tracked head a wrapper
-again) run by hand: each makes the self-test fail. `p43-staging-newline`
-is retired: `mktemp` is now given an absolute real path, so its output
-starts with `/` and trimming it as well is an equivalent mutant (the
-leading-space case is still tested, in `staging_cleanup`). The existing
-mutations `p43-staging-cleanup-ours`, `p43-staging-publish-ours`,
-`p43-staging-mode`, `r11-elf-verneed-file` and `p43-elf-verneed-offset`
-were updated for the changed text.
+A `vn_file` with a dynamic string token (`$`) is refused
+(`Elf.File.lookupTableErrors`). The existing mutations
+`r11-elf-verneed-file` and `p43-elf-verneed-offset` were updated for the
+changed text.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2061,24 +2019,9 @@ were updated for the changed text.
 
 ## PR #43, Codex round 4
 
-A checked link is published only into an output directory no other user
-can change, resolved once to its real path before the staging
-(`Build.stagingPath`, `Staging.outDir`); every later name is in it. The
-staged file is renamed onto the output, and only if that fails (`EXDEV`)
-copied to a new file created with `O_CREAT|O_EXCL` (`.writeNew`; a taken
-name, a FIFO included, is skipped), given the checked file's mode and
-renamed; a failed copy's file is removed. The unstable-directory
-branches of round 3 are gone, and their mutations (`p43r3-publish-mode`,
-`-excl`, `-leave`, `-stable-remove`, `-fast-dev`, `-fast-off`) with them.
-The plan's read check makes its scratch directory with `mkTempDir` (in
-the stable root; no mutation tells it apart from the old `mktemp -t`
-once it is removed). A `vn_file` is refused only for a glibc dynamic
-string token (`Elf.hasDst`: `$ORIGIN`, `$LIB`, `$PLATFORM`, braced or
-not), not for a literal `$`. The retained type of an elided definition
-gets the wrapper-use guard (`scripts/StatementDeps.lean`, self-test O;
-the guard disabled was run by hand: the case is then accepted, with the
-inherited elision). `p43r2-elf-verneed-token` was updated for the
-changed text.
+A `vn_file` is refused only for a glibc dynamic string token
+(`Elf.hasDst`: `$ORIGIN`, `$LIB`, `$PLATFORM`, braced or not), not for a
+literal `$`. `p43r2-elf-verneed-token` was updated for the changed text.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2095,10 +2038,10 @@ within the object (docs/C-SEMANTICS.md, *Structures and unions*); the
 intake admits complete, unpacked structures without flexible array
 members, and members below `2 ^ 62` (docs/design/SLICES.md). The named
 tests are `VerifiedCC/C/SemTestsStructs.lean` (semantics) and
-`tests/lean/StructsTests.lean` (intake). Five existing mutations were
+`tests/lean/StructsTests.lean` (intake). Existing mutations were
 updated for the changed texts (`c-subobject-offset`,
-`c-r3-incomplete-decay`, `typed1-global-size`, `lower-unused-obj-decl`,
-`objsof-unused-decl`: `sizeOf` became `objSize` with the unit's table).
+`c-r3-incomplete-decay`, `typed1-global-size`, `objsof-unused-decl`:
+`sizeOf` became `objSize` with the unit's table).
 The link check's agreement of sizes (`symOK`, `Linked.WF.sameSize`) has
 the regression test `link_sizes_agree` but no mutation: weakening it
 breaks `wfCore_sound` (`wfCheck_sound` before issue #91), which the mutant's build of the test module
@@ -2131,10 +2074,7 @@ existing ones were updated for the changed texts (`c-r2-knr-proto`,
 `m4s-compobj-array16`: the array exception is by type, not by element
 count). `m4s-compobj-align16` is retired: `checkCompObj` no longer
 checks that the alignment divides 16 itself, as `compOk` makes the
-entry's alignment divide 16 (`m4s-r1-comp-align16`). The link check's own candidate relation has
-`m4s-r1-clink-closure`; weakening the check of the candidate (`pairOK`)
-instead breaks `compatB_sound`, which the test module's build compiles
-first.
+entry's alignment divide 16 (`m4s-r1-comp-align16`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2158,8 +2098,7 @@ first.
 round-1 ones were updated for the changed texts (`m4s-r1-member-const`,
 `m4s-r1-member-align`: `memberOk` also refuses enumerated and explicitly
 aligned members; `m4s-r1-comp-deep`: `deepAll` became the walk
-`deepAllGo`). The zeroing loop's mutations are killed by the lowering's
-own tests, not by the proofs, which they also break.
+`deepAllGo`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2192,9 +2131,7 @@ earlier ones were updated for the changed texts: `m4s-r1-union-init`
 | `m4s-rb-comp-do` | Frontend/Slice | compStmt: a `do` body unchecked | tests/lean/StructsTests `comp_stmt_loops` | not measured |
 | `m4s-rb-comp-for` | Frontend/Slice | compStmt: a `for` body unchecked | tests/lean/StructsTests `comp_stmt_loops` | not measured |
 
-**Rebased onto PR #53.** `_Bool` members are refused for now, and a
-static structure or union's initialiser is scanned for casts to `_Bool`
-(`Driver.BoolInit.compInitBad`).
+**Rebased onto PR #53.** `_Bool` members are refused for now.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2231,15 +2168,10 @@ semantics' `switchUB` covers a pointer.
 
 GCC's byte swaps and bit counts (`C.bitBuiltin`, `Red.builtin`) and
 `__builtin_unreachable()` (in `NodeInSlice` with no rule, so reaching it
-is undefined), their intake (`Slice`, `Typed.bitBuiltinOk`, `Scoped`)
-and the lowering's trees (`Compile/BitOps.lean`), each killed by a
-definitions-only test (`VerifiedCC/C/SemTests.lean`, *Byte swaps and bit
-counts*; `IR/Lc/LowerTests` `typed_bit_builtins`, `lower_bit_values`;
-tests/lean/IntakeTests; `Proof/Progress/ScopeTests`). Not told apart by a
-Lean test: the operand mask of the lowering (`lowBits`), which matters
-only for operands `Typed` refuses (the proofs need it, and fail without
-it), and the lowering of `__builtin_unreachable()` to no code (a guard
-of `LowerTests` and tests/intake/accept/builtins.c cover it).
+is undefined) and their intake (`Slice`, `Typed.bitBuiltinOk`, `Scoped`),
+each killed by a definitions-only test (`VerifiedCC/C/SemTests.lean`,
+*Byte swaps and bit counts*; `IR/Lc/LowerTests` `typed_bit_builtins`;
+tests/lean/IntakeTests; `Proof/Progress/ScopeTests`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2272,8 +2204,7 @@ a trap after the same trace. The open target traps at the invalid-opcode
 exception that `ud2` raises (`Open.Step.trap`, never `hwFault`). Each
 mutation sends a trap elsewhere (to `halted`, a return, `hlt`, the
 permitted fault) or drops it, and is killed by a definitions-only test
-(`C/SemTestsR1` *`__builtin_trap()`*, `Target/OpenTests` *The trap*, the
-IR semantics tests, `LineariseTests`, `SelectTests`, `Proof/Emit/Tests`,
+(`C/SemTestsR1` *`__builtin_trap()`*, `Target/OpenTests` *The trap*,
 `IR/Lc/LowerTests`, tests/lean/IntakeTests); end to end,
 tests/intake/accept/trap.c.
 
@@ -2361,12 +2292,8 @@ chunk's width anyway, so a test cannot tell it apart.
 
 ## Milestone 4, the overflow-checking builtins: add and sub, lowered
 
-The lowering of `__builtin_add_overflow` and `__builtin_sub_overflow` to
-eleven `set`s of two-word `unsigned long` arithmetic and the store
-(`Compile.Overflow`), and the intake (`Slice` refuses only
-`__builtin_mul_overflow`; `Typed`). The value mutations are killed by
-the lowered code run on constants (`lower_ovf_values`); each also breaks
-`ovf_eval` and the step proof (`Proof/Lower/ExprOverflow`).
+The intake of `__builtin_add_overflow` and `__builtin_sub_overflow`
+(`Slice` refuses only `__builtin_mul_overflow`; `Typed`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2406,40 +2333,9 @@ the lowered code run on constants (`lower_ovf_values`); each also breaks
 | `m4v-record-all` | C/Step | recordEv: the event is recorded for every pending external call, not only the nearest | C/SemTestsVolatile `vol_step_event_nearest` | not measured |
 | `m4v-param-unrevealed` | C/Step | Step.initVol: the block must already be revealed, so a fresh volatile parameter is never written | C/SemTestsVolatile `vol_param_entry_trace` | not measured |
 
-## PR 61 rebased onto PR #43 (separate links)
+## Structures and unions after PR #69 (`switch`)
 
-The separate-link check on PR #43's single publication path: the user's
-map is copied in `build`'s `beforePublish`, after the checks and before
-`Staging.publish`; only a link the check reads is staged (`stage` is
-`exe && unchecked.isNone`, and the in-place output's stamp is taken for
-any other link). The replay's private directory is made by the driver's
-`mkTempDir`, in the stable root (`CUnit.withReplayCpp`'s `scratch`); the
-frontend's guard against the dependency variables, which PR #43 added,
-sees them unset in a replay, whose preprocessor unsets them
-(`CUnit.replayGetEnv`); the post-link check of the writes uses the plan
-made before the staging, so each gcc plan is still asked for once.
-
-Applied once each by hand, with lean-cc rebuilt and the *Separate links*
-block of `tests/run.sh` (and its freestanding `main` tests) run:
-
-| Mutation (by hand) | File | Change | Rejected by tests/run.sh |
-|---|---|---|---|
-| map not a deferred write | Driver/Main | build's `deferred` empty | 12 failures (a map over a header the check reads; the replaced header fails the replays after it) |
-| map not checked against the output | Driver/Build | checkAuxNotFinal: no `deferred` | 1 failure (`-Map` naming the output) |
-| time report not a write | Driver/Build | extraWrites: no time report | 2 failures (`--time-report` over a member's header, after a failed probe) |
-| time report written over a read | Driver/Main | the report's read check dropped | 1 failure (`--time-report` over a member's header) |
-| link locale inherited | Driver/Build | the link step without `LC_ALL=C` | 3 failures (`LC_ALL=fr_BE`, `-B` under `fr_BE`, the link's environment) |
-| deferred aliases unchecked | Driver/Build | checkDeferredAliases not run | 1 failure (`-MF` and `--time-report` naming one file) |
-| map after publication | Driver/Build | beforePublish after `Staging.publish` | 1 failure (a map that cannot be written changes the output) |
-| private map always | Driver/Main | readsMap: also for a link outside the check's scope | 1 failure (`-pie -Wl,-M`) |
-| reads known before the link | Driver/Main | build's `readsAfterLink` false | 1 failure (a time report before the members' probes) |
-| plans not cached | Driver/Build | gccWritesIn: no cache | 2 failures (`gcc -###` twice for `-c`, five times for a checked link) |
-| post-link writes of the staged plan | Driver/Build | refuseOverwrites on the staged plan, not `p₀` | 1 failure (a checked link asked `gcc -###` twice) |
-| replay scratch in TMPDIR | Driver/CUnit | withReplayCpp: `mktemp -t`, not `scratch` | 1 failure (the replay's directory in an unstable `TMPDIR`) |
-| replay under the dependency guard | Driver/CUnit | compileRecorded: frontendSlice with the real environment | 1 failure (a replay under `SUNPRO_DEPENDENCIES`) |
-| unstaged output stamp not taken | Driver/Main | `before` only for a link without units | 1 failure (a `-pie` linker query over an earlier output) |
-
-**After PR #69 (switch).** `Slice.compStmt` had no case for `switch`,
+`Slice.compStmt` had no case for `switch`,
 `case`, `default` (or `label`), so a structure or union operation in a
 `switch` went unchecked; it now reaches them.
 
@@ -2583,9 +2479,7 @@ the driver runs; `imageProblemsFast_eq` rewrites both sides by
 | `i116-boundary-addr` | Target/ImageCheck | imageProblemsFast: the boundary check at `Linked.addr` | VerifiedCC/Target/ImageTests `image_fast_sort` | not measured |
 
 **Issue #59 (Codex round 4 on PR #51).** The follow-up fixes have these
-mutations; `m4s-r3-align-attr` and `m4s-r3-align-sys` were updated for
-the changed texts (the scan's groups also report braces; system headers
-are scanned), and `m4s-r3-enum-reach-roots` for the roots of
+mutations; `m4s-r3-enum-reach-roots` was updated for the roots of
 `checkEnumReach`, now the defined or used globals and functions only.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2598,10 +2492,8 @@ are scanned), and `m4s-r3-enum-reach-roots` for the roots of
 ## Issue 79 (volatile follow-ups of PR #71's third review)
 
 The pinned frontend emits the initialisation steps of a designated
-initialiser in layout order, not the list's (C17 6.7.9p19), so the
-driver refuses a designator in the initialiser of an automatic object
-with a volatile part (`Driver/VolInit.lean`, `[slice.volatile-designator]`;
-`tests/intake/reject/volatile-designator.c`). `vol_store_not_silent`
+initialiser in layout order, not the list's (C17 6.7.9p19).
+`vol_store_not_silent`
 shows that no redex rule stores to a volatile lvalue without its event.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -2621,26 +2513,3 @@ order, and that `lean-cc` refuses those initialisers (issue #79).
 |---|---|---|---|---|
 | `i123-mixed-store-order` | C/Step | initStore: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_zero_first` | `vol_init_list_order` (`m4v-init-order`) |
 | `i123-mixed-zero-order` | C/Step | initZeroVol: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_first` | `vol_zero_all_in_order` (`m4v-zero-order`) |
-
-**Issue #121 (Codex round 1 on PR #120).** `coreProblem` names the
-link's target (`L.target.name`), and `enum_second_unit` puts the
-offending unit second, so that a guard walking the first unit only
-passes it. The C17 alignment gap is pinned with units in the slice
-(`link_align_c17_gap`), and `link_enum_signature_gap` matches the
-refusals' messages, not only their id.
-
-**Issue #125.** `bool_init_linear` counts the static-initialiser scans'
-steps instead of timing them: `intInitBad` and `boolInitBad` are
-`intInitBadBy` and `boolInitBadBy` with no counting (`intInitBad_eq`,
-`boolInitBad_eq`, by `rfl`), and the test runs them in a state monad with
-a tick per token visited, asking for exactly the tokens up to the one
-found. A wall-clock limit of a second failed under load (1,150 to
-2,078 ms at load averages over 100). Each token of the integer scan is
-one call of a pure step (`initStep`) and one recursive call, so the scan
-does the same work in `Id` as in the state monad (Codex round 1 on PR
-#136: an ordinary step built eagerly was run at every token by `Id` and
-deferred by the state monad). `m4b-boolinit-eager`, which bound the
-ordinary step at every token, is removed: the scan no longer has an
-ordinary step to bind. The count sees only the work done through the
-tick, not a traversal in a pure helper. The hunks of the other
-`m4b-boolinit-*` mutations and `m4c-boolinit-typeof` follow the new text.

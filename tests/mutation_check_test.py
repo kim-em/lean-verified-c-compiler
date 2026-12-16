@@ -1,6 +1,7 @@
 """Unit tests of scripts/mutation_check.py's helpers (run by tests/run.sh):
-the test-span classifier (decl_span, classify) and the private scratch
-copies (copy_private). Needs no Lean build. Prints one PASS/FAIL line per
+the test-span classifier (decl_span, classify), the private scratch
+copies (copy_private, copy_file), sharding (shard_of) and the scope of
+the mutations (trusted). Needs no Lean build. Prints one PASS/FAIL line per
 test; exits non-zero if any fails.
 Usage: python3 -I tests/mutation_check_test.py"""
 import os
@@ -280,6 +281,245 @@ try:
     #     is built by its module name, without the source directory.
     check("module_of: a VerifiedCC file", mc.module_of("VerifiedCC/C/SemTests.lean") == "VerifiedCC.C.SemTests")
     check("module_of: a Tests file", mc.module_of("tests/lean/IntakeTests.lean") == "IntakeTests")
+    # --- Sharding: shards I/N for I = 1..N partition the list, in order,
+    #     and a malformed shard is refused.
+    ms = [dict(id=str(k)) for k in range(23)]
+    parts = [mc.shard_of(ms, (i, 5)) for i in range(1, 6)]
+    check("shards partition the list",
+          sorted((m["id"] for p in parts for m in p), key=int) == [m["id"] for m in ms])
+    check("shard I/N holds the indices I-1 modulo N",
+          [m["id"] for m in parts[1]] == ["1", "6", "11", "16", "21"])
+    check("shard 1/1 is the whole list", mc.shard_of(ms, (1, 1)) == ms)
+    check("no shard is the whole list", mc.shard_of(ms, None) == ms)
+    check("parse_shard: 2/40", mc.parse_shard("2/40") == (2, 40))
+    check("parse_shard: malformed shards refused",
+          all(mc.parse_shard(a) is None for a in ["0/4", "5/4", "1/0", "1", "a/b", "1/4x", ""]))
+    check("the shards of the real list together hold it",
+          sum(len(mc.shard_of(mc.MUTATIONS, (i, 8))) for i in range(1, 9)) == len(mc.MUTATIONS))
+    # --- Scope: every mutation changes trusted code.
+    out = [m["id"] for m in mc.MUTATIONS if not mc.trusted(m["file"])]
+    check("every mutation's file is trusted code (scripts/mutation_trim.py removes the others)"
+          + (": " + ", ".join(out[:5]) if out else ""), not out)
+    # --- copy_file: the copy (a reflink where the filesystem has them) is
+    #     a file of its own, with the source's contents and mode.
+    a = os.path.join(work, "cf-a")
+    with open(a, "w") as f:
+        f.write("source")
+    os.chmod(a, 0o640)
+    b = mc.copy_file(a, os.path.join(work, "cf-b"))
+    with open(b, "a") as f:
+        f.write(" changed")
+    check("copy_file: same contents and mode, writes not shared",
+          open(a).read() == "source" and open(b).read() == "source changed"
+          and (os.stat(b).st_mode & 0o777) == 0o640 and not os.path.islink(b))
+    # Both branches of copy_file, forced: the reflink (FICLONE) when the
+    # ioctl succeeds, with no plain copy; the plain copy when it fails.
+    calls = []
+    real_ioctl, real_copyfile = mc.fcntl.ioctl, mc.shutil.copyfile
+    try:
+        c = os.path.join(work, "cf-c")
+
+        def clone(fd, req, arg):
+            # FICLONE is _IOW(0x94, 9, int); it is issued on the
+            # destination, with the source's descriptor as its argument.
+            dst_st, src_st = os.fstat(fd), os.fstat(arg)
+            calls.append(("ioctl", req == (1 << 30) | (4 << 16) | (0x94 << 8) | 9,
+                          (dst_st.st_ino, dst_st.st_dev) == (os.stat(c).st_ino, os.stat(c).st_dev),
+                          (src_st.st_ino, src_st.st_dev) == (os.stat(a).st_ino, os.stat(a).st_dev)))
+        mc.fcntl.ioctl = clone
+        mc.shutil.copyfile = lambda s, d: calls.append(("copyfile",))
+        mc.copy_file(a, c)
+        check("copy_file: FICLONE on the destination from the source, no plain copy",
+              calls == [("ioctl", True, True, True)])
+        calls.clear()
+        # The real clone, the plain copy disabled, where reflinks exist.
+        mc.fcntl.ioctl = real_ioctl
+        mc.shutil.copyfile = lambda s, d: (_ for _ in ()).throw(AssertionError("plain copy"))
+        try:
+            e = mc.copy_file(a, os.path.join(work, "cf-e"))
+            check("copy_file: a real reflink has the source's contents", open(e).read() == "source")
+        except AssertionError:
+            check("copy_file: a real reflink (none on this filesystem, so not exercised)", True)
+
+        def refuse(fd, req, arg):
+            calls.append(("ioctl", req))
+            raise OSError(95, "Operation not supported")
+        mc.fcntl.ioctl = refuse
+        mc.shutil.copyfile = real_copyfile
+        d = mc.copy_file(a, os.path.join(work, "cf-d"))
+        check("copy_file: a plain copy when FICLONE fails",
+              calls == [("ioctl", mc.FICLONE)] and open(d).read() == "source")
+    finally:
+        mc.fcntl.ioctl, mc.shutil.copyfile = real_ioctl, real_copyfile
+    # A named pipe in the tree is refused at once (open would block on it).
+    fsrc = os.path.join(work, "fifo-src")
+    os.makedirs(fsrc)
+    os.mkfifo(os.path.join(fsrc, "pipe"))
+    try:
+        mc.copy_private(fsrc, os.path.join(work, "fifo-dst"))
+        check("a named pipe in the copied tree is refused", False)
+    except mc.CopyError as e:
+        check("a named pipe in the copied tree is refused", "not a regular file" in str(e))
+    # --- Scope by exact path: a test file beside a trusted file is not trusted.
+    check("trusted: ImageCheck.lean, not ImageCheckTests.lean or ImageFast.lean",
+          mc.trusted("VerifiedCC/Target/ImageCheck.lean")
+          and not mc.trusted("VerifiedCC/Target/ImageCheckTests.lean")
+          and not mc.trusted("VerifiedCC/Target/ImageFast.lean")
+          and mc.trusted("VerifiedCCSpec/C/Step.lean") and not mc.trusted("Driver/Build.lean"))
+    # --- scripts/mutation_trim.py: the document's rows and sections.
+    import mutation_trim as mt  # noqa: E402
+    doc = "\n".join([
+        "# T", "", "## Mutations and results", "",
+        "| Mutation | File |", "|---|---|", "| `keep-a` | Spec |", "| `gone-a` | Driver |", "",
+        "### Gone only", "", "Prose of `gone-b`.", "",
+        "| Mutation | File |", "|---|---|", "| `gone-b` | Driver |", "",
+        "### Mixed", "", "About `keep-b`.", "",
+        "| Mutation | File |", "|---|---|", "| `keep-b` | Spec |", "| `gone-c` | Driver |", "",
+        "### Unrelated", "", "A note naming no mutation.", ""])
+    new, _ = mt.trim_doc(doc, {"gone-a", "gone-b", "gone-c"}, {"keep-a", "keep-b"})
+    check("trim_doc: a deleted mutation's row under *Mutations and results* goes", "gone-a" not in new)
+    check("trim_doc: a section of deleted mutations only goes", "### Gone only" not in new and "gone-b" not in new)
+    check("trim_doc: a mixed section keeps its kept rows", "### Mixed" in new and "keep-b" in new and "gone-c" not in new)
+    check("trim_doc: a section naming no mutation stays", "### Unrelated" in new and "A note naming no mutation." in new)
+    # --- scripts/mutation_trim.py: the script's entries and comments.
+    src = "\n".join([
+        'DRV_X = "Driver/X.lean"', "MUTATIONS = [",
+        '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),', "]", "",
+        "# A maintenance note standing alone.", "",
+        "# The driver's block.", "MUTATIONS += [",
+        '    dict(id="g", what="", file=DRV_X, hunks=[], test=("t", "t")),', "]", ""])
+    new, dropped = mt.trim_script(src)
+    check("trim_script: the untrusted entry, its empty block and its constant go",
+          dropped == ["g"] and 'id="g"' not in new and "The driver's block." not in new
+          and "Driver/X.lean" not in new and 'id="k"' in new)
+    check("trim_script: a comment that stood alone before the run stays",
+          "# A maintenance note standing alone." in new)
+    shared = "\n".join([
+        "MUTATIONS = [",
+        '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")), '
+        'dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t")),', "]", ""])
+    try:
+        mt.trim_script(shared)
+        check("trim_script: entries sharing a line are refused", False)
+    except mt.TrimError as e:
+        check("trim_script: entries sharing a line are refused", "shares its lines" in str(e))
+    lastb = "\n".join([
+        "MUTATIONS = [",
+        '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),',
+        '    dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t"))]', ""])
+    try:
+        mt.trim_script(lastb)
+        check("trim_script: an entry sharing the closing bracket is refused", False)
+    except mt.TrimError as e:
+        check("trim_script: an entry sharing the closing bracket is refused", "shares its lines" in str(e))
+    uni = "\n".join([
+        "MUTATIONS = [",
+        '    dict(id="k", what="λ", file="VerifiedCCSpec/S.lean",',
+        '         hunks=[("fun x ↦ x", "fun x ↦ λ")], test=("t", "t")),',
+        '    dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t")),', "]", ""])
+    new, dropped = mt.trim_script(uni)
+    check("trim_script: an entry with non-ASCII text on its last line owns its lines",
+          dropped == ["g"] and 'hunks=[("fun x ↦ x", "fun x ↦ λ")]' in new)
+    blanks = "\n".join([
+        "MUTATIONS = [",
+        '    dict(id="k", what="", file="VerifiedCCSpec/S.lean",',
+        '         hunks=[("""a\n\n\n\n\nb""", "c")], test=("t", "t")),', "]", "",
+        "MUTATIONS += [",
+        '    dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t")),', "]", "", "", "", ""])
+    new, _ = mt.trim_script(blanks)
+    check("trim_script: blank lines inside a kept hunk's string are kept, byte for byte",
+          '"""a\n\n\n\n\nb"""' in new)
+    shared_const = "\n".join([
+        'OTHER = 1; DRV_Y = "Driver/Y.lean"', "MUTATIONS = [",
+        '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),',
+        '    dict(id="g", what="", file=DRV_Y, hunks=[], test=("t", "t")),', "]", ""])
+    new, _ = mt.trim_script(shared_const)
+    check("trim_script: a constant sharing its line with other code is left, the other code kept",
+          "OTHER = 1" in new)
+    multi_const = "\n".join([
+        "DRV_Z = (", '    "Driver/Z.lean")', "MUTATIONS = [",
+        '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),',
+        '    dict(id="g", what="", file=DRV_Z, hunks=[], test=("t", "t")),', "]", ""])
+    new, _ = mt.trim_script(multi_const)
+    check("trim_script: a constant on several lines is removed whole", "DRV_Z" not in new and "Driver/Z" not in new)
+    note = "\n".join([
+        "## Mutations and results", "", "Intro naming `keep-a` and `gone-a`.", "",
+        "## Sec", "", "About `keep-b`.", "",
+        "A note naming no mutation.", "", "| Mutation | File |", "|---|---|", "| `gone-b` | Driver |", ""])
+    new, mixed = mt.trim_doc(note, {"gone-a", "gone-b"}, {"keep-a", "keep-b"})
+    check("trim_doc: an unrelated note above an emptied table stays, and is reported",
+          "A note naming no mutation." in new and "gone-b" not in new
+          and any(not ids for _, ids in mixed))
+    check("trim_doc: a deleted mutation named under *Mutations and results* is reported",
+          ("## Mutations and results", ["gone-a"]) in mixed)
+    check("trusted: a path with .. is not trusted",
+          not mc.trusted("VerifiedCCSpec/../Driver/Build.lean") and not mc.trusted("/VerifiedCCSpec/X.lean"))
+    check("mutation_trim: an unknown option is refused before anything is read or written",
+          mt.main(["--dryrun"]) == 2 and mt.main(["--help"]) == 0)
+    nested = "\n".join([
+        "## Mutations and results", "",
+        "## Parent", "", "| Mutation | File |", "|---|---|", "| `gone-p` | Driver |", "",
+        "### Child", "", "| Mutation | File |", "|---|---|", "| `keep-c` | Spec |", "",
+        "## Next", "", "About `keep-n`.", ""])
+    new, _ = mt.trim_doc(nested, {"gone-p"}, {"keep-c", "keep-n"})
+    nested2 = nested.replace("## Parent", "## Parent of `gone-p`")
+    new2, mixed2 = mt.trim_doc(nested2, {"gone-p"}, {"keep-c", "keep-n"})
+    check("trim_doc: a kept parent heading naming a deleted mutation is reported",
+          any(h.startswith("## Parent") and ids == ["gone-p"] for h, ids in mixed2))
+    fence = "\n".join([
+        "## Mutations and results", "", "## Sec", "", "About `keep-a`.", "", "```",
+        "## Description of `gone-a`", "| `gone-a` | x |", "```", "", "After the fence.", ""])
+    new3, _ = mt.trim_doc(fence, {"gone-a"}, {"keep-a"})
+    check("trim_doc: headings and rows in fenced code are not sections or rows",
+          new3.count("```") == 2 and "## Description of `gone-a`" in new3 and "After the fence." in new3)
+    fence2 = "\n".join([
+        "## Mutations and results", "", "## Prose only", "", "Some prose naming no kept mutation.", "",
+        "```", "| `gone-a` | x |", "```", ""])
+    new4, _ = mt.trim_doc(fence2, {"gone-a"}, {"keep-a"})
+    check("trim_doc: a deleted mutation named only in fenced code does not drop the section",
+          "## Prose only" in new4 and "Some prose" in new4)
+    fence3 = "\n".join([
+        "## Mutations and results", "", "## Sec", "", "About `keep-a`.", "", "````markdown",
+        "```", "| `gone-a` | x |", "```", "````", ""])
+    new5, _ = mt.trim_doc(fence3, {"gone-a"}, {"keep-a"})
+    check("trim_doc: a shorter fence inside a longer one does not close it",
+          "| `gone-a` | x |" in new5 and new5.count("````") == 2)
+    alias = "\n".join([
+        "MUTATIONS = [",
+        '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),',
+        '    dict(id="g", what="", file=REMOVED_ALIAS, hunks=[], test=("t", "t")),', "]", ""])
+    new6, dropped6 = mt.trim_script(alias)
+    check("trim_script: an entry naming a path alias no longer defined is removed (the script then runs)",
+          dropped6 == ["g"] and "REMOVED_ALIAS" not in new6)
+    sharedb = "\n".join([
+        "MUTATIONS = [",
+        '    dict(id="k", what="", file="VerifiedCCSpec/S.lean", hunks=[], test=("t", "t")),', "]",
+        "MUTATIONS += [",
+        '    dict(id="g", what="", file="Driver/X.lean", hunks=[], test=("t", "t")),', "]; OTHER = 42", ""])
+    try:
+        mt.trim_script(sharedb)
+        check("trim_script: an emptied block sharing its closing line is refused", False)
+    except mt.TrimError as e:
+        check("trim_script: an emptied block sharing its closing line is refused", "shares its lines" in str(e))
+    check("trim_doc: a dropped section's heading stays above a kept subsection",
+          "## Parent" in new and "gone-p" not in new
+          and new.index("## Parent") < new.index("### Child") < new.index("## Next"))
+    # --- The CLI applies --shard to the whole list, then the identifiers.
+    import subprocess  # noqa: E402
+
+    def listed(*args):
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "mutation_check.py"), "--list", *args],
+                           capture_output=True, text=True)
+        return [ln.split()[0] for ln in r.stdout.splitlines() if ln.strip()], r.returncode
+    ids3, rc = listed("--shard", "2/3")
+    check("--list --shard 2/3 lists the indices 1 modulo 3",
+          rc == 0 and ids3 == [m["id"] for m in mc.MUTATIONS[1::3]])
+    pick = [mc.MUTATIONS[1]["id"], mc.MUTATIONS[2]["id"]]
+    ids, rc = listed("--shard", "2/3", *pick)
+    check("--list --shard with identifiers: those of the shard only",
+          rc == 0 and ids == [pick[0]])
+    _, rc = listed("--shard", "4/3")
+    check("--shard 4/3 is refused", rc != 0)
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
