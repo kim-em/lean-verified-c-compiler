@@ -3799,6 +3799,8 @@ replaces `IntEnumParam` and `BadArg`: `ea-callub-enumparam`,
 `ea-enumfuncompat-params`, and `ea-callin-violation-enums` (its test now
 names a real callback), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
 all eight killed.
+After merging main (#203's home unit, `∃ sym h t knr` in `CallReady`),
+`m4sv-callready-void` re-anchored and run once: killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
