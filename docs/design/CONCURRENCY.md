@@ -2081,8 +2081,11 @@ say that releasing it synchronises with its next acquisition, as
 stream-channel acquire has no witness, so executions whose ordering
 of a conflict relies on one are outside it. **`spawn` needs the same witness**,
 since it copies the creator's snapshot into the child (2.2): it must be
-performed by C4c's `thrd_create` (or, under D10, `pthread_create`)
-contract, which is C17's thread-start edge (7.26.5.1p2). A `spawn` by a
+performed by C4c's `thrd_create` contract, which is C17's thread-start
+edge (7.26.5.1p2). **A `pthread_create` start is not a C17 witness**:
+its edge comes from POSIX (D10), so it is kept by `ConcRefines`, and
+executions whose ordering relies on one are outside the literal C17
+corollary, as stream channels are. A `spawn` by a
 foreign component's or a top-level contract is outside the C17
 corollary. The channel-free core is the special case with no channels
 and no `spawn` but those. Channels of foreign components' contracts are
@@ -2726,9 +2729,19 @@ choices:
   source side is no longer the blocker: `origin/main` has ordered
   multi-event steps (`State.emit`, `Step.emitCons`, 3.3). What remains
   is the target: one locked instruction would have to emit several
-  events (3.3, 5.2). The concurrent machine inherits the refusal and
-  needs nothing more: the step is tagged with its thread as any event
-  step is.
+  events (3.3, 5.2). The concurrent machine inherits that refusal.
+  **A `volatile` atomic load or store takes its own concurrent rule**:
+  the atomics branch (`origin/sem-atomics` at `d56b774c`) makes it
+  `Step.atomicVol`, whose outer step carries `Event.vol` and not the
+  `AtomicAcc` label, which is only in the nested `AtomicVolStep`
+  derivation. The concurrent rule takes the label from that derivation
+  and treats the access exactly as `Step.atomic`'s rule does (history
+  entry, acquire or release, race records), tagged with the thread,
+  with the `Event.vol` carrying the value of the chosen entry; and
+  `Step.atomicVolUB` is checked against the same entry as R12 says for
+  `Step.atomicUB`. A test makes a `volatile` acquire load that reads a
+  release entry that is not the latest, and checks both the event's
+  value and the acquire (a payload read after it does not race).
 
 One requirement is new:
 - **R12. Undefined behaviour of an atomic operation is checked against
@@ -3215,7 +3228,9 @@ Steps:
     other `libatomic` facts. A fixed-schedule regression starts two
     helpers on 4096-byte objects at lock indices 0 and 32, interleaves
     their acquisitions until each holds 32 locks, and checks that
-    neither can step; another runs two 24-byte operations on objects in
+    neither helper can acquire its next lock or return, while silent
+    waiting stays possible on both sides (2.5), so the run diverges
+    rather than going `.stuck`; another runs two 24-byte operations on objects in
     one line and checks that they serialise; another holds the lock of
     the line after a line-straddling 24-byte object (at offset 56) and
     checks that an operation on that object does not wait for it. While the process has a single
@@ -3602,21 +3617,21 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Tso.image (Open.image L st (ifaceOf units))) s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      Refines (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ st tls)
+      Refines (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls)
         (C.Conc.lts (srcOf units) E) c₀
 
 /-- **No unexpected stuck states, concurrent.** As `NoStuckStatement`. -/
 def ConcNoStuckStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Tso.image (Open.image L st (ifaceOf units))) s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ st tls) bt →
+      ∀ bt, Behaves (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls) bt →
         ∃ bs, Behaves (C.Conc.lts (srcOf units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The theorem for data-race-free programs** (PLAN.md, *Concurrency*).
@@ -3629,11 +3644,11 @@ stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped (Tso.image (Open.image L st (ifaceOf units))) s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Open.image L st (ifaceOf units))) (Tso.init s₀ st tls) bt →
+      ∀ bt, Behaves (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls) bt →
         ∃ bs, Behaves (C.Conc.lts (srcOf units) E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨
             ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
@@ -3746,7 +3761,11 @@ test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
 
-**`Tso.PageMapped s₀`** establishes 5.2's page-granularity invariant
+**`Tso.PageMapped (Tso.image (Open.image L st (ifaceOf units))) s₀`**
+(written `Tso.PageMapped s₀` below) takes the linked image as well as
+`s₀`, since the same mapped bytes can belong to either layout, and the
+three statements run the TSO model on the same checked, rounded image.
+It establishes 5.2's page-granularity invariant
 at the start: every 4096-byte page of the address space is either
 wholly unmapped in `s₀` or wholly mapped with one set of permissions.
 **The concurrent target checks permissions per page.** `Open.image`
@@ -3953,9 +3972,16 @@ once, which the per-thread proofs plug into:
    part of a thread's memory is what is unreachable from every other
    thread's roots (registers, stack, TLS), from shared memory, and from
    the pointers in every readable history entry, as the sharing closure
-   computes it, and the footprint obligation counts every access to the
-   rest. A test publishes an unexposed local through an atomic pointer,
-   has a worker write it, joins, and reads the worker's value. Sync events must
+   computes it, **and from every live exposed block**: a thread can
+   release-store `(uintptr_t)&local` and another acquire-load the
+   integer and cast it back, and the history then holds an integer, not
+   a pointer fragment, while `Mem.Expose` does not set the block's
+   `shared` bit; so the closure is seeded with all live exposed blocks,
+   as the existing sharing rule is (`docs/C-SEMANTICS.md`, exposure).
+   The footprint obligation counts every access to the rest. Tests
+   publish a local through an atomic pointer, and through an atomic
+   `uintptr_t` cast back on the worker, have the worker write it, join,
+   and read the worker's value. Sync events must
    match exactly (same order, location, width, value and memory order,
    or a stronger order where the pass strengthens). This is a
    strengthening of the simulation relation each pass already proves,
@@ -4075,7 +4101,8 @@ simulation proof, not of a particular pass:
   `seq_cst` fence and then a relaxed store `x = 2`, with nothing
   publishing A's store to B in between. Only the fence-to-fence rule
   of 7.17.3p11 places B's store after A's in the modification order,
-  so a final load must read 2; it checks that a relaxed store honours
+  so a load after joining both writers must read 2 (and the test also
+  asserts the history's order of the two entries directly); it checks that a relaxed store honours
   the frontier its own thread's fence imported, which the store
   buffering test does not.
 - **Litmus tests of the TSO model**: the SDM's own examples in its
@@ -4139,7 +4166,10 @@ simulation proof, not of a particular pass:
   allocator release has happened (7.22.3.5p3); store buffering with runtime-relaxed helper stores (5.2).
 - **Exit processing**: a race-free program that registers an `atexit`
   handler and ends its last thread with `thrd_exit`, on both sides
-  (5.2).
+  (5.2); and the converse, a program that sets a non-null TSS value
+  with a destructor on the initial thread and returns from hosted
+  `main`, which runs the `atexit` handler and not the destructor
+  (7.26.6.1p4: process termination does not invoke it).
 - **Threads and the environment**: a child that makes a `volatile`
   event before its parent's `thrd_create` returns (2.2); a foreign
   worker with nothing pending that releases, lets a compiled worker
