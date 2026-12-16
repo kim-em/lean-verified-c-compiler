@@ -49,7 +49,25 @@ replaces a short distinctive piece of text in one definition, runs
   never reached);
 * `SURVIVED`: the build succeeds;
 * `NOPATCH`: the text to replace does not occur exactly once (the
-  definition changed; update the mutation);
+  definition changed; update the mutation; normally refused as a setup
+  error, `hunk_errors`: before the baseline build for the repository's
+  files, after it for a package's, which the build checks out at the
+  manifest's pin; and caught on the merge path by
+  `tests/mutation_check_test.py`, which checks every mutation's hunks,
+  the repository's against the checkout and a package's against its
+  Git blob at the manifest's pin, so without a build and without
+  fetching (`GIT_NO_LAZY_FETCH`, Git 2.45 or later; with an older Git no
+  package file is read); a package with no checkout, as in a fresh
+  clone, is skipped and named on the PASS line (merge CI builds first,
+  so it has one); any other failure to read the pinned file (a missing
+  object, a checkout that is no Git repository) fails, with Git's
+  message, and so does a package the manifest does not pin, a target
+  that is no regular file or no UTF-8 text, and a symbolic link in a
+  package's pinned tree (the repository's links are followed, as the
+  scratch copy follows them); the post-build
+  check reads the package's working tree, which Lake leaves as it is
+  when it is at the pin with local edits, so the two can disagree on a
+  locally edited package);
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;
@@ -63,7 +81,11 @@ cache) therefore becomes a private writable build directory, and a
 mutant's `lake build` cannot write its outputs into the shared target,
 the baseline or another mutant (twenty-first review). A dangling or
 cyclic symlink is refused with a clear error (exit 2 for the baseline),
-and each copy is checked to contain no symlink.
+and each copy is checked to contain no symlink. Every `lake` command
+of the run (the baseline's build and each mutant's) runs with
+`LAKE_ARTIFACT_CACHE=false` (`run_env`), so its outputs stay in the
+scratch copy and are removed with it, instead of filling the shared
+artifact cache (`~/.cache/lake`) with outputs no other build reuses.
 
 "Inside the named test" means inside its span: from the line declaring it
 (after any attributes and modifiers such as `@[simp] private`, at any
@@ -3877,3 +3899,21 @@ compiler accepts: `typed1-void-cond`, `typed1-null-void`,
 `m4s-rb69-comp-label`. Run once with the three `isFenvAccess` mutations
 (`-j 8`): all 33 killed in their named tests.
 | `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |
+
+## The home unit of an external definition (semantics first)
+
+The environment's definition of a function is read in the composite and
+enumeration table of a home unit, chosen by the first call and recorded
+in `Mem.extDefs` (`ExtDefOK`, `ExtDefAgrees`, `ExtCallOK`). Each mutant
+was run once (`scripts/mutation_check.py`) and killed by the named test.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `extdef-decl-home` | C/Step | ExtDefOK: declarations compared in their own tables | C/SemTestsExtDef `ext_send_from_1` | not measured |
+| `extdef-call-home` | C/Step | ExtCallOK: the call checked in the caller's table | C/SemTestsExtDef `ext_bind_second_ub` | not measured |
+| `extdef-agree-home` | C/Step | ExtDefAgrees: the home is not part of the record | C/SemTestsExtDef `ext_bind_second_ub` | not measured |
+| `extdef-home-unit` | C/Step | ExtDefOK: the home need not be a unit | C/SemTestsExtDef `ext_def_home_in_units` | not measured |
+| `extdef-contract-home` | C/Step | ExtDefOK: a contract's type read in any unit's table | C/SemTestsExtDef `ext_contract_home` | not measured |
+| `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
+| `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
+| `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
