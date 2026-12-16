@@ -87,7 +87,7 @@ pp-gnu-c17|-std=c17|tests/regalloc/pp-gnu.c|2 20 37
 pp-iso|-std=gnu17|tests/regalloc/iso/pp-iso.c|2 15 32
 pp-iso-c17|-std=c17|tests/regalloc/iso/pp-iso.c|2 15 32
 tri|-std=c17|tests/regalloc/c17/trigraph.c|2 15 32
-tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 17 34
-tri2-c17|-std=c17|tests/regalloc/tri2.c|1 17 33
+tri2-gnu|-std=gnu17|tests/regalloc/tri2.c|2 18 35
+tri2-c17|-std=c17|tests/regalloc/tri2.c|1 18 34
 CASES
 echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases and RegallocTests.mxUnit, allocated, run as the host builds do"

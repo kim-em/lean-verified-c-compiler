@@ -315,18 +315,24 @@ def dupEdges : Mx.Func :=
       (2, { params := [], body := [.alu .add .b64 (r 3) (r 2) (.imm 1)], term := .br .b64 .e (r 3) (.imm 0) ⟨1, []⟩ ⟨3, []⟩ }),
       (3, { params := [], body := [], term := .ret (some (.b32, r 1)) })] }
 
+/- A label listed twice, not pending, is queued once. -/
+#guard (Live.enqueue (Std.HashSet.ofList [1, 2]) [1, 1] ([], {})).1 == [1]
+
 #guard (Mx.Func.preds dupEdges).getD 2 [] == [1, 1] &&
   (liveIn dupEdges 1).contains (r 2) && (liveIn dupEdges 2).contains (r 1) && (liveIn dupEdges 3) == [r 1]
 
-/-- `k` registers defined, then `n` stores of an immediate to a global,
-which define nothing, then the registers summed: all `k` are live
-through every store. An instruction that defines nothing leaves the live
-set as it is, unscanned (`dropDefs`), in liveness and in the
-interference scan (512 by 32 000: 3 s when each store filtered the
-set). -/
+/-- `k` registers defined, then `n` stores of an immediate to a global
+and `n` of the last-defined register, which define nothing, then the
+registers summed: all `k` are live through every store. An instruction
+that defines nothing leaves the live set unscanned (`LS.drop`), and a
+use already live is found in the membership index (`LS.ins`), in
+liveness and in the interference scan (512 by 32 000: 3 s when each
+store filtered the set, 1 s more when each register store searched the
+list). -/
 def storesBody (k n : Nat) : List Mx.Instr :=
   (List.range k).map (fun j => .mov .b64 (r (j + 1)) (.imm 1)) ++
     List.replicate n (.store .b64 { base := .sym { name := "g" } } (.imm 1)) ++
+    List.replicate n (.store .b64 { base := .sym { name := "g" } } (.reg (r k))) ++
     .mov .b64 (r 100000) (.imm 0) ::
     (List.range k).map (fun j => .alu .add .b64 (r (100001 + j)) (r (100000 + j)) (.reg (r (j + 1))))
 
@@ -643,12 +649,29 @@ def liveAcrossTwoCalls (f : Mx.Func) : Bool :=
       let later := xs.filter (·.2 > n)
       match (later.filter (isCall ·.1)).map (·.2) with
       | _ :: j2 :: _ =>
-        later.any fun (u, m) => m > j2 && u.uses.contains v &&
-          (later.filter (·.2 < m)).all fun (w, _) => !w.defs.contains v
+        (later.any fun (u, m) => m > j2 && u.uses.contains v &&
+          (later.filter (·.2 < m)).all fun (w, _) => !w.defs.contains v) ||
+        -- or the terminator reads it, with no definition after `n`
+        (lb.2.term.uses.contains v && later.all fun (w, _) => !w.defs.contains v)
       | _ => false
 
-/- One call is not two. -/
-#guard !liveAcrossTwoCalls indy && !liveAcrossTwoCalls (Regalloc.func indy)
+/-- `a` computed, two calls, then `a` returned: live across both, read
+by the terminator. -/
+def twoCallsBody : List Mx.Instr :=
+  [.alu .imul .b32 (r 1) (r 0) (.imm 3), .call { name := "ext" } [⟨.b32, true, r 0⟩] none,
+   .call { name := "ext" } [⟨.b32, true, r 0⟩] none]
+
+def twoCalls : Mx.Func where
+  name := { name := "twoCalls" }
+  sig := { params := [.cint], ret := some .cint }
+  slots := []
+  params := [(.b32, r 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := twoCallsBody, term := .ret (some (.b32, r 1)) })]
+
+/- One call is not two; a read by the terminator counts. -/
+#guard !liveAcrossTwoCalls indy && !liveAcrossTwoCalls (Regalloc.func indy) &&
+  liveAcrossTwoCalls twoCalls && liveAcrossTwoCalls (Regalloc.func twoCalls)
 
 /-- For tests/regalloc-corpus.sh: the allocated `use` of a preprocessing
 fixture keeps a register live across its two calls, so the run tests

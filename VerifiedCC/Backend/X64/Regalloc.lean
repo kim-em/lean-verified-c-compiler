@@ -72,7 +72,7 @@ theorem bodyScan_fst (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) :
     ∀ is, (bodyScan bk L t is).1 = liveBeforeIn bk L is t
   | [] => rfl
   | i :: is => by
-    rw [bodyScan_cons, bodyScan_fst bk L t is]; rfl
+    rw [bodyScan_cons, bodyScan_fst bk L t is, liveBeforeIn_eq, liveBeforeIn_eq]; rfl
 
 /-- Each element of `ps` against each other element of `ps ++ qs`. -/
 def against (ps qs : List VReg) : List (VReg × VReg) :=
@@ -202,26 +202,28 @@ theorem IG.addAll_spec : ∀ (ps : List (VReg × VReg)) {g : IG}, g.Inv →
     · exact ih.2.2 p hp
 
 /-- The backward scan of `is` (then `t`), folding each instruction's
-pairs into `g`: what is live before `is`, and the graph. -/
-def scanIG (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) (is : List Mx.Instr) (g : IG) : List VReg × IG :=
-  is.foldr (fun i r => (insAll i.uses (Mx.dropDefs i.defs r.1), r.2.addAll (instrPairs i r.1))) (liveOutIn bk L t, g)
+pairs into `g`: what is live before `is` (a live set with its
+membership index, `Mx.LS`), and the graph. -/
+def scanIG (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) (is : List Mx.Instr) (g : IG) : Mx.LS × IG :=
+  is.foldr (fun i r => (Mx.LS.step i r.1, r.2.addAll (instrPairs i r.1.1))) (Mx.LS.ofList (liveOutIn bk L t), g)
 
 theorem scanIG_cons {bk : Mx.Blocks} {L : IR.Label → List VReg} {t : Term} {i : Mx.Instr} {is : List Mx.Instr}
     {g : IG} : scanIG bk L t (i :: is) g =
-      (insAll i.uses (Mx.dropDefs i.defs (scanIG bk L t is g).1),
-        (scanIG bk L t is g).2.addAll (instrPairs i (scanIG bk L t is g).1)) := rfl
+      (Mx.LS.step i (scanIG bk L t is g).1,
+        (scanIG bk L t is g).2.addAll (instrPairs i (scanIG bk L t is g).1.1)) := rfl
 
 theorem scanIG_spec (bk : Mx.Blocks) (L : IR.Label → List VReg) (t : Term) :
     ∀ (is : List Mx.Instr) {g : IG}, g.Inv →
-      (scanIG bk L t is g).1 = (bodyScan bk L t is).1 ∧ (scanIG bk L t is g).2.Inv ∧
+      (scanIG bk L t is g).1.1 = (bodyScan bk L t is).1 ∧ (scanIG bk L t is g).1.Good ∧ (scanIG bk L t is g).2.Inv ∧
         (∀ v w, w ∈ nbrs g.adj v → w ∈ nbrs (scanIG bk L t is g).2.adj v) ∧
         ∀ p ∈ (bodyScan bk L t is).2, p.2 ∈ nbrs (scanIG bk L t is g).2.adj p.1
-  | [], _, hg => ⟨rfl, hg, fun _ _ h => h, by simp [bodyScan]⟩
+  | [], _, hg => ⟨rfl, Mx.LS.good_ofList _, hg, fun _ _ h => h, by simp [bodyScan]⟩
   | i :: is, g, hg => by
-    obtain ⟨h1, h2, h3, h4⟩ := scanIG_spec bk L t is hg
-    have ha := IG.addAll_spec (instrPairs i (scanIG bk L t is g).1) h2
+    obtain ⟨h1, hgood, h2, h3, h4⟩ := scanIG_spec bk L t is hg
+    have ha := IG.addAll_spec (instrPairs i (scanIG bk L t is g).1.1) h2
+    have hs := Mx.LS.step_spec (i := i) hgood
     rw [scanIG_cons, bodyScan_cons]
-    refine ⟨by rw [h1], ha.1, fun v w h => ha.2.1 v w (h3 v w h), ?_⟩
+    refine ⟨by rw [hs.1, h1], hs.2, ha.1, fun v w h => ha.2.1 v w (h3 v w h), ?_⟩
     intro p hp
     rcases List.mem_append.mp hp with hp | hp
     · rw [← h1] at hp; exact ha.2.2 p hp
@@ -235,7 +237,7 @@ theorem blockIG_spec (bk : Mx.Blocks) (L : IR.Label → List VReg) (lb : IR.Labe
     (blockIG bk L g lb).Inv ∧ (∀ v w, w ∈ nbrs g.adj v → w ∈ nbrs (blockIG bk L g lb).adj v) ∧
       ∀ p ∈ blockPairs bk L lb, p.2 ∈ nbrs (blockIG bk L g lb).adj p.1 := by
   have ha := IG.addAll_spec (against lb.2.params (L lb.1)) hg
-  obtain ⟨_, h2, h3, h4⟩ := scanIG_spec bk L lb.2.term lb.2.body ha.1
+  obtain ⟨_, _, h2, h3, h4⟩ := scanIG_spec bk L lb.2.term lb.2.body ha.1
   refine ⟨h2, fun v w h => h3 v w (ha.2.1 v w h), fun p hp => ?_⟩
   rcases List.mem_append.mp hp with hp | hp
   · exact h3 _ _ (ha.2.2 p hp)

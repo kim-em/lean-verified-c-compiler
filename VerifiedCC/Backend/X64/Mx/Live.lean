@@ -169,11 +169,107 @@ theorem dropDefs_eq {ds acc : List VReg} : dropDefs ds acc = acc.filter (· ∉ 
   · rename_i h; rw [List.isEmpty_iff.mp h]; exact (List.filter_eq_self.mpr (fun _ _ => by simp)).symm
   · rfl
 
-/-- The registers live before `is` and then `t`: a backward fold (the
-compiled `List.foldr` runs over an array, so a block of any length
-needs no stack per instruction). -/
-def liveBeforeIn (bk : Blocks) (L : IR.Label → List VReg) (is : List Instr) (t : Term) : List VReg :=
+/-! ### Live sets with a membership index
+
+Within a block the live set is a list (what the proofs reason about)
+paired with a hash set of the same registers (`LS.Good`), so that adding
+an instruction's uses tests membership in constant time rather than by
+scanning the list, and removing its definitions erases them from the
+hash set; only the list's filter, when the instruction defines
+something, is linear in the set. Each operation is shown to compute the
+list operation it replaces (`insAll`, `dropDefs`). -/
+
+/-- A live set: the list and a hash set of its elements. -/
+abbrev LS := List VReg × Std.HashSet VReg
+
+/-- The hash set holds exactly the list's elements. -/
+def LS.Good (p : LS) : Prop := ∀ v, p.2.contains v = true ↔ v ∈ p.1
+
+def LS.ofList (l : List VReg) : LS := (l, Std.HashSet.ofList l)
+
+theorem LS.good_ofList (l : List VReg) : (LS.ofList l).Good := fun v => by
+  simp [LS.ofList, Std.HashSet.contains_ofList]
+
+def LS.ins (x : VReg) (p : LS) : LS := if p.2.contains x then p else (x :: p.1, p.2.insert x)
+
+def LS.insAll (xs : List VReg) (p : LS) : LS := xs.foldr LS.ins p
+
+def LS.drop (ds : List VReg) (p : LS) : LS :=
+  if ds.isEmpty then p else (p.1.filter (· ∉ ds), ds.foldl (fun s d => s.erase d) p.2)
+
+theorem LS.ins_spec {x : VReg} {p : LS} (h : p.Good) : (LS.ins x p).1 = Mx.ins x p.1 ∧ (LS.ins x p).Good := by
+  unfold LS.ins Mx.ins
+  by_cases hx : x ∈ p.1
+  · have : p.2.contains x = true := (h x).mpr hx
+    simp only [this, ↓reduceIte, hx]; exact ⟨trivial, h⟩
+  · have : p.2.contains x = false := by simpa using fun e => hx ((h x).mp e)
+    simp only [this, hx, ↓reduceIte, Bool.false_eq_true]
+    refine ⟨trivial, fun v => ?_⟩
+    simp only [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, List.mem_cons, h v]
+    constructor <;> rintro (e | e) <;> first | exact .inl e.symm | exact .inr e
+
+theorem LS.insAll_spec : ∀ (xs : List VReg) {p : LS}, p.Good →
+    (LS.insAll xs p).1 = Mx.insAll xs p.1 ∧ (LS.insAll xs p).Good
+  | [], _, h => ⟨rfl, h⟩
+  | x :: xs, p, h => by
+    obtain ⟨e, g⟩ := LS.insAll_spec xs h
+    have := LS.ins_spec (x := x) g
+    simp only [LS.insAll, List.foldr_cons, Mx.insAll] at this ⊢
+    exact ⟨by rw [this.1]; unfold LS.insAll at e; rw [e]; rfl, this.2⟩
+
+theorem foldl_erase_contains : ∀ (ds : List VReg) (s : Std.HashSet VReg) (v : VReg),
+    (ds.foldl (fun s d => s.erase d) s).contains v = (s.contains v && !ds.contains v)
+  | [], s, v => by simp
+  | d :: ds, s, v => by
+    rw [List.foldl_cons, foldl_erase_contains ds, Std.HashSet.contains_erase]
+    by_cases e : d = v
+    · subst e; simp
+    · have : (d == v) = false := by simpa using e
+      simp only [this, Bool.not_false, Bool.true_and, List.contains_cons]
+      have : (v == d) = false := by simpa using Ne.symm e
+      simp [this]
+
+theorem LS.drop_spec {ds : List VReg} {p : LS} (h : p.Good) : (LS.drop ds p).1 = dropDefs ds p.1 ∧ (LS.drop ds p).Good := by
+  unfold LS.drop dropDefs
+  split
+  · exact ⟨rfl, h⟩
+  · refine ⟨rfl, fun v => ?_⟩
+    simp only [foldl_erase_contains, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
+      decide_eq_false_iff_not, h v, List.mem_filter, decide_eq_true_eq]
+
+/-- One instruction, backward, on a live set. -/
+def LS.step (i : Instr) (p : LS) : LS := LS.insAll i.uses (LS.drop i.defs p)
+
+theorem LS.step_spec {i : Instr} {p : LS} (h : p.Good) :
+    (LS.step i p).1 = Mx.insAll i.uses (dropDefs i.defs p.1) ∧ (LS.step i p).Good := by
+  obtain ⟨e, g⟩ := LS.drop_spec (ds := i.defs) h
+  obtain ⟨e', g'⟩ := LS.insAll_spec i.uses g
+  exact ⟨by unfold LS.step; rw [e', e], g'⟩
+
+/-- The registers live before `is` and then `t`, as a list operation (the
+proofs' form). -/
+def liveBeforeL (bk : Blocks) (L : IR.Label → List VReg) (is : List Instr) (t : Term) : List VReg :=
   is.foldr (fun i acc => insAll i.uses (dropDefs i.defs acc)) (liveOutIn bk L t)
+
+theorem foldr_step_spec (lo : List VReg) : ∀ is : List Instr,
+    (is.foldr LS.step (LS.ofList lo)).1 = is.foldr (fun i acc => insAll i.uses (dropDefs i.defs acc)) lo ∧
+      (is.foldr LS.step (LS.ofList lo)).Good
+  | [] => ⟨rfl, LS.good_ofList lo⟩
+  | i :: is => by
+    obtain ⟨e, g⟩ := foldr_step_spec lo is
+    obtain ⟨e', g'⟩ := LS.step_spec (i := i) g
+    simp only [List.foldr_cons]
+    exact ⟨by rw [e', e], g'⟩
+
+/-- The registers live before `is` and then `t`: a backward fold over
+live sets with a membership index (the compiled `List.foldr` runs over
+an array, so a block of any length needs no stack per instruction). -/
+def liveBeforeIn (bk : Blocks) (L : IR.Label → List VReg) (is : List Instr) (t : Term) : List VReg :=
+  (is.foldr LS.step (LS.ofList (liveOutIn bk L t))).1
+
+theorem liveBeforeIn_eq {bk : Blocks} {L : IR.Label → List VReg} {is : List Instr} {t : Term} :
+    liveBeforeIn bk L is t = liveBeforeL bk L is t :=
+  (foldr_step_spec _ is).1
 
 /-- A block's transfer: what is live at the start of its body. -/
 def transferIn (bk : Blocks) (L : IR.Label → List VReg) (l : IR.Label) : List VReg :=
@@ -204,8 +300,9 @@ theorem liveBefore_nil {f : Func} {L : IR.Label → List VReg} {t : Term} :
 
 theorem liveBefore_cons {f : Func} {L : IR.Label → List VReg} {i : Instr} {is : List Instr} {t : Term} :
     liveBefore f L (i :: is) t = insAll i.uses ((liveBefore f L is t).filter (· ∉ i.defs)) := by
-  show insAll i.uses (dropDefs i.defs (liveBefore f L is t)) = _
-  rw [dropDefs_eq]
+  unfold liveBefore
+  rw [liveBeforeIn_eq, liveBeforeIn_eq, ← dropDefs_eq]
+  rfl
 
 theorem transfer_def {f : Func} {L : IR.Label → List VReg} {l : IR.Label} :
     transfer f L l = match f.block l with
