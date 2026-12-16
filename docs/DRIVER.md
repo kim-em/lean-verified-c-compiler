@@ -435,7 +435,13 @@ one resolved path (`Driver.resolveOutput`; issue #65), and whether the
 output is published or, for `/dev/null`, discarded is decided on that
 path too (`Driver.outputTarget`; PR #74's first review), so a symbolic
 link on the way to the output that changes during the build cannot make
-them name different files. There is one path, whatever the file systems
+them name different files. The path is pinned and classified first, and
+only an output that is published must be in a stable directory: a link
+to `/dev/null` in a directory its group can write is discarded, not
+refused, as nothing is written there (issue #82). The pinned path is
+recorded for the time report's check before it is classified, so an
+output the classification refuses (a FIFO) is still one the report may
+not be (`Timing.output`). There is one path, whatever the file systems
 of the staging and the output: a private directory is made in the
 output's directory under a fresh name, `.lean-cc-` and 16 random digits
 (`mkdir -m 0700`, which never follows or reuses an entry: a name taken by
@@ -455,11 +461,11 @@ output's directory, a set-group-ID output directory gives it, and so the
 output, its group, as a link by gcc there would. On a failure, a tool
 that cannot be started included, the copy and the private directory are
 removed (only while the entry at the directory's path is still the
-directory made: identified by `stat`, or, if `stat` cannot be run, by
-its type read in the process, a directory and not a symbolic link, as
-no other user can replace an entry of the stable output directory; if
-neither works, the diagnostic says that both are left; PR #74's first
-review) and the build is refused.
+directory made, identified by `stat`; if `stat` cannot be run, the
+private directory and the copy in it are left, and the diagnostic says
+so, since no identity can be read in the process and a directory of the
+same user's that replaced it is not the driver's to remove; PR #74's
+first review, issue #82) and the build is refused.
 The copy is not synced to disk (`fsync`), as a linker's output is not.
 
 *The threat model.* The guarantees are these: the bytes published are
@@ -503,9 +509,19 @@ compiled source includes `defs.h`); nor may any other write of the
 build be the output (`checkAuxNotFinal`, every step's planned writes:
 a linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, a
 `-save-temps` file, and the time report `--time-report=OUT`, which is
-written after the build whatever its outcome, though never where it
+written after the build whatever its outcome, once the files the build
+reads are known (not after a failure while it is still finding them,
+`Timing.readsKnown`, below), though never where it
 names the output as the build resolved it, `Driver.timeReportAllowed`,
-PR #74's first review), which would change it
+PR #74's first review: an alias found only then, in the driver's
+finaliser, suppresses the report, with a diagnostic, and does not fail
+the build, which has already succeeded or failed on its own; the report
+is appended through the file it opens, and not at all if that file is
+the output or one the build reads, or if whether it is cannot be told,
+as for a name of those files with a newline in it, `Driver.writeTiming`,
+issue #82 and Codex rounds 1 and 2 on PR #143; each report line is
+appended in one write, so that invocations sharing a report do not
+split one another's lines), which would change it
 outside the check: such a build is refused before anything runs, and an
 existing output is left as it was (PR 21's sixth review). Two names are
 compared with their symbolic links resolved (`samePath`): a dangling

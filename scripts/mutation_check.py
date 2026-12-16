@@ -4769,6 +4769,20 @@ MUTATIONS += [
          test=(VOL_TESTS, "vol_mixed_first")),
 ]
 
+# --- Issue #132: Slice.prune keeps the definitions with symbol attributes
+# (docs/design/MUTATIONS.md, *Issue 132*).
+MUTATIONS += [
+    dict(id="i132-prune-used-fun",
+         what="Slice.funPrunable: an unreferenced header function with __attribute__((used)), which GCC emits, is removed",
+         file=SLICE,
+         hunks=[(" && sys f.loc.file && f.attrs == {}\n", " && sys f.loc.file\n")],
+         test=(INTAKE_TESTS, "used_attr_helper_kept")),
+    dict(id="i132-prune-used-object",
+         what="Slice.globalPrunable: an unreferenced header object with __attribute__((used)), which GCC emits, is removed",
+         file=SLICE,
+         hunks=[(" && sys g.loc.file && g.attrs == {}\n", " && sys g.loc.file\n")],
+         test=(INTAKE_TESTS, "used_attr_object_kept")),
+]
 
 def module_of(path):
     if path.startswith(TESTS_SRC):

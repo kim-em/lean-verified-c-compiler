@@ -906,6 +906,33 @@ printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
 "$cc" -nostdlib "$r5/argm.c" -o "$r5/argm" 2>"$r5/err" && fail "freestanding: main(int, int **) must be refused" \
   || { grep -q "only 'int main(void)' is supported" "$r5/err" && [ ! -e "$r5/argm" ] && pass "freestanding: a main with parameters is refused" \
        || fail "freestanding: main(int, int **): $(head -3 "$r5/err")"; }
+# --- Issue #82 (Codex round 1 on PR #81).
+r82="$out/r82"; rm -rf "$r82"; mkdir -p "$r82/wrap" "$r82/a" "$r82/b" "$r82/gw"
+#     A checked link to a symbolic link to /dev/null in a directory its
+#     group can write (not sticky) is discarded, not refused: only a
+#     published output needs a stable directory. A new name there is
+#     still refused.
+chmod 0775 "$r82/gw"; ln -s /dev/null "$r82/gw/app"
+if "$cc" "$fx/a.c" "$fx/b.c" -o "$r82/gw/app" 2>"$r82/err" && [ -c /dev/null ] && [ -L "$r82/gw/app" ]; then
+  if "$cc" "$fx/a.c" "$fx/b.c" -o "$r82/gw/new" 2>"$r82/err"; then fail "delivery: a checked link published into a group-writable directory must be refused"
+  elif grep -q "published only into a directory no other user can change" "$r82/err" && [ ! -e "$r82/gw/new" ]; then
+    pass "delivery: a link to /dev/null in a group-writable directory is discarded; a new name there refused"
+  else fail "delivery: a new name in a group-writable directory: $(head -3 "$r82/err")"; fi
+else fail "delivery: a link to /dev/null in a group-writable directory: $(head -3 "$r82/err")"; fi
+#     The time report's guard end to end, through a failed build: the
+#     report is named through rep, a link to another directory when the
+#     build starts; a linker wrapper points it at the output's directory,
+#     and the check then fails. The report, which now names the output as
+#     the build resolved it, is not written, and the existing output is
+#     unchanged byte for byte.
+printf 'old image\n' > "$r82/a/app"; cp "$r82/a/app" "$r82/app.keep"; ln -s "$r82/b" "$r82/rep"
+printf '#!/bin/sh\nrm -f "%s"; ln -s "%s" "%s"\nexec %s "$@"\n' "$r82/rep" "$r82/a" "$r82/rep" "$(command -v ld)" > "$r82/wrap/ld"; chmod +x "$r82/wrap/ld"
+if [ "$(gcc -print-prog-name=ld)" != ld ]; then echo "SKIP delivery: the time report's guard end to end (gcc names its linker by path)"
+elif VCC_OBJDUMP=/nonexistent/objdump PATH="$r82/wrap:$PATH" "$cc" "$fx/a.c" "$fx/b.c" --time-report="$r82/rep/app" -o "$r82/a/app" 2>"$r82/err"; then
+  fail "delivery: a link whose check cannot run must fail"
+elif cmp -s "$r82/a/app" "$r82/app.keep" && [ ! -e "$r82/b/app" ] && grep -q "the time report is not written: it names the output" "$r82/err"; then
+  pass "delivery: a time report that comes to name the output is not written after a failed build; the output unchanged"
+else fail "delivery: the time report's guard: $(cmp "$r82/a/app" "$r82/app.keep" 2>&1) $(head -3 "$r82/err")"; fi
 #     PR 21's sixth review: the startup's main must be a checked int
 #     main(void) of a unit compiled here, not a foreign object's.
 r6="$out/r6"; mkdir -p "$r6"

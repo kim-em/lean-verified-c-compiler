@@ -396,6 +396,28 @@ theorem user_static_checked :
     ["slice.type"] := by
   decide +kernel
 
+/-- An unused helper and an unused static object of a system header with
+`__attribute__((used))` (issue #132's follow-up), or the object in a
+`section`: GCC emits them, and a section may reach them, so `prune` keeps
+them, and the slice checks them (their types and their
+attribute are outside it) rather than the object leaving them out. -/
+theorem used_attr_helper_kept :
+    idsOf (intake sysM (unit #[{ helper with attrs := { used := true } }, mkFn "f" "t.c" .external [] #[] ret0])).2 =
+    ["slice.type", "slice.attribute"] := by
+  decide +kernel
+
+private def usedObj : GlobalVar :=
+  { name := "o", symbol := "o", type := dblQ, linkage := .internal, status := .tentative, threadLocal := false,
+    align := 8, attrs := { used := true }, loc := at_ "/usr/include/m.h" }
+
+theorem used_attr_object_kept :
+    (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with globals := #[usedObj] }).1.globals.size = 1 ∧
+    (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
+      globals := #[{ usedObj with attrs := { sectionName := some ".init_array" } }] }).1.globals.size = 1 ∧
+    (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
+      globals := #[{ usedObj with attrs := {} }] }).1.globals.size = 0 := by
+  decide +kernel
+
 theorem external_header_def_checked :
     idsOf (intake sysM (unit #[mkFn "e" "/usr/include/m.h" .external [dblQ] #[] ret0,
       mkFn "f" "t.c" .external [] #[] ret0])).2 = ["slice.type"] := by
