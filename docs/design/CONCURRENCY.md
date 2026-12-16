@@ -283,8 +283,10 @@ anyway; section 5.3 and 7.2 give the argument.
    operation (2.6) has the object's block, offset and width, so it is
    the same location (3.2) as the inline accesses and shares their
    modification order. It is not a mixed-size access. On the target,
-   the sized helpers implement the mapping of 7.1 for the order they are
-   given, so 5.2 interprets their operations by that order. Only an
+   the sized helpers follow the pinned runtime's paths, not the inline
+   mapping of 7.1: `__atomic_store_4` is an `xchg` even for a relaxed
+   store, so 5.2 interprets their operations by those path-specific
+   rules. Only an
    access at another offset or width is mixed-size (item 6). Dynamic TLS
    (the general- and local-dynamic models that `docs/PROFILE.md` lists
    for shared libraries, where a module's block for a thread is
@@ -514,7 +516,14 @@ call into the units at `start` with argument `arg`. So:
   7.26.5.1p3). The semantics keeps the phases apart:
   1. the contract of `thrd_exit` (and of a start routine's return) lets
      the environment call in the TSS destructors on the thread, as
-     ordinary `callIn`s, while its objects live. For each key with a
+     ordinary `callIn`s, while its objects live. **The keys are contract
+     state**: `tss_create` adds a live key with its destructor,
+     `tss_set` sets the calling thread's value for a live key,
+     `tss_get` reads it, and `tss_delete` removes the key, after which
+     no destructor pass visits it, whatever its old value and
+     destructor (7.26.6.2p2); using a deleted key is undefined. A test
+     deletes a key with a non-null value and destructor before the
+     thread exits, and checks that its destructor is not called. For each key with a
      non-null destructor and a non-null value, it first sets the value
      to null and then calls the destructor with the old value
      (7.26.5.5p2), in an unspecified order. If keys with non-null
@@ -762,8 +771,8 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   bytes to a live mutex followed by `mtx_lock`, which goes `wrong`; and
   a write of the same bytes followed by `mtx_lock`, which is defined. `cnd_destroy`'s precondition is
   7.26.3.2p2's (no thread is still blocked on the condition variable),
-  not that every wait call has returned: a woken waiter's access to it
-  comes before its relock (below), so a destroy after a broadcast by a
+  not that every wait call has returned: a woken waiter's use of it
+  ends at its wake-up (below), so a destroy after a broadcast by a
   thread that still holds the mutex is defined and returns; a test
   checks that. A glibc path's own spans, contended
   writes and bookkeeping are not modelled: the whole-object access
@@ -791,7 +800,11 @@ The contracts use them like this:
   is ever inherited. The value written to `*thr` is a handle the
   contract chooses, and the library may reuse a handle once its thread
   has terminated and been joined or detached (7.26.5.1p2). The
-  contract's history keeps a map from each live handle to its `TId`;
+  contract's history keeps a map from each live handle to its `TId`,
+  **seeded at startup with the initial thread's handle**, so
+  `thrd_current()` identifies it before any creation (7.26.5.2p2; a test
+  checks `thrd_equal(thrd_current(), thrd_current())` before the first
+  `thrd_create`);
   `thrd_join`, `thrd_detach`, `thrd_equal` and `thrd_current` resolve
   the handle through it. Detachment is tracked apart from retirement:
   `thrd_detach` marks the entry detached, and an entry is retired, so
@@ -834,7 +847,21 @@ The contracts use them like this:
   thread that returns 42 (`*res` is 42, the status `thrd_success`) and
   join with `res` null;
 - `mtx_unlock` and `mtx_lock` use the mutex's current `obj` key, the lock
-  acquiring every release so far. Once-initialisation (`call_once`,
+  acquiring every release so far. **Ownership and depth are contract
+  state** of the generation: its owner (a `TId`, or none) and, for an
+  `mtx_recursive` mutex, its depth. A lock succeeds only when the mutex
+  has no owner, or is recursive and owned by the caller (depth + 1);
+  otherwise it blocks, and `mtx_trylock` returns `thrd_busy`. An unlock
+  by a thread that is not the owner is the program's undefined
+  behaviour (7.26.4.6p2: the mutex "shall be locked by the calling
+  thread"); an unlock decrements the depth, and only the one that
+  reaches zero clears the owner. A non-recursive mutex locked again by
+  its owner is undefined too (7.26.4.3p2: "If the mutex is
+  non-recursive, it shall not be locked by the calling thread"). The unlock and
+  relock of a condition wait are such transitions, so a wait on a mutex
+  the caller does not own is undefined as well (7.26.3.6p2). A
+  fixed-schedule test locks a recursive mutex twice, unlocks once, and
+  checks that another thread's `mtx_trylock` returns `thrd_busy`. Once-initialisation (`call_once`,
   7.26.2.1p2: "completion of an effective call … synchronizes with all
   subsequent calls" with the same flag) uses the flag's `obj` key. A
   call that finds the flag set acquires the completion. **Timed calls
@@ -883,9 +910,17 @@ The contracts use them like this:
   blocks"). So the contract of `cnd_wait` has two steps. The first is
   one `envStep` that performs the mutex's `syncRel` (the unlock) and
   registers the thread as a waiter in the contract's history, with no
-  step of another thread between them. After a wake-up, the waiter's access to the condition
-  variable (its `objAcc` update) comes first, before any relock, so a
-  `cnd_destroy` by a thread that still holds the mutex can complete. The second, after a wake-up, is
+  step of another thread between them. **A woken waiter's use of the condition variable ends at its
+  wake-up**: the waking call (`cnd_signal`, `cnd_broadcast`, or the
+  environment for a spurious or timed-out wake-up) removes the
+  waiter's registration within its own `objAcc` update of the
+  condition variable, and the waiter's later steps access only the
+  mutex. So once a broadcast has returned, no waiter accesses the
+  condition variable again, and a thread that still holds the mutex can
+  destroy and free it (7.26.3.2p2: no thread is blocked on it) without
+  a race or a dead-object access. A test broadcasts, destroys and frees
+  the condition variable, then unlocks the mutex, and checks that the
+  waiter returns from `cnd_wait`. The second, after a wake-up, is
   the `syncAcq` on the mutex (the lock) before the return. Both steps access the mutex too
   (the unlock's and the relock's `objAcc` updates), and the timed
   wait's timeout branch has the relock. A regression has a waiter lock the
@@ -1051,13 +1086,20 @@ thread is started". So:
   and expects `wrong`; with a release/acquire hand-off after the call it
   expects `ERANGE` and no race. **Writes made before the slot is
   shared keep their race records**: sharing the address supplies no
-  happens-before edge. The contract keeps, for each `errno` slot, the
-  owning thread's clocks at the library's last write to it and at its
-  reads since, **seeded at thread start** with the slot's
-  initialisation as a write of the new thread at the start of its
-  clock (as for the units' TLS, above), so a slot no library call has
-  written still has a record, and `tlsShare` creates the block with the slot's bytes
-  and with those write and read records (origin `prog`). So if A overflows `strtol` before it
+  happens-before edge. **The library's accesses to a private slot are
+  recorded where they happen**, by an operation of their own,
+  `EnvOp.tlsPriv a n rw` (C2e): a read or write of a private slot of the
+  acting thread, placed in the contract's operation list at the point
+  the library makes it, which takes no part in race detection while
+  the slot is private but leaves a record with the acting thread's
+  clock at that point (contracts cannot read clocks, so the record
+  cannot be made afterwards). The position matters: a read before a
+  stream release is ordered before a peer that acquires the stream,
+  and the same read after the release is not. The slot also has a
+  record **seeded at thread start**, its initialisation as a write of
+  the new thread at the start of its clock (as for the units' TLS,
+  above). `tlsShare` creates the block with the slot's bytes and with
+  those records (origin `prog`). So if A overflows `strtol` before it
   first takes `&errno`, and then publishes the pointer with a relaxed
   store, B's read races with the library's write; with a
   release/acquire hand-off it does not. The read records matter in
@@ -1505,9 +1547,11 @@ gives:
   has no channel operation and orders nothing; the ordinary nonempty,
   non-recursive path takes the lock with `lock cmpxchg` and releases it
   with `xchg`, so its list has a `drain` at both ends as well. Tests: an
-  empty `fwrite` between a payload write and a flag does not publish
-  the payload (the read still races), and a nonempty one drains the
-  caller's pending stores. Concurrent `fwrite` calls on one stream are then ordered, and
+  empty `fwrite` by the writer between a payload write and a relaxed
+  flag store, with a reader that sees the flag, then makes a nonempty
+  operation on the same stream and reads the payload, which must still
+  race (an invented release on the empty path would order it); and a
+  nonempty `fwrite` drains the caller's pending stores. Concurrent `fwrite` calls on one stream are then ordered, and
   their writes into a buffer given to `setvbuf` (origin `prog`) do not
   race. A test runs two threads writing to one stream that has a
   caller-provided buffer;
@@ -1603,8 +1647,12 @@ plays for `CFrontend.Interp`: it ties the trusted definition to the
 standard's own formulation. Decision D1.
 
 The machine allows a subset of C17's executions (section 1.2). Every
-execution it allows is one C17 allows, and it detects every race in
-every execution it allows. Both claims are about the program **after
+execution it allows is one C17's **memory model** allows, and it
+detects every race in every execution it allows. These are claims of
+memory-model consistency, not of the library's conformance: the
+documented runtime departures (the address-sensitive and 16-byte
+lock-free query answers, 6.2) are the environment's, outside the
+transcription, and the C17 corollary does not cover them. Both claims are about the program **after
 the normalisations of 1.2**: `consume` read as `acquire` (1.2.1), the
 atomic operators sequenced like calls (1.2.8), `atomic_init` as a
 relaxed store (1.2.12), and the runtime orders the frontend makes
@@ -3361,7 +3409,7 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`: `TlsMap`, `resolveIn`, `mainTls`, 4.3) | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `astore`, `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `astore`, `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
@@ -3559,9 +3607,10 @@ each one costs, the recommendation, and where the document argues it.
   with bytes the environment chooses), atomic for race detection; a
   program read of the bytes is defined and unspecified (not undefined,
   since C17 defines reading any object's bytes through `unsigned
-  char`), and races with a concurrent call; a program write is allowed,
-  and a later library call before reinitialisation is undefined
-  (7.1.4p1). Path-specific spans, contended writes and bookkeeping are
+  char`), and races with a concurrent call that updates the object
+  (not with a read-only one); a program write is allowed, and a later
+  library call before reinitialisation is undefined when the bytes no
+  longer match those the environment last wrote (7.1.4p1). Path-specific spans, contended writes and bookkeeping are
   not modelled. The calls carry no `drain` (a barrier the hardware
   might not execute would forbid real executions; a missing one only
   adds target behaviours). `libatomic` stays path-exact. Section 2.2.
