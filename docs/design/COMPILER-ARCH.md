@@ -688,8 +688,19 @@ permitted fault after a source prefix.
 **Corollary (whole program).** With the foreign components the C
 library and the startup files, the closed target (`Open.closedLTS`, the
 startup's one `callIn main`, `retOut v` as `exit v`; lane G) refines
-`C.closedLTS (srcOf units) E` from `.start m₀`. Proved from Theorem 2 by
-a lemma that closing both sides preserves refinement.
+`C.closedLTS (srcOf units) E` from `.start m₀ args`, where `args` are
+the arguments the target was started with (`ProgArgs.OK`), placed in
+the source memory as the startup placed them on the target (`ArgsMem`:
+the same bytes, the same addresses, revealed to the environment). The
+arguments must match even for `main(void)`: the environment can observe
+them (glibc's `program_invocation_name`, library contracts during
+`exit`). Proved from Theorem 2 by a lemma that closing both sides
+preserves refinement, and one that adding the matching argument blocks
+to both startup memories preserves it. Theorem 2 starts from an
+`InitMem` memory, which the memory with the arguments is not (the
+arguments, even none, allocate blocks and advance the clock), so the
+closed start needs either an argument-aware startup relation in the
+open statement or this second lemma.
 
 `scripts/main-theorems.txt` then lists `compile_total` (proved for
 `TotalIntakeStatement`, listed in `scripts/main-proved.txt`),
@@ -958,9 +969,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   startup block and is not lowered, so it does not stop compilation;
   PR 21's first review, `tests/intake/accept/unused-*.c`.)
 * The closed corollary must assume that the units define `int main(void)`
-  with external linkage (the closed C semantics boots only that form,
-  `C.MainDef`; otherwise it has no boot step), as the closed target does
-  (`Open.CStep.boot` boots only `Open.mainEntry`, at the label `main`).
+  with external linkage, as the closed target boots only that form
+  (`Open.CStep.boot`, `Open.mainEntry`, at the label `main`). The closed C
+  semantics also boots `int main(int argc, char *argv[])` (`C.MainDef`),
+  whose corollary needs a target start with the System V entry stack
+  (docs/C-SEMANTICS.md, *The program's arguments*).
 * **Premises of the composition still open** (`Main/Compose.lean`):
   the intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`,
   `Cfg.flatLTS`, `Mx.lts`, each from `(.wait [] m₀, [])` or `Mx.init`),
