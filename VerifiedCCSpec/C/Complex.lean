@@ -19,7 +19,12 @@ are part by part, each part one floating operation of the C view (as
 real value divided by a complex one, are GCC's algorithms, as the agreed
 profile entry describes them (lean-c-frontend `docs/INTERP.md`, *Complex
 multiplication and division*; issue #11): a computation of several
-floating operations, branching on their results.
+floating operations, branching on their results. The `double _Complex`
+quotient (`cdiv64`) is GCC 14's, which differs from the pinned
+interpreter's entry in its choice of branch, its scale-up condition and
+its `DBL_MIN` cutoff (docs/C-SEMANTICS.md, *Complex types*, and
+`SemTestsComplex.gcc_boundaries`), so that interpreter is not an exact
+oracle for those cases.
 
 Each floating operation of these computations has the results the C view
 permits (the floats semantics' NaN choice rule, `FltArith`): the correctly
@@ -94,12 +99,14 @@ def cplxArithOf (T : Target) : ArithKind → Option FFmt
   | _ => none
 
 /-- Whether `CplxArith`'s computation is GCC's for operator `o` on kind
-`k` on target `T`: always, except a `double _Complex` quotient off
-x86-64, where GCC (AArch64) fuses its multiply-adds (lean-c-frontend
-`docs/INTERP.md`, *Complex arithmetic*), which `CplxArith` does not:
-that quotient is outside the slice there. -/
-def CplxOpOk (T : Target) (o : ArithOp) (k : ArithKind) : Prop :=
-  o = .div → k = .complexDouble → T.arch = "x86_64"
+`k`, with a right operand of type `bt`, on target `T`: always, except a
+`double _Complex` quotient by a complex value off x86-64 (Smith's
+algorithm, whose multiply-adds GCC fuses on AArch64, lean-c-frontend
+`docs/INTERP.md`, *Complex arithmetic*, which `CplxArith` does not):
+that quotient is outside the slice there. A quotient by a real value is
+two divisions, the same on every target. -/
+def CplxOpOk (T : Target) (o : ArithOp) (k : ArithKind) (bt : CType) : Prop :=
+  o = .div → k = .complexDouble → (∃ fk, bt = .complex fk) → T.arch = "x86_64"
 
 /-- The part format of a complex comparison kind. -/
 def cmpCplxOf (T : Target) : CmpKind → Option FFmt

@@ -1853,9 +1853,13 @@ results are those of a GCC-compiled program in the profile's dialect.
   __attribute__((packed)) { char c; double _Complex z; } s`, `&__real__
   s.z` is the address at offset 1, as GCC 14 gives it, and so is
   `&__real__ ({ s.z; })` (`isMemberLv`; `complexPart_packed_member`,
-  `complexPart_packed_stmtExpr`; an access of the part is decided by the
-  access, as for any packed member, and the intake refuses packed
-  structures). An ambiguous `p` (one past one object and the
+  `complexPart_packed_stmtExpr`). An access of the part is decided by
+  the access, as for any packed member: a load or store of the `double`
+  at offset 1 asks for its type's alignment (`Mem.Load`, `Mem.Store`),
+  so it is undefined here where GCC reads and writes it. This is the
+  existing treatment of every misaligned packed scalar member (packed
+  members are outside the semantics' structures, and the intake refuses
+  packed structures), not a rule of the complex types. An ambiguous `p` (one past one object and the
   start of another) is committed to the object after it, the one that
   holds the whole complex object (`complexPart_amb_commits`). The
   frontend gives `__real__ e` of a real operand as `e` itself, and
@@ -1912,11 +1916,12 @@ results are those of a GCC-compiled program in the profile's dialect.
   `CplxArith`): the frontend's `arith op complexFloat|complexDouble`, each
   operand of the complex type or of its corresponding real type. The
   computation is GCC's on x86-64. Off x86-64 a `double _Complex`
-  quotient is outside the slice, so it is stuck (`CplxOpOk`,
-  `cplx_div_target`): AArch64 GCC contracts that algorithm's
-  multiply-adds into fused ones, which `CplxArith` does not model
-  (lean-c-frontend `docs/INTERP.md`). The product, and the `float
-  _Complex` quotient (computed in binary64), are the same on both
+  quotient by a complex value (`z / w`, `x / z`) is outside the slice,
+  so it is stuck (`CplxOpOk`, `cplx_div_target`): AArch64 GCC contracts
+  the multiply-adds of that algorithm into fused ones, which `CplxArith`
+  does not model (lean-c-frontend `docs/INTERP.md`). The quotient by a
+  real value (`z / x`, two divisions), the product, and the `float
+  _Complex` quotient (computed in binary64) are the same on both
   targets. A real
   operand takes part as a real value, not as a complex value with a zero
   imaginary part (the formulas of G.5.1p2 and G.5.2p2 for a real and a

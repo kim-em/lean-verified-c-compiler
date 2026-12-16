@@ -984,17 +984,22 @@ theorem slice_nodes (a b : Ast.Expr) (ty : QualType) (args : Array Ast.Expr) (nm
   simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, cmpCplxOf, cmpFltOf, cmpIsInt, hd, hf,
     IsCplx, cplxFmt, hz, FltCompoundInSlice, CplxOpOk, T]
 
-/-- A `double _Complex` quotient is in the slice on x86-64 only
-(`CplxOpOk`): on AArch64 GCC fuses its multiply-adds, which `CplxArith`
-does not model, so there it is outside the slice (stuck). A `float
-_Complex` quotient (computed in binary64 on both targets) and a `double
-_Complex` product (no fused multiply-add on either) stay in it. -/
-theorem cplx_div_target (a b : Ast.Expr) (ty : QualType) :
-    NodeInSlice T (.arith .div .complexDouble a b false) ty ∧
-      ¬ NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a b false) ty ∧
-      NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexFloat a b false) ty ∧
-      NodeInSlice CFrontend.Target.aarch64_linux (.arith .mul .complexDouble a b false) ty := by
-  simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, CplxOpOk, T, fltFmt,
+/-- A `double _Complex` quotient by a complex value is in the slice on
+x86-64 only (`CplxOpOk`): on AArch64 GCC fuses the multiply-adds of
+Smith's algorithm, which `CplxArith` does not model, so there it is
+outside the slice (stuck). A quotient by a real value (two divisions),
+a `float _Complex` quotient (computed in binary64 on both targets) and
+a `double _Complex` product (no fused multiply-add on either) stay in
+it. -/
+theorem cplx_div_target (a : Ast.Expr) (ty : QualType) :
+    NodeInSlice T (.arith .div .complexDouble a zLv false) ty ∧
+      ¬ NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a zLv false) ty ∧
+      NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a (ex (.var (.local "d")) dblTy) false) ty ∧
+      NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexFloat a zLv false) ty ∧
+      NodeInSlice CFrontend.Target.aarch64_linux (.arith .mul .complexDouble a zLv false) ty := by
+  have hz : zLv.ty.ty = .complex .double := rfl
+  have hd : (ex (.var (.local "d")) dblTy).ty.ty = .float .double := rfl
+  simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, CplxOpOk, T, fltFmt, hz, hd,
     CFrontend.Target.aarch64_linux, CFrontend.Target.x86_64_linux]
 
 /-- The operands of a part and of `__builtin_complex` are evaluated first
@@ -1519,6 +1524,27 @@ theorem cplx_part_update_touches :
       (nc _ _ rfl)⟩,
     ⟨m'', .fincDec (r := .f64 SemTestsFltCompound.one64) rfl rfl rfl SemTestsFltCompound.load_d
       (.f64 rfl (by decide +kernel)) hs' (nc _ _ rfl)⟩⟩
+
+/-- `__imag__ z = 3.0` (or the store of `__imag__ z++`, `Red.fincDec`) on
+a `double _Complex z` holding `1 + 2i`: `__imag__ z` is the `double` at
+offset 8 (`complexPart_lvalue`), and storing `3.0` there leaves the real
+part, so `z` reads back as `1 + 3i`. -/
+theorem cplx_imag_store_keeps_real :
+    ∃ m₁ m₂ m₃, (cObj 16).Store (.cplx .f64) 8 (.blk 0 0) (.c64 one64 two64) 0 0 m₁ ∧
+      m₁.Store (.flt .f64) 8 (.blk 0 8) (.f64 three64) 0 8 m₂ ∧
+      ∃ v, m₂.Load (.cplx .f64) 8 (.blk 0 0) 0 0 m₃ v ∧ v = .c64 one64 three64 := by
+  have hnf : ∀ (bs : List AByte) (m : Mem), (∀ b ∈ bs, ∃ v, b = .int v) → Mem.ExposeFrags m bs m := by
+    intro bs m h
+    induction bs with
+    | nil => exact .nil
+    | cons b bs ih =>
+      obtain ⟨v, rfl⟩ := h b (List.mem_cons_self ..)
+      exact .other (fun _ _ h => by cases h) (ih fun b' hb => h b' (List.mem_cons_of_mem _ hb))
+  refine ⟨_, _, _, .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide)))
+      rfl rfl rfl,
+    .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 8 8 rfl (by decide) (by decide))) rfl rfl rfl,
+    _, .mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl
+      (.cplx (hnf _ _ (by decide +kernel)) rfl), by decide +kernel⟩
 
 /-- At the environment boundary a complex value is as a floating one
 (`noAbiTy`, `SemTestsFloat`): returning `1 + 2i` from a function with a
