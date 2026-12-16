@@ -1,0 +1,400 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Cfg.Live
+
+/-!
+# SSA construction
+
+docs/design/SSA.md, section 3.1. `Compile.ssa` puts every function of a
+`Cfg` unit in SSA form, a total function with no error branch:
+
+1. **Liveness** of the temporaries (`Cfg.liveIn`, the shared solver).
+2. **Joins.** If the entry block has a predecessor, a fresh entry block
+   jumping to it is added first (`addEntry`), so that the entry has no
+   predecessor and stays parameterless. A block is a *join* unless it
+   has exactly one predecessor block whose renaming environment is
+   known when it is reached: the blocks are visited from the blocks with
+   a number of predecessors other than one (`order`, each single-
+   predecessor block after its predecessor), so the only single-
+   predecessor blocks that become joins lie on or below a cycle of
+   single-predecessor blocks, which is unreachable. Every join other
+   than the entry gets one new parameter for each temporary live at its
+   start that is not one of its own parameters: the placement is maximal
+   over the joins and pruned by liveness.
+3. **Renaming.** Version `k` of a temporary `x` of type `t` and index `i`
+   is the temporary of type `t` and index `i + N·k` (`ver`), `N` one more
+   than the largest index of the function (`modulus`), so a version's
+   original is its index modulo `N` and its type. Version 0 is `x`
+   itself, never assigned: the indeterminate value. Parameters get odd
+   versions and the definitions of the body even ones (`defK`), each from
+   its own counter, so every definition site has its own version. The
+   environment at the start of a block (`Cert.env`) maps each temporary
+   live there to its version: at a join, its parameter (new or
+   original); at a single-predecessor block, the version its predecessor
+   ends with (`envAfter`). The body and the terminator are rewritten
+   through it (`rwBlock`), each definition updating it, and each edge
+   passes, after the original arguments, the current version of each new
+   parameter's temporary.
+4. **Removal of trivial parameters** (Braun et al., section 3.1, on the
+   finished graph): a new parameter for `x` of `c` whose incoming
+   versions are, besides itself, exactly one other version `v` is
+   replaced by `v` everywhere (`removeAt`), until no parameter is
+   trivial (`removeLoop`, on the number of new parameters).
+5. **Output**: the renamed blocks with the new parameters, and the
+   function's header unchanged.
+
+**Floating temporaries are not renamed** (`Env.get` reads version 0 for
+them, and no join gets a parameter for one): selection does not yet
+accept a floating block parameter or edge argument (`FuncExtra.fltFree`),
+so renaming them would turn a unit the pipeline accepts into one it
+refuses. Correctness (`Ssa.correct`) holds for any renaming, so this only
+leaves those temporaries out of SSA form.
+
+A function that is not `Cfg.FuncOk`, has a repeated block parameter, or
+whose entry still has a predecessor after `addEntry` is returned
+unchanged; no unit the pipeline builds is one.
+
+The correctness of the result is `Proof.Ssa.correct` (any consistent
+certificate refines) with the consistency of the certificate the
+construction computes (`Proof.Ssa.consistent`).
+-/
+
+namespace VerifiedCC.Compile
+
+namespace Ssa
+
+open VerifiedCC.IR VerifiedCC.IR.Cfg
+
+/-! ### Renaming temporaries -/
+
+/-- Rename every temporary `⟨t, x⟩` of an expression to the temporary of
+type `t` and index `r ⟨t, x⟩`. -/
+def renE (r : ATemp → Nat) : {t : Sty} → Expr t → Expr t
+  | t, .temp x => .temp ⟨r ⟨t, x⟩⟩
+  | _, .const v => .const v
+  | _, .bin op a b => .bin op (renE r a) (renE r b)
+  | _, .shift op a n => .shift op (renE r a) (renE r n)
+  | _, .un op a => .un op (renE r a)
+  | _, .cmp op a b => .cmp op (renE r a) (renE r b)
+  | _, .lnot a => .lnot (renE r a)
+  | _, .conv a => .conv (renE r a)
+  | _, .sym g => .sym g
+  | _, .slot s => .slot s
+  | _, .null => .null
+  | _, .fconst b => .fconst b
+  | _, .fneg a => .fneg (renE r a)
+  | _, .fcmp op a b => .fcmp op (renE r a) (renE r b)
+  | _, .ftruth a => .ftruth (renE r a)
+  | _, .itof a => .itof (renE r a)
+  | _, .ftoi a => .ftoi (renE r a)
+
+def renA (r : ATemp → Nat) (a : AExpr) : AExpr := ⟨a.1, renE r a.2⟩
+
+def renCallee (r : ATemp → Nat) : Callee → Callee
+  | .direct f => .direct f
+  | .indirect p => .indirect (renE r p)
+
+/-- A destination renamed by `d`. -/
+def renT (d : ATemp → Nat) {t : Sty} (x : Temp t) : Temp t := ⟨d ⟨t, x⟩⟩
+
+/-- Rename an instruction: its operands by `u`, its destination by `d`. -/
+def renI (u d : ATemp → Nat) : Instr → Instr
+  | .set x e => .set (renT d x) (renE u e)
+  | .load x p al => .load (renT d x) (renE u p) al
+  | .store p v al => .store (renE u p) (renE u v) al
+  | .init p v al => .init (renE u p) (renE u v) al
+  | .ptrAdd x p k sc wh => .ptrAdd (renT d x) (renE u p) (renE u k) sc wh
+  | .ptrCmp x op p q => .ptrCmp (renT d x) op (renE u p) (renE u q)
+  | .ptrDiff x p q sc => .ptrDiff (renT d x) (renE u p) (renE u q) sc
+  | .ptrToInt x p => .ptrToInt (renT d x) (renE u p)
+  | .intToPtr x e => .intToPtr (renT d x) (renE u e)
+  | .ptrTruth x p => .ptrTruth (renT d x) (renE u p)
+  | .copy dd s n => .copy (renE u dd) (renE u s) n
+  | .call dst f sig args => .call (dst.map fun x => ⟨x.1, ⟨d x⟩⟩) (renCallee u f) sig (args.map (renA u))
+  | .farith x op a b => .farith (renT d x) op (renE u a) (renE u b)
+  | .fconv x a => .fconv (renT d x) (renE u a)
+
+/-! ### Versions and environments -/
+
+/-- The index of version `k` of the temporary `x`, modulo `N`. -/
+def ver (N : Nat) (x : ATemp) (k : Nat) : Nat := x.2.idx + N * k
+
+/-- Version `k` of `x`, as a temporary. -/
+def verT (N : Nat) (x : ATemp) (k : Nat) : ATemp := ⟨x.1, ⟨ver N x k⟩⟩
+
+/-- A renaming environment: the current version of each temporary. -/
+abbrev Env := Std.HashMap ATemp Nat
+
+/-- The current version of `x`: version 0 if `σ` has none, and always
+for a floating temporary (see the module documentation). -/
+def Env.get (σ : Env) (x : ATemp) : Nat := if x.1.isFlt then 0 else σ.getD x 0
+
+/-- The version a definition at body position `n` gives (even, so no
+parameter has it). -/
+def defK (n : Nat) : Nat := 2 * n + 2
+
+/-- The renaming of operands through `σ`. -/
+def uRen (N : Nat) (σ : Env) : ATemp → Nat := fun x => ver N x (σ.get x)
+
+/-- The environment after an instruction at position `n`. -/
+def updEnv (σ : Env) (n : Nat) : Inst → Env
+  | .op i => match instrDef i with
+    | some x => σ.insert x (defK n)
+    | none => σ
+  | .alloc _ | .free _ => σ
+
+/-- An instruction at position `n`, rewritten from `σ`: its operands
+read their current versions, its destination is its new version. -/
+def rwInst (N : Nat) (σ : Env) (n : Nat) : Inst → Inst
+  | .op i => .op (renI (uRen N σ) (uRen N (updEnv σ n (.op i))) i)
+  | .alloc ss => .alloc ss
+  | .free ss => .free ss
+
+/-- A body from position `n`, rewritten from `σ`, and the environment at
+its end. -/
+def rwBody (N : Nat) : Env → Nat → List Inst → List Inst
+  | _, _, [] => []
+  | σ, n, i :: is => rwInst N σ n i :: rwBody N (updEnv σ n i) (n + 1) is
+
+/-- The environment at the end of a body from position `n`, from `σ`. -/
+def envAfter : Env → Nat → List Inst → Env
+  | σ, _, [] => σ
+  | σ, n, i :: is => envAfter (updEnv σ n i) (n + 1) is
+
+/-- An edge rewritten from `σ`: the original arguments, then the current
+version of each new parameter's temporary. -/
+def rwEdge (N : Nat) (phi : Label → List ATemp) (σ : Env) (e : Edge) : Edge :=
+  { target := e.target,
+    args := e.args.map (renA (uRen N σ)) ++ (phi e.target).map fun x => ⟨x.1, .temp ⟨ver N x (σ.get x)⟩⟩ }
+
+def rwTerm (N : Nat) (phi : Label → List ATemp) (σ : Env) : Term → Term
+  | .jump e => .jump (rwEdge N phi σ e)
+  | .branch c t f => .branch (renE (uRen N σ) c) (rwEdge N phi σ t) (rwEdge N phi σ f)
+  | .ret v => .ret (v.map (renA (uRen N σ)))
+  | .trap => .trap
+
+/-! ### Certificates -/
+
+/-- The construction's certificate (SSA.md 3.3): the modulus, the
+environment at the start of each block, its new parameters (the
+temporaries they stand for) and the position its body's definitions
+count from. -/
+structure Cert where
+  N : Nat
+  kIn : Std.HashMap Label Env
+  phi : Std.HashMap Label (List ATemp)
+  base : Std.HashMap Label Nat
+
+def Cert.env (c : Cert) (l : Label) : Env := c.kIn.getD l {}
+def Cert.phiOf (c : Cert) (l : Label) : List ATemp := c.phi.getD l []
+def Cert.baseOf (c : Cert) (l : Label) : Nat := c.base.getD l 0
+
+/-- Block `l` rewritten by the certificate: its parameters, original and
+new, at their versions; its body and terminator rewritten. -/
+def rwBlock (c : Cert) (l : Label) (b : Block) : Block :=
+  { params := (b.params ++ c.phiOf l).map fun x => verT c.N x ((c.env l).get x),
+    body := rwBody c.N (c.env l) (c.baseOf l) b.body,
+    term := rwTerm c.N c.phiOf (envAfter (c.env l) (c.baseOf l) b.body) b.term }
+
+def rwBlocks (c : Cert) (bs : List (Label × Block)) : List (Label × Block) :=
+  bs.map fun lb => (lb.1, rwBlock c lb.1 lb.2)
+
+/-! ### The entry block -/
+
+/-- One more than the largest index of a temporary of `f`. -/
+def modulus (f : Func) : Nat := f.vars.foldl (fun n x => max n (x.2.idx + 1)) 1
+
+def maxLabel (f : Func) : Label := (f.blocks.map (·.1)).foldl max 0
+
+/-- A fresh entry block, without parameters, jumping to the entry. -/
+def addEntry (f : Func) : Func :=
+  { f with entry := maxLabel f + 1,
+           blocks := f.blocks ++ [(maxLabel f + 1, { params := [], body := [], term := .jump ⟨f.entry, []⟩ })] }
+
+/-- Block `l` has a predecessor. -/
+def hasPred (f : Func) (l : Label) : Bool := f.blocks.any fun lb => lb.2.term.edges.any (·.target == l)
+
+/-- The function construction renames: `f`, with a fresh entry if its
+entry has a predecessor. -/
+def pre (f : Func) : Func := if hasPred f f.entry then addEntry f else f
+
+/-- What construction needs of its input: a well-formed function with
+distinct block parameters, whose entry (after `pre`) has no
+predecessor. -/
+def ok (f : Func) : Bool :=
+  checkFunc f && f.blocks.all (fun lb => decide lb.2.params.Nodup) && !hasPred (pre f) (pre f).entry
+
+/-! ### Joins and the visiting order -/
+
+/-- Distinct labels, in order of first occurrence. -/
+def dedupL (ls : List Label) : List Label :=
+  (ls.foldl (fun (p : List Label × Std.HashSet Label) l =>
+    if p.2.contains l then p else (l :: p.1, p.2.insert l)) ([], {})).1.reverse
+
+/-- The predecessor blocks of each block, each once. -/
+def predsOf (f : Func) : Std.HashMap Label (List Label) :=
+  f.preds.fold (fun m l ps => m.insert l (dedupL ps)) {}
+
+/-- The walk that gives the visiting order: a block is visited once; a
+visited block's successors that are candidates (single-predecessor
+blocks other than the entry) are visited after it. Terminates because
+each visit marks one more of the function's labels, and every other
+step shortens the stack. -/
+def orderGo (all : Std.HashSet Label) (labels : List Label) (hall : ∀ l, all.contains l = true → l ∈ labels)
+    (succ : Label → List Label) (cand : Label → Bool)
+    (vis : Std.HashSet Label) (st : List Label) (acc : List Label) : List Label × Std.HashSet Label :=
+  match st with
+  | [] => (acc, vis)
+  | l :: st =>
+    if h : all.contains l = true ∧ vis.contains l = false then
+      orderGo all labels hall succ cand (vis.insert l) ((succ l).filter cand ++ st) (l :: acc)
+    else orderGo all labels hall succ cand vis st acc
+termination_by ((labels.filter fun x => !vis.contains x).length, st.length)
+decreasing_by
+  · refine Prod.Lex.left _ _ (Live.length_filter_lt_of (fun x _ hx => ?_) (hall l h.1) ?_ ?_)
+    · simp only [Std.HashSet.contains_insert, Bool.not_or, Bool.and_eq_true] at hx
+      exact hx.2
+    · simpa using h.2
+    · simp [Std.HashSet.contains_insert]
+  · exact Prod.Lex.right _ (by simp)
+
+/-- The visiting order: from the entry and every block with a number of
+predecessors other than one, each single-predecessor block after its
+predecessor; then the blocks not reached (on or below cycles of
+single-predecessor blocks), in storage order. -/
+def order (f : Func) (pm : Std.HashMap Label (List Label)) : List Label :=
+  let labels := f.blocks.map (·.1)
+  let all := Std.HashSet.ofList labels
+  let cand := fun l => l != f.entry && (pm.getD l []).length == 1
+  let roots := labels.filter fun l => !cand l
+  let succ := fun l => (((f.index[l]?).map fun b => b.term.edges.map (·.target)).getD [])
+  let r := orderGo all labels (fun l h => by simpa [all, Std.HashSet.contains_ofList] using h) succ cand {} roots []
+  r.1.reverse ++ labels.filter fun l => !r.2.contains l
+
+/-! ### The certificate -/
+
+/-- `x` gets the next parameter version (odd). -/
+def addParam (p : Env × Nat) (x : ATemp) : Env × Nat := (p.1.insert x (2 * p.2 + 1), p.2 + 1)
+
+/-- The state of the environment computation: the environments so far,
+the new parameters, and the parameter counter. -/
+structure St where
+  kIn : Std.HashMap Label Env
+  phi : Std.HashMap Label (List ATemp)
+  ctr : Nat
+
+/-- The environment of block `l` when it is visited (the inputs: the
+function `f`, its block index `ix`, its liveness `live`, its predecessor
+blocks `pm`, the definitions of each body `ld`). -/
+def visit (f : Func) (ix : Std.HashMap Label Block) (live : Label → List ATemp)
+    (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env) (s : St) (l : Label) : St :=
+  if s.kIn.contains l then s else
+  match ix[l]? with
+  | none => s
+  | some b =>
+    let ps := pm.getD l []
+    match ps with
+    | [p] =>
+      if l != f.entry && s.kIn.contains p then
+        -- A single predecessor whose environment is known: the versions it ends with.
+        let σp := s.kIn.getD p {}
+        let ldp := ld.getD p {}
+        let σ₀ : Env := (live l).foldl (fun σ x => if x ∈ b.params then σ else
+          σ.insert x (((ldp[x]?).getD (σp.get x)))) {}
+        let r := b.params.foldl addParam (σ₀, s.ctr)
+        { kIn := s.kIn.insert l r.1, phi := s.phi.insert l [], ctr := r.2 }
+      else
+        let np := if l == f.entry then [] else dedup ((live l).filter fun x => x ∉ b.params && !x.1.isFlt)
+        let r := (b.params ++ np).foldl addParam ({}, s.ctr)
+        { kIn := s.kIn.insert l r.1, phi := s.phi.insert l np, ctr := r.2 }
+    | _ =>
+      let np := if l == f.entry then [] else dedup ((live l).filter fun x => x ∉ b.params && !x.1.isFlt)
+      let r := (b.params ++ np).foldl addParam ({}, s.ctr)
+      { kIn := s.kIn.insert l r.1, phi := s.phi.insert l np, ctr := r.2 }
+
+/-- The position each block's body counts from: the instructions of the
+blocks before it. -/
+def bases (bs : List (Label × Block)) : Std.HashMap Label Nat :=
+  (bs.foldl (fun (p : Std.HashMap Label Nat × Nat) lb => (p.1.insert lb.1 p.2, p.2 + lb.2.body.length)) ({}, 0)).1
+
+/-- The certificate of steps 2 and 3. -/
+def initCert (f : Func) (live : Label → List ATemp) (pm : Std.HashMap Label (List Label)) : Cert :=
+  let ix := f.index
+  let bs := bases f.blocks
+  let ld : Std.HashMap Label Env :=
+    f.blocks.foldl (fun m lb => m.insert lb.1 (envAfter {} (bs.getD lb.1 0) lb.2.body)) {}
+  let s := (order f pm).foldl (visit f ix live pm ld) ⟨{}, {}, 0⟩
+  { N := modulus f, kIn := s.kIn, phi := s.phi, base := bs }
+
+/-! ### Removal of trivial parameters -/
+
+/-- The replacement of a parameter of version `kp` whose incoming versions
+are `ws`: the one version other than `kp` among them, if there is exactly
+one. -/
+def trivialVal (kp : Nat) (ws : List Nat) : Option Nat :=
+  match ws.filter (· != kp) with
+  | [] => none
+  | v :: rest => if rest.all (· == v) then some v else none
+
+/-- The version block `l` ends with for `x`, under the certificate
+`c` (`ld` the definitions of each body). -/
+def kOutFast (c : Cert) (ld : Std.HashMap Label Env) (l : Label) (x : ATemp) : Nat :=
+  ((ld.getD l {})[x]?).getD ((c.env l).get x)
+
+/-- Replace version `kp` of `x` by `v` in every environment, and drop
+`x` from the new parameters of `l`. -/
+def removeAt (c : Cert) (l : Label) (x : ATemp) (kp v : Nat) : Cert :=
+  { c with kIn := c.kIn.map (fun _ σ => if σ.get x = kp then σ.insert x v else σ),
+           phi := c.phi.insert l ((c.phiOf l).erase x) }
+
+/-- Try to remove the new parameter for `x` of `l`. -/
+def tryRemove (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env) (c : Cert) (l : Label)
+    (x : ATemp) : Cert :=
+  let kp := (c.env l).get x
+  if kp % 2 = 1 ∧ x ∈ c.phiOf l then
+    match trivialVal kp ((pm.getD l []).map fun p => kOutFast c ld p x) with
+    | some v => removeAt c l x kp v
+    | none => c
+  else c
+
+/-- One pass over every new parameter. -/
+def removePass (labels : List Label) (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env)
+    (c : Cert) : Cert :=
+  labels.foldl (fun c l => (c.phiOf l).foldl (fun c x => tryRemove pm ld c l x) c) c
+
+/-- The number of new parameters. -/
+def Cert.size (c : Cert) (labels : List Label) : Nat := (labels.map fun l => (c.phiOf l).length).sum
+
+/-- Passes until one removes nothing. -/
+def removeLoop (labels : List Label) (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env)
+    (c : Cert) : Cert :=
+  let c' := removePass labels pm ld c
+  if c'.size labels < c.size labels then removeLoop labels pm ld c' else c'
+termination_by c.size labels
+
+/-- **The certificate** of `f₀` (a function construction renames). -/
+def cert (f : Func) : Cert :=
+  let live := fun l => liveIn f l
+  let pm := predsOf f
+  let c := initCert f live pm
+  let ld : Std.HashMap Label Env :=
+    f.blocks.foldl (fun m lb => m.insert lb.1 (envAfter {} (c.baseOf lb.1) lb.2.body)) {}
+  removeLoop (f.blocks.map (·.1)) pm ld c
+
+/-! ### Construction -/
+
+/-- The entry and the blocks of the constructed function. -/
+def body (f : Func) : Label × List (Label × Block) :=
+  if ok f then ((pre f).entry, rwBlocks (cert (pre f)) (pre f).blocks) else (f.entry, f.blocks)
+
+/-- **SSA construction of a function**: its header unchanged. -/
+def func (f : Func) : Func := { f with entry := (body f).1, blocks := (body f).2 }
+
+end Ssa
+
+/-- **SSA construction of a unit** (docs/design/SSA.md, 3.1). -/
+def ssa (g : IR.Cfg.Unit) : IR.Cfg.Unit := { g with funcs := g.funcs.map Ssa.func }
+
+end VerifiedCC.Compile

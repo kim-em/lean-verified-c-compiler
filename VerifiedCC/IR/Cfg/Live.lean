@@ -1,0 +1,383 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Cfg.Check
+import VerifiedCC.IR.Live
+
+/-!
+# Liveness of the temporaries of `Cfg`
+
+docs/design/SSA.md, sections 3.1 (step 1) and 7. What each expression,
+instruction and terminator reads (`exprVars`, `instrUses`, `Term.uses`)
+and writes (`instrDef`); the temporaries live before the rest of a block
+(`liveBefore`), given each block's live-in set; and the live-in sets
+themselves (`liveIn`), the shared solver's post-fixpoint (`liveIn_fix`),
+as for `Mx` (`Backend/X64/Mx/Live.lean`).
+
+A temporary is identified with its type (`ATemp`), as `Cfg.Temps` does.
+An instruction writes its destination whole, so a definition kills its
+temporary. A call's destination is written after the call returns; the
+caller's temporaries live after the call other than the destination are
+what the suspended frame must keep.
+
+An edge from a block to `c` needs `c`'s live-in temporaries other than
+`c`'s parameters, which the edge assigns, and its own arguments, which
+the terminator reads (`Term.uses`).
+-/
+
+namespace VerifiedCC.IR
+
+/-- Temporaries hash by index (temporaries of different types with one
+index share a bucket). -/
+instance : Hashable ATemp := ⟨fun x => hash x.2.idx⟩
+
+namespace Cfg
+
+/-- The temporaries an expression reads. -/
+def exprVars : {t : Sty} → Expr t → List ATemp
+  | t, .temp x => [⟨t, x⟩]
+  | _, .const _ | _, .sym _ | _, .slot _ | _, .null | _, .fconst _ => []
+  | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b | _, .fcmp _ a b => exprVars a ++ exprVars b
+  | _, .un _ a | _, .lnot a | _, .conv a | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => exprVars a
+
+def calleeVars : Callee → List ATemp
+  | .direct _ => []
+  | .indirect p => exprVars p
+
+/-- The temporaries an instruction reads. -/
+def instrUses : Instr → List ATemp
+  | .set _ e | .load _ e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e => exprVars e
+  | .store p v _ | .init p v _ => exprVars p ++ exprVars v
+  | .ptrAdd _ p k _ _ => exprVars p ++ exprVars k
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprVars p ++ exprVars q
+  | .call _ f _ args => calleeVars f ++ args.flatMap fun a => exprVars a.2
+
+/-- The temporary an instruction writes, if any. -/
+def instrDef : Instr → Option ATemp
+  | .set (t := t) x _ => some ⟨t, x⟩
+  | .load (t := t) x _ _ => some ⟨t, x⟩
+  | .ptrAdd x .. => some ⟨.ptr, x⟩
+  | .ptrCmp x .. => some ⟨.cint, x⟩
+  | .ptrDiff x .. => some ⟨.offset, x⟩
+  | .ptrToInt (w := w) (s := s) x _ => some ⟨.int w s, x⟩
+  | .intToPtr x _ => some ⟨.ptr, x⟩
+  | .ptrTruth x _ => some ⟨.cint, x⟩
+  | .farith (f := f) x .. => some ⟨.flt f, x⟩
+  | .fconv (f' := f') x _ => some ⟨.flt f', x⟩
+  | .call dst .. => dst
+  | .store .. | .init .. | .copy .. => none
+
+def Inst.uses : Inst → List ATemp
+  | .op i => instrUses i
+  | .alloc _ | .free _ => []
+
+def Inst.defs : Inst → List ATemp
+  | .op i => (instrDef i).toList
+  | .alloc _ | .free _ => []
+
+def Edge.uses (e : Edge) : List ATemp := e.args.flatMap fun a => exprVars a.2
+
+/-- The temporaries a terminator reads: its operands and its edges'
+arguments. -/
+def Term.uses : Term → List ATemp
+  | .jump e => e.uses
+  | .branch c t f => exprVars c ++ t.uses ++ f.uses
+  | .ret v => (v.map fun a => exprVars a.2).getD []
+  | .trap => []
+
+/-- Every temporary a block mentions. -/
+def Block.vars (b : Block) : List ATemp :=
+  b.params ++ b.body.flatMap (fun i => i.uses ++ i.defs) ++ b.term.uses
+
+/-- Every temporary a function mentions. -/
+def Func.vars (f : Func) : List ATemp := f.blocks.flatMap (·.2.vars)
+
+/-! ### Sets as lists -/
+
+/-- Add `x` to a set unless it is there. -/
+def ins (x : ATemp) (s : List ATemp) : List ATemp := if x ∈ s then s else x :: s
+
+def insAll (xs s : List ATemp) : List ATemp := xs.foldr ins s
+
+theorem mem_ins {x v : ATemp} {s : List ATemp} : v ∈ ins x s ↔ v = x ∨ v ∈ s := by
+  unfold ins
+  by_cases h : x ∈ s
+  · simp only [h, ↓reduceIte]
+    constructor
+    · exact Or.inr
+    · rintro (rfl | h') <;> assumption
+  · simp [h]
+
+theorem mem_insAll {xs s : List ATemp} {v : ATemp} : v ∈ insAll xs s ↔ v ∈ xs ∨ v ∈ s := by
+  unfold insAll
+  induction xs with
+  | nil => simp
+  | cons x xs ih => simp only [List.foldr_cons, mem_ins, ih, List.mem_cons, or_assoc]
+
+/-- `xs` without repetitions, by one pass with a hash set of what is
+kept. -/
+def dedupGo (seen : Std.HashSet ATemp) (acc : List ATemp) : List ATemp → List ATemp
+  | [] => acc.reverse
+  | x :: xs => if seen.contains x then dedupGo seen acc xs else dedupGo (seen.insert x) (x :: acc) xs
+
+def dedup (xs : List ATemp) : List ATemp := dedupGo {} [] xs
+
+theorem mem_dedupGo {v : ATemp} : ∀ (xs : List ATemp) {seen : Std.HashSet ATemp} {acc : List ATemp},
+    (∀ y, seen.contains y = true → y ∈ acc) → (v ∈ dedupGo seen acc xs ↔ v ∈ acc ∨ v ∈ xs)
+  | [], _, _, _ => by simp [dedupGo]
+  | x :: xs, seen, acc, h => by
+    unfold dedupGo
+    split
+    · rename_i hx
+      rw [mem_dedupGo xs h]
+      have := h x hx
+      constructor
+      · rintro (h | h)
+        · exact .inl h
+        · exact .inr (List.mem_cons_of_mem _ h)
+      · rintro (h | h)
+        · exact .inl h
+        · rcases List.mem_cons.mp h with rfl | h
+          · exact .inl this
+          · exact .inr h
+    · rw [mem_dedupGo xs (fun y hy => by
+        rw [Std.HashSet.contains_insert] at hy
+        rcases Bool.or_eq_true _ _ ▸ hy with hy | hy
+        · exact List.mem_cons.mpr (.inl (eq_of_beq hy).symm)
+        · exact List.mem_cons_of_mem _ (h y hy))]
+      simp only [List.mem_cons]
+      constructor
+      · rintro ((rfl | h) | h)
+        · exact .inr (.inl rfl)
+        · exact .inl h
+        · exact .inr (.inr h)
+      · rintro (h | rfl | h)
+        · exact .inl (.inr h)
+        · exact .inl (.inl rfl)
+        · exact .inr h
+
+theorem mem_dedup {v : ATemp} {xs : List ATemp} : v ∈ dedup xs ↔ v ∈ xs := by
+  unfold dedup; rw [mem_dedupGo xs (fun y hy => by simp at hy)]; simp
+
+/-! ### Liveness over a block lookup -/
+
+/-- A lookup of blocks by label. -/
+abbrev Blocks := Label → Option Block
+
+/-- The parameters of block `l` (none if there is no such block). -/
+def paramsIn (bk : Blocks) (l : Label) : List ATemp := ((bk l).map (·.params)).getD []
+
+/-- The temporaries live at a terminator, before it reads its operands,
+with the live-in sets `L`. -/
+def liveOutIn (bk : Blocks) (L : Label → List ATemp) (t : Term) : List ATemp :=
+  dedup (t.uses ++ t.edges.flatMap fun e =>
+    let ps := Std.HashSet.ofList (paramsIn bk e.target)
+    (L e.target).filter fun v => !ps.contains v)
+
+/-- The temporaries live before `is` and then `t`. -/
+def liveBeforeIn (bk : Blocks) (L : Label → List ATemp) (is : List Inst) (t : Term) : List ATemp :=
+  is.foldr (fun i acc => insAll i.uses (acc.filter (· ∉ i.defs))) (liveOutIn bk L t)
+
+/-- A block's transfer: what is live at the start of its body. -/
+def transferIn (bk : Blocks) (L : Label → List ATemp) (l : Label) : List ATemp :=
+  match bk l with
+  | some b => liveBeforeIn bk L b.body b.term
+  | none => []
+
+/-- The parameters of block `l` of `f`. -/
+def Func.paramsOf (f : Func) : Label → List ATemp := paramsIn f.block
+
+/-- `liveOutIn` over `f`'s blocks. -/
+def liveOut (f : Func) : (Label → List ATemp) → Term → List ATemp := liveOutIn f.block
+
+/-- `liveBeforeIn` over `f`'s blocks. -/
+def liveBefore (f : Func) : (Label → List ATemp) → List Inst → Term → List ATemp := liveBeforeIn f.block
+
+/-- `transferIn` over `f`'s blocks. -/
+def transfer (f : Func) : (Label → List ATemp) → Label → List ATemp := transferIn f.block
+
+theorem Func.paramsOf_def {f : Func} {l : Label} : f.paramsOf l = ((f.block l).map (·.params)).getD [] := rfl
+
+theorem mem_liveOut {f : Func} {L : Label → List ATemp} {t : Term} {v : ATemp} :
+    v ∈ liveOut f L t ↔ v ∈ t.uses ∨ v ∈ t.edges.flatMap fun e => (L e.target).filter (· ∉ f.paramsOf e.target) := by
+  unfold liveOut liveOutIn Func.paramsOf; simp [mem_dedup, Std.HashSet.contains_ofList]
+
+theorem liveBefore_nil {f : Func} {L : Label → List ATemp} {t : Term} :
+    liveBefore f L [] t = liveOut f L t := rfl
+
+theorem liveBefore_cons {f : Func} {L : Label → List ATemp} {i : Inst} {is : List Inst} {t : Term} :
+    liveBefore f L (i :: is) t = insAll i.uses ((liveBefore f L is t).filter (· ∉ i.defs)) := rfl
+
+theorem mem_liveBefore_cons {f : Func} {L : Label → List ATemp} {i : Inst} {is : List Inst} {t : Term} {v : ATemp} :
+    v ∈ liveBefore f L (i :: is) t ↔ v ∈ i.uses ∨ (v ∈ liveBefore f L is t ∧ v ∉ i.defs) := by
+  rw [liveBefore_cons, mem_insAll, List.mem_filter]; simp
+
+theorem transfer_def {f : Func} {L : Label → List ATemp} {l : Label} :
+    transfer f L l = match f.block l with
+      | some b => liveBefore f L b.body b.term
+      | none => [] := rfl
+
+/-- The blocks of `f` indexed by label; the first block with a label
+wins, as in `Func.block`. -/
+def Func.index (f : Func) : Std.HashMap Label Block :=
+  f.blocks.foldr (fun lb m => m.insert lb.1 lb.2) {}
+
+theorem lookup_foldr (bs : List (Label × Block)) (l : Label) :
+    (bs.foldr (fun lb m => m.insert lb.1 lb.2) ({} : Std.HashMap Label Block))[l]? = bs.lookup l := by
+  induction bs with
+  | nil => simp
+  | cons lb bs ih =>
+    obtain ⟨l', b'⟩ := lb
+    rw [List.foldr_cons, Std.HashMap.getElem?_insert, ih]
+    by_cases h : l' = l
+    · subst h; simp [List.lookup]
+    · have : (l' == l) = false := by simpa using h
+      have h' : (l == l') = false := by simpa using Ne.symm h
+      simp only [this, Bool.false_eq_true, ↓reduceIte, List.lookup, h']
+
+theorem Func.index_get (f : Func) (l : Label) : f.index[l]? = f.block l := lookup_foldr _ _
+
+theorem Func.index_lookup (f : Func) : (fun l => f.index[l]?) = f.block := funext f.index_get
+
+theorem mem_of_lookup : ∀ {bs : List (Label × Block)} {l : Label} {b : Block}, bs.lookup l = some b → (l, b) ∈ bs
+  | [], _, _, h => by simp [List.lookup] at h
+  | (l', b') :: bs, l, b, h => by
+    by_cases e : l = l'
+    · subst e; simp only [List.lookup, beq_self_eq_true, Option.some.injEq] at h; subst h; exact List.mem_cons_self
+    · have : (l == l') = false := by simpa using e
+      simp only [List.lookup, this] at h
+      exact List.mem_cons_of_mem _ (mem_of_lookup h)
+
+theorem Func.block_mem {f : Func} {l : Label} {b : Block} (h : f.block l = some b) : (l, b) ∈ f.blocks :=
+  mem_of_lookup h
+
+/-! ### The live-in sets are a post-fixpoint -/
+
+theorem Term.uses_sub {t : Term} {v : ATemp} (h : v ∈ t.uses) : v ∈ (Block.vars ⟨[], [], t⟩) := by
+  simp [Block.vars, h]
+
+theorem liveBefore_sub {f : Func} {L : Label → List ATemp} {U : List ATemp} (hL : ∀ l, ∀ v ∈ L l, v ∈ U)
+    {t : Term} (ht : ∀ v ∈ t.uses, v ∈ U) :
+    ∀ {is : List Inst}, (∀ i ∈ is, ∀ v ∈ i.uses, v ∈ U) → ∀ v ∈ liveBefore f L is t, v ∈ U
+  | [], _, v, hv => by
+    rw [liveBefore_nil] at hv
+    rcases mem_liveOut.mp hv with h | h
+    · exact ht v h
+    · simp only [List.mem_flatMap, List.mem_filter] at h
+      obtain ⟨e, _, h, _⟩ := h
+      exact hL _ v h
+  | i :: is, hi, v, hv => by
+    rcases mem_liveBefore_cons.mp hv with h | h
+    · exact hi i List.mem_cons_self v h
+    · exact liveBefore_sub hL ht (fun j hj => hi j (List.mem_cons_of_mem _ hj)) v h.1
+
+theorem block_vars_sub {f : Func} {l : Label} {b : Block} (h : f.block l = some b) :
+    ∀ v ∈ b.vars, v ∈ f.vars := fun v hv =>
+  List.mem_flatMap.mpr ⟨(l, b), Func.block_mem h, hv⟩
+
+theorem transfer_closed (f : Func) : Live.Closed f.vars (transfer f) := by
+  intro L hL l v hv
+  rw [transfer_def] at hv
+  cases hb : f.block l with
+  | none => simp [hb] at hv
+  | some b =>
+    rw [hb] at hv
+    have hs := block_vars_sub hb
+    refine liveBefore_sub hL (fun v hv => hs v ?_) (fun i hi v hv => hs v ?_) v hv
+    · unfold Block.vars; simp [hv]
+    · unfold Block.vars
+      exact List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨i, hi, List.mem_append_left _ hv⟩))
+
+/-- The predecessors of each block: `l` is listed at the target of each
+edge of its terminator. -/
+def Func.preds (f : Func) : Std.HashMap Label (List Label) :=
+  (f.blocks.flatMap fun lb => lb.2.term.edges.map fun e => (e.target, lb.1)).foldl
+    (fun m p => m.insert p.1 (p.2 :: m.getD p.1 [])) {}
+
+theorem preds_fold : ∀ (ps : List (Label × Label)) (m : Std.HashMap Label (List Label))
+    {t k : Label}, ((t, k) ∈ ps ∨ k ∈ m.getD t []) →
+    k ∈ (ps.foldl (fun m p => m.insert p.1 (p.2 :: m.getD p.1 [])) m).getD t []
+  | [], _, _, _, h => by simpa using h
+  | p :: ps, m, t, k, h => by
+    rw [List.foldl_cons]
+    refine preds_fold ps _ ?_
+    rcases h with h | h
+    · rcases List.mem_cons.mp h with rfl | h
+      · exact .inr (by simp)
+      · exact .inl h
+    · refine .inr ?_
+      rw [Std.HashMap.getD_insert]
+      split
+      · rename_i e; simp only [beq_iff_eq] at e; subst e; exact List.mem_cons_of_mem _ h
+      · exact h
+
+theorem Func.mem_preds {f : Func} {l : Label} {b : Block} (hb : (l, b) ∈ f.blocks) {e : Edge}
+    (he : e ∈ b.term.edges) : l ∈ f.preds.getD e.target [] :=
+  preds_fold _ _ (.inl (List.mem_flatMap.mpr ⟨(l, b), hb, List.mem_map.mpr ⟨e, he, rfl⟩⟩))
+
+theorem liveOut_congr {f : Func} {L L' : Label → List ATemp} {t : Term}
+    (h : ∀ e ∈ t.edges, L e.target = L' e.target) : liveOut f L t = liveOut f L' t := by
+  unfold liveOut liveOutIn
+  suffices ∀ es : List Edge, (∀ e ∈ es, L e.target = L' e.target) →
+      (es.flatMap fun e => (L e.target).filter fun v => !(Std.HashSet.ofList (paramsIn f.block e.target)).contains v) =
+      (es.flatMap fun e => (L' e.target).filter fun v => !(Std.HashSet.ofList (paramsIn f.block e.target)).contains v) by
+    rw [this t.edges h]
+  intro es
+  induction es with
+  | nil => intro; rfl
+  | cons e es ih =>
+    intro h
+    simp only [List.flatMap_cons]
+    rw [h e List.mem_cons_self, ih fun e' he' => h e' (List.mem_cons_of_mem _ he')]
+
+theorem transfer_local (f : Func) :
+    Live.Local (fun s => f.preds.getD s []) (transferIn fun l => f.index[l]?) := by
+  intro l L L' h
+  rw [f.index_lookup]
+  show transfer f L l = transfer f L' l
+  rw [transfer_def, transfer_def]
+  cases hb : f.block l with
+  | none => rfl
+  | some b =>
+    simp only
+    unfold liveBefore liveBeforeIn
+    rw [show liveOutIn f.block L b.term = liveOutIn f.block L' b.term from
+      liveOut_congr fun e he => h _ (Func.mem_preds (Func.block_mem hb) he)]
+
+/-- The initial worklist: the blocks in reverse storage order (liveness
+flows backward, and linearisation stores a block after the blocks it
+jumps to only for back edges). The order affects the number of visits
+only. -/
+def blockOrder (f : Func) : List Label := (f.blocks.map (·.1)).reverse
+
+/-- The live-in sets, by the shared solver over the function's
+temporaries, a grown set revisiting its block's predecessors. -/
+def liveSol (f : Func) : Live.Sol ATemp :=
+  let ix := f.index
+  let pm := f.preds
+  Live.solve (blockOrder f) f.vars (transferIn fun l => ix[l]?)
+    (by rw [show (fun l => ix[l]?) = f.block from f.index_lookup]; exact transfer_closed f)
+    (fun s => pm.getD s []) {}
+    (fun l _ hv => by rw [Live.get_empty] at hv; cases hv)
+
+/-- The temporaries live at the start of block `l`'s body (after its
+parameters are assigned). -/
+def liveIn (f : Func) (l : Label) : List ATemp := (liveSol f).get l
+
+theorem liveIn_sub (f : Func) : ∀ l, ∀ v ∈ liveIn f l, v ∈ f.vars :=
+  Live.solve_sub _ _ _ _ _ _ _
+
+/-- **The live-in sets are a post-fixpoint** of the liveness equations:
+everything live at the start of a block's body is in its live-in set. -/
+theorem liveIn_fix {f : Func} {l : Label} {b : Block} (hb : f.block l = some b) :
+    ∀ v ∈ liveBefore f (liveIn f) b.body b.term, v ∈ liveIn f l := by
+  intro v hv
+  have ht : v ∈ transferIn (fun l => f.index[l]?) (liveIn f) l := by
+    rw [f.index_lookup, ← transfer, transfer_def, hb]; exact hv
+  exact Live.solve_fix _ _ _ _ _ (transfer_local f) _ _
+    (List.mem_reverse.mpr (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
+
+end Cfg
+
+end VerifiedCC.IR
