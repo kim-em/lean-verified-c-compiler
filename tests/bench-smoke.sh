@@ -598,6 +598,7 @@ stub expdepth 'echo "x.c:3:1: error: macro arguments nested more than 1000 deep 
 stub explimit 'echo "x.c:3:1: error: macro expansion produced more than 9 tokens [cpp.expansion-limit]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub incdepth 'echo "x.c:1:1: error: #include nested depth 201 exceeds maximum of 200 [cpp.include-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub ifdepth 'echo "x.c:1:1: error: #if expression nested too deeply [cpp.if-depth]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub parsedepth 'echo "x.c:1:1600: error: expression nested too deeply [parse.too-deeply-nested]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub uncaught 'echo "uncaught exception: index out of bounds" >&2; exit 1'
 stub filenf 'echo "x.c: error: x.c: Permission denied [cpp.file-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub rejword 'echo "lean-cc: /src/outside the verified subset.c: assembler did not produce an object" >&2; exit 1'
@@ -666,6 +667,16 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/incl0.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'missing include' < "$cb/incl0.err" \
     && pass "codegen-baseline: a missing include fails the file even when the compiler exits 0" \
     || fail "codegen-baseline accepted a missing include with exit 0 (rc=$rc)"
+  # --out naming a measured source, directly or through a link: refused,
+  # the source unchanged.
+  cp "$rel/codegen/corpus/tests/a.c" "$cb/a.c.orig"
+  ln -sf "$root/$rel/codegen/corpus/tests/a.c" "$cb/alias.tsv"
+  for o in "$rel/codegen/corpus/tests/a.c" "$cb/alias.tsv"; do
+    rc=0; cbrun warnhost --seeds 0 --reps 1 --out "$o" 2> "$cb/outsrc.err" || rc=$?
+    [ $rc -eq 2 ] && cmp -s "$cb/a.c.orig" "$rel/codegen/corpus/tests/a.c" && has 'is the corpus source tests/a.c' < "$cb/outsrc.err" \
+      && pass "codegen-baseline: --out naming a measured source is refused ($o)" \
+      || fail "codegen-baseline with --out a measured source ($o, rc=$rc)"
+  done
   # A compiler that exits 0 with a valid object but says it could not
   # write the time report: the row fails and keeps the driver's reason.
   stub norep "echo \"lean-cc: \$r: the time report is not written: permission denied\" >&2; cp '$cb/tiny.o' \"\$o\""
@@ -879,7 +890,7 @@ for k in reject refusal overflow forcon warnincl; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

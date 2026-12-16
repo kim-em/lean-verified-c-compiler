@@ -156,6 +156,13 @@ if bad:
     sys.exit("codegen-baseline: a corpus path contains a tab, a carriage return or a new line: %r" % bad[0])
 sys.stdout.buffer.write(b"".join(n + b"\n" for n in sorted(names)))
 ' "$work/list0" > "$list" || exit 2
+# The table must not replace a source it measures (directly, through a
+# symbolic link or as a hard link): refused before anything is compiled.
+if [ -n "$out" ] && [ -e "$out" ]; then
+  while IFS= read -r f; do
+    if [ "$out" -ef "$corpus/$f" ]; then echo "--out $out: is the corpus source $f" >&2; exit 2; fi
+  done < "$list"
+fi
 # The generator of the corpus measured, not of this checkout: a
 # same-input comparison (docs/BENCHMARKS.md) needs the same programs.
 gen="$corpus/tests/difftest/gen_slice.py"
@@ -294,7 +301,7 @@ rows="$work/rows"
 # identifier, the line's last bracket, is one of tests/build-systems/lib.sh's
 # bug identifiers or one of the preprocessor's resource limits
 # (`cpp.expansion-limit`, `cpp.expansion-depth`, `cpp.include-depth`,
-# `cpp.if-depth`: a translation limit, C17 5.2.4.1, is not the slice
+# `cpp.if-depth`, and the parser's `parse.too-deeply-nested`: a translation limit, C17 5.2.4.1, is not the slice
 # refusing the program, so a source hitting one is a failure to look at,
 # not a row 'rejected'), or `cpp.file-not-found` (the frontend could not
 # read a source the corpus lists: an unreadable file, not a rejection); a `lean-cc:` line ending in one of the driver's bug
@@ -302,7 +309,7 @@ rows="$work/rows"
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or

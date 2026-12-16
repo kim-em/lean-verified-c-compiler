@@ -368,7 +368,8 @@ compiled).
 ## Code size and compile time on the test corpus
 
 The workloads above are outside the slices `lean-cc` compiles today, so
-milestone 7 (docs/design/SSA.md) tracks its passes on the test corpus
+milestone 7 (its design, docs/design/SSA.md, is PR #152; until it
+lands, docs/design/COMPILER-ARCH.md section 6) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
 [--corpus DIR] [--out FILE]` (build the compiler first with `lake build
 lean-cc`; the script measures whatever binary is there) compiles every C
@@ -397,8 +398,8 @@ exception, but not a rendered diagnostic whose file name, set by
 (an error whose identifier is `[cpp.failed]`, `[internal....]` and the
 like, or a `lean-cc:` line reporting a bug) or a preprocessor resource
 limit (`[cpp.expansion-limit]`, `[cpp.expansion-depth]`,
-`[cpp.include-depth]`, `[cpp.if-depth]`, `[cpp.output-limit]`: a
-translation limit, not the slice) or an unreadable source
+`[cpp.include-depth]`, `[cpp.if-depth]`, `[cpp.output-limit]`, or the
+parser's `[parse.too-deeply-nested]`: a translation limit, not the slice) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection
 follows it; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
