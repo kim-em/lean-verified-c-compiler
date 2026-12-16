@@ -6822,6 +6822,7 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("      (∀ b ∈ bs, ∀ b' i, m.norm p ≠ .amb b b' i ∧ m.norm p ≠ .amb b' b i) →\n", "      (∀ b ∈ bs, ∀ b' i, p ≠ .amb b b' i ∧ p ≠ .amb b' b i) →\n")],
          test=(C_TESTS_CL, "stmt_expr_lvalue_resolved")),
+]
 
 # GNU extended inline assembly: the semantics of `asm` blocks
 # (docs/C-SEMANTICS.md, *Inline assembly*).
