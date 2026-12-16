@@ -1723,8 +1723,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   step (`Red.litPick`, `Red.litZero`; `lit_any_order`,
   `lit_both_picks`). So `int i = 0; ((int[2]){i++, i++})[0]` is 0 or 1,
   as p23 allows. The effects of the steps taken are settled before the
-  next one (they are sequenced before it), so
-  `*((int *[2]){&a[i++], i ? &i : &j}[1]) = 5` is defined. The order of
+  next one (they are sequenced before it), so with `int i = 0, j, a[2];`,
+  `*((int *[2]){&a[i++], i ? &i : &j}[1]) = 5` is defined in either
+  order. If `i++` comes first, the conditional sees 1 and picks `&i`,
+  and `i++`'s write is already settled. If the conditional comes first,
+  it picks `&j`. The order of
   the stores can be seen only when the literal is evaluated
   again in its object's lifetime (a backward `goto`, 6.5.2.5p15, or a
   loop header, above), through a pointer to the earlier instance. It can

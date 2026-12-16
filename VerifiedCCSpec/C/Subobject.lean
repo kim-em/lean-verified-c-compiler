@@ -104,8 +104,9 @@ inductive MisalignedPart (T : Target) (cs : Array Composite) : QualType → Prop
 /-- The object type `t` holds, at any depth, a structure with a flexible
 array member (C17 6.7.2.1p18; GNU C also lets such a structure be a
 member or an element). The member's pointer, `((struct S){1}).a`, may be
-formed although no element fits, and only an access is undefined; the
-semantics' array decay needs room for an element, so a compound literal
+formed although no element fits (accessing that element, or forming a
+pointer one past it, is undefined: `.a + 1` is); the semantics' array
+decay needs room for an element, so a compound literal
 of such a type is outside the domain (`Red.litStartAgg`): stuck, not
 undefined at that decay. -/
 inductive FlexPart (cs : Array Composite) : QualType → Prop

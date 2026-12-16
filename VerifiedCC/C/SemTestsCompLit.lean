@@ -43,6 +43,8 @@ Compound literals:
   over a structure is split into its members', a union's into its first
   named member's);
 * `lit_string_runs` (`((char[4]){"ab"})[1]`: a string step),
+  `lit_wstring_member_runs` (a wide string into a member at offset 4,
+  the member before it unchanged),
   `lit_reeval_string_runs` (its one covering step evaluated again),
   `lit_const_member_stuck` (a `const` member in a writable literal:
   outside the domain), `lit_p15_twice`, `lit_p15_struct` (6.5.2.5p15:
@@ -423,6 +425,34 @@ theorem lit_string_runs :
   ⟨_, .litString (n := 4) (ek := .char) (off := 0) (sty := char4Ty) (b := 0) (blk := obj16 (fun _ => .undef))
       (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
       ⟨1, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩, by decide⟩
+
+/-- `struct tw { char tag; int w[2]; }` (`w` at offset 4), and the
+literal's block after the store of `tag = 'x'` (byte 0). -/
+def twComp : Composite :=
+  { tag := some "tw", isUnion := false,
+    members := #[{ name := some "tag", type := SemTestsStructs.charTy, offset := 0, align := 1 },
+      { name := some "w", type := int2Ty, offset := 4, align := 4 }],
+    size := 12, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def LT : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[twComp] }] }
+def twTy : QualType := .mk (.composite 0) {} none
+def XT : Ctx := { L := LT, act := actOf twTy }
+def twBlk : Block := obj16 (fun j => if j = 0 then .int 120 else .undef)
+def twMem : Mem := { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1 }
+
+/-- `(struct tw){.tag = 'x', .w = L"a"}`, the string step of `w`: a wide
+string into an aligned member at a nonzero offset (4). It writes the
+units `L'a'`, 97, and the terminating null, 4 bytes each, at bytes 4 to
+11, with those 8 byte writes in the footprint, and leaves `tag` (byte 0)
+as it was. -/
+theorem lit_wstring_member_runs :
+    ∃ m', Red XT (.op (litN #[.string #[.member 0 1] #[97, 0] 2]) twTy [.val .void []]) twMem
+        (.op (litN ⟨[]⟩) twTy [.val .void (byteWrites 0 4 8)]) m' ∧
+      (m'.blocks 0).map (fun blk => Mem.getBytes blk 0 12) =
+        some [.int 120, .undef, .undef, .undef, .int 97, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0, .int 0] :=
+  ⟨_, .litString (n := 2) (ek := .int) (off := 4) (sty := int2Ty) (b := 0) (blk := twBlk)
+      (fp := []) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+      ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩, by decide⟩
 
 /-- A structure with a `const` member, `struct { const int c; }`, the
 literal's type not `const` itself. -/
