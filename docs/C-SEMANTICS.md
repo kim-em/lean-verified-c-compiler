@@ -1563,9 +1563,12 @@ has them in the order the step lists them, which is the order of the
 accesses (the read, then the write). Their recording in the frames is
 made at the step, but no step looks at the frames of `s` before the
 drain ends (the drain's are the only steps of `.emit evs s`), and by
-then the trace has every event; the history the contracts see therefore
-has the events in the same order as the trace, after the same earlier
-events (`vol_add_step_trace`).
+then the trace has every event. The events are recorded in the
+innermost pending external call's frame (`recordEv`), the history its
+contract sees, in the same order as the trace has them
+(`vol_add_step_trace`). That history is not the global trace: it has
+only the events made during that call, while the trace also has every
+earlier one, those of enclosing calls included.
 
 **Undefined behaviour after some events.** A step that is undefined
 after some of its accesses reaches `.emit evs .wrong`, with the events
@@ -1575,7 +1578,12 @@ after that prefix (PLAN.md, *The correctness theorems*). `v += INT_MAX`
 with `v` holding 7 reads `v` and then overflows, so its trace is the
 read, then undefined behaviour (`vol_add_overflow_step`,
 `vol_add_overflow_trace`), and it has no execution that is undefined
-before the read (`vol_add_overflow_has_read`).
+before the read (`vol_add_overflow_has_read`). Undefined behaviour can
+depend on the placement, which the implementation chooses: `c +=
+INT_MAX` on a `volatile signed char` holding a pointer's low byte has a
+step when the pointer's block is placed at 256 (`sadd_step`), and is
+undefined after the read when it is placed at 25 (`sadd_placed_ub`,
+`Step.volRMWUB` with `Mem.RevealMore`).
 
 **Why a pending-events state, and not a list of events per step.** A
 step labelled with a list would break the matching of the refinement

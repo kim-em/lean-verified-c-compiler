@@ -82,6 +82,15 @@ theorem conv_int_int {m m' : Mem} {k : ConvKind} {x : Int} {v : Val} (hk : k = .
     | fltToInt _ h => cases h
     | fltToFlt _ h => cases h
 
+/-- Likewise from any integer type to `int`. -/
+theorem conv_to_int {m m' : Mem} {k₁ : IntKind} {x : Int} {v : Val}
+    (h : Conv T m .usualArith (.int k₁) (.int .int) (.int x) m' v) : v = .int (convInt T .int x) ∧ m' = m := by
+  cases h with
+  | int _ h₁ h₂ => cases h₁; cases h₂; exact ⟨rfl, rfl⟩
+  | intToFlt _ _ _ h => cases h
+  | fltToInt _ h => cases h
+  | fltToFlt _ h => cases h
+
 /-- A memory whose blocks all have addresses has no more to reveal. -/
 theorem revealMore_fixed {m m₁ : Mem} (hm : ∀ b blk, m.blocks b = some blk → blk.addr.isSome)
     (h : Mem.RevealMore m m₁) : m₁ = m := by
@@ -226,24 +235,30 @@ theorem memP_volAbi : VolAbi T memP vptrTy.ty (.ptr (.blk 1 0)) memP (.mk 64 32)
   .ptr (show memP.LivePtr (.blk 1 0) from ⟨_, rfl, rfl⟩) (.blk (.known rfl rfl rfl)) rfl
 
 /-- **`p++` reads the pointer and writes it advanced by one element,**
-two events, and its value is the pointer read. -/
+two events, and its value is the pointer read; `p` then holds the
+advanced pointer, with its provenance (a reload gives `x`'s block). -/
 theorem vol_ptr_postinc_events :
     ∃ m', VolRMW T pinc memP [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)]
-      (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false⟩, ⟨true, 0, 0, 8, false⟩]) m' :=
+      (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false⟩, ⟨true, 0, 0, 8, false⟩]) m' ∧
+      ∃ m'', m'.Load .ptr 8 (.blk 0 0) 0 0 m'' (.ptr (.blk 1 4)) :=
   ⟨_, .ptrIncDec (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl memP_load
     (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
     (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
-    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
+    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
+    _, .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))⟩
 
-/-- **`p += 1` likewise, and its value is the stored pointer.** -/
+/-- **`p += 1` likewise, and its value is the stored pointer,** which a
+reload of `p` gives. -/
 theorem vol_ptr_add_events :
     ∃ m', VolRMW T padd memP [.vol false 16 (.mk 64 32), .vol true 16 (.mk 64 36)]
-      (.val (.ptr (.blk 1 4)) [⟨false, 0, 0, 8, false⟩, ⟨true, 0, 0, 8, false⟩]) m' :=
+      (.val (.ptr (.blk 1 4)) [⟨false, 0, 0, 8, false⟩, ⟨true, 0, 0, 8, false⟩]) m' ∧
+      ∃ m'', m'.Load .ptr 8 (.blk 0 0) 0 0 m'' (.ptr (.blk 1 4)) :=
   ⟨_, .ptrCompound (al := 8) (b := 0) (off := 0) (base := 16) (q' := .blk 1 4) rfl rfl
     (noConflict_reads _ (by decide)) memP_load
     (.known rfl rfl rfl) memP_volAbi (.blk rfl rfl rfl (by decide) (by decide) (by decide))
     (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)
-    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
+    (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl),
+    _, .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))⟩
 
 /-! ### Undefined behaviour: `Step.volRMWUB` -/
 
@@ -801,6 +816,104 @@ theorem vol_uchar_add_events :
   simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
   subst h
   decide
+
+/-! ### Undefined behaviour that depends on the placement: `c += INT_MAX`
+
+`volatile signed char c` (block 0 of `SemTestsVolatile.bmem`, at 16)
+holds the low byte of a pointer to block 1, whose address is not
+revealed. `c += INT_MAX` reads that byte: with block 1 at 256 it reads
+0, and the sum fits in `int`; with block 1 at 25 it reads 25, and the
+sum overflows (C11 6.5p5). The placement is the implementation's choice,
+so the read-modify-write is undefined after the read (`Step.volRMWUB`
+with `Mem.RevealMore`), although it has a step in `bmem`. -/
+
+def vscharTy : QualType := .mk (.int .schar) { volatile := true } none
+def scharTy : QualType := .mk (.int .schar) {} none
+
+def saddN : ExprNode := .compoundAssign .add (.signed 32) (lv vscharTy) (rv intTy) intTy .usualArith .assign false
+
+def sadd : RExpr := .op saddN scharTy [.loc (.blk 0 0) [], .val (.int intMax) []]
+
+theorem bmem_resolve (m : Mem) (hb : m.blocks 0 = some bBlk0) : m.Resolve (.blk 0 0) 1 1 0 0 :=
+  .blk hb rfl rfl (by decide) (fun _ _ => Nat.mod_one _)
+
+/-- **`c += INT_MAX` has a step** in `bmem`: with block 1 placed at 256,
+`c` reads 0. -/
+theorem sadd_step : ∃ evs r' m', VolRMW T sadd bmem evs r' m' :=
+  ⟨_, _, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl (noConflict_nil_right _)
+    (.mk (bmem_resolve _ rfl) rfl
+      (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 256 (by decide) (by decide)) rfl)) .nil) rfl))
+    (.known rfl rfl rfl) (.int rfl)
+    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (bmem_resolve _ rfl) rfl rfl rfl) (noClash_nil _) (.int rfl)⟩
+
+/-- With block 1 at 25, `c` reads 25, and `25 + INT_MAX` overflows: no step. -/
+theorem sadd_no_step_at25 : ¬ ∃ evs r' m', VolRMW T sadd (bmemAt 25) evs r' m' := by
+  rintro ⟨evs, r', m', h⟩
+  cases h with
+  | compound _ hacc _ hl _ _ hc₁ hk ha' =>
+    cases hacc
+    cases hl with
+    | mk hres hbk hd =>
+      cases hres
+      simp only [bmemAt, bmem, Mem.update, ↓reduceIte, Option.some.injEq,
+        show (0 : Nat) ≠ 1 from by decide] at hbk
+      subst hbk
+      have hd' : Mem.Decode _ (.int 1 true) [.frag (.blk 1 0) 0] _ _ := hd
+      cases hd' with
+      | indet _ _ he hi =>
+        cases he with
+        | fragLive _ hp hr =>
+          cases hr
+          cases hp with
+          | blk _ _ hx =>
+            cases hx with
+            | mk hr' hb' =>
+              cases hr' with
+              | known hb1 =>
+                simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1 hb'
+                subst hb1; subst hb'
+                simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
+              | fresh hb1 _ hn =>
+                simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1
+                subst hb1; cases hn
+        | fragDead hn => exact absurd ⟨_, rfl, rfl⟩ hn
+        | other hn => exact absurd rfl (hn _ _)
+      | int he hi =>
+        cases he with
+        | fragLive _ hp hr =>
+          cases hr
+          cases hp with
+          | blk _ _ hx =>
+            cases hx with
+            | mk hr' hb' =>
+              cases hr' with
+              | known hb1 =>
+                simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1 hb'
+                subst hb1; subst hb'
+                simp [Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, Mem.commit, bmemAt, bmem, bBlk1] at hi
+                subst hi
+                obtain ⟨h₁, rfl⟩ := conv_to_int hc₁
+                cases h₁; cases hk
+                rw [show intArith .add true 32 (convInt T .int (intOfBytes true [(bytesOfInt 8 25)[0]?.getD 0#8]))
+                  intMax = none by decide] at ha'
+                cases ha'
+              | fresh hb1 _ hn =>
+                simp only [bmemAt, bmem, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb1
+                subst hb1; cases hn
+        | fragDead hn => exact absurd ⟨_, rfl, rfl⟩ hn
+        | other hn => exact absurd rfl (hn _ _)
+
+/-- **`c += INT_MAX` is undefined after the read of 25** (the read is made,
+then the overflow): from the same `bmem`, in the placement with block 1
+at 25. -/
+theorem sadd_placed_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr sadd .discard k a [] bmem) none (.emit [.vol false 16 (.mk 8 25)] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
+    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ (.step (bmem_reveal 25 (by decide) (by decide)) .refl)
+    (.inl ⟨_, .mk rfl rfl (.mk (bmem_resolve _ rfl) rfl
+      (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl)) (.known rfl rfl rfl) (.int rfl), rfl⟩)
+    sadd_no_step_at25
 
 /-! ### Pointer read-modify-write exposes nothing
 
