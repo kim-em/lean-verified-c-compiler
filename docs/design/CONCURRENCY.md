@@ -563,7 +563,13 @@ call into the units at `start` with argument `arg`. So:
      and, on success, writes the key to `*key` (7.26.6.1p6), an ordinary
      write with origin `prog`; on failure C17 makes `*key` indeterminate
      and the pinned glibc leaves the caller's bytes untouched, which the
-     contract follows (no write: one instance of "indeterminate"); `tss_set` sets the calling thread's value for a
+     contract follows (no write: one instance of "indeterminate"); `tss_set` (which may fail, 7.26.6.4p3: then the stored value is
+     unchanged; the pinned glibc fails the first non-null set of a
+     higher-numbered key when its allocation fails, and returns
+     `thrd_nomem` rather than C17's `thrd_error`, a status departure
+     recorded in `docs/TRUST.md`; a regression checks that the rejected
+     value is neither returned by `tss_get` nor passed to a destructor)
+     sets the calling thread's value for a
      live key, `tss_get` reads it, and `tss_delete` removes the key.
      Using a deleted key is undefined. **Destructor-phase rules**: each
      thread records when it began its destructor passes; `tss_create`
@@ -730,8 +736,12 @@ thread's releases acquires all its earlier ones. The contract says
 which releases an acquire must include: a mutex lock all the releases
 so far, a join the joined thread's end. An acquire that leaves out a
 release the contract requires is the environment's violation. Leaving
-releases out is how a library's acquire that has not yet seen a release
-is modelled, as `call_once`'s fast path below.
+releases out models a library acquire that has not yet seen a release
+(a lock that acquires only the unlocks before it); a `call_once` that
+finds the flag complete is not such a case, and acquires the effective
+call's release (7.26.2.1p2, below). A test has a thread first enter
+`call_once` after completion and read the initialiser's plain
+payload, without a race.
 
 **Channels are not barriers.** Neither operation drains a store buffer
 on the target (5.2). A library operation whose barrier the proof
@@ -943,8 +953,10 @@ The contracts use them like this:
   behaviour (7.26.4.6p2: the mutex "shall be locked by the calling
   thread"); an unlock decrements the depth, and only the one that
   reaches zero clears the owner. A non-recursive mutex locked again by
-  its owner is undefined too (7.26.4.3p2: "If the mutex is
-  non-recursive, it shall not be locked by the calling thread"). The unlock and
+  its owner with `mtx_lock` is undefined too (7.26.4.3p2: "If the mutex
+  is non-recursive, it shall not be locked by the calling thread");
+  `mtx_trylock` by its owner is not, and returns `thrd_busy` without
+  acquiring (7.26.4.5p2–3), which a test checks. The unlock and
   relock of a condition wait are such transitions, so a wait on a mutex
   the caller does not own is undefined as well (7.26.3.6p2). A
   fixed-schedule test locks a recursive mutex twice, unlocks once, and
@@ -1350,7 +1362,15 @@ Tagging the trace is not enough for contracts that depend on the thread:
 `pthread_self`, `errno`, the owner of a mutex. Today's `Contract.allowed`
 and `EnvSpec.topLevel` take untagged `Event`s. The concurrent semantics
 therefore takes a **thread-aware environment specification**,
-`C.Conc.EnvSpec`. Its `contract`, `allowed`, `diverge`, `pre` and
+`C.Conc.EnvSpec`. **A blocked call waits silently**: a call that
+cannot proceed (a lock on a held mutex, a join of a running thread, a
+condition wait not yet woken, a `call_once` waiting for completion)
+takes silent waiting steps, by `diverge`, on both machines, so an
+execution in which every thread is blocked (two threads each holding
+one mutex and locking the other's, while the main thread waits in
+`thrd_join`) diverges silently instead of being `.stuck`, and
+`ConcNoStuckStatement` matches it with the source's divergence. A
+regression runs that deadlock. Its `contract`, `allowed`, `diverge`, `pre` and
 `topLevel` take the trace so far as `List TEvent` and the acting thread
 `t`, and its `imageArea` is as now. A sequential `C.EnvSpec` lifts to it
 (`C.EnvSpec.toConc`): the contract sees the events of the acting thread
@@ -1572,7 +1592,14 @@ between the two steps (a snapshot, `*pe`, a `*pd` read, a failed
 attempt, `*pe` again, and the failure), checking the access list;
 a misaligned mismatch on a 4-byte
 object at offset 1 of an 8-byte word (the partial-word path, so no
-`*pd` read), and the lock path's mismatch. On success it writes the `*pd` register as
+`*pd` read), and the lock path's mismatch. **On the lock path the
+comparison's read is the acquiring read**, made before `*pd` is read:
+a success applies its order's acquire at the comparison, and the `*pd`
+read after it is checked with the joined clock (3.2), as for the
+lock-path exchange. So a producer that fills `*pd` and then
+release-stores the value an acquire compare-exchange compares equal
+to is ordered before the helper's `*pd` read; a successful-CAS
+regression checks that beside the mismatch test. On success it writes the `*pd` register as
 an RMW with order `s`. On failure it reads with order `f` and writes
 the entry's bytes to `*pe` with `writeRep`. Copy registers are
 numbered, so reading `*pd` does not overwrite the saved `*pe`. A test
@@ -2230,10 +2257,12 @@ below). The label `acc : AtomicAcc` is one of:
   `(blk, off, size)` with the success order `o`, reading `old` and
   writing `new`;
 - `casFail o blk off size v eblk eoff`: a failed compare-exchange, in
-  one sequential step (the atomics PR at `a67d3e7d`): the atomic read
-  of `(blk, off, size)` with failure order `o`, which found `v`, the
-  ordinary read of `*expected` at `(eblk, eoff)`, and the ordinary write
-  of `v` back to it (7.17.7.4p3);
+  one sequential step (the atomics PR at `a67d3e7d`), whose accesses are,
+  **in this order**: the ordinary read of `*expected` at `(eblk, eoff)`,
+  the atomic read of `(blk, off, size)` with failure order `o`, which
+  found `v`, and the ordinary write of `v` back to `*expected`
+  (7.17.7.4p3). A failure acquire orders the write-back but not the
+  earlier read of `*expected`;
 - `fence o`;
 - `signalFence o`.
 
@@ -2680,7 +2709,14 @@ Steps:
     an exchange, an RMW and a compare-exchange are locked whatever the
     order**: the pinned `libatomic.so.1.2.0` implements `__atomic_store_4` as `xchg %esi,(%rdi)`, and
     the generic `__atomic_store` with `xchg` or a `lock cmpxchg` loop
-    for a partial word (observed by disassembly). The partial-word
+    for a partial word (observed by disassembly). **The partial-word
+    paths end with a drain too**: the pinned helper runs a trailing
+    `lock or` on a partial-word store's success (at `0x24f7`), on a
+    partial-word compare-exchange's success (at `0x2773`) and on its
+    mismatch (at `0x28f5`), the last one before the `*expected` copy;
+    so those lists end with `drain` (a mismatch's `writeRep pe` after
+    it), as the exchange's does, and the access-order tests check the
+    write-back's position after the drain. The partial-word
     compare-exchange is two environment steps of the thread (2.6): the
     drain, the plain load of the word and the comparison, then, after
     a match and any steps of other threads, the `*pd` read and the
@@ -2860,7 +2896,14 @@ Steps:
 
   **Exit processing on the target.** When the last thread ends, the
   state keeps it as an **exiting** thread: its identifier, its stack
-  region, an empty buffer, nothing pending, and no TLS area. That is
+  region, an empty buffer, nothing pending, and **only the
+  library-private part of its TLS area** (2.4): the C thread-local
+  objects have ended, but a handler can call a library function that
+  writes the runtime's private TLS (`strtol` setting `errno` on
+  overflow) without naming any dead object, so that part stays mapped
+  and private through exit processing, on both sides. A test has an
+  `atexit` handler call an overflowing `strtol` after the last thread
+  ended. That is
   the target's counterpart of the source's exit processing (2.1).
   From it, the environment may call in the `atexit` handlers on that
   thread, as `callIn` with a fresh stack pointer in its stack. A
