@@ -114,8 +114,12 @@ theorem retWidthOk_rename (f : Func) (σ : VReg → VReg) (t : Mx.Term) :
   | ret v => cases v <;> simp [Term.rename, retWidthOk]
   | _ => simp [Term.rename, retWidthOk]
 
-/-- **Emission's checks see no register**: the allocated unit passes them
-exactly when the original does. -/
+/-- **Emission's checks see no register**: against the same sections
+`secs`, the allocated unit passes them exactly when the original does.
+This does not carry the sections' own check (`dirPlaceable`) from the
+original unit's emission to the allocated one's, whose spill offsets
+differ; `Main.total_intake` gets that for the allocated unit's sections
+directly, from `emitUnit_placeable'`. -/
 theorem unitChecks_unit (m : Mx.Unit) (secs : List ObjSection) :
     unitChecks (Regalloc.unit m) secs = unitChecks m secs := by
   unfold unitChecks

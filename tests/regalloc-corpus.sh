@@ -110,12 +110,13 @@ CASES
 # the bytes are checked for that directly.
 for src in tests/regalloc/iso/*.c tests/regalloc/c17/*.c; do
   gcc -std=c17 -pedantic-errors -fsyntax-only "$src" || { echo "regalloc corpus: $src is not strict C17" >&2; exit 1; }
-  if grep -nE '\\[[:blank:]]+$' "$src" >&2; then echo "regalloc corpus: $src has a backslash followed by blanks (the GNU splice)" >&2; exit 1; fi
+  if grep -nE $'\\\\[[:blank:]]+\r?$' "$src" >&2; then echo "regalloc corpus: $src has a backslash followed by blanks (the GNU splice)" >&2; exit 1; fi
   # And the trigraph `??/`, which phase 1 makes a backslash: a phase-2
-  # splice needs the newline right after it too (C17 5.1.1.2).
-  if grep -nE '\?\?/[[:blank:]]+$' "$src" >&2; then echo "regalloc corpus: $src has ??/ followed by blanks (the GNU splice)" >&2; exit 1; fi
+  # splice needs the newline right after it too (C17 5.1.1.2). Both
+  # checks allow for a CRLF line ending (grep keeps the CR).
+  if grep -nE $'\\?\\?/[[:blank:]]+\r?$' "$src" >&2; then echo "regalloc corpus: $src has ??/ followed by blanks (the GNU splice)" >&2; exit 1; fi
 done
-grep -qE '\\[[:blank:]]+$' tests/regalloc/pp-gnu.c || { echo "regalloc corpus: pp-gnu.c lost its backslash-blank-newline" >&2; exit 1; }
+grep -qE $'\\\\[[:blank:]]+\r?$' tests/regalloc/pp-gnu.c || { echo "regalloc corpus: pp-gnu.c lost its backslash-blank-newline" >&2; exit 1; }
 # tri2.c through the lean-cc executable, whose -std option selects the
 # mode (above, the Lean main sets Driver.Options.std itself): with
 # -std=c17 its trigraph is replaced and g() returns 1; in the default

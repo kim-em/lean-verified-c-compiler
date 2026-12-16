@@ -206,16 +206,6 @@ def edges : Mx.Func :=
 #guard σ edges (r 5) != σ edges (r 1)
 #guard σ edges (r 2) == σ edges (r 5)
 
-/-- As `edges`, but `b1(r5): ret r1` does not read its parameter: the
-edge still writes `r5` (`SCtx.edgeMoves` moves every parameter), so the
-dead parameter must not take the colour of `r1`, live through it. -/
-def edgesUnused : Mx.Func :=
-  { name := { name := "eu" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
-    blocks := [
-      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1), .mov .b64 (r 2) (.imm 2)], term := .jmp ⟨1, [r 2]⟩ }),
-      (1, { params := [r 5], body := [], term := .ret (some (.b32, r 1)) })] }
-
-#guard σ edgesUnused (r 5) != σ edgesUnused (r 1)
 
 /-- The colouring without preferences (`prefOf` replaced by none), for
 the tests below in which the preference changes the choice. -/
@@ -226,6 +216,20 @@ def unbiased (f : Mx.Func) : VReg → VReg :=
   let g := Regalloc.funcIG f bk fun l => sol.get l
   let c := Regalloc.colourAll g.adj {} (f.vregs ++ Regalloc.adjKeys g.adj)
   fun v => ⟨c.getD v.id 0⟩
+
+/-- As `edges`, but `b1(r5): ret r1` does not read its parameter: the
+edge still writes `r5` (`SCtx.edgeMoves` moves every parameter), so the
+dead parameter must not take the colour of `r1`, live through it. -/
+def edgesUnused : Mx.Func :=
+  { name := { name := "eu" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1), .mov .b64 (r 2) (.imm 2)], term := .jmp ⟨1, [r 2]⟩ }),
+      (1, { params := [r 5], body := [], term := .ret (some (.b32, r 1)) })] }
+
+#guard σ edgesUnused (r 5) != σ edgesUnused (r 1)
+-- Without preferences: with them, the edge copy alone gives `r5` the
+-- colour of `r2`, which differs from `r1`'s, interference or not.
+#guard unbiased edgesUnused (r 5) != unbiased edgesUnused (r 1)
 
 /-- `r1 := 1; r2 := 2; r3 := r1 + r2; r4 := r2 (64-bit copy); r5 := r4 + r4`:
 `r1` takes colour 0 and `r2`, live with it, colour 1; `r4` meets no
