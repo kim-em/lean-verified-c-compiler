@@ -8,7 +8,8 @@ import VerifiedAsm.Program.Print
 /-!
 # Emission tests
 
-Hand-built `Mx` units (selection is lane D's) emitted with `spillAll`:
+Hand-built `Mx` units (selection is lane D's) emitted with `spillAll`,
+and one with explicit register assignments (`regsAl`):
 the asm library's checker accepts the program, every instruction
 encodes with a nonzero size, and the model's directives agree with the
 program's items. `tests/emit/` (the shell harness) assembles the printed
@@ -142,7 +143,6 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
 exception: `Open.Step.trap`). -/
 theorem term_trap_ud2 (c : SCtx) (n : Nat) : c.term n .trap = ([i64 (w := .W64) .ud2], []) := rfl
-
 end VerifiedCC.Proof.Emit.Tests
 
 namespace VerifiedCC.Proof.Emit.Tests
@@ -480,5 +480,95 @@ theorem undeclared_call_unchecked :
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 1) (some (.b32, v 1))] [declN 1]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "r" } (argsN 1) (some (.b32, v 1))]) [] = true := by
   decide
+
+/-! ## Registers shared across a call
+
+A caller's value live across an inner call and the callee's own write
+share the callee-saved register `rbx`, under explicit valid assignments
+(`regsAl`): `inner x = 3x + 1` computes `3x` in `rbx`; `outer a` keeps
+`a + 1000` in `rbx` across `inner a`, and returns their sum (so
+`outer 5 = 1021`, and `31` if `inner` clobbered the caller's `rbx`).
+`tests/emit/smoke.sh` runs `outer` from a foreign caller
+(`tests/emit/regs-shim.s`, called from `tests/emit/regs-harness.c`) that
+puts sentinels in `rbx`, `r12` and `r13` and checks them after the
+return. -/
+
+def regsInner : Mx.Func where
+  name := { name := "regsInner" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .imul .b64 (v 1) (v 0) (.imm 3),
+    .alu .add .b64 (v 2) (v 1) (.imm 1)], term := .ret (some (.b64, v 2)) })]
+
+def regsOuter : Mx.Func where
+  name := { name := "regsOuter" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alu .add .b64 (v 1) (v 0) (.imm 1000),
+    .call { name := "regsInner" } [⟨.b64, true, v 0⟩] (some (.b64, v 2)),
+    .alu .add .b64 (v 3) (v 1) (.reg (v 2))], term := .ret (some (.b64, v 3)) })]
+
+def regsUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [regsInner, regsOuter]
+
+/-- `inner`: the parameter spilled, `3x` in `rbx`, the result in `r12`. -/
+def innerAl : Assignment := ⟨fun r => match r.id with
+  | 1 => .reg .rbx
+  | 2 => .reg .r12
+  | k => .spill k⟩
+
+/-- `outer`: the parameter in `r13`, `a + 1000` in `rbx` (live across the
+call), the call's result spilled, the sum in `r12`. -/
+def outerAl : Assignment := ⟨fun r => match r.id with
+  | 0 => .reg .r13
+  | 1 => .reg .rbx
+  | 2 => .spill 0
+  | 3 => .reg .r12
+  | k => .spill (k + 1)⟩
+
+def regsAl (f : Mx.Func) : Assignment :=
+  if f.name.name == "regsInner" then innerAl else if f.name.name == "regsOuter" then outerAl else spillAll f
+
+/-- A home inside `allocatable`, as a function. -/
+def allocLoc : Loc → Bool
+  | .reg .rbx | .reg .rbp | .reg .r12 | .reg .r13 | .reg .r14 | .reg .r15 | .spill _ => true
+  | .reg _ => false
+
+/-- Validity from a decidable check of the homes. -/
+theorem valid_of_check {a : Assignment} {f : Mx.Func}
+    (hi : ∀ v ∈ f.vregs, ∀ w ∈ f.vregs, a.loc v = a.loc w → v = w)
+    (hr : ∀ v ∈ f.vregs, allocLoc (a.loc v) = true) : a.Valid f where
+  inj := hi
+  regs v hv r h := by
+    have := hr v hv; rw [h] at this
+    cases r <;> first | exact absurd this (by decide) | simp [allocatable]
+
+theorem innerAl_valid : innerAl.Valid regsInner := valid_of_check (by decide) (by decide)
+theorem outerAl_valid : outerAl.Valid regsOuter := valid_of_check (by decide) (by decide)
+
+/-- The assignments are valid, so `Emit.correct` covers the unit. -/
+theorem regsAl_valid : ∀ f ∈ regsUnit.funcs, (regsAl f).Valid f := by
+  intro f hf
+  simp only [regsUnit, List.mem_cons, List.not_mem_nil, or_false] at hf
+  rcases hf with rfl | rfl
+  · exact innerAl_valid
+  · exact outerAl_valid
+
+def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs" }
+
+def emittedRegs := emitUnit regsOpts regsUnit regsAl
+
+#guard regsUnit.check
+#guard (emit regsOpts regsUnit regsAl).toOption.isSome
+-- Both functions save and restore `rbx`, `outer` also `r12` and `r13`.
+#guard (Frame.ofFunc regsInner (regsAl regsInner)).saves.map (·.1) == [.rbx, .r12]
+#guard (Frame.ofFunc regsOuter (regsAl regsOuter)).saves.map (·.1) == [.rbx, .r12, .r13]
 
 end VerifiedCC.Proof.Emit.Tests

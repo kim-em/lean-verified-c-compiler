@@ -1,0 +1,4 @@
+outer(5) = 1021, sentinels kept
+outer(-7) = 973, sentinels kept
+outer(100000) = 401001, sentinels kept
+inner(5) = 16

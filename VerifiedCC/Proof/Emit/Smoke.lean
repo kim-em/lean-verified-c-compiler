@@ -10,25 +10,28 @@ Writes the emission test unit's assembly (`<dir>/unit1.s`) and the
 model's instruction offsets in `.text` (`<dir>/unit1.offsets`, one
 hexadecimal offset per line), for `tests/emit/smoke.sh` (which runs `Smoke.run` from a generated `main`);
 and the same for the unit after register allocation (`unit1a.s`,
-`unit1a.offsets`: `Regalloc.unit unit1`, in which registers whose lives
-do not overlap share a colour and so a spill slot), which the smoke test
-runs against the same expected output.
+`unit1a.offsets`: `Regalloc.unit unit1` placed by `place`, as
+`compileUnit` emits it: registers whose lives do not overlap share a
+colour, and the colours are in callee-saved registers), which the smoke
+test runs against the same expected output; and the unit with explicit
+register assignments (`regs.s`, `regs.offsets`: `Tests.regsUnit` under
+`Tests.regsAl`), which it runs from a foreign caller.
 -/
 
 namespace VerifiedCC.Proof.Emit.Smoke
 
 open VerifiedCC.Proof.Emit.Tests VerifiedCC.Backend.X64
 
-/-- `unit1` after register allocation. -/
-def emitted1a := emitUnit opts1 (Regalloc.unit unit1) spillAll
+/-- `unit1` after register allocation, placed. -/
+def emitted1a := emitUnit opts1 (Regalloc.unit unit1) place
 
 /-- The allocation shares registers in `unit1` (so the run exercises
-shared spill slots), and the allocated unit passes `Mx.Unit.check`. -/
+shared homes), and the allocated unit passes `Mx.Unit.check`. -/
 def regCount (f : Mx.Func) : Nat := (f.vregs.map (·.id)).eraseDups.length
 
 #guard (Regalloc.unit unit1).check
 -- The public emitter (its assembly checker and `unitChecks`) accepts it.
-#guard (emit opts1 (Regalloc.unit unit1) spillAll).toOption.isSome
+#guard (emit opts1 (Regalloc.unit unit1) place).toOption.isSome
 #guard ((Regalloc.unit unit1).funcs.map regCount).sum < (unit1.funcs.map regCount).sum
 
 def offsetsOf (e : Emitted) : List Nat :=
@@ -51,5 +54,8 @@ def run (args : List String) : IO Unit := do
   IO.FS.writeFile s!"{dir}/unit1a.s" emitted1a.asm.print
   IO.FS.writeFile s!"{dir}/unit1a.offsets"
     (String.join ((offsetsOf emitted1a).map fun n => String.ofList (Nat.toDigits 16 n) ++ "\n"))
+  IO.FS.writeFile s!"{dir}/regs.s" emittedRegs.asm.print
+  IO.FS.writeFile s!"{dir}/regs.offsets"
+    (String.join ((offsetsOf emittedRegs).map fun n => String.ofList (Nat.toDigits 16 n) ++ "\n"))
 
 end VerifiedCC.Proof.Emit.Smoke

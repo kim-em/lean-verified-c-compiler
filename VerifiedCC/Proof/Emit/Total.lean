@@ -11,7 +11,7 @@ import VerifiedCC.Backend.X64
 program or the unit fails emission's checks (`unitChecks`; `emit_ok_iff`), and on success its artifact is the emitted
 program and model (`emit_ok_eq`). So `Emit.total` (COMPILER-ARCH.md,
 section 3.5) reduces to `emit_check`: the checker accepts
-`(emitUnit o u spillAll).asm` for every `Mx.Ok` unit whose names satisfy
+`(emitUnit o u alloc).asm` for every `Mx.Ok` unit whose names satisfy
 the asm library's name rules. `emit_check` is owed: `Program.check` is
 written imperatively (hash maps, loops), and its proof waits for the
 asm library's specification of the checker (`docs/ASM.md`, *Checking*:
@@ -52,7 +52,7 @@ theorem emit_unitChecks {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment
     (h : emit o u alloc = .ok obj) : unitChecks u (emitUnit o u alloc).sections = true :=
   ((emit_ok_iff o u alloc).mp ⟨obj, h⟩).2
 
-/-- The back end's emission is `emit` with `spillAll` of the allocated unit. -/
-theorem x64_emit (o : Opts) (m : Mx.Unit) : VerifiedCC.Backend.x64.emit o m = emit o (Regalloc.unit m) spillAll := rfl
+/-- The back end's emission is `emit` with `place` of the allocated unit. -/
+theorem x64_emit (o : Opts) (m : Mx.Unit) : VerifiedCC.Backend.x64.emit o m = emit o (Regalloc.unit m) place := rfl
 
 end VerifiedCC.Proof.Emit

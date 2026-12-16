@@ -43,6 +43,8 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile VerifiedCC.Bridge
 
+variable {al : Mx.Func → Assignment}
+
 /-! ## The frame of one function -/
 
 theorem lookup_isSome_of_mem {x : SlotId} :
@@ -138,7 +140,7 @@ under `LayoutGaps`. -/
 theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ((gs.map select).map Regalloc.unit)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
+    (he : (os.zip ((gs.map select).map Regalloc.unit)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ((gs.map select).map Regalloc.unit).length) (hb : bases.length = objs.length)
     (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)

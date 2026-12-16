@@ -14,20 +14,21 @@ location. Emission is proved for every assignment satisfying
 `Assignment.Valid`, so the allocator can be replaced without touching
 emission's proof.
 
-`Assignment.Valid a f` (milestone 3):
+`Assignment.Valid a f`:
 * distinct virtual registers of `f` have distinct locations (the
-  milestone-7 allocator weakens this to "registers live at the same
-  point", with emission's proof generalised then);
+  allocator shares locations by renaming registers to colours first,
+  `Backend/X64/Regalloc.lean`, so the assignment of the renamed function
+  stays injective: docs/design/SSA.md, S5);
 * a register location is one of the callee-saved registers `rbx`, `rbp`,
   `r12`–`r15` (`allocatable`): emission's sequences use the caller-saved
   registers as scratch and for the System V arguments and result, so none
   of those is ever assigned; the prologue saves, and every return
   restores, each callee-saved register the assignment uses.
 
-Milestone 3 uses `spillAll`: every virtual register has its own spill
-slot in the frame, and emission computes in scratch registers. It is
-valid for every function (`spillAll_valid`). Milestone 7 adds the proved
-SSA-based allocator with the same result type.
+`spillAll` gives every virtual register its own spill slot, and is valid
+for every function (`spillAll_valid`); the tests use it. The compiler
+places the colours with `place` (`Backend/X64/Place.lean`, valid for
+every function: `place_valid`).
 
 Owner: lane E.
 -/
@@ -93,7 +94,7 @@ structure Assignment.Valid (a : Assignment) (f : Mx.Func) : Prop where
   inj : ∀ v ∈ f.vregs, ∀ w ∈ f.vregs, a.loc v = a.loc w → v = w
   regs : ∀ v ∈ f.vregs, ∀ r, a.loc v = .reg r → r ∈ allocatable
 
-/-- The milestone-3 allocator: one spill slot per virtual register. -/
+/-- One spill slot per virtual register. -/
 def spillAll (_f : Mx.Func) : Assignment := ⟨fun v => .spill v.id⟩
 
 theorem spillAll_valid (f : Mx.Func) : (spillAll f).Valid f where
