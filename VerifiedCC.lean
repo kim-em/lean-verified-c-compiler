@@ -331,6 +331,8 @@ import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsVolRMW
 import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsVarargs
+import VerifiedCC.C.SemTestsVarargsFrontend
 import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsFltCompound

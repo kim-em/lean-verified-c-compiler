@@ -28,6 +28,7 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
+| `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
@@ -35,8 +36,8 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 
@@ -164,7 +165,8 @@ TODO (later slices): copies, arguments and results of structures and
 unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
-point*; the intake refuses it), varargs, volatile objects in the intake
+point*; the intake refuses it), variadic functions in the intake (the
+semantics has their rules: *Variadic functions*), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), string literals in
@@ -641,7 +643,8 @@ cast) or a `sizeof` from 0 to 4096 (`Slice.memcpyLen?`; other constant
 expressions are refused), whose pointers are of slice types, and whose
 value is discarded (`docs/design/SLICES.md`, *`__builtin_memcpy`*).
 
-The other builtins (the varargs and floating ones) are
+The varargs builtins (`va_start`, `va_end`, `va_copy`) and `va_arg`
+have rules: *Variadic functions*. The other builtins (the floating ones) are
 outside the slice (`Slice`, `slice.expr`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
@@ -2137,6 +2140,415 @@ the activation's objects are alive, then frees them, then takes the
 sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
 the address of a local is defined, and the environment receives a
 dangling address.
+
+## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
+
+A variadic definition (6.9.1, `...`) is called with an argument for each
+named parameter and any number of others, none included (6.5.2.2p7:
+`f(1)` for `int f(int n, ...)`); the callee reads them with the macros of
+`<stdarg.h>` (7.16), which lean-c-frontend elaborates to its builtins:
+`va_start(ap, parmN)` to `Builtin.vaStart` with the one operand `ap`
+(`parmN` is dropped), `va_end(ap)` and `va_copy(dest, src)` to `vaEnd`
+and `vaCopy`, `va_arg(ap, T)` to the node `vaArg ap` of type `T`; `ap`
+decayed to a pointer to the structure (`SemTestsVarargsFrontend.frontend_va_nodes`).
+Their operands are evaluated as a call's (`builtinKids`, `kidsOf`).
+
+**Two views of the arguments.** The semantics keeps the abstract model
+apart from its representation:
+
+* the abstract model is the list of the call's variadic arguments, each
+  with the unit of the call, its type after the default argument
+  promotions (6.5.2.2p7; the frontend applies them,
+  `ConvKind.defaultArgPromotion`, `frontend_va_promotions`) and its value
+  (`VaArg`, `vaArgsOf`);
+* the representation is the System V AMD64 psABI's (§3.2.3, *Parameter
+  Passing*; §3.5.7, *Variable Argument Lists*): a register save area of
+  176 bytes (the six general-purpose argument registers, then the eight
+  vector ones) and an overflow area (the stack arguments), with the
+  `va_list` structure `struct __va_list_tag { unsigned gp_offset;
+  unsigned fp_offset; void *overflow_arg_area; void *reg_save_area; }`
+  (24 bytes, aligned to 8) pointing into them. `vaLayout` places each
+  argument as the psABI passes it: in the next general-purpose register
+  (8 bytes, or two for a 16-byte `__int128`) while they last, and
+  otherwise in the overflow area, at the next multiple of its alignment
+  (8, or 16 for `__int128`); an argument that does not fit in the
+  registers left goes to memory and does not use them up, so a later
+  one-eightbyte argument still takes the last register (§3.2.3:
+  "If there are no registers available for any eightbyte of an argument,
+  the whole argument is passed on the stack"; `layout_int128_then_long`).
+  `gp_offset` starts past the registers the named parameters take, and
+  `overflow_arg_area` past the stack bytes they take (`vaFixed`): the
+  overflow area stands for the call's stack arguments from the 16-byte
+  aligned start of their area, so its offsets, and the rounding of a
+  `__int128` in it, are the stack's. `fp_offset` starts at 48 (no vector
+  register is used yet). Each argument's slot records the `va_list`
+  cursor (`gp_offset`, and `overflow_arg_area` as the overflow area and
+  an offset in it) at which it is the next argument (`VaSlot`).
+
+**The target.** The representation is System V's, so the macros' rules
+(`Red.vaStart` ... `Red.vaArgOvf`, each with the premise) and `CallStep.internalVa` apply only
+on a target whose `va_list` is the psABI's (`Target.vaList =
+.sysvX86_64`: `x86_64_linux` and `x86_64_linux_ldbl64`). On one whose
+`va_list` is AAPCS64's 32-byte structure (`aarch64_linux`), which the
+semantics does not lay out, the macros are outside the slice (no rule,
+not undefined: `NodeInSlice`, `va_out_of_slice_aapcs64`) and a call to
+a variadic definition of the units is outside the domain (`VaCallOut`,
+`call_va_aapcs64_out`), rather than given System V steps whose bytes an
+AAPCS64 `vprintf` would misread (model choice). Calls of the
+environment's variadic functions are by the abstract arguments
+(the trace event), on any target.
+
+Only the representation is observable to the program and to the
+environment's operations (`EnvOp`), and only through memory: the
+program may pass `ap` to an external function such as `vprintf`
+(7.21.6.8), which reads the structure and the areas as the psABI lays
+them out, or read the structure's bytes itself. So the representation is
+in ordinary memory, with exactly that layout: the structure is the
+program's own object (the frontend's composite entry 0, whose layout
+`frontend_va_list_layout` checks against `vaListSize` and the offsets
+used here), and the areas are blocks of the activation. **Crossing the
+environment boundary** therefore needs no rule of its own: passing `ap`
+to `vprintf` passes a pointer to the structure, and the sharing closure
+of the call (`ExposeClosure`) shares the structure and, through the
+whole pointers it holds (`Mem.Reachable`), both areas, so the
+environment reads them as bytes, as the psABI says. The integer
+arguments' bytes are their values', little-endian (`Mem.encode`); the
+upper half of a register holding a 4-byte argument is indeterminate
+(§3.2.3 leaves it undefined). The ABI's `%al` (an upper bound, 0 to 8,
+on the number of vector registers a call uses) is not part of the trace: the event of an
+external variadic call has the promoted arguments as ABI values
+(`ToAbi`), which is what the callee may rely on. (A contract's
+precondition, unlike an `EnvOp`, sees the semantics' record of the slots,
+`Mem.vaSlots`, through `Mem.envView`; see *Refused or limited*.)
+
+**Entry** (`CallStep.internalVa`). A call to a variadic definition of
+the units is as `internal` (`CallStep.internal` and `internalVol` ask a
+non-variadic one, `call_va_frame`): the call's function type must be
+compatible with the definition's, and a type that differs in being
+variadic is not (`funCompatIn`; 6.5.2.2p9, `call_variadic_mismatch`); the
+named parameters are bound to the first arguments; the rest are laid
+out in two new blocks of the activation, `R` (176 bytes) and `O` (the
+overflow area's size, but at least one byte: an empty block's start
+would also be its end, and so a third candidate, with no object, for an
+address where one exposed object ends and another begins,
+`Mem.IntToPtr`), aligned to 16, which end when it returns, and each
+argument's slot records its unit, its promoted type and its cursor
+(`Mem.vaSlots`, `Mem.vaInstall`, `install_slots`; `call_va_enters`
+enters `f(1, 5)`). Each variadic argument must be
+passable, as a named one (`Passable`, restriction), and the areas must
+have a placement (restriction, as for the parameters). The activation
+records `R`, `O` and the initial offsets (`Act.va`); every other
+activation has none.
+
+**The macros.**
+
+* `va_start(ap, parmN)` (7.16.1.4; `Red.vaStart`) writes the
+  structure as the psABI's prologue does (`vaListBytes`): the initial
+  offsets, `overflow_arg_area` in `O` just past the named parameters'
+  stack bytes (the start of `O` unless the named parameters take more
+  than the six registers: with seven named `long`s, `O + 8`,
+  `vaListBytes_frame`), `reg_save_area` at `R`. The structure must be a live writable object, in bounds and
+  aligned (as for a store). Outside a variadic function, there is no
+  step (undefined, `va_start_nonvariadic_no_step`: there is no rightmost
+  parameter before the `, ...`, 7.16.1.4p4); the frontend rejects it
+  (`expr.va-start`, `frontend_va_start_nonvariadic`). The frontend drops
+  `parmN`, so `va_start` does not depend on it, as GCC's does not.
+* `va_arg(ap, T)` (7.16.1.1; `Red.vaArgReg`, `Red.vaArgOvf`; the
+  frontend gives the node `T` unqualified and without `_Atomic`,
+  `unqualNonAtomic`, so the check below sees `int` for
+  `va_arg(ap, const int)` and `va_arg(ap, _Atomic int)`, and such a read
+  of an `int` argument, which C17 makes undefined (a qualified type is
+  not compatible with the unqualified one, 6.7.3p10), is defined: a
+  deviation the frontend induces; and it accepts any type name, such as
+  the inline declarator `va_arg(ap, int (*)(void))`, though 7.16.1.1p2
+  asks one to which appending `*` gives the pointer type, as a typedef
+  name does: an extension the frontend induces, read as the typedef
+  spelling would be)
+  reads the
+  structure (`VaListGet`: `gp_offset`, and the two pointers, either of
+  which may be left unwritten by a `va_list` that an external variadic
+  function started, the psABI letting one whose named parameters take
+  the registers omit the register save area; an unwritten one reads as
+  the null address, `VaPtrField`, `va_arg_env_no_reg`) and does what GCC's expansion does (§3.5.7,
+  *The va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of
+  `w` eightbytes, it reads at `reg_save_area + gp_offset` and adds `8 w`
+  to `gp_offset`; otherwise it reads at `overflow_arg_area`, rounded up
+  to 16 for a 16-byte `T`, and moves `overflow_arg_area` past it. The
+  value is a load at `T` (`va_arg_first`, `va_arg_overflow`,
+  `va_arg_overflow_int128`). It is undefined (no step) if:
+  * the slot read holds no argument: reading past the last argument
+    (7.16.1.1p2, "if there is no actual next argument";
+    `va_arg_past_last_no_step`, `va_arg_ovf_past_last_no_step`);
+  * the slot read holds an argument that is not the next one: its cursor
+    is not the `va_list`'s. A one-eightbyte `T` read from the registers
+    while the next argument, a `__int128`, is in the overflow area would
+    read a later argument (`va_arg_out_of_order_no_step`; GCC returns
+    that argument); in order, both are read (`va_arg_in_order`). The
+    cursor's `overflow_arg_area` is read as a pointer (`VaCursor`); one
+    the environment wrote as an address may be ambiguous, one past the
+    end of the overflow area and the start of an object after it alike
+    (`Mem.IntToPtr`), and is then taken as the one the slot names: after
+    a helper took the last overflow argument through a `va_list *`, the
+    caller still reads a register argument
+    (`va_arg_after_ambiguous_ovf`), and a read from the overflow area
+    reads at the later object's start, as an access does (`Mem.Resolve`);
+  * `T` does not agree with the argument's promoted type `t`
+    (`VaArgOK`, 7.16.1.1p2): `T` must be compatible with `t` (across the
+    units, `Linked.CompatTy`; `int` and `long` are not,
+    `va_arg_int_as_long_no_step`), or one is a signed integer type and
+    the other the corresponding unsigned type with the value read
+    representable in both (`va_arg_int_as_uint`; `-1` read as `unsigned`
+    reads 4294967295, which `int` cannot represent,
+    `va_arg_neg_as_uint_no_step`), or one is a pointer to `void` and the
+    other a pointer to a character type (`va_arg_char_as_void`). C17 says
+    "pointer to void" and "pointer to a character type", so both are
+    unqualified: `const char *` read as `void *` is undefined
+    (`not_ok_cchar_void`; C23 allows qualified versions). `unsigned
+    __int128` corresponds to `__int128` (GCC's extended integer types);
+  * `ap` holds no `va_list`: never set by `va_start` or `va_copy`
+    (indeterminate, `va_arg_without_start_no_step`; or, as a `static
+    va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
+    `reg_save_area`, which needs provenance (`Mem.PtrAdd`), and
+    `Red.vaArgOvf` asks an `overflow_arg_area` that names a block,
+    `VaCursor`; `va_end_null_no_step`), or ended by `va_end`. A valid
+    list may still lack the area its arguments do not use: one an
+    external variadic function started, or a copy of one, may leave that
+    pointer unwritten, which reads as null (`VaPtrField`), and `va_arg`
+    reads through the other (`va_arg_env_no_reg`); `va_start` in the
+    units always sets both.
+  `va_arg` at an integer type or a pointer type (the INTEGER class, but
+  for enumerated types) is of the slice, so one with no step is
+  undefined; at another type it is stuck (`va_inSlice`). That includes
+  an enumerated type, though it is of the INTEGER class: `va_arg(ap,
+  enum E)` of an `int` argument, defined when `int` is `enum E`'s
+  compatible type (6.7.2.2p4, 7.16.1.1p2), is stuck (outside the slice,
+  not undefined) even if its result is discarded, as enumerated objects
+  have no rules yet (*Small constructs*).
+  A pointer type whose type name has a runtime bound (`va_arg(ap, int
+  (*)[n])`) is limited too: the frontend elaborates the type name's
+  evaluation of `n` as the left operand of a comma, a statement
+  expression, which has no rule (statement expressions are outside the
+  slice), so the evaluation is stuck before `va_arg`'s rules apply. A
+  `[*]` bound in a prototype (`int (*)(int, int (*)[*])`, the
+  compatibility example below) evaluates nothing and is covered.
+* `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a structure that a
+  `va_start` or `va_copy` initialised and no `va_end` ended since
+  (`Mem.vaLive`, the semantics' record of that abstract state), whatever
+  its bytes now hold: after `ap` is passed to a function that applies
+  `va_arg` to it, C makes it indeterminate and has the caller pass it to
+  `va_end` (7.16p3), and an external one may have written anything there
+  (`va_end_live`). A structure whose bytes read as a `va_list` with a
+  pointer that has provenance (`VaStarted`: a copy of one's bytes, the
+  refinement below) will do too. Otherwise, as for one
+  never initialised, indeterminate or zero, there is no step
+  (7.16.1.3p2, `va_end_null_no_step`). It makes the
+  structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
+  modify ap so that it is no longer usable"); a later `va_arg` or
+  `va_end` on it, without a new `va_start` or `va_copy`, has no step
+  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing.
+* `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
+  that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
+  indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
+  pointer to itself, so a copy of its bytes is a copy of its state
+  (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
+  source as it was (`va_copy_independent`).
+
+The macros' accesses to the structure are not in the footprints (C does
+not say how they are sequenced; leaving them out makes no unsequenced use
+of them undefined).
+
+**Model choices** (refinements: each makes defined what C leaves
+undefined or indeterminate, as GCC does on x86-64):
+
+* returning without `va_end` (undefined, 7.16.1.3p2, 7.16.1p1) is defined;
+* a `va_end` in another function than the `va_start` or `va_copy` it
+  matches (7.16.1p1 asks the same function; undefined otherwise) is
+  defined: the record of initialised lists (`Mem.vaLive`) is by the
+  structure's location, not by activation, so a helper given `ap` may
+  end it, as with GCC, whose `va_end` does nothing;
+* a second `va_start` on `ap` without a `va_end` in between (undefined,
+  7.16.1.4p3), and reinitialising `dest` with `va_copy` without one
+  (7.16.1.2p2), are defined: the structure is set again;
+* `va_start` does not depend on `parmN` (the frontend drops it): a
+  `parmN` that is not the rightmost named parameter, or one declared
+  `register`, with an array or function type, or with a type not
+  compatible with its type after the default argument promotions
+  (`short`), is undefined (7.16.1.4p4) and defined here, as with GCC.
+  (A `float` `parmN` would be too, but a call to a function with a
+  floating parameter is outside the domain, `VaCallOut`, so it never
+  reaches `va_start`);
+* a copy of a `va_list`'s bytes by other means (`memcpy`; assigning the
+  structure is outside the slice, which has no structure assignment) is
+  a `va_list`, with the state copied, as `va_copy`'s
+  is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
+  `va_start` or `va_copy`): the semantics checks what the structure
+  holds (`VaListGet`), not how it got there. A copy does not carry the
+  record that a structure was initialised (`Mem.vaLive`, which only
+  `va_start` and `va_copy` set), so a list whose bytes do not show it
+  (neither pointer with provenance) is one for `va_copy`, which asks no
+  provenance, but not for `va_end` once copied so;
+* after `ap` is passed to a function that applies `va_arg` to it, C
+  makes the caller's `ap` indeterminate (7.16p3), to be passed only to
+  `va_end`. On x86-64 `va_list` is an array type
+  (`struct __va_list_tag [1]`), so the callee receives a pointer to the
+  caller's structure, and GCC's caller sees the structure as the callee
+  left it: the semantics does the same (the callee's `va_arg`s are
+  writes to the caller's object), and the caller's later `va_arg`
+  continues where the callee stopped;
+* `va_arg` from an area of the environment's (`VaEnvArea`: the register
+  save area or overflow area of a `va_list` that an external variadic
+  function started and passed, by a callback, to a function of the
+  units, 7.16p3) reads the slot's bytes without the order and type
+  checks: the semantics has no record of the environment's arguments,
+  whose writes are bytes only (`va_arg_env_area`). A read from the
+  register save area then does not need `overflow_arg_area` to name a
+  block (`VaCursor`), which a list whose arguments all fit in registers
+  may leave at any address or unwritten (`va_arg_env_no_cursor`); the
+  member is still decoded (`VaListGet`, as every read of the structure
+  is), which may reveal or expose blocks as any pointer read does.
+* `va_copy` asks no provenance of `src`'s pointers: an external variadic
+  function with no variadic argument may leave both unwritten
+  (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
+  of a `static va_list` it started (`va_copy_env_zero_twice`), in its
+  storage or the units' (`va_copy_unit_empty`: C11 7.16.1.2 does not
+  ask who owns `src`), and the semantics has no record of the
+  environment's `va_start` (`Mem.vaLive` is the units'). Its bytes do
+  not tell such a list from a zero `va_list` never started, so that one
+  is copied too (`va_copy_null_copies`), though C makes it undefined
+  (`src` not initialised): a refinement, as GCC's `va_copy` copies the
+  bytes. A `va_arg` from the copy still has no step (no area to read
+  through);
+* `va_arg` at a pointer type of an argument of a pointer type, either
+  naming an enumerated type, a complex type, a union, an atomic type, a
+  variable length array or an aligned typedef's type at any depth
+  (also a member's own type, `ok_struct_aligned_member_ptr`), or a
+  structure with a flexible array member (`ok_flexible_ptr`),
+  also through the members of a structure or union (`VaInexact`), agrees
+  whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
+  `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
+  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
+  never relates an enumerated type to its compatible integer type
+  (`tyCompatIn`; 6.7.2.2p4 makes them compatible), and it compares union
+  members in order, though 6.2.7p1
+  lets two units declare them in any order, and it relates a complex or
+  an atomic type to nothing, not even itself, and the lengths of variable length
+  arrays as written, though such an array is compatible with one of any
+  length (6.7.6.2p6); so the check would make undefined a
+  read that C defines, such as `enum E *` read as `unsigned *` (for an
+  `enum E` whose compatible type is `unsigned int`), `union U *`, or
+  `struct S *` for a `struct S` with such a member, passed from one unit
+  and read in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
+  (*)[2])` read as `int (*)(int, int (*)[*])`. So
+  a read between such pointer types that C does make undefined (their
+  pointed-to types not compatible) is defined too: a load of the pointer
+  from its eightbyte, as GCC's is. This is a stopgap: the seven cases below make `tyCompatIn` stricter than 6.2.7p1
+  everywhere it is used, so they
+  are also spurious undefined behaviour at linking (`Linked.WF`) and at
+  calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
+  `tyCompatIn` is a follow-up of its own, which then removes
+  `VaInexact`. The seven cases:
+  * enumerated types, compared only with enumerated types
+    (`VerifiedCCSpec/C/Value.lean:204`, `| .enum a, .enum b => E a b`,
+    by their constants across units, `Linked.enumRel`), never with their
+    compatible integer type (6.7.2.2p4; the restriction of *Small
+    constructs*, as enumerated types have no values yet);
+  * union members, compared in order (`compMatch`,
+    `VerifiedCCSpec/C/Value.lean:252`, the `zip` of the members), though
+    a union's may be declared in any order;
+  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:211`,
+    the fallthrough `| _, _ => false`), so `_Atomic int` is not
+    compatible even with itself;
+  * complex types, likewise with no case (the same fallthrough), so
+    `double _Complex` is not compatible with itself; only pointers to
+    them reach `va_arg`, as complex values are outside the slice;
+  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:207`,
+    `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
+    `[*]` length is compatible only with itself, not with any length
+    (6.7.6.2p6);
+  * the alignment of an aligned typedef (`typedef int AI
+    __attribute__((aligned(8)))`), compared as part of the qualifiers
+    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:216`, `q == q'` on
+    `Quals`, whose `align` is not a C qualifier), so `AI *` and `int *`
+    are not compatible though the frontend treats them as such; also
+    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:254`,
+    `qtCompatIn R E mm.1.type mm.2.type`), so two `struct S` whose member
+    is spelled `AI` in one and `_Alignas(8) int` in the other are not
+    compatible;
+  * the flexible-array flag of a structure (`compMatch`,
+    `VerifiedCCSpec/C/Value.lean:251`, `c.hasFlexibleArray ==
+    c'.hasFlexibleArray`), so `struct F { long n; char tag; char data[];
+    }` in one unit and the same with `char data[1]` in another are not
+    compatible, though their last members' types are (6.7.6.2p6).
+
+**Refused or limited** for now:
+
+* `va_end` by the units of a `va_list` in their storage that an
+  external variadic function started (through a pointer, `va_start(*pap,
+  n)`) with neither of its pointers written, or both null: no environment step records
+  it as initialised (`Mem.vaLive` is the semantics'), and neither
+  pointer has provenance, so it has no step. C asks that `va_end` be in
+  the function of the `va_start` (7.16.1p1), the environment's here, so
+  the semantics only declines a refinement it grants elsewhere. GCC's
+  `va_start` writes both pointers, so a list from it has provenance in
+  at least one (`VaStarted`);
+
+* `va_arg` at a structure, union, enumerated or floating type, and
+  variadic arguments of those types (`vaWords`, `vaLayout`): the SSE
+  class (`double`) needs the vector registers' half of the register save
+  area and `fp_offset`, a follow-up now that floating values have ABI
+  values (external calls pass them), and would not bring in `long
+  double`, of the X87 class on the default target (passed in memory,
+  psABI §3.2.3) and of the SSE class on `x86_64_linux_ldbl64`, which the
+  slice's policy excludes on every target (`FltCallOut`); the structures wait for their
+  arguments. A call to a variadic definition of
+  the units with a floating argument, named or variadic, is outside the
+  domain, not undefined (`VaCallOut`, excluded from `Step.callUB` as
+  `FltCallOut` is; `call_va_double_out`): the callee may never read it.
+  So is one with any other variadic argument that has no layout, such
+  as a C23 `nullptr_t` one (`f(1, nullptr)`, `call_va_nullptr_out`:
+  `vaWords` has no case for it), which waits for its own layout (one
+  eightbyte, a null pointer's).
+  An argument that is the missing value of a function that ran off its
+  end (6.9.1p12) keeps the call undefined, whatever its type
+  (`call_va_missing_not_out`), and so do named parameters that cannot
+  be placed (`vaCallOut_binds`);
+* a variadic definition that returns a structure or union: the psABI
+  returns one of the MEMORY class through a hidden pointer in the first
+  register, `%rdi`, which moves every argument along, and the layout
+  does not model it; `CallStep.internalVa` asks another result type, and
+  a call to one is outside the domain (`VaCallOut`,
+  `call_va_struct_ret_out`);
+* a 16-byte `va_arg` from an `overflow_arg_area` that points into a
+  block neither aligned to 16 nor placed (written into the structure by
+  other means): the rounding is of the address (`vaOvfOff`), which the
+  semantics knows for a placed block, as one the environment allocated
+  is (`va_arg_env_ovf_rounds`), and up to the block's address for one
+  aligned to 16, as the units' overflow areas are;
+* a call from the environment (`Step.callIn`) to a variadic definition:
+  `CallInTarget` asks a non-variadic one, so it is the environment's
+  violation. The event (`Event.callIn`) has the arguments as ABI values,
+  without their C types; the layout of INTEGER arguments would follow
+  from their widths, but `va_arg`'s type check (`VaArgOK`) needs their
+  promoted types, which tell apart arguments of the same width (`long`
+  and `long long`);
+* the record of the slots (`Mem.vaSlots`) is the semantics', not
+  memory's: the environment's view (`Mem.envView`) keeps it, and the
+  environment's writes to an area do not change it. No `EnvOp` reads it,
+  but a contract's precondition (`Contract.pre`) is given the view, so
+  a contract could tell apart two `va_list`s with the same bytes by the
+  promoted types or units recorded. That is what a contract for a
+  function taking a `va_list` (`vprintf`, none yet) needs for its C
+  precondition, which is about the arguments' types: `%ld` asks a `long`
+  (7.21.6.1p9), and a `long` and a `long long` have the same bytes. The
+  environment's own reads of the list and the areas, the ABI's, are of
+  the bytes only.
+
+**The compiler** does not cover variadic functions yet: the intake
+refuses variadic definitions (`Slice.checkFunType`, `slice.function`;
+`intake_refuses_variadic`), and `Typed.funTypeOk` asks a non-variadic
+function type, so the progress proofs dismiss `internalVa`
+(`Progress.def_noVariadic`). The compiler's varargs work removes that
+conjunct.
 
 ## Volatile accesses (`Step.lean`, `VolStep`, milestone 4)
 
@@ -4138,9 +4550,8 @@ justified*):
    function of the environment cannot be an event yet. Integer-to-pointer
    conversions to a function pointer type, and function pointers from
    the environment, do find exposed function blocks (`Mem.IntToFunPtr`).
-5. **A call with more arguments than the parameters of a variadic
-   definition of the units** (`Step.BindParams` binds the named
-   parameters only). Temporary, until the varargs slice.
+5. (Lifted: a call to a variadic definition of the units passes its
+   variadic arguments, *Variadic functions*.)
 6. **An object of the environment on the stack** (restricting the
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
    the image's area is a contract violation, and the bridge
@@ -4859,6 +5270,21 @@ checks the computation types and conversions the frontend gives them.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
+`VerifiedCC/C/SemTestsVarargs.lean` covers variadic functions (*Variadic
+functions*): the psABI layout (registers, the overflow area, `__int128`
+in two registers or rounded to 16, an argument that does not fit not
+using up the registers), the slots, `va_start` and its absence outside a
+variadic function, `va_arg` from the registers and the overflow area,
+the type check and its two exceptions (with their limits), reading past
+the last argument and out of order, `va_arg` without `va_start` and
+after `va_end`, `va_copy`, entry into a variadic definition (and only
+into one, with its frame; `f(1, 5)` entered), a floating argument
+outside the domain, and the variadic mismatch of a call's type;
+`SemTestsVarargsFrontend.lean` checks the frontend's `va_list`
+structure, the macros' nodes, the default argument promotions, the
+rejection of `va_start` outside a variadic function, and that the intake
+refuses variadic definitions.
+
 `VerifiedCC/C/SemTestsAsm.lean` covers inline assembly (*Inline
 assembly*): the operands' order and their conflicts, what a block
 receives (register and memory operands, a block without operands), its
