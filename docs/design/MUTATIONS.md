@@ -2808,7 +2808,8 @@ and `Cont.seekIn`); docs/C-SEMANTICS.md, *Compound literals and statement
 expressions*. One mutation per rule, each killed by a definitions-only
 test in `VerifiedCC/C/SemTestsCompLit.lean`. The frontend's
 representation is checked by `SemTestsCompLitFrontend.lean`; the intake
-still refuses both.
+still refuses both. The bit-field rules of literals (`Red.litPickBF` to
+`Red.litZeroBF`) are killed by tests in `SemTestsCompLitBF.lean`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2825,6 +2826,12 @@ still refuses both.
 | `cl-store-settled` | C/Expr | Red.litStore: the initialisation's write is not sequenced before the literal's value computation | VerifiedCC/C/SemTestsCompLit `lit_incr_defined` | not measured |
 | `cl-zero-offset` | C/Expr | Red.litZero: a zero step zeroes the start of the object, not its subobject | VerifiedCC/C/SemTestsCompLit `lit_zero_step` | not measured |
 | `cl-done-footprint` | C/Expr | Red.litDone: the literal designates its object without the initialisation's footprint | VerifiedCC/C/SemTestsCompLit `lit_int_runs` | not measured |
+| `cl-bf-pick-order` | C/Expr | Red.litPickBF: only the first pending store may be a bit-field's, not any (6.7.9p23) | VerifiedCC/C/SemTestsCompLitBF `lit_bf_any_order` | not measured |
+| `cl-bf-store-write` | C/Expr | Red.litStoreBF: the bit-field initialisation's write is not in the footprint | VerifiedCC/C/SemTestsCompLitBF `lit_bf_store_runs` | not measured |
+| `cl-bf-indet` | C/Expr | Red.litBFIndet: no indeterminate value is copied into a literal's bit-field | VerifiedCC/C/SemTestsCompLitBF `lit_bf_indet_copied` | not measured |
+| `cl-bf-zero` | C/Expr | Red.litZeroBF: the zero step of a literal's bit-field stores 1 | VerifiedCC/C/SemTestsCompLitBF `lit_bf_zero_runs` | not measured |
+| `cl-bf-cover-full` | C/Subobject | stepsCover: a byte a bit-field holds only some bits of is covered by its step, so the start does not zero it | VerifiedCC/C/SemTestsCompLitBF `lit_bf_cover` | not measured |
+| `cl-bf-full-bytes` | C/Expr | bfInitFoot: a literal's bit-field initialisation writes no byte, so a character read of a byte it fills does not conflict | VerifiedCC/C/SemTestsCompLitBF `lit_bf_full_byte_conflict` | not measured |
 | `se-enter-hole` | C/Step | Step.stmtExprS: the enclosing expression keeps the statement expression instead of a hole | VerifiedCC/C/SemTestsCompLit `stmt_expr_enters` | not measured |
 | `se-alloc-ub` | C/Step | Step.stmtExprUB: undefined only when no object at all can be placed | VerifiedCC/C/SemTestsCompLit `stmt_expr_alloc_ub` | not measured |
 | `se-end-objects` | C/Step | Step.stmtExprEnd: the statement expression's objects are forgotten, never ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
@@ -3470,7 +3477,7 @@ initialisation steps), each killed by a test of
 | `bf-fcompound-fit` | C/Expr | Red.bfFCompound: a floating result that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_no_step` | not measured |
 | `bf-fcompound-redex` | C/Expr | BFRedex.fcompound: no floating compound assignment to a bit-field is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_fcompound_redex` | not measured |
 | `bf-fcompound-back` | C/Expr | RedUB.bfFcompoundBack: a result that converts back but does not fit is not undefined | VerifiedCC/C/SemTestsBitfields `bf_fcompound_range_ub` | not measured |
-| `bf-sub-member-offset` | C/Step | bfSubobject: a member's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_init_nested` | not measured |
+| `bf-sub-member-offset` | C/Subobject | bfSubobject: a member's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_init_nested` | not measured |
 | `bf-fcompound-bool` | C/Expr | Red.bfFCompound: the result converts back by the node's kind, not fltBack | VerifiedCC/C/SemTestsBitfields `bf_fcompound_bool` | not measured |
 | `bf-assign-writable` | C/Expr | Red.bfAssign: a read-only object may be stored to | VerifiedCC/C/SemTestsBitfields `bf_readonly_ub` | not measured |
 | `bf-assign-value` | C/Expr | Red.bfAssign: the value is the one before the reduction to the field's width | VerifiedCC/C/SemTestsBitfields `bf_assign_wraps` | not measured |
@@ -3479,19 +3486,19 @@ initialisation steps), each killed by a test of
 | `bf-incdec-post` | C/Expr | Red.bfIncDec: a postfix operator yields the new value | VerifiedCC/C/SemTestsBitfields `bf_postinc` | not measured |
 | `bf-redex-ub` | C/Expr | RedUB.bitField: applies only to a redex every result is a step of, so a bit-field access of a null pointer is stuck | VerifiedCC/C/SemTestsBitfields `bf_null_ub` | not measured |
 | `bf-redex-enum` | C/Expr | BFRedex.load: a bit-field of an enumerated type is a bit-field redex | VerifiedCC/C/SemTestsBitfields `bf_enum_not_redex` | not measured |
-| `bf-sub-offset` | C/Step | bfSubobject: an element's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
-| `bf-sub-volatile` | C/Step | bfSubobject: a volatile bit-field member is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-offset` | C/Subobject | bfSubobject: an element's offset is not added | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-volatile` | C/Subobject | bfSubobject: a volatile bit-field member is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
 | `bf-init-store` | C/Step | Step.initStoreBF: the initialisation's other steps are dropped | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
 | `bf-init-zero` | C/Step | Step.initZeroBF: the zero step stores 1 | VerifiedCC/C/SemTestsBitfields `bf_init_zero` | not measured |
 | `bf-init-value` | C/Step | Step.initBFV: the value stored is not the initialiser's | VerifiedCC/C/SemTestsBitfields `bf_init_store` | not measured |
 | `bf-init-ub` | C/Step | Step.initBFUB: undefined only if no integer could be stored, so the missing value of a call is stuck | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
 | `bf-assign-indet` | C/Expr | Red.bfAssignIndet: no indeterminate value is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_store_indet_copy` | not measured |
 | `bf-init-indet` | C/Step | Step.initBFIndet: no indeterminate initialiser is copied into a bit-field | VerifiedCC/C/SemTestsBitfields `bf_init_indet` | not measured |
-| `bf-init-bounds` | C/Step | BFInit: the unit need not lie within the object | VerifiedCC/C/SemTestsBitfields `bf_init_bounds` | not measured |
+| `bf-init-bounds` | C/BitField | BFInit: the unit need not lie within the object | VerifiedCC/C/SemTestsBitfields `bf_init_bounds` | not measured |
 | `bf-float-source` | C/BitField | bfFromFloat: no conversion is from a floating value | VerifiedCC/C/SemTestsBitfields `frontend_float_sources` | not measured |
 | `bf-assign-float` | C/Expr | Red.bfAssign: a floating value that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_assign_float` | not measured |
 | `bf-init-float` | C/Step | Step.initBFV: a floating initialiser that does not fit the field is stored reduced | VerifiedCC/C/SemTestsBitfields `bf_init_float` | not measured |
-| `bf-sub-volatile-object` | C/Step | bfSubobject: a bit-field of a volatile structure is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
+| `bf-sub-volatile-object` | C/Subobject | bfSubobject: a bit-field of a volatile structure is found | VerifiedCC/C/SemTestsBitfields `bf_subobject` | not measured |
 | `bf-compound-read` | C/Expr | BFCompoundNoConflict: the read of the left operand is not in the conflict check | VerifiedCC/C/SemTestsBitfields `bf_compound_read_conflict_ub` | not measured |
 | `bf-compound-call-read` | C/Expr | BFCompoundNoConflict: the read of the left operand conflicts with a write a call settled | VerifiedCC/C/SemTestsBitfields `bf_compound_call_ok` | not measured |
 | `bf-kept-all` | C/BitField | bfKept: a store reads every byte holding the field, exposing a pointer whose byte it overwrites | VerifiedCC/C/SemTestsBitfields `bf_write_full_no_expose` | not measured |
@@ -3616,3 +3623,54 @@ still refuses them. The named tests are in
 | `m4sv-callin-step-unit` | C/Step | Step.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_step` | not measured |
 | `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
 | `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |
+
+## Floats PR 3b-1 (the floats slice's flag on the intake)
+
+The intake of the language the compiler accepts is pinned off the
+floats slice: `Slice.check := checkAt false`
+(`VerifiedCCSpec/Frontend/Slice.lean`; docs/TRUST.md, *The floats
+slice's flag*). Run once: killed in its named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl3b-slice-pin` | Frontend/Slice | check: the intake admits the floats slice (`checkAt true`), so a `double` local is accepted | tests/lean/IntakeTests `float_unit_rejected` | the `floatsOnly` `#guard`s |
+| `fl3b-fenv-pragma` | Frontend/Slice | fenvPragmas: with floats, a file-scope `#pragma STDC FENV_ACCESS` is not refused | tests/lean/IntakeTests `fenv_pragma_floats_rejected` | the `slice.fenv` `#guard`s |
+| `fl3b-fltnode-comma` | Frontend/Typed | fltNode: a floating comma is taken for `node'`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
+| `fl3b-fltnode-tovoid` | Frontend/Typed | fltNode: a cast of a floating value to `void` is taken for `nodeF`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
+
+The last three come from Codex's first review of PR #200: the file-scope
+`FENV_ACCESS` pragmas with floats (an implicit truth test in their scope
+has no `fenvAccess` flag), and `Typed.expr`'s choice between `nodeF` and
+`node'` by the node (`fltNode`), which checks each operand once instead
+of twice. Run once: all killed in their named tests. Codex's second
+review added `fl3b-fenv-words` (the pragma is recognised by the
+frontend's words, whatever white space separates them;
+`fl3b-fenv-pragma` got its new hunk) and `fl3b-typed-pin` (the typing
+facts' pin, beside the intake's), run once with `fl3b-fenv-pragma`: all
+killed. Its third added `fl3b-fenv-whole` (the second word whole) and
+gave `fl3b-fenv-words` a new hunk; both run once and killed.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fl3b-fenv-words` | Frontend/Slice | isFenvAccess: the separators between the words are not skipped, so runs of spaces pass | tests/lean/IntakeTests `fenv_pragma_words` | |
+| `fl3b-fenv-whole` | Frontend/Slice | isFenvAccess: a second word that only begins with `FENV_ACCESS` is taken for it | tests/lean/IntakeTests `fenv_pragma_words` | |
+| `fl3b-fenv-vt-ff` | Frontend/Slice | pragmaSep: a vertical tab or form feed between the words is no separator (C17 6.4p3) | tests/lean/IntakeTests `fenv_pragma_words` | |
+
+Codex's fourth review added `fl3b-fenv-vt-ff`, and found that the flag
+had left 30 older mutations of `Slice.lean` and `Typed.lean` without a
+unique hunk. Their hunks now name the flag-aware text, and the `false`
+arm where the arms are split, so each still mutates the language the
+compiler accepts: `typed1-void-cond`, `typed1-null-void`,
+`typed1-funtype-proto`, `typed1-used-decl-slice`, `m4a-data-16`,
+`m4a-const-range`, `m4-func-jumps`, `m4-dowhile-scalar`,
+`m4-dowhile-body`, `m4-slice1-dowhile-cond`, `m4-slice1-for-step`,
+`m4s-r2-init-dest`, `m4b-compound-bool`, `m4b-incdec-bool`,
+`m4b-typed-tobool`, `m4-slice1-switch-body`, `m4-typed1-switch-int`,
+`m4-typed1-switch-body`, `m4-typed1-label-body`, `m4-bi-slice1-args`,
+`wt-slice1-discarded-stmt`, `wt-slice1-discarded-for`,
+`wt-slice1-discarded-comma`, `m4-ovf-typed-mul-untyped`,
+`m4s-rb-comp-do`, `m4s-rb-comp-for`, `m4s-rb69-comp-switch`,
+`m4s-rb69-comp-case`, `m4s-rb69-comp-switch-ctl` and
+`m4s-rb69-comp-label`. Run once with the three `isFenvAccess` mutations
+(`-j 8`): all 33 killed in their named tests.
+| `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |

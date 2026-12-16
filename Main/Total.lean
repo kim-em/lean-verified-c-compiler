@@ -33,7 +33,7 @@ theorem total_intake : TotalIntakeStatement compileObj :=
   total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
     (CfgOk := IR.Cfg.Ok) (MxOk := X64.Mx.Unit.Ok)
     (NamesOk := fun o m => NamesOk' o m ∧
-      X64.unitChecks m (X64.emitUnit o (X64.prepare m) X64.spillAll).sections = true)
+      X64.unitChecks m (X64.emitUnit o (X64.prepare m) X64.place).sections = true)
     (fun _ h => Proof.Lower.total h.1.1 h.2.1 h.2.2 h.1.2.1 h.1.2.2)
     (fun _ h => ⟨h.1.2.1, h.1.2.2⟩)
     (fun _ h => Linearise.ok h)

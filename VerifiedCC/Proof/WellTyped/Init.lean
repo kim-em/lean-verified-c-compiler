@@ -189,7 +189,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       rw [hsub] at hm1
       simp only at hm1
       have hcond := ite_ok hm1
-      simp only [Bool.or_eq_true, Bool.and_eq_true] at hcond
+      simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.false_eq_true, false_and, or_false] at hcond
       have hcond : (Slice.QualType.slice? sty).isSome = true ∧ Slice.initFits X.P.composites ty off sty = true := by
         rcases hcond with h | ⟨h1, h2⟩
         · exact h

@@ -51,8 +51,10 @@ optimisations, each returning its input unchanged on "no change"), and
 replace the allocator inside `B.emit`.
 
 The passes are the lanes' own: lane A's `lower`, lane B's `linearise`,
-lane D's `X64.select` and lane E's `X64.emit` with the milestone-3
-allocator `spillAll`.
+lane D's `X64.select` and lane E's `X64.emit` after `X64.prepare`
+(the allocator `X64.Regalloc.unit`, then SSA destruction
+`X64.Destruct.unit`), with the placement `X64.place` of the prepared
+unit's colours (looked up from `X64.placeTable`, built once per unit).
 
 Owner: lane G.
 -/
@@ -122,7 +124,9 @@ def compileObj (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.
 
 theorem x64_select (g : IR.Cfg.Unit) : x64.select g = X64.select g := rfl
 
-theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o (X64.prepare m) X64.spillAll := rfl
+theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o (X64.prepare m) X64.place := by
+  show X64.emit o (X64.prepare m) (X64.placeFrom (X64.placeTable (X64.prepare m))) = _
+  rw [X64.placeFrom_table]
 
 theorem checkLinearised_ok {g : IR.Cfg.Unit} :
     checkLinearised g = .ok () ↔ X64.Select.ShapeExtra g ∧ progExtra g = true := by
@@ -142,7 +146,7 @@ theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
         X64.Select.ShapeExtra (linearise lc) ∧ progExtra (linearise lc) = true ∧
-        X64.emit o (X64.prepare (X64.select (linearise lc))) X64.spillAll = .ok obj := by
+        X64.emit o (X64.prepare (X64.select (linearise lc))) X64.place = .ok obj := by
   unfold compileUnit compileWith
   constructor
   · intro hc
