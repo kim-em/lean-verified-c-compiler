@@ -5619,8 +5619,11 @@ a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
 behaviour; a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no identifier, no `_Bool` (or C23 `bool`) and
-no `typeof` (C23 `(typeof(true))p` converts to `_Bool`: issue #62)
-outside the operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`),
+no `typeof`, `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
+`(typeof(true))p` converts to `_Bool`: issue #62) outside the operand of
+`sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
+evaluated (also `sizeof _Generic(...)`; so `unsigned long n =
+alignof(typeof(true));` passes in C23, issue #54),
 and a structure or union's no `_Bool` or `typeof` keyword and no
 typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`; this also refuses the defined
