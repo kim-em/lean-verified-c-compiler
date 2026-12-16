@@ -33,6 +33,7 @@ structure CertOk (c : Cert) : Prop where
   base : c.base = bs
   modN : c.N = modulus f
   nophi : ∀ l, f.block l = none → c.phiOf l = []
+  entry : c.phiOf f.entry = []
   params : ∀ l b, f.block l = some b → (b.params ++ c.phiOf l).Nodup ∧
     ∀ x ∈ c.phiOf l, x ∈ liveIn f l ∧ x.1.isFlt = false
   edge : ∀ l b, f.block l = some b → ∀ e ∈ b.term.edges, ∀ cb, f.block e.target = some cb →
@@ -48,6 +49,7 @@ abbrev phiS (s : St) (l : Label) : List ATemp := s.phi.getD l []
 structure Inv (s : St) : Prop where
   blk : ∀ q, s.kIn.contains q = true → ∃ qb, f.block q = some qb
   unvis : ∀ q, s.kIn.contains q = false → phiS s q = []
+  entry : phiS s f.entry = []
   params : ∀ l b, f.block l = some b → (b.params ++ phiS s l).Nodup ∧
     ∀ x ∈ phiS s l, x ∈ liveIn f l ∧ x.1.isFlt = false
   edge : ∀ t cb, f.block t = some cb → s.kIn.contains t = true → t ≠ f.entry →
@@ -74,13 +76,13 @@ variable {f bs}
 theorem inv_step {s : St} (hs : Inv f bs s) {l : Label} {b : Block} (hb : f.block l = some b)
     (hl : s.kIn.contains l = false) (σ : Env) (np : List ATemp) (k : Nat)
     (hnp : (b.params ++ np).Nodup ∧ ∀ x ∈ np, x ∈ liveIn f l ∧ x.1.isFlt = false)
-    (hnew : l ≠ f.entry → (∀ x ∈ liveIn f l, x ∉ b.params → x ∉ np → x.1.isFlt = true) ∨
+    (hent : l = f.entry → np = []) (hnew : l ≠ f.entry → (∀ x ∈ liveIn f l, x ∉ b.params → x ∉ np → x.1.isFlt = true) ∨
       ∃ p pb, f.block p = some pb ∧ s.kIn.contains p = true ∧
         (∀ l' b', (l', b') ∈ f.blocks → ∀ e ∈ b'.term.edges, e.target = l → l' = p) ∧
         ∀ x ∈ liveIn f l, x ∉ b.params → Env.get σ x = Env.get (envAfter (envOf s p) (bs.getD p 0) pb.body) x) :
     Inv f bs ⟨s.kIn.insert l σ, s.phi.insert l np, k⟩ := by
   have ne_of : ∀ q, s.kIn.contains q = true → l ≠ q := fun q hq e => by subst e; rw [hl] at hq; cases hq
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro q hq
     rcases contains_ins.mp hq with rfl | hq
     · exact ⟨b, hb⟩
@@ -92,6 +94,10 @@ theorem inv_step {s : St} (hs : Inv f bs s) {l : Label} {b : Block} (hb : f.bloc
       · rfl
       · simp [contains_ins, h] at hq
     simp only [phiS]; rw [getD_ins_ne h1]; exact hs.unvis q h2
+  · simp only [phiS]
+    by_cases e : l = f.entry
+    · rw [e, getD_ins_self]; exact hent e
+    · rw [getD_ins_ne e]; exact hs.entry
   · intro q qb hq
     by_cases e : l = q
     · subst e; rw [hb] at hq; cases hq; simp only [phiS]; rw [getD_ins_self]; exact hnp
@@ -158,7 +164,8 @@ theorem visit_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) {s : St
     · rename_i b hb
       rw [f.index_get] at hb
       have join : ∀ σ k, Inv f bs ⟨s.kIn.insert l σ, s.phi.insert l (joinPhi f l b), k⟩ := fun σ k =>
-        inv_step hs hb hl' σ _ k (joinPhi_ok (hpn l b hb)) (fun hne => .inl (joinPhi_flt hne))
+        inv_step hs hb hl' σ _ k (joinPhi_ok (hpn l b hb)) (fun e => by simp [joinPhi, e])
+          (fun hne => .inl (joinPhi_flt hne))
       dsimp only
       generalize hq : (predsOf f).getD l [] = ps
       rcases ps with _ | ⟨p, _ | ⟨p', ps⟩⟩
@@ -169,7 +176,7 @@ theorem visit_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) {s : St
           simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hc
           obtain ⟨hne, hcp⟩ := hc
           obtain ⟨pb, hpb⟩ := hs.blk p hcp
-          refine inv_step hs hb hl' _ [] _ ⟨by simpa using hpn l b hb, by simp⟩ (fun _ => .inr ⟨p, pb, hpb, hcp, ?_, ?_⟩)
+          refine inv_step hs hb hl' _ [] _ ⟨by simpa using hpn l b hb, by simp⟩ (fun _ => rfl) (fun _ => .inr ⟨p, pb, hpb, hcp, ?_, ?_⟩)
           · intro l' b' hl'b e he het
             have := mem_predsOf hl'b he
             rw [het, hq] at this
@@ -235,7 +242,7 @@ theorem fold_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) :
   | l :: L, s, h => fold_inv hpn L _ (visit_inv hpn h l)
 
 theorem inv_empty (hpn : ∀ l b, f.block l = some b → b.params.Nodup) : Inv f bs ⟨{}, {}, 0⟩ :=
-  ⟨fun q h => by simp at h, fun q _ => by simp [phiS],
+  ⟨fun q h => by simp at h, fun q _ => by simp [phiS], by simp [phiS],
     fun l b hb => ⟨by simpa [phiS] using hpn l b hb, by simp [phiS]⟩, fun t cb _ h => by simp at h⟩
 
 /-- **Steps 2 and 3 give a consistent certificate.** -/
@@ -251,7 +258,7 @@ theorem initCert_ok (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
       simp only [order]
       exact List.mem_append_right _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)
     exact fold_contains _ _ _ _ _ _ (.inr ⟨hm, by simp [hb]⟩)
-  refine ⟨rfl, rfl, fun l hb => hI.unvis l ?_, fun l b hb => hI.params l b hb, ?_⟩
+  refine ⟨rfl, rfl, fun l hb => hI.unvis l ?_, hI.entry, fun l b hb => hI.params l b hb, ?_⟩
   · apply Bool.eq_false_iff.mpr
     intro h
     obtain ⟨_, h'⟩ := hI.blk l h; rw [hb] at h'; cases h'
@@ -354,12 +361,16 @@ theorem tryRemove_ok {c : Cert} (hc : CertOk f bs c) (l : Label) (x : ATemp) :
         cases hb : f.block l with
         | none => rw [hc.nophi l hb] at hxl; cases hxl
         | some b => exact ((hc.params l b hb).2 x hxl).2
-      refine ⟨hc.base, hc.modN, ?_, ?_, ?_⟩
+      refine ⟨hc.base, hc.modN, ?_, ?_, ?_, ?_⟩
       · intro q hq
         rw [phiOf_removeAt]
         split
         · rename_i e; subst e; rw [hc.nophi q hq]; rfl
         · exact hc.nophi q hq
+      · rw [phiOf_removeAt]
+        split
+        · rename_i e; rw [← e, hc.entry]; rfl
+        · exact hc.entry
       · intro q b hq
         rw [phiOf_removeAt]
         split
@@ -431,16 +442,22 @@ theorem removeLoop_ok (labels : List Label) : ∀ (n : Nat) (c : Cert), c.size l
       exact ih _ (hn ▸ hlt) _ rfl (removePass_ok labels h)
     · exact removePass_ok labels h
 
+/-- What every certificate the construction builds satisfies, for a
+function with distinct block parameters and no edge to its entry. -/
+theorem cert_ok (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
+    (hent : ∀ l b, (l, b) ∈ f.blocks → ∀ e ∈ b.term.edges, e.target ≠ f.entry) :
+    CertOk f (bases f.blocks) (cert f) := by
+  have h0 := initCert_ok hpn hent
+  unfold cert
+  dsimp only
+  rw [h0.base]
+  exact removeLoop_ok _ _ _ rfl h0
+
 /-- **The certificate is consistent**, for a function with distinct block
 parameters and no edge to its entry. -/
 theorem cert_consistent (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
     (hent : ∀ l b, (l, b) ∈ f.blocks → ∀ e ∈ b.term.edges, e.target ≠ f.entry) : Consistent f (cert f) := by
-  have h0 := initCert_ok hpn hent
-  have hc : CertOk f (bases f.blocks) (cert f) := by
-    unfold cert
-    dsimp only
-    rw [h0.base]
-    exact removeLoop_ok _ _ _ rfl h0
+  have hc := cert_ok hpn hent
   refine ⟨fun x hx => hc.modN ▸ lt_modulus hx, fun l b hb => (hc.params l b hb).1, ?_, hc.edge⟩
   intro l x hx
   rw [hc.modN]
@@ -504,5 +521,16 @@ theorem ok_of {f : Func} (hf : FuncOk f) (hnd : ∀ lb ∈ f.blocks, lb.2.params
   simp only [ok, Bool.and_eq_true, (checkFunc_iff f).mpr hf, List.all_eq_true, decide_eq_true_eq,
     hasPred_pre hf, Bool.not_false, and_true, true_and]
   exact hnd
+
+/-- The certificate of a function construction meets satisfies `CertOk`. -/
+theorem cf_ok {f : Func} (hok : ok f = true) : CertOk (pre f) (bases (pre f).blocks) (cert (pre f)) := by
+  simp only [ok, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hok
+  obtain ⟨⟨_, hnd⟩, hp⟩ := hok
+  apply cert_ok
+  · intro l b hb
+    rcases mem_pre_blocks (Func.block_mem hb) with h | rfl
+    · exact hnd _ h
+    · simp [entryBlock]
+  · exact hasPred_false hp
 
 end VerifiedCC.Proof.Ssa
