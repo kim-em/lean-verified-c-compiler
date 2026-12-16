@@ -596,7 +596,10 @@ try:
                                  env=mc.git_env())
     # The fixture's Git ignores the user's and the system's configuration
     # (a signing or hook setting there must not break the suite).
-    genv = dict(mc.git_env(), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    # SHA-1 fixtures and the files ref backend, whatever the defaults (a
+    # Git without either setting ignores it).
+    genv = dict(mc.git_env(), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                GIT_DEFAULT_HASH="sha1", GIT_DEFAULT_REF_FORMAT="files")
     pk = os.path.join(hdir, ".lake", "packages")
     prepo = os.path.join(pk, "R")
     os.makedirs(prepo)
@@ -676,6 +679,82 @@ try:
           err("treedir", "not a regular file") and err("fifo", "not a regular file")
           and err("treebytes", "cannot be read") and err("after", "occurs 0"))
     check("pinned_source: a package the manifest does not pin is reported", unp == {"V"})
+    # With a Git too old to be kept from fetching, a checkout is still
+    # validated before its blobs are skipped.
+    real_ok = mc.git_no_fetch_ok
+    try:
+        mc.git_no_fetch_ok = lambda: False
+        osk = {}
+        os.makedirs(os.path.join(pk, "E", ".git"))
+        # A checkout whose packed-refs Git rejects.
+        prc = os.path.join(pk, "PR")
+        # A packed-refs file (genv: the files ref backend). Ambiguity
+        # warnings are off in its configuration; the probe turns them on.
+        subprocess.run(["git", "init", "-q", prc], check=True, env=genv)
+        g(prc, "config", "core.warnAmbiguousRefs", "false")
+        g(prc, "commit", "-q", "--allow-empty", "-m", "pin")
+        prrev = g(prc, "rev-parse", "HEAD")
+        g(prc, "pack-refs", "--all")
+        with open(os.path.join(prc, ".git", "packed-refs"), "w", encoding="utf-8") as f:
+            f.write("garbage-line\n")
+        # Every Git call on this path is a metadata probe with exactly these
+        # arguments; a pin that is no full object ID of the checkout's
+        # format (an expression, the other format's length, a JSON number)
+        # is refused before any probe resolves it. Upper-case digits are a
+        # full object ID.
+        calls = []
+        real_run = mc.subprocess.run
+
+        def logged_run(cmd, *a, **k):
+            calls.append(list(cmd))
+            return real_run(cmd, *a, **k)
+
+        def probes(pin, pkg="R", want="Git older"):
+            del calls[:]
+            osk.clear()
+            mc.subprocess.run = logged_run
+            try:
+                errs = mc.hunk_errors(hdir, [pm("old-pin", f".lake/packages/{pkg}/A.lean")],
+                                      source=mc.pinned_source(dict(pins, **{pkg: pin}), osk, set()))
+            finally:
+                mc.subprocess.run = real_run
+            gitdir = os.path.join(pk, pkg, ".git")
+            fmt = ["git", "--no-replace-objects", "--git-dir", gitdir, "rev-parse", "--show-object-format"]
+            verify = ["git", "--no-replace-objects", "--git-dir", gitdir, "-c", "core.warnAmbiguousRefs=true",
+                      "rev-parse", "--verify", pin]
+            if want == "Git older":
+                # Skipped, read as empty (the merge-path sweep drops it).
+                return (calls == [fmt, verify] and all("occurs 0 times" in e for e in errs)
+                        and "Git older" in osk.get(f".lake/packages/{pkg}/A.lean", ""))
+            return calls == [fmt] and not osk and any(e.startswith("old-pin:") and want in e for e in errs)
+        pin_refused = (probes("HEAD:Dir", want="not a full sha1 object ID")
+                       and probes("a" * 64, want="not a full sha1 object ID")
+                       and probes(123, want="not a full sha1 object ID")
+                       and probes(rev.upper()))
+        # A SHA-256 checkout, on a Git that can make one: its 64-digit pin
+        # is accepted, a 40-digit one refused.
+        s256 = os.path.join(pk, "S256")
+        if subprocess.run(["git", "init", "-q", "--object-format=sha256", s256], env=genv,
+                          capture_output=True).returncode == 0:
+            g(s256, "commit", "-q", "--allow-empty", "-m", "pin")
+            r256 = g(s256, "rev-parse", "HEAD")
+            pin_refused = (pin_refused and len(r256) == 64 and probes(r256, "S256")
+                           and probes(rev, "S256", want="not a full sha256 object ID"))
+        osk.clear()
+        oerrs = mc.hunk_errors(hdir, [pm("old-nogit", ".lake/packages/N/X.lean"),
+                                      pm("old-broken", ".lake/packages/E/X.lean"),
+                                      pm("old-refs", ".lake/packages/PR/X.lean"),
+                                      pm("old-r", ".lake/packages/R/A.lean")],
+                               source=mc.pinned_source(dict(pins, E=rev, PR=prrev), osk, set()))
+    finally:
+        mc.git_no_fetch_ok = real_ok
+    check("pinned_source: with an old Git, a pin that is no full object ID of the checkout's format is refused "
+          "(upper-case digits and SHA-256 accepted; only the two metadata probes run)", pin_refused)
+    check("pinned_source: with an old Git, no .git, a broken one or corrupt packed-refs still fails, a checkout is skipped",
+          any(e.startswith("old-nogit:") and "not a Git checkout" in e for e in oerrs)
+          and any(e.startswith("old-broken:") and "rev-parse" in e for e in oerrs)
+          and any(e.startswith("old-refs:") and "packed-refs" in e for e in oerrs)
+          and "Git older" in osk.get(".lake/packages/R/A.lean", ""))
     if mc.git_no_fetch_ok():
         check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
               not err("at-pin") and err("drifted"))
@@ -752,6 +831,79 @@ try:
     except SystemExit:
         corrupt_stops = True
     check("copied_files: a checkout whose index is corrupt stops the check", corrupt_stops)
+    # So does one whose configuration Git rejects (it cannot even be
+    # inspected), rather than being taken for an archive.
+    bad = os.path.join(work, "badcfg")
+    subprocess.run(["git", "init", "-q", bad], check=True, env=genv)
+    with open(os.path.join(bad, ".git", "config"), "w", encoding="utf-8") as f:
+        f.write("[core\n")
+    try:
+        mc.copied_files(bad, env=genv)
+        badcfg_stops = False
+    except SystemExit:
+        badcfg_stops = True
+    check("copied_files: a checkout Git cannot inspect (malformed configuration) stops the check", badcfg_stops)
+    # A nested tree whose .git is broken (an empty directory, a dangling
+    # link) inside a healthy checkout: Git would list the enclosing
+    # checkout; the check stops instead.
+    outer = os.path.join(work, "outer")
+    subprocess.run(["git", "init", "-q", outer], check=True, env=genv)
+    with open(os.path.join(outer, "O.lean"), "w", encoding="utf-8") as f:
+        f.write("-- outer\n")
+    nested_stops = mc.copied_files(outer, env=genv) == ["O.lean"]
+    nested = os.path.join(outer, "nested")
+    os.makedirs(os.path.join(nested, ".git"))
+    nested2 = os.path.join(outer, "nested2")
+    os.makedirs(nested2)
+    os.symlink(os.path.join(outer, "missing-gitdir"), os.path.join(nested2, ".git"))
+    for n in (nested, nested2):
+        try:
+            mc.copied_files(n, env=genv)
+            nested_stops = False
+        except SystemExit:
+            pass
+    check("copied_files: a nested tree with a broken .git (empty directory, dangling link) stops the check",
+          nested_stops)
+    # A worktree set by GIT_DIR and GIT_WORK_TREE, with no .git of its own,
+    # is a checkout, listed by Git.
+    ext_wt = os.path.join(work, "extwt")
+    os.makedirs(ext_wt)
+    with open(os.path.join(ext_wt, "W.lean"), "w", encoding="utf-8") as f:
+        f.write("-- w\n")
+    ext_gd = os.path.join(work, "ext.git")
+    subprocess.run(["git", "init", "-q", "--bare", ext_gd], check=True, env=genv)
+    xenv = dict(genv, GIT_DIR=ext_gd, GIT_WORK_TREE=ext_wt)
+    check("copied_files: a worktree set by GIT_DIR and GIT_WORK_TREE is listed",
+          mc.copied_files(ext_wt, env=xenv) == ["W.lean"])
+    with open(os.path.join(ext_gd, "config"), "w", encoding="utf-8") as f:
+        f.write("[core\n")
+    try:
+        mc.copied_files(ext_wt, env=xenv)
+        ext_stops = False
+    except SystemExit:
+        ext_stops = True
+    try:
+        mc.copied_files(ext_wt, env=dict(genv, GIT_DIR=""))
+        ext_stops = False
+    except SystemExit:
+        pass
+    # GIT_WORK_TREE alone, naming the enclosing checkout: no archive.
+    plain = os.path.join(outer, "plain")
+    os.makedirs(plain)
+    try:
+        mc.copied_files(plain, env=dict(genv, GIT_WORK_TREE=outer))
+        ext_stops = False
+    except SystemExit:
+        pass
+    check("copied_files: a worktree set by GIT_DIR and GIT_WORK_TREE whose Git directory is malformed, "
+          "an empty GIT_DIR, or GIT_WORK_TREE naming another tree, stops the check", ext_stops)
+    # A checkout whose directory name ends in a newline is a checkout.
+    nl = os.path.join(work, "nl\n")
+    subprocess.run(["git", "init", "-q", nl], check=True, env=genv)
+    with open(os.path.join(nl, "N.lean"), "w", encoding="utf-8") as f:
+        f.write("def n := 1\n")
+    g(nl, "add", "N.lean")
+    check("copied_files: a checkout whose path ends in a newline is listed", mc.copied_files(nl, env=genv) == ["N.lean"])
     # A package directory that cannot be reached is reported, not skipped.
     locked = os.path.join(work, "locked")
     os.makedirs(os.path.join(locked, ".lake", "packages", "L"))

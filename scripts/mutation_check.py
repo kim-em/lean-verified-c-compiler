@@ -5650,13 +5650,26 @@ def copied_files(root, env=None):
     `git ls-files` lists (tracked, and untracked but not ignored) that are
     regular files, links to them followed (a tracked link to a directory
     is one entry, not its files, so none is copied). The list is read as
-    bytes and each path decoded as the file system does. None if ROOT is
-    not itself the top of a Git checkout (an extracted archive, also one
-    inside another checkout); a checkout whose files Git cannot list
-    (a corrupt index, say) exits."""
+    bytes and each path decoded as the file system does. ROOT is a
+    checkout when Git names it as the top of its worktree (a .git there, or
+    GIT_DIR and GIT_WORK_TREE set to it). None if it is not, has no .git
+    and neither variable is set (an extracted archive, also one inside
+    another checkout). A .git, or a GIT_DIR or GIT_WORK_TREE, that Git does
+    not take for ROOT's (an empty directory, a dangling link: Git would
+    list an enclosing checkout instead; a malformed external Git
+    directory), and a checkout whose files
+    Git cannot list (a corrupt index, a malformed configuration, an owner
+    Git distrusts), exit with Git's message."""
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, env=env)
-    if top.returncode != 0 or os.path.realpath(os.fsdecode(top.stdout.rstrip(b"\n"))) != os.path.realpath(root):
-        return None
+    out = top.stdout[:-1] if top.stdout.endswith(b"\n") else top.stdout
+    if top.returncode != 0 or os.path.realpath(os.fsdecode(out)) != os.path.realpath(root):
+        genv = os.environ if env is None else env
+        explicit = "GIT_DIR" in genv or "GIT_WORK_TREE" in genv  # set, even empty
+        if not explicit and not os.path.lexists(os.path.join(root, ".git")):
+            return None
+        sys.exit(f"mutation-check: {root} has a .git, or GIT_DIR or GIT_WORK_TREE is set, but Git does not "
+                 "take it for that checkout:\n"
+                 + top.stderr.decode("utf-8", "replace") + (f"(Git names {os.fsdecode(out)})" if out else ""))
     r = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root, capture_output=True,
                        env=env)
     if r.returncode != 0:
@@ -6057,12 +6070,30 @@ def pinned_source(pins, skipped, unpinned, copied=None):
             raise SourceError(f"{repo} cannot be reached: {e}")
         if not os.path.isdir(repo):
             raise SourceError(f"{repo} is not a directory")
-        if not fetch_safe:
-            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
-            return ""
         gitdir = os.path.join(repo, ".git")
         if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
+        # The pin must be a full object ID in the checkout's object format
+        # (read from its configuration, no object): anything else could make
+        # Git resolve, and so fetch, objects, or name a ref that moves. A Git
+        # without --show-object-format (older than 2.25) echoes the option
+        # and is refused.
+        fmt = git(gitdir, "rev-parse", "--show-object-format").decode("utf-8", "replace").strip()
+        hexlen = {"sha1": 40, "sha256": 64}.get(fmt)
+        if hexlen is None:
+            raise SourceError(f"{repo}: Git reports no known object format ({fmt!r})")
+        if not isinstance(rev, str) or not re.fullmatch(f"[0-9a-fA-F]{{{hexlen}}}", rev):
+            raise SourceError(f"the manifest pins {name} to {rev!r}, not a full {fmt} object ID")
+        # Some ref-store failures (a corrupt packed-refs) fail here, as they
+        # would fail ls-tree: resolving a full object ID looks up the refs
+        # that could collide with it (ambiguity warnings forced on), and no
+        # object. This is no general validation of the refs: a ref no
+        # lookup touches (a corrupt loose branch) goes unnoticed, as it does
+        # for ls-tree.
+        git(gitdir, "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify", rev)
+        if not fetch_safe:
+            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
+            return ""
         entry = git(gitdir, "ls-tree", "--full-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
         if not entry:
             return None
