@@ -674,16 +674,14 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
   unless !saves || after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
   return checked
 
-/-- A source compiled by the baseline pipeline with the allocator
-between selection and emission, as assembly: tests/regalloc-corpus.sh
-assembles it, links it with a C driver and compares the run with the
-host compiler's build of the same program. -/
+/-- A source compiled by `Compile.compileUnit`, the compiler the main
+theorems are about (which runs the allocator between selection and
+emission), as assembly: tests/regalloc-corpus.sh assembles it, links it
+with a C driver and compares the run with the host compiler's build of
+the same program. -/
 def allocAsm (p : CFrontend.Ast.Program) : Except String String := do
-  let lc ← (Compile.lower p).mapError reprStr
-  let m := Regalloc.unit (select (Compile.linearise lc))
-  unless m.check do throw "the allocated unit fails Mx.Unit.check"
-  match emit { unitTag := "ra" } m spillAll with
-  | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
+  match Compile.compileUnit { unitTag := "ra" } p with
+  | .error e => throw s!"compileUnit rejects the program: {reprStr e}"
   | .ok o => return o.asm.print
 
 /-- Whether some block of `f` defines a register that it then reads
@@ -739,6 +737,31 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   match emit { unitTag := "ra" } m spillAll with
   | .error e => throw s!"the allocated unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
+
+/-! ### The allocator in `compileUnit`
+
+`compileUnit`'s frames are those of the allocated unit: smaller than
+emission's frames for the selected unit itself (`spillAll` gives every
+register its own slot), which is what `compileUnit` would give if the
+back end did not allocate. -/
+
+/-- The frame sizes of a source's functions: `compileUnit`'s, and those
+emission gives the selected unit without the allocator. -/
+def frameSizes (src : String) : Except String (List Nat × List Nat) := do
+  let p ← VerifiedCC.IR.Lc.LowerTests.parse src
+  let o : Compile.Opts := { unitTag := "fs" }
+  let lc ← (Compile.lower p).mapError reprStr
+  let a ← (Compile.compileUnit o p).mapError reprStr
+  let b ← (emit o (select (Compile.linearise lc)) spillAll).mapError reprStr
+  return (a.frames.map (·.2.size), b.frames.map (·.2.size))
+
+/-- A function with more temporaries than are live at once. -/
+def manyTemps : String :=
+  "int f(int a, int b) { int x = a + b; int y = x * a; int z = y - b; int w = z + x; return w * y + z; }"
+
+#guard match frameSizes manyTemps with
+  | .ok ([a], [b]) => a < b
+  | _ => false
 
 /-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
