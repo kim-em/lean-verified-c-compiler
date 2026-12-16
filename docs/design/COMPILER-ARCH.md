@@ -735,7 +735,11 @@ each a `Refines` from the related initial states, chained by
 `Sem.Refines.trans`. Theorem 2' adds `C.progress` to the source end, as
 `spike_no_stuck` does. Totality chains `Lower.total`, `Linearise.ok`,
 `Select.ok` and `Emit.total` (of the allocated unit: allocation keeps
-`Mx.Ok`, the names and emission's checks, `Proof/Alloc/Keep.lean`). The composition lives in `Main/Compose.lean`
+`Mx.Ok`, the names and emission's checks against given sections,
+`Proof/Alloc/Keep.lean`; the sections' own placeability, `dirPlaceable`,
+is not carried over, since allocation changes the spill offsets, and
+`Main.total_intake` proves it for the allocated unit's sections from
+`Placeable.emitUnit_placeable'`). The composition lives in `Main/Compose.lean`
 (lane G); each lemma's exact statement is fixed by the owning lane's
 first PR and agreed with lane G before its proof starts.
 

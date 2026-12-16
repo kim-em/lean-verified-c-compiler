@@ -44,10 +44,14 @@ def main (args : List String) : IO Unit := do
   let (checked, counts) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus load
   -- The ISO splice, in strict C17 mode too.
   let c17 := loadWith { std := some "c17" }
-  let (iso, _) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus c17 ["tests/regalloc/iso", "tests/regalloc/c17"] (saves := false)
-  IO.println s!"regalloc corpus: ok ({checked.length} sources checked, preprocessed by the driver; {iso.length} also with -std=c17)"
-  -- The spill-slot savings (SSA.md section 5.6), summed over the functions.
-  IO.println s!"regalloc corpus: {VerifiedCC.Backend.X64.RegallocTests.countTotals counts}"
+  let (iso, _) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus c17 ["tests/regalloc/iso"] (saves := false)
+  -- tests/regalloc/c17 is compiled in C17 mode only, so its counts join
+  -- the totals (the ISO fixtures' are already in, from the default mode).
+  let (only, onlyCounts) ← VerifiedCC.Backend.X64.RegallocTests.checkCorpus c17 ["tests/regalloc/c17"] (saves := false)
+  IO.println s!"regalloc corpus: ok ({checked.length} sources checked, preprocessed by the driver; {iso.length} also with -std=c17; {only.length} with -std=c17 only)"
+  -- The spill-slot savings (SSA.md section 5.6), summed over the
+  -- functions of every source, each counted once.
+  IO.println s!"regalloc corpus: {VerifiedCC.Backend.X64.RegallocTests.countTotals (counts ++ onlyCounts)}"
   match (← load "tests/regalloc/call.c").bind VerifiedCC.Backend.X64.RegallocTests.allocAsm with
   | .error e => throw (IO.userError s!"tests/regalloc/call.c: {e}")
   | .ok s => IO.FS.writeFile s!"{dir}/call.s" s
@@ -110,13 +114,15 @@ CASES
 # the bytes are checked for that directly.
 for src in tests/regalloc/iso/*.c tests/regalloc/c17/*.c; do
   gcc -std=c17 -pedantic-errors -fsyntax-only "$src" || { echo "regalloc corpus: $src is not strict C17" >&2; exit 1; }
-  if grep -nE $'\\\\[[:blank:]]+\r?$' "$src" >&2; then echo "regalloc corpus: $src has a backslash followed by blanks (the GNU splice)" >&2; exit 1; fi
+  # The checks read the source with every CR made a line end: the
+  # preprocessors take LF, CRLF and a lone CR as line endings, grep only
+  # LF.
+  if grep -nE '\\[[:blank:]]+$' <<<"$(tr '\r' '\n' < "$src")" >&2; then echo "regalloc corpus: $src has a backslash followed by blanks (the GNU splice)" >&2; exit 1; fi
   # And the trigraph `??/`, which phase 1 makes a backslash: a phase-2
-  # splice needs the newline right after it too (C17 5.1.1.2). Both
-  # checks allow for a CRLF line ending (grep keeps the CR).
-  if grep -nE $'\\?\\?/[[:blank:]]+\r?$' "$src" >&2; then echo "regalloc corpus: $src has ??/ followed by blanks (the GNU splice)" >&2; exit 1; fi
+  # splice needs the newline right after it too (C17 5.1.1.2).
+  if grep -nE '\?\?/[[:blank:]]+$' <<<"$(tr '\r' '\n' < "$src")" >&2; then echo "regalloc corpus: $src has ??/ followed by blanks (the GNU splice)" >&2; exit 1; fi
 done
-grep -qE $'\\\\[[:blank:]]+\r?$' tests/regalloc/pp-gnu.c || { echo "regalloc corpus: pp-gnu.c lost its backslash-blank-newline" >&2; exit 1; }
+grep -qE '\\[[:blank:]]+$' <<<"$(tr '\r' '\n' < tests/regalloc/pp-gnu.c)" || { echo "regalloc corpus: pp-gnu.c lost its backslash-blank-newline" >&2; exit 1; }
 # tri2.c through the lean-cc executable, whose -std option selects the
 # mode (above, the Lean main sets Driver.Options.std itself): with
 # -std=c17 its trigraph is replaced and g() returns 1; in the default

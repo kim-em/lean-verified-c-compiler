@@ -799,11 +799,21 @@ emission's frames for the selected unit itself (`spillAll` gives every
 register its own slot), which is what `compileUnit` would give if the
 back end did not allocate. -/
 
-/-- The frame sizes of a source's functions: `compileUnit`'s, those
-emission gives the allocated selected unit, and those it gives the
+/-- A frame table as the proofs read it: each entry's symbol, size and
+the offsets of its function's declared slots (`slotOff`, which the
+bridge uses to place C objects; `Emit.frameOfSym` finds frames by
+symbol). -/
+def frameView (fs : List (String × Bridge.FrameLayout)) (m : Mx.Unit) :
+    List (String × Nat × List (Option Nat)) :=
+  (fs.zip m.funcs).map fun ((l, fl), f) => (l, fl.size, f.slots.map fun d => fl.slotOff d.id)
+
+/-- The frame tables of a source's functions: `compileUnit`'s, the one
+emission gives the allocated selected unit, and the one it gives the
 selected unit without the allocator; and whether `compileUnit`'s
 assembly is the allocated unit's. -/
-def frameSizes (src : String) : Except String (List Nat × List Nat × List Nat × Bool) := do
+def frameTables (src : String) : Except String
+    (List (String × Nat × List (Option Nat)) × List (String × Nat × List (Option Nat)) ×
+      List (String × Nat × List (Option Nat)) × Bool) := do
   let p ← VerifiedCC.IR.Lc.LowerTests.parse src
   let o : Compile.Opts := { unitTag := "fs" }
   let lc ← (Compile.lower p).mapError reprStr
@@ -811,17 +821,27 @@ def frameSizes (src : String) : Except String (List Nat × List Nat × List Nat 
   let m := select (Compile.linearise lc)
   let r ← (emit o (Regalloc.unit m) spillAll).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
-  return (a.frames.map (·.2.size), r.frames.map (·.2.size), b.frames.map (·.2.size),
-    a.asm.print == r.asm.print)
+  return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)
 
-/-- A function with more temporaries than are live at once. -/
+/-- Two functions, the second calling the first (internal, so its frame
+is under the unit-tagged label), with more temporaries than are live at
+once, and C locals (slots) in both. -/
 def manyTemps : String :=
-  "int f(int a, int b) { int x = a + b; int y = x * a; int z = y - b; int w = z + x; return w * y + z; }"
+  "static int g(int a) { int t = a * 2; return t + 1; } " ++
+  "int f(int a, int b) { int x = a + b; int y = x * a; int z = y - b; int w = z + x; return g(w) * y + z; }"
 
--- `compileUnit`'s frame table and assembly are the allocated unit's
--- emission, and its frame is smaller than the unallocated unit's.
-#guard match frameSizes manyTemps with
-  | .ok ([a], [r], [b], same) => a == r && a < b && same
+-- `compileUnit`'s frame table (symbols, sizes and slot offsets) and
+-- assembly are the allocated unit's emission; each frame is labelled
+-- with its function's symbol (`fs.g` for the internal one), every
+-- declared slot has an offset, and
+-- `f`'s frame is smaller than the unallocated unit's.
+#guard match frameTables manyTemps with
+  | .ok (a, r, b, same) =>
+    a == r && same &&
+    match a, b with
+    | [(lg, _, sg), (lf, sf, so)], [_, (_, bf, _)] =>
+      lg == "fs.g" && lf == "f" && !sg.isEmpty && !so.isEmpty && (sg ++ so).all Option.isSome && sf < bf
+    | _, _ => false
   | _ => false
 
 /-- `mxUnit` allocated, as assembly, for tests/regalloc-corpus.sh. -/
