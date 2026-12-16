@@ -64,7 +64,7 @@ theorem check_comps {p : Program} (h : InSlice p) :
     (checkComps p (fun s => (defsOf p).refs.contains s)).rejections.isEmpty = true := by
   unfold InSlice check at h
   simp only [isEmpty_append] at h
-  exact h.2
+  exact h.1.2
 
 /-- An object the unit defines, or declares and uses, passes the slice's
 checks of objects: `checkGlobal` (by the definitions' part, or by the

@@ -689,7 +689,8 @@ load of `*p` finds it. -/
 theorem env_static_startup : InitMem LE mE := by
   have hs : LE.syms = [⟨none, "p"⟩, ⟨none, "main"⟩] := by decide
   have hd : LE.objDecls ⟨none, "p"⟩ = [(0, gEP)] := rfl
-  refine ⟨by rw [hs]; decide, rfl, fun b s h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
+  have hst : LE.strs = [] := rfl
+  refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨plE, ?_, ?_, by simp [mE]⟩⟩
   · rw [hs] at h
@@ -706,7 +707,7 @@ theorem env_static_startup : InitMem LE mE := by
       injection hn
     | 1, h => cases h; exact ⟨bm, rfl, .fnUnit rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
-  · rw [hs] at h₁
+  · rw [hs, hst] at h₁
     match b, h₁, h₂ with
     | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide⟩
     | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE])

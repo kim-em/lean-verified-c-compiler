@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.Strings
 
 /-!
 # Linked programs, symbols and the startup state
@@ -168,10 +169,38 @@ def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P,
 def Linked.blockOf (L : Linked) (s : Sym) : Option BlockId :=
   if s ∈ L.syms then some (L.syms.idxOf s) else none
 
-/-- The block the global `name` denotes in unit `u` (C11 6.2.2). -/
+/-! ### String literals (the strings slice)
+
+The array objects of string literals (C11 6.4.5p6: static storage
+duration) are no symbols of the program: they have no linkage, the
+units never declare them, and the linking checks say nothing of them.
+Their blocks follow the symbols' in the startup memory, one per
+`StringData` of each unit, in unit order (`Linked.strs`, `InitMem.strs`).
+Each literal has its own object: the frontend gives every occurrence of
+a literal its own `StringData`, and the semantics never merges two of
+them (C11 6.4.5p7 leaves unspecified whether arrays with the same
+elements are distinct; docs/C-SEMANTICS.md, *String literals*). -/
+
+/-- The string-literal objects of the linked units, each with its unit,
+in unit order: block `L.syms.length + i` of the startup memory is the
+`i`-th. -/
+def Linked.strs (L : Linked) : List (Nat × StringData) :=
+  L.units.zipIdx.flatMap fun (P, u) => P.strings.toList.map (u, ·)
+
+/-- The block of the string literal `name` of unit `u` (the first of
+that symbol, which the frontend makes unique in its unit). -/
+def Linked.strBlock (L : Linked) (u : Nat) (name : String) : Option BlockId :=
+  (L.strs.findIdx? fun x => x.1 == u && x.2.symbol == name).map (L.syms.length + ·)
+
+/-- The block the global `name` denotes in unit `u` (C11 6.2.2), or,
+for a name that is no global or function of the unit, the string literal
+of that symbol (`Linked.strBlock`: an address in a static initialiser,
+`const char *s = "x";`, names the literal's object by its symbol). -/
 def Linked.resolve (L : Linked) (u : Nat) (name : String) : Option BlockId :=
   match L.units[u]? with
-  | some P => (declLinkage P name).bind fun l => L.blockOf (symOf u name l)
+  | some P => match declLinkage P name with
+    | some l => L.blockOf (symOf u name l)
+    | none => L.strBlock u name
   | none => none
 
 /-- The units, with their indices, that may declare symbol `s`. -/
@@ -451,17 +480,23 @@ def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
       (if tb.isObject then off ≤ tb.size else off = 0)
 
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
-live block per symbol, in `L.syms` order, born at time 0, then any number
+live block per symbol, in `L.syms` order, born at time 0, then one per
+string literal of the units (`Linked.strs`), then any number
 of blocks of the environment's own static storage (`EnvStatic`); the
 blocks the environment can reach (`ExportReach`) are shared, exposed and
 at their load addresses, and the others are unrevealed and unexposed;
 some placement of all of them is consistent. -/
 structure InitMem (L : Linked) (m : Mem) : Prop where
-  next : L.syms.length ≤ m.next
+  next : L.syms.length + L.strs.length ≤ m.next
   clock : m.clock = 1
   blocks : ∀ b s, L.syms[b]? = some s → ∃ blk, m.blocks b = some blk ∧ InitBlock L s blk ∧
     blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
-  envStatic : ∀ b, L.syms.length ≤ b → b < m.next → ∃ blk, m.blocks b = some blk ∧ EnvStatic blk
+  /-- The string literals' objects (the strings slice), after the
+  symbols' blocks: live from time 0, holding their code units, read-only
+  (`StrBlock`; C11 6.4.5p6, p7). -/
+  strs : ∀ i x, L.strs[i]? = some x → ∃ blk, m.blocks (L.syms.length + i) = some blk ∧
+    StrBlock L.target x.2 blk ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none
+  envStatic : ∀ b, L.syms.length + L.strs.length ≤ b → b < m.next → ∃ blk, m.blocks b = some blk ∧ EnvStatic blk
   noOther : ∀ b, m.next ≤ b → m.blocks b = none
   /-- The environment's objects hold integers and whole pointers. -/
   envBytes : ∀ b blk, m.blocks b = some blk → blk.owner = .env → blk.isObject = true → EnvBytes L m blk
