@@ -569,7 +569,16 @@ call into the units at `start` with argument `arg`. So:
   external call that never returns. **Both pthread termination paths
   are `thrd_exit`'s phase 1** (below) before `threadEnd`: the pinned
   `thrd_exit` is a call of `pthread_exit` (at `0x9404d`), so the
-  runtime does not tell them apart. `pthread_exit` first ends the
+  runtime does not tell them apart. **Cleanup handlers are outside the
+  POSIX profile**: `pthread_cleanup_push` and `pthread_cleanup_pop`
+  are macros that call `__pthread_register_cancel` and
+  `__pthread_unregister_cancel` (with a `__sigsetjmp`), which have no
+  contract (D10), so a program that registers a handler is outside
+  the fragment; on the pinned glibc such a handler runs during
+  `pthread_exit`'s unwind and can still read a local of the frame that
+  pushed it (observed), which the early unwind below would not allow. A
+  test checks that a unit using `pthread_cleanup_push` is refused for
+  want of a contract. `pthread_exit` first ends the
   automatic objects of every frame on the thread's stack (the early
   unwind of 1.2 item 21), then runs the TSS destructors (the
   `pthread_key_create` ones too) while the thread-local objects live;
@@ -652,7 +661,13 @@ call into the units at `start` with argument `arg`. So:
   2. `Event.threadEnd ops` then ends the thread. Its automatic and
      thread-local objects die here (6.2.4p4), the last thread's too;
   3. if it was the last thread, the process is in **exit processing**
-     (and, unlike an `exit` call, there is then no other thread):
+     (and, unlike an `exit` call, there is then no other thread). The
+     thread's synchronisation state survives `threadEnd`: its clock,
+     views and `acqPend` carry over to the handlers, while its
+     automatic and thread-local objects are retired. A regression has
+     the last thread join a worker that wrote a plain payload, then call
+     `thrd_exit`, and an `atexit` handler read the payload without a
+     race. In exit processing
      the environment may call in the `atexit` handlers (7.22.4.4p3), on
      the ended thread's identifier with a fresh empty stack and no
      thread-local objects. A handler may itself end the process, by
@@ -922,8 +937,15 @@ The contracts use them like this:
   through the `thrd_t *` argument, then `spawn t`. **Failures differ by
   when they happen**: the pinned `pthread_create` stores through the
   output pointer (at `0x8b8ea`) before it calls `create_thread` (at
-  `0x8b9c2`). So an early failure (no stack, say) writes nothing, and
-  a late failure (the clone fails) has made the ordinary write to
+  `0x8b9c2`). So an early failure (no stack, say) writes nothing and,
+  on the pinned glibc, returns `thrd_error` (observed: with an 8 MiB
+  `RLIMIT_AS`, `thrd_create` returns `thrd_error` and leaves `*thr`'s
+  bytes as they were), where 7.26.5.1p4 gives `thrd_nomem` when no
+  memory could be allocated for the thread; the contract follows the
+  runtime, a status departure recorded in `docs/TRUST.md` with the
+  `tss_set` one, and a test checks the status and the unchanged handle
+  together. A
+  late failure (the clone fails) has made the ordinary write to
   `*thr`, with origin `prog`, and spawns nothing. A test makes a late
   failure while another thread reads the handle's storage without
   synchronisation, and expects the race. **The model's `TId`
@@ -987,7 +1009,11 @@ The contracts use them like this:
 - `mtx_unlock` and `mtx_lock` use the mutex's current `obj` key, the lock
   acquiring every release so far. The generation records the mutex's
   **type** from `mtx_init` (`mtx_plain`, `mtx_timed`, with or without
-  `mtx_recursive`): `mtx_timedlock` on a mutex without `mtx_timed` is
+  `mtx_recursive`). Any other `type` value violates 7.26.4.2p2 ("shall
+  have one of the following values"), which is undefined (4p2), and the
+  contract makes it `wrong`, although the pinned glibc accepts it
+  (observed: `mtx_init(&m, 64)` returns `thrd_success`); a test checks
+  that call. With a valid type: `mtx_timedlock` on a mutex without `mtx_timed` is
   undefined (7.26.4.4p2: the mutex "shall support timeout"), even when
   it is free and no deadline is read; a test calls it on an uncontended
   plain mutex. `mtx_destroy` while a thread is blocked waiting for the
@@ -1427,20 +1453,22 @@ with a store to its first word still buffered, and checks that the
 metadata wins. **Those writes come before the release.** A `free`'s
 metadata writes are part of its operation list, ordered before its
 `syncRel` markers, so they drain before any thread that acquires the
-markers can reuse the chunk. And once the acting thread has released a
-byte (`syncRel` on `byte a`), that byte is no longer private to it:
-no silent `Scribble` write of it by that thread is allowed until the
-byte is acquired again. Otherwise another thread could acquire the
-marker, reuse the chunk, and drain its own initialisation before the
-old metadata, which would then overwrite it. A cross-thread test frees
-a chunk on A, reuses it on B through the allocator's channel, writes
-and reads it there, and checks that B reads its own bytes. **The
-hand-off holds for every silent write, not only the releaser's.** Each
-unallocated heap byte has an **owner** thread in the contract's
-history: the thread that last released it, or, for a byte never
-allocated, the thread whose allocator call first maps or carves it.
-Only the owner may write it silently, and **the hand-off is target
-bookkeeping, not a source acquire**: an allocation of the byte by any
+markers can reuse the chunk. **Unallocated heap bytes are the
+allocator's**, not any one thread's: an environment step on any thread
+may write them silently, including after the user-level `free`, as
+glibc's housekeeping does (a worker that exits with chunks in its
+cache passes them back to `__libc_free` from
+`__malloc_arena_thread_freeres`, which updates their metadata with no
+allocation in between). What must not happen is such a write
+draining into the chunk after another thread has reused it, and that
+is checked **at the reuse**, the one place it matters. A cross-thread
+test frees a chunk on A, reuses it on B through the allocator's
+channel, writes and reads it there, and checks that B reads its own
+bytes; a worker-exit regression leaves a freed chunk in the worker's
+cache, ends the worker, lets another thread `malloc` the chunk, and
+checks that the exit's housekeeping is allowed and that the new owner
+reads its own bytes. **The reuse check is target bookkeeping, not a
+source acquire**: an allocation of the byte by any
 thread requires, on the target, that **no other thread's** buffer
 holds a store to it when the allocation returns, and otherwise is the
 environment's violation. The allocating thread's own buffer is not
@@ -1451,9 +1479,9 @@ may still be buffered at the return (5.2) and drain before any later
 store of the thread. On the
 source the allocation acquires only what 7.22.3p2 gives, the release
 of the byte's last deallocation, if there was one; a first allocation
-acquires nothing, so the owner's preparation of fresh heap orders no
-program data (an acquire of the owner's whole clock would have no C17
-witness, 3.1). So no buffered write of another thread can drain into
+acquires nothing, so a thread's preparation of fresh heap orders no
+program data (an acquire of a preparing thread's whole clock would
+have no C17 witness, 3.1). So no buffered write of another thread can drain into
 a new allocation after its initialisation. A fixed-schedule
 regression has an unrelated thread buffer a silent write to an
 unallocated byte that `calloc` on another thread then returns, and
@@ -2293,7 +2321,19 @@ from identities in the current order.
   `e` is not by `h`'s writer, so it is in `h`'s sequence only if `e` is
   an RMW, and then so is every entry between `h` and `e` that is not by
   `h`'s writer. Each RMW sits immediately after the entry it read, and
-  nothing can be inserted there (3.4). So no later insertion breaks a
+  nothing can be inserted there (3.4). **Adjacency alone is not
+  enough**: an insertion further back, between `h` and a later store by
+  `h`'s writer, would also end the sequence. It is excluded because
+  each such RMW's read published the entry it read, when the RMW's
+  thread did not write that entry, and no store can be inserted before
+  a published entry (3.4); when the RMW's thread did write it, that
+  entry is neither by `h`'s writer nor (unless it is an RMW, the same
+  argument again) in `h`'s sequence. For example, A release-stores
+  `x = 1` and relaxed-stores `x = 2`, and B's RMW reads `2` and B
+  acquires from it; C's plain store cannot then be placed between `1`
+  and `2`, since B's read published `2`, and a fixed-schedule test
+  attempts exactly that insertion after B's acquire and checks that the
+  machine refuses it. So no later insertion breaks a
   release sequence that a read has already synchronized through. In
   particular, if A release-stores `x = 1`, B does a relaxed RMW on `x`
   and then a plain relaxed store `x = 3`, and B acquire-loads its own
@@ -3145,7 +3185,10 @@ Steps:
   thread (below).
 
   **Exit processing on the target.** When the last thread ends, the
-  state keeps it as an **exiting** thread: its identifier, its stack
+  state keeps it as an **exiting** thread: its identifier, its
+  **memory-model state** (its clock, views, `acqPend` and frontier,
+  which `threadEnd` does not reset, so a handler's reads are ordered
+  after everything the last thread had acquired), its stack
   region, an empty buffer, nothing pending, and **only the
   library-private part of its TLS area** (2.4): the C thread-local
   objects have ended, but a handler can call a library function that
@@ -3580,25 +3623,53 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
 | exchange, any order | `xchg` | locked |
-| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd`; `lock add`/`sub` when the result is unused | locked; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
+| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd`; `lock add`/`sub` when the result is unused | locked; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`: the operand in **bytes**, unscaled, 1.2.16) | `lock xaddq`/`lock addq` with the operand as given | locked |
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer) | `lock xaddq`/`lock addq` with the scaled operand (GCC 11.5.0 `-O2`, observed) | locked |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
-| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, **including an integer object with a floating operand**, and any operator on a `_Bool` object) | `mov`, compute, then a `lock cmpxchg` loop. The row is chosen by the computation type, not the object's type: with `_Atomic int x = -1`, `x += 0.5` computes `-0.5` in `double` and stores its conversion, `0`, where converting the operand first and using `xadd` would leave `-1`; GCC 11.5.0 `-O2` emits `cvtsi2sd`, `cvttsd2si` and a `lock cmpxchg` loop (observed), and a regression checks both the stored value and the expression's value, `0`. The floating computations covered are those the sequential rules
-admit (`AtomicRMWOpIn`: `+ - * /` in `float` or `double`, with the
-conversions of the slice); **a complex computation is stuck in the
-source** (the atomics PR has no rule for it, so `x += 2.0 * I` on an
-`_Atomic double`, which the frontend emits as an `atomicRMW` with
-complex arithmetic, has no source step), and the compiler refuses it,
-as it refuses other operations the semantics leaves stuck; a test
-checks that refusal, for an `_Atomic double` and an `_Atomic _Complex
-double`. For a floating computation type **the proposed profile lowering** does not touch the floating-point environment, since the profile fixes the control modes and does not observe the status flags (`docs/C-SEMANTICS.md`, floating point), so no `feholdexcept`/`feupdateenv` calls and no trace events. GCC 11.5.0 at plain `-O2` does otherwise (observed: `stmxcsr`, `ldmxcsr` and a call to `__atomic_feraiseexcept` for `_Atomic double x; x += d;`), and emits the plain loop with `-fno-trapping-math`; the differential tests compile the GCC side with `-O2 -fno-trapping-math`, and the two lowerings agree on everything the profile observes. An Annex F implementation (6.5.16.2p3, footnote) would wrap the loop in them and discard each failed attempt's exceptions; that is not in milestone 10 | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
+| other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, including an integer object with a floating operand, and any operator on a `_Bool` object; notes below the table) | `mov`, compute, then a `lock cmpxchg` loop | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
 | compare-exchange, strong or weak, any orders | `lock cmpxchg`; on failure, a plain store of the observed value to `expected` | locked; `expected` is not atomic |
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
 | fence `seq_cst` | `mfence` (the asm library); GCC 11 emits `lock or $0, (%rsp)` | both drain the buffer and are totally ordered |
 | `atomic_signal_fence`, any order | nothing | no signal handlers in the model |
 | objects that are not lock-free, sizes over 8 | calls to `libatomic` | external calls, under their contracts |
+
+**Notes on the compound read-modify-write row.**
+- **The row is chosen by the computation type, not the object's type.**
+  With `_Atomic int x = -1`, `x += 0.5` computes `-0.5` in `double` and
+  stores its conversion, `0`, where converting the operand first and
+  using `xadd` would leave `-1`; GCC 11.5.0 `-O2` emits `cvtsi2sd`,
+  `cvttsd2si` and a `lock cmpxchg` loop (observed), and a regression
+  checks both the stored value and the expression's value, `0`.
+- **`_Bool` objects always take the loop.** `_Bool` is an integer type
+  and `b += 1` computes in `int`, but the result is converted back to
+  `_Bool` (6.3.1.2): with `b` true, `lock xaddb` would store the byte
+  `2`, while C stores `1`. A regression checks that `b += 1` on an
+  `_Atomic _Bool` holding true yields `1` and leaves the object's byte
+  `1`. (`atomic_fetch_add` does not apply to `atomic_bool`, 7.17.7.5p1.)
+- **The floating computations covered** are those the sequential rules
+  admit (`AtomicRMWOpIn`: `+ - * /` in `float` or `double`, with the
+  conversions of the slice). **A complex computation is stuck in the
+  source** (the atomics PR has no rule for it, so `x += 2.0 * I` on an
+  `_Atomic double`, which the frontend emits as an `atomicRMW` with
+  complex arithmetic, has no source step), and the compiler refuses it,
+  as it refuses other operations the semantics leaves stuck; a test
+  checks that refusal, for an `_Atomic double` and an `_Atomic _Complex
+  double`.
+- **The floating-point environment.** For a floating computation type
+  the proposed profile lowering does not touch it, since the profile
+  fixes the control modes and does not observe the status flags
+  (`docs/C-SEMANTICS.md`, floating point), so no
+  `feholdexcept`/`feupdateenv` calls and no trace events. GCC 11.5.0 at
+  plain `-O2` does otherwise (observed: `stmxcsr`, `ldmxcsr` and a call
+  to `__atomic_feraiseexcept` for `_Atomic double x; x += d;`), and
+  emits the plain loop with `-fno-trapping-math`; the differential
+  tests compile the GCC side with `-O2 -fno-trapping-math`, and the two
+  lowerings agree on everything the profile observes. An Annex F
+  implementation (6.5.16.2p3, footnote) would wrap the loop in them and
+  discard each failed attempt's exceptions; that is not in milestone
+  10.
 
 `mov` followed by `mfence` is not used for a `seq_cst` store. It gives
 the same orderings among the processor's memory accesses, but its
