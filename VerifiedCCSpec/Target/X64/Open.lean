@@ -199,10 +199,18 @@ def symSize (L : Link.Linked) (l : Label) : Nat := ((L.symbols.find? (·.name ==
 
 /-- The volatile ranges of a linked program with interface `F`: the
 extent of each object of `F.vols` at its label's address (an object
-whose label has no address is not in the program). -/
+whose label has no address is not in the program). An object of no C
+size (an array of unknown length that no declaration completes) takes
+its symbol's size; if that is zero, which no object has (C17 6.2.6.1p2;
+the C semantics gives the object a positive size the environment
+chooses, `C.InitBlock.objEnv`), the range runs to the end of the address
+space, so that no access past its address goes unlisted (Codex's second
+review of PR #142). -/
 def volRangesOf (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) : List (Nat × Nat) :=
   F.vols.filterMap fun (l, n) => ((L.toImage st).addr l).map fun a =>
-    (a.toBitVec.toNat, a.toBitVec.toNat + n.getD (symSize L l))
+    (a.toBitVec.toNat, match n with
+      | some n => a.toBitVec.toNat + n
+      | none => if symSize L l = 0 then UInt64.size else a.toBitVec.toNat + symSize L l)
 
 /-- **The open process of a linked program** with interface `F`: the
 image `L.toImage st`; the foreign code is the foreign `.text` pieces;
@@ -401,14 +409,19 @@ access them has no step, so a compiled program that makes an unlisted
 access to volatile storage has no behaviour the theorems allow. -/
 def Ordinary (I : Image) (s : MachineState) : Prop := I.vol s.pc = none ∧ NoVolTouch I s
 
-/-! The fault rules (`guard`, `trap`, `hwFault`, `unimpl`) ask
-`NoVolTouch` of every instruction, in the table or not: a fault after a
-granted access is still after the access, so an instruction whose
-outcome is a fault after an access to a volatile range has no step (the
-access was made, and no rule makes it an event; Codex's first review of
-PR #142). An access that is refused is not made, and `OutA` lists only
-the granted ones, so an instruction of the table whose access faults
-steps by them. -/
+/-- The premise of the fault rules (`guard`, `trap`, `hwFault`,
+`unimpl`): the instruction touches no volatile range (`NoVolTouch`), in
+the table or not, and one of the table makes no access at all. A fault
+after a granted access is still after the access, and no rule makes it
+an event, so an instruction whose outcome is a fault after an access to
+a volatile range, or one of the table whose outcome is a fault after any
+access (its volatile access, to an automatic object say, which has no
+range), has no step (Codex's first and second reviews of PR #142). An
+access that is refused is not made, and `OutA` lists only the granted
+ones, so an instruction of the table whose access is refused faults. -/
+def FaultOk (I : Image) (s : MachineState) : Prop :=
+  NoVolTouch I s ∧ (I.vol s.pc = none ∨
+    ∀ o accs, OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) o accs → accs = [])
 
 /-- The little-endian value of the `n` bytes at `a`, if mapped. -/
 def loadLE (m : DataMem) (a : Nat) : Nat → Option Nat
@@ -452,22 +465,22 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
   below its mapping, so a real execution is this semantics' only up to
   its first access below the initial mapping, where this step ends it
   (docs/C-SEMANTICS.md, *Restrictions*, 11; PR 21's eighth review). -/
-  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → NoVolTouch I s →
+  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       GuardFault I.base s.data.dmem f → StackFaultAt I.base s.pc s.data.regs f →
       Step I (.run s ctl h) none .fault
   /-- An invalid opcode (`#UD`, Kraken's `invalid_opcode`, which only
   `ud2` raises): the process traps (`SIGILL`). -/
-  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → NoVolTouch I s →
+  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault .invalidOpcode) →
       Step I (.run s ctl h) none .trap
   /-- Any other hardware fault is recorded in `failHw` (as `X64.Step.hwFault`). -/
-  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → NoVolTouch I s →
+  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) →
       ¬ (GuardFault I.base s.data.dmem f ∧ StackFaultAt I.base s.pc s.data.regs f) → f ≠ .invalidOpcode →
       Step I (.run s ctl h) none (.failHw s f)
   /-- An instruction Kraken does not model (as `X64.Step.unimpl`). -/
-  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → NoVolTouch I s →
+  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →
       Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.unimplemented msg) →
       Step I (.run s ctl h) none (.unsupported s msg)
   /-- A call to the foreign function `g`, at its label, under the
@@ -753,19 +766,29 @@ def objAlignsOf (S : C.Linked) : List (Label × Nat) :=
       some (g.symbol, g.align)
     else none
 
+/-- The size of the object of external linkage `sym` that a declaration
+of some unit gives it (C17 6.2.7p2: the declarations of one object have
+compatible types, so a complete one gives the object's size), if any. -/
+def completeSize (S : C.Linked) (sym : String) : Option Nat :=
+  (S.units.flatMap fun Q => Q.globals.toList.filterMap fun g' =>
+    if g'.symbol == sym && g'.linkage == .external then C.objSize S.target Q.composites g'.type.ty else none).head?
+
 /-- The objects of linked C units with a volatile part (`C.hasVolatile`:
 volatile-qualified, or an array of volatile elements; the slice has no
 volatile member, and a structure's members are not looked at, as in the C
 semantics) that a unit defines, or declares and uses (`C.usedSyms`, as
 the lowering keeps declarations), at their labels (as `entriesOf`: the
 symbol for external linkage, `localLabel` of the unit's tag otherwise),
-with their sizes (`C.objSize`, `none` for an array of unknown length).
-`tags` are the units' tags, in order. -/
+with their sizes (`C.objSize`; for an array of unknown length, the size
+a complete declaration of the same object in any unit gives it,
+`completeSize`, and `none` if there is none: Codex's second review of
+PR #142). `tags` are the units' tags, in order. -/
 def volsOf (S : C.Linked) (tags : List String) : List (Label × Option Nat) :=
   (S.units.zip tags).flatMap fun (P, tag) => P.globals.toList.filterMap fun g =>
     if C.hasVolatile g.type && (g.status != .declaration || (C.usedSyms P).contains g.symbol) then
       some (if g.linkage == .external then g.symbol else localLabel tag g.symbol,
-        C.objSize S.target P.composites g.type.ty)
+        (C.objSize S.target P.composites g.type.ty).or
+          (if g.linkage == .external then completeSize S g.symbol else none))
     else none
 
 /-- The interface of linked C units with unit tags `tags`. -/

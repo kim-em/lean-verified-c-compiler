@@ -68,8 +68,8 @@ def NoVol (I : Open.Image) : Prop := (∀ pc, I.vol pc = none) ∧ I.volRanges =
 theorem NoVol.ordinary {I : Open.Image} (h : NoVol I) (s : MachineState) : Open.Ordinary I s :=
   ⟨h.1 _, fun _ _ _ _ _ ⟨_, hr, _⟩ => by rw [h.2] at hr; cases hr⟩
 
-theorem NoVol.noTouch {I : Open.Image} (h : NoVol I) (s : MachineState) : Open.NoVolTouch I s :=
-  (h.ordinary s).2
+theorem NoVol.faultOk {I : Open.Image} (h : NoVol I) (s : MachineState) : Open.FaultOk I s :=
+  ⟨(h.ordinary s).2, .inl (h.1 _)⟩
 
 /-- The open process's steps at an address that the boundary does not
 intercept and the table of volatile accesses does not list are its
@@ -137,7 +137,7 @@ theorem OReach.instr {Q : MachineState → Prop} {n k : Nat} {i : Instr} {s : Ma
     match o, this with
     | .next s', _ => exact ⟨_, .exec hni hsz (hk.noVol.ordinary s) ho⟩
     | .fault f, h' =>
-      exact ⟨_, .guard hni hsz (hk.noVol.noTouch s) ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
+      exact ⟨_, .guard hni hsz (hk.noVol.faultOk s) ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
 /-- Every directive of the placed code is an instruction meeting

@@ -2526,9 +2526,10 @@ entry's kind and width, with the bytes before (a read) or after (a write)
 the step. An instruction outside the table that touches a volatile range,
 on any outcome, has no step (`Ordinary` on `exec`), and so has any
 instruction whose outcome is a fault after a touching access
-(`NoVolTouch` on the fault rules). A component's entries at its symbols'
-labels, which resolution erases when preempted, are dropped
-(`Component.ownVols`). The tests are in VerifiedCC/Target/OpenVolTests.lean; each
+(`FaultOk` on the fault rules), as has an instruction of the table whose
+outcome is a fault after any access. A component's entries at its symbols'
+labels, which resolution erases when preempted, and at labels of no
+instruction of its own, are dropped (`Component.ownVols`). The tests are in VerifiedCC/Target/OpenVolTests.lean; each
 mutant was run once while writing its rule. `Bounds.checkGlobal` refuses
 an object with a volatile part, so that lowering, which lowers none yet
 (volatile part (c)), stays total.
@@ -2537,7 +2538,8 @@ an object with a volatile part, so that lowering, which lowers none yet
 |---|---|---|---|---|
 | `m4vb-ordinary-touch` | Target/X64/Open | Ordinary: the overlap side condition dropped | VerifiedCC/Target/OpenVolTests `unlisted_touch_no_step` | not measured |
 | `m4vb-ordinary-table` | Target/X64/Open | Ordinary: an instruction of the table may step silently | OpenVolTests `table_no_silent_step` | not measured |
-| `m4vb-fault-touch` | Target/X64/Open | fault rules: NoVolTouch dropped | OpenVolTests `tagged_fault_after_access_no_step` | not measured |
+| `m4vb-fault-touch` | Target/X64/Open | fault rules: FaultOk dropped | OpenVolTests `tagged_fault_after_access_no_step` | not measured |
+| `m4vb-faultok-tagged` | Target/X64/Open | FaultOk: a tagged instruction may fault after an access | OpenVolTests `tagged_fault_after_any_access_no_step` | not measured |
 | `m4vb-touches-edge` | Target/X64/Open | Touches: abutting counts as touching | OpenVolTests `touches_bytes` | not measured |
 | `m4vb-touches-empty` | Target/X64/Open | Touches: an empty range touches | OpenVolTests `touches_bytes` | not measured |
 | `m4vb-loadle-order` | Target/X64/Open | loadLE: big-endian | OpenVolTests `loadLE_bytes` | not measured |
@@ -2549,11 +2551,13 @@ an object with a volatile part, so that lowering, which lowers none yet
 | `m4vb-vol-value` | Target/X64/Open | Step.vol: a write's value read before the step | OpenVolTests `vol_write_event` | not measured |
 | `m4vb-image-vol` | Target/X64/Open | image: an empty table | OpenVolTests `image_vol` | not measured |
 | `m4vb-range-size` | Target/X64/Open | volRangesOf: no symbol size fallback | OpenVolTests `image_volRanges` | not measured |
+| `m4vb-range-zero` | Target/X64/Open | volRangesOf: a zero-size symbol gives an empty range | OpenVolTests `image_volRanges` | not measured |
+| `m4vb-volsof-complete` | Target/X64/Open | volsOf: no completion by another declaration | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-volatile` | Target/X64/Open | volsOf: every object volatile | OpenVolTests `iface_vols` | not measured |
 | `m4vb-volsof-unused` | Target/X64/Open | volsOf: unused declarations kept | OpenVolTests `iface_vols` | not measured |
 | `m4vb-link-foreign` | Target/X64/Link | link: foreign components' entries kept | OpenVolTests `link_vols_ours` | not measured |
 | `m4vb-ownvols-symbol` | Target/X64/Link | ownVols: entries at symbols' labels kept | OpenVolTests `own_vols` | not measured |
-| `m4vb-ownvols-label` | Target/X64/Link | ownVols: entries at no label of the component kept | OpenVolTests `own_vols` | not measured |
+| `m4vb-ownvols-label` | Target/X64/Link | ownVols: entries at labels of no instruction kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-component-vols` | Target/X64/Obj | component: the object's table dropped | OpenVolTests `component_vols` | not measured |
 | `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |

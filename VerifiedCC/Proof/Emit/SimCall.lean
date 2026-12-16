@@ -237,7 +237,7 @@ theorem OSteps.instrF {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {
     have := WpF.out hw ho
     match o, this with
     | .next s', _ => exact ⟨_, .exec hni hsz (hk.noVol.ordinary s) ho⟩
-    | .fault f, h' => exact ⟨_, .guard hni hsz (hk.noVol.noTouch s) ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
+    | .fault f, h' => exact ⟨_, .guard hni hsz (hk.noVol.faultOk s) ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
 variable {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}

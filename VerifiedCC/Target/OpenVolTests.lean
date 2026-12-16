@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.OpenTests
+import VerifiedCC.Target.LinkTests
 import VerifiedCCSpec.Target.X64.Obj
 
 /-!
@@ -21,11 +22,15 @@ volatile, part (b)*).
 * `touches_bytes`: an access touches a range when they share a byte;
 * `unlisted_touch_no_step`: an instruction outside the table that
   accesses a volatile range, on some outcome, has no step at all;
-* `tagged_fault_after_access_no_step`, `refused_access_faults`: a fault
-  after a volatile access has no step; a refused access faults;
+* `tagged_fault_after_access_no_step`, `tagged_fault_after_any_access_no_step`,
+  `refused_access_faults`: a fault after a volatile access, or after any
+  access of an instruction of the table, has no step; a refused access
+  faults;
 * `loadLE_bytes`, `loadLE_unmapped`, `vol_write_event_bytes`: the value
   of an access is its bytes little-endian;
-* `own_vols`: a component's entries at symbols' labels are dropped;
+* `own_vols`, `linked_vol_table`: a component's entries at symbols'
+  labels and at labels of no instruction of its own are dropped, and a
+  concrete link's table tags the instruction at its label;
 * `table_no_silent_step`: an instruction of the table never steps
   silently to a running state;
 * `vol_needs_entry`: a volatile event needs an entry of the table, an
@@ -90,10 +95,10 @@ theorem unlisted_touch_no_step (I : Image) (s : MachineState) (ctl : List Ctl) (
   cases hs with
   | exec _ _ hord => exact hord.2 _ _ ho a ha ht
   | vol _ _ hk => rw [hv] at hk; cases hk
-  | guard _ _ hu => exact hu _ _ ho a ha ht
-  | trap _ _ hu => exact hu _ _ ho a ha ht
-  | hwFault _ _ hu => exact hu _ _ ho a ha ht
-  | unimpl _ _ hu => exact hu _ _ ho a ha ht
+  | guard _ _ hu => exact hu.1 _ _ ho a ha ht
+  | trap _ _ hu => exact hu.1 _ _ ho a ha ht
+  | hwFault _ _ hu => exact hu.1 _ _ ho a ha ht
+  | unimpl _ _ hu => exact hu.1 _ _ ho a ha ht
   | extCall h1 _ h3 => exact hni (Or.inl ⟨_, _, h1, h3⟩)
   | retOut h1 => exact hni (Or.inr ⟨_, _, _, _, rfl, h1⟩)
 
@@ -112,10 +117,35 @@ theorem tagged_fault_after_access_no_step (I : Image) (s : MachineState) (ctl : 
   cases hs with
   | exec _ _ hord => rw [hord.1] at hk; cases hk
   | vol _ _ _ ho' => cases (hout _ _ ho').1
-  | guard _ _ hu => exact hu _ _ ho a (List.mem_singleton_self _) ht
-  | trap _ _ hu => exact hu _ _ ho a (List.mem_singleton_self _) ht
-  | hwFault _ _ hu => exact hu _ _ ho a (List.mem_singleton_self _) ht
-  | unimpl _ _ hu => exact hu _ _ ho a (List.mem_singleton_self _) ht
+  | guard _ _ hu => exact hu.1 _ _ ho a (List.mem_singleton_self _) ht
+  | trap _ _ hu => exact hu.1 _ _ ho a (List.mem_singleton_self _) ht
+  | hwFault _ _ hu => exact hu.1 _ _ ho a (List.mem_singleton_self _) ht
+  | unimpl _ _ hu => exact hu.1 _ _ ho a (List.mem_singleton_self _) ht
+  | extCall h1 _ h3 => exact hni (Or.inl ⟨_, _, h1, h3⟩)
+  | retOut h1 => exact hni (Or.inr ⟨_, _, _, _, rfl, h1⟩)
+
+/-- **A fault after a tagged access, to no range** (Codex's second review
+of PR #142): at an address of the table, an instruction whose outcome is
+a fault after any granted access (its volatile access to an automatic
+object, which has no range, then a stack-guard fault) has no step. -/
+theorem tagged_fault_after_any_access_no_step (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap)
+    (k : Link.VolAcc) (hk : I.vol s.pc = some k) (hni : ¬ Intercepted I ctl s.pc) {f} {a : DataAccess}
+    (hout : ∀ o accs, OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) o accs →
+      o = .fault f ∧ accs = [a])
+    (ho : OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) [a]) :
+    ∀ l t, ¬ Step I (.run s ctl h) l t := by
+  have hno : ∀ hu : FaultOk I s, False := fun hu => by
+    rcases hu.2 with hv | hz
+    · rw [hv] at hk; cases hk
+    · cases hz _ _ ho
+  intro l t hs
+  cases hs with
+  | exec _ _ hord => rw [hord.1] at hk; cases hk
+  | vol _ _ _ ho' => cases (hout _ _ ho').1
+  | guard _ _ hu => exact hno hu
+  | trap _ _ hu => exact hno hu
+  | hwFault _ _ hu => exact hno hu
+  | unimpl _ _ hu => exact hno hu
   | extCall h1 _ h3 => exact hni (Or.inl ⟨_, _, h1, h3⟩)
   | retOut h1 => exact hni (Or.inr ⟨_, _, _, _, rfl, h1⟩)
 
@@ -127,7 +157,7 @@ theorem refused_access_faults (I : Image) (s : MachineState) (ctl : List Ctl) (h
     (ho : Out (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f))
     (hg : ¬ (X64.GuardFault I.base s.data.dmem f ∧ X64.StackFaultAt I.base s.pc s.data.regs f))
     (hne : f ≠ .invalidOpcode) : Step I (.run s ctl h) none (.failHw s f) :=
-  .hwFault hni hf (fun o accs hoa a ha => by rw [hnone o accs hoa] at ha; cases ha) ho hg hne
+  .hwFault hni hf ⟨(fun o accs hoa a ha => by rw [hnone o accs hoa] at ha; cases ha), Or.inr hnone⟩ ho hg hne
 
 /-- The value of a volatile access: the bytes little-endian, `none` if
 one is unmapped. -/
@@ -241,13 +271,18 @@ theorem image_vol (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (pc : I
   simp [image, hL, ha]
 
 /-- The open process's volatile ranges: an object of the interface at its
-label's address, with its size, or, without one, its symbol's. -/
-theorem image_volRanges (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (a b : Int64)
-    (hF : F.vols = [("x", some 4), ("y", none)]) (hsy : L.symbols = [{ name := "y", func := false, size := 12 }])
-    (hx : (L.toImage st).addr "x" = some a) (hy : (L.toImage st).addr "y" = some b) :
+label's address, with its size, or, without one, its symbol's; a symbol
+of size zero, which no object has, gives a range to the end of the
+address space (Codex's second review of PR #142). -/
+theorem image_volRanges (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (a b c : Int64)
+    (hF : F.vols = [("x", some 4), ("y", none), ("z", none)])
+    (hsy : L.symbols = [{ name := "y", func := false, size := 12 }, { name := "z", func := false, size := 0 }])
+    (hx : (L.toImage st).addr "x" = some a) (hy : (L.toImage st).addr "y" = some b)
+    (hz : (L.toImage st).addr "z" = some c) :
     (image L st F).volRanges =
-      [(a.toBitVec.toNat, a.toBitVec.toNat + 4), (b.toBitVec.toNat, b.toBitVec.toNat + 12)] := by
-  simp [image, volRangesOf, hF, hx, hy, symSize, hsy]
+      [(a.toBitVec.toNat, a.toBitVec.toNat + 4), (b.toBitVec.toNat, b.toBitVec.toNat + 12),
+        (c.toBitVec.toNat, UInt64.size)] := by
+  simp [image, volRangesOf, hF, hx, hy, hz, symSize, hsy]
 
 /-- The link's table is our components' (a foreign component's entries
 are ignored). -/
@@ -262,16 +297,64 @@ theorem link_vols_ours (cs : List Link.Component) (envRet : Label) (L : Link.Lin
   unfold Link.link at h
   rw [key _ _ _ h]
 
-/-- A component's own entries (Codex's first review of PR #142): at the
-local label `.Lv`, not at the label of the symbol `f`, which resolution
-erases when `f` is preempted, nor at `g`, no label of the component. -/
+/-- A component's own entries (Codex's first and second reviews of PR
+#142): at the local label `.Lv` of an instruction, not at the label of the
+symbol `f`, which resolution erases when `f` is preempted, nor at `g`, no
+label of the component, nor at `.Ld`, a label of data, nor at `.Lend`, the
+end of the piece (the address of whatever follows it). -/
+def ovPiece : Link.Piece where
+  foreign := false
+  kind := .text
+  base := 0
+  dirs := [⟨.label "f", 0⟩, ⟨.instr LinkTests.retI, 1⟩, ⟨.label ".Lv", 0⟩, ⟨.instr LinkTests.retI, 1⟩,
+    ⟨.label ".Ld", 0⟩, ⟨.byteArray ⟨#[0x90]⟩, 1⟩, ⟨.label ".Lend", 0⟩]
+
 def ovComp : Link.Component :=
   { foreign := false,
-    pieces := [{ foreign := false, kind := .text, base := 0, dirs := [⟨.label "f", 0⟩, ⟨.label ".Lv", 0⟩] }],
+    pieces := [ovPiece],
     defs := [{ name := "f" }],
-    vols := [("f", ⟨true, 4⟩), (".Lv", ⟨false, 4⟩), ("g", ⟨true, 1⟩)] }
+    vols := [("f", ⟨true, 4⟩), (".Lv", ⟨false, 4⟩), ("g", ⟨true, 1⟩), (".Ld", ⟨true, 1⟩), (".Lend", ⟨true, 8⟩)] }
 
 theorem own_vols : ovComp.ownVols = [(".Lv", ⟨false, 4⟩)] := by decide +kernel
+
+/-- **The table of a concrete link** (Codex's second review of PR #142):
+LinkTests' unit with the load of `counter` at `0x401005` tagged `.Lv0`, a
+read of eight bytes, beside entries at the symbol `main` and at the end
+of its code, `.Lend`. The link keeps the load's entry only, at
+`0x401005`, so the open process lists the load and no other address
+(neither the call at `main` nor the address after the code). -/
+def volText : Link.Piece where
+  foreign := false
+  kind := .text
+  base := 0x401000
+  dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.label ".Lv0", 0⟩, ⟨.instr LinkTests.loadI, 7⟩,
+    ⟨.instr LinkTests.retI, 1⟩, ⟨.label ".Lend", 0⟩]
+
+def volUnitA : Link.Component :=
+  { LinkTests.unitA with
+    pieces := volText :: LinkTests.unitA.pieces.tail,
+    vols := [(".Lv0", ⟨false, 8⟩), ("main", ⟨false, 1⟩), (".Lend", ⟨true, 8⟩)] }
+
+def volLink : Except (List Link.LinkError) Link.Linked := Link.link [volUnitA, LinkTests.libc] LinkTests.envRetL
+
+theorem vol_link_facts :
+    (match volLink with
+      | .ok L => L.vols == [(".Lv0", ⟨false, 8⟩)] && L.addr ".Lv0" == some (Int64.ofNat 0x401005)
+      | .error _ => false) = true := by
+  decide +kernel
+
+theorem linked_vol_table (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (hL : volLink = .ok L) :
+    (image L st F).vol (Int64.ofNat 0x401005) = some ⟨false, 8⟩ ∧
+      ∀ pc, pc ≠ Int64.ofNat 0x401005 → (image L st F).vol pc = none := by
+  have h := vol_link_facts
+  rw [hL] at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨hv, ha⟩ := h
+  have ha' : (L.toImage st).addr ".Lv0" = some (Int64.ofNat 0x401005) := by
+    rw [X64.Image.addr]; exact (L.addr_eq _).trans ha
+  refine ⟨by simp [image, hv, ha'], fun pc hpc => ?_⟩
+  simp [image, hv, ha']
+  exact Ne.symm hpc
 
 /-- A compiled unit's component carries its table. -/
 theorem component_vols (o : VerifiedCC.Backend.X64.Object) (bases : List Nat) : (o.component bases).vols = o.vols := rfl
@@ -286,22 +369,30 @@ def gv (n : String) (t : QualType) (l : Linkage) (st : DefStatus) : GlobalVar :=
 
 /-- Unit `t0` defines `volatile int r;`, `static volatile int a[2];` and
 `int plain;`, and declares, without defining them, a `volatile int unused`,
-which no unit uses, and a `volatile int ext[]`, whose address the
-definition `int *p = ext;` takes. -/
+which no unit uses, and `volatile int ext[]` and `volatile int ext2[]`,
+whose addresses the definitions `volatile int *p = ext;` and
+`volatile int *p2 = ext2;` take; unit `t1` declares `volatile int
+ext[3]`, which completes `ext`, and does not use it. -/
 def volUnits : C.Linked :=
   { target := Target.x86_64_linux,
     units := [{ prog #[] with globals := #[gv "r" volIntTy .external .tentative, gv "a" volArrTy .internal .tentative,
       gv "plain" intTy .external .tentative, gv "unused" volIntTy .external .declaration,
       gv "ext" (.mk (.array volIntTy .incomplete) {} none) .external .declaration,
       { gv "p" (.mk (.pointer volIntTy) {} none) .external .definition with
-        init := some { typed := .zero, flat := #[.addr "ext" 0] } }] }] }
+        init := some { typed := .zero, flat := #[.addr "ext" 0] } },
+      gv "ext2" (.mk (.array volIntTy .incomplete) {} none) .external .declaration,
+      { gv "p2" (.mk (.pointer volIntTy) {} none) .external .definition with
+        init := some { typed := .zero, flat := #[.addr "ext2" 0] } }] },
+      { prog #[] with globals := #[gv "ext" (.mk (.array volIntTy (.fixed 3)) {} none) .external .declaration] }] }
 
 /-- The volatile objects of the interface: `r` at its name, the array `a`
 (of volatile elements) at its unit-qualified label, the used declaration
-`ext` of unknown size (its range takes its symbol's size, `image_volRanges`),
-and neither the ordinary `plain` nor the unused declaration. -/
+`ext` at the size `t1`'s declaration completes it to, the used `ext2`,
+of unknown size (its range takes its symbol's size, `image_volRanges`),
+and neither the ordinary `plain` nor the unused declarations. -/
 theorem iface_vols :
-    (ifaceOf volUnits ["t0"]).vols = [("r", some 4), ("t0.a", some 8), ("ext", none)] := by
+    (ifaceOf volUnits ["t0", "t1"]).vols =
+      [("r", some 4), ("t0.a", some 8), ("ext", some 12), ("ext2", none)] := by
   decide +kernel
 
 end VerifiedCC.Target.OpenVolTests

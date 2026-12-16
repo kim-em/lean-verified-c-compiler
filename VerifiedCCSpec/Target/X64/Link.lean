@@ -185,16 +185,27 @@ def mentions (c : Component) : List Label :=
 /-- The names `c` refers to and does not define: its undefined symbols. -/
 def refs (c : Component) : List Label := c.mentions.filter (· ∉ c.labels)
 
+/-- The labels of `c`'s pieces each directly followed by an instruction
+of the same piece. -/
+def instrLabels (c : Component) : List Label :=
+  c.pieces.flatMap fun p => (p.dirs.zip p.dirs.tail).filterMap fun (d, e) =>
+    match d.directive, e.directive with
+    | .label l, .instr _ => some l
+    | _, _ => none
+
 /-- The entries of `c`'s table that stay at their instruction through
-resolution: those at a label of `c` that is no symbol `c` defines. A
-symbol's label is erased when its definition is preempted (`erase`), and
-the name would then resolve to the winner's address (Codex's first
-review of PR #142); any other label of the link is distinct
+resolution: those at a label of `c` directly followed by an instruction
+of the same piece (`instrLabels`: a label at the end of a piece would be
+the address of whatever follows, another component's instruction say;
+Codex's second review of PR #142) that is no symbol `c` defines (a
+symbol's label is erased when its definition is preempted, `erase`, and
+the name would then resolve to the winner's address; Codex's first
+review). Any other label of the link is distinct
 (`LinkError.duplicateLabel`). The other entries are dropped, so their
 instructions are no volatile accesses, and one of theirs that touches a
 volatile range has no step. -/
 def ownVols (c : Component) : List (Label × VolAcc) :=
-  c.vols.filter fun e => c.labels.contains e.1 && !c.defs.any (·.name == e.1)
+  c.vols.filter fun e => c.instrLabels.contains e.1 && !c.defs.any (·.name == e.1)
 
 end Component
 

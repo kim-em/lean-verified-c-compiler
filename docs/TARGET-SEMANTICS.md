@@ -1076,10 +1076,13 @@ a volatile access, a label of the unit at the instruction (a zero-size
 label just before it) with the access's kind (write or read) and width
 in bytes. The link keeps our components' entries, in link order, and
 ignores a foreign component's. Of a component's entries it keeps those
-at a label of the component that is no symbol the component defines
-(`ownVols`): a symbol's label is erased when its definition is preempted,
-and the name then resolves to the winner, so an entry there would mark
-another instruction; every other label of the link is distinct. A dropped
+at a label of the component directly followed by an instruction of the
+same piece (`instrLabels`: a label at the end of a piece is the address
+of whatever follows it, another component's instruction say) that is no
+symbol the component defines (`ownVols`): a symbol's label is erased when
+its definition is preempted, and the name then resolves to the winner, so
+an entry there would mark another instruction; every other label of the
+link is distinct. A dropped
 entry's instruction is no volatile access, and one of its accesses to a
 volatile range has no step (below). The open process's table maps an
 address to the entry whose label the layout puts there (`image`: the
@@ -1099,10 +1102,15 @@ volatile-qualified type or an array of volatile elements; members of a
 structure or union are not looked at, as in the C semantics, and the
 slice has no volatile member) that a unit defines, or declares and uses,
 at their labels (the symbol for external linkage, `localLabel` of the
-unit's tag otherwise), with their sizes (`C.objSize`). The open process's
-volatile ranges are their extents at their labels' addresses; an array
-of unknown length takes its symbol's size in the symbol table. These are
-taken from the source and the link, not from the compiler.
+unit's tag otherwise), with their sizes (`C.objSize`; an array of unknown
+length takes the size a complete declaration of the same object in any
+unit gives it, `completeSize`). The open process's volatile ranges are
+their extents at their labels' addresses; an array of unknown length
+that no declaration completes takes its symbol's size in the symbol
+table, and if that is zero (no object is: the C semantics gives it a
+positive size the environment chooses) its range runs to the end of the
+address space. These are taken from the source and the link, not from
+the compiler.
 
 **The steps.**
 
@@ -1121,12 +1129,15 @@ taken from the source and the link, not from the compiler.
   outcome of the instruction (`OutA`, every choice) accesses a byte of a
   volatile range (`NoVolTouch`; an access and a range touch when they
   share a byte, so an empty range touches nothing).
-- **guard, trap, hwFault, unimpl** ask `NoVolTouch`, in the table or
-  not: a fault after a granted access is still after the access, so an
+- **guard, trap, hwFault, unimpl** ask `FaultOk`: `NoVolTouch`, in the
+  table or not, and for an instruction of the table no access at all. A
+  fault after a granted access is still after the access, so an
   instruction whose outcome is a fault after an access to a volatile
   range (a `push` from volatile storage that then hits the stack guard,
-  say) has no step. An instruction of the table whose access is refused
-  faults (a refused access is not made, and `OutA` does not list it).
+  say), or one of the table whose outcome is a fault after any access
+  (its volatile access to an automatic object, which has no range), has
+  no step. An instruction of the table whose access is refused faults
+  silently (a refused access is not made, and `OutA` does not list it).
 
 So every access to the bytes of an object with a volatile part is made by
 an instruction of the table, and is its event; an instruction outside
@@ -1134,7 +1145,9 @@ the table that would access them, on any of its outcomes, and one of the
 table whose access is followed by a fault, has no step,
 so a compiled program making an unlisted access to volatile storage has
 no behaviour the refinement theorem allows (it would not be stuck at the
-source). An instruction of the table is never a silent step.
+source). An instruction of the table never steps silently to a running
+state; it faults silently only when its access is refused, before it is
+made.
 
 Until volatile part (c) the compiler lists no access (`emit_vols`) and
 lowers no object with a volatile part (`Lower.global`; the intake's

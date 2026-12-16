@@ -97,7 +97,7 @@ theorem OSteps.instr {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {s
     match o, this with
     | .next s', _ => exact ⟨_, .exec hni hsz (hk.noVol.ordinary s) ho⟩
     | .fault f, h' =>
-      exact ⟨_, .guard hni hsz (hk.noVol.noTouch s) ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
+      exact ⟨_, .guard hni hsz (hk.noVol.faultOk s) ho (hF f (h'.2.1 f rfl)).1 ((hst (hF f (h'.2.1 f rfl)).2).fault _ _)⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
 section Ev
@@ -562,7 +562,7 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
   have hsz : Fetch E.I.base s.pc := hpc' ▸ fetch_at hP.good hk.at_
   have hsrc : Plus E.src (.run a [] .trap stk m) [] .trapped := by
     simpa using Plus.step (L := E.src) (l := none) (show E.src.step _ none _ from Mx.Step.trap) (Star.refl _)
-  refine .inr ⟨1, fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨none, _, Open.Step.trap hni hsz (hP.noVol.noTouch s) hO⟩,
+  refine .inr ⟨1, fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨none, _, Open.Step.trap hni hsz (hP.noVol.faultOk s) hO⟩,
     fun l t' hst => ?_⟩
   change Open.Step E.I _ _ _ at hst
   cases hst with
