@@ -78,7 +78,7 @@
 set -euo pipefail
 unset CDPATH   # `cd` would print the directory it found through CDPATH
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd -P "$(dirname "$0")/.." && pwd -P)   # physically, as the filesystem resolves `link/..`
 corpus=$root
 cc="$root/.lake/build/bin/lean-cc"
 reps=3
@@ -423,6 +423,12 @@ while IFS= read -r f; do
     fi
     if [ -e "$work/timedout" ]; then
       fail "lean-cc timed out (--timeout $timeout)"; tail -n 20 "$work/err" >> "$work/failures"; break
+    fi
+    # The runner's completion record (its wall time): without it the exit
+    # status is the runner's, not the compiler's, whatever the compiler
+    # printed, so no rejection is read from it.
+    if ! grep -Eqx '[0-9]+' "$work/ns"; then
+      fail "the runner did not complete (exit $rc)"; tail -n 20 "$work/err" >> "$work/failures"; break
     fi
     # The driver's own line, naming the report path this script chose.
     if grep -Fq "lean-cc: $rep: the time report is not written: " "$work/err"; then

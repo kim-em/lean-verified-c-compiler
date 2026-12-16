@@ -481,8 +481,11 @@ Pinning the corpus does not pin the host headers that `lean-cc` reads.
 They depend on the host's GCC and on the include environment
 (`CPATH`, `C_INCLUDE_PATH`), and a different header can turn a row
 from `ok` to `rejected`. So a comparison reruns **both** compilers, the
-base's and the PR's, on the same host in the same environment, and
-compares those two runs. This table is the reference for the series'
+base's and the PR's, on the same host in the same environment, from
+**one directory** with the same script and corpus, changing only
+`--cc`, and compares those two runs. Identical values of a relative
+path are not enough: run from two worktrees, `CPATH=include` names two
+different directories. This table is the reference for the series'
 host, not a substitute for the base run elsewhere. Relative entries of
 `PATH`, `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH` and `LIBRARY_PATH`,
 and a relative `GCC_EXEC_PREFIX`, are taken from where the script is

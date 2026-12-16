@@ -475,6 +475,16 @@ if [ -x "$cc" ]; then
   mkdir -p "$rc_/tools"; rm -f "$rc_/as.used"
   printf '#!/usr/bin/env bash\ntouch %q\nexec %q "$@"\n' "$rc_/as.used" "$(command -v as)" > "$rc_/tools/as"; chmod +x "$rc_/tools/as"
   rc=0; COMPILER_PATH="$rel/codegen-real/tools" CPATH="$rel/codegen-real/inc:$rel/codegen-real/lnk/.." LDEMULATION=elf_i386 bash scripts/codegen-baseline.sh --corpus "$rc_" --seeds 0 --reps 1 --out "$rc_/t.tsv" 2> "$rc_/err" || rc=$?
+  # The script run as D/link/../scripts/codegen-baseline.sh, link pointing
+  # at this checkout's scripts/ and D holding an empty scripts/ of its
+  # own: the filesystem resolves link/.. to this checkout, so the default
+  # compiler is this checkout's; a lexical `cd` would pick D, which has none.
+  pd=$t/codegen-phys; mkdir -p "$pd/scripts" "$pd/c/tests"; ln -sfn "$root/scripts" "$pd/link"
+  echo 'int main(void) { return 0; }' > "$pd/c/tests/m.c"
+  rcp=0; bash "$pd/link/../scripts/codegen-baseline.sh" --corpus "$pd/c" --seeds 0 --reps 1 --out "$pd/t.tsv" 2> "$pd/err" || rcp=$?
+  [ $rcp -eq 0 ] && grep -q $'^tests/m.c\tok' "$pd/t.tsv" \
+    && pass "codegen-baseline: run through a link and .., its checkout is the physical one" \
+    || fail "codegen-baseline through a link and .. (rc=$rcp): $(tail -n 2 "$pd/err")"
   # An empty CPATH names no directory: a header in the launch directory
   # is not found through it.
   rc2=$t/codegen-real2; mkdir -p "$rc2/tests" "$rc2/launch"
@@ -767,6 +777,24 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && has 'the time report is not written: permission denied' < "$cb/norep.err" \
     && pass "codegen-baseline: a missing time report fails the row and keeps the driver's reason" \
     || fail "codegen-baseline lost the driver's reason for a missing time report (rc=$rc)"
+  # A runner that fails after the compiler printed a rejection (its
+  # completion record missing) fails the row: the exit status is the
+  # runner's. A python3 on PATH that runs run.py, discards its record and
+  # exits 1; every other python3 call passes through.
+  mkdir -p "$cb/badrunner"
+  printf '#!/usr/bin/env bash\ncase "${2-}" in */run.py) %q "$@" > /dev/null; exit 1 ;; esac\nexec %q "$@"\n' "$(command -v python3)" "$(command -v python3)" > "$cb/badrunner/python3"
+  chmod +x "$cb/badrunner/python3"
+  rc=0; PATH="$cb/badrunner:$PATH" cbrun reject --seeds 0 --reps 1 --out "$cb/badrunner.tsv" 2> "$cb/badrunner.err" || rc=$?
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/badrunner.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'the runner did not complete' < "$cb/badrunner.err" \
+    && pass "codegen-baseline: a runner failure after a rejection is a failure" \
+    || fail "codegen-baseline took a runner failure for a rejection (rc=$rc)"
+  # A data-only unit compiles: its row is ok with 0 bytes of .text.
+  printf '\t.data\nd:\t.byte 1\n' > "$cb/data.s"; as -o "$cb/data.o" "$cb/data.s"
+  stub dataonly "cp '$cb/data.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun dataonly --seeds 0 --reps 1 --out "$cb/data.tsv" 2> /dev/null || rc=$?
+  [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/data.tsv" | cut -f2,3 | sort -u)" = "$(printf 'ok\t0')" ] \
+    && pass "codegen-baseline: a data-only unit is ok with 0 bytes of .text" \
+    || fail "codegen-baseline with a data-only unit (rc=$rc): $(tr '\n' ' ' < "$cb/data.tsv")"
   # A compiler that hangs on one source (the first, tests/a.c) is killed,
   # with its process group, and the run goes on to the next.
   rm -f "$cb/hang.pid"
@@ -821,13 +849,18 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # Interrupted like Ctrl-C (SIGINT to the run's process group) while a
   # compilation runs: the compiler, in a group of its own, is killed too.
   stub sleeper "echo \$\$ > '$cb/sleeper.pid'; exec sleep 60"
+  # One file, so that the one compiler tracked is the only one started.
+  mkdir -p "$cb/one/tests"; echo 'int main(void) { return 0; }' > "$cb/one/tests/a.c"
   for mode in group script; do
     rm -f "$cb/sleeper.pid"
-    rc=0; python3 -I - "$root" "$cb/cc-sleeper" "$rel/codegen/corpus" "$cb/sleeper.pid" "$cb/int.tsv" "$mode" <<'PY' || rc=$?
+    rc=0; python3 -I - "$root" "$cb/cc-sleeper" "$rel/codegen/one" "$cb/sleeper.pid" "$cb/int.tsv" "$mode" <<'PY' || rc=$?
 import os, signal, subprocess, sys, time
 root, cc, corpus, pidf, out, mode = sys.argv[1:]
+# SIGINT reset to its default for bash: a suite started in the background
+# by a non-interactive shell would otherwise pass it on ignored.
 s = subprocess.Popen(["bash", "scripts/codegen-baseline.sh", "--cc", cc, "--corpus", corpus, "--seeds", "0",
                       "--reps", "1", "--out", out], cwd=root, start_new_session=True,
+                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 deadline = time.monotonic() + 20
 while not (os.path.exists(pidf) and open(pidf).read().strip()):
