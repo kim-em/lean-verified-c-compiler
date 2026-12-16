@@ -1510,7 +1510,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `lit_goto_same_object`). The example of p15 as written parses to that
   shape (`frontend_lit_p15_example`), and `lit_p15_struct` runs its
   literal twice. The whole program is not run, because the semantics has
-  no executable stepper. At file
+  no executable stepper. That is a known gap, to be closed by a test of
+  the full example, through its final `return`, in the pull request that
+  adds the stepper. At file
   scope the frontend makes the literal a global with no linkage and a
   static initialiser (`frontend_lit_file_scope`). The startup memory
   initialises it like any other object of static storage duration
@@ -1574,7 +1576,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   store assigns a temporary that the later ones read, could have a later
   store read the temporary before it is assigned, so the intake refuses
   that temporary, as for a declared object (`slice.range`;
-  `frontend_lit_range_temp`).
+  `frontend_lit_range_temp`). A range whose value has no side effects is
+  a separate read per element. A sibling initialiser with a side effect
+  can then fall between two of those reads (`(int[3]){[0 ... 1] = i, [2]
+  = ++i}`), which GCC's single evaluation excludes. That is an extra
+  result, not undefined behaviour, and it is the same imprecision as for
+  declared objects (*Known imprecisions*).
 * **String steps** (6.5.2.5p6, 6.7.9p14). A character or wide array
   initialised by a string literal, `((char[4]){"ab"})[1]`, is the
   frontend's `.string` step. As `Step.initString` does for a declared
@@ -1654,6 +1661,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
     off its alignment; `lit_packed_stuck`): it is never picked, since
     `Mem.Initialise` could not make it, and these are outside the
     domain.
+  * A literal of a structure or union type with a member, at any depth,
+    that may be misplaced for its type's alignment (`MisalignedPart`: a
+    packed structure or union, or a member with its own `packed`
+    attribute). It has no start (`Red.litStartAgg`;
+    `lit_packed_union_stuck`). For `union __attribute__((packed)) U {
+    char c; int i; }`, `((union U){.c = 1}).i` is defined in GNU C, but
+    the later `int` load cannot be aligned in every placement. The
+    per-step checks below then hold for any literal that starts; they are
+    kept as a second line.
   * A zero step or a string step to such a misaligned member
     (`Red.litZero` and `Red.litString` require the subobject aligned for
     its type, `objAlign`; `lit_packed_zero_stuck`, and
@@ -1684,7 +1700,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `stmt_expr_alloc_ub`). Its statements run in the same activation, and
   the enclosing full expression waits in the continuation
   `Cont.stmtExpr bs value body e c k` with a hole for the value, as it
-  waits for a call (`stmt_expr_enters`).
+  waits for a call (`stmt_expr_enters`). An object of the statement
+  expression gets a new block, bound in the activation its body runs in,
+  and that block ends when the value fills the hole (`stmt_expr_local`).
 * **Sequencing.** *Model choice*, from GCC's documentation ("as with a
   function call, the evaluation of a statement expression is not
   interleaved with the evaluation of other parts of the containing
@@ -1749,10 +1767,14 @@ the intake and the semantics. Strict C17 rejects it at file scope
   body's `seek` does not look into expressions, and the frontend gives
   every label a unique name (6.8.1p3), so a label is found by one of
   the two only (`frontend_stmt_expr_label_inside`). A backward `goto`
-  inside a statement expression over the initialisation of a structure,
-  union or array in a block it stays in reruns that initialisation on the
-  same object, with `Step.initAgg`'s pre-zeroing, as in a function body
-  (*`switch`, labels and `goto`*, issue #78: `slice.goto-reinit`). So
+  inside a statement expression over the initialisation of an object in
+  a block it stays in reruns that initialisation on the same object, as
+  in a function body (*`switch`, labels and `goto`*, issue #78:
+  `slice.goto-reinit`). A structure or union (or an array of them) is
+  zeroed first by `Step.initAgg`. A scalar or an array of scalars takes
+  `Step.initS` and keeps its old bytes until the steps write them, so an
+  initialiser that reads an element not yet written sees the earlier
+  value, not zero. So
   when the intake accepts statement expressions, `slice.goto-reinit` must
   cover jumps inside them (`Step.gotoInS`) too.
 * **Jumping in** (GCC: not permitted), by `goto` or by a `switch`'s
@@ -3483,6 +3505,11 @@ checked for compatibility (*Type compatibility*).
   rejects any `__range.N` temporary, `slice.range`); a later slice can
   sequence the assigning store before the stores that read it. A range
   whose value has no side effects is a store per element, in the slice.
+  Each store reads the value again, so a sibling initialiser with a side
+  effect can come between two of them (`{[0 ... 1] = i, [2] = ++i}` may
+  give `{0, 1, 1}`, which GCC's single evaluation excludes). That is an
+  extra permitted result, not undefined behaviour. The same later slice can keep a
+  range's stores together.
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 

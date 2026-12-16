@@ -80,6 +80,24 @@ inductive ConstPart (cs : Array Composite) : QualType → Prop
   | elem {e n q w} : ConstPart cs e → ConstPart cs (.mk (.array e n) q w)
   | member {c q w i mb} : memberOf cs c i = some mb → ConstPart cs mb.type → ConstPart cs (.mk (.composite c) q w)
 
+/-- The object type `t` has a member, at any depth, that may be misplaced
+for its type's alignment: a member (not a bit-field) whose offset, or
+whose structure or union's alignment, its type's alignment (`objAlign`)
+does not divide, as in a `packed` structure or union, or for a member
+with its own `packed` attribute. An access to such a member need not be
+aligned in every placement, which `Mem.Load` and `Mem.Store` require, so
+a compound literal of a type with one is outside the domain
+(`Red.litStartAgg`): stuck, where a later access to the member would
+otherwise be undefined although GNU C defines it. -/
+inductive MisalignedPart (T : Target) (cs : Array Composite) : QualType → Prop
+  | here {c q w} {d : Composite} {i : Nat} {mb : Member} {al : Nat} : cs[c]? = some d → d.members[i]? = some mb →
+      mb.bitField = none →
+      objAlign T cs mb.type.ty = some al → (mb.offset % al ≠ 0 ∨ d.align % al ≠ 0) →
+      MisalignedPart T cs (.mk (.composite c) q w)
+  | elem {e n q w} : MisalignedPart T cs e → MisalignedPart T cs (.mk (.array e n) q w)
+  | member {c q w i mb} : memberOf cs c i = some mb → MisalignedPart T cs mb.type →
+      MisalignedPart T cs (.mk (.composite c) q w)
+
 /-- Whether byte `j` of an object of type `ty` is in the subobject of one
 of the initialisation steps `steps` (a store, a zero step, or a string
 step, which writes its whole array). The other bytes are padding, or

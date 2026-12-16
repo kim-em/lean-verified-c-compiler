@@ -599,13 +599,17 @@ format has no rule). -/
   `const` member at any depth that is not itself `const` (`ConstPart`:
   its block is writable, `localKind`, so a store to that member through a
   cast pointer would not be undefined as 6.7.3p6 makes it; a refusal),
-  nor one evaluated again with more than one step (as `Red.litStart`). -/
+  nor one evaluated again with more than one step (as `Red.litStart`),
+  nor one with a member that may be misplaced for its type's alignment
+  (`MisalignedPart`: a packed structure or union; a later access to the
+  member, initialised or not, could not be made). -/
   | litStartAgg {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       holdsComp lv.type.ty = true → ¬ VolPart (X.L.comps X.act.unit) lv.type →
       (constObj lv.type = true ∨ ¬ ConstPart (X.L.comps X.act.unit) lv.type) →
       objSize X.L.target (X.L.comps X.act.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive →
       n ≤ blk.size →
       ((∀ j < n, blk.contents j = .undef) ∨ oneStep X.L.target (X.L.comps X.act.unit) lv.type n steps.toList = true) →
+      ¬ MisalignedPart X.L.target (X.L.comps X.act.unit) lv.type →
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m (.op (.compoundLit x steps) ty [.val .void []])
         (m.update b (Mem.setBytes blk 0 ((List.range n).map fun j =>
           if stepsCover X.L.target (X.L.comps X.act.unit) lv.type steps.toList j then blk.contents j else .int 0)))

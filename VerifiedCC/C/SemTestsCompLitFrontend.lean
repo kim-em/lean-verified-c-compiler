@@ -199,7 +199,8 @@ the label `again` (so the backward `goto` keeps its object), and is a
 single store of the post-increment `j++` into member `i`: the shape
 `SemTestsCompLit.lit_p15_struct` runs twice, the second time over the
 initialised object (`oneStep`). The whole program is not run: that needs
-an executable stepper for the semantics. -/
+an executable stepper for the semantics, and the pull request that adds
+one is to test the example through its final `return` (a known gap). -/
 theorem frontend_lit_p15_example : True := by
   run_tac do
     let src := "struct s { int i; };\nint f(void) {\n  struct s *p = 0, *q;\n  int j = 0;\nagain:\n  q = p, p = &((struct s){ j++ });\n  if (j < 2) goto again;\n  return p == q && q->i == 1;\n}"

@@ -57,9 +57,10 @@ Compound literals:
   writes, byte by byte, conflict with an unsequenced read of a member or
   an element through a pointer to the literal's earlier instance);
 * `lit_volatile_member_stuck`, `lit_packed_stuck`, `lit_packed_zero_stuck`,
-  `lit_packed_wstring_stuck` (a volatile member at any depth, a
-  misaligned packed member, stored, zeroed or initialised from a wide
-  string: outside the domain);
+  `lit_packed_wstring_stuck`, `lit_packed_union_stuck` (a volatile
+  member at any depth, a misaligned packed member, stored, zeroed or
+  initialised from a wide string, or not initialised at all: outside the
+  domain);
 * `lit_no_access_stuck` (a store with no access: outside the domain);
 * `lit_void_store_ub` (a value that cannot be stored is undefined),
   `lit_volatile_stuck` (a volatile subobject is outside the domain:
@@ -68,6 +69,8 @@ Compound literals:
 Statement expressions:
 
 * `stmt_expr_enters` (the enclosing expression waits with a hole),
+  `stmt_expr_local` (an object gets a new block, bound for the body and
+  ended with the value),
   `stmt_expr_value` (the value fills it after the objects end, without
   its footprint), `stmt_expr_no_leak` (`i++ + ({ +i; })` is defined),
   `stmt_expr_lvalue`, `stmt_expr_lvalue_resolved` (the object as
@@ -468,10 +471,19 @@ def pkwComp : Composite :=
       { name := some "y", type := int2Ty, offset := 1, align := 1 }],
     size := 9, align := 1, complete := true, hasFlexibleArray := false, packed := true }
 
-def LV : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp] }] }
+/-- A packed union, `union __attribute__((packed)) { char c; int i; }`
+(alignment 1). -/
+def pkuComp : Composite :=
+  { tag := some "pku", isUnion := true,
+    members := #[{ name := some "c", type := SemTestsStructs.charTy, offset := 0, align := 1 },
+      { name := some "i", type := intTy, offset := 0, align := 1 }],
+    size := 4, align := 1, complete := true, hasFlexibleArray := false, packed := true }
+
+def LV : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp, pkuComp] }] }
 def vmTy : QualType := .mk (.composite 0) {} none
 def pkTy : QualType := .mk (.composite 1) {} none
 def pkwTy : QualType := .mk (.composite 2) {} none
+def pkuTy : QualType := .mk (.composite 3) {} none
 
 def XV (ty : QualType) : Ctx :=
   { L := LV, act := { actOf ty with body := { params := #[], locals := #[{ lvOf ty with align := 1 }], body := .null } } }
@@ -489,6 +501,22 @@ theorem lit_volatile_member_stuck (steps : Array InitStep) (m : Mem) :
   | litStartAgg _ hl _ hv =>
     rw [e] at hl; cases hl
     exact hv (.member (i := 0) rfl (.qual rfl))
+
+/-- A literal of a packed union, `((union pku){.c = 1}).i`, has no
+start, though its one store, into `c`, is aligned: `i` may be misplaced
+for `int` (`MisalignedPart`: the union's alignment, 1, is not `int`'s),
+so the later load of `i` could not be made, and the literal is stuck
+(outside the domain), not undefined at that load. -/
+theorem lit_packed_union_stuck (m : Mem) :
+    ¬ ∃ r' m', Red (XV pkuTy) (litSrc pkuTy #[.store #[.member 3 0] seven]) m r' m' := by
+  rintro ⟨r', m', h⟩
+  have e : (XV pkuTy).act.localVar litName = some { lvOf pkuTy with align := 1 } := rfl
+  cases h with
+  | unfold hk => cases hk
+  | litStart _ hl hc _ => rw [e] at hl; cases hl; cases hc
+  | litStartAgg _ hl _ _ _ _ _ _ _ _ hm =>
+    rw [e] at hl; cases hl
+    exact hm (.here (i := 1) rfl rfl rfl rfl (.inr (by decide)))
 
 /-- The packed literal's block, one byte aligned. -/
 def pkMem : Mem := SemTests.mem1 (SemTests.blk0 8 1 (.object true) .unit none false)
@@ -797,6 +825,24 @@ theorem noConst_s : ¬ ConstPart (XS.L.comps XS.act.unit) sTy := by
     · cases hm; cases hv with | qual h => cases h
     · cases hm
 
+theorem noMis_s : ¬ MisalignedPart XS.L.target (XS.L.comps XS.act.unit) sTy := by
+  intro h
+  cases h with
+  | @here _ _ _ d i mb al hd hm _ hal hne =>
+    have e : (XS.L.comps XS.act.unit)[0]? = some sComp := rfl
+    rw [e] at hd; cases hd
+    rcases i with _ | i
+    · simp [sComp] at hm; subst hm
+      have e2 : objAlign XS.L.target (XS.L.comps XS.act.unit) intTy.ty = some 4 := rfl
+      rw [e2] at hal; cases hal
+      revert hne; decide
+    · simp [sComp] at hm
+  | member hm hv =>
+    rename_i i mb
+    rcases i with _ | i
+    · cases hm; cases hv
+    · cases hm
+
 /-- C17 6.5.2.5p15 (EXAMPLE 8): `(struct s){ j++ }`, evaluated again by
 the backward `goto` (its object no longer fresh, `oldMem`), starts: its
 one store covers the whole object (`oneStep`), so it is taken at once
@@ -807,7 +853,7 @@ theorem lit_reeval_one_store (e : Ast.Expr) :
       (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void []]) m' :=
   ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .int 1)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
     (by decide)
-    (.inr rfl)⟩
+    (.inr rfl) noMis_s⟩
 
 /-- C17 6.5.2.5p15 with its `struct s { int i; }` literal,
 `(struct s){ j++ }` (the value of `j++` given): the first evaluation
@@ -827,11 +873,11 @@ theorem lit_p15_struct (e : Ast.Expr) :
       Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true⟩]]) m₄ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true⟩]) m₄ ∧
       (m₄.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 1).map .int) := by
   refine ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
-      (by simp [Mem.setBytes, obj16] <;> decide) (.inl fun _ _ => rfl), _,
+      (by simp [Mem.setBytes, obj16] <;> decide) (.inl fun _ _ => rfl) noMis_s, _,
     .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl),
     .litDone rfl, _,
-    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (.inr rfl), _,
+    .litStartAgg (n := 4) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (.inr rfl) noMis_s, _,
     .litStore (c := .int 4 true) (al := 4) (off := 0) rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, obj16] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, obj16] <;> decide) (by simp [Mem.setBytes, obj16] <;> decide))) rfl rfl),
     .litDone rfl, ?_⟩
@@ -989,6 +1035,35 @@ theorem stmt_expr_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
       (.stmt .null (.seq [sx]
         (.stmtExpr [] (some three) [sx] (.op plusNode intTy [.hole [], .val (.int 1) []]) c k)) a stk m) :=
   .stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) .nil
+
+/-- The memory after the statement expression's `int` object is placed. -/
+def mI (m : Mem) : Mem := (m.alloc 4 4 (localKind intTy)).1
+
+/-- **Entry with an object**: `({ int i = ...; ...; }) + 1`, here with
+the object `i`. Entering allocates a new block for `i` (`AllocLocals`,
+where it can be placed), binds `i` to it in the activation the body runs
+in, and records the block in the continuation. When the value (here `2`,
+as for `({ int i = 1; i + 1; })`) fills the hole, that block ends
+(`Step.stmtExprVal`), so it is no longer alive. The body's own steps are
+the ordinary statement and expression rules. -/
+theorem stmt_expr_local (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
+    (m : Mem) (body : Array Stmt) (hc : ∃ pl, (mI m).Consistent pl) :
+    let e := Ast.Expr.mk (.stmtExpr #["i"] body (some three)) intTy .rvalue default
+    let a' := (actOf intTy).bind "i" m.next
+    let k' := Cont.stmtExpr [m.next] (some three) body.toList (.op plusNode intTy [.hole [], .val (.int 1) []]) c k
+    Step LS E log (.expr (.op plusNode intTy [.src e, .val (.int 1) []]) c k (actOf intTy) stk m) none
+        (.stmt .null (.seq body.toList k') a' stk (mI m)) ∧
+      a'.locals "i" = some m.next ∧
+      ∀ fp m', Step LS E log (.expr (.val (.int 2) fp) .stmtVal k' a' stk m') none
+        (.expr (.op plusNode intTy [.val (.int 2) [], .val (.int 1) []]) c k a' stk (m'.freeAll [m.next])) ∧
+        ∀ blk, (m'.freeAll [m.next]).blocks m.next = some blk → blk.alive = false := by
+  intro e a' k'
+  refine ⟨.stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) (.cons (lv := iLv) rfl rfl hc .nil),
+    by simp [a', Act.bind], fun fp m' => ⟨.stmtExprVal (.kid (i := 0) rfl .here), ?_⟩⟩
+  intro blk hb
+  cases h : m'.blocks m.next with
+  | none => simp [Mem.freeAll, Mem.free, Mem.update, h] at hb
+  | some b0 => simp [Mem.freeAll, Mem.free, Mem.update, h] at hb; rw [← hb]
 
 /-- **The value**: after the statements, the value is evaluated, a full
 expression of its own, while the objects (block 5) are alive; then they
