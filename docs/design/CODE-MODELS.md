@@ -444,10 +444,15 @@ the host's builds expect and links the host's plain `gcc -c` objects
 (an object compiled `-fno-pie` may hold absolute relocations, such as
 `R_X86_64_32` for an address in a 32-bit immediate, that a PIE link
 cannot resolve, though one without them links). The default is therefore
-host-dependent. The driver reads it once per invocation from the plan
-gcc prints for a C link given neither flag (`gcc -### -x c /dev/null`:
-`Driver.hostPieDefault`, `Options.hostPie`): the link is a PIE exactly
-when that plan passes `-pie` to the linker. Then:
+host-dependent. The driver reads the link default, when it links, from
+the plan gcc prints for a C link given neither flag (`gcc -### -x c
+/dev/null`: `Driver.hostPieLink`, `Options.hostPieLink`): the link is a
+PIE exactly when ld, reading that plan's words with its option table,
+links one (`ToolArgs.ldLinksPie`: `-pie` or `--pie` last, not an
+option's operand). It reads the compile default, when it preprocesses
+without a code-model flag, from the preprocessor (`gcc -E -dM`'s
+`__PIE__`: `Driver.hostPieLevel`, `Options.hostPieLevel`): a `specs`
+file may set the two apart (#187's third review). Then:
 
 * a link with the host C library is `-pie` or `-no-pie`, as the host's
   default is, then `-Wl,-z,now -Wl,--emit-relocs`

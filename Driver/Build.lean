@@ -182,13 +182,13 @@ def langFlag : Lang → String
 x86-64 (docs/PROFILE.md, *CPU features*), whatever the host gcc's own
 default `-march` is, so that predefined feature macros (`__SSE4_2__`, …)
 describe what this compiler targets; and the code model lean-cc follows,
-the host gcc's default as `main` read it (`Options.hostPie`: `-fPIE` or
-`-fno-PIE`, which on such a host are its default), so that `__pie__`,
+the host gcc's compile default as `main` read it (`Options.hostPieLevel`:
+`-fPIE`, `-fpie` or `-fno-PIE`, which on such a host are its default), so that `__pie__`,
 `__PIE__`, `__pic__` and `__PIC__` agree with the frontend's
 (`Frontend.pieMacros`). A user's `-mtune=`, `-fpie` or `-fno-pie` comes
 later and wins; any other `-march=` is rejected by the parser. -/
 def hostBaseline (o : Options) : Array String :=
-  #["-march=x86-64", "-mtune=generic", if o.hostPie then "-fPIE" else "-fno-PIE"]
+  #["-march=x86-64", "-mtune=generic", match o.hostPieLevel with | 2 => "-fPIE" | 1 => "-fpie" | _ => "-fno-PIE"]
 
 /-- The user's arguments of every host preprocessing step. -/
 def cppUser (o : Options) : Array String :=
@@ -615,19 +615,40 @@ def gccWrites (args : Array String) : IO (Option (List String × Bool)) := do
 /-- **Whether the host gcc links a PIE by default** (`--enable-default-pie`,
 as on Debian, Ubuntu and Arch; not on Amazon Linux or RHEL): its link
 command for a C file given neither `-pie` nor `-no-pie`, as it plans it
-(`gcc -###`, which runs nothing), passes `-pie` to the linker. The link
-command is the last one gcc prints. `tools` are the invocation's tool
-selectors (`hostQueryArgs`: `-B`, `--sysroot`, `-fuse-ld=`), with which
-gcc may read another `specs` file and so another default (#187's second
-review). -/
-def hostPieDefault (tools : Array String := #[]) : IO Bool := do
+(`gcc -###`, which runs nothing), makes ld link a PIE (`ldLinksPie`, read
+with ld's option table: `--pie` too, not a `-Map` operand; #187's third
+review). The link command is the last one gcc prints. `tools` are the
+invocation's tool selectors (`hostQueryArgs`: `-B`, `--sysroot`,
+`-fuse-ld=`), with which gcc may read another `specs` file and so
+another default (#187's second review). -/
+def hostPieLink (tools : Array String := #[]) : IO Bool := do
   let out ← IO.Process.output { cmd := "gcc", args := tools ++ #["-###", "-x", "c", "/dev/null", "-o", "/dev/null"] }
   if out.exitCode != 0 then
-    die s!"lean-cc: cannot read the host gcc's code-model default (gcc -### failed: {(out.stderr.splitOn "\n").head!})"
+    die s!"lean-cc: cannot read the host gcc's link default (gcc -### failed: {(out.stderr.splitOn "\n").head!})"
   let cmds := (out.stderr.splitOn "\n").filter (·.startsWith " ")
   let some link := cmds.getLast?
-    | die "lean-cc: cannot read the host gcc's code-model default (gcc -### printed no command)"
-  return (splitResponse link).contains "-pie"
+    | die "lean-cc: cannot read the host gcc's link default (gcc -### printed no command)"
+  match ldLinksPie (splitResponse link).toList.tail with
+  | some b => return b
+  | none => die "lean-cc: cannot read the host gcc's link default (its planned link command is not one ld's option table reads)"
+
+/-- **The PIE level the host gcc's preprocessor predefines by default**:
+its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0
+(`gcc -E -dM`, with the tool selectors `tools`, as `hostPieLink`). Read
+apart from the link default, which a `specs` file may set differently
+(#187's third review). A default of `-fpic` or `-fPIC` without PIE
+(`__PIC__` without `__PIE__`), which no supported host has, is refused. -/
+def hostPieLevel (tools : Array String := #[]) : IO Nat := do
+  let out ← IO.Process.output { cmd := "gcc", args := tools ++ #["-E", "-dM", "-x", "c", "/dev/null"] }
+  if out.exitCode != 0 then
+    die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {(out.stderr.splitOn "\n").head!})"
+  let val (m : String) : Option String :=
+    (out.stdout.splitOn "\n").findSome? fun l => (l.dropPrefix? s!"#define {m} ").map (·.toString.trimAscii.toString)
+  match val "__PIE__", val "__PIC__" with
+  | some "1", _ => return 1
+  | some "2", _ => return 2
+  | none, none => return 0
+  | _, _ => die "lean-cc: the host gcc's compile default is not -fpie, -fPIE or -fno-pie (its __PIE__ and __PIC__), which lean-cc does not support"
 
 /-- The plans `gccWrites` found in this invocation, by the arguments of
 the step: each `gcc -###` plan is asked for once (PR 61's fifth review:
@@ -1790,7 +1811,7 @@ def freestandingLink (o : Options) (start : String) : Options :=
 /-- The link arguments the driver adds in front of the user's for any
 other link of C compiled here (a link with the host C library): a
 position-independent executable (`-pie`) if the host gcc links one by
-default, else a non-PIE (`-no-pie`), as gcc would (`Options.hostPie`;
+default, else a non-PIE (`-no-pie`), as gcc would (`Options.hostPieLink`;
 docs/design/CODE-MODELS.md, section 6), with every dynamic symbol bound at load time (`-z now`, no lazy binding)
 and the relocations kept (`--emit-relocs`), the executables the
 linked-image check reads (`CheckImage.dynLinkFlags`, the one place these
@@ -1799,7 +1820,7 @@ executables*). The user's own arguments come later and win: a `-pie` or
 `-no-pie` of theirs selects the other kind, which the check reads too; a
 `-static` or `-z lazy` is outside the check's scope (`uncheckedReason`). -/
 def hostLinkArgs (o : Options) : Array String :=
-  #[if o.hostPie then "-pie" else "-no-pie"] ++ CheckImage.dynLinkFlags.toArray
+  #[if o.hostPieLink then "-pie" else "-no-pie"] ++ CheckImage.dynLinkFlags.toArray
 
 /-- The options of a link of C compiled here with the host C library:
 `hostLinkArgs` before the user's link items (as link arguments, not

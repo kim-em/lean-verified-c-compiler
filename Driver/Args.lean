@@ -129,19 +129,38 @@ structure Options where
   (`uncheckedFinalLink`; PR 21's ninth and tenth reviews), is refused before anything runs, instead of
   being done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
   requireImageCheck : Bool := false
-  /-- The host gcc's code-model default: whether it links a
-  position-independent executable when given neither `-pie` nor
-  `-no-pie` (`Driver.hostPieDefault`, read once by `main`). lean-cc
-  follows it, as gcc does: its link (`Driver.hostLinkArgs`) and its
-  predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
-  (`Frontend.pieMacros`). -/
-  hostPie : Bool := true
+  /-- The host gcc's compile default: the PIE level its preprocessor
+  predefines given neither `-fpie`, `-fPIE` nor `-fno-pie` (its
+  `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
+  needs it). lean-cc's predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
+  follow it (`Frontend.pieMacros`), and so do its host steps'
+  (`Driver.hostBaseline`). It is read apart from the link default, which
+  a `specs` file may set differently (#187's third review). -/
+  hostPieLevel : Nat := 2
+  /-- The host gcc's link default: whether it links a
+  position-independent executable given neither `-pie` nor `-no-pie`
+  (`Driver.hostPieLink`, read by `main` when a link needs it). lean-cc's
+  link follows it (`Driver.hostLinkArgs`). -/
+  hostPieLink : Bool := true
   deriving Repr, Inhabited
 
 /-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
 of `-fpie` (1), `-fPIE` (2) and `-fno-pie` (0), or else the host gcc's
-default (`hostPie`: 2 on a host that links PIEs by default, else 0). -/
-def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD (if o.hostPie then 2 else 0)
+compile default (`hostPieLevel`). -/
+def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
+
+/-- Whether the invocation preprocesses with the host gcc's compile
+default: C or assembly to be preprocessed, and no `-fpie`, `-fPIE` or
+`-fno-pie` (`main` then reads `hostPieLevel`). -/
+def Options.needsPieLevel (o : Options) : Bool :=
+  o.codegen.pie.isNone && o.items.any fun
+    | .input i => i.lang == .c || i.lang == .asmCpp
+    | .arg _ => false
+
+/-- Whether the invocation links an executable with the host gcc's link
+default (`main` then reads `hostPieLink`): a link, not `-fsyntax-only`
+or `-M`/`-MM` alone. -/
+def Options.needsPieLink (o : Options) : Bool := o.mode == .link && !o.syntaxOnly && !o.depsOnly
 
 def Options.inputs (o : Options) : Array Input :=
   o.items.filterMap fun | .input i => some i | .arg _ => none

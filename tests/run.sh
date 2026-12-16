@@ -120,12 +120,12 @@ for dir in "$root"/tests/fixtures/*/; do
   # A lean-cc unit with a gcc -fPIE object, either way round, linked by
   # the driver as the host's default kind and checked (#187's second
   # review).
-  for combo in "$fx/a.c $o/gcc-pie-b.o" "$o/gcc-pie-a.o $fx/b.c"; do
-    # shellcheck disable=SC2086
-    if "$cc" -fvcc-require-image-check $combo -o "$o/driver-mixed" 2>"$o/mixed.err" && [ ! -s "$o/mixed.err" ] \
+  for side in a b; do
+    if [ "$side" = a ]; then first="$fx/a.c" second="$o/gcc-pie-b.o"; else first="$o/gcc-pie-a.o" second="$fx/b.c"; fi
+    if "$cc" -fvcc-require-image-check "$first" "$second" -o "$o/driver-mixed" 2>"$o/mixed.err" && [ ! -s "$o/mixed.err" ] \
        && LC_ALL=C readelf -h "$o/driver-mixed" > "$o/mixed.h" && has "Type: *$host_kind" < "$o/mixed.h"; then
-      check_run "$name: lean-cc links $(basename "${combo%% *}") with $(basename "${combo##* }"), checked ($host_kind)" "$o/driver-mixed"
-    else fail "$name: the driver's checked mixed link of $combo: $(head -3 "$o/mixed.err")"; fi
+      check_run "$name: lean-cc links $(basename "$first") with $(basename "$second"), checked ($host_kind)" "$o/driver-mixed"
+    else fail "$name: the driver's checked mixed link of $(basename "$first") and $(basename "$second"): $(head -3 "$o/mixed.err")"; fi
   done
   # Freestanding, by the driver: the check runs and must pass.
   rm -f "$o/time.jsonl"
@@ -158,7 +158,8 @@ exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 #     passes every other run through. The frontend's macros and the host
 #     preprocessor's agree with it, and the link is of that kind, checked.
 mkdir -p "$out/fakepie"
-printf '#!/bin/sh\ncase "$*" in *"-### -x c /dev/null -o /dev/null") exec %s "$@" $FAKE_PIE ;; esac\nexec %s "$@"\n' "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
+printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE\ncase "$*" in\n  *"-### -x c /dev/null -o /dev/null") exec %s "$@" $FAKE_PIE ;;\n  *"-E -dM -x c /dev/null") exec %s "$@" $m ;;\nesac\nexec %s "$@"\n' \
+  "$(command -v gcc)" "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
 chmod +x "$out/fakepie/gcc"
 printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
 printf '#if defined __PIE__ || defined __pic__\n#error PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/nopie.c"
@@ -179,7 +180,8 @@ done
 #     review): a unit branching on __PIE__, compiled with -c and linked
 #     apart, is checked from its record whatever the default at the check;
 #     --check-image --c-unit and --emit-c-unit follow the default, or
-#     -fPIE/-fno-pie; informational queries need no host gcc.
+#     -fPIE/-fno-pie; informational queries need no host gcc, nor does a
+#     -fsyntax-only with a code-model flag (no probe is needed).
 printf 'int main(void) {\n#ifdef __PIE__\n  return 3;\n#else\n  return 4;\n#endif\n}\n' > "$out/fakepie/pm.c"
 fp() { PATH="$out/fakepie:$PATH" FAKE_PIE=$1 "${@:2}"; }
 for m in -pie -no-pie; do
@@ -198,6 +200,20 @@ for m in -pie -no-pie; do
     pass "code model: a __PIE__-dependent unit compiled under a $m default is replayed at its level (records, --c-unit, --emit-c-unit)"
   else fail "code model: the replay of a unit compiled under a $m default: $(head -3 "$out/fakepie/err")"; fi
 done
+#     An explicit -fpie (level 1) is recorded and replayed under either
+#     default, and --emit-c-unit takes it (#187's third review).
+printf 'int main(void) {\n#if __PIE__ == 1 && __pic__ == 1\n  return 5;\n#else\n  return 6;\n#endif\n}\n' > "$out/fakepie/p1.c"
+app="$out/fakepie/p1"
+if fp -no-pie "$cc" -fpie -c "$out/fakepie/p1.c" -o "$app.o" 2>"$out/fakepie/err" \
+   && fp -pie "$cc" -fvcc-require-image-check "$app.o" -o "$app" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+   && fp -no-pie "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" -fpie -S "$out/fakepie/p1.c" -o "$app.s" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" --emit-c-unit="$out/fakepie/p1.c" -fpie -o "$app.e.s" 2>>"$out/fakepie/err" \
+   && python3 -I -c 'import sys; e=open(sys.argv[1]).read(); assert e and open(sys.argv[2]).read().startswith(e)' "$app.e.s" "$app.s" \
+   && { "$app"; [ $? = 5 ]; }; then
+  pass "code model: a unit compiled with -fpie is recorded at level 1 and replayed under either default (and --emit-c-unit -fpie)"
+else fail "code model: the -fpie unit's replay: $(head -3 "$out/fakepie/err")"; fi
 #     A -B prefix whose specs file flips gcc's default (#187's second
 #     review): the probe reads the invocation's tool selectors, so a link
 #     of a recorded object under -B is of the flipped kind, checked.
@@ -219,6 +235,10 @@ open(p, "w").write(s.replace(a, b))' "$out/fakepie/B/specs" "$host_pie"; then
     pass "code model: a -B prefix's specs that flip the default give a checked $flip link"
   else fail "code model: a -B prefix's flipped default: $(head -3 "$out/fakepie/err")"; fi
 else echo "SKIP: code model under -B: this gcc's link spec has no known PIE clause"; fi
+printf 'int f(void) { return 0; }\n' > "$out/fakepie/s.c"
+if fp -pie "$cc" -fsyntax-only -fpie -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err"; then
+  pass "code model: -fsyntax-only -fpie probes nothing (an unusable -fuse-ld= is not asked about)"
+else fail "code model: -fsyntax-only -fpie ran a probe: $(head -3 "$out/fakepie/err")"; fi
 if PATH=/nonexistent "$cc" -dumpmachine > "$out/fakepie/dm" 2>&1 && PATH=/nonexistent "$cc" --help > /dev/null 2>&1; then
   pass "code model: -dumpmachine and --help answer without a host gcc (no probe)"
 else fail "code model: -dumpmachine or --help needed the host gcc: $(head -3 "$out/fakepie/dm")"; fi
@@ -834,11 +854,12 @@ elif grep -q "would be overwritten" "$out/stage.err" && cmp -s "$sl/res/sa/libf.
   pass "separate link: a time report naming a -l script the search skipped is refused, the script unchanged"
 else fail "separate link: --time-report over a skipped -l script: $(cmp "$sl/res/sa/libf.so" "$sl/res/sa/libf.so.keep" 2>&1) $(head -3 "$out/stage.err")"; fi
 #     A plain -c asks gcc for its plan once per host step (one assembly),
-#     as before the alias checks grew, besides the code-model probe
-#     (Driver.hostPieDefault), once per invocation.
-mkdir -p "$sl/cnt"; printf '#!/bin/sh\ncase " $* " in *" -### "*) echo "$*" >> "%s" ;; esac\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
-plans() { grep -vc -- '-x c /dev/null -o /dev/null$' "$sl/cnt/log" 2>/dev/null; } # plan queries but the probe
-probes() { grep -c -- '-x c /dev/null -o /dev/null$' "$sl/cnt/log" 2>/dev/null; }
+#     as before the alias checks grew, besides one code-model probe: the
+#     compile default (Driver.hostPieLevel, gcc -E -dM) for a compile, the
+#     link default (Driver.hostPieLink, gcc -###) for a link.
+mkdir -p "$sl/cnt"; printf '#!/bin/sh\ncase " $* " in *" -### "*|*" -dM "*) echo "$*" >> "%s" ;; esac\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
+plans() { grep -Evc -- '-x c /dev/null( -o /dev/null)?$' "$sl/cnt/log" 2>/dev/null; } # plan queries but the probes
+probes() { grep -Ec -- '-x c /dev/null( -o /dev/null)?$' "$sl/cnt/log" 2>/dev/null; }
 chmod +x "$sl/cnt/gcc"; rm -f "$sl/cnt/log"
 #     Each must also succeed and write what it was asked to (Codex round 6
 #     on PR 61), so that a count of one is not a build that stopped early.

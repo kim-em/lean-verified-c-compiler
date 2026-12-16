@@ -191,7 +191,7 @@ def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX
 leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
 `__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); none for
 `-fno-pie` (0). Without any of these the level is the host gcc's
-default: 2 if it makes PIEs by default, else 0 (`Options.hostPie`), so
+compile default (`Options.hostPieLevel`), so
 the host preprocessing pass, which gets the user's flags and gcc's own
 default, agrees. -/
 def pieMacros (level : Nat) : Array CFrontend.MacroOption :=

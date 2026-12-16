@@ -272,14 +272,25 @@ def valueOf (pre a : String) : Option String :=
 
 /-- `--emit-c-unit=FILE.c [-o OUT]`: the verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
-(`hostPie`, `Driver.hostPieDefault`; #187's first review). -/
-def emitC (hostPie : IO Bool) (path : String) (args : List String) : IO UInt32 := do
+(`hostPieLevel`, `Driver.hostPieLevel`; #187's first review), unless a
+code-model flag (`pieArgs`) gives the level (#187's third review). -/
+def emitC (hostPieLevel : IO Nat) (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
-  let out ← match args with
-    | [] => pure none
-    | ["-o", f] => pure (some f)
-    | _ => return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT"
-  match ← CUnit.compileC path { hostPie := ← hostPie } with
+  let mut out : Option String := none
+  let mut flags : Array String := #[]
+  let mut rest := args
+  while !rest.isEmpty do
+    match rest with
+    | "-o" :: f :: more => out := some f; rest := more
+    | a :: more =>
+      if pieArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT and -fpie, -fPIE or -fno-pie"
+    | [] => rest := []
+  let o ← match Driver.parse flags.toList with
+    | .ok o => pure o
+    | .error e => return ← fail e
+  let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := ← hostPieLevel }
+  match ← CUnit.compileC path o with
   | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
   | .error e => fail e
 
@@ -301,15 +312,15 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
 
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
 status. `scratch` makes the replay's private directory
-(`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPie` reads the
-host gcc's code-model default (`Driver.hostPieDefault`), which a C unit
+(`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
+host gcc's compile default (`Driver.hostPieLevel`), which a C unit
 given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
 driver compiles it (#187's first review); a unit record carries its
 level. -/
-def main (scratch : IO String) (hostPie : IO Bool) (args : List String) : IO UInt32 := do
+def main (scratch : IO String) (hostPieLevel : IO Nat) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
-    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPie v rest
+    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
   let mut image : Option String := none
   let mut emit : Option String := none
   let mut out : Option String := none
@@ -356,7 +367,7 @@ def main (scratch : IO String) (hostPie : IO Bool) (args : List String) : IO UIn
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
       | .error e => return ← fail e
-    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPie := ← hostPie }
+    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := ← hostPieLevel }
     -- The units' tags as the driver allocates them for one invocation
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).

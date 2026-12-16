@@ -60,7 +60,7 @@ structure Codegen where
   dwarfVersion : Option Nat := none
   /-- The PIE level of `-fpie` (1), `-fPIE` (2) or `-fno-pie`/`-fno-pic`
   (0), the last given; none (the host gcc's default,
-  `Options.hostPie`) if none is. It selects the predefined PIE macros
+  `Options.hostPieLevel`) if none is. It selects the predefined PIE macros
   only (`Options.pieLevel`, `Frontend.pieMacros`): the backend's code is
   position-independent at every level. -/
   pie : Option Nat := none

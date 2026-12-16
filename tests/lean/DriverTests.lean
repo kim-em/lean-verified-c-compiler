@@ -409,13 +409,13 @@ theorem freestanding_main : True := by
   trivial
 
 /-- The link of C compiled here with the host C library (`hostLink`): a
-PIE if the host gcc links one by default (`Options.hostPie`), else a
+PIE if the host gcc links one by default (`Options.hostPieLink`), else a
 non-PIE, with eager binding and its relocations kept, the driver's
 arguments before the user's so that the user's (`-pie`, `-no-pie`,
 `-Wl,-z,lazy`) win. -/
 def hostItems (args : List String) (hostPie : Bool := true) : Array String :=
   match parse args with
-  | .ok o => (hostLink { o with hostPie }).items.filterMap fun | .arg a => some a | _ => none
+  | .ok o => (hostLink { o with hostPieLink := hostPie }).items.filterMap fun | .arg a => some a | _ => none
   | .error _ => #["parse"]
 
 theorem host_link_args : True := by
@@ -1063,7 +1063,7 @@ of a profile macro (`profileMacroNames`), joined or separate, is refused
 (Codex review of PR 147, round 2: the host's `stdc-predef.h` would
 derive `__STDC_IEC_559__` from an overridden `__GCC_IEC_559`). -/
 def allMacros (args : List String) (hostPie : Bool := true) : Option (Array CFrontend.MacroOption) :=
-  (ok args).bind fun o => (frontendOptions { o with hostPie }).toOption.map (·.macros)
+  (ok args).bind fun o => (frontendOptions { o with hostPieLevel := if hostPie then 2 else 0 }).toOption.map (·.macros)
 
 def macroRefused (args : List String) : Option Bool :=
   (ok args).map fun o => (frontendOptions o).toOption.isNone
@@ -1082,7 +1082,7 @@ theorem profile_macros : True := by
 /-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
 `__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`, and
 undefined under `-fno-pie` or `-fno-pic`; the last flag wins. With none
-of these they are the host gcc's default (`Options.hostPie`): 2 if it
+of these they are the host gcc's default (`Options.hostPieLevel`): 2 if it
 makes PIEs by default, else undefined. -/
 theorem pie_macros : True := by
   run_tac expectEq (pieMacros 2) #[.define "__pic__=2", .define "__PIC__=2", .define "__pie__=2", .define "__PIE__=2"]
@@ -1092,6 +1092,23 @@ theorem pie_macros : True := by
   run_tac (expectEq ([["x.c"], ["-fPIE", "x.c"], ["-fpie", "x.c"], ["-fno-pie", "x.c"]].map fun a =>
       (allMacros a false).map fun ms => ms.filter fun m => !frontendMacros.contains m)
     [some #[], some (pieMacros 2), some (pieMacros 1), some #[]])
+  trivial
+
+/-- **The link default, read with ld's table** (#187's third review): the
+last of `-pie`/`--pie`/`-pic-executable` and `-no-pie`/`--no-pie` wins,
+an option's operand (`-Map -pie`, `-o -pie`) is not one, and without any
+the link is not a PIE. The probes run only when the invocation uses
+them: the compile default for C or assembly to preprocess without a
+code-model flag, the link default for a link. -/
+theorem pie_probes : True := by
+  run_tac (expectEq ([["-pie"], ["--pie"], ["-pic-executable"], ["-pie", "-no-pie"], ["--no-pie", "-pie"],
+      ["-Map", "-pie"], ["-o", "-pie"], ["-plugin", "x.so", "-pie", "a.o"], []].map ldLinksPie)
+    [some true, some true, some true, some false, some true, some false, some false, some true, some false])
+  run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
+      ["-fsyntax-only", "-fpie", "x.c"]].map fun a =>
+      (ok a).map fun o => (o.needsPieLevel, o.needsPieLink))
+    [some (true, false), some (false, false), some (false, true), some (true, false), some (true, false),
+      some (false, false)])
   trivial
 
 theorem pthread_reentrant : True := by

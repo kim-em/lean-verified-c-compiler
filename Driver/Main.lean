@@ -33,7 +33,7 @@ mandatory (lean-cc fails if the image does not match): a freestanding
 link (`-nostdlib`), which the driver makes static and non-PIE with its
 own startup code (`Driver.freestandingLink`), and a link with the host C
 library, which it makes a PIE or not as the host gcc's default is
-(`Options.hostPie`), with eager binding (`Driver.hostLink`,
+(`Options.hostPieLink`), with eager binding (`Driver.hostLink`,
 `CheckImage.dynLinkFlags`; a user's `-pie` or `-no-pie` gives the
 other, also checked). Only a link the user asks to
 be outside the check's scope (`uncheckedReason`: their `-static` or
@@ -536,14 +536,18 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir (hostPieDefault) args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir (hostPieLevel) args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
-      -- The host gcc's code-model default, which lean-cc follows; not
-      -- read for informational queries, which lean-cc answers itself
-      -- (#187's first review).
-      let o ← if o.queries.isEmpty then pure { o with hostPie := ← hostPieDefault (hostQueryArgs o) } else pure o
+      -- The host gcc's code-model defaults, which lean-cc follows, each
+      -- read only when the invocation uses it: the compile default for C
+      -- or assembly to preprocess without a code-model flag, the link
+      -- default for a link (#187's third review); neither for the
+      -- informational queries, which lean-cc answers itself (#187's
+      -- first review).
+      let o ← if o.queries.isEmpty && o.needsPieLevel then pure { o with hostPieLevel := ← hostPieLevel (hostQueryArgs o) } else pure o
+      let o ← if o.queries.isEmpty && o.needsPieLink then pure { o with hostPieLink := ← hostPieLink (hostQueryArgs o) } else pure o
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
       -- The time report is written after the build, whatever its outcome:

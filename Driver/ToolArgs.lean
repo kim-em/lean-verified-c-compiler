@@ -402,6 +402,21 @@ def ldTable : List Spec :=
   ldLongFlags.flatMap (long · .flag) ++
   long "force-exe-suffix" .flag
 
+/-- Whether GNU ld, given the words `ws` (a command line gcc planned for
+collect2, without the program), links a PIE: the last of `-pie`,
+`-pic-executable` and `-no-pie`, with one dash or two, read with ld's
+table so that an option's operand (`-Map -pie`) is not taken for one
+(#187's third review); without any of them, not. `none` if ld's table
+does not read the words. -/
+def ldLinksPie (ws : List String) : Option Bool :=
+  match parseArgs ldTable .asFlag (fun _ _ => none) ws with
+  | .ok as => some (as.foldl (fun acc a => match a with
+      | .opt s _ _ =>
+        if ["-pie", "--pie", "-pic-executable", "--pic-executable"].contains s.name then true
+        else if ["-no-pie", "--no-pie"].contains s.name then false else acc
+      | .operand _ => acc) false)
+  | .error _ => none
+
 /-- The special case of ld's `-G`: a size from the next word if that is a
 number (decimal or hexadecimal), else a request for a shared object;
 joined (`-G0x10`), the size must be a number. A shared request is

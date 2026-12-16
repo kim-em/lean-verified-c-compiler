@@ -310,7 +310,7 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard (ok ["a.c", "-no-pie"]).map (fun o => (hostLink o).items) ==
   some #[.arg "-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-no-pie"]
 -- On a host whose gcc does not link PIEs by default, nor does lean-cc.
-#guard (ok ["a.c", "-pie"]).map (fun o => (hostLink { o with hostPie := false }).items) ==
+#guard (ok ["a.c", "-pie"]).map (fun o => (hostLink { o with hostPieLink := false }).items) ==
   some #[.arg "-no-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-pie"]
 #guard (uncheckedNote "prog" "-static links the host C library statically").startsWith "lean-cc: note: prog: the linked-image check was not run: -static"
 

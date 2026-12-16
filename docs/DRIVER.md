@@ -337,8 +337,9 @@ otherwise `lean-cc` fails listing every problem:
   executable where gcc links PIEs by default (`--enable-default-pie`,
   as on Debian and Ubuntu), else not (as on Amazon Linux and RHEL). The
   driver reads it from the link gcc plans for a C file given neither
-  flag (`gcc -### -x c /dev/null`: `Driver.hostPieDefault`), once per
-  invocation (`docs/design/CODE-MODELS.md`, section 6). The image is
+  flag (`gcc -### -x c /dev/null`: `Driver.hostPieLink`, the planned ld
+  words read with ld's option table, `ToolArgs.ldLinksPie`), once per
+  invocation that links (`docs/design/CODE-MODELS.md`, section 6). The image is
   eagerly bound, with its relocations, which the check reads (*Dynamically
   linked executables* in `docs/design/LINKING.md`; the environment's
   return label is glibc's `_start`, `CheckImage.envRetFor`). The user's
@@ -651,9 +652,12 @@ stay accepted. The code model's macros are GCC's (milestone 6,
 `Frontend.pieMacros`): `__pic__`, `__PIC__`, `__pie__` and `__PIE__`
 are 2 under `-fPIE`, 1 under `-fpie`, and undefined under `-fno-pie` or
 `-fno-pic`, the last of these flags winning. Without any of them they
-are the host gcc's default: 2 if it makes PIEs by default, else
-undefined (`Options.hostPie`, read once per invocation from `gcc -###`,
-`Driver.hostPieDefault`). The host preprocessing pass gets `-fPIE` or
+are the host gcc's compile default: its preprocessor's own `__PIE__`
+(`Options.hostPieLevel`, read with `gcc -E -dM`, `Driver.hostPieLevel`,
+once per invocation that preprocesses C or assembly without a code-model
+flag). It is read apart from the link default, which a `specs` file may
+set differently (#187's third review); a default of `-fpic` without PIE
+is refused. The host preprocessing pass gets `-fPIE`, `-fpie` or
 `-fno-PIE` to match, before the user's flags (`Driver.hostBaseline`), so
 both passes agree. The code is
 the same under every one of them (docs/design/CODE-MODELS.md,
