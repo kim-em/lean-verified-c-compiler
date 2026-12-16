@@ -153,7 +153,8 @@ theorem frontend_init_list : True := by
 /-- Strict C17 (`-std=c17`, no GNU extensions; issue #79): `volatile int
 a[2] = {1};` stores `a[0]`, then zeroes `a[1]` (6.7.9p21: a volatile
 write of zero, `C.Step.initZeroVol`), and `= {}`, a GNU extension in C17
-(an empty initialiser list is C23's, 6.7.10), is rejected. -/
+(an empty initialiser list is C23's, 6.7.10), is rejected by the
+frontend itself (`parse`), and accepted in the default dialect. -/
 theorem frontend_strict_partial : True := by
   run_tac do
     match initOf "void f(void) { volatile int a[2] = {1}; }" ⟨.c17, false⟩ with
@@ -162,9 +163,13 @@ theorem frontend_strict_partial : True := by
       unless volArrOk ty do throwError m!"type {repr ty}"
       unless stepPaths steps == [(true, [.element 0]), (false, [.element 1])] do
         throwError m!"steps {repr steps}"
-    match initOf "void f(void) { volatile int a[2] = {}; }" ⟨.c17, false⟩ with
-    | .error _ => pure ()
-    | .ok (_, steps) => throwError m!"strict C17 accepted an empty list, steps {repr steps}"
+    match parse "void f(void) { volatile int a[2] = {}; }" ⟨.c17, false⟩ with
+    | .error (_ :: _) => pure ()
+    | .error [] => throwError m!"strict C17 rejected an empty list with no error"
+    | .ok _ => throwError m!"strict C17 accepted an empty list"
+    match parse "void f(void) { volatile int a[2] = {}; }" with
+    | .ok _ => pure ()
+    | .error ids => throwError m!"the default dialect rejected an empty list: {ids}"
   trivial
 
 /-- **The frontend orders designated initialisers by layout** (issue #79):

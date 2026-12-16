@@ -26,8 +26,9 @@ object or compound literal) whose type has a volatile part
 of one), designators in order included: a restriction, not a semantic
 rule (docs/C-SEMANTICS.md, *Restrictions of the supported domain*). A
 designator is a `[` or `.` that starts an element of a braced list (after
-its `{` or a `,`), or GNU's `name:` there; an expression starts with
-neither, so nothing else is taken for one (a designator of a compound
+its `{` or a `,`), or GNU's `name:` there, directly inside the list (not
+inside a parenthesis, as a `_Generic` association `T: 1` is); an
+expression starts with neither, so nothing else is taken for one (a designator of a compound
 literal inside the initialiser is refused too). The initialiser is found
 from the object's position in the unit's tokens: after the `=` of a
 declarator, or after the type name of a compound literal; an object whose
@@ -38,16 +39,21 @@ namespace Driver.VolInit
 
 open CFrontend CFrontend.Ast CFrontend.Syntax Driver.BoolInit
 
-/-- The index of the first designator among the tokens `ts` (starting
-after a `{`, `,` or other token `prev`): a `[` or `.` after a `{` or a
-`,`, or an identifier followed by `:` there. One pass. -/
-def designatorAt : List Token → TokKind → Option SrcPos
-  | [], _ => none
-  | t :: ts, prev =>
+/-- The position of the first designator among the tokens `ts` (starting
+after a `{`, `,` or other token `prev`, with the brackets `st` open, the
+innermost first): a `[` or `.` after a `{` or a `,`, or an identifier
+followed by `:` there, directly inside a braced list (the innermost open
+bracket a `{`), so that an association of a `_Generic` selection
+(`_Generic (x, T: 1)`) or an argument of a call is not taken for one.
+One pass. -/
+def designatorAt : List Token → List TokKind → TokKind → Option SrcPos
+  | [], _, _ => none
+  | t :: ts, st, prev =>
     let start := prev == .punct .lbrace || prev == .punct .comma
-    if start && (t.kind == .punct .lbracket || t.kind == .punct .dot) then some t.pos
-    else if start && (t.kind matches .ident _) && (ts.head?.map (·.kind)) == some (.punct .colon) then some t.pos
-    else designatorAt ts t.kind
+    let inList := st.head? == some (.punct .lbrace)
+    if inList && start && (t.kind == .punct .lbracket || t.kind == .punct .dot) then some t.pos
+    else if inList && start && (t.kind matches .ident _) && (ts.head?.map (·.kind)) == some (.punct .colon) then some t.pos
+    else designatorAt ts (if opens t.kind then t.kind :: st else if closes t.kind then st.tail else st) t.kind
 
 /-- The index after the bracket closing the one at index `i` of `toks`
 (at depth `d` inside it), or `none` at the end. -/
@@ -96,7 +102,7 @@ def volDesignators (toks : Array Token) (p : Program) : List SrcPos :=
       | some i => match initTokens toks i v.source.isEmpty with
         | none => some v.loc
         | some none => none
-        | some (some ts) => designatorAt ts (.punct .semi)
+        | some (some ts) => designatorAt ts [] (.punct .semi)
 
 /-- `volDesignators` of the tokens of the preprocessed `text` of `file`
 (as the frontend lexes it), elaborated as `p`. -/

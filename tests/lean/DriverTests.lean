@@ -1936,9 +1936,10 @@ def volCols (src : String) : Option (List (Nat × Nat)) :=
   | .error _ => none
 
 /-- Refused: designators out of order and in order, through a typedef,
-in a later declarator, in a compound literal and in a nested list of a
-volatile automatic array. Passed: no designator (a `?:` element too), no
-initialiser, an object without a volatile part, a block-scope static
+in a later declarator, in a compound literal, in a nested list of a
+volatile automatic array and after a `_Generic` selection. Passed: no
+designator (a `?:` element too, and a `_Generic` association `T: 1`,
+issue #132), no initialiser, an object without a volatile part, a block-scope static
 (its initialisation is not an event). -/
 theorem vol_designators : True := by
   run_tac expectEq (volCols "void f(void) { volatile int a[2] = { [1] = 2, [0] = 1 }; }") (some [(1, 38)])
@@ -1950,4 +1951,32 @@ theorem vol_designators : True := by
   run_tac expectEq (volCols "void f(volatile int p) { volatile int a[2] = { p ? 1 : 2, 3 }; volatile int b; }") (some [])
   run_tac expectEq (volCols "void f(void) { (volatile int[2]){ 1, 2 }; (int[2]){ [1] = 1 }; int a[2] = { [1] = 2, [0] = 1 }; }") (some [])
   run_tac expectEq (volCols "void f(void) { static volatile int a[2] = { [1] = 2 }; }") (some [])
+  run_tac expectEq (volCols "typedef int T;\nvoid f(int x) { volatile int a[2] = { _Generic(x, T: 1, default: 2), 3 }; }") (some [])
+  run_tac expectEq (volCols "typedef int T;\nvoid f(int x) { volatile int a[2] = { _Generic(x, T: 1, default: 2), [1] = 3 }; }") (some [(2, 70)])
+  trivial
+
+/-- The intake's result for a unit that includes a header marked as a
+system header (`#pragma GCC system_header`) defining a `static inline`
+helper with a designated volatile initialiser: `ok`, refused for the
+designator (`slice.volatile-designator`), or another refusal. -/
+def volHeaderIntake (usesHelper : Bool) : IO String := do
+  let d ← scratchDir "volh"
+  try
+    IO.FS.writeFile (d ++ "/volh.h")
+      "#pragma GCC system_header\nstatic inline int vh(void) { volatile int a[2] = { [1] = 2, [0] = 1 }; return a[0]; }\n"
+    IO.FS.writeFile (d ++ "/vol.c")
+      s!"#include \"volh.h\"\nint main(void) \{ return {if usesHelper then "vh() - 1" else "0"}; }\n"
+    match ← frontendSlice {} (d ++ "/vol.c") (fun _ => pure none) with
+    | .ok _ => return "ok"
+    | .error e => return if e.contains "[slice.volatile-designator]" then "designator" else s!"other: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- Issue #132 (Codex's first review of PR #131): the designator check
+is made of the unit without the unused definitions of system headers
+(`Slice.prune`), so an unused helper in a system header does not refuse
+the unit, and a helper the unit calls still does. -/
+theorem vol_designators_pruned : True := by
+  run_tac do expectEq (← volHeaderIntake false) "ok"
+  run_tac do expectEq (← volHeaderIntake true) "designator"
   trivial
