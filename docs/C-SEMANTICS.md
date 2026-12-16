@@ -4518,7 +4518,11 @@ overrides: `weak_alone_kept`) is the unit's, not the environment's. A
 symbol of the environment is in the startup memory only if a unit
 still names it, so an external symbol of the units must still be one
 after resolution, unless it is null or an alias renamed to its target
-(`ResolveOK.extKept`; also a function defined only by an unreferenced
+(`ResolveOK.extKept`; a symbol counts when a unit defines it or refers
+to it, not for an inline-only body alone, which 6.9p5 does not ask to
+have an external definition when unused, `inline_unused_not_kept`; a
+weak definition overridden with a surviving reference stays the
+environment's, `weak_env_override_kept`; also a function defined only by an unreferenced
 weak alias that the environment overrides, which has no body,
 `Linked.funAliasDef`, `env_alias_kept_refused`). Without that, a weak `f` that the environment
 overrides and that no other unit names (`env_kept_refused`), or a
@@ -4613,6 +4617,11 @@ meets.
   initialiser a nonzero offset is refused, above). The ELF linker gives these the value null plus the
   offset, so `int *p = &xs[0];` holds a null pointer with GCC, but it is
   undefined here. A program that relies on it is outside the semantics.
+  The decay of the weak array is null only where the array is named
+  (`xs`, `*&xs`, `*(T (*)[])&xs`). Through a pointer object holding its
+  null address (`int (*p)[2] = &xs; ... *p != 0`), `*p` is the
+  indirection of a null pointer, undefined (6.5.3.2p4), although GCC
+  folds the comparison to false (**model restriction**).
 
 **`alias("t")`** (GCC: the alias denotes the same definition as its
 target, which must be defined in the same unit). The alias `a` and its
@@ -4899,9 +4908,14 @@ the inline definition. That check sees only the merged entry: the pinned
 frontend merges `int g(void) __asm__("f");` into a later inline-only
 definition of `f`, losing `g`'s declaration, so the call `g()`, which
 GCC makes of the external `f`, may use the copy in the semantics.
-Such a program is outside the semantics (**frontend limitation**,
-`frontend_asm_inline_merge` records the merge); the intake refuses
-inline-only definitions.
+This is a known imprecision (*Known imprecisions*; frontend issue
+kim-em/lean-c-frontend#153). `frontend_asm_inline_merge` records the
+merge, and the intake refuses inline-only definitions.
+
+An inline-only definition declared `_Noreturn` is refused
+(`ResolveOK.inlineNoreturn`, `inline_noreturn_refused`): a call of the
+copy that returned would resume its caller, where 6.7.4p8 makes the
+return undefined, which the semantics models for no function.
 
 A weak symbol has external linkage (`ResolveOK.weakExt`,
 `weak_static_refused`): GCC rejects a weak `static`, and the frontend
@@ -4946,7 +4960,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
 | a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
 | an external symbol, not null and not an alias, that resolution removes | `extKept` | `env_kept_refused`, `foreign_kept_refused`, `env_alias_kept_refused` |
-| a typed initialiser's scalar referring to a null symbol other than as `&w` or the weak array's decay | `nullTyped` | `null_typed_refused` |
+| a typed initialiser's scalar referring to a null symbol other than as `&w`, the weak array's decay or the weak function's decay | `nullTyped` | `null_typed_refused` |
+| an inline-only definition declared `_Noreturn` | `inlineNoreturn` | `inline_noreturn_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 
@@ -5823,6 +5838,20 @@ checked for compatibility (*Type compatibility*).
   list order, can be seen through a pointer to that instance (*Compound
   literals and statement expressions*, *Order*). The queued
   initialiser-store-order pull request is the general fix.
+
+* **An assembler-name declaration merged into an inline-only
+  definition** (6.7.4p7). The frontend merges `int g(void)
+  __asm__("f");` into a later inline-only definition of `f`, losing
+  `g`'s declaration entirely, so the call `g()` is a call of `f` in the
+  AST. GCC calls the external `f` there. Symbol resolution may let the
+  call use the inline copy, a behaviour GCC never has. No rule over the
+  AST can tell the program apart from a plain call of `f`
+  (`frontend_asm_inline_merge`, *Linkage attributes and inline
+  definitions*). The compiler's intake refuses inline-only definitions,
+  so no compiled program reaches this. TODO: the frontend to keep the
+  declaration apart (kim-em/lean-c-frontend#153), then `ResolveOK` to
+  refuse the collision.
+
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
   `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) in any

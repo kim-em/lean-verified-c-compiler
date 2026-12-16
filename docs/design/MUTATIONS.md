@@ -2868,6 +2868,7 @@ not look at other declarations).
 | `la-null-tls-any` | C/LinkAttrs | ResolveOK.nullTls: only a unit's own used thread-local declaration counts | C/SemTestsLinkAttrs `null_tls_other_refused` | not measured |
 | `la-main-cname` | C/LinkAttrs | Linked.noInlineMain: only the external symbol main counts for the specifiers | C/SemTestsLinkAttrs `static_inline_main_refused` | not measured |
 | `la-null-fun-decay` | C/LinkAttrs | nullInitOK: a weak function's decay is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_fun_decay_typed_ok` | not measured |
+| `la-inline-noreturn` | C/LinkAttrs | ResolveOK.inlineNoreturn: an inline-only definition may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_refused` | not measured |
 | `la-section-merge` | C/LinkAttrs | sectionOK: an object may be placed in a mergeable .rodata.str or .rodata.cst section | C/SemTestsLinkAttrs `section_names` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)

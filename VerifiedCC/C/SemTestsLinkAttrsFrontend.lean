@@ -241,9 +241,10 @@ theorem frontend_weak_static : True := by
 with a later inline-only definition of `f` into one entry, without `g`
 (not even among its `declLocs`), and the call `g()` refers to `f`. GCC
 calls the external definition there; the semantics, which sees only the
-merged entry, would let the call use the inline copy. Such a program is
-outside the semantics (**frontend limitation**, docs/C-SEMANTICS.md);
-this test records the merge so that a frontend fix is noticed. -/
+merged entry, would let the call use the inline copy. This is a known
+imprecision (docs/C-SEMANTICS.md, *Known imprecisions*;
+kim-em/lean-c-frontend#153); this test records the merge so that a
+frontend fix is noticed. -/
 theorem frontend_asm_inline_merge : True := by
   run_tac do
     let a ← parseOk "int g(void) __asm__(\"f\");\ninline int f(void) { return 1; }\nint main(void) { return g(); }"

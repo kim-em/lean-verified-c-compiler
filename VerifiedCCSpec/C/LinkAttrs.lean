@@ -680,9 +680,18 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   Otherwise its definition, the environment's (overriding a weak one,
   or referred to only in a dropped weak body), would have no block
   (`InitBlock.fnEnv`, `objEnv`), and a foreign object's pointer to it
-  (`p = f`, called as `p()` by a unit) would have none to point to. -/
-  extKept : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) → L.nullSym LE s = false → L.aliasOf? LE s = none →
+  (`p = f`, called as `p()` by a unit) would have none to point to.
+  An inline-only body that nothing refers to is not a definition of the
+  symbol (6.9p5 needs none for an unused function), so it does not count:
+  the symbol has a unit's external definition, or a reference. -/
+  extKept : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) →
+    (L.anyDef s = true ∨ ∃ Q ∈ L.units, s ∈ usedSyms Q) → L.nullSym LE s = false → L.aliasOf? LE s = none →
     ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
+  /-- An inline-only definition is not `_Noreturn`: a call of its copy
+  that returns would resume the caller (`Step.retInternal`), where
+  6.7.4p8 makes the return undefined, which the semantics does not model
+  for any function (the intake refuses `_Noreturn`). -/
+  inlineNoreturn : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition = .inlineOnly → f.noreturn = false
   /-- A weak function definition that is dropped has a prototype and is
   not K&R: an old-style one would need its parameters checked against
   the prevailing definition's prototype (C17 6.7.6.3p15), which the
@@ -887,10 +896,11 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     exact ⟨fun g hg' hi hw => absurd hw (by rw [hgi u P hP g hg' hi]; decide),
       fun f hf' hi hw => absurd hw (by rw [hfi u P hP f hf' hi]; decide)⟩
   · intro s h1 _; first | (rw [hres]; exact h1) | trivial
-  · intro s h1 _ _
+  · intro s h1 _ _ _
     rcases h1 with h1 | h1
     · first | (rw [hres]; exact h1) | trivial
     · first | (rw [hna s] at h1; cases h1) | exact h1.elim
+  · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
