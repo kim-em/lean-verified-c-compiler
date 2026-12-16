@@ -140,6 +140,12 @@ def alignedData : CompiledUnit where
   pieces := [{ kind := .data, align := 64, dirs := alignedDirs }]
   defs := [{ name := "aval", func := false, size := 4 }]
 
+/-- `sub rsp, 8`. -/
+def subRsp8 : Instr := .regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 8))) false
+
+/-- `add rsp, 8`. -/
+def addRsp8 : Instr := .regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 8))) false
+
 /-- `mov rdi, -5`. -/
 def movRdiM5 : Instr := .regular .W64 .W64 (.mov (.reg (.low .rdi .W64)) (.imm (.int64 (-5)))) false
 
@@ -159,12 +165,15 @@ through the C library's startup with `labs`'s PLT entry bound and
 `R_X86_64_COPY` ran: the library's startup stores the environment in
 `environ`, the executable's copy, either way; `tests/link-image.sh`'s
 `opt.c` checks a copied object's initial value (#169's fourteenth
-review). -/
+review). `main` enters with `rsp` 8 past a multiple of 16, so it moves
+`rsp` down 8 around the call, which `labs` enters with the alignment the
+SysV ABI requires (#169's sixteenth review). -/
 def dynMain : CompiledUnit where
   name := "dynMain"
-  pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr movRdiM5, 7⟩, ⟨.instr (callTo "labs"), 5⟩,
-    ⟨.instr (loadRipRcx "environ"), 7⟩, ⟨.instr derefRcx, 3⟩, ⟨.instr retI, 1⟩] }]
-  defs := [{ name := "main", size := 23 }]
+  pieces := [{ kind := .text, dirs := [⟨.label "main", 0⟩, ⟨.instr subRsp8, 4⟩, ⟨.instr movRdiM5, 7⟩,
+    ⟨.instr (callTo "labs"), 5⟩, ⟨.instr (loadRipRcx "environ"), 7⟩, ⟨.instr derefRcx, 3⟩, ⟨.instr addRsp8, 4⟩,
+    ⟨.instr retI, 1⟩] }]
+  defs := [{ name := "main", size := 31 }]
 
 /-- The units `lean-cc --emit-unit` and `--check-image --unit` know. -/
 def registry : List (String × CompiledUnit) :=

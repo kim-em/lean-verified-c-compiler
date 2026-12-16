@@ -1096,8 +1096,11 @@ executables*) passes the linked-image check when the reader
     (`Elf.File.lookupTableErrors`: each hash entry a symbol index, every
     `DT_HASH` chain a bucket reaches ending at index 0, with no cycle, PR
     21's ninth review, every GNU hash chain ending inside the table, one version index per dynamic
-    symbol and each defined by `DT_VERNEED` or by a `DT_VERDEF` entry
-    not flagged `VER_FLG_BASE`, which glibc skips (#169's sixth review),
+    symbol, read without its hidden bit (`0x8000`), and each above 1
+    defined by `DT_VERNEED` or by a `DT_VERDEF` entry not flagged
+    `VER_FLG_BASE`, which glibc skips (#169's sixth review); 0 and 1,
+    `VER_NDX_LOCAL` and `VER_NDX_GLOBAL`, are reserved and need no
+    entry (#169's sixteenth review),
     with some entry naming an index above 0, so that glibc allocates the
     version array its relocation loop indexes (#169's seventh and eighth
     reviews), a
