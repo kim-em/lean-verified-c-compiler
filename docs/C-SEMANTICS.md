@@ -2235,7 +2235,14 @@ by template operand number.
     block starts, after every operand is evaluated, as GCC makes it: in
     `asm("" : "+r"(*pick()) : "r"(set()))` with `pick` returning `&x`
     and `set` storing to `x`, GCC calls `pick`, then `set`, and passes
-    the value `set` stored, at `-O0` and `-O2` (GCC 11.5 and 14, observed);
+    the value `set` stored, at `-O0` and `-O2` (GCC 11.5 and 14, observed).
+    *Model choice:* the frontend places the read in the output's
+    evaluation, and `set`'s body is indeterminately sequenced with it
+    (6.5.2.2p10), so an order that reads `x` before calling `set` would
+    be defined too, and would pass `x`'s old value. The semantics keeps
+    only GCC's order (`asm_rw_enter` reads at the start). This refines
+    the frontend's latitude, as the whole-operand order does above: fewer
+    executions, each one GCC's;
 * for a register or immediate *input* (an rvalue), its value, as an ABI value
   (`ToAbi`: an integer's bits, or a pointer's address, which exposes
   its block as at an external call, TS 6010);
@@ -2406,8 +2413,11 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   (`recordEv`, `asm_record`). A block that runs during an external call
   (in a callback) is recorded in that call's history. Only the nearest
   pending frame records an event: if an external call's callback starts
-  block A, and A's callback starts block B, B's events are in A's
-  history, not the external call's. A contract that needs the events
+  block A, and A's callback starts block B, then A's history gets B's
+  start (`Event.asm`) and its end (`Event.asmRet`), with the callback's
+  `callIn` and `retOut` and the volatile accesses made outside B, but
+  not B's operations (`Event.asmStep`, in B's own history only), and the
+  external call's history gets none of them. A contract that needs the events
   hidden by a nearer pending frame finds them in the global trace
   (`log`).
 
@@ -2451,18 +2461,24 @@ the semantics allows. Merging two blocks with the same text from
 different statements does not fit the trace: each event carries its
 block's `AsmInfo`, source position included, so that two blocks may have
 different contracts. *Model choice:* a compiler that preserves traces
-does not merge blocks from different statements. A
+does not merge blocks from different statements. For a
 `volatile` block, and one without outputs (implicitly volatile, GCC
-manual, *Volatile*; the frontend sets `AsmInfo.volatile`), is never
-deleted. GCC's manual promises little about its order: it may still be
+manual, *Volatile*; the frontend sets `AsmInfo.volatile`), the manual
+promises less than "never deleted": GCC may not discard it because its
+outputs are unused, or reuse a previous result instead of running it,
+but it may still merge it with an identical one (GCC 11.5 and 14 at `-O2`,
+observed, emit one `nop` for `asm volatile ("nop")` in both arms of an `if`),
+which keeps the number of executions but not the statement each
+belongs to. GCC's manual promises little about its order: it may still be
 moved relative to other code, even across jumps, and only "volatile"
 operations keep their order with it. In the semantics every block's
 start and end are in the trace, so a compiler that preserves traces
 never deletes a block and keeps it in order with every other event (the
 external calls and their responses, volatile accesses, other blocks).
-That volatile and output-less blocks are never deleted is GCC's
-guarantee, stated as a property of the compiler. The rest is a *model
-choice*, stronger than GCC: a non-volatile block may not be deleted
+That a volatile or output-less block is not discarded for unused
+outputs, and runs each time its statement does, is GCC's guarantee,
+stated as a property of the compiler. The rest is a *model choice*,
+stronger than GCC (each executed statement keeps its own event): a non-volatile block may not be deleted
 either, and no block moves across an external call or another event.
 Code that produces no event (ordinary computation, non-volatile memory)
 may still move across a block, as far as the block's permissions allow

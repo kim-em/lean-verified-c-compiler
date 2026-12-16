@@ -735,18 +735,20 @@ environment response (`EnvViolation`), with the block's contract and
 permissions (`ContractOK`, `asmRespOK`).
 As for `EnvViolation`, a response whose operations are neither
 permitted nor a violation (a read that disagrees with memory) is
-impossible. -/
+impossible; with no block pending, the operations are checked as the
+environment's (`Mem.EnvOps`, `Mem.EnvBadOps`) before the response is
+blamed on the missing block. -/
 def AsmViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
   | .asmRet outs ops l => match stk with
     | .asm info ins hist rs ds _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
         ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧
           (¬ (E.asm info).allowed log ins hist (.asmRet outs ops l) ∨ l ≠ none ∨
             ¬ ∃ m₂ vs, OfAbiList L.target m₁ (ds.map (·.2.ty)) outs m₂ vs)
-    | _ => True
+    | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁
   | .asmStep ops => match stk with
     | .asm info ins hist rs _ _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
         ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧ ¬ (E.asm info).allowed log ins hist (.asmStep ops)
-    | _ => True
+    | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁
   | _ => False
 
 /-- A volatile access (C11 5.1.2.3p6: an access to a volatile object is

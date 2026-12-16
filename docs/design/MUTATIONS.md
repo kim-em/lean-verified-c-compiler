@@ -2836,6 +2836,7 @@ Each was run once with
 | `asm-ub-placed` | C/Step | Step.asmUB: a precondition is undefined where an unrelated address is not fixed yet | VerifiedCC/C/SemTestsAsm `asm_unplaced_operand_not_ub` | not measured |
 | `asm-enter-placed` | C/Step | Step.asmEnter: a block with operands starts with unrelated addresses not fixed yet | VerifiedCC/C/SemTestsAsm `asm_operand_entry_places` | not measured |
 | `asm-out-bits` | C/Asm | asmOutType: a register output of a bits type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
+| `asm-violation-noblock` | C/Step | AsmViolation: with no block pending, an asmRet with an impossible read is a violation | VerifiedCC/C/SemTestsAsm `asm_noblock_impossible_read` | not measured |
 | `asm-record` | C/Step | recordEv: an event during a block is not in its history | VerifiedCC/C/SemTestsAsm `asm_record` | not measured |
 | `asm-contract` | C/Step | ContractOK: the responses during a block are not checked against its contract | VerifiedCC/C/SemTestsAsm `asm_contract_exit` | not measured |
 | `asm-memory-clobber` | C/Asm | asmMemory: no block has the "memory" clobber | VerifiedCC/C/SemTestsAsm `asm_memory_write_shared_ok` | not measured |

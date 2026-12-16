@@ -1372,4 +1372,55 @@ theorem asm_contract_ret_step_bad (log : List Event) (k : Cont) (a : Act) (s' : 
     | asmStep h => exact h.elim
     | asmBad | envBad => rfl
 
+/-- `g` (shared, at 48) holds 0, so the environment cannot read 5 there. -/
+theorem no_read5 (m₁ : Mem) : ¬ Mem.ReadOK mem 48 5 m₁ := by
+  rintro ⟨b, blk, base, m₂, ⟨hb, -, -, hsh, hba, -⟩, hx, hv, -⟩
+  rcases b with _ | _ | _ | b <;> simp [mem] at hb <;> subst hb
+  · simp [blkAt] at hsh
+  · simp [blkAt] at hsh
+  · simp [blkAt] at hba; subst hba
+    cases hx with
+    | other _ _ => simp [blkAt, intBytes, Mem.intByte] at hv
+
+/-- **With no block pending, an impossible read is still no
+violation**: an `asmStep` or `asmRet` at the top level whose read
+disagrees with memory (`g` holds 0) is impossible, as for the
+environment's own responses; one whose operations are possible is the
+environment's violation. -/
+theorem asm_noblock_impossible_read (log : List Event) :
+    ¬ AsmViolation L .any log [] mem (.asmStep [.read 48 5]) ∧
+    ¬ AsmViolation L .any log [] mem (.asmRet [] [.read 48 5] none) ∧
+    AsmViolation L .any log [] mem (.asmStep []) ∧ AsmViolation L .any log [] mem (.asmRet [] [] none) := by
+  have h : ¬ (Mem.EnvBadOps EnvSpec.any.imageArea mem [.read 48 5] ∨
+      ∃ m₁, Mem.EnvOps EnvSpec.any.imageArea mem [.read 48 5] m₁) := by
+    rintro (hbad | ⟨m₁, hops⟩)
+    · cases hbad with
+      | readBad hn => exact hn 2 _ 48 ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+      | read hr => exact no_read5 _ hr
+    · cases hops with
+      | read hr => exact no_read5 _ hr
+  exact ⟨h, h, .inr ⟨_, .nil⟩, .inr ⟨_, .nil⟩⟩
+
+/-- **An operand's bytes, and no others**: a block without `"memory"`
+whose memory output is bytes 1 to 2 of `x` (a member at offset 1, as
+`"=m"(s.b)` gives) may write its first and last bytes (17 and 18), but
+not the bytes of `x` just before and after (16 and 19). -/
+theorem asm_access_operand_bounds :
+    (∃ m', Mem.AsmOps (fun _ => False) false [⟨0, 1, 2, true, false⟩] mem [.write 17 1, .write 18 1] m') ∧
+    Mem.AsmBadOps (fun _ => False) false [⟨0, 1, 2, true, false⟩] mem [.write 16 1] ∧
+    Mem.AsmBadOps (fun _ => False) false [⟨0, 1, 2, true, false⟩] mem [.write 19 1] := by
+  have out : ∀ a, (a = 16 ∨ a = 19) →
+      Mem.AsmBadOps (fun _ => False) false [⟨0, 1, 2, true, false⟩] mem [.write a 1] := by
+    intro a ha
+    refine .writeBad fun b blk base h => ?_
+    rcases h with ⟨r, hr, hrb, -, hb, -, hba, hlo, hhi⟩ | ⟨h, -⟩
+    · simp at hr; subst hr; simp at hrb; subst hrb
+      simp [mem] at hb; subst hb; simp [blkAt] at hba; subst hba; simp at hlo hhi; omega
+    · cases h
+  refine ⟨⟨_, .write (b := 0) (blk := blkAt 16 (intBytes 7)) (base := 16)
+      (.inl ⟨_, List.mem_singleton_self _, rfl, fun _ => rfl, rfl, rfl, rfl, by decide, by decide⟩)
+      (.write (b := 0) (base := 16)
+        (.inl ⟨_, List.mem_singleton_self _, rfl, fun _ => rfl, rfl, rfl, rfl, by decide, by decide⟩) .nil)⟩,
+    out 16 (.inl rfl), out 19 (.inr rfl)⟩
+
 end VerifiedCC.C.SemTestsAsm
