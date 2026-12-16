@@ -3446,10 +3446,13 @@ the transfer (`Target/PieTransfer/Data`), which needs every address word
 to be 8 bytes wide. tests/link-image.sh links PIEs with GCC's toolchain
 and checks their corruptions too. `m6-relro-unknown` and `m6-dyn-pfw`
 came with #169's first review, and `m6-tag-zero` and `m6-self-lookup`
-with its second, and `m6-pie-span` with its third. The first review
-also moved the anchors of `img-dyn-reloc`, `img-dyn-relro` and
-`elf-relacount` to the PIE code, and retired `elf-dynreloc-type`. All
-30, and those three, were run once locally: 33 KILLED.
+with its second, `m6-pie-span` with its third, and `m6-lookup-bloom`,
+`m6-lookup-gnu-hash`, `m6-lookup-sysv`, `m6-self-value`, `m6-pie-align`
+and `m6-bias-align-decl` with its fourth, which also moved
+`m6-self-lookup` to the lookup walk. The first review also moved the
+anchors of `img-dyn-reloc`, `img-dyn-relro` and `elf-relacount` to the
+PIE code, and retired `elf-dynreloc-type`. All 36, and those three, were
+run once locally: 39 KILLED.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3461,11 +3464,16 @@ also moved the anchors of `img-dyn-reloc`, `img-dyn-relro` and
 | `m6-static-pie` | Target/Elf | toRawImage: an ET_DYN without a program interpreter (a static PIE) is read | Target/ElfTests `pie_static` | |
 | `m6-vaddr0` | Target/Elf | pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias) | Target/ElfTests `pie_static` | |
 | `m6-pie-span` | Target/Elf | pieLayoutErrors: a PIE's loadable segment may end past pieSpan (beyond what the kernel's PIE base leaves room for) | Target/ElfTests `pie_span` | |
+| `m6-pie-align` | Target/Elf | pieLayoutErrors: a PIE may ask a loadAlign above pieAlignMax (which may round the kernel's base to 0) | Target/ElfTests `pie_span` | |
 | `m6-phdr-first` | Target/Elf | dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header | Target/ElfTests `pie_loader` | |
 | `m6-dyn-writable` | Target/Elf | dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG) | Target/ElfTests `pie_loader` | |
 | `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |
 | `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's address-valued dynamic tag may be 0 (glibc reads it as absent) | Target/ElfTests `pie_loader` | |
-| `m6-self-lookup` | Target/Elf | selfObject: a symbolic R_X86_64_64 binds to the executable's object without a lookup table | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-lookup` | Target/Elf | selfObject: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-bloom` | Target/Elf | lookupFinds: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-gnu-hash` | Target/Elf | lookupFinds: the DT_GNU_HASH walk matches a chain entry by name whatever its hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-sysv` | Target/Elf | lookupFinds: the DT_HASH walk finds a symbol its bucket's chain does not reach | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-value` | Target/Elf | selfObject: a definition with st_value 0 (which glibc skips) binds | Target/ElfTests `pie_bias_relocs` | |
 | `m6-bias-nobits` | Target/Elf | dynRelocErrors: a bias relocation's field may be in a @nobits section | Target/ElfTests `pie_reader` | |
 | `m6-self-global` | Target/Elf | selfObject: an R_X86_64_64 naming a weak object is a bias relocation (LD_DYNAMIC_WEAK) | Target/ElfTests `pie_bias_relocs` | |
 | `m6-self-abs` | Target/Elf | selfObject: an R_X86_64_64 naming an absolute (SHN_ABS) object is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
@@ -3480,6 +3488,7 @@ also moved the anchors of `img-dyn-reloc`, `img-dyn-relro` and
 | `m6-rel-elsewhere` | Target/ImageCheck | relativeProblems: a bias relocation may meet our pieces off our address words | Target/ElfTests `pie_relative` | |
 | `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
 | `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
 | `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold an object of size 0 that our units do not mention | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |

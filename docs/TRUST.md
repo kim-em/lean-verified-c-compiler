@@ -1202,8 +1202,10 @@ at its link addresses, together with the reader's PIE rules
   be 0. It maps every loadable segment at `p_vaddr + β`, below `2 ^ 47`,
   apart from the stack. `Elf.File.BiasOk` states what the model assumes
   of `β`: a multiple of `Elf.File.loadAlign`, with every segment's pages
-  ending by `2 ^ 47` after the shift. The reader makes the second part
-  hold for every base the kernel may choose: every segment ends by
+  ending by `2 ^ 47` after the shift. The reader keeps `loadAlign` at
+  most `2 ^ 30` (`Elf.File.pieAlignMax`), so the rounded base is never 0,
+  and makes the second part hold for every base the kernel may choose:
+  every segment ends by
   `2 ^ 44` (`Elf.File.pieSpan`), and the base is at most
   `ELF_ET_DYN_BASE` plus a random offset below `2 ^ 44` (`arch_mmap_rnd`,
   at most 32 bits of pages on x86-64).
@@ -1228,9 +1230,12 @@ at its link addresses, together with the reader's PIE rules
   without reading their types: the reader requires them to be relative,
   and `DT_RELACOUNT` to occur once), and every `R_X86_64_64` whose symbol
   is a global (not weak) `STT_OBJECT` the executable defines in one of
-  its sections, in an executable with a lookup table (`DT_HASH` or
-  `DT_GNU_HASH`; glibc looks the symbol up by name and passes over an
-  object without one) (`v = st_value + r_addend`; `Elf.File.selfObject`:
+  its sections, with a nonzero `st_value`, that glibc's lookup by name
+  finds there (`Elf.File.lookupFinds`: the walk glibc's `do_lookup_x`
+  makes, by `DT_GNU_HASH`'s Bloom filter and chain if there is one, else
+  by `DT_HASH`'s chain; trusted: that the walk is glibc's, and that
+  `check_match`, comparing the definition's version entry with itself,
+  accepts it) (`v = st_value + r_addend`; `Elf.File.selfObject`:
   the executable comes first in the lookup scope, so the loader binds to
   its definition, a shared library's object copied into it; a weak one,
   which `LD_DYNAMIC_WEAK` may pass over, and an `SHN_ABS` one, which

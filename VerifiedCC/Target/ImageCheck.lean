@@ -1214,17 +1214,37 @@ theorem ourAbsWordsIn_mem {L : Linked} {x : (Nat × Nat) × (Nat × Nat × Const
   obtain ⟨p, ⟨hp, hf, _⟩, w, _, rfl⟩ := h
   exact ⟨p, List.mem_filter.mpr ⟨hp, hf⟩, rfl⟩
 
-/-- The 4 KiB pages an interval `(lo, hi)` is indexed under: from `lo`'s
-to `max lo hi`'s. An 8-byte field at `o` that meets it meets it at
-`max o lo`, on the page of `o` or of `o + 7` (`pageMeets_of`). -/
-def pagesOf (b : Nat × Nat) : List Nat := List.range' (b.1 / 4096) (max b.1 b.2 / 4096 - b.1 / 4096 + 1)
+/-- The block sizes of the interval index, `2 ^ l` for `l` from 12 (the
+page) to 63. -/
+def blockLevels : List Nat := List.range' 12 52
 
-/-- The intervals `bs` by page (`pagesOf`). -/
-def pageIndex (bs : List (Nat × Nat)) : Std.HashMap Nat (List (Nat × Nat)) :=
-  bs.foldr (fun b m => (pagesOf b).foldr (fun q m => m.insert q (b :: m.getD q [])) m) {}
+/-- The block level an interval `(lo, hi)` is indexed at: the least in
+`blockLevels` whose block is at least its length, so that it meets at
+most two blocks (#169's fourth review: an index by 4 KiB page has an
+entry per page of a large `.bss`). -/
+def levelOf (b : Nat × Nat) : Nat := (blockLevels.find? fun l => max b.1 b.2 - b.1 ≤ 2 ^ l).getD 63
 
-theorem insertPages_mem (b : Nat × Nat) : ∀ (qs : List Nat) (m : Std.HashMap Nat (List (Nat × Nat))) (q : Nat)
-    (y : Nat × Nat), (y ∈ m.getD q [] ∨ (y = b ∧ q ∈ qs)) →
+theorem levelOf_mem (b : Nat × Nat) : levelOf b ∈ blockLevels := by
+  unfold levelOf
+  cases h : blockLevels.find? (fun l => max b.1 b.2 - b.1 ≤ 2 ^ l) with
+  | some l => exact List.mem_of_find?_eq_some h
+  | none => simp [blockLevels, List.mem_range'_1]
+
+/-- The blocks `(l, q)` an interval `(lo, hi)` is indexed under, at its
+level `l` (`levelOf`): from `lo`'s to `max lo hi`'s. An 8-byte field at
+`o` that meets it meets it at `max o lo`, in the block of `o` or of
+`o + 7` (`pageMeets_of`). -/
+def blocksOf (b : Nat × Nat) : List (Nat × Nat) :=
+  let l := levelOf b
+  (List.range' (b.1 / 2 ^ l) (max b.1 b.2 / 2 ^ l - b.1 / 2 ^ l + 1)).map (l, ·)
+
+/-- The intervals `bs` by block (`blocksOf`): at most two entries each
+in practice, three at most for a length of more than `2 ^ 63`. -/
+def pageIndex (bs : List (Nat × Nat)) : Std.HashMap (Nat × Nat) (List (Nat × Nat)) :=
+  bs.foldr (fun b m => (blocksOf b).foldr (fun q m => m.insert q (b :: m.getD q [])) m) {}
+
+theorem insertPages_mem (b : Nat × Nat) : ∀ (qs : List (Nat × Nat)) (m : Std.HashMap (Nat × Nat) (List (Nat × Nat)))
+    (q : Nat × Nat) (y : Nat × Nat), (y ∈ m.getD q [] ∨ (y = b ∧ q ∈ qs)) →
     y ∈ (qs.foldr (fun q m => m.insert q (b :: m.getD q [])) m).getD q []
   | [], _, _, _, h => by simpa using h
   | q' :: qs, m, q, y, h => by
@@ -1248,7 +1268,7 @@ theorem insertPages_mem (b : Nat × Nat) : ∀ (qs : List Nat) (m : Std.HashMap 
         · exact absurd h2.symm hq
         · exact .inr ⟨h1, h2⟩
 
-theorem pageIndex_mem : ∀ {bs : List (Nat × Nat)} {b : Nat × Nat} {q : Nat}, b ∈ bs → q ∈ pagesOf b →
+theorem pageIndex_mem : ∀ {bs : List (Nat × Nat)} {b : Nat × Nat} {q : Nat × Nat}, b ∈ bs → q ∈ blocksOf b →
     b ∈ (pageIndex bs).getD q []
   | x :: bs, b, q, hb, hq => by
     simp only [pageIndex, List.foldr_cons]
@@ -1256,27 +1276,49 @@ theorem pageIndex_mem : ∀ {bs : List (Nat × Nat)} {b : Nat × Nat} {q : Nat},
     · exact insertPages_mem _ _ _ _ _ (.inr ⟨rfl, hq⟩)
     · exact insertPages_mem _ _ _ _ _ (.inl (pageIndex_mem hb hq))
 
-/-- Some interval of the page index `idx` meets the 8-byte field at `o`:
-one of those on the pages of `o` and `o + 7`. -/
-def pageMeets (idx : Std.HashMap Nat (List (Nat × Nat))) (o : Nat) : Bool :=
-  (idx.getD (o / 4096) []).any (fun b => decide (o < b.2) && decide (b.1 < o + 8)) ||
-    (idx.getD ((o + 7) / 4096) []).any (fun b => decide (o < b.2) && decide (b.1 < o + 8))
+/-- Some interval of the index `idx` meets the 8-byte field at `o`: one
+of those in the blocks of `o` and `o + 7`, at each level. -/
+def pageMeets (idx : Std.HashMap (Nat × Nat) (List (Nat × Nat))) (o : Nat) : Bool :=
+  blockLevels.any fun l =>
+    (idx.getD (l, o / 2 ^ l) []).any (fun b => decide (o < b.2) && decide (b.1 < o + 8)) ||
+      (idx.getD (l, (o + 7) / 2 ^ l) []).any (fun b => decide (o < b.2) && decide (b.1 < o + 8))
+
+/-- A point within 7 above `o` is in the block of `o` or of `o + 7`, for
+blocks of at least 8. -/
+theorem block_near {o x g : Nat} (hg : 8 ≤ g) (h1 : o ≤ x) (h2 : x ≤ o + 7) :
+    x / g = o / g ∨ x / g = (o + 7) / g := by
+  have hgp : 0 < g := by omega
+  have a := Nat.div_le_div_right (c := g) h1
+  have b := Nat.div_le_div_right (c := g) h2
+  have hlt : (o + 7) / g < o / g + 2 := by
+    rw [Nat.div_lt_iff_lt_mul hgp]
+    have hdm := Nat.div_add_mod o g
+    have hm := Nat.mod_lt o hgp
+    rw [Nat.add_mul, Nat.mul_comm (o / g) g]
+    omega
+  omega
 
 theorem pageMeets_of {bs : List (Nat × Nat)} {o : Nat}
     (h : bs.any (fun b => decide (o < b.2) && decide (b.1 < o + 8)) = true) : pageMeets (pageIndex bs) o = true := by
   obtain ⟨b, hb, hc⟩ := List.any_eq_true.mp h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-  have hx : (max o b.1) / 4096 ∈ pagesOf b := by
-    simp only [pagesOf, List.mem_range'_1]
-    constructor
-    · exact Nat.div_le_div_right (Nat.le_max_right _ _)
-    · have : max o b.1 ≤ max b.1 b.2 := by omega
-      have := Nat.div_le_div_right (c := 4096) this
-      omega
+  have hl := levelOf_mem b
+  have hl12 : 12 ≤ levelOf b := by
+    simp only [blockLevels, List.mem_range'_1] at hl; omega
+  have hg : 8 ≤ 2 ^ levelOf b :=
+    Nat.le_trans (by decide : 8 ≤ 2 ^ 3) (Nat.pow_le_pow_right (by decide) (by omega))
+  have hx : (levelOf b, (max o b.1) / 2 ^ levelOf b) ∈ blocksOf b := by
+    simp only [blocksOf, List.mem_map, List.mem_range'_1, Prod.mk.injEq, true_and]
+    refine ⟨_, ⟨Nat.div_le_div_right (Nat.le_max_right _ _), ?_⟩, rfl⟩
+    have h1 : max o b.1 ≤ max b.1 b.2 := by omega
+    have h2 := Nat.div_le_div_right (c := 2 ^ levelOf b) h1
+    have h3 := Nat.div_le_div_right (c := 2 ^ levelOf b) (Nat.le_max_left b.1 b.2)
+    omega
   have hm := pageIndex_mem hb hx
   have hcb : (decide (o < b.2) && decide (b.1 < o + 8)) = true := by simp [hc.1, hc.2]
   unfold pageMeets
-  rcases (by omega : (max o b.1) / 4096 = o / 4096 ∨ (max o b.1) / 4096 = (o + 7) / 4096) with he | he
+  refine List.any_eq_true.mpr ⟨levelOf b, hl, ?_⟩
+  rcases block_near hg (Nat.le_max_left o b.1) (by omega : max o b.1 ≤ o + 7) with he | he
   · rw [he] at hm; simp only [Bool.or_eq_true]; exact .inl (List.any_eq_true.mpr ⟨b, hm, hcb⟩)
   · rw [he] at hm; simp only [Bool.or_eq_true]; exact .inr (List.any_eq_true.mpr ⟨b, hm, hcb⟩)
 
@@ -1287,7 +1329,8 @@ order at least 8 apart, each in its own piece (`ourAbsWordsIn`), with
 exactly one bias relocation at its address (`relocIndex`), with the
 word's link-time value in the model `M`; and every bias relocation not
 at an address word (`wordSet`) meets none of our pieces (`pageMeets`,
-#169's third review: by page, not by scanning the pieces). It implies
+#169's third and fourth reviews: by block, not by scanning the pieces,
+and with a few entries per piece whatever its size). It implies
 `relativeProblems f L = []` (`relativeFastOk_sound`); when it fails,
 `relativeProblemsFast` reports `relativeProblems`'s problems. -/
 def relativeFastOk (M : X86Asm.Link.LinkModel) (f : Elf.File) (L : Linked) : Bool :=
@@ -1385,17 +1428,53 @@ theorem relativeFastOk_sound {f : Elf.File} {L : Linked} (h : relativeFastOk L.m
       have : (ourAbsWords L).any (·.1 == o) = true := List.any_eq_true.mpr ⟨w, hwm, by simpa using hwe⟩
       simp [this]
 
-/-- `relativeProblems` by `relativeFastOk` when it holds. -/
-def relativeProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) : List Problem :=
-  if relativeFastOk (modelOfMap m) f L then [] else relativeProblems f L
+/-- **Rule 2's problems from the indexes** (#169's fourth review:
+`relativeProblems` scans every bias relocation for each word): the
+problems `relativeProblems` reports, with each word's meeting relocations
+found at the 15 field addresses that meet it (`relocIndex`), its value in
+the model `M`, and the relocations off our words by block
+(`pageMeets`). Only the order of several relocations at one word may
+differ. -/
+def relativeDiag (M : X86Asm.Link.LinkModel) (f : Elf.File) (L : Linked) : List Problem :=
+  let idx := relocIndex f.biasRelocs
+  let wsIn := ourAbsWordsIn L
+  let ws := wordSet (wsIn.map (·.2))
+  let pages := pageIndex ((L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi))
+  (wsIn.filterMap fun (_, a, n, e) =>
+    let shapeOk := match X86Asm.X86.wordShape n e with | some (.abs _ _) => n == 8 | _ => false
+    let near := (List.range 15).flatMap fun k =>
+      if a + k < 7 then [] else (idx.getD (a + k - 7) []).map (a + k - 7, ·)
+    match near, absWordValueWith M n e a with
+    | [(o, add)], some v =>
+      if shapeOk && o == a && add == v then none
+      else some (.relative a s!"a bias relocation at {Elf.hex o} of {add} for the value {v}, or not an 8-byte l + a word")
+    | [], _ => some (.relative a "no bias relocation relocates it")
+    | [_], none => some (.relative a "its link-time value cannot be resolved")
+    | _, _ => some (.relative a "more than one bias relocation relocates it")) ++
+  (f.biasRelocs.filterMap fun (o, _) =>
+    if !ws.contains o && pageMeets pages o then
+      some (.relative o "a bias relocation of our pieces at no address word of ours")
+    else none)
 
-theorem relativeProblemsFast_eq (f : Elf.File) (L : Linked) :
-    relativeProblemsFast (labelMap L) f L = relativeProblems f L := by
-  unfold relativeProblemsFast
-  rw [modelOfMap_eq]
-  split
-  · exact (relativeFastOk_sound ‹_›).symm
-  · rfl
+/-- `relativeProblems` by `relativeFastOk` when it holds; when it does
+not, the problems from the indexes (`relativeDiag`), or, should those be
+none, `relativeProblems`'s. It is empty only if `relativeProblems` is
+(`relativeProblemsFast_nil`). -/
+def relativeProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) : List Problem :=
+  if relativeFastOk (modelOfMap m) f L then [] else
+  let d := relativeDiag (modelOfMap m) f L
+  if d.isEmpty then relativeProblems f L else d
+
+theorem relativeProblemsFast_nil {f : Elf.File} {L : Linked}
+    (h : relativeProblemsFast (labelMap L) f L = []) : relativeProblems f L = [] := by
+  unfold relativeProblemsFast at h
+  rw [modelOfMap_eq] at h
+  split at h
+  · exact relativeFastOk_sound ‹_›
+  · simp only at h
+    split at h
+    · exact h
+    · next hne => simp_all
 
 /-- `pieProblems` with `absCodeProblemsFast` and `relativeProblemsFast`. -/
 def pieProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) (units : List CompiledUnit)
@@ -1404,9 +1483,15 @@ def pieProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) (u
     absCodeProblemsFast L ++ relativeProblemsFast m f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
   else []
 
-theorem pieProblemsFast_eq (f : Elf.File) (L : Linked) (units : List CompiledUnit) (iface : Option Open.Iface) :
-    pieProblemsFast (labelMap L) f L units iface = pieProblems f L units iface := by
-  simp only [pieProblemsFast, pieProblems, relativeProblemsFast_eq, absCodeProblemsFast_eq]
+theorem pieProblemsFast_nil {f : Elf.File} {L : Linked} {units : List CompiledUnit} {iface : Option Open.Iface}
+    (h : pieProblemsFast (labelMap L) f L units iface = []) : pieProblems f L units iface = [] := by
+  unfold pieProblemsFast at h
+  unfold pieProblems
+  split at h
+  · next hp =>
+    simp only [hp, ite_true, List.append_eq_nil_iff, absCodeProblemsFast_eq] at h ⊢
+    exact ⟨⟨⟨h.1.1.1, relativeProblemsFast_nil h.1.1.2⟩, h.1.2⟩, h.2⟩
+  · next hp => simp [hp]
 
 
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
@@ -1811,7 +1896,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         try rw [checkFast_eq] at hc
         try rw [relocProblemsFast_eq] at hrel
         try rw [readBackProblemsFast_eq] at hrb
-        try rw [pieProblemsFast_eq] at hpie
+        replace hpie := pieProblemsFast_nil hpie
         subst hps
         obtain ⟨ours, fc, hu, hf, hl⟩ := model_link hm
         have him' := him

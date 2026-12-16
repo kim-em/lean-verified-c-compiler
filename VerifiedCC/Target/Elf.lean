@@ -844,12 +844,66 @@ def DF_1_PIE := 0x08000000
 requires the rest, `dynamicErrors` and `toRawImage`). -/
 def isPie : Bool := f.header.type == ET_DYN
 
-/-- The executable has a symbol lookup table (`DT_HASH` or
-`DT_GNU_HASH`). glibc looks a symbol up by name even in the executable,
-and passes over an object without one (#169's second review), so only
-then does a symbolic relocation bind to the executable's definition
-(`selfObject`). -/
-def hasLookup : Bool := (f.tag 4).isSome || (f.tag 0x6ffffef5).isSome
+/-- glibc's `dl_new_hash`, the `DT_GNU_HASH` hash of a name: from 5381,
+`h * 33 + c` for each byte, modulo `2 ^ 32`. -/
+def _root_.VerifiedCC.Target.Elf.gnuHash (name : String) : Nat :=
+  name.toUTF8.foldl (fun h c => (h * 33 + c.toNat) % 2 ^ 32) 5381
+
+/-- glibc's `_dl_elf_hash`, the `DT_HASH` hash of a name: for each byte,
+`h = (h << 4) + c` (32 bits), its top nibble `g` folded in at bits 4 to
+7 and then cleared. -/
+def _root_.VerifiedCC.Target.Elf.elfHash (name : String) : Nat :=
+  name.toUTF8.foldl (fun h c =>
+    let h := ((h <<< 4) + c.toNat) % 2 ^ 32
+    (h ^^^ ((h / 2 ^ 28) <<< 4)) % 2 ^ 28) 0
+
+/-- **glibc's lookup of `name` in the executable finds dynamic symbol
+`idx`** (#169's fourth review): the walk `do_lookup_x` makes, with the
+`DT_GNU_HASH` table if there is one (glibc then ignores `DT_HASH`), else
+the `DT_HASH` table. For `DT_GNU_HASH`, both of the name's Bloom filter
+bits are set, and the chain from its bucket reaches `idx` before any other
+entry of that hash and name, and before a chain end. For `DT_HASH`, the
+chain from its bucket reaches `idx` before any other symbol of that name,
+and before index 0. Version matching is not walked: the relocation's
+symbol is the definition itself, so its version entry is the definition's
+(docs/TRUST.md, *The dynamic loader*). Each walk takes at most as many
+steps as the chain has entries; otherwise, or with no table, `false`. -/
+def lookupFinds (idx : Nat) (name : String) : Bool := Id.run do
+  let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
+  let named (i : Nat) : Bool := (f.dynsyms[i]?.map (·.name)) == some name
+  if (f.tag 0x6ffffef5).isSome then
+    let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH | return false
+    let h := gnuHash name
+    let nb := w s 0 4
+    let off := w s 4 4
+    let bloom := w s 8 4
+    let shift := w s 12 4
+    let chain := 16 + 8 * bloom + 4 * nb
+    let nc := (s.size - chain) / 4
+    if nb == 0 || bloom == 0 || chain > s.size then return false
+    let word := w s (16 + 8 * ((h / 64) % bloom)) 8
+    unless (word >>> (h % 64)) % 2 == 1 && (word >>> ((h >>> shift) % 64)) % 2 == 1 do return false
+    let mut i := w s (16 + 8 * bloom + 4 * (h % nb)) 4
+    for _ in List.range nc do
+      if i < off || off + nc ≤ i || i == 0 then return false
+      let hv := w s (chain + 4 * (i - off)) 4
+      if (hv ^^^ h) >>> 1 == 0 && named i then return i == idx
+      if hv % 2 == 1 then return false
+      i := i + 1
+    return false
+  else if (f.tag 4).isSome then
+    let some s := f.tagSection 4 SHT_HASH | return false
+    let h := elfHash name
+    let nb := w s 0 4
+    let nc := w s 4 4
+    if nb == 0 then return false
+    let mut i := w s (8 + 4 * (h % nb)) 4
+    for _ in List.range nc do
+      if i == 0 || nc ≤ i then return false
+      if named i then return i == idx
+      i := w s (8 + 4 * (nb + i)) 4
+    return false
+  else return false
 
 /-- The object the executable defines that the `R_X86_64_64`
 relocation `r` names, if it names one: a global `STT_OBJECT` of the
@@ -859,11 +913,14 @@ lookup scope, so the loader binds `r` to that definition (a shared
 library's object copied into the executable by `R_X86_64_COPY`;
 docs/design/CODE-MODELS.md, section 2). A weak one is not: under
 `LD_DYNAMIC_WEAK` glibc passes over it for a strong definition later in
-the scope. -/
+the scope. glibc finds the definition by name: the executable's lookup
+table must lead to it (`lookupFinds`; #169's second and fourth reviews),
+and glibc skips a definition whose `st_value` is 0. -/
 def selfObject (r : Reloc) : Option Symbol :=
-  if r.type != 1 || !f.hasLookup then none else
+  if r.type != 1 then none else
   match f.dynsyms[r.sym]? with
-  | some d => if d.index != 0 && d.defined && d.shndx != SHN_ABS && d.bind == STB_GLOBAL && d.type == STT_OBJECT then some d
+  | some d => if d.index != 0 && d.defined && d.shndx != SHN_ABS && d.bind == STB_GLOBAL && d.type == STT_OBJECT &&
+      d.value != 0 && f.lookupFinds r.sym d.name then some d
     else none
   | none => none
 
@@ -1498,12 +1555,21 @@ on x86-64) plus a random offset below `2 ^ 44` (`arch_mmap_rnd`, at most
 docs/design/CODE-MODELS.md, section 4). -/
 def pieSpan : Nat := 2 ^ 44
 
+/-- The largest `loadAlign` a PIE may ask: `2 ^ 30`. The kernel rounds
+its base down to `loadAlign`; from at least `ELF_ET_DYN_BASE`, a multiple
+of `2 ^ 30` stays at least `0x555540000000`. A larger alignment, up to
+`2 ^ 47`, can round every base down to 0, below `mmap_min_addr`, and the
+kernel refuses to start the program (#169's fourth review). -/
+def pieAlignMax : Nat := 2 ^ 30
+
 /-- A PIE's layout (docs/design/CODE-MODELS.md, section 4). The kernel's
 bias is its chosen base minus the first loadable segment's `p_vaddr`
 (`load_elf_binary`): with it 0, as `ld` lays out a PIE, the bias is the
 base, a multiple of `loadAlign` and never negative. Every loadable
 segment's pages end by `pieSpan`, so that every base the kernel may
-choose keeps them below `2 ^ 47` (`BiasOk`; #169's third review). -/
+choose keeps them below `2 ^ 47` (`BiasOk`; #169's third review), and
+`loadAlign` is at most `pieAlignMax`, so that the base is never rounded
+down to 0 (#169's fourth review). -/
 def pieLayoutErrors : R Unit := do
   if f.isPie then
     match f.loads.head? with
@@ -1513,6 +1579,8 @@ def pieLayoutErrors : R Unit := do
     for g in f.loads do
       if g.pages.2 > pieSpan then
         throw (.unsupported s!"a PIE whose loadable segment {g.index} ends beyond {hex pieSpan}, which the kernel's PIE base may not leave room for")
+    if f.loadAlign > pieAlignMax then
+      throw (.unsupported s!"a PIE whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, which may round the kernel's PIE base down to 0")
 
 /-- **The image the linked-image check reads** (see the module
 documentation). -/
@@ -1523,8 +1591,12 @@ def toRawImage : R RawImage := do
   if f.isPie && !f.isDynamic then throw (.unsupported "an ET_DYN file without a program interpreter (a static PIE)")
   f.pieLayoutErrors
   if f.isDynamic then f.dynamicErrors
-  -- A PIE's view is its memory at bias 0 (`RawSection.withBias`).
-  let R : RawImage := { sections := (← f.rawSections).map (·.withBias f.biasRelocs), symbols := ← f.rawSymbols }
+  -- A PIE's view is its memory at bias 0 (`RawSection.withBias`): the
+  -- bias relocations computed once, each section given only those whose
+  -- field is in it (#169's fourth review).
+  let rel := f.biasRelocs
+  let R : RawImage := { sections := (← f.rawSections).map (fun s =>
+      s.withBias (rel.filter fun (o, _) => s.addr ≤ o && o + 8 ≤ s.addr + s.size)), symbols := ← f.rawSymbols }
   -- The loader starts the process at `e_entry`: it must be code.
   if (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
   pure R

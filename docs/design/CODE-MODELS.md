@@ -151,9 +151,15 @@ has two cases:
   binding, exactly as a `RELATIVE` with link-time value
   `st_value + r_addend`: a *bias relocation* (section 3). An absolute
   symbol (`SHN_ABS`) is not one, since glibc adds no bias to it. Nor is
-  one in an executable without a lookup table (`DT_HASH` or
-  `DT_GNU_HASH`): glibc looks the symbol up by name in the executable
-  too, and passes over an object that has none. Nor is
+  one that glibc's lookup does not find in the executable: glibc looks
+  the symbol up by name there too, with `DT_GNU_HASH` if the executable
+  has it (the Bloom filter's two bits, then the bucket's chain, by hash
+  and name), else with `DT_HASH` (the bucket's chain, by name), and the
+  reader walks the same way to the definition (`Elf.File.lookupFinds`,
+  #169's fourth review). Nor is one with `st_value` 0, which glibc
+  skips. Version matching is not walked: the relocation names the
+  definition itself, whose version entry glibc's `check_match` compares
+  with itself. Nor is
   a weak definition: under `LD_DYNAMIC_WEAK` glibc passes over the
   executable's weak definition for a strong one later in the scope (a
   preloaded library's), while the direct references stay at the copy. A
@@ -293,6 +299,10 @@ of these hold:
 * the first loadable segment's `p_vaddr` is 0, so that the kernel's
   bias is the base it chose: a multiple of `Elf.File.loadAlign` (at least
   the page), and not negative;
+* `loadAlign` is at most `2 ^ 30` (`Elf.File.pieAlignMax`): the kernel
+  rounds its base down to it, and a larger alignment (up to `2 ^ 47`)
+  can round every base down to 0, below `mmap_min_addr`, so that the
+  program does not start (#169's fourth review);
 * every loadable segment's pages end by `2 ^ 44` (`Elf.File.pieSpan`):
   the kernel's base for a PIE is at most `ELF_ET_DYN_BASE`
   (`0x555555554aaa`) plus a random offset below `2 ^ 44` (at most 32 bits
@@ -408,24 +418,42 @@ The non-PIE check is the case where the file is `ET_EXEC` and only
 
 ## 6. The driver
 
-GCC's own default depends on how it was configured: Ubuntu's gcc, which
-the CI runs, links PIE by default, and this host's does not. `lean-cc`
-makes **PIE the default** (`-fPIE`, `-pie`), as modern distributions'
-gcc does, so that `CC=lean-cc` builds what those builds expect. Then:
+Status: pending (PR 3). Until then the driver links `-no-pie` and
+leaves an explicit `-pie` link unchecked; a PIE is checked by hand,
+with `lean-cc --check-image` (section 7). This section is the design
+PR 3 implements.
 
-* a link with the host C library is `-pie -Wl,-z,now -Wl,--emit-relocs`
-  (`CheckImage.dynLinkFlags`), and is checked. `-no-pie` (last of
-  `-pie`/`-no-pie` wins, as today, `Driver.effectivePie`) links non-PIE,
-  also checked. The PIE is no longer among the links outside the check
-  (`Driver.uncheckedReason`);
+GCC's own default depends on how it was configured: Ubuntu's gcc, which
+the CI runs, links PIE by default (`--enable-default-pie`), and this
+host's (Amazon Linux 2023) does not. **`lean-cc` follows the host gcc's
+default**, as `gcc` does on that host, so that `CC=lean-cc` builds what
+the host's builds expect and links the host's plain `gcc -c` objects
+(non-PIC code cannot go into a PIE). The default is therefore
+host-dependent. The driver reads it once per invocation from the plan
+gcc prints for a C link given neither flag (`gcc -### -x c /dev/null`:
+`Driver.hostPieDefault`, `Options.hostPie`): the link is a PIE exactly
+when that plan passes `-pie` to the linker. Then:
+
+* a link with the host C library is `-pie` or `-no-pie`, as the host's
+  default is, then `-Wl,-z,now -Wl,--emit-relocs`
+  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`), and is checked. A
+  user's `-pie` or `-no-pie` (the last of them wins, as today,
+  `Driver.effectivePie`) links the other kind, also checked. The PIE is
+  no longer among the links outside the check (`Driver.uncheckedReason`).
+  A user's `-static` overrides `-pie`, as in GCC, and stays outside the
+  check;
 * a freestanding link (`-nostdlib`) stays static and non-PIE. A static
   PIE relocates itself before `main`, which nothing models, so
   `-static-pie` stays refused, and `-pie` with `-nostdlib` is refused as
   today;
-* `-fpie`/`-fPIE` (the default) and `-fno-pie` select the
-  preprocessor's `__pie__`/`__PIE__` (1 or 2, as gcc defines them),
-  `__pic__`/`__PIC__` likewise, and nothing else: the code is the same
-  (section 1). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
+* `-fpie`/`-fPIE` and `-fno-pie` select the preprocessor's
+  `__pie__`/`__PIE__` (1 or 2, as gcc defines them), and
+  `__pic__`/`__PIC__` likewise. Without them the macros follow the
+  host's default: 2 on a PIE-default host, else undefined
+  (`Frontend.pieMacros`; the host preprocessing pass gets `-fPIE` or
+  `-fno-PIE` first, from the same probe, `Driver.hostBaseline`). They
+  change nothing
+  else: the code is the same (section 1). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
 * a configure-time probe that links a `-fno-pie` object into a PIE, or
   the other way round, works, since our objects are the same either way.
@@ -513,9 +541,9 @@ open:
    documented where they arise: an address-only reference to a shared
    library's object with no copy in the link (`LinkError.undefinedRef`),
    a weak or `SHN_ABS` copy, and a symbolic `R_X86_64_64` bias
-   relocation in a PIE without a lookup table (`DT_HASH` or
-   `DT_GNU_HASH`; a PIE whose address words have only
-   `R_X86_64_RELATIVE` relocations needs none). The PIC
+   relocation whose definition glibc's lookup does not find in the PIE
+   (`lookupFinds`; a PIE whose address words have only
+   `R_X86_64_RELATIVE` relocations needs no lookup table). The PIC
    slice needs the GOT for every preemptible symbol, so the GOT is
    designed once, there.
 3. **Read-only objects holding addresses go in `.data`** for every code

@@ -785,11 +785,11 @@ theorem dyn_relro_unmapped : True := by
 `environ`), `.gnu.version` (`labs` at version 2, `environ` global) and
 `.gnu.version_r` (one needed file, one version, index 2), each changed
 by the arguments. -/
-def lkBytes (hash : List Nat := [1, 3, 1, 0, 2, 0]) (gbucket : Nat := 1) (glast : Nat := 3)
+def lkBytes (hash : List Nat := [1, 3, 1, 0, 2, 0]) (gbucket : Nat := 1) (glast : Nat := 3) (bloomw : Nat := 0xff)
     (versym : List Nat := [0, 2, 1]) (vnNext : Nat := 0) (vnaNext : Nat := 0) (vnaOther : Nat := 2) (vnFile : Nat := 0) :
     List UInt8 :=
   let h := hash.flatMap (le 4)
-  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 6 ++ le 8 0xff ++ le 4 gbucket ++ le 4 2 ++ le 4 glast
+  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 6 ++ le 8 bloomw ++ le 4 gbucket ++ le 4 2 ++ le 4 glast
   let v := versym.flatMap (le 2)
   let r := le 2 1 ++ le 2 1 ++ le 4 vnFile ++ le 4 16 ++ le 4 vnNext ++
     le 4 0x09691a75 ++ le 2 0 ++ le 2 vnaOther ++ le 4 0 ++ le 4 vnaNext
@@ -1304,16 +1304,28 @@ undefined symbol, not one in a PIE without a lookup table, and none in a
 non-PIE. -/
 def abs64Self : Elf.Reloc := { offset := 0x400180, type := 1, sym := 2, addend := 4 }
 
+/-- `environ`'s `DT_GNU_HASH` hash, and a Bloom word (the fixture's shift
+is 6) with both of its bits set. -/
+def envHash : Nat := Elf.gnuHash "environ"
+def envBloom : Nat := (1 <<< (envHash % 64)) ||| (1 <<< ((envHash >>> 6) % 64))
+
+/-- The lookup tables with `environ` (symbol 2) findable by glibc's walk:
+its chain word is its hash, ending the chain, and the Bloom filter has
+its bits. -/
+def lkFind (glast : Nat := envHash ||| 1) (bloomw : Nat := envBloom) (hash : List Nat := [1, 3, 1, 0, 2, 0]) :
+    List UInt8 := lkBytes (glast := glast) (bloomw := bloomw) (hash := hash)
+
 /-- `lkF` (`dynF` with its lookup tables) as `pieF` makes a PIE, with
 `environ` an object of binding `bind` (global), defined in section
-`shndx`. -/
-def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) (bind : Nat := 1) : Elf.File :=
-  let f := lkF (tags := dynTagsOk ++ lkTags ++ [(0x6ffffffb, 0x08000001)]) (dynRel := dynRel)
+`shndx` at `value`, and the lookup tables `bytes`. -/
+def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) (bind : Nat := 1) (value : Nat := 0x400180)
+    (bytes : List UInt8 := lkFind) : Elf.File :=
+  let f := lkF (bytes := bytes) (tags := dynTagsOk ++ lkTags ++ [(0x6ffffffb, 0x08000001)]) (dynRel := dynRel)
     (sections := (dynSections.map fun s => if s.name == ".dynbss" then { s with type := 1 } else s) ++ lkSections)
   { f with
     header := { f.header with type := 3, phnum := 4 }
     segments := phdrSeg 0x400000 224 :: f.segments
-    dynsyms := dynSyms.map fun d => if d.index == 2 then { d with bind := bind, shndx := shndx } else d }
+    dynsyms := dynSyms.map fun d => if d.index == 2 then { d with bind := bind, shndx := shndx, value } else d }
 
 /-- `pieG` without its lookup tags (`DT_HASH`, `DT_GNU_HASH`). -/
 def pieGNoLookup : Elf.File :=
@@ -1326,6 +1338,16 @@ theorem pie_bias_relocs : True := by
   run_tac expectEq ((pieG (shndx := 0xfff1)).biasRelocs) []
   run_tac expectEq ((pieG (bind := 2)).biasRelocs) []
   run_tac expectEq (pieGNoLookup.biasRelocs) []
+  -- glibc's lookup must find the definition (#169's fourth review): not
+  -- when the chain word's hash is another's, nor when the Bloom filter
+  -- lacks its bits; by DT_HASH alone, when its chain reaches it, not when
+  -- the bucket is empty; and not for an st_value of 0, which glibc skips.
+  run_tac expectEq ((pieG (bytes := lkFind (glast := 3))).biasRelocs) []
+  run_tac expectEq ((pieG (bytes := lkFind (bloomw := 0xff))).biasRelocs) []
+  run_tac expectEq ({ pieG with dynamic := (pieG).dynamic.filter (·.1 != 0x6ffffef5) }.biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ({ pieG (bytes := lkFind (hash := [1, 3, 0, 0, 2, 0])) with
+    dynamic := (pieG).dynamic.filter (·.1 != 0x6ffffef5) }.biasRelocs) []
+  run_tac expectEq ((pieG (value := 0)).biasRelocs) []
   run_tac expectEq (pieGNoLookup.symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
   run_tac expectEq ((pieF (dynRel := abs64Self)).biasRelocs) []
   run_tac expectEq ((pieF (dynRel := abs64Self)).symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
@@ -1374,14 +1396,23 @@ def pieAt0 (far : Nat) : Elf.File :=
 def layoutErr (f : Elf.File) : Option Elf.Error :=
   match f.pieLayoutErrors with | .ok _ => none | .error e => some e
 
+/-- `pieAt0` with its further segment at `0x40000000`, aligned to `al`. -/
+def alignedAt (al : Nat) : Elf.File :=
+  { pieAt0 0x40000000 with segments := (pieAt0 0x40000000).segments.map fun g =>
+      if g.index == 4 then { g with align := al } else g }
+
 /-- **A PIE's span** (#169's third review): a loadable segment ending by
 `2 ^ 44` passes; one ending past it (here at `0x400000000000`, which
-Linux's PIE base puts above the user address space) is refused. -/
+Linux's PIE base puts above the user address space) is refused. So is
+a `p_align` above `2 ^ 30` (#169's fourth review). -/
 theorem pie_span : True := by
   run_tac expectEq (layoutErr (pieAt0 (2 ^ 44 - 0x1000))) none
   run_tac expectEq (layoutErr (pieAt0 (2 ^ 44 - 0xfff))) (some (.unsupported "a PIE whose loadable segment 4 ends beyond 0x100000000000, which the kernel's PIE base may not leave room for"))
   run_tac expectEq (layoutErr (pieAt0 0x400000000000)) (some (.unsupported "a PIE whose loadable segment 4 ends beyond 0x100000000000, which the kernel's PIE base may not leave room for"))
   run_tac expectEq (layoutErr { pieAt0 0x400000000000 with header := { (pieF).header with type := 2 } }) none
+  -- the alignment (#169's fourth review): up to 2^30 passes, 2^47 not
+  run_tac expectEq (layoutErr (alignedAt (2 ^ 30))) none
+  run_tac expectEq (layoutErr (alignedAt (2 ^ 47))) (some (.unsupported "a PIE whose loadable segments' alignment 0x800000000000 is above 0x40000000, which may round the kernel's PIE base down to 0"))
   trivial
 
 /-- `ImageTests.relocFile` as a PIE with the relative relocations `rels`. -/
@@ -1428,11 +1459,27 @@ theorem pie_relative : True := by
 def fastOk (rs : List Elf.Reloc) (L : Link.Linked := LinkTests.fixtureL) : Bool :=
   ImageCheck.relativeFastOk (ImageCheck.modelOfMap (ImageCheck.labelMap L)) (pieRelFile rs) L
 
+/-- `relativeProblemsFast`'s problems (from `relativeDiag`) are
+`relativeProblems`'s, and some. -/
+def diagSame (rs : List Elf.Reloc) (L : Link.Linked) : Bool :=
+  let fast := ImageCheck.relativeProblemsFast (ImageCheck.labelMap L) (pieRelFile rs) L
+  let diag := ImageCheck.relativeDiag (ImageCheck.modelOfMap (ImageCheck.labelMap L)) (pieRelFile rs) L
+  !diag.isEmpty && reprStr fast == reprStr (ImageCheck.relativeProblems (pieRelFile rs) L)
+
+def diagCases : List (List Elf.Reloc × Link.Linked) :=
+  [([relAt 0x403000 0x402008], LinkTests.fixtureL), ([], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000, relAt 0x403000 0x402000], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000, relAt 0x404000 1], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000, relAt 0x403004 0], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000, relAt 0x403ffc 1], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000], narrowWord)]
+
 /-- **Rule 2 in one pass** (`relativeFastOk`): it holds for the
 fixture's word with its relative relocation, so the check takes the fast
 path, and fails in each refused case of `pie_relative`, where
-`relativeProblemsFast` reports `relativeProblems`'s problems; a bias
-relocation meets `.bss` from the page before it as from its own. -/
+`relativeProblemsFast` reports `relativeProblems`'s problems from the
+indexes (`relativeDiag`); a bias relocation meets `.bss` from the page
+before it as from its own. -/
 theorem pie_relative_fast : True := by
   run_tac expectEq (fastOk [relAt 0x403000 0x402000]) true
   run_tac expectEq (fastOk [relAt 0x403000 0x402008]) false
@@ -1442,7 +1489,7 @@ theorem pie_relative_fast : True := by
   run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x405000 1]) true
   run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403004 0]) false
   run_tac expectEq (fastOk [relAt 0x403000 0x402000] narrowWord) false
-  -- by page (`pageMeets`): a field from the page before `.bss`
+  -- by block (`pageMeets`): a field from the page before `.bss`
   -- (`0x404000`) that reaches into it, one at its end, and ones just
   -- clear of it
   run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403ffc 1]) false
@@ -1450,6 +1497,9 @@ theorem pie_relative_fast : True := by
   run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403ff8 1]) true
   run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x404010 1]) true
   run_tac expectEq ((ImageCheck.relativeProblemsFast (ImageCheck.labelMap LinkTests.fixtureL) (pieRelFile [relAt 0x403000 0x402000, relAt 0x403004 0]) LinkTests.fixtureL).length) 2
+  -- the indexed diagnostics (`relativeDiag`, #169's fourth review) are
+  -- `relativeProblems`'s in each refused case
+  run_tac expectEq (diagCases.map fun (rs, L) => diagSame rs L) (diagCases.map fun _ => true)
   trivial
 
 /-- `mov rax, imm32 msg` (an absolute `R_X86_64_32S`) in our code. -/
@@ -1472,18 +1522,24 @@ theorem pie_abs_code : True := by
 
 def alignU (al : Nat) : ImageCheck.CompiledUnit := { name := "u", pieces := [{ kind := .data, dirs := [], align := al }], defs := [] }
 def alignF : Open.Iface := { ext := [], entries := [], objs := [("o", 4, 8192)] }
+/-- An array of unknown size declared elsewhere with `_Alignas(8192)`:
+only in `objAligns` (#169's fourth review). -/
+def alignAF : Open.Iface := { ext := [], entries := [], objAligns := [("a", 8192, 1)] }
 def align8F : Elf.File :=
   { ImageTests.relocFile 2 with
     segments := [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 8192 }] }
 
 /-- **Rule 3**: pieces aligned to at most the largest `p_align` (4096
 without segments) pass; one aligned to 8192 is refused, as is a declared
-object aligned to 8192; with a segment aligned to 8192, both pass. -/
+object aligned to 8192, of known size (`objs`) or not (`objAligns`);
+with a segment aligned to 8192, they pass. -/
 theorem pie_bias_align : True := by
   run_tac expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] none) []
   run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 8192] none).length) 1
   run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] (some alignF)).length) 1
   run_tac expectEq (ImageCheck.biasAlignProblems align8F [alignU 8192] (some alignF)) []
+  run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] (some alignAF)).length) 1
+  run_tac expectEq (ImageCheck.biasAlignProblems align8F [alignU 16] (some alignAF)) []
   trivial
 
 /-- A PIE's view is its memory at bias 0 (`RawSection.withBias`): a bias

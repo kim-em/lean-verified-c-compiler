@@ -503,17 +503,22 @@ dyn_ok() { [ ! -s "$out/run.err" ] && [ "$(cat "$out/run.rc")" -ge 0 ]; }
 # randomisation off (setarch -R: a container's seccomp profile may refuse
 # the personality call), it also runs once at the fixed base.
 pie_runs() {
-  local name=$1 prog=$2 ok=$3 e1 e2
+  local name=$1 prog=$2 ok=$3 e1 e2 e3
   biasrun "$prog" && $ok || { fail "$name: the first run"; return; }
   e1=$(cat "$out/run.entry")
   biasrun "$prog" && $ok || { fail "$name: the second run"; return; }
   e2=$(cat "$out/run.entry")
-  if [ "$(cat /proc/sys/kernel/randomize_va_space)" != 0 ] && { [ -z "$e1" ] || [ "$e1" == "$e2" ]; }; then
+  # Each run records its entry (#169's fourth review): a hex AT_ENTRY.
+  case "$e1" in 0x[0-9a-f]*) ;; *) fail "$name: the first run recorded no AT_ENTRY ('$e1')"; return ;; esac
+  case "$e2" in 0x[0-9a-f]*) ;; *) fail "$name: the second run recorded no AT_ENTRY ('$e2')"; return ;; esac
+  if [ "$(cat /proc/sys/kernel/randomize_va_space)" != 0 ] && [ "$e1" == "$e2" ]; then
     fail "$name: two random runs at one bias (AT_ENTRY $e1)"; return
   fi
   if setarch "$(uname -m)" -R true 2>/dev/null; then
     biasrun "$prog" setarch "$(uname -m)" -R && $ok || { fail "$name: the run at the fixed base"; return; }
-    pass "$name runs at two random biases (AT_ENTRY $e1, $e2) and at the fixed base ($(cat "$out/run.entry"))"
+    e3=$(cat "$out/run.entry")
+    case "$e3" in 0x[0-9a-f]*) ;; *) fail "$name: the run at the fixed base recorded no AT_ENTRY ('$e3')"; return ;; esac
+    pass "$name runs at two random biases (AT_ENTRY $e1, $e2) and at the fixed base ($e3)"
   else pass "$name runs at two random biases (AT_ENTRY $e1, $e2; setarch -R is not allowed here)"; fi
 }
 if checka "$out/adpie" 2>"$out/err"; then pass "addr-data's units as a PIE pass"
@@ -533,6 +538,21 @@ elif checka "$out/adpie-norel" > "$out/norel.out" 2>"$out/err" && [ ! -s "$out/n
 else fail "addr-data's PIE without --emit-relocs must pass silently and run: $(head -5 "$out/err")"; fi
 corrupt_from adpie-norel adpie-norel-addend reladdat .rela.dyn cursor 4 \
   && reject "PIE without --emit-relocs: a relative relocation's addend changed" "a bias relocation at 0x" checka "$out/adpie-norel-addend"
+# A 4 GiB .bss of ours (#169's fourth review): the check indexes our
+# pieces with a few entries each, whatever their size, so it passes in
+# seconds, and the PIE runs (big[2^32-1] + *p = 6).
+cat > "$out/big.c" <<'C'
+char big[4294967296];
+int x = 5;
+int *p = &x;
+int main(void) { big[4294967295] = 1; return *p + big[4294967295]; }
+C
+if "$cc" -c "$out/big.c" -o "$out/big.o" && pie "$out/big.o" -o "$out/bigpie" \
+   && timeout 60 "$cc" --check-image="$out/bigpie" --c-unit="$out/big.c" 2>"$out/err"; then
+  "$out/bigpie"; rc=$?
+  if [ "$rc" -eq 6 ]; then pass "a PIE with a 4 GiB .bss of ours passes the check (within 60 s) and runs"
+  else fail "the PIE with a 4 GiB .bss must run with status 6, not $rc"; fi
+else fail "a PIE with a 4 GiB .bss of ours must pass the check within 60 s: $(head -3 "$out/err")"; fi
 if checkd "$out/dynm-pie" 2>"$out/err"; then pass "dynMain (libc.so.6's labs and environ) as a PIE passes"
 else fail "dynMain's PIE must pass: $(head -5 "$out/err")"; fi
 pie_runs "dynMain's PIE" "$out/dynm-pie" dyn_ok
