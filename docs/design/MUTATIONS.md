@@ -2857,6 +2857,8 @@ not look at other declarations).
 | `la-inline-asm` | C/LinkAttrs | ResolveOK.inlineAsm: an inline-only definition may have an assembler name | C/SemTestsLinkAttrs `inline_asm_refused` | not measured |
 | `la-gone-kind` | C/LinkAttrs | ResolveOK.goneKind: a symbol resolution removes may be declared an object and a function | C/SemTestsLinkAttrs `null_kind_refused` | not measured |
 | `la-weak-ext` | C/LinkAttrs | ResolveOK.weakExt: a weak object may have no linkage | C/SemTestsLinkAttrs `weak_static_refused` | not measured |
+| `la-local-kept` | C/LinkAttrs | ResolveOK.localKept: resolution may remove an internal symbol | C/SemTestsLinkAttrs `local_kept_refused` | not measured |
+| `la-env-kept` | C/LinkAttrs | ResolveOK.envKept: resolution may remove a symbol the environment overrides | C/SemTestsLinkAttrs `env_kept_refused` | not measured |
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

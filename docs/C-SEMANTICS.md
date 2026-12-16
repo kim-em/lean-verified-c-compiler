@@ -4512,12 +4512,19 @@ with the units' external symbols, as far as resolution sees it.
 that no unit defines after resolution, is defined by the environment as
 before (`InitBlock.objEnv`, `fnEnv`), and its contract applies. A unit's
 definition that resolution keeps (a strong one, or a weak one nothing
-overrides: `weak_alone_kept`) is the unit's, not the environment's. As
-without attributes, a symbol of the environment is in the startup memory
-only if a unit still names it: a weak `f` that the environment
-overrides, and that no unit names after resolution, has no block, and a
-foreign pointer to the environment's `f` is the environment's business
-(`EnvSpec`), as for any foreign function the units do not name. A statement for attributed units would derive
+overrides: `weak_alone_kept`) is the unit's, not the environment's. A
+symbol of the environment is in the startup memory only if a unit
+still names it, so a symbol of the units that the environment overrides
+must still be one after resolution (`ResolveOK.envKept`,
+`env_kept_refused`). Without that, a weak `f` that the environment
+overrides and that no other unit names would have no block, and a
+foreign object's pointer `p = f`, which a unit calls as `p()`, would
+have nothing to point to (**model restriction**: such a link, valid
+with GNU ld, is refused). Likewise a symbol of the units with internal
+linkage must still be one (`ResolveOK.localKept`,
+`local_kept_refused`), so `Linked.WF.localDef` checks it (6.9p3). A
+dropped weak body's use of a `static` function that is never defined
+does not link with GNU ld either. A statement for attributed units would derive
 `LinkEnv` from the foreign components' symbol tables. Ambiguous cases are
 refused, not modelled. A *weak* definition in a foreign object meeting a
 weak definition of the units is chosen by link order, which `LinkEnv`
@@ -4572,7 +4579,8 @@ meets.
   are made of every external symbol of the units that resolution
   removes: a foreign object that only dropped weak bodies refer to is
   removed too. The symbol is then no symbol of the
-  program, and has no block. An undefined weak *thread-local* reference
+  program, and has no block. An undefined weak *thread-local* reference (one in
+  `usedSyms` or `typedRefs`; an unused declaration is not)
   is refused (`ResolveOK.nullTls`, `weak_tls_refused`). GCC does not
   make it null, and the semantics has no thread-local storage.
 
@@ -4719,8 +4727,11 @@ the function uses the inline definition or the external definition".
   chose the copy, the function would be no symbol of the link, and
   `Linked.WF` would not compare the other units' declarations with its
   type (6.2.7p2). The link's validity would then depend on the choice.
-* Every choice is a resolution, so the semantics has the behaviours of
-  all of them, and a compiler may choose either for each call. The
+* Every choice that meets `ResolveOK` is a resolution, so the semantics
+  has the behaviours of all of them, and a compiler may choose any of
+  them for each call. Almost always that is every choice. The exception
+  is `typedKept`, below: a choice of the copy that takes away the block
+  a typed initialiser needs is refused (**model restriction**). The
   external definition is the one the program has anywhere: another
   unit's, or the environment's (6.7.4p7, 6.9p5).
 * Only direct calls may use the copy (**model restriction**: 6.7.4p7
@@ -4886,6 +4897,8 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | incompatible external declarations of a symbol that resolution removes | `goneDecls` | `null_decls_refused` |
 | a symbol that resolution removes declared both an object and a function | `goneKind` | `null_kind_refused` |
 | a weak symbol without external linkage | `weakExt` | `weak_static_refused` |
+| a symbol with internal linkage that resolution removes (a dropped weak body's use of an undefined `static`) | `localKept` | `local_kept_refused` |
+| a symbol the environment overrides that resolution removes | `envKept` | `env_kept_refused` |
 | a typed initialiser's reference that resolution stops resolving | `typedKept` | `typed_dropped_refused`, `typed_kept_refused` |
 | a copy name that is not fresh (a symbol or string literal of the units), or shared | `fresh`, `copyInj` | `inline_fresh_refused`, `inline_fresh_string_refused`, `inline_copy_inj_refused` |
 

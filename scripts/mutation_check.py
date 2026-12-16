@@ -9013,7 +9013,7 @@ MUTATIONS += [
     dict(id="la-null-tls",
          what="ResolveOK.nullTls: an undefined weak thread-local reference may be null",
          file=C_LINK_ATTRS,
-         hunks=[("g.threadLocal = true → L.nullSym LE g.symbol = false", "g.threadLocal = true → True")],
+         hunks=[("(g.symbol ∈ usedSyms P ∨ g.symbol ∈ typedRefs P) → L.nullSym LE g.symbol = false", "(g.symbol ∈ usedSyms P ∨ g.symbol ∈ typedRefs P) → True")],
          test=(C_TESTS_LA, "weak_tls_refused")),
     dict(id="la-inline-env-decl",
          what="ResolveOK.inlineEnvDecl: another unit may declare an inline-only function the environment defines",
@@ -9075,6 +9075,16 @@ MUTATIONS += [
          file=C_LINK_ATTRS,
          hunks=[("g.attrs.weak = true → g.linkage = .external", "g.attrs.weak = true → True")],
          test=(C_TESTS_LA, "weak_static_refused")),
+    dict(id="la-local-kept",
+         what="ResolveOK.localKept: resolution may remove an internal symbol",
+         file=C_LINK_ATTRS,
+         hunks=[("s.unit.isSome → s ∈ (L.resolveWith LE ch).syms", "s.unit.isSome → True")],
+         test=(C_TESTS_LA, "local_kept_refused")),
+    dict(id="la-env-kept",
+         what="ResolveOK.envKept: resolution may remove a symbol the environment overrides",
+         file=C_LINK_ATTRS,
+         hunks=[("LE.overrides s = true → ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms", "LE.overrides s = true → True")],
+         test=(C_TESTS_LA, "env_kept_refused")),
 ]
 
 if __name__ == "__main__":

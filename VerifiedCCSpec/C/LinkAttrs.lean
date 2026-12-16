@@ -592,7 +592,8 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- A thread-local symbol is not null (`Linked.nullSym`): the
   semantics has no thread-local storage (`Linked.WF.noTls`), and an
   undefined weak one is not null with GCC. -/
-  nullTls : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.threadLocal = true → L.nullSym LE g.symbol = false
+  nullTls : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.threadLocal = true →
+    (g.symbol ∈ usedSyms P ∨ g.symbol ∈ typedRefs P) → L.nullSym LE g.symbol = false
   /-- An inline-only function whose external definition is the
   environment's is declared by no other unit. If every call chose the
   copy, the function would be no symbol of the link, and `Linked.WF`
@@ -644,6 +645,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   weakExt : ∀ (u : Nat) P, L.units[u]? = some P →
     (∀ g ∈ P.globals.toList, L.inertObj u P g = false → g.attrs.weak = true → g.linkage = .external) ∧
     (∀ f ∈ P.functions.toList, L.inertFun u P f = false → f.attrs.weak = true → f.linkage = .external)
+  /-- A symbol of the units with internal linkage is still a symbol
+  after resolution, so `Linked.WF.localDef` checks it (C17 6.9p3): a
+  dropped weak body's call of a `static` function that is never
+  defined does not link, with GNU ld either. -/
+  localKept : ∀ s ∈ L.syms, s.unit.isSome → s ∈ (L.resolveWith LE ch).syms
+  /-- A symbol of the units that the environment overrides is still a
+  symbol after resolution, so the environment's definition has a block
+  (`InitBlock.fnEnv`, `objEnv`). Otherwise a foreign object's pointer
+  to it (`p = f`, called as `p()` by a unit) would have none. -/
+  envKept : ∀ s, ⟨none, s⟩ ∈ L.syms → LE.overrides s = true → ⟨none, s⟩ ∈ (L.resolveWith LE ch).syms
   /-- A weak function definition that is dropped has a prototype and is
   not K&R: an old-style one would need its parameters checked against
   the prevailing definition's prototype (C17 6.7.6.3p15), which the
@@ -813,7 +824,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     refine ⟨fun g hg' hi hv => ?_, fun f hf' hi hv => ?_⟩
     · rw [hgi u P hP g hg' hi] at hv; exact absurd hv (by decide)
     · rw [hfi u P hP f hf' hi] at hv; exact absurd hv (by decide)
-  · intro P _ g _ _; simp [Linked.nullSym, LinkEnv.plain]
+  · intro P _ g _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro u P hP f hf' hi; exact absurd hi (hf P (hu u P hP) f hf').2
   · intro P hP
     refine ⟨fun g hg' t ht => ?_, fun f hf' t ht => ?_⟩
@@ -831,6 +842,8 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro u P hP
     exact ⟨fun g hg' hi hw => absurd hw (by rw [hgi u P hP g hg' hi]; decide),
       fun f hf' hi hw => absurd hw (by rw [hfi u P hP f hf' hi]; decide)⟩
+  · intro s h1 _; first | (rw [hres]; exact h1) | trivial
+  · intro s h1 _; first | (rw [hres]; exact h1) | trivial
   · intro u P hP f hf' hd hdr
     simp [Linked.dropped, hfd P (hu u P hP) f hf' hd] at hdr
   · intro P hP f hf' hi; exact absurd hi (hf P hP f hf').2
