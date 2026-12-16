@@ -177,8 +177,8 @@ constraint allows a register; its type; and its evaluation (an lvalue
 input: lean-c-frontend `docs/AST.md`, *Inline assembly*). -/
 structure AsmItem where
   output : Bool
-  rw : Bool := false
-  reg : Bool := false
+  rw : Bool
+  reg : Bool
   ty : QualType
   res : RExpr
 
@@ -188,7 +188,7 @@ def asmItems (info : AsmInfo) (outs ins : Array Ast.Expr) (rs : List RExpr) : Li
   List.zipWith (fun (f : RExpr → AsmItem) r => f r)
     ((info.outputs.toList.zip outs.toList).map (fun (o, e) => fun r =>
         ({ output := true, rw := o.mode == .readWrite, reg := o.constraint.hasReg, ty := e.ty, res := r } : AsmItem)) ++
-      ins.toList.map (fun e => fun r => ({ output := false, ty := e.ty, res := r } : AsmItem)))
+      ins.toList.map (fun e => fun r => ({ output := false, rw := false, reg := false, ty := e.ty, res := r } : AsmItem)))
     rs
 
 /-- An output is a *register output*, whose value the block gives in its
@@ -238,7 +238,9 @@ values that cross to the environment (`roots`, shared with it by a
 
 * `outW`: a write-only register output designates a live, writable
   object, aligned for its type (`Mem.Resolve`, `Block.isWritable`: C11
-  6.7.3p6), stored to after the block; it receives nothing;
+  6.7.3p6), stored to after the block (an ambiguous pointer is resolved
+  now, `Mem.commit`, so the store goes to the object chosen here); it
+  receives nothing;
 * `outRW`: a read-write register output is also read first, as an
   lvalue conversion (`Mem.Load`), and the block receives its value as
   an ABI value (`ToAbi`: an indeterminate value has none, restriction 2;
@@ -266,7 +268,7 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
   | outW {m it items p fp c al b off blk m' ins vals rs ds xs ws roots} : it.regOut T = true → it.rw = false →
       it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
       m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk → blk.isWritable = true →
-      AsmArgs T cs m items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs (m.commit p true) items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
         (⟨true, b, off, c.size, false⟩ :: ws) roots
   | outRW {m it items p fp c al b off blk m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →

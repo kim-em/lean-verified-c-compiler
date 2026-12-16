@@ -1855,7 +1855,10 @@ by template operand number.
   register, and a scalar type), which the semantics stores after the
   block:
   * a write-only (`=`) one receives nothing (`none`). Its lvalue must
-    designate a live, writable object, aligned for its type;
+    designate a live, writable object, aligned for its type. An
+    ambiguous pointer (TS 6010) is resolved as the store after the block
+    resolves it (`Mem.commit`), when the block starts, so the operands
+    after it see the same object;
   * a read-write (`+`) one receives its current value: the object is
     read as by an lvalue conversion (6.3.2.1p2, `Mem.Load`), and the
     read is part of the operand's footprint. The read is made when the
@@ -1887,12 +1890,21 @@ by template operand number.
   keeps its value: with `"=m"(x)` and `"m"(x)`, GCC keeps `x`'s
   initialiser for the input (`asm_kill_spares_inputs`). The bytes are
   killed only after every operand is prepared, so a later `"+r"` or
-  `"r"` operand of the same object reads its value too.
+  `"r"` operand of the same object reads its value too, and before what
+  the block's values reach is shared (`AsmShare`, with `"memory"`), so
+  the environment never sees the dead value.
 
 An output whose constraint allows a register or memory (`"=rm"`) is a
-register output when its type is scalar. Which place GCC chooses is the
-compiler's business; either way, the object holds the output after the
-block. Constraints carry no other C meaning: register classes, matching
+register output when its type is scalar, and the frontend makes a
+scalar `"rm"` input an rvalue: the block receives and returns values,
+and does not access the objects. GCC may place either in memory instead
+(a stack slot, or the object itself). A block that then reads or writes
+that memory makes an access the semantics does not permit (without
+`"memory"`, the object is no memory operand of the block). So placing a
+scalar `"rm"` operand in a register, or in a temporary that only the
+compiler's own code reads and writes around the block, is an
+obligation of the compiler when it lowers `asm`, like admissibility
+below. Constraints carry no other C meaning: register classes, matching
 constraints (`"0"`), early clobbers (`&`) and register clobbers say
 where the operands go, and `"cc"` is about the flags. None of these are
 C state.
@@ -1932,15 +1944,20 @@ Four kinds of block are refused, that is, stuck rather than undefined
 * two register outputs whose objects share a byte, whatever their widths
   (an `int` and a `short` member of one union, `asm_disjoint_widths`):
   their stores after the block would conflict, and GCC leaves their
-  order open (`asm_overlap_stuck`).
+  order open. The refusal comes first: `asmUB` asks for disjoint
+  outputs too, so such a block is stuck whatever its contract's
+  precondition (`asm_overlap_stuck`, for every `EnvSpec`).
 
-As for a volatile access (`volUB`), the undefined cases are checked,
-for blocks with operands and without (`asmUB`, `asmS0UB`), after the
-addresses of more blocks may have been fixed (`Mem.RevealMore`): a contract whose precondition asks a memory operand's
-address to be 16-byte aligned is undefined in the executions where the
-object, aligned to 4, is placed at another address, even if some
-placement would meet it (`asm_pre_placement`, for a block without
-operands).
+As for a volatile access (`volUB`), the start and the undefined cases
+are both checked, for blocks with operands and without (`asmEnter`,
+`asmS0`, `asmUB`, `asmS0UB`), after the addresses of more blocks may
+have been fixed (`Mem.RevealMore`). A contract whose precondition asks
+a memory operand's address to be 16-byte aligned is undefined in the
+executions where the object, aligned to 4, is placed at another address,
+even if some placement would meet it (`asm_pre_placement`, for a block
+without operands), and the block starts in the executions with a
+placement that meets it, in the memory with that placement
+(`asm_pre_placement_enter`).
 
 **While the block runs** the environment has control (`State.wait` with
 a `Frame.asm`), and its responses are checked against the block's
@@ -1975,7 +1992,9 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   response (`asm_nomem_callIn_bad`, `asm_callIn_mem_ops_bad`,
   `asm_memory_callIn_ok`). The callee runs above the pending block, and
   its return gives control back to the environment with the block still
-  pending (`asm_callback_frames`, `asm_callback_return`). Volatile accesses and the units' returns
+  pending (`asm_callback_frames`, `asm_callback_return`;
+  `asm_callback_linked` calls a function of a linked unit by its
+  address). Volatile accesses and the units' returns
   from callbacks are recorded in the block's history, for its contract
   (`recordEv`, `asm_record`). A block that runs during an external call
   (in a callback) is recorded in that call's history.
@@ -1994,7 +2013,7 @@ allocate and free as the environment does (`EnvOps`). A read through a
 pointer fragment exposes the block it points to, as the environment's
 reads do, but only a `"memory"` block shares what is then reachable
 (`AsmShare` in `Mem.AsmOps.read`): without the clobber, reads share
-nothing. What its values
+nothing (`asm_frag_read_exposes`). What its values
 reach is shared first, as an external call's arguments are (`AsmShare`,
 `asm_memory_write_shared_ok`, `asm_s0_memory`, `asm_memory_shares_input`:
 a pointer to a private object passed in a register makes the object
@@ -2012,7 +2031,15 @@ environment, a read that disagrees with memory makes the response
 impossible, not a violation.
 
 **Every block is an event**, volatile or not. GCC may delete a
-non-volatile `asm` whose outputs are unused, and may move one. A
+non-volatile `asm` whose outputs are unused, and may move one. Its
+manual also lets it duplicate a block's code (when it copies the code
+around it, as in loop unrolling) or remove duplicates of it. Duplicated
+code still runs the block once per execution of the statement, which
+the semantics allows. Merging two blocks with the same text from
+different statements does not fit the trace: each event carries its
+block's `AsmInfo`, source position included, so that two blocks may have
+different contracts. *Model choice:* a compiler that preserves traces
+does not merge blocks from different statements. A
 `volatile` block, and one without outputs (implicitly volatile, GCC
 manual, *Volatile*; the frontend sets `AsmInfo.volatile`), is never
 deleted. GCC's manual promises little about its order: it may still be

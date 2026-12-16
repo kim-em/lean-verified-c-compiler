@@ -284,6 +284,11 @@ theorem funBack_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') 
   | memory h => exact funBack_exposeClosure h
   | none => exact .refl _
 
+theorem funBack_revealMore {m m' : Mem} (h : RevealMore m m') : FunBack m m' := by
+  induction h with
+  | refl => exact .refl _
+  | step hr _ ih => exact (funBack_reveal hr).trans ih
+
 theorem funBack_asmKill (rs : List AsmRegion) (m : Mem) : FunBack m (asmKill rs m) := by
   intro b blk' hb hf
   simp only [asmKill, Option.map_eq_some_iff] at hb
@@ -304,7 +309,7 @@ theorem funBack_asmArgs {T cs} {m m' : Mem} {items ins vals rs ds xs ws roots}
     (h : AsmArgs T cs m items m' ins vals rs ds xs ws roots) : FunBack m m' := by
   induction h with
   | nil => exact .refl _
-  | outW _ _ _ _ _ _ _ _ _ ih => exact ih
+  | outW _ _ _ _ _ _ _ _ _ ih => exact (funBack_commit _ _ _).trans ih
   | outRW _ _ _ _ _ _ _ hl ht _ ih => exact (funBack_load hl).trans ((funBack_toAbi ht).trans ih)
   | outMem _ _ _ _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih
   | inVal _ _ ht _ ih => exact (funBack_toAbi ht).trans ih
@@ -451,12 +456,13 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | envStep _ hops =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_envOps hops)
-  | asmEnter _ _ _ ha _ _ hsh _ =>
+  | asmEnter _ _ _ hrm ha _ _ hsh _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
-    exact ScopeObjs.back hs (((funBack_asmArgs ha).trans (funBack_asmShare hsh)).trans (funBack_asmKill _ _))
-  | asmS0 _ hsh _ =>
+    exact ScopeObjs.back hs ((funBack_revealMore hrm).trans
+      (((funBack_asmArgs ha).trans (funBack_asmKill _ _)).trans (funBack_asmShare hsh)))
+  | asmS0 _ hrm hsh _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
-    exact ScopeObjs.back hs (funBack_asmShare hsh)
+    exact ScopeObjs.back hs ((funBack_revealMore hrm).trans (funBack_asmShare hsh))
   | asmRet _ ho hv hst =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs (((funBack_asmOps ho).trans (funBack_ofAbiList hv)).trans (funBack_asmStores hst))

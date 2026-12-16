@@ -5972,9 +5972,16 @@ MUTATIONS += [
     dict(id="asm-ub-none",
          what="Step.asmUB: a block that cannot start is stuck, not undefined",
          file=C_STEP,
-         hunks=[("      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →",
-                 "      False → AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →")],
+         hunks=[("  | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →",
+                 "  | asmUB {r fp info outs ins res i k a stk m rs m₀} : False → r.done = some fp → res.set i (some r) = rs.map some →")],
          test=(ASM_TESTS, "asm_dead_output_ub")),
+    dict(id="asm-ub-disjoint",
+         what="Step.asmUB: overlapping register outputs are undefined when the precondition fails",
+         file=C_STEP,
+         hunks=[("      (∀ m₁ args vals regs ds xs ws roots,\n"
+                 "        AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →\n"
+                 "        AsmDisjoint ws) →\n", "")],
+         test=(ASM_TESTS, "asm_overlap_stuck")),
     dict(id="asm-ub-pre",
          what="Step.asmUB: a failed precondition is not undefined",
          file=C_STEP,
@@ -6053,9 +6060,12 @@ MUTATIONS += [
     dict(id="asm-enter-itemsok",
          what="Step.asmEnter: a block whose operands have no meaning starts",
          file=C_STEP,
-         hunks=[("      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →\n"
-                 "      AsmArgs L.target (L.comps a.unit) m (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →",
-                 "      AsmArgs L.target (L.comps a.unit) m (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →")],
+         hunks=[("      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ →\n"
+                 "      AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →\n"
+                 "      NoConflict",
+                 "      Mem.RevealMore m m₀ →\n"
+                 "      AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →\n"
+                 "      NoConflict")],
          test=(ASM_TESTS, "asm_float_out_stuck")),
     dict(id="asm-disjoint-bytes",
          what="AsmDisjoint: outputs at different offsets never overlap, whatever their widths",
@@ -6083,8 +6093,8 @@ MUTATIONS += [
     dict(id="asm-outmem-dead",
          what="Step.asmEnter: a write-only memory output keeps its previous value",
          file=C_STEP,
-         hunks=[("        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) (asmKill regs m₂))",
-                 "        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) m₂)")],
+         hunks=[("      AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre log vals m₂.envView →",
+                 "      AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre log vals m₂.envView →")],
          test=(ASM_TESTS, "asm_mem_out_dead")),
     dict(id="asm-read-share",
          what="Mem.AsmOps.read: a read shares what is reachable, without \"memory\" too",
@@ -6106,6 +6116,12 @@ MUTATIONS += [
                  "  | asmS0UB {info outs ins k a stk m} : outs.size + ins.size = 0 →\n"
                  "      (¬ ∃ m₂, AsmShare (asmMemory info) [] m m₂")],
          test=(ASM_TESTS, "asm_pre_placement")),
+    dict(id="asm-s0-enter-reveal",
+         what="Step.asmS0: a block starts in the current placement only",
+         file=C_STEP,
+         hunks=[("  | asmS0 {info outs ins k a stk m m₀ m₂} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →",
+                 "  | asmS0 {info outs ins k a stk m m₀ m₂} : outs.size + ins.size = 0 → m₀ = m →")],
+         test=(ASM_TESTS, "asm_pre_placement_enter")),
     dict(id="asm-record",
          what="recordEv: an event during a block is not in its history",
          file=C_STEP,
