@@ -783,35 +783,56 @@ def asReadWords (o : Options) : Array String :=
     | .opt s _ _ => !s.writes && s.name != "-a"
     | .operand _ => true).toArray.flatMap fun a => a.words.toArray.flatMap (#["-Xassembler", ·])
 
+/-- The linker's files ld may look for in its `-L` directories, and those
+directories, in the words of `o`: every file named by a relative path as
+the operand of an ld option that reads one (`Spec.reads`: the linker
+scripts, `-c`/`--mri-script`, the version, dynamic-list, symbol-list
+and section-ordering files, among others) or of the driver's `-T`; and
+every `-L` directory, the driver's (`-Ldir`) and the linker's (`-L`,
+`--library-path`). A superset of the files ld searches for (issue #19:
+`-Lscripts -T layout.ld`): some of these options never search. -/
+def ldSearched (o : Options) : List String × List String :=
+  let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  let after (flag : String) (l : List String) : List String :=
+    (l.zip (l.drop 1)).filterMap fun (a, v) => if a == flag then some v else none
+  let items := o.items.toList.filterMap fun | .arg a => some a | .input _ => none
+  let files := after "-T" items ++ ldArgs.filterMap fun
+    | .opt s (some v) _ => if s.reads && !s.writes then some v else none
+    | _ => none
+  let libDirs := items.filterMap (fun a => if a.startsWith "-L" && a.length > 2 then some (a.drop 2).toString else none) ++
+    ldArgs.filterMap fun
+      | .opt s (some v) _ => if s.name == "-L" || s.name == "--library-path" then some v else none
+      | _ => none
+  (files.filter fun f => !(System.FilePath.mk f).isAbsolute, libDirs)
+
+/-- A `-L` directory ld reads against its sysroot (`=DIR`, `$SYSROOT/DIR`). -/
+def sysrootDir (d : String) : Bool := d.startsWith "=" || d.startsWith "$SYSROOT"
+
 /-- Files named by the words forwarded to the assembler and the linker
 (their inputs, and the operands of their options that read a file,
 `Spec.reads`, such as a linker script or a version script, but not a
 symbol: issue #19, `-Wl,-e,main -o main`), and by `-T`, `-include` and
-`-imacros`: all are files a host tool may read. A linker script named by
-a relative path is also listed in each `-L` directory (the driver's and
-the linker's), where ld looks for it when it is not in the current
-directory (issue #19: `-Lscripts -T layout.ld`). Names that do not exist
-are dropped. -/
+`-imacros`: all are files a host tool may read. Each file of
+`ldSearched` is also listed in each of its `-L` directories, where ld
+may look for it, but those read against the sysroot (`sysrootDir`,
+which `checkWritesNotInputs` refuses). Every candidate is listed, not
+only the one ld selects (the file in the current directory, if there is
+one, else the first `-L` directory's): conservatively, a build that
+writes a candidate ld does not read is refused too. Names that do not
+exist are dropped. -/
 def forwardedReads (o : Options) : List String :=
   let fromArgs (as : List Arg) : List String := as.filterMap fun
     | .opt s (some v) _ => if s.reads && !s.writes then some v else none
     | .opt _ none _ => none
     | .operand w => some w
   let asm := fromArgs ((parseAsmForwarded (asmWordsSrc o.asmArgs)).toOption.getD [])
-  let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
-  let ld := fromArgs ldArgs
+  let ld := fromArgs ((parseLdForwarded (linkerWords o.items)).toOption.getD [])
   let after (flag : String) (l : List String) : List String :=
     (l.zip (l.drop 1)).filterMap fun (a, v) => if a == flag then some v else none
   let items := o.items.toList.filterMap fun | .arg a => some a | .input _ => none
-  let scripts := after "-T" items ++ ldArgs.filterMap fun
-    | .opt s (some v) _ => if ldScriptOperands.contains s.name then some v else none
-    | _ => none
-  let libDirs := items.filterMap (fun a => if a.startsWith "-L" && a.length > 2 then some (a.drop 2).toString else none) ++
-    ldArgs.filterMap fun
-      | .opt s (some v) _ => if s.name == "-L" || s.name == "--library-path" then some v else none
-      | _ => none
-  let searched := (scripts.filter fun f => !(System.FilePath.mk f).isAbsolute).flatMap fun (f : String) =>
-    libDirs.map fun d => (System.FilePath.mk d / System.FilePath.mk f).toString
+  let (files, libDirs) := ldSearched o
+  let searched := files.flatMap fun (f : String) =>
+    (libDirs.filter (!sysrootDir ·)).map fun d => (System.FilePath.mk d / System.FilePath.mk f).toString
   asm ++ ld ++ after "-T" items ++ searched ++ after "-include" o.cppArgs.toList ++ after "-imacros" o.cppArgs.toList
 
 /-- Run a pre-pass command, failing with its diagnostics. -/
@@ -1047,6 +1068,11 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
   if ws.isEmpty then return
   let mut named : List String := o.inputs.toList.filterMap fun i =>
     if i.path == "-" then none else some i.path
+  -- Where ld finds a file in a directory read against its sysroot is
+  -- not modelled (issue #19): refused when the build replaces a file.
+  let (files, libDirs) := ldSearched o
+  if let (some f, some d) := (files.head?, libDirs.find? sysrootDir) then
+    die s!"lean-cc: the linker may look for '{f}' in the -L directory '{d}', read against its sysroot, which lean-cc does not resolve, and this build replaces an existing file; not supported"
   named := named ++ forwardedReads o ++ (← extraReads)
   -- In the stable root, as every scratch directory (PR #43's fourth
   -- review: it is removed recursively).

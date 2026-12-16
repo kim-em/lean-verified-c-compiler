@@ -1777,16 +1777,27 @@ def prefixTextUnused : String :=
   "# 0 \"m.c\"\n# 0 \"<built-in>\"\n# 1 \"/usr/include/stdio.h\" 1 3 4\nint x;\n# 2 \"m.c\" 2\nchar *f = \"m\";\n"
 
 theorem prefix_map_hits : True := by
-  run_tac expectEq (macroPrefixOlds #["-fmacro-prefix-map=/a=/b", "-fdebug-prefix-map=/c=/d", "-ffile-prefix-map=/e=f=g", "-ffile-prefix-map==x"]) ["/a", "/e", ""]
+  run_tac expectEq (macroPrefixMaps #["-fmacro-prefix-map=/a=/b", "-fdebug-prefix-map=/c=/d", "-ffile-prefix-map=/e=f=g", "-ffile-prefix-map==x", "-fmacro-prefix-map=noeq"]) [("/a", "/b"), ("/e=f", "g"), ("", "x")]
+  run_tac expectEq (macroRemap [("pl", "A"), ("pla", "B")] "plain.c") (some ("pla", "Bin.c"))
+  run_tac expectEq (macroRemap [("pla", "B"), ("pl", "A")] "plain.c") (some ("pl", "Aain.c"))
+  run_tac expectEq (macroRemap [("q", "A")] "plain.c") none
   run_tac expectEq (lineMarkerFile? "# 12 \"/w/s p\\\\x\\\"q\\101.c\" 1 3") (some "/w/s p\\x\"qA.c")
   run_tac expectEq (lineMarkerFile? "#pragma once") none
   run_tac expectEq (lineMarkerFile? "# 3") none
-  run_tac expectEq (prefixMapHit? ["/build"] prefixText) none
+  run_tac expectEq (prefixMapHit? [("/build", "/b")] prefixText) none
   run_tac expectEq (prefixMapHit? [] prefixText) none
-  run_tac expectEq (prefixMapHit? ["/build", "/usr/"] prefixText) (some ("/usr/", "/usr/include/stdio.h"))
-  run_tac expectEq (prefixMapHit? ["m"] prefixText) (some ("m", "m.c"))
-  run_tac expectEq (prefixMapHit? ["/usr/", "m"] prefixTextUnused) none
-  run_tac expectEq (prefixMapHit? ["/w"] "# 1 \"/w/a\\\"b.c\"\nchar *s = \"/w/a\\\"b.c\";\n") (some ("/w", "/w/a\"b.c"))
+  run_tac expectEq (prefixMapHit? [("/build", "/b"), ("/usr/", "/u/")] prefixText) (some ("/usr/", "/usr/include/stdio.h"))
+  run_tac expectEq (prefixMapHit? [("m", "longname")] prefixText) (some ("m", "m.c"))
+  run_tac expectEq (prefixMapHit? [("/usr/", "/u/"), ("m", "n")] prefixTextUnused) none
+  -- An identity map, and the last of two maps undoing the first, change no name.
+  run_tac expectEq (prefixMapHit? [("m.c", "m.c")] prefixText) none
+  run_tac expectEq (prefixMapHit? [("m", "n"), ("m.", "m.")] prefixText) none
+  -- GCC splits at the last '=': the prefix `plain=not` does not start `plain.c`.
+  run_tac expectEq (prefixMapHit? (macroPrefixMaps #["-fmacro-prefix-map=plain=not=plain"]) "# 1 \"plain.c\"\nchar *f = \"plain.c\";\n") none
+  run_tac expectEq (prefixMapHit? [("/w", "/v")] "# 1 \"/w/a\\\"b.c\"\nchar *s = \"/w/a\\\"b.c\";\n") (some ("/w", "/w/a\"b.c"))
+  -- A stringified expansion (`STR(__FILE__)`) escapes the quotes around the name.
+  run_tac expectEq (prefixMapHit? [("b.c", "longname")] "# 1 \"b.c\"\nint f(void) { return sizeof \"\\\"b.c\\\"\"; }\n") (some ("b.c", "b.c"))
+  run_tac expectEq (prefixMapHit? [("/w", "/v")] "# 1 \"/w/a\\\"bc.c\"\nchar *s = \"\\\"/w/a\\\\\\\"bc.c\\\"\";\n") (some ("/w", "/w/a\"bc.c"))
   trivial
 
 /-! Separate links (#57): a unit record reads back as written

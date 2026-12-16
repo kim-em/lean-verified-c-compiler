@@ -88,8 +88,13 @@ inputs: the files named by the words forwarded to the assembler and the
 linker (an assembler source given with `-Xassembler`, a version script,
 a linker script given with `-T`; only the operands of the options that
 read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
-a linker script named by a relative path also in each `-L` directory,
-where ld looks for it when it is not in the current directory),
+and each file such an option or `-T` names by a relative path also in
+each `-L` directory, where ld may look for it when it is not in the
+current directory: every candidate, not only the one ld selects, so a
+build that replaces a candidate ld does not read is refused too;
+a `-L` directory read against the sysroot (`=DIR`, `$SYSROOT/DIR`) is
+not resolved, so with such a file it is refused when the build replaces
+an existing file),
 `-include` and `-imacros` files, and,
 when some file the build writes exists already (as in a rebuild), the
 files the host tools read for each input, found by running the reading
@@ -138,8 +143,10 @@ compiling, do not.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
-GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (suffix
-replaced), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
+from the last `.` of its file name replaced; refused when that is the
+output itself, as `-MD x.c -o .d`, which GCC writes and then links
+over), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
 (`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
@@ -625,12 +632,17 @@ frontend predefines as `1`, so it is refused with C input wherever the
 slice is checked (`-fsyntax-only`, `-c`, `-S`, linking); `-E` and
 assembly inputs keep it, through the host preprocessor. The frontend's
 preprocessor does not apply `-fmacro-prefix-map=` (nor that part of
-`-ffile-prefix-map=`) either, so C input is refused under one when its
-old prefix starts a file name that `__FILE__` or `__BASE_FILE__`
-expands to in the unit (a line marker's name that the preprocessed code
-also has as a string literal); a map that changes no expanded name, as
-of a build directory with sources named by relative paths, is accepted
-(issue #19). `-H` is refused under `-fsyntax-only`, which prints no
+`-ffile-prefix-map=`) either, so C input is refused under them when
+they change a file name that `__FILE__` or `__BASE_FILE__` may expand to
+in the unit (issue #19). The maps are read as GCC reads them: split at
+the last `=`, and the last map on the command line whose old prefix
+starts the name applies. The names are those of the line markers. The
+name may be expanded when the preprocessed code contains the name's
+longest run of characters other than `\` and `"`, which every
+expansion, stringified or not (`STR(__FILE__)`), holds verbatim. A map
+that changes no name is accepted: of a build directory with the sources
+named by relative paths, an identity map, or a later map that undoes an
+earlier one. `-H` is refused under `-fsyntax-only`, which prints no
 include tree. An assembler option that prints and exits without
 assembling (`-Wa,--version`, `--help`, `--target-help`,
 `--dump-config`) is refused. The GCC-specific

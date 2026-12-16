@@ -760,13 +760,30 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   || fail "-ffile-prefix-map changing no name"
 (cd "$work" && "$cc" -c -ffile-prefix-map="$work"=/src "$work/pu.c" -o pu.o) && pass "-ffile-prefix-map of a unit not using __FILE__: compiled" \
   || fail "-ffile-prefix-map of a unit not using __FILE__"
+# A stringified expansion is found too (GCC: sizeof 11 under the map).
+printf '#define S(x) #x\n#define STR(x) S(x)\nint f(void) { return sizeof STR(__FILE__); }\n' > "$tmpl/ps.c"
+refused_with "-fmacro-prefix-map with STR(__FILE__)" "__FILE__ may expand to" -fsyntax-only -fmacro-prefix-map=ps.c=longname ps.c
+# Maps read as GCC's: split at the last '=' (the prefix 'pm=not' does not
+# start pm.c), an identity map, a later map undoing an earlier one.
+for m in "-fmacro-prefix-map=pm=not=pm" "-fmacro-prefix-map=pm.c=pm.c" "-fmacro-prefix-map=p=q -ffile-prefix-map=pm=pm"; do
+  # shellcheck disable=SC2086 # $m holds one or two options.
+  (cd "$work" && "$cc" -fsyntax-only $m pm.c) && pass "$m changes no name: accepted" || fail "$m changes no name"
+done
 refused_with "-fsyntax-only -H" "'-H' is not supported with -fsyntax-only" -fsyntax-only -H pm.c
-rm -f "$tmpl/pm.c" "$tmpl/pu.c"
+rm -f "$tmpl/pm.c" "$tmpl/pu.c" "$tmpl/ps.c"
 # Issue #19: a symbol operand names no file read: the output 'main' may
 # exist already.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -o f && "$cc" -nostdlib -Wl,-e,f f.s -o f) \
   && pass "-Wl,-e,f -o f rebuilt" || fail "-Wl,-e,f -o f rebuilt"
+# A version script ld finds in a -L directory is read: the link may not
+# replace it. With the -L directory read against the sysroot, where ld
+# finds the script is not resolved: refused.
+mkdir "$tmpl/vs"; printf '{ global: *; };\n' > "$tmpl/vs/v.map"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+refused_overwrite "-Lvs -Wl,--version-script,v.map -o vs/v.map" vs/v.map -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
+refused_with "-L=DIR with a relative version script, replacing a file" "read against its sysroot" -nostdlib "-L=$work/vs" -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
+rm -rf "$tmpl/vs"
 # Files the host tools read count as inputs: a header, an assembler
 # source given with -Xassembler, a file an assembly input .includes.
 printf '#include "a.i"\nint y;\n' > "$tmpl/a.c"; printf 'int x;\n' > "$tmpl/a.i"

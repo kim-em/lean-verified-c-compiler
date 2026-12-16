@@ -528,7 +528,13 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (ok ["-L", "s", "-Wl,-L,t,--script=l.ld", "-T", "/abs/m.ld", "a.o"]).map forwardedReads ==
   some ["l.ld", "a.o", "/abs/m.ld", "s/l.ld", "t/l.ld"]
 #guard (ok ["-Wl,--dynamic-list=d.lst,-R,syms.o,--library-path=q", "-Wl,-dT,x.ld", "a.o"]).map forwardedReads ==
-  some ["d.lst", "syms.o", "x.ld", "a.o", "q/x.ld"]
+  some ["d.lst", "syms.o", "x.ld", "a.o", "q/d.lst", "q/syms.o", "q/x.ld"]
+-- The other files ld may search for count too; a directory read against
+-- the sysroot is left to `checkWritesNotInputs`, which refuses it.
+#guard (ok ["-Ls", "-Wl,--version-script=v.map,-c,m.cmd,--section-ordering-file,o.txt", "a.o"]).map forwardedReads ==
+  some ["v.map", "m.cmd", "o.txt", "a.o", "s/v.map", "s/m.cmd", "s/o.txt"]
+#guard (ok ["-L=/s", "-Wl,-L,$SYSROOT/t", "-T", "l.ld", "a.o"]).map ldSearched == some (["l.ld"], ["=/s", "$SYSROOT/t"])
+#guard (ok ["-L=/s", "-T", "l.ld", "a.o"]).map forwardedReads == some ["a.o", "l.ld"]
 -- Issue #19: an assembler option that prints and exits is refused.
 #guard rejected ["-c", "-Wa,--version", "a.s"]
 #guard rejected ["-c", "-Xassembler", "-help", "a.s"]

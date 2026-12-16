@@ -83,7 +83,7 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
+def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List (String × String) := []) :
     IO CFrontend.Ast.Program := do
   match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps)) with
   | .ok p => pure p
@@ -119,7 +119,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let fo ← match fo with
       | .ok f => pure f
       | .error e => die e
-    let p ← checkC ref fo i (macroPrefixOlds o.codegen.prefixMaps)
+    let p ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
@@ -225,7 +225,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
-      match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixOlds o.codegen.prefixMaps)) with
+      match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
       | .ok _ => pure ()
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"

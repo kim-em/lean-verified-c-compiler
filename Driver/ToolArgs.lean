@@ -404,11 +404,6 @@ def ldReadOperands : List String :=
     fun n => ["-" ++ n, "--" ++ n]) ++
   ["--mri-script", "--export-dynamic-symbol-list"]
 
-/-- GNU ld's options whose operand names a linker script that ld looks
-for in the `-L` directories when it is not in the current directory
-(`-T`, `--script`, `-dT`, `--default-script`). -/
-def ldScriptOperands : List String := ["-T", "-script", "--script", "-dT", "--dT", "-default-script", "--default-script"]
-
 /-- GNU ld's table. The output (`-o`, `--output`), the plugin and its
 options come from gcc only. ld's options beginning with `o` have two
 dashes only (`-omagic` is `-o magic`). Each entry is checked against the

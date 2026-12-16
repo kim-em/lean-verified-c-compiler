@@ -1884,8 +1884,13 @@ type is compared by index too, and the link check does not refuse it (a
 prototype returning `enum e { A }` passes against a definition returning
 `enum d { B, C }` at the same index): the intake refuses it in a
 declaration the unit uses or defines, as an enumerated type is not a
-type of the slice; an unused declaration is not refused, and admits no
-link C forbids, as every unit that uses or defines the symbol is. It can
+type of the slice. An unused declaration is not refused. That leaves a
+gap: two units whose unused declarations of the same function have
+incompatible enumerated types (`enum e { A }; enum e f(void);` in one,
+`enum q { B, C }; enum q f(void);` in the other) link, although C17
+6.2.7p2 makes declarations of one function with incompatible types
+undefined. No unit uses or defines the function, so the model's
+behaviour of the program does not depend on them. The check can
 still make the link fail where C allows it (a restriction, issue #130):
 `tyCompatIn` relates an enumerated type to no integer type, so `enum e
 { M = -1 }; enum e f(void);`, unused in one unit, refuses the link of
@@ -2294,6 +2299,13 @@ checked for compatibility (*Type compatibility*).
   backward `goto`, reads `x`'s current value (C17 6.2.4p6 keeps the
   object, and 6.8p3 makes only an object without an initialiser
   indeterminate).
+
+* Unused declarations of one function in two units with incompatible
+  enumerated types (`enum e { A }; enum e f(void);` and `enum q { B, C };
+  enum q f(void);`) are linked, although C17 6.2.7p2 makes the program
+  undefined: the link check compares enumerated types by index, and
+  the intake refuses them only in declarations a unit uses or defines
+  (*Type compatibility*).
 
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer

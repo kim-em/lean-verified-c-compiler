@@ -469,17 +469,27 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
-/-- The old prefixes of the maps that GCC applies to the file names
-`__FILE__`, `__BASE_FILE__` and `__builtin_FILE ()` expand to: those of
-`-fmacro-prefix-map=OLD=NEW` and `-ffile-prefix-map=OLD=NEW` (GCC splits
-the operand at its first `=`), among the code-generation flags `maps`
-(`Codegen.prefixMaps`). `-fdebug-prefix-map` maps only debug
-information. -/
-def macroPrefixOlds (maps : Array String) : List String :=
+/-- The maps that GCC applies to the file names `__FILE__`,
+`__BASE_FILE__` and `__builtin_FILE ()` expand to, as `(OLD, NEW)` in
+command-line order: those of `-fmacro-prefix-map=OLD=NEW` and
+`-ffile-prefix-map=OLD=NEW` among the code-generation flags `maps`
+(`Codegen.prefixMaps`). GCC splits the operand at its last `=`, so `OLD`
+may contain one. An operand with no `=` is dropped (GCC refuses it).
+`-fdebug-prefix-map` maps only debug information. -/
+def macroPrefixMaps (maps : Array String) : List (String × String) :=
   maps.toList.filterMap fun a =>
     let body := if a.startsWith "-fmacro-prefix-map=" then some (dropS a "-fmacro-prefix-map=".length)
       else if a.startsWith "-ffile-prefix-map=" then some (dropS a "-ffile-prefix-map=".length) else none
-    body.map fun b => String.ofList (b.toList.takeWhile (· != '='))
+    body.bind fun b => match (b.splitOn "=").reverse with
+      | new :: r@(_ :: _) => some ("=".intercalate r.reverse, new)
+      | _ => none
+
+/-- The name GCC makes of the file name `f` under the maps `maps`
+(`macroPrefixMaps`), with the old prefix of the map applied: the last map
+on the command line whose old prefix starts `f` replaces that prefix by
+its new one. `none` when no map applies. -/
+def macroRemap (maps : List (String × String)) (f : String) : Option (String × String) :=
+  (maps.reverse.find? (f.startsWith ·.1)).map fun (o, n) => (o, n ++ dropS f o.length)
 
 /-- The file name of a line marker `# N "name" ...` of preprocessed text,
 as written (escaped), with the name its escapes (`\\`, `\"` and octal
@@ -506,24 +516,30 @@ def lineMarkerName? (l : String) : Option (String × String) := do
 def lineMarkerFile? (l : String) : Option String := (lineMarkerName? l).map (·.2)
 
 /-- Issue #19: the first file name of a line marker of the preprocessed
-`text` (the names `__FILE__` and `__BASE_FILE__` can expand to) that one
-of `olds` (`macroPrefixOlds`) is a prefix of, with that prefix, if the
-text also has that name as a string literal outside the line markers
-(where one of them expanded to it). The frontend's preprocessor does not
-apply `-fmacro-prefix-map`/`-ffile-prefix-map`, so the driver refuses a
-unit where the map would change an expanded name, and accepts one where
-it changes none: a map of the build directory with the sources named by
-relative paths, or a unit whose code does not use the names (`assert`
-does). A literal equal to such a name that is not an expansion is
-refused too, conservatively. -/
-def prefixMapHit? (olds : List String) (text : String) : Option (String × String) :=
-  if olds.isEmpty then none else
+`text` (the names `__FILE__` and `__BASE_FILE__` can expand to) that the
+maps `maps` (`macroPrefixMaps`) change (`macroRemap`), with the old
+prefix of the map that changes it, if the code outside the line markers
+may hold an expansion of that name. Every expansion holds the name's
+longest run of characters other than `\` and `"`, verbatim: as a string
+literal, and inside the string literals that stringifying one makes
+(`STR(__FILE__)`), which escape only those two characters. So the check
+is whether the code contains that run anywhere, and it refuses
+conservatively when the run occurs for any other reason. The frontend's
+preprocessor applies no file-name map, so the driver refuses a unit
+where a map would change an expanded name, and accepts one where it
+changes none. Examples: a map of the build directory with the sources
+named by relative paths; a map that leaves the name as it is; a unit
+whose code does not use the names (`assert` does). -/
+def prefixMapHit? (maps : List (String × String)) (text : String) : Option (String × String) :=
+  if maps.isEmpty then none else
   let lines := text.splitOn "\n"
   let code := lines.filter fun l => (lineMarkerName? l).isNone
-  lines.findSome? fun l => (lineMarkerName? l).bind fun (raw, f) =>
-    let lit := "\"" ++ raw ++ "\""
-    (olds.find? (f.startsWith ·)).bind fun o =>
-      if code.any (fun c => (c.splitOn lit).length > 1) then some (o, f) else none
+  lines.findSome? fun l => (lineMarkerFile? l).bind fun f =>
+    (macroRemap maps f).bind fun (o, g) =>
+      if g == f then none else
+      let runs := (f.splitOn "\\").flatMap (·.splitOn "\"")
+      let run := runs.foldl (fun r s => if s.length > r.length then s else r) ""
+      if run.isEmpty || code.any (fun c => (c.splitOn run).length > 1) then some (o, f) else none
 
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names. -/
@@ -551,7 +567,7 @@ caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). -/
 def frontendSlice (fo : CFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List (String × String) := []) :
     IO (Except String Ast.Program) := do
   if let some v ← depEnvSet getEnv then
     return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
