@@ -64,6 +64,14 @@ int main(void) {
   if (ndst != 1 || nsrc != 1) return 17;
   if (cdst[0] != 0 || cdst[1] != 0 || cdst[7] != 0) return 18;
   for (int i = 0; i < 5; i++) if (cdst[2 + i] != cbuf[1 + i]) return 19;
+  /* The operand of sizeof is not evaluated (C17 6.5.3.4p2). */
+  __builtin_memcpy(cdst, cbuf, sizeof *src_of());
+  if (nsrc != 1 || cdst[0] != cbuf[0]) return 20;
+  /* A copy in the first clause of a for runs before the first test of
+     the condition, which is false only if it has. */
+  int fa = 1, fb = 0, fn = 0;
+  for (__builtin_memcpy(&fb, &fa, sizeof fa); fb == 0;) { fn++; break; }
+  if (fn != 0 || fb != 1) return 21;
   /* A copy of 0 bytes still evaluates its operands, once each. */
   int z = 0, w = 0;
   __builtin_memcpy(&dst[z++], &src[w++], 0);

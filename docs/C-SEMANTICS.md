@@ -609,8 +609,10 @@ copy instead, which a refinement allows (every behaviour of the
 undefined program is permitted). The memory model does not record which
 objects are defined `volatile`, so it could not tell them apart anyway.
 Semantics tests: `VerifiedCC/C/SemTestsMemcpy.lean`. The compiler's slice
-accepts `__builtin_memcpy` of a constant size from 0 to 4096
-(`Slice.memcpyLen?`; `docs/design/SLICES.md`, *`__builtin_memcpy`*).
+accepts `__builtin_memcpy` whose size is an integer literal (possibly
+cast) or a `sizeof` from 0 to 4096 (`Slice.memcpyLen?`; other constant
+expressions are refused), whose pointers are of slice types, and whose
+value is discarded (`docs/design/SLICES.md`, *`__builtin_memcpy`*).
 
 The other builtins (the varargs and floating ones) are
 outside the slice (`Slice`, `slice.expr`), and outside the semantics

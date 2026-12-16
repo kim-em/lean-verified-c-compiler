@@ -459,8 +459,11 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
 
 ### `__builtin_memcpy` (B-4b)
 
-`__builtin_memcpy(d, s, n)` is in the slice when `n` is an integer
-constant from 0 to 4096. Its semantics is `Red.memcpy` and, for 0 bytes,
+`__builtin_memcpy(d, s, n)` is in the slice when `n` is, as the frontend
+gives it, an integer literal (possibly converted or cast to `size_t`) or a
+`sizeof`, from 0 to 4096; `d` and `s` are pointers of slice types,
+converted to `void *` and `const void *`; and its value is discarded.
+Its semantics is `Red.memcpy` and, for 0 bytes,
 `Red.memcpyZero` (*Builtins* in `docs/C-SEMANTICS.md`).
 
 * The size (`Slice.memcpyLen?`, `memcpySize?`): an `intConst` or a
@@ -471,11 +474,13 @@ constant from 0 to 4096. Its semantics is `Red.memcpy` and, for 0 bytes,
   not constant folding, so the limit is syntactic: an operand the frontend
   gives as an `intConst` is accepted (an enumeration constant `N` is
   one), but other integer constant expressions, even of a value from 0
-  to 4096 (`1 + 1`, `_Alignof(int)`, `4096 + 1`), and a `const` variable
-  are refused (`slice.expr`, *the size of __builtin_memcpy must be an
-  integer literal (possibly cast) or a sizeof, from 0 to 4096*), and so
-  is a negative constant. A call of the library's `memcpy` stays a call,
-  of a function returning `void *`, outside the slice (`slice.type`).
+  to 4096 (`1 + 1`, `_Alignof(int)`, `(unsigned)4`, a cast under the
+  argument's conversion), and a `const` variable are refused
+  (`slice.expr`, *the size of __builtin_memcpy must be an integer literal
+  (possibly cast) or a sizeof, from 0 to 4096*), and so is a negative
+  constant or one above 4096 (`4097`, `4096 + 1`). A call of the
+  library's `memcpy` stays a call, of a function returning `void *`,
+  outside the slice (`slice.type`).
 * The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
   frontend converts each to `void *` or `const void *`
   (`pointerToPointer`); the operand under that conversion must be a

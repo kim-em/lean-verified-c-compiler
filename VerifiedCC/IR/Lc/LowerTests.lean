@@ -625,6 +625,7 @@ are rejected. -/
 -- the frontend gives as an integer constant, is accepted.
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1 + 1); }" = ["slice.expr"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, _Alignof(int)); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, (unsigned)4); }" = ["slice.expr"]
 #guard (bodyTags "enum { N = 4 }; void f(char *p, char *q) { __builtin_memcpy(p, q, N); }" "f").filter
   (·.startsWith "copy") = ["copy 4"]
 #guard (bodyTags "void f(char *p, char *q) { for (__builtin_memcpy(p, q, 5); 0;) ; }" "f").filter
