@@ -5924,18 +5924,46 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
     return bad
 
 
+# The repository-local variables Git takes from the environment
+# (`git rev-parse --local-env-vars`), which would make a command run in a
+# package's checkout act on another repository (a hook's GIT_DIR, say).
+GIT_LOCAL_ENV = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+                 "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+                 "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+                 "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"]
+
+
+def git_env():
+    """The environment for Git commands in a package's checkout: without
+    the repository-local variables, and never fetching
+    (GIT_NO_LAZY_FETCH, Git 2.45 or later: Lake's clones may be partial)."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCAL_ENV}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    return env
+
+
+def git_no_fetch_ok():
+    """Git honours GIT_NO_LAZY_FETCH (2.45 or later)."""
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, env=git_env())
+    m = re.search(r"(\d+)\.(\d+)", r.stdout)
+    return r.returncode == 0 and m is not None and (int(m.group(1)), int(m.group(2))) >= (2, 45)
+
+
 def pinned_source(pins, skipped, unpinned):
     """A `source` for `hunk_errors` that reads a package's file as its Git
     blob at the pin PINS gives the package (name to revision: the
     manifest's), whatever revision the package's checkout is at, and the
-    repository's files as they are. Git never fetches here
-    (GIT_NO_LAZY_FETCH: Lake's clones are partial). A package whose pinned
-    commit, tree or blob is not in its checkout (never fetched, or no
-    checkout) is added to SKIPPED and its files read as empty; a package
-    the manifest does not pin is added to UNPINNED (a stale target); a
-    file the pinned tree does not have is missing (None). Blobs are read
-    as UTF-8, as `read_file` reads the tree."""
-    env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+    repository's files as they are. Git never fetches here (`git_env`;
+    with a Git too old to be kept from it, no package is read). A file
+    whose pinned commit, tree entry or blob is not in its package's
+    checkout (never fetched, or no checkout), or that no Git can be kept
+    from fetching, is added to SKIPPED (by its path) and read as empty; a
+    package the manifest does not pin is added to UNPINNED (a stale
+    target); a file the pinned tree does not have, or has as no file (a
+    directory, a submodule), is missing (None). Blobs are read as UTF-8
+    with universal newlines, as `read_file` reads the tree."""
+    env = git_env()
+    fetch_safe = git_no_fetch_ok()
 
     def git(repo, *args):
         return subprocess.run(["git", "-C", repo, *args], capture_output=True, env=env)
@@ -5950,18 +5978,21 @@ def pinned_source(pins, skipped, unpinned):
             unpinned.add(name)
             return None
         repo = os.path.join(base, ".lake", "packages", name)
-        ls = git(repo, "ls-tree", "-z", rev, "--", rest) if os.path.isdir(repo) else None
+        ls = git(repo, "ls-tree", "-z", rev, "--", rest) if fetch_safe and os.path.isdir(repo) else None
         if ls is None or ls.returncode != 0:
-            skipped.add(name)
+            skipped.add(file)
             return ""
         entry = ls.stdout.decode("utf-8").rstrip("\0")
         if not entry:
             return None
-        blob = git(repo, "cat-file", "blob", entry.split()[2])
+        _mode, kind, oid = entry.split("\t", 1)[0].split()
+        if kind != "blob":
+            return None
+        blob = git(repo, "cat-file", "blob", oid)
         if blob.returncode != 0:
-            skipped.add(name)
+            skipped.add(file)
             return ""
-        return blob.stdout.decode("utf-8")
+        return blob.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     return source
 
 
