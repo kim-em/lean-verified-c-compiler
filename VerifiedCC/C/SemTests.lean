@@ -162,7 +162,7 @@ theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
 /-- A builtin without a semantics (here `__builtin_complex`) does not
 evaluate its operands: it has no `Red` step at all, so an execution that
 reaches it is stuck, even if an operand would be undefined
-(`__builtin_complex(1 / n, 0.0)` with `n` zero). The builtins with a semantics
+(`__builtin_complex((double)(1 / n), 0.0)` with `n` zero). The builtins with a semantics
 unfold to their operands. -/
 theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (m m' : Mem) (r : RExpr) :

@@ -188,11 +188,14 @@ def ChkAbort : Event → Prop
 
 /-- A response of a check that may fire after work has started (a check
 decided by memory, or by `flag`, such as glibc's on a `%n` met while
-formatting): an abort, after any operations, or operations (`envStep`)
-the call makes before it aborts. The operations are the environment's,
-so they must still be valid (`Mem.EnvOps`), on shared memory only. -/
+formatting): an abort, after any operations. The work done before the
+check fires is carried on the abort itself, not on earlier `envStep`
+responses: an `envStep` is not remembered as a commitment to abort, so
+one allowed here alone could be followed by a return the unchecked
+function's contract allows. The operations are the environment's, so
+they must still be valid (`Mem.EnvOps`), on shared memory only. -/
 def ChkLate : Event → Prop
-  | .abort _ | .envStep _ => True
+  | .abort _ => True
   | _ => False
 
 /-- A trace event as the unchecked functions' contracts see it: the call

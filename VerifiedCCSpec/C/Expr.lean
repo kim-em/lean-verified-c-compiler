@@ -417,7 +417,8 @@ format has no rule). -/
   signalling NaN anything. A `sqrt` with a domain error (a negative
   operand, `sqrtDomainError`) sets `errno` (7.12.1p2), which is not
   modelled: it has no step, and is outside the semantics (stuck: `sqrt` is
-  not in `NodeInSlice`). The operand's accesses are settled when the
+  not in `NodeInSlice`; an indeterminate operand is undefined,
+  `RedUB.sqrtOperand`). The operand's accesses are settled when the
   builtin returns, as for the other builtins (C17 6.5.2.2p10). -/
   | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
       (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
@@ -600,7 +601,8 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- builtins2: an overflow predicate (`Red.overflowP`).
   | .builtin (.overflowP ..) .., _ => True
   -- builtins2: `__builtin_fabs` (`Red.fltBuiltin`). Not `__builtin_sqrt`,
-  -- which has no step on a domain error, outside the semantics (stuck).
+  -- which has no step on a domain error, outside the semantics (stuck);
+  -- on an indeterminate operand it is undefined (`RedUB.sqrtOperand`).
   | .builtin .fabs .., _ => True
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
@@ -644,6 +646,15 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
   | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
+  -- builtins2: `__builtin_sqrt`, which is not in `NodeInSlice`.
+  /-- `__builtin_sqrt(x)` on an operand that is not a `double` value (an
+  indeterminate one, `.undef` or `.mixed`) is undefined, as any use of an
+  indeterminate value is (C17 6.2.4p6, 6.7.9p10; `fltBuiltin` has no step
+  there, as for `fabs`). `sqrt` is kept out of `NodeInSlice` only so that
+  a domain error on a `double` value, which sets `errno`, is stuck rather
+  than undefined. -/
+  | sqrtOperand {args nm fe ty v fp m} : (∀ a, v ≠ .f64 a) →
+      RedUB X (.op (.builtin .sqrt args nm fe) ty [.val v fp]) m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

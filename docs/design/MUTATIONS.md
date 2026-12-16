@@ -2398,7 +2398,10 @@ contract shape of the checking functions (`ChkSpec`, `chkSpec?`,
 | `b2-flt-nis` | C/Expr | NodeInSlice: __builtin_fabs is not in the slice | C/SemTestsBuiltins2 `fltb_indet_ub` | not measured |
 | `b2-flt-domain` | C/Expr | Red.fltBuiltin: a sqrt with a domain error steps (errno ignored) | C/SemTestsBuiltins2 `sqrt_step` | not measured |
 | `b2-flt-domain-zero` | C/Builtins | sqrtDomainError: -0.0 is a domain error | C/SemTestsBuiltins2 `sqrt_domain` | not measured |
-| `b2-chk-late-envstep` | C/Builtins | ChkLate: a late check may not make operations before it aborts | C/SemTestsBuiltins2 `chk_content_known` | not measured |
+| `b2-ovfp-order` | C/Expr | builtinKids: an overflow predicate evaluates its first two operands swapped | C/SemTestsBuiltins2 `ovfp_kids_order` | not measured |
+| `b2-sqrt-indet` | C/Expr | RedUB.sqrtOperand: sqrt on an indeterminate operand is not undefined (stuck) | C/SemTestsBuiltins2 `sqrt_indet_ub` | not measured |
+| `b2-sqrt-indet-all` | C/Expr | RedUB.sqrtOperand: every sqrt redex is undefined, a domain error included | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-chk-late-envstep` | C/Builtins | ChkLate: a late check may make operations (envStep) before it aborts, which the call does not remember | C/SemTestsBuiltins2 `chk_content_known` | not measured |
 | `b2-chk-proj-ev` | C/Builtins | chkProjEv: the call of a checking function is kept as it is | C/SemTestsBuiltins2 `chk_proj` | not measured |
 | `b2-chk-proj-log` | C/Builtins | Contract.chk: the unchecked function's contract sees the trace unprojected | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
 

@@ -24,7 +24,7 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
 * overflow predicates: `ovfp_values` (the ranges at their edges, and a
   3-bit bit-field's), `ovfp_step`, `ovfp_unsigned_step`, `ovfp_no_store`,
   `ovfp_conflict_ub`, `ovfp_kids` (`c` is not evaluated; one with a side
-  effect is stuck);
+  effect is stuck), `ovfp_kids_order`;
 * the checking functions: `chk_table`, `chk_baseArgs`,
   `chk_unknown_never_fires` (with `(size_t)-1` the contract is the
   unchecked function's), `chk_proj`, `chk_fires_aborts`, `chk_fits_no_abort`,
@@ -32,6 +32,7 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
 * `__builtin_fabs` and `__builtin_sqrt`: `fabs_values` (exact, sign
   bit only), `sqrt_values` (rounding, signed zero, infinity, NaNs),
   `fabs_step`, `sqrt_domain`, `sqrt_step` (a domain error is stuck),
+  `sqrt_indet_ub` (an indeterminate operand is undefined),
   `fltb_indet_ub`, `fltb_kids`;
 * at the frontend boundary (checked when the file is elaborated):
   `frontend_object_size`, `frontend_overflow_p`, `frontend_chk_call`,
@@ -167,6 +168,15 @@ theorem ovfp_kids (m m' : Mem) (r : RExpr) :
   cases h with
   | unfold hk => simp only [kidsOf, builtinKids, ovfpN, hi] at hk; cases hk
 
+/-- The children are the first two operands, in order: for
+`__builtin_sub_overflow_p(1, 2, (int)0)` they are `1` then `2`, so the
+rule computes `1 - 2`. -/
+theorem ovfp_kids_order :
+    kidsOf (.builtin (.overflowP .sub true 32) ⟨[ex (.intConst 1), ex (.intConst 2), ex (.intConst 0)]⟩ "" false) =
+      some [ex (.intConst 1), ex (.intConst 2)] := by
+  have hf : (ex (.intConst 0)).effectFree = true := by rw [Expr.effectFree]; rfl
+  simp only [kidsOf, builtinKids, hf]; rfl
+
 /-! ### The checking functions -/
 
 theorem chk_table :
@@ -260,14 +270,19 @@ theorem chk_fits_no_abort (ty : FunType) (log hist : List Event) :
 
 /-- `__strcpy_chk(d, s, 4)`: decided by the length of `s`, which the
 arguments do not give, so it may abort or behave as `strcpy`; with the
-unknown size it may not abort (`chk_unknown_never_fires`). The
+unknown size it may not abort (`chk_unknown_never_fires`). Work done
+before a late abort is carried on the abort (`ChkLate`). The
 precondition is `strcpy`'s: an overflowing copy is not credited. -/
 theorem chk_content_known (ty : FunType) (log hist : List Event) (m : Mem) :
     let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
     (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.abort []) ∧
-      -- A late check may abort after work, or make it first.
+      -- A late check may abort after work, carried on the abort itself.
       (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.abort [.write 16 65]) ∧
-      (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.envStep [.write 16 65]) ∧
+      -- The work is not a separate response: an `envStep` that `strcpy`'s
+      -- contract forbids is not allowed, whatever the history, so no
+      -- operation allowed only on the abort path can be followed by a
+      -- return.
+      ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 4] hist (.envStep [.write 16 65]) ∧
       ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 sizeUnknown] hist (.abort []) ∧
       ¬ (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 sizeUnknown] hist (.envStep []) ∧
       ¬ (c.chk strcpyK ty).pre log [.int 16, .int 32, .int 4] m := by
@@ -331,7 +346,12 @@ theorem frontend_overflow_p : True := by
     let e ← firstExpr "int f(int a, int b) { return __builtin_add_overflow_p(a, b, (int)0); }"
     match e.node with
     | .builtin (.overflowP .add true 32) _ _ _ =>
-      unless ((kidsOf e.node).map List.length) == some 2 do throwError m!"kids {repr e}"
+      match kidsOf e.node with
+      | some [x, y] =>
+        match x.node, y.node with
+        | .conv .lvalue (.mk (.var (.local "a")) ..) .., .conv .lvalue (.mk (.var (.local "b")) ..) .. => pure ()
+        | _, _ => throwError m!"kids not a, b in order: {repr e}"
+      | _ => throwError m!"kids {repr e}"
     | _ => throwError m!"not overflowP add true 32: {repr e}"
     let e ← firstExpr "struct s { int x : 3; } v; int f(int a) { return __builtin_mul_overflow_p(a, 2, v.x); }"
     match e.node with
@@ -467,21 +487,38 @@ theorem sqrt_domain :
 /-- `__builtin_sqrt(4.0)` steps to `2.0`, and to nothing else;
 `__builtin_sqrt(NaN)` to any quiet NaN. `__builtin_sqrt(-1.0)`, a domain
 error that sets `errno`, has no step and is not a redex of the slice: it
-is stuck, outside the semantics, not undefined. -/
+is stuck, outside the semantics, not undefined (no `RedWrong`). -/
 theorem sqrt_step (m : Mem) :
     Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 two64) []) m ∧
       Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 qnan64) []]) m (.val (.f64 negQnan64) []) m ∧
       ¬ Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 four64) []) m ∧
       (¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m r m') ∧
-      ¬ RedInSlice T (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) := by
+      ¬ RedInSlice T (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) ∧
+      ¬ RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m := by
   refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel),
-    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), fun h => ?_, ?_, ?_⟩
+    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), fun h => ?_, ?_, ?_, ?_⟩
   · cases h with
     | fltBuiltin hb _ hp => cases hb; exact absurd hp (by decide +kernel)
   · rintro ⟨r, m', h⟩
     cases h with
     | fltBuiltin hb hd _ => exact absurd (hd rfl) (by decide +kernel)
   · rintro ⟨-, h⟩; simp [NodeInSlice, fltbN, bitWidthOk] at h
+  · rintro (⟨⟨-, h⟩, -⟩ | h)
+    · simp [NodeInSlice, fltbN, bitWidthOk] at h
+    · cases h with
+      | placed _ hin _ => simp [RedInSlice, NodeInSlice, fltbN, bitWidthOk] at hin
+      | sqrtOperand hv => exact hv _ rfl
+
+/-- `__builtin_sqrt` on an indeterminate operand (an uninitialised
+`double`, read as `.undef` or `.mixed`) is undefined, as `fabs` on one
+is (`fltb_indet_ub`), although `sqrt` is not in the slice
+(`RedUB.sqrtOperand`). -/
+theorem sqrt_indet_ub (m : Mem) :
+    RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val .undef []]) m ∧
+      RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val (.mixed []) []]) m ∧
+      ¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val .undef []]) m r m' :=
+  ⟨.inr (.sqrtOperand fun _ h => by cases h), .inr (.sqrtOperand fun _ h => by cases h),
+    fun ⟨_, _, h⟩ => by cases h⟩
 
 /-- An indeterminate operand of `fabs` has no step: the redex is in the
 slice, so this is undefined (C17 6.2.4p6, as for any use of it). -/
