@@ -38,6 +38,8 @@ and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
   strings or do not fit in the address space), `args2_mem` (the objects of
   `"a"` and `"xy"` and the array, of 2, 3 and 24 bytes), `argStrs_shared` (the strings are the environment's, shared,
   exposed and at their addresses: `Mem.allocArg`);
+* parameters that cannot be placed: `params_unplaceable_ub` (an argument
+  filling the address space: startup is undefined, `CStep.bootParamsUB`);
 * `volatile int argc`: `vol_argc_booted` (booted, the parameter written
   by a volatile write first, `volEntry`);
 * no arguments: `boot_no_args` (from an initial state of the closed
@@ -336,6 +338,58 @@ theorem boot_no_args (E : EnvSpec) :
 the closed program (`startup_mem`, `LAV_wf`). -/
 theorem args2_initial : closedInit (LAV) (.start m₀ args2) :=
   ⟨LAV_wf, m₀, args2, startup_mem, by unfold ProgArgs.OK args2; decide, ⟨_, _, args2_mem⟩, rfl⟩
+
+/-! ### Parameters that cannot be placed -/
+
+/-- `main`'s block at address 1. -/
+def mainBlk1 : Block := { mainBlk with addr := some 1 }
+
+def mF0 : Mem := { blocks := fun b => if b = 0 then some mainBlk1 else none, next := 1, clock := 1 }
+
+/-- A string of `2 ^ 47 - 19` characters at 2 and `argv` at `2 ^ 47 - 16`
+fill the address space beside `main`'s block at 1. -/
+def mFill (s : List (BitVec 8)) : Mem :=
+  ((mF0.allocArg (s.length + 1) 1 (argStrBytes s) 2).1.allocArg (8 * ([s].length + 1)) 8
+    (argvBytes [(mF0.allocArg (s.length + 1) 1 (argStrBytes s) 2).2]) (2 ^ 47 - 16)).1
+
+def plFill (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 2 else 2 ^ 47 - 16
+
+theorem mFill_consistent (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19) :
+    Mem.Consistent (mFill s) plFill := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [mFill, Mem.allocArg, Mem.update, mF0]⟩
+  · rcases b with _ | _ | _ | b <;> simp [mFill, Mem.allocArg, Mem.update, mF0, mainBlk1, mainBlk] at hb <;>
+      subst hb <;> simp [plFill, hs, Mem.addrBound]
+  · rcases b with _ | _ | _ | b <;> rcases b' with _ | _ | _ | b' <;>
+      simp [mFill, Mem.allocArg, Mem.update, mF0, mainBlk1, mainBlk] at hb hb' hne <;>
+      subst hb hb' <;> simp [plFill, hs]
+
+/-- **Startup is undefined when the parameters of `main` cannot be
+placed** (`CStep.bootParamsUB`, "object too large to place"): the
+argument fills the address space, so no placement holds `argc`. -/
+theorem params_unplaceable_ub (E : EnvSpec) (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19) :
+    CStep (LAV) E (.start mF0 [s]) none (.run .wrong []) := by
+  have hm : ArgsMem mF0 [s] (mFill s) 2 := .mk (.cons .nil) ⟨_, mFill_consistent s hs⟩
+  have hd : MainDef (LAV) mF0 0 (avMain) (avBody) :=
+    ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+  refine .bootParamsUB hm (startupOK_LAV _ _) hd ?_
+  rintro ⟨a, m₂, bs, h⟩
+  have ha : mainArgs (avBody) [s] 2 = [.int 1, .ptr (.blk 2 0)] := rfl
+  rw [ha] at h
+  cases h with
+  | cons hsz _ hpl =>
+    rw [show sizeOf (LAV).target pArgc.var.type.ty = some 4 from rfl] at hsz
+    cases hsz
+    obtain ⟨pl, hc⟩ := hpl
+    have h0 := hc.1 0
+    have h1 := hc.1 1
+    have h2 := hc.1 2
+    have h3 := hc.1 3
+    have d0 := hc.2.1 3 0
+    have d1 := hc.2.1 3 1
+    have d2 := hc.2.1 3 2
+    simp [mFill, Mem.allocArg, Mem.update, Mem.alloc, mF0, mainBlk1, mainBlk, hs, Mem.addrBound,
+      Mem.lifetimesOverlap] at h0 h1 h2 h3 d0 d1 d2
+    omega
 
 /-! ### Reads -/
 

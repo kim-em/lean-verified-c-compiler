@@ -2632,8 +2632,10 @@ numbers here are C17's (unchanged from C11).
   boundary `frontend_argv_forms`, `frontend_argv_refused`).
 * **`char *argv[static n]`** (a known imprecision). With `static`, 6.7.6.3p7
   makes the call undefined unless `argv` points to an array of at least
-  `n` elements, so `int main(int argc, char *argv[static 3])` started
-  with one argument (`argc + 1 = 2` elements) is undefined. The frontend
+  `n` elements. The requirement is on the array's actual extent, which
+  C17 does not tie to `argc` (only `argv[argc]` must be null); the model
+  supplies exactly `argc + 1` elements, so in the model `int main(int
+  argc, char *argv[static 3])` started with one argument is undefined. The frontend
   drops the `static` minimum when it adjusts the parameter's type, so the
   semantics cannot see it and boots such a `main` as `char **argv`: more
   defined than C for those starts. The same holds of every function with
@@ -2981,7 +2983,8 @@ checked for compatibility (*Type compatibility*).
   `T a[static n]` to `T *a` and keeps no record of the minimum, so a
   call whose argument points to fewer than `n` elements is defined in
   the semantics, where C makes it undefined; in particular `int
-  main(int argc, char *argv[static n])` with `argc + 1 < n` (*The
+  main(int argc, char *argv[static n])` with `argc + 1 < n`, where the
+  model's array has `argc + 1` elements (*The
   program's arguments*). More defined than C, the safe direction. TODO:
   the frontend to keep the minimum on the elaborated parameter
   (kim-em/lean-c-frontend#148), then the semantics to check it.
