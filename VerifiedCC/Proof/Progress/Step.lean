@@ -72,7 +72,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
     cases hd : e.done with
-    | none => exact expr_step E (units_paramsNotFlt hU) he hh hd
+    | none => exact expr_step E he hh hd
     | some fp₀ =>
       cases e with
       | val v fp =>

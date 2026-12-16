@@ -273,6 +273,7 @@ theorem const_param_readonly (m : Mem) (a a' : Act) (m' : Mem) (bs : List BlockI
     (h : BindParams L2 a m [constParam] [.int 1] a' m' bs) :
     ∃ b, bs = [b] ∧ ∀ c al v b' off m'', ¬ m'.Store c al (.blk b 0) v b' off m'' := by
   cases h with
+  | consFlt _ _ _ _ hty => cases hty
   | cons _ _ _ hi hrest =>
     cases hrest
     refine ⟨_, rfl, fun c al v b' off m'' hs => ?_⟩

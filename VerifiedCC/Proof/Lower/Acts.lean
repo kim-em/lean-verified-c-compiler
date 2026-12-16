@@ -54,6 +54,7 @@ theorem ActIn.bindParams {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L 
   induction h with
   | nil => exact ha
   | cons _ _ _ _ _ ih => exact ih (ha.bind _ _)
+  | consFlt _ _ _ _ _ _ _ _ _ _ _ ih => exact ih (ha.bind _ _)
 
 theorem actIn_start {u sym d body} (h : L.funDefIn u sym = some (d, body)) : ActIn L (Act.start u d body) :=
   ⟨sym, h⟩

@@ -159,6 +159,8 @@ theorem objPos_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Para
   | nil => exact hp
   | cons hsz _ _ hin _ ih =>
     exact ih (fun p hp' => hpos p (by simp [hp'])) (objPos_initialise hin (objPos_alloc hp (hpos _ (by simp) _ hsz)))
+  | consFlt hsz _ _ _ _ _ _ _ _ hin _ ih =>
+    exact ih (fun p hp' => hpos p (by simp [hp'])) (objPos_initialise hin (objPos_alloc hp (hpos _ (by simp) _ hsz)))
 
 end
 
@@ -174,8 +176,6 @@ structure DefOK (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.
   abi : Pw (AbiTyR Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryOK Target.x86_64_linux P d body fn
   pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
-  /-- No parameter is floating (so none is an old-style `float` one). -/
-  varNotFlt : ∀ p ∈ body.params.toList, C.isFltTy p.var.type.ty = false
 
 /-- The types the lowering gives an ABI type are not floating. -/
 theorem abiTyR_notFlt {T : Target} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
@@ -488,8 +488,7 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
     · exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun hr =>
         have ⟨_, _, h₃⟩ := ofAbiList_of_readable hok.incoming_notFlt hr; noReadList_none hno h₃⟩)⟩),
         .inr (.inl rfl)⟩
-    refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops' hv'
-      (fun _ q hq hfl => absurd hfl (by rw [hok.varNotFlt q hq]; decide)) ?_, .inl rfl⟩
+    refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops' hv' ?_, .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
     obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb hok.entry.params (entryIds hok.entry.params hv')
     exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩

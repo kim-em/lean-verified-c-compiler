@@ -218,6 +218,7 @@ theorem knr_bool_entry (a a' : Act) (m m' : Mem) (bs : List BlockId)
     (h : BindParams L2 a m [boolParam] [.int 2] a' m' bs) :
     ∃ blk, m'.blocks (m.alloc 1 1).2 = some blk ∧ blk.contents 0 = .int 1 := by
   cases h with
+  | consFlt _ _ _ _ hty => cases hty
   | cons hn hacc _ hs hrest =>
     cases hrest
     have : accessOf L2.target boolParam.var.type = some (.bool, 1) := rfl

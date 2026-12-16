@@ -979,13 +979,7 @@ environment, and the environment's call of a function with a `long
 double` parameter are outside the domain (`EnvViolation.callIn` does
 not blame the environment for the `long double` arguments it cannot
 read, `ArgsReadable`, but still for the wrong number of arguments or an
-unreadable other one), as is a compatible call, by the units or the
-environment, of a K&R definition with a `float` parameter, whose
-promoted `double` argument `entryVal` does not convert yet (6.9.1p10;
-`FltCallOut`, and the premise of `Step.callInUB`, `callIn_knr_float_no_ub`;
-as for a call from the units, only when some values can be placed in
-the parameters: otherwise the callback is undefined as any other,
-`callIn_knr_float_unplaceable_ub`).
+unreadable other one).
 Each is outside the domain only where it would otherwise be defined:
 returning an indeterminate `long double` to the environment stays
 undefined, as does such a call with an indeterminate or missing
@@ -996,7 +990,32 @@ result; `CallStep.external` makes no call with a `long double` result),
 so they are stuck, not undefined. A call of a
 definition of the units through an incompatible type stays undefined
 whatever its arguments (`((int (*)(double))g)(1.0)` for `int g(int)`,
-6.5.2.2p9; `not_fltCallOut_internal`). Compound assignment and
+6.5.2.2p9; `not_fltCallOut_unit`). A K&R definition with a `float`
+parameter, called by the units or the environment, receives a `double`
+(promoted by a call without a prototype, 6.5.2.2p6, or converted to the
+`double` of a compatible prototype such as `int g(double)`, 6.5.2.2p7,
+6.7.6.3p15) and converts it on entry as if by assignment (6.9.1p10,
+6.3.1.5): any result the *Between the floating types* rule above
+permits, so a `double` whose rounding to `float` overflows enters as an
+infinity (F.3; one only just above `FLT_MAX` may round to `FLT_MAX`) and
+a NaN converts as a cast of it does (`BindParams.consFlt`;
+`bindParams_knr_float`, `knr_float_param_bind`: `16777217.0` is bound as
+`16777216.0f`, `knr_float_param_bind_overflow`: `2^128` as `+∞`,
+`knr_float_param_bind_nan`: the default NaN as `float`'s; `callIn_knr_float`). With `g` linked
+and its function block shared, `knr_float_bind_linked`,
+`knr_float_callIn_linked` (the environment's call, the `double` in an
+SSE register) and `knr_float_internal_linked` (a call from the units,
+through `g`'s own type or the prototype `int (double)`) all enter the
+body with `16777216.0f` stored in `x` (`g` is the frontend's
+elaboration of `int g(x) float x; { return 0; }`,
+`frontend_knr_float_def`; with `int g(double);` visible the frontend
+converts `g(1)`'s argument to `double`, `frontend_knr_float_proto`, and
+it rejects `int g(float);` as incompatible, 6.7.6.3p15,
+`frontend_knr_float_proto_float`). That callback has no step to undefined
+behaviour (`knr_float_callIn_linked_no_ub`); one whose parameters cannot
+be placed does (`callIn_knr_float_unplaceable_ub`). The parameter's
+`fenvAccess` flag is ignored, as for every floating operation (the
+intake refuses such a parameter, `slice.fenv`). Compound assignment and
 `++`/`--` with a floating computation type have their own section
 (*Floating compound assignment and `++`/`--`*). `#pragma STDC FENV_ACCESS` is not supported, so the
 `<fenv.h>` functions that set a control mode or test a status flag are
@@ -1506,9 +1525,10 @@ A call node whose operands are all evaluated is either:
   indeterminate, not a dangling pointer; restriction). Parameters are
   allocated and assigned the argument values (6.9.1p10, 6.5.2.2p4),
   converted as if by assignment from the type the caller passes to the
-  declared type (`entryVal`): the two differ for a K&R definition, whose
-  arguments are promoted, so `int f(b) _Bool b;` called with 2 holds 1
-  (`knr_bool_entry`). The caller's expression waits with a `hole`. No
+  declared type (`entryVal`; for a K&R `float` parameter, whose
+  argument is a `double`, the relational `BindParams.consFlt`): the two
+  differ for a K&R definition, whose arguments are promoted, so `int
+  f(b) _Bool b;` called with 2 holds 1 (`knr_bool_entry`). The caller's expression waits with a `hole`. No
   event.
 * **external**: the callee is a function block of the environment. The
   call is checked against the type `t` of the function's definition
