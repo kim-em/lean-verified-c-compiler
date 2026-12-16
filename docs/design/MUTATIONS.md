@@ -2843,8 +2843,10 @@ Each was run once with
 | `asm-contract-respok` | C/Step | ContractOK: the responses during a block are not checked against its permissions | VerifiedCC/C/SemTestsAsm `asm_nomem_callIn_bad` | not measured |
 | `asm-basic-memory` | C/Asm | asmMemory: a basic asm may not access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_memory` | not measured |
 | `asm-basic-empty` | C/Asm | asmMemory: an empty basic asm may access shared memory | VerifiedCC/C/SemTestsAsm `asm_basic_empty_no_memory` | not measured |
-| `asm-items-abi` | C/Asm | AsmItemsOK: a floating register output has a meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_stuck` | not measured |
-| `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_float_out_stuck` | not measured |
+| `asm-items-abi` | C/Asm | AsmItemsOK: a register output of any scalar type has a meaning | VerifiedCC/C/SemTestsAsm `asm_bits_out_refused` | not measured |
+| `asm-out-float` | C/Asm | asmOutType: a float register output has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_out_ok` | not measured |
+| `asm-abi-float` | C/Asm | asmAbiType: a floating register input has no meaning | VerifiedCC/C/SemTestsAsm `asm_float_in_ok` | not measured |
+| `asm-enter-itemsok` | C/Step | Step.asmEnter: a block whose operands have no meaning starts | VerifiedCC/C/SemTestsAsm `asm_bits_out_stuck` | not measured |
 | `asm-disjoint-bytes` | C/Asm | AsmDisjoint: outputs at different offsets never overlap, whatever their widths | VerifiedCC/C/SemTestsAsm `asm_disjoint_widths` | not measured |
 | `asm-next-conflict` | C/Step | Step.asmNext: the next operand starts after a conflict | VerifiedCC/C/SemTestsAsm `asm_conflict_no_next` | not measured |
 | `asm-mem-expose` | C/Asm | AsmArgs.inMem: a memory input's object is revealed, not exposed | VerifiedCC/C/SemTestsAsm `asm_mem_in_enter` | not measured |

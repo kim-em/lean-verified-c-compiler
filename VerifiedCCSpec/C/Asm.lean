@@ -212,38 +212,44 @@ is that the object holds the output after the block. -/
 def AsmItem.regOut (T : Target) (it : AsmItem) : Bool := it.output && it.reg && (scalarSize T it.ty.ty).isSome
 
 /-- A type whose values cross to and from a block in a register as ABI
-values (`ToAbi`, `OfAbi`): an integer or a pointer. -/
-def asmAbiType : CType → Bool
+values (`ToAbi`, `OfAbi`): an integer, a pointer, or a floating type with
+an ABI format (`float`, `double`: an SSE value, `abiFmt`; not `long
+double`). -/
+def asmAbiType (T : Target) : CType → Bool
   | .int _ | .pointer _ => true
+  | .float k => (abiFmt T k).isSome
   | _ => false
 
 /-- A type of a register output, whose value the block gives back as an
 ABI value (`OfAbi`): an integer type other than GCC's exact-width
 `bits` types (the type of a value of a wide bit-field, `__typeof__((0,
-s.a))`), which `OfAbi` does not read, or a pointer type. -/
-def asmOutType : CType → Bool
+s.a))`), which `OfAbi` does not read, a pointer type, or `float` or
+`double`. -/
+def asmOutType (T : Target) : CType → Bool
   | .int k => !k.isBits
   | .pointer _ => true
+  | .float k => (abiFmt T k).isSome
   | _ => false
 
 /-- The operands can be given a meaning: a register output is of a
-non-volatile integer type other than a `bits` one, or pointer type, with
-an access (`asmOutType`), a register or
-immediate input (an rvalue) is of an integer or pointer type, and a
+non-volatile integer type other than a `bits` one, pointer type, or
+`float` or `double`, with an access (`asmOutType`), a register or
+immediate input (an rvalue) is of one of these types or a `bits` one
+(`asmAbiType`), and a
 memory operand (a memory output, or an input that is an lvalue) is of a
 type with a size and alignment. A block with another operand is outside
 the semantics (it is stuck, a documented refusal): a register output of
 a volatile object would be a volatile store made by the block's end; a
-floating, complex, enumerated or atomic register operand has no ABI
-value in the semantics yet; a memory operand of an incomplete type
+register operand of another type has no ABI value in the semantics
+yet; a memory operand of an incomplete type
 has no extent the block may access; and one of size 0 (a GNU
 zero-length array) would be one past an object as readily as an object
 (`Mem.Resolve` accepts an offset at the end of a block for no bytes),
 so it is refused until it is modelled. -/
 def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
   ∀ it ∈ items,
-    (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmOutType it.ty.ty = true) ∧
-    ((it.output = false ∧ ∃ v fp, it.res = .val v fp) → asmAbiType it.ty.ty = true) ∧
+    (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmOutType T it.ty.ty = true) ∧
+    ((it.output = false ∧ ∃ v fp, it.res = .val v fp) → asmAbiType T it.ty.ty = true) ∧
     ((it.regOut T = false ∧ (it.output = true ∨ ∃ p fp, it.res = .loc p fp)) →
       (∃ n, objSize T cs it.ty.ty = some n ∧ 0 < n) ∧ (objAlign T cs it.ty.ty).isSome)
 

@@ -804,37 +804,47 @@ theorem asm_disjoint_widths :
 def fltInfo : AsmInfo := mkInfo #[{ mode := .write, constraint := { places := [.reg .x] } }] #[]
 def fltTy : QualType := .mk (.float .float) {} none
 
-/-- **A floating register operand is refused**: `"=x"` on a `float`,
-which the frontend accepts, has no ABI value in the semantics yet, so
-the block neither starts nor is undefined. -/
-theorem asm_float_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
-    (s' : State) :
-    ¬ Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp fltInfo #[lv fltTy] #[] [none] 0) k a stk mem) l s' := by
+/-- **A `float` register output** (`"=x"`, which the frontend accepts)
+crosses as its bit pattern, an SSE value (`AbiVal.sse`): the block
+starts with `f`, and its end stores the 32 bits it gives back. -/
+theorem asm_float_out_ok (log : List Event) (k : Cont) (a : Act) (bits : BitVec 32) :
+    (∃ m', Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp fltInfo #[lv fltTy] #[] [none] 0) k a [] mem)
+      (some (.asm fltInfo [none])) (.wait [.asm fltInfo [none] [] [] [(.blk 0 0, fltTy)] k a] m')) ∧
+    ∃ m', Step L .any log (.wait [.asm fltInfo [none] [] [] [(.blk 0 0, fltTy)] k a] mem)
+      (some (.asmRet [.sse 32 bits] [] none)) (.stmt .null k a [] m') :=
+  ⟨⟨_, .asmEnter (rs := [.loc (.blk 0 0) []]) (xs := [[]]) rfl rfl
+      (fun it hit => by
+        simp [asmItems, fltInfo, mkInfo] at hit; subst hit
+        exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun ⟨h, _⟩ => absurd h (by decide), fun ⟨h, _⟩ => absurd h (by decide)⟩)
+      .refl (mem_placed _ _)
+      (.outW (b := 0) (off := 0) rfl rfl rfl rfl rfl resolveX .nil)
+      (nc_reads (by simp [asmFootprints, asmItems, fltInfo, mkInfo, RExpr.touched])) (disj_single _)
+      (share_none (by simp [asmMemory, fltInfo, mkInfo])) trivial⟩,
+    ⟨_, .asmRet trivial .nil (.cons (OfAbi.f32 rfl) .nil) (.cons rfl (.mk resolveX rfl rfl rfl) .nil)⟩⟩
+
+/-- `asm ("" :: "x"(d))` for a `double d`. -/
+def dblInInfo : AsmInfo := mkInfo #[] #[{ constraint := { places := [.reg .x] } }]
+def dblTy : QualType := .mk (.float .double) {} none
+
+/-- **A `double` register input** is received as its bit pattern, an SSE
+value. -/
+theorem asm_float_in_ok (log : List Event) (k : Cont) (a : Act) (bits : BitVec 64) :
+    ∃ m', Step L .any log (.expr (.val (.f64 bits) []) (.asmOp dblInInfo #[] #[rv dblTy] [none] 0) k a [] mem)
+      (some (.asm dblInInfo [some (.sse 64 bits)])) (.wait [.asm dblInInfo [some (.sse 64 bits)] [] [] [] k a] m') :=
+  ⟨_, .asmEnter (rs := [.val (.f64 bits) []]) (xs := [[]]) (ws := []) rfl rfl
+    (fun it hit => by
+      simp [asmItems, dblInInfo, mkInfo] at hit; subst hit
+      exact ⟨fun h => by simp [AsmItem.regOut] at h, fun _ => rfl, fun ⟨_, h⟩ => by simp at h⟩)
+    .refl (mem_placed _ _) (.inVal rfl rfl (.f64 rfl) .nil)
+    (nc_reads (by simp [asmFootprints, asmItems, dblInInfo, mkInfo, RExpr.touched])) disj_nil
+    (share_none (by simp [asmMemory, dblInInfo, mkInfo])) trivial⟩
+
+/-- **A `long double` register input is refused**: it has no ABI format
+(`abiFmt`), so the block has no meaning (stuck). -/
+theorem asm_ldouble_in_refused :
+    ¬ AsmItemsOK T #[] (asmItems dblInInfo #[] #[rv (.mk (.float .longDouble) {} none)] [.val (.int 0) []]) := by
   intro h
-  have hbad : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
-      ¬ AsmItemsOK T #[] (asmItems fltInfo #[lv fltTy] #[] rs) := by
-    intro rs hh hok
-    rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh
-    subst hh
-    have := (hok _ (List.mem_singleton_self _)).1 (by decide)
-    exact absurd this.2.2 (by decide)
-  cases h with
-  | exprStep _ hp hr => cases hp; cases hr
-  | exprUB hp hr => cases hp; cases hr
-  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
-  | exprConflictUB hp => cases hp
-  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
-  | trap _ hp => cases hp
-  | vol _ hp hr => cases hp; cases hr
-  | volUB hp hr => cases hp; cases hr
-  | volRMW _ hp hv _ => cases hp; cases hv
-  | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
-  | volRMWUB _ hp hr => cases hp; cases hr
-  | callUB hp => cases hp
-  | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
-  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
-  | asmEnter _ hrs hok => exact hbad hrs hok
-  | asmUB _ hrs hok => exact hbad hrs hok
+  exact absurd ((h _ (List.mem_singleton_self _)).2.1 ⟨rfl, _, _, rfl⟩) (by decide)
 
 /-- **A read that disagrees with memory is impossible, not a
 violation**: a block that reads 9 from `y` (which holds 5), then writes
@@ -1399,6 +1409,38 @@ theorem asm_bits_out_refused : ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy
   intro h
   have := (h _ (List.mem_singleton_self _)).1 (by decide)
   exact absurd this.2.2 (by decide)
+
+/-- **So a block with a `bits` register output is stuck**: it neither
+starts nor is undefined (`Step.asmEnter` and `Step.asmUB` ask
+`AsmItemsOK`). -/
+theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
+    (s' : State) :
+    ¬ Step L .any log (.expr (.loc (.blk 0 0) []) (.asmOp outInfo #[lv bitsTy] #[] [none] 0) k a stk mem) l s' := by
+  intro h
+  have hbad : ∀ {rs : List RExpr}, [none].set 0 (some (RExpr.loc (.blk 0 0) [])) = rs.map some →
+      ¬ AsmItemsOK T #[] (asmItems outInfo #[lv bitsTy] #[] rs) := by
+    intro rs hh hok
+    rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh
+    subst hh
+    have := (hok _ (List.mem_singleton_self _)).1 (by decide)
+    exact absurd this.2.2 (by decide)
+  cases h with
+  | exprStep _ hp hr => cases hp; cases hr
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr; simp [RedInSlice] at *
+  | exprConflictUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | trap _ hp => cases hp
+  | vol _ hp hr => cases hp; cases hr
+  | volUB hp hr => cases hp; cases hr
+  | volRMW _ hp hv _ => cases hp; cases hv
+  | volRMWReadConflictUB _ hp hv _ => cases hp; cases hv
+  | volRMWUB _ hp hr => cases hp; cases hr
+  | callUB hp => cases hp
+  | asmNext _ _ hj => have := List.mem_of_getElem? hj; simp [List.set] at this
+  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
+  | asmEnter _ hrs hok => exact hbad hrs hok
+  | asmUB _ hrs hok => exact hbad hrs hok
 
 /-- A block whose contract allows no response at all. -/
 def silentSpec : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ _ => False } }

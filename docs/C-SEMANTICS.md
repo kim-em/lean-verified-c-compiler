@@ -2291,8 +2291,9 @@ by template operand number.
     the frontend's latitude, as the whole-operand order does above: fewer
     executions, each one GCC's;
 * for a register or immediate *input* (an rvalue), its value, as an ABI value
-  (`ToAbi`: an integer's bits, or a pointer's address, which exposes
-  its block as at an external call, TS 6010);
+  (`ToAbi`: an integer's bits, a `float`'s or `double`'s bit pattern as
+  an SSE value, or a pointer's address, which exposes its block as at an
+  external call, TS 6010);
 * for a *memory operand* (a memory output, which includes an output of
   aggregate type, or a memory input), the address of its object. The
   object must be live and aligned, and writable for an output.
@@ -2364,11 +2365,13 @@ These kinds of block are refused, that is, stuck rather than undefined
 * a register output of a volatile type: its store after the block would
   be a volatile access that the block's events do not describe;
 * a register operand (a register output, or an rvalue input) of a type
-  other than an integer or pointer type: floating (`"x"` on a `float`,
-  which the frontend accepts), complex, enumerated or atomic. Such a
-  value has no ABI value in the semantics yet (`ToAbi`, `OfAbi`), and a
-  floating operand would need its bit pattern (TODO with the floating
-  ABI; `asm_float_out_stuck`). A register output of one of GCC's
+  other than an integer, pointer, `float` or `double` type: complex,
+  enumerated or atomic. Such a value has no ABI value in the semantics
+  yet (`ToAbi`, `OfAbi`). A `float` or `double` operand (`"x"`, which
+  the frontend accepts) crosses as its bit pattern, an SSE value
+  (`AbiVal.sse`, as for an external call's argument;
+  `asm_float_out_ok`, `asm_float_in_ok`); a `long double` one has no ABI
+  format (`abiFmt`) and is refused. A register output of one of GCC's
   exact-width `bits` types (the type of a wide bit-field's value,
   `__typeof__((0, s.a))` for a 40-bit field `a`) is refused too
   (`asmOutType`, `asm_bits_out_refused`): `OfAbi` reads no `bits` type,
