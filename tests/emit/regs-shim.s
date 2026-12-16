@@ -13,6 +13,13 @@
 # r12 to r15, every one of which regsSix uses), storing them in out[0..5].
 #
 #   long regs_call6(long x, long *out);
+#
+# regs_cb is a foreign callee of regsViaCb (compiled code holding a value
+# in rbx across the call): it puts its own value in rbx, calls back into
+# regsInner(x), and returns that result, or -1 if its rbx value did not
+# survive the callback; it restores the caller's rbx before returning.
+#
+#   long regs_cb(long x);
 	.text
 	.globl	regs_call
 	.type	regs_call, @function
@@ -68,4 +75,18 @@ regs_call6:
 	popq	%rbx
 	ret
 	.size	regs_call6, .-regs_call6
+	.globl	regs_cb
+	.type	regs_cb, @function
+regs_cb:
+	pushq	%rbx
+	movabsq	$0x5eed00005eed0021, %rbx
+	call	regsInner
+	movabsq	$0x5eed00005eed0021, %rcx
+	cmpq	%rcx, %rbx
+	je	1f
+	movq	$-1, %rax
+1:
+	popq	%rbx
+	ret
+	.size	regs_cb, .-regs_cb
 	.section	.note.GNU-stack,"",@progbits

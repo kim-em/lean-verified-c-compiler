@@ -5,3 +5,6 @@ inner(5) = 16
 six(5) = 51, sentinels kept
 six(-7) = -21, sentinels kept
 six(100000) = 600021, sentinels kept
+viaCb(5) = 1021
+viaCb(-7) = 973
+viaCb(100000) = 401001

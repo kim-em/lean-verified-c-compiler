@@ -526,8 +526,12 @@ the target of its simulation).
 * **Statements.** `Emit.correct` (`EmitCorrectStatement`,
   Proof/Emit/Correct.lean; proved, `emitCorrect` in Proof/Emit/Gaps.lean):
   for every assignment `al` valid for each function of the units, if
-  `emit` succeeds on every unit (`Mx.Ok`), the objects, placed at their
-  bases, link with foreign components into `L`, `Open.LinkLoaded L st F
+  `emit` succeeds on every unit (giving `objs`), every unit is `Mx.Ok`
+  (a separate premise: emission's success does not imply it), there is
+  one option per unit, one base list per object and one base per section
+  of each object (a link alone does not ensure this: `Obj.component`
+  drops a section with no base), the foreign components are foreign,
+  the placed objects link with them into `L`, `Open.LinkLoaded L st F
   s₀`, and the interface matches the units (`IfaceMx`), then
   `Refines (Open.lts (Open.image L st F)) (Open.init s₀) (Mx.lts ms FL)
   (Mx.init FL (flatOf s₀))` with `FL := Emit.layout L objs st`; the

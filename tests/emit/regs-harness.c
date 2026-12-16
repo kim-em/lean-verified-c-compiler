@@ -8,11 +8,14 @@
    (regs-shim.s), which puts sentinels in rbx, r12 and r13; they must
    hold them again after the return (System V: callee-saved).
    regsSix(x) = 6x + 21 holds x + 1 ... x + 6 in all six allocatable
-   registers; regs_call6 puts sentinels in all six and returns them. */
+   registers; regs_call6 puts sentinels in all six and returns them.
+   regsViaCb(a) = (a + 1000) + inner(a) keeps a + 1000 in rbx across the
+   foreign regs_cb, which uses rbx itself and calls back into regsInner. */
 #include <stdio.h>
 long regs_call(long x, long *out);
 long regsInner(long);
 long regs_call6(long x, long *out);
+long regsViaCb(long);
 int main(void) {
   static const long sentinel[3] = {0x5eed00005eed0001L, 0x5eed00005eed0002L, 0x5eed00005eed0003L};
   long xs[3] = {5, -7, 100000};
@@ -31,5 +34,7 @@ int main(void) {
       kept = kept && out[k] == (long)(0x5eed00005eed0011UL + (unsigned long)k);
     printf("six(%ld) = %ld, sentinels %s\n", xs[i], r, kept ? "kept" : "LOST");
   }
+  for (int i = 0; i < 3; i++)
+    printf("viaCb(%ld) = %ld\n", xs[i], regsViaCb(xs[i]));
   return 0;
 }
