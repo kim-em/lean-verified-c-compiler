@@ -210,8 +210,8 @@ theorem fitsRegs_int (ws : List Nat) (r : Option Nat) :
       ws.length ≤ 6 ∧ ∀ w ∈ ws ++ r.toList, w ≤ 64 := by
   have hr : ((r.map AbiSlot.int).toList) = r.toList.map .int := by cases r <;> rfl
   simp only [AbiSig.fitsRegs, sum_gprs_int, sum_xmms_int, hr, ← List.map_append, List.all_map,
-    Bool.and_eq_true, decide_eq_true_eq, Nat.zero_le, and_true, List.all_eq_true, Function.comp_def]
-  rfl
+    Bool.and_eq_true, decide_eq_true_eq, Nat.zero_le, and_true, List.all_eq_true, Function.comp_def,
+    AbiSlot.ok]
 
 /-- A signature of INTEGER arguments that fits the registers has at most
 six of them. -/

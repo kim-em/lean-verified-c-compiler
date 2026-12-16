@@ -165,15 +165,22 @@ structure AbiSig where
   ret : Option AbiSlot
   deriving DecidableEq, Repr
 
+/-- A slot of the slice: an INTEGER one of at most 64 bits (one
+eightbyte), an SSE one of 32 or 64 bits (a binary32 or binary64 value;
+psABI §3.2.3, docs/design/FLOATS.md, section 8). -/
+def AbiSlot.ok : AbiSlot → Bool
+  | .int w => w ≤ 64
+  | .sse w => w == 32 || w == 64
+
 /-- **The signature fits the registers**, counted per class: at most six
 INTEGER arguments and at most eight SSE ones, and every argument and the
-result of at most 64 bits (one eightbyte). The boundary rules
+result a slot of the slice (`AbiSlot.ok`). The boundary rules
 (`Step.extCall`, `Step.callIn`), the interface (`extOf`) and the loader
 assumption (`Boundary.arity`, `Boundary.entryArity`) all use this one
 predicate. -/
 def AbiSig.fitsRegs (sig : AbiSig) : Bool :=
   (sig.args.map (·.gprs)).sum ≤ 6 && (sig.args.map (·.xmms)).sum ≤ 8 &&
-    (sig.args ++ sig.ret.toList).all (·.width ≤ 64)
+    (sig.args ++ sig.ret.toList).all (·.ok)
 
 /-- A function of our units the environment may call: the label of its
 entry in the linked program, the C name of the function, and its
@@ -856,9 +863,12 @@ def localLabel (tag name : String) : Label := tag ++ "." ++ name
 ABI, PR 2): an integer or a pointer is INTEGER, of its ABI width
 (`C.abiWidth`); a `float` or a `double` is SSE, of its format's width
 (`C.fltFmt`: 32 or 64 bits, psABI §3.2.3); anything else (`long double`,
-of class X87, aggregates) is outside the slice. -/
+of class X87, aggregates) is outside the slice, a `long double` even on
+a target where it has the format of a `double` (a distinct type, C17
+6.2.5p10, which the slice excludes). -/
 def abiSlot (T : CFrontend.Target) (t : CFrontend.Ast.CType) : Option AbiSlot :=
   match t with
+  | .float .longDouble => none
   | .float k => (C.fltFmt T k).map fun f => .sse (8 * f.bytes)
   | t => (C.abiWidth T t).map .int
 

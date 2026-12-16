@@ -27,7 +27,7 @@ target*).
   from the `%xmm` registers, and the environment returns or calls in with
   any values in them (all caller-saved);
 * `fitsRegs_counts`: the register bound is per class (six INTEGER, eight
-  SSE, each of at most 64 bits), not on the total;
+  SSE, each a slot of the slice, `AbiSlot.ok`), not on the total;
 * `extCall_needs_fit`, `callIn_needs_fit`: a call out, or a call in, with
   nine SSE arguments has no step;
 * `abiSlot_types`: `float` and `double` are SSE slots of 32 and 64 bits,
@@ -46,6 +46,11 @@ target*).
   the SSE slot in its frame;
 * `iface_knr_float`: an old-style `float` parameter's entry slot is the
   promoted `double`'s;
+* `fitsRegs_sse_widths`: an SSE slot is of 32 or 64 bits;
+* `abiSlot_ldouble_ldbl64`: a `long double` has no slot even where it is
+  binary64;
+* `iface_float`: `float` arguments and results keep `sse 32` slots
+  through the interface;
 * `iface_variadic`: the interface neither intercepts a used variadic
   declaration nor lists a variadic definition as an entry (their `%al`
   count and the arguments past the fixed ones are not modelled).
@@ -200,6 +205,14 @@ theorem fitsRegs_counts :
     (AbiSig.mk [] (some (.int 128))).fitsRegs = false := by
   decide
 
+/-- An SSE slot is binary32 or binary64: one of 48 bits fits no
+signature, as an argument or a result (`AbiSlot.ok`). -/
+theorem fitsRegs_sse_widths :
+    (AbiSig.mk [.sse 32, .sse 64] (some (.sse 32))).fitsRegs = true ∧
+    (AbiSig.mk [.sse 48] none).fitsRegs = false ∧ (AbiSig.mk [] (some (.sse 48))).fitsRegs = false ∧
+    (AbiSig.mk [.sse 16] none).fitsRegs = false := by
+  decide
+
 theorem extCall_needs_fit (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) (g : Label)
     (hg : I.ext g = some ⟨List.replicate 9 (.sse 64), none⟩) (args : List AbiVal) (t : OState) :
     ¬ Open.Step I (.run s ctl h) (some (.extCall g args)) t := by
@@ -221,6 +234,13 @@ theorem callIn_needs_fit (I : Image) (s : MachineState) (ctl : List Ctl) (h : He
 /-! ### Slots of C types -/
 
 open CFrontend CFrontend.Ast
+
+/-- A `long double` has no slot even where it has the format of a
+`double` (a distinct type, outside the slice). -/
+theorem abiSlot_ldouble_ldbl64 :
+    C.fltFmt Target.x86_64_linux_ldbl64 .longDouble = some .f64 ∧
+      abiSlot Target.x86_64_linux_ldbl64 (.float .longDouble) = none := by
+  decide
 
 theorem abiSlot_types :
     abiSlot Target.x86_64_linux (.float .float) = some (.sse 32) ∧
@@ -286,6 +306,26 @@ theorem iface_entries_fit :
   decide +kernel
 
 def fltTy : QualType := .mk (.float .float) {} none
+
+def fltParam (x : String) : Param := ⟨{ name := x, type := fltTy, align := 4, loc := default }, fltTy, false⟩
+
+/-- A unit declares `float ext(float)` and defines `float ff(float)`
+and `static int cmp(int, int)`, which refers to `ext`. -/
+def f32Units : C.Linked :=
+  { target := Target.x86_64_linux,
+    units := [OpenTests.prog #[{ OpenTests.fd "ext" .external .none none with type := .mk fltTy [fltTy] false true },
+      { OpenTests.fd "ff" .external .external (some { params := #[fltParam "x"], locals := #[], body := .ret none })
+        with type := .mk fltTy [fltTy] false true },
+      OpenTests.fd "cmp" .internal .internal (some { OpenTests.body2 with
+        body := .ret (some (.mk (.var (.global "ext")) OpenTests.intTy .lvalue default)) })]] }
+
+/-- `float` arguments and results keep binary32 slots through the
+interface, for an import and an entry. -/
+theorem iface_float :
+    (ifaceOf f32Units ["t0"]).ext = [("ext", ⟨[.sse 32], some (.sse 32)⟩)] ∧
+      (ifaceOf f32Units ["t0"]).entries =
+        [⟨"ff", "ff", ⟨[.sse 32], some (.sse 32)⟩⟩, ⟨"t0.cmp", "cmp", ⟨[.int 32, .int 32], some (.int 32)⟩⟩] := by
+  decide +kernel
 
 /-- An old-style definition `int kf(x) float x; { ... }`: its parameter is
 declared `float`, and passed promoted, as a `double` (C17 6.5.2.2p6). -/

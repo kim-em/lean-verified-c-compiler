@@ -901,7 +901,8 @@ whatever their order in the parameter list (`argValsIn`). So
 a target that passes a `float` where the source passes an `int` of the
 same width has a different trace. Every boundary rule asks the signature
 to fit the registers (`AbiSig.fitsRegs`: at most six INTEGER and eight
-SSE arguments, each argument and the result of at most 64 bits). Stack
+SSE arguments, each argument and the result an INTEGER slot of at most
+64 bits or an SSE slot of 32 or 64 bits, `AbiSlot.ok`). Stack
 arguments, aggregates, `_Complex`, `__int128` and `long double` (class
 X87) are outside the slice, and so are variadic and unprototyped calls,
 which would need `%al`. Every `%xmm` register is caller-saved
@@ -916,7 +917,9 @@ moves to the classifier with the compiler's floating calls
 (docs/design/FLOATS.md, section 8).
 
 No successful step of the C semantics produces an `AbiVal.sse` yet (an
-environment event the units reject, `Step.envBad`, may carry one), so
+environment event the units reject, `Step.envBad`, may carry one, as may
+the event recorded before the undefined behaviour of a callback
+`Step.callInFltUB` rejects, whose floating arguments are not decoded), so
 the C semantics has no call event with a floating argument or result yet
 (`C.abiWidth` is `none` for a floating type; docs/C-SEMANTICS.md,
 *Floating point*). The intake refuses floating point, so no compiled
@@ -1050,7 +1053,8 @@ program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: every foreign
 function in `ext` has an address, holding no instruction, in foreign
 code, and no other such function's; every signature fits the argument
 registers (`AbiSig.fitsRegs`: at most six INTEGER and eight SSE
-arguments, of at most 64 bits each, and a result of at most 64 bits); every entry's
+arguments, each argument and the result an INTEGER slot of at most 64
+bits or an SSE slot of 32 or 64 bits, `AbiSlot.ok`); every entry's
 label is at an address whose directives may be fetched; the foreign
 code lies inside the code range; and the guard below the stack is at
 least `guardMin` (4096) bytes, a page, the stride of the compiled code's

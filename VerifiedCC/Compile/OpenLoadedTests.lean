@@ -535,4 +535,66 @@ theorem tc_call_out :
   refine ⟨_, Star.step (L := Open.lts TI) h1 (Star.step (L := Open.lts TI) h2 (Star.step (L := Open.lts TI) h3
     (Star.step (L := Open.lts TI) h4 (Star.step (L := Open.lts TI) h5 (Star.refl (L := Open.lts TI) _))))), trivial⟩
 
+/-! ### Both register banks full (Codex's fourth review of PR #151)
+
+The same linked program, with the import `g` and the entry `f` of
+fourteen arguments, six INTEGER and eight SSE, and a `double` result:
+the loader assumption is satisfiable for them (a cap on the total number
+of arguments in `Boundary.arity` or `Boundary.entryArity` would make it
+impossible). -/
+
+/-- Six `long` and eight `double` arguments, a `double` result. -/
+def fullSig : Open.AbiSig := ⟨List.replicate 6 (.int 64) ++ List.replicate 8 (.sse 64), some (.sse 64)⟩
+
+def fullF : Open.Iface := { ext := [("g", fullSig)], entries := [⟨"f", "f", fullSig⟩] }
+
+abbrev FI : Open.Image := Open.image tcL ldSt fullF
+
+theorem fi_ext {g : Label} {sig : Open.AbiSig} (h : FI.ext g = some sig) : g = "g" ∧ sig = fullSig := by
+  change [("g", fullSig)].lookup g = some sig at h
+  simp only [List.lookup_cons, List.lookup_nil] at h
+  by_cases e : g = "g"
+  · subst e; simp at h; exact ⟨rfl, h.symm⟩
+  · have : (g == "g") = false := by simpa using e
+    rw [this] at h; cases h
+
+theorem fi_foreignCode : FI.foreignCode = [(0x401010, 0x401020)] := by decide +kernel
+
+theorem full_loaded : Open.LinkLoaded tcL ldSt fullF idState where
+  link := tc_link_loaded
+  boundary :=
+    { extAddr := fun g sig h => by
+        obtain ⟨rfl, -⟩ := fi_ext h
+        exact ⟨_, (tc_addr "g").trans tc_addrs.2.1⟩
+      extStub := fun g sig pc h hpc d hd i => by
+        obtain ⟨rfl, -⟩ := fi_ext h
+        rw [show FI.base.addr "g" = tcL.addr "g" from tc_addr "g", tc_addrs.2.1] at hpc
+        cases hpc
+        exact tc_stub d hd i
+      extForeign := fun g sig pc h hpc => by
+        obtain ⟨rfl, -⟩ := fi_ext h
+        rw [show FI.base.addr "g" = tcL.addr "g" from tc_addr "g", tc_addrs.2.1] at hpc
+        cases hpc
+        rw [fi_foreignCode]; unfold Open.InRanges; decide
+      extInj := fun g g' sig sig' pc h h' _ _ => by rw [(fi_ext h).1, (fi_ext h').1]
+      arity := fun g sig h => by obtain ⟨-, rfl⟩ := fi_ext h; decide
+      entryArity := fun e he => by
+        simp only [Open.image, fullF, List.mem_cons, List.not_mem_nil, or_false] at he
+        subst he; decide
+      entryFetch := fun e he => by
+        simp only [Open.image, fullF, List.mem_cons, List.not_mem_nil, or_false] at he
+        subst he
+        exact ⟨_, (tc_addr "f").trans tc_addrs.1, tc_fetch⟩
+      foreignInCode := fun r hr => by
+        rw [fi_foreignCode] at hr
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+        subst hr
+        rw [show FI.base.codeLo = tcI.codeLo from rfl, show FI.base.codeHi = tcI.codeHi from rfl, tc_code.1,
+          tc_code.2.1]
+        decide
+      guard := by decide }
+  objsFit := by decide +kernel
+  volsFit := rfl
+  declsFit := by decide +kernel
+
 end VerifiedCC.Compile.OpenLoadedTests

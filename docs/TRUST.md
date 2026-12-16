@@ -535,7 +535,9 @@ its boundary assumes of the other code in the process:
   slice's next PR), no successful call, return or call in of the C
   semantics has an `AbiVal.sse`, so no such event with a floating
   argument or result is in a source trace; an environment event the
-  units reject (`Step.envBad`) may carry one.
+  units reject (`Step.envBad`) may carry one, and so may the event of a
+  callback that `Step.callInFltUB` makes undefined (it does not decode
+  the floating arguments, `ArgsReadable`).
 - **Calls in** only at the entry of one of our functions (`entries`), with
   the stack as above, and a return address in foreign code
   (`ForeignRet`), which may differ for every call in: a callback returns
@@ -643,7 +645,8 @@ its boundary assumes of the other code in the process:
   interface intercepts a declared foreign function only if a unit that
   declares it uses it (`C.usedSyms`) and its signature fits the argument
   registers (`AbiSig.fitsRegs`: at most six INTEGER and eight SSE
-  parameters, each of at most 64 bits; the floats slice, the ABI),
+  parameters, each an INTEGER slot of at most 64 bits or an SSE slot of
+  32 or 64 bits, `AbiSlot.ok`; the floats slice, the ABI),
   so the loader assumption on intercepted functions (`Boundary.arity`)
   asks nothing of an unused header declaration (it would otherwise make
   the main theorems vacuous for any unit including one with seven
