@@ -56,7 +56,10 @@ representation:
   statements (`Cont.seekIn`), not by the function body's `seek`
   (`frontend_stmt_expr_label_inside`), and a jump into a statement
   expression, by `goto` or `switch`, is refused
-  (`frontend_stmt_expr_jump_into`).
+  (`frontend_stmt_expr_jump_into`);
+* the frontend folds `sizeof` of a statement expression with a labelled
+  final expression to `void`'s size, 1, where GCC gives 4
+  (`frontend_stmt_expr_labelled_sizeof`).
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -428,6 +431,30 @@ theorem frontend_lit_range_temp : True := by
           | _ => throwError m!"{steps.size} steps, not a store assigning the temporary and one more"
         | ls => throwError m!"{ls.length} literals"
       | _ => throwError "no function f"
+  trivial
+
+/-- The integer constant an expression folds to (under conversions):
+an integer constant, or a folded `sizeof`. -/
+partial def constOf : Ast.Expr → Option Int
+  | .mk (.intConst v) _ _ _ => some v
+  | .mk (.sizeofType _ v) _ _ _ => some v
+  | .mk (.conv _ e _ _) _ _ _ => constOf e
+  | _ => none
+
+/-- The frontend limitation of a labelled final expression is silent
+under `sizeof`: `sizeof(({ goto L; L: 42; }))` is folded by the frontend
+to `1` (GNU's size of `void`, the type it gives that statement
+expression), with no `stmtExpr` node left for the intake to refuse,
+while GCC gives `sizeof (int)`, 4 (docs/C-SEMANTICS.md, *Frontend
+limitation*). -/
+theorem frontend_stmt_expr_labelled_sizeof : True := by
+  run_tac do
+    match bodyOf "int f(void) { return sizeof(({ goto L; L: 42; })); }" with
+    | .error e => throwError m!"{e}"
+    | .ok (.block _ ss) => match ss.toList with
+      | [.ret (some e)] => unless constOf e == some 1 do throwError "the sizeof is not folded to 1"
+      | _ => throwError "not one return"
+    | .ok _ => throwError "no block"
   trivial
 
 end VerifiedCC.C.SemTestsCompLitFrontend

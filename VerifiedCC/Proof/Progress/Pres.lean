@@ -84,16 +84,6 @@ theorem def_retNotFlt (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl}
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, hft⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   exact funType_notFlt hft
 
-/-- No function of the units has a floating parameter. -/
-theorem units_paramsNotFlt (hU : Units L) : ParamsNotFlt L := by
-  intro u sym d body hdef q hq
-  obtain ⟨P, hP⟩ := funDefIn_unit hdef
-  have hPm : P ∈ L.units := List.mem_of_getElem? hP
-  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  have h := (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
-  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-  exact slice_notFlt (h.1.1.1.1.1.1.1.2 q hq)
-
 /-- The activation of a state runs a function of the units, which
 returns no floating value. -/
 theorem act_retNotFlt (hU : Units L) {a : Act} {m : Mem} (h : ActOK L a m) : isFltTy a.fn.type.ret.ty = false :=

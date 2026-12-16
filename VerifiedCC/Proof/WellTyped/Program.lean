@@ -151,7 +151,7 @@ theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
   · rename_i heq
     cases heq
     split at hco
-    · cases hco; simp [QualType.ty, C.objSize, C.elemSize, hsz, hpos]
+    · cases hco; simp [QualType.ty, C.objSize, hsz, hpos]
     · cases hco
   · rename_i heq
     cases heq
@@ -159,7 +159,7 @@ theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
     · rename_i hcnd
       cases hco
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hcnd
-      simp [QualType.ty, C.objSize, C.elemSize, hsz, Nat.mul_pos hcnd.2 hpos]
+      simp [QualType.ty, C.objSize, hsz, Nat.mul_pos hcnd.2 hpos]
     · cases hco
   · cases hco
 

@@ -18,6 +18,8 @@ import VerifiedCC.Bridge.Start
 import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.Proof.Linearise.Fresh
 import VerifiedCC.Proof.Select.Correct
+import VerifiedCC.Proof.Alloc.Correct
+import VerifiedCC.Proof.Alloc.Keep
 import VerifiedCC.Proof.Lower.LinChecks
 
 /-!
@@ -25,10 +27,12 @@ import VerifiedCC.Proof.Lower.LinChecks
 
 docs/design/COMPILER-ARCH.md, section 4, *How they compose*. With `lcs`
 the lowered units, `gs = lcs.map linearise`, `ms = gs.map select`, the
-objects `objs` and the layout `FL` emission gives the linked image:
+allocated units `as = ms.map Regalloc.unit`, the objects `objs` and the
+layout `FL` emission gives the linked image:
 
 ```
-Open.lts (image L st F)  ⊑  Mx.lts ms FL         Emit.correct      (lane E)
+Open.lts (image L st F)  ⊑  Mx.lts as FL         Emit.correct      (lane E)
+Mx.lts as FL             ⊑  Mx.lts ms FL         Alloc.correct
 Mx.lts ms FL             ⊑  Cfg.flatLTS gs FL    Select.correct    (lane D)
 Cfg.flatLTS gs FL        ⊑  Cfg.lts gs E         Bridge.correct    (lane C), FL.WF from layout_wf,
                                                  InitRel and m₀ from Bridge.init
@@ -54,8 +58,10 @@ bridge's premises (`Bridge.Correct`, lane C) are `Bridge.ProgOk`
 Selection's premises (`Select.correct`, lane D2) are `Cfg.Ok` of each
 linearised unit (`Linearise.ok`), `ShapeExtra` (`shapeExtra_of_pipeline`),
 `FL.WF` and the stack mapped in the initial flat memory
-(`InitRel.stackMapped`); emission's (lane E, `Proof.Emit.emitCorrect`)
-are `Mx.Ok` of each selected unit (`Select.ok_of_cfgOk`) and the
+(`InitRel.stackMapped`); the allocator's (`Proof.Alloc.correct`) are
+none; emission's (lane E, `Proof.Emit.emitCorrect`)
+are `Mx.Ok` of each allocated unit (`Select.ok_of_cfgOk`, kept by
+allocation, `Alloc.unit_ok`) and the
 interface (`iface_lower`).
 
 The intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`, `Cfg.flatLTS`,
@@ -80,11 +86,11 @@ open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR
 
 /-- The units `units` lower to `lcs`, pass the checks after lowering
 (`Typed`, `Scoped`, `Lc.Ok`) and after linearisation (`ShapeExtra`,
-`progExtra`), and emission of the selected linearisations gives `objs`:
+`progExtra`), and emission of the allocated selected linearisations gives `objs`:
 what `compileUnit` does, pass by pass. -/
 def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : List X64.Obj) : Prop :=
   units.mapM (fun u => lower u.2) = .ok lcs ∧
-    (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.select (linearise p.2)) X64.spillAll) = .ok objs ∧
+    (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.Regalloc.unit (X64.select (linearise p.2))) X64.spillAll) = .ok objs ∧
     units.length = lcs.length ∧
     (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) ∧ (∀ U ∈ lcs, Lc.Ok U) ∧
     ∀ U ∈ lcs, X64.Select.ShapeExtra (linearise U) ∧ progExtra (linearise U) = true
@@ -227,17 +233,17 @@ theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.U
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
-options, zipped with the selected linearisations. -/
+options, zipped with the allocated selected linearisations. -/
 theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) :
-    ((units.map (·.1)).zip ((lcs.map linearise).map X64.select)).mapM
+    ((units.map (·.1)).zip (((lcs.map linearise).map X64.select).map X64.Regalloc.unit)).mapM
         (fun p => X64.emit p.1 p.2 X64.spillAll) = .ok objs ∧
-      (units.map (·.1)).length = ((lcs.map linearise).map X64.select).length := by
+      (units.map (·.1)).length = (((lcs.map linearise).map X64.select).map X64.Regalloc.unit).length := by
   obtain ⟨-, he, hl, -⟩ := hp
   refine ⟨?_, by simp [hl]⟩
   have key : ∀ (us : List (Opts × Ast.Program)) (ls : List Lc.Unit),
-      (us.map (·.1)).zip ((ls.map linearise).map X64.select) =
-        (us.zip ls).map (fun p => (p.1.1, X64.select (linearise p.2))) := by
+      (us.map (·.1)).zip (((ls.map linearise).map X64.select).map X64.Regalloc.unit) =
+        (us.zip ls).map (fun p => (p.1.1, X64.Regalloc.unit (X64.select (linearise p.2)))) := by
     intro us; induction us with
     | nil => intro ls; rfl
     | cons u us ih => intro ls; cases ls with
@@ -366,7 +372,8 @@ trace; and each lane's top-level lemma is a theorem, used in
 `Chain.refines`: `Proof.Lower.correct`, `Linearise.correct`,
 `Linearise.ok`, `Bridge.correct`, `Linearise.freshAllocs`,
 `InitRel.stackMapped`, `Select.correct`, `Select.ok_of_cfgOk`,
-`Proof.Emit.emitCorrect` and `Proof.Iface.ifaceMx`. -/
+`Proof.Alloc.correct`, `Proof.Alloc.unit_ok`, `Proof.Emit.emitCorrect`
+and `Proof.Iface.ifaceMx`. -/
 structure Chain where
   /-- `Bridge.init` (lane C, with lane E's `Emit.data`): a startup memory
   of the source (`C.InitMem`) and, if its static initialisers are
@@ -388,14 +395,15 @@ structure Chain where
     ∃ m₀, C.InitMem (srcOf units) m₀ ∧ ImageMem units L s₀ m₀ ∧
       (C.StartupOK (srcOf units) m₀ → InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀))
 
-/-- **The interface against the selected units** (lane A22,
+/-- **The interface against the allocated selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
 `ifaceOf units`. Its entries (`Open.entriesOf`: every function a unit
 defines, at its label, with its parameters' widths as passed,
 `Param.incoming`, and its result's) are the selected units' functions
 (`Lower.func` keeps the name, the parameters as slots `0, 1, …` with
-`styOf?` of their types, and `sigOf?` of the function type; linearisation
-and selection keep all three); every external function a selected unit
+`styOf?` of their types, and `sigOf?` of the function type; linearisation,
+selection and register allocation keep all three, allocation the
+parameters' widths); every external function a selected unit
 declares and no unit defines (`Lower.unit`'s `decls`, `sigOf?` of its
 type) is in `Open.extOf` with the declaration's widths (`abiSig` and
 `sigOf?` agree on the slice's types; every used declaration has a
@@ -405,7 +413,8 @@ defines or declares and uses, satisfy `C.Linked.WF`'s declaration
 consistency. Gives `EmitGaps.entry`, with the functions' placement, and
 `ExtIntercepted.direct`'s interface half. -/
 theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
-    Proof.Emit.IfaceMx (units.map (·.1)) ((lcs.map linearise).map X64.select) (ifaceOf units) := by
+    Proof.Emit.IfaceMx (units.map (·.1)) (((lcs.map linearise).map X64.select).map X64.Regalloc.unit)
+      (ifaceOf units) := by
   intro units lcs objs hp hwf
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have h := Proof.Iface.ifaceMx hl (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hwf
@@ -443,13 +452,15 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
     have hsel : ∀ g ∈ lcs.map linearise, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq),
         shapeExtra_of_pipeline hp g hg⟩
-    have hmx : ∀ m ∈ (lcs.map linearise).map X64.select, m.Ok := fun m hm => by
-      obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm
-      exact X64.Select.Select.ok_of_cfgOk (hsel g hg).1 (hsel g hg).2
+    have hmx : ∀ m ∈ ((lcs.map linearise).map X64.select).map X64.Regalloc.unit, m.Ok := fun m hm => by
+      obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hm
+      obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hm'
+      exact Proof.Alloc.unit_ok (X64.Select.Select.ok_of_cfgOk (hsel g hg).1 (hsel g hg).2)
     have hE := Proof.Emit.emitCorrect _ _ objs bases foreign envRet L st (ifaceOf units) s₀ (emit_of_pipeline hp).1 hmx
       (emit_of_pipeline hp).2 hb hbs hf hl hld hI
     refine ⟨_, hinit, ?_⟩
-    exact hE.trans <| (X64.Select.correct hsel hWF (Bridge.InitRel.stackMapped hrel)).trans <|
+    exact hE.trans <| (Proof.Alloc.correct _ _ _).trans <|
+      (X64.Select.correct hsel hWF (Bridge.InitRel.stackMapped hrel)).trans <|
       (Bridge.correct _ _ _ hWF hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         (Linearise.freshAllocs hp.2.2.2.2.1 E m₀)).trans <|
@@ -538,7 +549,8 @@ alone does not give it, a function returning the address of an
 undeclared slot passes `Lc.check` but not `ShapeExtra.check`) and `Emit.total` (lane E: `Emit.total' hspec`, from the asm
 library's `CheckSpec`, owed upstream, kim-em/lean-verified-asm#14, and
 `NamesOk'` of the selected unit under the unit's options, here `NamesOk`,
-which the source and the tag give: `names_ok`, owed). The checks after
+which the source and the tag give: `names_ok`, owed), of the selected
+unit's allocation (`Regalloc.unit`, as the back end emits it). The checks after
 linearisation are owed too (`lin_checks`: `ShapeExtra` and `progExtra`
 of the linearisation of a lowered unit, from the lowering). -/
 theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → Prop} {MxOk : X64.Mx.Unit → Prop}
@@ -550,7 +562,7 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
       X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true)
     (select_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g))
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
-    (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o m X64.spillAll = .ok obj) :
+    (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o (X64.Regalloc.unit m) X64.spillAll = .ok obj) :
     TotalStatement compileObj Accepted := by
   intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
@@ -569,7 +581,8 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
     (lin_checks : ∀ p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (linearise q) ∧ progExtra (linearise q) = true)
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
-    (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m → ∃ obj, X64.emit o m X64.spillAll = .ok obj) :
+    (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m →
+      ∃ obj, X64.emit o (X64.Regalloc.unit m) X64.spillAll = .ok obj) :
     TotalStatement compileObj Accepted :=
   total_of_passes lower_total intake (fun _ h => Linearise.ok h) lin_checks
     (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total

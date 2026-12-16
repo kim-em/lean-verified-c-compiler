@@ -115,8 +115,22 @@ def accepted (src : String) : Bool :=
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type"]
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
+-- A flexible array member of rows is refused too (`compShallowOk`), so the
+-- semantics' decay of an empty one (docs/C-SEMANTICS.md, *Known
+-- imprecisions*) is unreachable from compiled programs.
+#guard (ids? "struct S { long n; char c; int rows[][3]; } s;").map (fun l => !l.isEmpty && l.all (· == "slice.type")) == some true
 #guard ids? "struct __attribute__((packed)) s { char c; int a; } g;" == some ["slice.type"]
 #guard (ids? "struct s { int a; } _Alignas(32) g;").map (·.all (· == "slice.align")) == some true
+-- Arrays of arrays (semantics first, PR #173): an automatic initialiser
+-- through a member array of arrays stays outside the intake
+-- (`Slice.rowsOnPath`), now that `C.subobject` has the path.
+#guard (ids? "struct S { int m[2][3]; }; int f(void) { struct S s = {.m[1][2] = 7}; return sizeof s; }").map
+  (fun l => !l.isEmpty && l.all (· == "slice.init")) == some true
+#guard (ids? "struct S { int a; int m[2][3]; }; int f(void) { struct S s = {1}; return s.a; }").map
+  (fun l => !l.isEmpty && l.all (· == "slice.init")) == some true
+-- An initialiser whose path skips the member array of arrays is accepted:
+-- `rowsOnPath` refuses paths into rows, not types that hold rows.
+#guard accepted "union U { int m[2][3]; int x; }; int f(void) { union U u = {.x = 7}; return u.x; }"
 
 /-! ### Hand-made tables -/
 
@@ -346,6 +360,28 @@ theorem comp_stmt_switch :
       (Slice.compStmt #[volComp] [volLv] pos0 (.switch default (.default volInit))).rejections.isEmpty = false ∧
       (Slice.compStmt #[volComp] [volLv] pos0 (.block #[] #[.label "L" volInit])).rejections.isEmpty = false ∧
       (Slice.compStmt #[volComp] [volLv] pos0 (.switch default (.case 1 1 .null))).rejections.isEmpty = true := by
+  decide +kernel
+
+/-- A structure whose member `m` is an `int [2][2]`, and one whose `m` is an
+`int [2]`; a local `s` of the first. -/
+def rowsCs : Array Composite :=
+  #[comp #[{ name := some "m", type := int2Ty 2, offset := 0, align := 4 }] 16 4,
+    comp #[{ name := some "m", type := .mk (.array intTy (.fixed 2)) {} none, offset := 0, align := 4 }] 8 4]
+def rowsLv (c : Nat) : LocalVar := { name := "s", type := compTy c, align := 4, loc := pos0 }
+/-- A local `a` of an array of two of the first. -/
+def rowsArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 0) (.fixed 2)) {} none, align := 4, loc := pos0 }
+
+/-- Arrays of arrays (semantics first, PR #173): `C.subobject` has the
+paths through a member `int m[2][2]`, but the intake refuses an
+initialiser step on them (`Slice.rowsOnPath`), a store into `m[1][1]`, a
+zero step of `m`, or a store into `a[1].m[1][1]` of an array of them; a zero step of a one-dimensional member is in. -/
+theorem comp_init_rows :
+    (Slice.compStmt rowsCs [rowsLv 0] pos0
+      (.init "s" #[.store #[.member 0 0, .element 1, .element 1] default])).rejections.isEmpty = false ∧
+    (Slice.compStmt rowsCs [rowsLv 0] pos0 (.init "s" #[.zero #[.member 0 0]])).rejections.isEmpty = false ∧
+    (Slice.compStmt rowsCs [rowsArrLv] pos0
+      (.init "a" #[.store #[.element 1, .member 0 0, .element 1, .element 1] default])).rejections.isEmpty = false ∧
+    (Slice.compStmt rowsCs [rowsLv 1] pos0 (.init "s" #[.zero #[.member 1 0]])).rejections.isEmpty = true := by
   decide +kernel
 
 open Lean Elab Tactic in

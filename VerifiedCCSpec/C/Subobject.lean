@@ -19,9 +19,11 @@ namespace VerifiedCC.C
 open CFrontend CFrontend.Ast
 
 /-- The offset and type of the subobject at `path` of an object of type
-`ty`, with the unit's composite table `cs`: an element of a
-one-dimensional array (C11 6.2.5p20, 6.5.2.1p2: element `i` is `i`
-elements' size from the start), or a member of a structure or union, at
+`ty`, with the unit's composite table `cs`: an element of an array
+(C11 6.2.5p20, 6.5.2.1p2: element `i` is `i` elements' size from the
+start), itself an array for an array of arrays (6.5.2.1p3: the path
+`[i][j]` of `int a[2][3]` is the element `j` of the row `i`, `3 * i + j`
+elements from the start), or a member of a structure or union, at
 the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
 of that. A bit-field member is not a subobject here: its initialisation
 is a bit-field write, outside the slice. -/
@@ -29,7 +31,7 @@ def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectS
   | ty, [] => some (0, ty)
   | .mk (.array q (.fixed n)) _ _, .element i :: rest =>
       if i < n then
-        match elemSize T cs q.ty, subobject T cs q rest with
+        match objSize T cs q.ty, subobject T cs q rest with
         | some sz, some (o, t) => some (i * sz + o, t)
         | _, _ => none
       else none
@@ -52,10 +54,11 @@ def hasVolatile : QualType → Bool
     | .array e _ => hasVolatile e
     | _ => false
 
-/-- A structure or union, or an array of them (`Step.initAgg`). -/
+/-- A structure or union, or an array of them, or of arrays of them, to
+any depth (`Step.initAgg`). -/
 def holdsComp : CType → Bool
   | .composite _ => true
-  | .array (.mk (.composite _) _ _) _ => true
+  | .array (.mk t _ _) _ => holdsComp t
   | _ => false
 
 /-- The object type `t` has a volatile-qualified part at any depth, with

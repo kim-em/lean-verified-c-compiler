@@ -273,10 +273,11 @@ C11 6.2.5p20, 6.7.6.2p1: a designator one past the end of an object, as
 `*p` for `int (*p)[] = &a + 1`, designates no array, 6.5.6p8; an element
 type outside the slice asks one byte); nothing is asked (size 0,
 alignment 1) for a type outside the slice. The elements may be
-structures or unions of the unit's table `cs` (`elemSize`). -/
+structures or unions of the unit's table `cs`, or arrays themselves (a
+row `a[i]` of `int a[2][3]` asks the three `int`s of the row, `objSize`). -/
 def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
-  | .array (.mk t _ _) (.fixed n) => (n * (elemSize T cs t).getD 0, (elemAlign T cs t).getD 1)
-  | .array (.mk t _ _) _ => ((elemSize T cs t).getD 1, (elemAlign T cs t).getD 1)
+  | .array (.mk t _ _) (.fixed n) => (n * (objSize T cs t).getD 0, (objAlign T cs t).getD 1)
+  | .array (.mk t _ _) _ => ((objSize T cs t).getD 1, (objAlign T cs t).getD 1)
   | _ => (0, 1)
 
 /-- The writes of `n` bytes of block `b` from `off`, one byte each,

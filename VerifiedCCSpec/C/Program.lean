@@ -356,8 +356,10 @@ structure Linked.WF (L : Linked) : Prop where
   so `static int f(void);` called but never defined does not link. -/
   localDef : ∀ s ∈ L.syms, s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1
   /-- Objects are declared with a type of the slice: a scalar, a
-  structure or union, or a one-dimensional array of either, of fixed
-  length, or (for a declaration) an array of scalars of unknown length;
+  structure or union, or an array of fixed length of any of these, arrays
+  of arrays included (`objSize`; the compiler's intake still refuses
+  arrays of arrays), or (for a declaration) an array of scalars of
+  unknown length;
   a definition's type is complete. A declaration its unit does not use
   (`Linked.DeclUsed`) need not have such a type: a unit that declares
   `g` of the incomplete type `struct s`, with no definition, and never
@@ -391,10 +393,13 @@ structure Linked.WF (L : Linked) : Prop where
 /-! ### The startup state -/
 
 /-- An object of type `t` is `const`: its type is `const`-qualified, or,
-for an array (of the slice: one-dimensional), its element type is (C11
-6.7.3p9: the qualifiers of an array type are those of its elements). -/
+for an array, its element type is, to any depth (C17 6.7.3p9: qualifiers
+in the specification of an array type qualify the element type, not the
+array type, so those of `const int a[2][3]` are on `int`, and the
+frontend keeps them there; an array object of such a type is still not
+modifiable, 6.3.2.1p1). -/
 def constObj : QualType → Bool
-  | .mk (.array (.mk _ q' _) _) q _ => q.const || q'.const
+  | .mk (.array q' _) q _ => q.const || constObj q'
   | .mk _ q _ => q.const
 
 /-- The kind of the block of an object of type `t`, of any storage
