@@ -3588,7 +3588,7 @@ a member*).
 | `cm-same-repr` | C/Expr | Touch.Same: any byte access overlapping a wider one is to the same scalar, so ((g.i = 2) != 0) + g.c is undefined | C/SemTestsCharMember `member_byte_read_step` | not measured |
 | `cm-same-repr-left` | C/Expr | Touch.Same: a byte write through a member conflicts with an overlapping wider read | C/SemTestsCharMember `member_byte_write_step` | not measured |
 | `cm-lvrepr-member` | C/Expr | lvRepr: a member access may be to a representation | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
-| `cm-lvrepr-var` | C/Expr | lvRepr: a variable may be accessed as a representation | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
+| `cm-lvrepr-var` | C/Expr | lvRepr: a variable may be accessed as a representation | C/SemTestsVolatile `vol_read_stored_value` | not measured |
 | `cm-lvrepr-deref` | C/Expr | lvRepr: no dereference is a representation access, so *(unsigned char *)&g.i is a member | C/SemTestsCharMember `frontend_pointer_lvalues` | not measured |
 | `cm-elemrepr-addrof` | C/Expr | elemRepr: *&g.c may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
 | `cm-assign-clash-repr` | C/Expr | Red.assign: the store's clash check treats a byte member as a possible representation access | C/SemTestsCharMember `assign_member_over_wide_ok` | not measured |
@@ -3624,6 +3624,9 @@ a member*).
 | `cm-load-repr` | C/Expr | Red.load: the read is recorded as a member access whatever its lvalue | C/SemTestsCharMember `load_deref_touch` | not measured |
 | `cm-load-clash-repr` | C/Expr | Red.load: the read checked against the designator's side effects is a member access whatever its lvalue, so ((unsigned char *)&x)[x++] is defined | C/SemTestsLoadClash `load_byte_clash_ub` | not measured |
 | `cm-volrmw-result-repr` | C/VolRMW | VolRMW.compound: the update's read and write are recorded as member accesses whatever the lvalue | C/SemTestsCharMember `vol_compound_deref_touch` | not measured |
+| `cm-load-clash-member` | C/Expr | Red.load: the read checked against the designator's side effects is a representation access whatever its lvalue, so g.b[g.i++] is undefined | C/SemTestsCharMember `load_member_pending_wide_ok` | not measured |
+| `cm-volstep-load-clash-repr` | C/Step | VolStep.load: the read checked against the designator's side effects is a member access whatever its lvalue | C/SemTestsCharMember `vol_deref_clash_ub` | not measured |
+| `cm-volstep-store-clash-repr` | C/Step | VolStep.store: the store checked against the operands' side effects is a member access whatever its lvalue | C/SemTestsCharMember `vol_deref_clash_ub` | not measured |
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
 | `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
 | `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |

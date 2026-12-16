@@ -42,7 +42,9 @@ from the other members it overlaps (C17 6.2.5p20, 6.5.2.3p3), so with
   for a volatile byte (`vol_compound_repr_over_wide_ub`); volatile and
   floating byte accesses through `q` record the flag too
   (`vol_deref_load_touch`, `vol_deref_store_touch`,
-  `fcompound_deref_touch`);
+  `fcompound_deref_touch`, `vol_compound_deref_touch`), and clash with a
+  pending wider store (`vol_deref_clash_ub`), while `g.b[g.i++]` reads
+  through the member past the pending store (`load_member_pending_wide_ok`);
 * `asm("" : "+r"(g.c) : "r"(g.i = 2))` enters the block
   (`asm_rw_byte_member_enter`), while `"+r"(*q)` with `q` pointing to `g`
   is undefined (`asm_rw_byte_repr_conflict_ub`).
@@ -295,6 +297,16 @@ theorem load_index_touch :
       (.val (.int 3) [⟨false, 0, 1, 1, false, false, false⟩]) unionObj :=
   .load rfl rfl load_index_byte (by simp [WriteClash])
 
+/-- `g.b[g.i++]` with `g.i` zero: the increment's write of `g.i` is
+pending when `g.b[0]` is read, but the read is through a distinct member,
+so the load does not clash with it (`Red.load`'s `WriteClash`) and steps;
+through `((unsigned char *)&x)[x++]` it would not
+(`SemTestsLoadClash.load_byte_clash_ub`). -/
+theorem load_member_pending_wide_ok :
+    Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]])
+      unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩]) unionObj :=
+  .load rfl rfl union_pun_low_byte (by unfold WriteClash Touch.Same; decide)
+
 theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
   intro i j f g' hij hf hg ⟨x, hx, y, hy, _⟩
   match i, j with
@@ -471,6 +483,29 @@ theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target
     (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl) (by simp [WriteClash]) (.int rfl)⟩
+
+/-- A volatile `char` read or store through `q`, pointing into the
+representation of a wider object whose store is pending (4 bytes at the
+same place), clashes with it: no step (`VolStep`'s `WriteClash`). -/
+theorem vol_deref_clash_ub :
+    (¬ ∃ ev r' m', VolStep SemTestsVolatile.L (.op (.conv .lvalue derefQv false false) intTy
+      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false⟩]]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev r' m') ∧
+    (¬ ∃ ev r' m', VolStep SemTestsVolatile.L (.op (.assign derefQv (rv (.intConst 5) vcharTy)) vcharTy
+      [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false⟩], .val (.int 5) []])
+      (SemTestsVolatile.mem 8 SemTestsVolatile.seven) ev r' m') := by
+  refine ⟨?_, ?_⟩ <;> rintro ⟨ev, r', m', h⟩
+  · cases h with
+    | load _ hacc hl hc =>
+      cases hacc
+      cases hl with
+      | mk hr _ _ => cases hr with
+        | blk => exact hc (by unfold WriteClash Touch.Same; decide)
+  · cases h with
+    | store _ hacc _ hs hc =>
+      cases hacc
+      cases hs with
+      | mk hr _ _ _ => cases hr with
+        | blk => exact hc (by unfold WriteClash Touch.Same; decide)
 
 def fourD : BitVec 64 := 0x4010000000000000      -- 4.0
 def fiveHalfD : BitVec 64 := 0x4016000000000000  -- 5.5

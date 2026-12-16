@@ -2168,10 +2168,10 @@ check it, so these are defined here (more defined than C, which only
 restricts the compiler). `g.i = g.c` was already defined before byte
 accesses through a member were told apart; `g.i = g.c++` was undefined,
 because the increment's pending byte write clashed with the store to
-`g.i`, and is now defined. In `g.i = (g.c = 1)` the semantics makes
-the store to `g.c` before that to `g.i` (it reduces the right operand
-first), so the result in the byte they share is always `g.i`'s; C17
-also allows the other order, so the semantics has fewer behaviours
+`g.i`, and is now defined. In `g.i = (g.b[1] = 1)` the semantics makes
+the store to `g.b[1]` before that to `g.i` (it reduces the right operand
+first), so the byte they share ends up 0, `g.i`'s; C17 also allows the
+other order, which leaves it 1, so the semantics has fewer behaviours
 here, which only restricts the compiler. A flagged lvalue that in fact
 designates a declared byte member (`char *q = &g.c;`, then
 `((g.i = 2) != 0) + *q`) is still checked as a representation access:
