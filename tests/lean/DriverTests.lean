@@ -780,9 +780,10 @@ the execute bits the umask allows), not the staged file's (issue #65);
 (8) when setting the mode fails (here: throws, as a `chmod` that cannot
 be started does), the copy and its private directory are removed and
 nothing is published (issue #65); (9) when `stat` cannot be run after
-the copy is written (`info` throws from then on), the copy and its
-private directory are still removed, identified in the process (PR #74's
-first review). Every published mode is the linker's (`linkerMode`) for
+the copy is written (`info` throws from then on), nothing is published
+and the private directory is left, with the copy in it: it cannot be
+identified, so it is not removed (issue #82; PR #74's first review
+removed it on its type alone). Every published mode is the linker's (`linkerMode`) for
 a file created in the output's directory, as a probe file created there
 shows (so under the umask, or a default access control list `TMPDIR`
 passes on; PR #74's first review), unless stated. -/
@@ -880,7 +881,9 @@ def stagingPublish : IO (List Bool) := do
       entryInfo p
     let failed ← try g.publish (info := info); pure false catch _ => pure true
     g.cleanup
-    let nine := failed && (← broken.get) && (← ls (d ++ "/st")) == []
+    let left ← ls (d ++ "/st")
+    let nine := failed && (← broken.get) && left.length == 1 && left.all (·.startsWith ".lean-cc-") &&
+      (← ls (d ++ "/st/" ++ left.headD "")) == [stagedName]
     return [one, two, three, four, five, six, seven, eight, nine]
   finally
     chmod "0700" (d ++ "/w")
@@ -2223,4 +2226,61 @@ def refusalCases : IO (List Bool) := do
 
 theorem prescan_refusals : True := by
   run_tac do expectEq (← refusalCases) (List.replicate 32 true)
+  trivial
+
+/-- Issue #82: the output is pinned and classified before its directory
+must be stable, and only a published output needs one. In a directory
+other users can write (0777, not sticky), a link to `/dev/null` is
+discarded, not refused, and a new name there is refused; the pinned path
+is recorded before it is classified, so a FIFO, which `publishMode`
+refuses, is still recorded (for the time report's check). -/
+def outputTargetUnstable : IO (List Bool) := do
+  let d ← scratchDir "unstable"
+  try
+    IO.FS.createDirAll (d ++ "/open")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/open/app"] }
+    let (_, _, m) ← outputTarget (d ++ "/open/app")
+    let refused ← try discard <| outputTarget (d ++ "/open/new"); pure false catch _ => pure true
+    discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/fifo"] }
+    let rec_ ← IO.mkRef (none : Option String)
+    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo") (record := fun t => rec_.set (some t)); pure false
+      catch _ => pure true
+    let real := (← IO.FS.realPath d).toString
+    return [m == .discard, refused, fifoRefused && (← rec_.get) == some (real ++ "/fifo")]
+  finally
+    IO.FS.removeDirAll d
+
+theorem output_target_unstable : True := by
+  run_tac do expectEq (← outputTargetUnstable) [true, true, true]
+  trivial
+
+/-- Issue #82: the time report is appended through the file opened, and
+only if that file is none of the forbidden ones (`writeTiming`'s
+`forbidden`): through a link to the output it is not written and the
+output is unchanged; to its own file it is written; through a dangling
+link elsewhere it is written there (the target created, PR 21's eighth
+review); through a dangling link to a forbidden file that does not exist
+(the output of a failed build) it is not written, and that file is not
+created. -/
+def timingThroughHandle : IO (List Bool) := do
+  let d ← scratchDir "timing"
+  try
+    IO.FS.writeFile (d ++ "/app") "image"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
+    let w1 ← writeTiming (d ++ "/r") ["x"] {} (forbidden := [d ++ "/app"])
+    let same := (← IO.FS.readFile (d ++ "/app")) == "image"
+    let w2 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/app"])
+    let written := (← IO.FS.readFile (d ++ "/t.json")).startsWith "{\"args\":[\"x\"]"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/later", d ++ "/dang"] }
+    let w3 ← writeTiming (d ++ "/dang") ["x"] {} (forbidden := [d ++ "/app"])
+    let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/gone", d ++ "/dang2"] }
+    let w4 ← writeTiming (d ++ "/dang2") ["x"] {} (forbidden := [d ++ "/gone"])
+    return [!w1 && same, w2 && written, w3 && created, !w4 && !(← System.FilePath.pathExists (d ++ "/gone"))]
+  finally
+    IO.FS.removeDirAll d
+
+theorem timing_through_handle : True := by
+  run_tac do expectEq (← timingThroughHandle) [true, true, true, true]
   trivial

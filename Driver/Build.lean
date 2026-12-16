@@ -76,16 +76,45 @@ def jsonEscape (s : String) : String :=
     else if c.toNat < 0x20 then acc ++ "\\u" ++ hex4 c.toNat
     else acc.push c) ""
 
+/-- The script through which the time report is appended (issue #82): it
+opens the report once, appending (`>>`, which creates a file that does
+not exist, also through a dangling symbolic link: a report through a
+dangling link elsewhere is written there, PR 21's eighth review), reads
+the identity of the file it opened (`stat -L` of `/dev/fd/3`), and
+writes the line through that descriptor only if the file is none of the
+files named after the line (status 3 if it is one, 2 if the report
+cannot be opened). A report that does not exist yet is first compared
+by its resolved path (`readlink -m`, as `samePath` compares names) with
+those files, so that one of them that does not exist (the output of a
+failed build) is not created by opening the report. -/
+def timingScript : String :=
+  "f=$1; line=$2; shift 2\n" ++
+  "if [ ! -e \"$f\" ]; then\n" ++
+  "  t=$(readlink -m -- \"$f\") || exit 2\n" ++
+  "  for g in \"$@\"; do [ \"$(readlink -m -- \"$g\")\" = \"$t\" ] && exit 3; done\n" ++
+  "fi\n" ++
+  "exec 3>>\"$f\" || exit 2\n" ++
+  "id=$(stat -L -c '%d:%i' /dev/fd/3) || exit 2\n" ++
+  "if [ $# -gt 0 ] && stat -L -c '%d:%i' -- \"$@\" 2>/dev/null | grep -qx -- \"$id\"; then exit 3; fi\n" ++
+  "printf '%s' \"$line\" >&3\n"
+
 /-- One JSON line per invocation. Passes named `host:…` are stages
 delegated to the host toolchain (wall time of the child process); the peak
-memory is this process's own and excludes children. -/
-def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := do
+memory is this process's own and excludes children. The line is appended
+through the file opened (`timingScript`), and only if that file is none of
+`forbidden` (the build's output and the files it reads; issue #82: the
+path is not opened again after it was checked); whether it was written. -/
+def writeTiming (file : String) (args : List String) (t : Timing) (forbidden : List String := []) : IO Bool := do
   let rss ← peakRssKb
   let passes := t.passes.toList.map fun (n, ns) => s!"\{\"pass\":\"{jsonEscape n}\",\"ns\":{ns}}"
   let argv := ",".intercalate (args.map fun a => s!"\"{jsonEscape a}\"")
   let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"peak_rss_kb\":{rss}}\n"
-  let h ← IO.FS.Handle.mk file .append
-  h.putStr line
+  let argsSh : Array String := #["-c", timingScript, "sh", file, line] ++ forbidden.toArray
+  let r ← IO.Process.output { cmd := "sh", args := argsSh, env := #[("LC_ALL", some "C")] }
+  match r.exitCode with
+  | 0 => return true
+  | 3 => return false
+  | _ => throw (IO.userError s!"lean-cc: {file}: the time report cannot be written: {r.stderr.trimAscii}")
 
 /-- Base name without directory and suffix. -/
 def stem (p : String) : String :=
@@ -1098,11 +1127,10 @@ the directory is private. On any failure, a tool that cannot be started
 included, the file and the directory are removed, only if the entry at
 the directory's path is still the directory made, and the build is
 refused. The identity is checked with `stat` (`info`); if that cannot
-be run (PR #74's first review), the entry's type is read in the process
-(`lstat`): a directory, not a symbolic link, is the one made, as no other
-user can replace an entry of the stable output directory; if even that
-fails, the diagnostic says that the private directory and the copy are
-left. `shown` is the output's name for diagnostics; `fresh` gives the
+be run (PR #74's first review), the entry is left alone, with the copy
+in it, and the diagnostic says so: no identity can be read in the
+process, and a directory of the same user's that replaced it there is
+not ours to remove (issue #82). `shown` is the output's name for diagnostics; `fresh` gives the
 names, `setMode` sets the mode and `info` reads an entry's identity
 (for the tests). -/
 def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String := freshName)
@@ -1144,10 +1172,7 @@ def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String :
           | .error e => pure (.error s!"{f} to {s.out}: {e}")
     catch e => pure (.error (toString e))
   -- `some true`: the directory made; `none`: it cannot be identified.
-  let ours : Option Bool ← try pure (some ((← info pd) == some pid)) catch _ =>
-    match ← (System.FilePath.symlinkMetadata pd).toBaseIO with
-    | .ok m => pure (some (m.type == .dir))
-    | .error _ => pure none
+  let ours : Option Bool ← try pure (some ((← info pd) == some pid)) catch _ => pure none
   if let .error msg := res then
     match ours with
     | some true =>
@@ -1160,6 +1185,11 @@ def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String :
       die s!"lean-cc: {shown}: the checked image could not be published: {msg}; {pd} cannot be identified, so it and the copy in it are left"
   if ours == some true then
     try IO.FS.removeDir pd catch _ => pure ()
+
+/-- The refusal of a checked link to `out` whose directory is not stable
+(`why`). -/
+def unstableOutputMessage (out why : String) : String :=
+  s!"lean-cc: {out}: a checked link is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
 
 /-- The output of a checked link, resolved once (PR #43's fourth review;
 issue #65): its directory's real path, which must be stable
@@ -1177,7 +1207,20 @@ def resolveOutput (out : String) : IO (String × String) := do
   let odir := if odir.isEmpty then "." else odir
   match ← stableDir odir with
     | .ok r => pure (r, base)
-    | .error why => die s!"lean-cc: {out}: a checked link is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
+    | .error why => die (unstableOutputMessage out why)
+
+/-- The output `out` pinned by its directory's real path and its name,
+the directory not required to be stable (`resolveOutput` requires it):
+for the classification (`outputTarget`), which needs no stable directory
+for a link to `/dev/null` (issue #82). -/
+def pinOutput (out : String) : IO (String × String) := do
+  let fp := System.FilePath.mk out
+  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
+  let odir := (fp.parent.map (·.toString)).getD ""
+  let odir := if odir.isEmpty then "." else odir
+  match ← (IO.FS.realPath odir).toBaseIO with
+    | .ok r => pure (r.toString, base)
+    | .error e => die (unstableOutputMessage out s!"{odir} cannot be resolved: {e}")
 
 /-- The staging of a link to `out`, reserved and private (PR 21's
 eleventh review; PR #43's third and fourth reviews). The output is
@@ -1440,16 +1483,32 @@ first review): the output resolved once (`resolveOutput`), its path in
 the resolved directory (`target`), and how it is published, decided on
 that pinned path (`publishMode target`), not on `final` as spelled, so a
 symbolic link on the way that changes after the resolution cannot make
-the build discard an output it would publish, or the reverse: a link to
-`/dev/null` (`/dev` is stable) is resolved and discarded like any other.
+the build discard an output it would publish, or the reverse. The
+output's directory is pinned by its real path (`pinOutput`), and must be
+stable (`stableDir`) only when the output is published (`.file`): a link
+to `/dev/null`, from a directory other users can write too, is discarded,
+not refused (issue #82). `record` gets the pinned path before it is
+classified (`build` records it in `Timing.output`, so the time report is
+checked against an output `publishMode` refuses, a FIFO; issue #82).
 `afterResolve` runs between the resolution and the classification (for
 the tests). -/
-def outputTarget (final : String) (afterResolve : IO Unit := pure ()) :
+def outputTarget (final : String) (afterResolve : IO Unit := pure ())
+    (record : String → IO Unit := fun _ => pure ()) :
     IO ((String × String) × String × Publish) := do
-  let r ← resolveOutput final
+  let r ← pinOutput final
   afterResolve
   let target := (System.FilePath.mk r.1 / r.2).toString
-  return (r, target, ← publishMode target)
+  -- Recorded before it is classified, which can refuse it (a FIFO), so
+  -- that the time report is still checked against it (issue #82).
+  record target
+  let m ← publishMode target
+  -- Only an output that is published needs a stable directory; a link to
+  -- `/dev/null` (through a link in any directory) is discarded (issue #82).
+  if m == .file then
+    match ← stableDir r.1 with
+    | .ok d => unless d == r.1 do die (unstableOutputMessage final s!"{r.1} changed during the build")
+    | .error why => die (unstableOutputMessage final why)
+  return (r, target, m)
 
 /-- `-S`, `-c` and linking, with `compile` as the backend. The backend gets
 the effective code-generation settings with each input; `refusal` says,
@@ -1509,13 +1568,13 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   -- The output resolved once, and classified on that pinned path
   -- (`outputTarget`; issue #65, PR #74's first review): every check of
   -- it, the staging and the publication use `target`.
+  -- The time report is not written where it would alias the pinned
+  -- output (`Timing.output`, read by `Main.main`; PR #74's first review),
+  -- recorded before the output is classified (issue #82).
   let (resolved, target, publish) ← if staging then do
-      let (r, t, m) ← outputTarget final
+      let (r, t, m) ← outputTarget final (record := fun t => ref.modify fun x => { x with output := some t })
       pure (some r, t, m)
     else pure (none, final, Publish.file)
-  -- The time report is not written where it would alias the pinned
-  -- output (`Timing.output`, read by `Main.main`; PR #74's first review).
-  if resolved.isSome then ref.modify fun t => { t with output := some target }
   let tmp ← mkTempDir
   -- The staging, once made (after every check that needs no file:
   -- `stagingPath` makes a directory in the staging root).

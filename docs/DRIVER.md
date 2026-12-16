@@ -435,7 +435,13 @@ one resolved path (`Driver.resolveOutput`; issue #65), and whether the
 output is published or, for `/dev/null`, discarded is decided on that
 path too (`Driver.outputTarget`; PR #74's first review), so a symbolic
 link on the way to the output that changes during the build cannot make
-them name different files. There is one path, whatever the file systems
+them name different files. The path is pinned and classified first, and
+only an output that is published must be in a stable directory: a link
+to `/dev/null` in a directory its group can write is discarded, not
+refused, as nothing is written there (issue #82). The pinned path is
+recorded for the time report's check before it is classified, so an
+output the classification refuses (a FIFO) is still one the report may
+not be (`Timing.output`). There is one path, whatever the file systems
 of the staging and the output: a private directory is made in the
 output's directory under a fresh name, `.lean-cc-` and 16 random digits
 (`mkdir -m 0700`, which never follows or reuses an entry: a name taken by
@@ -505,7 +511,11 @@ a linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, a
 `-save-temps` file, and the time report `--time-report=OUT`, which is
 written after the build whatever its outcome, though never where it
 names the output as the build resolved it, `Driver.timeReportAllowed`,
-PR #74's first review), which would change it
+PR #74's first review: an alias found only then, in the driver's
+finaliser, suppresses the report, with a diagnostic, and does not fail
+the build, which has already succeeded or failed on its own; the report
+is appended through the file it opens, and not at all if that file is
+the output or one the build reads, `Driver.writeTiming`, issue #82), which would change it
 outside the check: such a build is refused before anything runs, and an
 existing output is left as it was (PR 21's sixth review). Two names are
 compared with their symbolic links resolved (`samePath`): a dangling
