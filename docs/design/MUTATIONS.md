@@ -3435,3 +3435,17 @@ shows that no redex rule stores to a volatile lvalue without its event.
 | `i79-voldesig-after-comma` | Driver/VolInit | designatorAt: only a designator after `{` | tests/lean/DriverTests `vol_designators` | not measured |
 | `i79-voldesig-compound` | Driver/VolInit | volDesignators: a compound literal's list looked for after `=` | tests/lean/DriverTests `vol_designators` | not measured |
 | `i79-store-silent` | C/Expr | Red.assign: no non-volatile premise | VerifiedCC/C/SemTestsVolatile `vol_store_not_silent` | not measured |
+
+## Issue 123 (items 1 and 2: volatile designated initialisers)
+
+`vol_mixed_first` and `vol_mixed_zero_first` (VerifiedCC/C/SemTestsVolatile)
+check the order of the explicit and implicit volatile writes of
+`volatile int a[3] = { [0] = 1, [2] = 2 };`, whose steps the frontend
+emits in layout order (`frontend_mixed_designators`); docs/C-SEMANTICS.md,
+*Volatile accesses*, says where the step order differs from C17's list
+order, and that `lean-cc` refuses those initialisers (issue #79).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `i123-mixed-store-order` | C/Step | initStore: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_zero_first` | `vol_init_list_order` (`m4v-init-order`) |
+| `i123-mixed-zero-order` | C/Step | initZeroVol: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_first` | `vol_zero_all_in_order` (`m4v-zero-order`) |

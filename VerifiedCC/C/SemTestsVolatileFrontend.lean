@@ -183,4 +183,22 @@ theorem frontend_designators_layout_order : True := by
         throwError m!"steps {repr steps}"
   trivial
 
+/-- **Explicit and implicit volatile writes mixed** (issue #123):
+`volatile int a[3] = { [0] = 1, [2] = 2 };` stores `a[0]`, zeroes `a[1]`
+and stores `a[2]` (`SemTestsVolatile.vol_mixed_first`,
+`vol_mixed_zero_first`), and `{ [2] = 3, [0] = 1 }` has the same steps,
+in layout order, not the list's. -/
+theorem frontend_mixed_designators : True := by
+  run_tac do
+    for src in ["void f(void) { volatile int a[3] = { [0] = 1, [2] = 2 }; }",
+        "void f(void) { volatile int a[3] = { [2] = 3, [0] = 1 }; }"] do
+      match initOf src with
+      | .error e => throwError m!"{e}"
+      | .ok (ty, steps) =>
+        unless C.hasVolatile ty && (match ty.ty with | .array q (.fixed 3) => q.quals.volatile | _ => false) do
+          throwError m!"type {repr ty}"
+        unless stepPaths steps == [(true, [.element 0]), (false, [.element 1]), (true, [.element 2])] do
+          throwError m!"steps {repr steps}"
+  trivial
+
 end VerifiedCC.C.SemTestsVolatileFrontend

@@ -6919,6 +6919,22 @@ MUTATIONS += [
          test=("VerifiedCC/C/SemTestsVolatile.lean", "vol_store_not_silent")),
 ]
 
+# --- Issue #123 (items 1 and 2): explicit and implicit volatile writes
+# mixed (docs/design/MUTATIONS.md, *Issue 123*).
+MUTATIONS += [
+    dict(id="i123-mixed-store-order",
+         what="Step.initStore: a[2]'s store may be taken before a[1]'s volatile zeroing",
+         file=C_STEP,
+         hunks=[("      (hasVolatile sty = true → ∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →\n",
+                 "")],
+         test=(VOL_TESTS, "vol_mixed_zero_first")),
+    dict(id="i123-mixed-zero-order",
+         what="Step.initZeroVol: a[1] may be zeroed before a[0]'s store",
+         file=C_STEP,
+         hunks=[("      (∀ st ∈ steps.take i, volStep L.target (L.comps a.unit) ty st = false) →\n", "")],
+         test=(VOL_TESTS, "vol_mixed_first")),
+]
+
 def module_of(path):
     if path.startswith(TESTS_SRC):
         path = path[len(TESTS_SRC):]

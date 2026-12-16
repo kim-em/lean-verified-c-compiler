@@ -1210,10 +1210,20 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   `volatile int a[2] = {1, 2};` writes `a[0]`, then `a[1]`,
   `vol_init_list_order`, `frontend_init_list`; `vol_zero_all_in_order`;
   in strict C17, `volatile int a[2] = {1};` stores `a[0]`, then zeroes
-  `a[1]`, `frontend_strict_partial`). The list's order is the steps'
-  order, which for a designated initialiser is the layout's, not the
-  list's: `lean-cc` refuses designators there (*Restrictions of the
-  supported domain*, `Driver/VolInit.lean`).
+  `a[1]`, `frontend_strict_partial`; with explicit and implicit writes
+  mixed, `volatile int a[3] = { [0] = 1, [2] = 2 };` stores `a[0]`, zeroes
+  `a[1]` and stores `a[2]`, `vol_mixed_first`, `vol_mixed_zero_first`,
+  `frontend_mixed_designators`). The order the semantics takes is that of
+  the frontend's step list, which it treats as the initialiser list. For
+  a designated initialiser that is the layout's order, not the list's:
+  for `{ [2] = 3, [0] = 1 }` the semantics writes `a[0]`, then `a[1]`
+  (zero), then `a[2]`, where C17 6.7.9p19 makes the write of `a[2]`
+  before that of `a[0]` (`frontend_designators_layout_order`). The
+  elaborated program has no other order, so the semantics cannot follow
+  C17 there until the frontend keeps the list's order; meanwhile
+  `lean-cc` refuses a designator in such an initialiser, so no compiled
+  program reaches the difference (*Restrictions of the supported
+  domain*, `Driver/VolInit.lean`, issues #79 and #123).
   The semantics evaluates each initialiser just before its store, so
   this also evaluates the initialisers of volatile subobjects in list
   order: a refinement of 6.7.9p23, which leaves the order of the
