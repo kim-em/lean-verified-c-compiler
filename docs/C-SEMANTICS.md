@@ -1468,7 +1468,11 @@ member of a union) conflicts with an access to the field, and clashes
 with a store to it (`BFClash`): it modifies the field's representation
 (*Unsequenced accesses*: a byte access conflicts with the scalar
 holding it), so `(s.a = 1) + (*(unsigned char *)&s = 2)` and `s.a =
-(*(unsigned char *)&s = 2)` are undefined. An unsequenced character
+(*(unsigned char *)&s = 2)` are undefined. The bit and byte entries are
+marked as representation accesses (`Touch.repr`, *Byte accesses through a
+member*), so this holds for a wider member of a union too, and a one-bit
+field inside an overlapping one conflicts with it
+(`bf_union_overlap_conflicts`). An unsequenced character
 *read* of such a byte is not in conflict with a store to the field, more
 defined than C: it reads the byte before or after the field's
 read-modify-write, the result of one of the orders. Two unsequenced
@@ -5672,9 +5676,12 @@ checked for compatibility (*Type compatibility*).
   `((g.i = 2) != 0) + g.c`, which the semantics defines (*Byte accesses
   through a member*); it already did so for an `int` and a `short`
   member. The interpreter is not yet tied to the semantics (no soundness
-  proof, last item of this list), so nothing relies on the two agreeing;
-  its check is to be aligned upstream, with `Touch.Same`, before that
-  proof (lean-c-frontend#156).
+  proof, last item of this list), so no theorem relies on the two
+  agreeing. The differential tests do, when their interpreter hook is
+  on: `tests/difftest/difftest.py` classifies an interpreter `ub`
+  verdict as `invalid`, so such a program is left out of the comparison
+  rather than misjudged. Its check is to be aligned upstream, with
+  `Touch.Same`, before that proof (lean-c-frontend#156).
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,

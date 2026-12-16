@@ -438,9 +438,11 @@ an overlapping one, of a union) conflicts with it (`Touch.Same`: the same
 range, or a range of one bit inside the other); accesses to two
 bit-fields of one memory location (3.14) do not, and each store is one
 read-modify-write step of its bits, so two of them compose in either
-order (docs/C-SEMANTICS.md, *Bit-fields*). -/
+order (docs/C-SEMANTICS.md, *Bit-fields*). Its positions are bits, not
+bytes, so `Touch.repr` is set: a one-bit field inside an overlapping wider
+one of a union is in `Touch.Same`, as before byte members were told apart. -/
 def bfTouch (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Touch :=
-  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false⟩
+  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, true⟩
 
 /-- The footprint of a bit-field access: its own bits (`bfTouch`), and a
 read of each byte that holds them. The reads make a write to one of
@@ -450,9 +452,11 @@ modifies the field's representation), while two bit-fields sharing a
 byte do not conflict, their byte entries being reads. An unsequenced
 character read of the bytes does not conflict with a store to the
 field: it reads them before or after the field's read-modify-write, one
-of the orders (docs/C-SEMANTICS.md, *Bit-fields*). -/
+of the orders (docs/C-SEMANTICS.md, *Bit-fields*). The byte reads are
+of the representation (`Touch.repr`), so an overlapping wider store to a
+member of a union conflicts with them. -/
 def bfFoot (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Footprint :=
-  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false⟩
+  bfTouch bf write b o :: (List.range (bfCoverLen bf)).map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, true⟩
 
 /-- A store to the field `bf` clashes with an unsettled side effect among
 its operands' (`WriteClash`): on the same bit-field, or on a byte

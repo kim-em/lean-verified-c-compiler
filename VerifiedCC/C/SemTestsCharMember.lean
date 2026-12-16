@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsAsm
+import VerifiedCC.C.SemTestsBitfields
 
 /-!
 # Byte members of a union and unsequenced accesses (C17 6.5p2)
@@ -268,8 +269,12 @@ theorem load_deref_touch :
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, true⟩]) unionObj :=
   .load rfl rfl union_pun_low_byte
 
-/-- `g.b[1]`: the subscript of the member array, decayed, is a byte
-member access too, recorded at offset 1, where the stored `g.i` has 3. -/
+/-- The shape of the frontend's `g.b[1]` (`frontend_member_lvalues`):
+the subscript of a decayed member array. `Red.load` classifies the
+lvalue by its syntax only (`lvRepr`), so the member's composite and type
+here are nominal, and the load is of the designated location, offset 1
+of `unionObj`, where the stored `0x01020304` has 3: the read is recorded
+as a member access. Evaluating the subscript itself is not exercised. -/
 def gB1 : Ast.Expr :=
   let pc : QualType := .mk (.pointer charTy) {} none
   ex (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (ex (.member (ex (.var (.global "g")) uTy) 3 1)
@@ -562,5 +567,23 @@ theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : 
       gMemberC, ex, lvRepr] using nc)
     (SemTestsAsm.disj_single _) (SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.addInfo, SemTestsAsm.mkInfo]))
     trivial, by simp⟩
+
+/-! ### Bit-fields
+
+A bit-field's own bits and the bytes its access reads are recorded as
+representation accesses (`bfTouch`, `bfFoot`), so the conflicts of
+bit-fields with overlapping members of a union are as before byte members
+were told apart. -/
+
+open VerifiedCC.C.SemTestsBitfields (bfA) in
+/-- `union { unsigned a:3; unsigned e:1; unsigned i; } g;`:
+`(g.a = 1) + g.e`, a one-bit field inside the wider one, and
+`((g.i = 2) != 0) + g.a`, a wider store over the bytes the read of `g.a`
+reads, conflict. -/
+theorem bf_union_overlap_conflicts :
+    Conflict (bfFoot bfA true 0 0)
+      (bfFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 1, «signed» := false } false 0 0) ∧
+    Conflict [⟨true, 0, 0, 4, false, false, false⟩] (bfFoot bfA false 0 0) := by
+  decide
 
 end VerifiedCC.C.SemTestsCharMember
