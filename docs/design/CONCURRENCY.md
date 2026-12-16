@@ -686,7 +686,18 @@ call into the units at `start` with argument `arg`. So:
   pushed it (observed), which the early unwind below would not allow. A
   driver test checks that a unit using `pthread_cleanup_push` is
   refused by that `Intake` rule, and another that one calling
-  `pthread_cancel` is. `pthread_exit` first ends the
+  `pthread_cancel` is. **Foreign components are held to the same
+  exclusion.** `Intake` sees only the compiled units, but a unit can
+  call a foreign wrapper that cancels a worker blocked in
+  `pthread_cond_wait`, which the runtime would then unwind and report as
+  `PTHREAD_CANCELED`. No contract of `E` has a step that cancels or
+  unwinds another thread, so such a foreign component acts outside its
+  contract, which the refinement theorem excuses as it does a foreign
+  race (2.6); `docs/TRUST.md` records the premise that foreign
+  components do not cancel threads or register cleanup handlers. The
+  separate-link driver also refuses a foreign object whose undefined
+  symbols include any of the six symbols above, and a driver test links
+  such a wrapper object and expects the refusal. `pthread_exit` first ends the
   automatic objects of every frame on the thread's stack (the early
   unwind of 1.2 item 21), then runs the TSS destructors (the
   `pthread_key_create` ones too) while the thread-local objects live;
@@ -1198,7 +1209,16 @@ The contracts use them like this:
   owner or depth, even if the owner never unlocks. A fixed-schedule
   test holds the mutex on one thread, lets the other's timed lock pass
   its deadline, and checks the result, the unchanged owner and the
-  absence of an acquire.
+  absence of an acquire. **A malformed deadline is an error even when
+  the mutex is held**: on the pinned glibc, with another thread holding
+  a valid `mtx_timed` mutex, `mtx_timedlock` with `tv_nsec` equal to
+  1000000000 returns `thrd_error` at once (observed, after 0 ms, with a
+  deadline ten seconds ahead), as 7.26.4.4p3 allows ("`thrd_error` if
+  the request could not be honored"). So when the mutex is not free and
+  `*ts` has `tv_nsec` outside [0, 10⁹), the contract completes the call
+  with `thrd_error`, with no `syncAcq`, no change of owner or depth, and
+  no wait. A fixed-schedule regression holds the mutex on one thread and
+  makes that call on another.
   `mtx_trylock` may also return `thrd_busy` **spuriously** on a free
   mutex (7.26.4.5p3), with no channel acquire and no change of owner;
   the contract allows it, and a test checks that a busy result on a
@@ -2135,7 +2155,27 @@ gives:
   (all its releases so far) before its accesses and `syncRel` after
   them, **on the paths that take the lock**. The pinned `fwrite`
   returns before locking when `size` or `nmemb` is zero, so that path
-  has no channel operation and orders nothing. **`fflush(NULL)` acts on
+  has no channel operation and orders nothing. **An input call can
+  flush `stdout`**, a stream it does not take as an argument. C17
+  7.21.3p3 says characters of a line-buffered stream are intended to be
+  transmitted when input is requested on an unbuffered stream, or on a
+  line-buffered one that needs characters from the host. The pinned
+  `_IO_file_underflow` (at `0x840e0`) does this: when the stream it
+  fills is unbuffered or line-buffered, and `stdout` is open,
+  line-buffered and writable, it takes `stdout`'s lock (`lock cmpxchg`
+  at `0x84166`, skipped for `_IO_USER_LOCK`), writes `stdout`'s pending
+  output (the call at `0x84382`), and releases the lock (`xchg` at
+  `0x841da`), before it reads. So the contract of an input call that
+  refills such a stream performs, under those conditions, `stdout`'s
+  steps as for an `fflush(stdout)`: its `syncAcq` and `syncRel` on
+  `stdout`'s `obj` key in default mode, its accesses to `stdout`'s
+  state and buffer, and the output event of its pending bytes, before
+  the input event. Observed: with `stdout` line-buffered, `stdin`
+  unbuffered, and both output streams appending to one file, `printf("x")`,
+  then `fgetc(stdin)`, then a write of `y` to `stderr` leave `xy`. A
+  regression checks that the pending bytes appear before the input
+  call returns, and another, with `stdout` fully buffered, that they do
+  not. **`fflush(NULL)` acts on
   every stream** (7.21.5.2p3: all streams for which the behaviour is
   defined): its contract is, for each open output or update stream
   whose last operation was not input, in an order the environment
@@ -2163,14 +2203,26 @@ gives:
   `syncAcq` on `streamList` before the first stream's steps and
   `syncRel` on it after the last, and the contracts that open or close a
   stream (`fopen`, `fdopen`, `freopen`, `tmpfile`, `fclose`) perform the
-  same pair around their list update. Two null flushes are then ordered
+  same pair around their list update. **The list lock has an owner in
+  contract state**, as a mutex has: the step that performs the
+  `syncAcq` records the caller as owner, and is enabled only when there
+  is none; the owner is cleared by the step that performs the
+  `syncRel`. A null flush spans several environment steps (one per
+  stream lock it takes, and it may block on a stream lock another
+  thread holds), and while its caller owns the list lock, another
+  thread's null flush, and its open or close, block before their
+  `syncAcq`. Two null flushes are then ordered
   one after the other even when every stream is caller-managed, so their
   accesses (with origin `prog`) to a caller-managed stream's state and
   buffer do not race, as they do not on the hardware (strengthening
   1.2.22, which covers this lock too). A regression has two threads each
   call `fflush(NULL)` with only caller-managed output streams open, one
   with buffered output, and checks that no race is reported and that the
-  output is written once.
+  output is written once. Its fixed schedule starts the second flush
+  while the first owns the list lock (the first is held inside its
+  traversal by a default-mode stream whose lock a third thread holds
+  through `flockfile`), and checks that the second does not enter its
+  traversal until the first has released the list lock.
   A payload write before one thread's `fgetc` on an input stream is
   then ordered before a read after another thread's later
   `fflush(NULL)` (strengthening 1.2.22, as for the other stream
@@ -3506,7 +3558,11 @@ Steps:
     sequence to the helper's one step, placed in S at the commit, so the
     peer's load, which follows the commit, maps to a source step after
     the store, and the source's S puts the store first, as the harness
-    trace requires. The other
+    trace requires. A mapping regression reuses the harness schedule:
+    it takes the target trace, builds the matching source execution
+    through the simulation, and checks that this execution's S places
+    the helper's store before the peer's load, so a simulation that
+    linearised the store at the fence's retirement would fail it. The other
     dispatch paths are outside the theorem, and the premise keeps out
     two faults they have on supported programs: without AVX the load
     is a `lock cmpxchg16b`, which needs writable memory and so faults on
@@ -3931,7 +3987,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
       Refines (Tso.lts (Tso.image (Open.image L st (ifaceOf units)))) (Tso.init s₀ st tls)
@@ -3941,7 +3997,7 @@ def ConcRefinesStatement (compile : Compiler) : Prop :=
 def ConcNoStuckStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -3958,7 +4014,7 @@ stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeStatement (compile : Compiler) : Prop :=
   ∀ E units bases foreign envRet L st s₀ tls,
     LinkedFrom compile units bases foreign envRet L → (srcOf units).WF →
-    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L s₀ → E.LibatomicOK →
+    Open.LinkLoaded L st (ifaceOf units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart units L s₀ c₀ → Safe (C.Conc.lts (srcOf units) E) c₀) →
     ∃ c₀, ConcImageStart units L s₀ c₀ ∧
@@ -4154,8 +4210,8 @@ test checks that an initial state with a wrong thread pointer does not
 satisfy it, and another that a layout with the right bytes at a
 misaligned address does not either.
 
-**`Tso.PageMapped L s₀`** (written `Tso.PageMapped s₀` below) takes
-the **linked layout** `L` as well as `s₀`, since the same mapped bytes
+**`Tso.PageMapped L st s₀`** (written `Tso.PageMapped s₀` below) takes
+the **linked layout** `L` and the **stack layout** `st` as well as `s₀`, since the same mapped bytes
 can belong to either layout, and not only `Open.image`: the image omits
 opaque foreign pieces that no unit declares, and `Linked.layoutFrom`
 can encode such a piece as the same blank directive as a gap, so the
@@ -4168,6 +4224,16 @@ difference the mixed-page check needs, so the check reads the original
 byte permissions of the image, and the three statements run the TSO
 model on the rounded image of that same checked image
 (`Tso.image (Open.image L st (ifaceOf units))`).
+**The stack counts as writable bytes of the image.** `Open.LinkLoaded`
+checks only that the stack's range is disjoint from the linked pieces,
+so it admits a 16-byte-aligned stack top just below `.rodata` on the
+same page; rounding would then make that page read-only, and an
+ordinary push below the stack top, outside the guard page, would fault.
+So the mixed-page check reads the stack's range from `st` (and every
+`Tso.MainTls` area) as writable, and a page that holds a stack byte and
+a read-only byte fails it. A loader regression builds that layout, the
+stack top directly below `.rodata` in one page, and checks that it
+fails `Tso.PageMapped`.
 It establishes 5.2's page-granularity invariant
 at the start: every 4096-byte page of the address space is either
 wholly unmapped in `s₀` or wholly mapped with one set of permissions.
@@ -4229,7 +4295,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | exchange, any order | `xchg` | locked |
 | fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd`; `lock add`/`sub` when the result is unused | locked; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
-| `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `+=`/`++`: `lock xaddq` with `k·size`, then the old value plus `k·size` as the expression's value; `-=`/`--`: `lock xaddq` with `-(k·size)`, then the old value minus `k·size` (`p -= 3` on an `_Atomic(int *)`, result used: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; two regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower, and `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower |
+| `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower; `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
 | other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, including an integer object with a floating operand, and any operator on a `_Bool` object; notes below the table) | `mov`, compute, then a `lock cmpxchg` loop | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
