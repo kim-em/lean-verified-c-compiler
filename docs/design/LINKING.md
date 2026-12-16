@@ -823,9 +823,13 @@ of our globals voids the guarantee (docs/TRUST.md, *The dynamic loader*,
   (`LinkModel.interpose`), RELRO (read-only after relocation). PIEs are
   done (milestone 6, docs/design/CODE-MODELS.md): the model is placed at
   the run-time addresses (`Linked.rebase β`), our address words are the
-  loader's bias relocations (`R_X86_64_RELATIVE`), and a passing check
-  gives the premises at every bias the kernel may choose
-  (`PieTransfer.checkFile_nil_at`), with the statements unchanged. Lazy
+  loader's bias relocations (`R_X86_64_RELATIVE`, and the
+  `R_X86_64_64` of an object the executable defines and glibc's lookup
+  finds), and a passing check gives the facts `PieTransfer.AtBias`
+  lists at every bias the kernel may choose
+  (`PieTransfer.checkFile_nil_at`), with the statements unchanged; a
+  premise the check does not establish for an `ET_EXEC` file either
+  (such as `Open.LinkLoaded.volsFit`) stays an assumption (docs/TRUST.md). Lazy
   binding (the PLT's lazy stubs and the loader's resolver) is not
   covered; `-z now` is required.
 * Common symbols (`.comm`) and undefined weak references.

@@ -867,11 +867,13 @@ def _root_.VerifiedCC.Target.Elf.elfHash (name : String) : Nat :=
     (h ^^^ ((h / 2 ^ 28) <<< 4)) % 2 ^ 28) 0
 
 /-- An entry glibc's `check_match` does not skip whatever the version
-asked for: `st_value` nonzero unless `STT_TLS`, and a type it looks up
-(`ALLOWED_STT`: no type, object, function, common, TLS, indirect
-function; #169's ninth review). -/
+asked for: `st_value` nonzero unless `SHN_ABS` or `STT_TLS` (#169's
+tenth review: an absolute symbol of value 0 is a match), and a type it
+looks up (`ALLOWED_STT`: no type, object, function, common, TLS,
+indirect function; #169's ninth review). -/
 def lookupCandidate (d : Symbol) : Bool :=
-  (d.value != 0 || d.type == STT_TLS) && [STT_NOTYPE, STT_OBJECT, STT_FUNC, 5, STT_TLS, STT_GNU_IFUNC].contains d.type
+  (d.value != 0 || d.shndx == SHN_ABS || d.type == STT_TLS) &&
+    [STT_NOTYPE, STT_OBJECT, STT_FUNC, 5, STT_TLS, STT_GNU_IFUNC].contains d.type
 
 /-- **glibc's lookup of `name` in the executable finds dynamic symbol
 `idx`** (#169's fourth review): the walk `do_lookup_x` makes, with the
@@ -881,7 +883,8 @@ bits are set, and the chain from its bucket reaches `idx` before any other
 entry of that hash and name, and before a chain end. For `DT_HASH`, the
 chain from its bucket reaches `idx` before any other symbol of that name,
 and before index 0. An entry of that name that glibc's `check_match`
-skips whatever the version, one with `st_value` 0 (not `STT_TLS`) or of
+skips whatever the version, one with `st_value` 0 (not `SHN_ABS` or
+`STT_TLS`) or of
 a type it does not look up (`lookupCandidate`), is passed over, as
 glibc passes over it (#169's ninth review); any other entry of that name
 ends the walk. Version matching is not walked: the relocation's
@@ -1219,13 +1222,14 @@ def lookupTableErrors (strs : Section) : R Unit := do
       unless p + entSz ≤ s.size do throw (.dynamic s!"{nm}: entry {i} is outside the table")
       unless f.secWord s p 2 == 1 do throw (.dynamic s!"{nm}: entry {i}'s version is not 1")
       if let some k := hashOff then
-        if f.secWord s (p + k) 4 == 0 then throw (.dynamic s!"{nm}: entry {i}'s version hash is 0 (glibc then looks its symbols up unversioned)")
         high := max high (ndx s p)
         -- glibc's `_dl_check_map_versions` skips an entry flagged
         -- `VER_FLG_BASE` (the file's own name, `vd_flags` bit 0): it
         -- defines no index, so a symbol given only its index is looked up
-        -- unversioned (#169's sixth review).
+        -- unversioned (#169's sixth review), and its hash is never read
+        -- (#169's tenth review).
         unless f.secWord s (p + 2) 2 &&& 1 == 1 do
+          if f.secWord s (p + k) 4 == 0 then throw (.dynamic s!"{nm}: entry {i}'s version hash is 0 (glibc then looks its symbols up unversioned)")
           defs := defs.insert (ndx s p)
       if let some k := fileOff then
         let off := f.secWord s (p + k) 4

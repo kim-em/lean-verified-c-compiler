@@ -635,6 +635,13 @@ corrupt_from adpie adpie-move relmove .rela.dyn cursor table \
   && reject "PIE: a relative relocation moved off our word" "no bias relocation relocates it" checka "$out/adpie-move" \
   && reject "PIE: a relative relocation moved onto a constant of ours" "a bias relocation of our pieces at no address word of ours" \
     checka "$out/adpie-move"
+# DT_RELACOUNT 0 (#169's tenth review): glibc applies every relative
+# relocation through its ordinary loop, with the version table, not the
+# leading-entry fast path; the check passes and the PIE runs.
+if corrupt_from adpie adpie-relacount0 dyntag 0x6ffffff9 0 && chmod +x "$out/adpie-relacount0" \
+   && checka "$out/adpie-relacount0" 2>"$out/err" \
+   && runad "$out/adpie-relacount0"; then pass "PIE: DT_RELACOUNT 0 passes and runs (the relative relocations in glibc's ordinary loop)"
+else fail "PIE: DT_RELACOUNT 0 must pass and run: $(head -3 "$out/err")"; fi
 corrupt_from adpie adpie-relacount dyntag 0x6ffffff9 1000 \
   && reject "PIE: DT_RELACOUNT past the leading relative relocations" "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE" \
     checka "$out/adpie-relacount"

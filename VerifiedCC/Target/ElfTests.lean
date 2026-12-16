@@ -1166,6 +1166,8 @@ theorem dyn_versym_needed : True := by
   run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 1, 1]))) (some (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)"))
   run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 0, 0]))) (some (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)"))
   run_tac expectEq (dynErr (verdefF (vdFlags := 1) (vdNdx := 1) (versym := [0, 1, 1]))) none
+  -- A base entry's hash is never read: 0 is accepted (#169's tenth review).
+  run_tac expectEq (dynErr (verdefF (vdHash := 0) (vdFlags := 1) (vdNdx := 1) (versym := [0, 1, 1]))) none
   run_tac expectEq (dynErr (verdefF (versym := [0, 1, 1]))) none
   run_tac (expectEq (dynErr { (verdefF) with dynamic := (verdefF).dynamic.filter (·.1 != 0x6ffffff0) })
     (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")))
@@ -1356,10 +1358,10 @@ def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) (bind : Nat := 1) 
 /-- `pieG` with symbol 1 (first on both chains) renamed `environ`, with
 `st_value` `value` and type `type`, and the GNU chain word `gfirst` for
 it; with only `DT_HASH` when `sysv`. -/
-def pieTwin (value type : Nat) (sysv : Bool) (gfirst : Nat := envHash - envHash % 2) : Elf.File :=
+def pieTwin (value type : Nat) (sysv : Bool) (gfirst : Nat := envHash - envHash % 2) (shndx : Nat := 6) : Elf.File :=
   let f := pieG (bytes := lkFind (gfirst := gfirst))
   { f with
-    dynsyms := f.dynsyms.map fun d => if d.index == 1 then { d with name := "environ", value, type } else d
+    dynsyms := f.dynsyms.map fun d => if d.index == 1 then { d with name := "environ", value, type, shndx } else d
     dynamic := if sysv then f.dynamic.filter (·.1 != 0x6ffffef5) else f.dynamic }
 
 /-- `pieG` without its lookup tags (`DT_HASH`, `DT_GNU_HASH`). -/
@@ -1409,6 +1411,9 @@ theorem pie_bias_relocs : True := by
   run_tac expectEq ((pieTwin 0x400100 1 true).biasRelocs) []
   run_tac expectEq ((pieTwin 0x400100 1 false).biasRelocs) []
   run_tac expectEq ((pieTwin 0x400100 1 false (gfirst := 2)).biasRelocs) [(0x400180, 0x400184)]
+  -- An absolute entry of value 0 is a match for glibc (#169's tenth review).
+  run_tac expectEq ((pieTwin 0 1 true (shndx := 0xfff1)).biasRelocs) []
+  run_tac expectEq ((pieTwin 0 1 false (shndx := 0xfff1)).biasRelocs) []
   run_tac expectEq (Elf.elfHash "environ" % 3) 2
   run_tac expectEq ((pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0]).biasRelocs) [(0x400180, 0x400184)]
   run_tac expectEq ((pieSysv3 [3, 3, 2, 0, 0, 0, 0, 0]).biasRelocs) []
