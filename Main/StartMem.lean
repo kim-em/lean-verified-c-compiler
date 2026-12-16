@@ -441,14 +441,14 @@ noncomputable def symAlign (S : Linked) (s : Sym) : Nat := (blockFor S ⟨fun _ 
 
 /-- The startup memory, every block unshared. -/
 noncomputable def preMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
-  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1 }
+  { blocks := fun b => (S.syms[b]?).map (blockFor S FL f₀ false), next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 open Classical in
 /-- **The startup memory**: one block per symbol, shared (and revealed at
 its address in the layout) if the environment can reach it. -/
 noncomputable def startMem (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) : Mem :=
   { blocks := fun b => (S.syms[b]?).map fun s => blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s,
-    next := S.syms.length, clock := 1 }
+    next := S.syms.length, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem similar_pre (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat → Option (BitVec 8)) :
     Similar (preMem S FL f₀) (startMem S FL f₀) := by
@@ -491,7 +491,7 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
   have hsz : ∀ {sh s}, (blockFor S FL f₀ sh s).size = symSize S s := blockFor_size _ _ _
   have hal : ∀ {sh s}, (blockFor S FL f₀ sh s).align = symAlign S s := blockFor_align _ _ _
   refine ⟨⟨by rw [hB.noStrs]; exact Nat.le_refl _, rfl, ?_, fun i x h => by simp [hB.noStrs] at h, ?_, ?_, ?_, ?_,
-    ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_⟩, ⟨rfl, ?_, ?_⟩⟩
+    ?_, ?_, fun _ => rfl, rfl, rfl, fun _ => rfl, ?_, fun _ _ => rfl, fun _ _ => rfl⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, hs, Option.map_some]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩

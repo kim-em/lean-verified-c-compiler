@@ -179,13 +179,15 @@ conversion: the lowering converts both by `convTo`. -/
 def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
   (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
 
-/-- A function type of the slice: prototyped (`Slice.checkFunType`), its
-parameters and result slice types (or `void`). A call's type is
-prototyped, so C's check of an external call against the environment's
-definition gives the call's signature to every declaration
-(`Proof.Common.extSigOK_of_extCallOK`). -/
+/-- A function type of the slice: not variadic and prototyped
+(`Slice.checkFunType`), its parameters and result slice types (or
+`void`). A call's type is prototyped, so C's check of an external call
+against the environment's definition gives the call's signature to every
+declaration (`Proof.Common.extSigOK_of_extCallOK`). Variadic definitions
+have a semantics (`CallStep.internalVa`) that the progress proofs do not
+cover yet; the compiler's slice refuses them too. -/
 def funTypeOk (f : FunType) : Bool :=
-  f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&
+  !f.variadic && f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&
     ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
 
 /-- The result type of a function type, as an expression's: the call has

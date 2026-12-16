@@ -542,7 +542,7 @@ theorem call_entry_saves_arg_fp (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
     (fn := ex (.var (.global "add"))) (args := #[ex (.intConst 40), ex (.intConst 2)]) (kids := [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) [wX]])
     (fps := [[], [], [wX]])
     (.kid (i := 1) (k := .op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) [wX]])
-      rfl .here) rfl ?_ rfl rfl rfl rfl rfl
+      rfl .here) rfl ?_ rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁

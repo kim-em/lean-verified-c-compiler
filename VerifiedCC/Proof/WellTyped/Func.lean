@@ -320,7 +320,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     obtain ⟨q, hq, he⟩ := List.mem_map.1 hm
     rw [← he]; exact hsig.1 q hq
   · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true]
-    exact ⟨⟨hft.1, hsig.1⟩, Bool.or_eq_true_iff.1 hsig.2⟩
+    exact ⟨⟨⟨by simp [hft.2.1], hft.1⟩, hsig.1⟩, Bool.or_eq_true_iff.1 hsig.2⟩
   · exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs
   · exact scoped_of b.body hFW.body ⟨fun n h => (by cases h), (by simp [Env.ofFunction, hinl])⟩
       (fun x hx => hx) hst
