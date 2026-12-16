@@ -27,8 +27,9 @@
 # `rejected` (every repetition exits 1, with the driver's rejection,
 # `outside the slice (...)` or `rejected by lean-c-frontend`, as its last
 # diagnostic and no missing include), or `failed` (anything else: a
-# crash, an assembler failure, a missing include, a missing or unreadable
-# object, a time report without a valid positive integer `compileUnit:`
+# crash, a Lean panic whatever the exit status, an assembler failure, a
+# missing include, a missing or unreadable object or one that is not an
+# ELF relocatable object, a time report without a valid positive integer `compileUnit:`
 # reading, or repetitions that disagree on the outcome or on the size).
 # A last row `TOTAL` sums the `ok` rows. Rejected files stay in the
 # table, so that a later PR that accepts more is visible. If any file
@@ -67,6 +68,7 @@ reps=$((10#$reps)); seeds=$((10#$seeds))
 case "$cc" in /*) ;; *) cc="$PWD/$cc" ;; esac
 [ -x "$cc" ] || { echo "$cc: not built; run lake build lean-cc" >&2; exit 1; }
 [ -d "$corpus/tests" ] || { echo "$corpus/tests: no such directory" >&2; exit 2; }
+corpus=$(cd "$corpus" && pwd)   # absolute: each compilation runs in its source's directory
 
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/codegen-baseline.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -95,6 +97,16 @@ with open(err, "w") as e:
     r = subprocess.call(cmd, cwd=d, stdout=subprocess.DEVNULL, stderr=e)
     print(time.perf_counter_ns() - t)
 sys.exit(r if r >= 0 else 128 - r)
+PY
+# elf.py OBJ: OBJ is one ELF relocatable object (not an archive, not an
+# executable), so that `size -A` reports exactly one section table.
+cat > "$work/elf.py" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read(18)
+if len(b) < 18 or b[:4] != b"\x7fELF":
+    sys.exit("the object is not an ELF file")
+if int.from_bytes(b[16:18], "little" if b[5] == 1 else "big") != 1:
+    sys.exit("the object is not ELF relocatable (ET_REL)")
 PY
 # report.py REPORT: the sum of the `compileUnit:` passes' ns.
 cat > "$work/report.py" <<'PY'
@@ -133,6 +145,10 @@ while IFS= read -r f; do
     rc=0
     python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" || rc=$?
+    if grep -q 'PANIC' "$work/err"; then
+      # A Lean panic need not change the exit status.
+      fail "lean-cc panicked (exit $rc)"; grep -m 5 'PANIC' "$work/err" >> "$work/failures"; break
+    fi
     if [ "$rc" -ne 0 ]; then
       last=$(tail -n 1 "$work/err")
       if [ "$rc" -eq 1 ] && ! grep -q '\[cpp\.include-not-found\]' "$work/err" \
@@ -143,6 +159,9 @@ while IFS= read -r f; do
       fi
     else
       this=ok
+      if ! python3 -I "$work/elf.py" "$obj" 2> "$work/perr"; then
+        fail "$(cat "$work/perr")"; break
+      fi
       if ! t=$(size -A "$obj" 2> "$work/perr" | awk '$1 == ".text" {print $2}'); then
         fail "unreadable object: $(head -n 3 "$work/perr")"; break
       fi

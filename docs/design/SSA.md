@@ -300,7 +300,10 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   that is neither in `φ c` nor an original parameter of `c`, `envIn c x
   = envOut l x`.
 * **C5 (entry).** `envIn entry x` is version 0 of `x` for every `x`.
-* **C6 (headers).** The output unit has the input's target, globals,
+* **C6 (headers).** The output unit has the input's target, its ordered
+  symbol list (`Cfg.Unit.syms`: `Cfg.resolve` gives each symbol the
+  startup-memory block at its position in that list, so reordering it
+  would make unchanged code read another global), globals,
   declarations and functions in the same order, and each output
   function the input's `name`, `sig`, `slots`, `params` and `entry`:
   renaming touches temporaries and block parameters only, so which
@@ -309,11 +312,15 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
 Construction's input has **distinct block parameters**. `Cfg.FuncOk`
 allows a block with parameters `[x, x]` (the second argument wins,
 `Cfg.Temps.setAll`), which C3 cannot express: the two output parameters
-must be distinct, yet both would be `envIn l x`. Selection already
-requires distinct parameters (`FuncShape.blockParams`), and so does
-`Ssa.func`: on a function with a repeated block parameter it returns
-the function unchanged, which is trivially consistent and is a decision
-of the pass, documented, not a fallback after a failed check.
+must be distinct, yet both would be `envIn l x`. So `Ssa.correct`'s
+consistency theorem and `Ssa.construct_ssa` take distinct block
+parameters as a premise, and the pipeline proves it at the call site:
+construction's input is `linearise`'s output, which has no block
+parameters at all (`Linearise` emits none), and a later pass that
+reruns construction proves it of its own output. Selection requires the
+same (`FuncShape.blockParams`). On a function with a repeated block
+parameter, which the pipeline never builds, `Ssa.func` returns the
+function unchanged; no theorem covers that case, and none needs to.
 
 `live` must be a post-fixpoint of the liveness equations of the *input*
 (section 7), which the solver proves of its result.
@@ -530,8 +537,14 @@ totality would have to prove unreachable, which is the same proof again.
   is consistent), and the interference relation only relates registers
   of one class. `Mx` is three-address, and emission makes it two-address
   through scratch, so no operand is tied in `Mx`.
-* **Spilling.** For strict SSA the full interference graph is chordal,
-  and greedy colouring of it in reverse perfect-elimination order uses
+* **Spilling.** For strict SSA, restricted to the blocks reachable from
+  the entry, the full interference graph is chordal (dominance, and so
+  `Cfg.Ssa`, constrains only reachable code: four unreachable blocks
+  that each define one of `a, b, c, d` and return the next cyclically
+  give the chordless cycle `a–b–c–d–a`; the allocator colours them all,
+  correctly, but the bound below is for the reachable part, or for a
+  function whose unreachable blocks have been removed). There greedy
+  colouring of it in reverse perfect-elimination order uses
   exactly as many colours as its largest clique. That is the most
   registers live at once **counting each destination at its write
   point**, dead or not: in `a := 7; dead := 8; return a` only `a` is
@@ -718,9 +731,15 @@ does; it returns an index `k' ≥ k` and writes only the destination and
 the scratch registers in `[k, k')`, the destination not among them, so
 a sibling tiled from `k'` cannot overwrite it; it touches memory exactly
 as the matched instruction does, and leaves the flags dead (D4). A
-separate, decidable property, `Rule.singleDef`, says each register the
-code writes is written once; machine SSA (6.3) needs it of every rule,
-and the rule table is checked for it at build time. Each
+separate property, `Rule.ScratchSsa`, says that in the code of every
+instance each scratch register is written once and **read only after
+it is written** within the tile (a fresh `t` read by `mov .b64 t (.reg
+t)` before any write would be written once and change nothing, yet
+break machine SSA); machine SSA (6.3) needs it of every rule. A rule's
+code is a function of its binding, so this is a proof obligation of
+each rule (a field of `Rule`, proved by unfolding the code, whose shape
+does not depend on the binding's values), not a check of one
+instance. Each
 rule's proof uses `Mx.exec`'s lemmas only, never Kraken: `Mx`'s
 instructions are proved against Kraken once, in emission.
 
@@ -755,13 +774,18 @@ test library:
 
 ```lean
 theorem sigs_complete (e : Expr t) : sigOf e ∈ Sigs.all          -- and likewise for `Instr`
-theorem coverage : ∀ s ∈ Sigs.all, Rules.baseline.any (fun r => r.pat.covers s ∧ r.sideFree) := by decide
+theorem coverage : ∀ s ∈ Sigs.table, Rules.baseline.any (fun r => r.pat.covers s ∧ r.sideFree) := by decide
 ```
 
 `sigs_complete` is proved by cases on the constructor (the enumeration
 is exhaustive); `coverage` checks that some baseline rule covers each
-signature with no side condition. A missing baseline rule fails the
-build (PLAN.md, *Coverage*). Selection's totality does not rest on the
+table signature (those of expressions and straight-line instructions) with no side condition. Calls and terminators, outside the
+table, have their own exhaustive check, `fixed_coverage : ∀ s ∈
+Sigs.fixed, Fixed.covers s` (every legal call and terminator signature
+has a case in the fixed lowering), and `Sigs.all = Sigs.table ++
+Sigs.fixed`, so the two theorems together cover every IR operation at
+every type, PLAN.md's scope. A missing rule or case fails the build
+(PLAN.md, *Coverage*). Selection's totality does not rest on the
 check: the tiler falls back to the baseline tile by exhaustive matching,
 as today, and `coverage` is the statement that the rule table agrees
 with it.

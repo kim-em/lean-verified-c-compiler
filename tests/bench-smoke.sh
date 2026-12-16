@@ -562,7 +562,7 @@ for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/bui
 done
 cbrun() { # STUB ARGS...: runs the script with stub STUB on the small corpus
   local s=$1; shift
-  bash scripts/codegen-baseline.sh --cc "$cb/cc-$s" --corpus "$fx" "$@"
+  bash scripts/codegen-baseline.sh --cc "$cb/cc-$s" --corpus "$rel/codegen/corpus" "$@"   # a relative path, on purpose
 }
 # stub NAME BODY: a compiler stub; $o, $r are the object and the report.
 stub() {
@@ -575,6 +575,7 @@ stub reject 'echo "x.c:1:1: error: something [slice.x]" >&2; echo "lean-cc: x.c:
 stub crash 'echo "PANIC at VerifiedCC.Backend.X64.emit" >&2; exit 134'
 stub other 'echo "lean-cc: as: cannot write the object" >&2; exit 1'
 stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub panicrej 'echo "PANIC at VerifiedCC.Compile.lower: index out of bounds" >&2; echo "lean-cc: x.c: outside the slice (1 reason above)" >&2; exit 1'
 stub corrupt "printf 'x' > \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
 printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
 if as -o "$cb/tiny.o" "$cb/tiny.s" 2> /dev/null; then
@@ -589,6 +590,8 @@ echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$(( n % 2 == 0 
   stub flaky "n=\$(cat '$cb/fcount' 2> /dev/null || echo 0); echo \$((n + 1)) > '$cb/fcount'
 if [ \$((n % 2)) -eq 1 ]; then echo 'lean-cc: x.c: outside the slice (1 reason above)' >&2; exit 1; fi
 cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  stub panic0 "echo 'PANIC at VerifiedCC.Backend.X64.emit: unreachable' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  stub archive "rm -f \"\$o\"; cp '$cb/tiny.o' '$cb/m1.o'; cp '$cb/tiny.o' '$cb/m2.o'; ar rc \"\$o\" '$cb/m1.o' '$cb/m2.o'; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   for k in nopass badjson boolns; do
     case $k in
       nopass) rep='{"passes": []}' ;;
@@ -610,7 +613,8 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(head -n 1 "$cb/append.tsv")" = "previous line" ] && sed -n 2p "$cb/append.tsv" | has '^file' \
     && pass "codegen-baseline: without --out the table goes to the inherited stdout (>> appends)" \
     || fail "codegen-baseline appended to stdout (rc=$rc)"
-  fstubs="flaky nopass badjson boolns"
+  fstubs="flaky nopass badjson boolns panic0"
+  command -v ar > /dev/null && fstubs="$fstubs archive"
 else
   have_as=0; fstubs=
   echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
@@ -619,7 +623,7 @@ rc=0; cbrun reject --seeds 0 --reps 2 --out "$cb/rej.tsv" 2> /dev/null || rc=$?
 [ $rc -eq 0 ] && tail -n 1 "$cb/rej.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
   && pass "codegen-baseline: the driver's rejections are rows 'rejected', and the run succeeds" \
   || fail "codegen-baseline with a rejecting stub (rc=$rc)"
-for k in crash other noinclude corrupt $fstubs; do
+for k in crash other noinclude panicrej corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

@@ -383,7 +383,9 @@ clock (the mean of the two middle readings for an even `--reps`). The
 status is `ok`, `rejected` (every repetition exits 1 with the driver's
 rejection, *outside the slice* or *rejected by lean-c-frontend*, as its
 last diagnostic, and no missing include), or `failed` (anything else: a
-crash, a missing include, an unreadable object, a time report without a
+crash, a Lean panic whatever the exit status, a missing include, an
+unreadable object or one that is not a single ELF relocatable object, a
+time report without a
 positive integer `compileUnit:` reading, repetitions that disagree); a
 run with a failed file prints its diagnostics and exits 1, so a crash
 cannot pass for a smaller, faster table. Without `--out` the table goes
