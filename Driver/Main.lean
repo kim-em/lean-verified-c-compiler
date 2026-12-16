@@ -560,8 +560,8 @@ def main (args : List String) : IO UInt32 := do
                 if ← timeReportAllowed f (← ref.get) then
                   -- Checked again on the file opened (issue #82).
                   let t ← ref.get
-                  unless ← writeTiming f args t (forbidden := t.output.toList ++ t.reads.toList) do
-                    IO.eprintln s!"lean-cc: {f}: the time report is not written: the file opened is the output or one the build reads"
+                  if let some why ← writeTiming f args t (forbidden := t.output.toList ++ t.reads.toList) then
+                    IO.eprintln s!"lean-cc: {f}: the time report is not written: {why}"
                 else IO.eprintln s!"lean-cc: {f}: the time report is not written: it names the output"
       return 0
   catch e =>

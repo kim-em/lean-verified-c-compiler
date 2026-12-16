@@ -461,11 +461,11 @@ output's directory, a set-group-ID output directory gives it, and so the
 output, its group, as a link by gcc there would. On a failure, a tool
 that cannot be started included, the copy and the private directory are
 removed (only while the entry at the directory's path is still the
-directory made: identified by `stat`, or, if `stat` cannot be run, by
-its type read in the process, a directory and not a symbolic link, as
-no other user can replace an entry of the stable output directory; if
-neither works, the diagnostic says that both are left; PR #74's first
-review) and the build is refused.
+directory made, identified by `stat`; if `stat` cannot be run, the
+private directory and the copy in it are left, and the diagnostic says
+so, since no identity can be read in the process and a directory of the
+same user's that replaced it is not the driver's to remove; PR #74's
+first review, issue #82) and the build is refused.
 The copy is not synced to disk (`fsync`), as a linker's output is not.
 
 *The threat model.* The guarantees are these: the bytes published are
@@ -509,13 +509,16 @@ compiled source includes `defs.h`); nor may any other write of the
 build be the output (`checkAuxNotFinal`, every step's planned writes:
 a linker map `-Wl,-Map,OUT`, a dependency file `-MD -MF OUT`, a
 `-save-temps` file, and the time report `--time-report=OUT`, which is
-written after the build whatever its outcome, though never where it
+written after the build whatever its outcome, once the files the build
+reads are known (not after a failure while it is still finding them,
+`Timing.readsKnown`, below), though never where it
 names the output as the build resolved it, `Driver.timeReportAllowed`,
 PR #74's first review: an alias found only then, in the driver's
 finaliser, suppresses the report, with a diagnostic, and does not fail
 the build, which has already succeeded or failed on its own; the report
 is appended through the file it opens, and not at all if that file is
-the output or one the build reads, `Driver.writeTiming`, issue #82), which would change it
+the output or one the build reads, or if whether it is cannot be told,
+`Driver.writeTiming`, issue #82 and Codex round 1 on PR #143), which would change it
 outside the check: such a build is refused before anything runs, and an
 existing output is left as it was (PR 21's sixth review). Two names are
 compared with their symbolic links resolved (`samePath`): a dangling

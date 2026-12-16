@@ -2262,7 +2262,10 @@ output is unchanged; to its own file it is written; through a dangling
 link elsewhere it is written there (the target created, PR 21's eighth
 review); through a dangling link to a forbidden file that does not exist
 (the output of a failed build) it is not written, and that file is not
-created. -/
+created. Codex round 1 on PR #143: a line longer than an argument may be
+(128 KiB) is written, given on the script's input; and with a forbidden
+file whose identity cannot be read (in a directory this process may not
+search), the report is not written. -/
 def timingThroughHandle : IO (List Bool) := do
   let d ← scratchDir "timing"
   try
@@ -2277,10 +2280,22 @@ def timingThroughHandle : IO (List Bool) := do
     let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/gone", d ++ "/dang2"] }
     let w4 ← writeTiming (d ++ "/dang2") ["x"] {} (forbidden := [d ++ "/gone"])
-    return [!w1 && same, w2 && written, w3 && created, !w4 && !(← System.FilePath.pathExists (d ++ "/gone"))]
+    let big := "".pushn 'a' 200000
+    let w5 ← writeTiming (d ++ "/big.json") [big] {} (forbidden := [d ++ "/app"])
+    let bigWritten := (← IO.FS.readFile (d ++ "/big.json")).length > 200000
+    IO.FS.createDirAll (d ++ "/nox"); IO.FS.writeFile (d ++ "/nox/f") ""
+    discard <| IO.Process.output { cmd := "chmod", args := #["000", d ++ "/nox"] }
+    let before ← IO.FS.readFile (d ++ "/t.json")
+    let w6 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/nox/f"])
+    discard <| IO.Process.output { cmd := "chmod", args := #["700", d ++ "/nox"] }
+    return [w1.isSome && same, w2.isNone && written, w3.isNone && created,
+      w4.isSome && !(← System.FilePath.pathExists (d ++ "/gone")), w5.isNone && bigWritten,
+      w6 == some "whether the file opened is the output or one the build reads cannot be told" &&
+        (← IO.FS.readFile (d ++ "/t.json")) == before]
   finally
+    discard <| IO.Process.output { cmd := "chmod", args := #["-R", "u+rwx", d] }
     IO.FS.removeDirAll d
 
 theorem timing_through_handle : True := by
-  run_tac do expectEq (← timingThroughHandle) [true, true, true, true]
+  run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true]
   trivial
