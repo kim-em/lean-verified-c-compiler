@@ -937,33 +937,51 @@ def selfObjectIn (syms : Array Symbol) (r : Reloc) : Option Symbol :=
     else none
   | none => none
 
-/-- `selfObjectIn` of the dynamic symbol table. -/
-def selfObject (r : Reloc) : Option Symbol := f.selfObjectIn f.dynsyms.toArray r
+/-- `selfObjectIn` for every symbol an `R_X86_64_64` dynamic relocation
+names, by symbol index: each lookup walk is run once per symbol, not
+once per relocation (#169's eighth review). `selfObjectIn` depends only
+on the relocation's type and symbol, so `selfObjectAt` of this map is
+`selfObjectIn` of the dynamic symbol table. -/
+def selfObjects : Std.HashMap Nat Symbol := Id.run do
+  let syms := f.dynsyms.toArray
+  let mut seen : Std.HashSet Nat := {}
+  let mut m : Std.HashMap Nat Symbol := {}
+  for r in f.dynRelocs.flatMap (·.relocs) do
+    if r.type == 1 && !seen.contains r.sym then
+      seen := seen.insert r.sym
+      if let some d := f.selfObjectIn syms r then m := m.insert r.sym d
+  return m
+
+/-- The object the executable defines that the relocation `r` names
+(`selfObjectIn`), read from `selves`, `selfObjects`. -/
+def selfObjectAt (selves : Std.HashMap Nat Symbol) (r : Reloc) : Option Symbol :=
+  if r.type != 1 then none else selves[r.sym]?
 
 /-- **The bias relocations of a PIE**, `(r_offset, v)`: those the loader
 resolves into the executable itself, writing `β + v` into the 8-byte
 field (trusted, docs/TRUST.md, *The dynamic loader*). Every
 `R_X86_64_RELATIVE` (`v = r_addend`) and every `R_X86_64_64` naming an
-object the executable defines (`selfObject`, `v = st_value + r_addend`).
+object the executable defines (`selfObjectIn`, `v = st_value + r_addend`).
 None in an `ET_EXEC` file, which the loader does not move. -/
 def biasRelocs : List (Nat × Int) :=
   if !f.isPie then [] else
-  let syms := f.dynsyms.toArray
+  let selves := f.selfObjects
   (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>
     if r.type == R_X86_64_RELATIVE then some (r.offset, r.addend)
-    else (f.selfObjectIn syms r).map fun d => (r.offset, d.value + r.addend)
+    else (selfObjectAt selves r).map fun d => (r.offset, d.value + r.addend)
 
-/-- The relocation is a bias relocation (`biasRelocs`), with the dynamic
-symbol table as the array `syms`. -/
-def isBiasRelocIn (syms : Array Symbol) (r : Reloc) : Bool :=
-  f.isPie && (r.type == R_X86_64_RELATIVE || (f.selfObjectIn syms r).isSome)
+/-- The relocation is a bias relocation (`biasRelocs`), with the
+executable's objects the relocations name as `selves`
+(`selfObjects`). -/
+def isBiasRelocIn (selves : Std.HashMap Nat Symbol) (r : Reloc) : Bool :=
+  f.isPie && (r.type == R_X86_64_RELATIVE || (selfObjectAt selves r).isSome)
 
 /-- The fields the dynamic relocations other than the bias relocations
 write (`dynTargets` without `biasRelocs`): the bias relocations of our
 pieces are `ImageCheck.relativeProblems`'s. -/
 def symbolicTargets : List (Nat × Nat) :=
-  let syms := f.dynsyms.toArray
-  ((f.dynRelocs.flatMap (·.relocs)).filter (!f.isBiasRelocIn syms ·)).map fun r =>
+  let selves := f.selfObjects
+  ((f.dynRelocs.flatMap (·.relocs)).filter (!f.isBiasRelocIn selves ·)).map fun r =>
     (r.offset, r.offset + f.dynFieldSize r)
 
 /-- The largest `p_align` of the loadable segments, and at least the
@@ -1003,8 +1021,9 @@ def relaCountOk : Bool :=
 /-- The dynamic relocations (see the section documentation). -/
 def dynRelocErrors : R Unit := do
   let jmp := (f.jmprel.map (·.index)).getD 0
-  -- The symbol table as an array, once (#169's seventh review).
-  let syms := f.dynsyms.toArray
+  -- The executable's objects the relocations name, once (#169's seventh
+  -- and eighth reviews).
+  let selves := f.selfObjects
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
       unless [1, 5, 6, 7].contains r.type || (f.isPie && r.type == R_X86_64_RELATIVE) do
@@ -1023,7 +1042,7 @@ def dynRelocErrors : R Unit := do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
       -- A bias relocation's field has bytes the reader's view holds its
       -- link-time value in (`RawSection.withBias`): not `@nobits`.
-      if f.sections.any (fun s => s.alloc && s.nobits && s.addr < r.offset + n && r.offset < s.addr + s.size) && f.isBiasRelocIn syms r then
+      if f.sections.any (fun s => s.alloc && s.nobits && s.addr < r.offset + n && r.offset < s.addr + s.size) && f.isBiasRelocIn selves r then
         throw (.dynReloc rs.index i s!"a bias relocation's field at {hex r.offset} in a @nobits section")
       -- Not into the loader's metadata (PR 21's sixth review).
       if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then
@@ -1259,14 +1278,18 @@ def lookupTableErrors (strs : Section) : R Unit := do
     -- Each index above 1 names a version an entry defines (#169's fifth
     -- review: glibc gives an index no entry defines a zero hash, and looks
     -- the symbol up unversioned, passing over a definition at that index).
-    -- Index 1 (`VER_NDX_GLOBAL`) is read from glibc's version array too,
-    -- which `_dl_check_map_versions` allocates only when some entry names
-    -- an index above 0 (`ndx_high`, `VER_FLG_BASE` entries included), so
-    -- it needs one (#169's seventh review); index 0 is not read.
+    -- glibc's relocation loop indexes its version array with every
+    -- symbol's index, 0 too, once `DT_VERSYM` is there; the array is
+    -- allocated only when some entry names an index above 0 (`ndx_high`,
+    -- `VER_FLG_BASE` entries included), and indexing a null array is
+    -- undefined (C17 6.5.6p8), so one is required (#169's seventh and
+    -- eighth reviews).
+    if high == 0 then
+      throw (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)")
     let defined := Std.HashSet.ofList defs
     for i in List.range nsyms do
       let v := f.secWord s (2 * i) 2 % 0x8000
-      unless v == 0 || (v == 1 && high ≥ 1) || defined.contains v do
+      unless v ≤ 1 || defined.contains v do
         throw (.dynamic s!"DT_VERSYM: symbol {i}'s version index is not defined")
 
 /-- **The relocation ranges glibc's loader applies as they are** (PR 21's

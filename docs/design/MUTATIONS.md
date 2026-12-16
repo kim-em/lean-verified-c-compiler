@@ -3476,20 +3476,20 @@ All 44, and those four, were run once locally: 48 KILLED.
 | `m6-verdef-base` | Target/Elf | lookupTableErrors: a DT_VERDEF entry flagged VER_FLG_BASE defines its index (glibc skips it) | Target/ElfTests `dyn_versym_needed` | |
 | `m6-load-order` | Target/Elf | staticErrors: the PT_LOAD headers may be out of p_vaddr order (Linux zero-fills tails in header order) | Target/ElfTests `elf_load_order` | |
 | `m6-lookup-sysv-bucket` | Target/Elf | lookupFinds: the DT_HASH walk starts at bucket 0 whatever the hash | Target/ElfTests `pie_bias_relocs` | |
-| `m6-versym-array` | Target/Elf | lookupTableErrors: DT_VERSYM index 1 is allowed when no entry names an index above 0 (glibc then has no version array) | Target/ElfTests `dyn_versym_needed` | |
+| `m6-versym-array` | Target/Elf | lookupTableErrors: DT_VERSYM is allowed when no entry names an index above 0 (glibc then has no version array) | Target/ElfTests `dyn_versym_needed` | |
 | `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
 | `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-vernaux-hash` | Target/Elf | lookupTableErrors: a DT_VERNEED auxiliary entry may have version hash 0 | Target/ElfTests `dyn_lookup_walk` | |
 | `m6-verdef-hash` | Target/Elf | lookupTableErrors: a DT_VERDEF entry may have version hash 0 | Target/ElfTests `dyn_versym_needed` | |
 | `m6-gnu-shift` | Target/Elf | lookupTableErrors: DT_GNU_HASH's Bloom shift may be 32 to 63 (glibc shifts a 32-bit hash) | Target/ElfTests `dyn_lookup_walk` | |
-| `m6-self-lookup` | Target/Elf | selfObject: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-lookup` | Target/Elf | selfObjectIn: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
 | `m6-lookup-bloom` | Target/Elf | lookupFinds: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |
 | `m6-lookup-gnu-hash` | Target/Elf | lookupFinds: the DT_GNU_HASH walk matches a chain entry by name whatever its hash | Target/ElfTests `pie_bias_relocs` | |
 | `m6-lookup-sysv` | Target/Elf | lookupFinds: the DT_HASH walk finds a symbol its bucket's chain does not reach | Target/ElfTests `pie_bias_relocs` | |
-| `m6-self-value` | Target/Elf | selfObject: a definition with st_value 0 (which glibc skips) binds | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-value` | Target/Elf | selfObjectIn: a definition with st_value 0 (which glibc skips) binds | Target/ElfTests `pie_bias_relocs` | |
 | `m6-bias-nobits` | Target/Elf | dynRelocErrors: a bias relocation's field may be in a @nobits section | Target/ElfTests `pie_reader` | |
-| `m6-self-global` | Target/Elf | selfObject: an R_X86_64_64 naming a weak object is a bias relocation (LD_DYNAMIC_WEAK) | Target/ElfTests `pie_bias_relocs` | |
-| `m6-self-abs` | Target/Elf | selfObject: an R_X86_64_64 naming an absolute (SHN_ABS) object is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-global` | Target/Elf | selfObjectIn: an R_X86_64_64 naming a weak object is a bias relocation (LD_DYNAMIC_WEAK) | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-abs` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an absolute (SHN_ABS) object is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
 | `m6-bias-pie-only` | Target/Elf | biasRelocs: a non-PIE's relocations are bias relocations | Target/ElfTests `pie_bias_relocs` | |
 | `m6-symbolic-targets` | Target/Elf | symbolicTargets: an R_X86_64_64 that is not a bias relocation is left out | Target/ElfTests `pie_bias_relocs` | |
 | `m6-with-bias` | Target/Elf | RawSection.withBias: the view at bias 0 keeps the file's bytes in a bias relocation's field | Target/ElfTests `raw_with_bias` | |

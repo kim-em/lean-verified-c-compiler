@@ -435,7 +435,9 @@ the CI runs, links PIE by default (`--enable-default-pie`), and this
 host's (Amazon Linux 2023) does not. **`lean-cc` follows the host gcc's
 default**, as `gcc` does on that host, so that `CC=lean-cc` builds what
 the host's builds expect and links the host's plain `gcc -c` objects
-(non-PIC code cannot go into a PIE). The default is therefore
+(an object compiled `-fno-pie` may hold absolute relocations, such as
+`R_X86_64_32` for an address in a 32-bit immediate, that a PIE link
+cannot resolve, though one without them links). The default is therefore
 host-dependent. The driver reads it once per invocation from the plan
 gcc prints for a C link given neither flag (`gcc -### -x c /dev/null`:
 `Driver.hostPieDefault`, `Options.hostPie`): the link is a PIE exactly

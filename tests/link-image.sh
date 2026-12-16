@@ -440,10 +440,18 @@ corrupt_from dyndemo dyndemo-relro-part relro 0x100 \
 # without address-space randomisation and twice with it (two biases);
 # each corruption of what the loader relies on is refused for its reason.
 fxa="$root/tests/fixtures/addr-data"
+# opt.c reads glibc's initial optind (1), directly and through p, so the
+# copy relocation must have initialized the copy (#169's eighth review),
+# then sees its own write through p (status 5).
 cat > "$out/opt.c" <<'C'
 extern int optind;
 int *p = &optind;
-int main(void) { optind = 5; return *p; }
+int main(void) {
+  if (optind != 1) return 9;
+  if (*p != 1) return 8;
+  optind = 5;
+  return *p;
+}
 C
 cat > "$out/optonly.c" <<'C'
 extern int optind;

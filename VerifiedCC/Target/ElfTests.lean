@@ -1160,10 +1160,11 @@ theorem dyn_versym_needed : True := by
   -- Flagged `VER_FLG_BASE`, the entry defines no index (#169's sixth review).
   run_tac expectEq (dynErr (verdefF (vdFlags := 1))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
   run_tac expectEq (dynErr (verdefF (vdFlags := 2))) none
-  -- Index 1 needs glibc's version array, which some entry's index above
-  -- 0 makes it allocate, a `VER_FLG_BASE` one too (#169's seventh review).
-  run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 1, 1]))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
-  run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 0, 0]))) none
+  -- `DT_VERSYM` needs glibc's version array, which some entry's index
+  -- above 0 makes it allocate, a `VER_FLG_BASE` one too (#169's seventh
+  -- and eighth reviews), whatever the symbols' indices.
+  run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 1, 1]))) (some (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)"))
+  run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 0, 0]))) (some (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)"))
   run_tac expectEq (dynErr (verdefF (vdFlags := 1) (vdNdx := 1) (versym := [0, 1, 1]))) none
   run_tac expectEq (dynErr (verdefF (versym := [0, 1, 1]))) none
   run_tac (expectEq (dynErr { (verdefF) with dynamic := (verdefF).dynamic.filter (·.1 != 0x6ffffff0) })

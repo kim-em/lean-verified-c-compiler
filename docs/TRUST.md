@@ -1088,8 +1088,9 @@ executables*) passes the linked-image check when the reader
     21's ninth review, every GNU hash chain ending inside the table, one version index per dynamic
     symbol and each defined by `DT_VERNEED` or by a `DT_VERDEF` entry
     not flagged `VER_FLG_BASE`, which glibc skips (#169's sixth review),
-    or 1 only when some entry names an index above 0, so that glibc has a
-    version array to read it from (#169's seventh review), a
+    with some entry naming an index above 0, so that glibc allocates the
+    version array its relocation loop indexes (#169's seventh and eighth
+    reviews), a
     `DT_VERSYM` present exactly when one of those is, as glibc's
     `_dl_check_map_versions` reads it then, PR 21's tenth review, the version
     chains exactly `DT_VERNEEDNUM`/`DT_VERDEFNUM` long; PR 21's seventh
@@ -1244,7 +1245,7 @@ at its link addresses, together with the reader's PIE rules
   makes, by `DT_GNU_HASH`'s Bloom filter and chain if there is one, else
   by `DT_HASH`'s chain; trusted: that the walk is glibc's, and that
   `check_match`, comparing the definition's version entry with itself,
-  accepts it) (`v = st_value + r_addend`; `Elf.File.selfObject`:
+  accepts it) (`v = st_value + r_addend`; `Elf.File.selfObjectIn`, read once per symbol through `selfObjects`:
   the executable comes first in the lookup scope, so the loader binds to
   its definition, a shared library's object copied into it; a weak one,
   which `LD_DYNAMIC_WEAK` may pass over, and an `SHN_ABS` one, which
