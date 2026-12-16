@@ -5,12 +5,14 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.PlacedLink
 import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Destruct.Prepare
 
 /-!
 # The layout emission gives the linked image is well formed
 
-`Bridge.FlatLayout.WF` of `Emit.layout L objs st` for the selected units
-`gs`, from the link, the loader and emission (`layout_wf_of_gaps`):
+`Bridge.FlatLayout.WF` of `Emit.layout L objs st` for the linearised units
+`gs`, emitted after selection and register allocation, from the link,
+the loader and emission (`layout_wf_of_gaps`):
 
 * **the stack's bounds** (`stackLo`, `top`): at least 16 bytes of guard
   below the stack (`Open.Boundary.guard`), the stack in order
@@ -41,6 +43,8 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile VerifiedCC.Bridge
 
+variable {al : Mx.Func → Assignment}
+
 /-! ## The frame of one function -/
 
 theorem lookup_isSome_of_mem {x : SlotId} :
@@ -69,16 +73,18 @@ theorem find_id_eq_of_nodup {d : SlotDecl} :
       exact find_id_eq_of_nodup (List.nodup_cons.mp hnd).2 h
 
 /-- **Emission's frame is well formed for the function** whose slot
-identifiers are distinct and whose slots' alignments divide 16. -/
-theorem frameOf_wf (f : Cfg.Func) (a : Assignment) (hnd : (f.slots.map (·.id)).Nodup)
-    (hal : ∀ d ∈ f.slots, 0 < d.align ∧ 16 % d.align = 0) : (frameOf (Select.selFunc f) a).WF f := by
-  have hL := ofFunc_layout (Select.selFunc f) a
-  have hslots : (Select.selFunc f).slots = f.slots := rfl
-  have hsize : (frameOf (Select.selFunc f) a).size = (Frame.ofFunc (Select.selFunc f) a).size := rfl
-  have hsave : Frame.saveBase (Select.selFunc f) ≤ (Frame.ofFunc (Select.selFunc f) a).size := by
+identifiers are distinct and whose slots' alignments divide 16: the frame
+of any machine function `mf` with the function's slots (its selection,
+after register allocation), whatever its registers. -/
+theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (a : Assignment)
+    (hnd : (f.slots.map (·.id)).Nodup)
+    (hal : ∀ d ∈ f.slots, 0 < d.align ∧ 16 % d.align = 0) : (frameOf mf a).WF f := by
+  have hL := ofFunc_layout mf a
+  have hsize : (frameOf mf a).size = (Frame.ofFunc mf a).size := rfl
+  have hsave : Frame.saveBase mf ≤ (Frame.ofFunc mf a).size := by
     have := hL.edgeEnd; rw [hL.edgeBase, hL.spillBase] at this; omega
-  have hat : ∀ d ∈ f.slots, ∀ o, (frameOf (Select.selFunc f) a).slotOff d.id = some o →
-      d.size + 8 ≤ o ∧ o ≤ (frameOf (Select.selFunc f) a).size ∧ o % d.align = 0 := by
+  have hat : ∀ d ∈ f.slots, ∀ o, (frameOf mf a).slotOff d.id = some o →
+      d.size + 8 ≤ o ∧ o ≤ (frameOf mf a).size ∧ o % d.align = 0 := by
     intro d hd o ho
     obtain ⟨s, hs, h1, h2, h3⟩ := slotOff_at ho
     rw [hslots, find_id_eq_of_nodup hnd hd] at hs
@@ -88,9 +94,9 @@ theorem frameOf_wf (f : Cfg.Func) (a : Assignment) (hnd : (f.slots.map (·.id)).
     exact ⟨by omega, by rw [hsize]; omega, h3⟩
   refine ⟨hL.size16, hL.size8, ?_, ?_⟩
   · intro d hd
-    obtain ⟨Z, h1, h2, -, -, -⟩ := layoutSlots_spec 8 (Select.selFunc f).slots
-    have hsome : ((frameOf (Select.selFunc f) a).slotOff d.id).isSome := by
-      show ((layoutSlots 8 (Select.selFunc f).slots).1.lookup d.id).isSome
+    obtain ⟨Z, h1, h2, -, -, -⟩ := layoutSlots_spec 8 mf.slots
+    have hsome : ((frameOf mf a).slotOff d.id).isSome := by
+      show ((layoutSlots 8 mf.slots).1.lookup d.id).isSome
       rw [h1]
       apply lookup_isSome_of_mem
       rw [h2, hslots]; exact List.mem_map_of_mem hd
@@ -134,8 +140,8 @@ under `LayoutGaps`. -/
 theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip (gs.map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
-    (hl : os.length = (gs.map select).length) (hb : bases.length = objs.length)
+    (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
     (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st) :
@@ -154,9 +160,10 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg
   have hpl := framesPlaced (L := L) (st := st) (F := F) (pl := ⟨fun _ _ _ _ => 0, fun _ _ => 0, fun _ _ _ _ => 0⟩) he hl hFL u
-    (select g) fi (Select.selFunc f) (by show (gs.map select)[u]? = _; rw [List.getElem?_map, hg]; rfl)
-    (by show (g.funcs.map Select.selFunc)[fi]? = _; rw [List.getElem?_map, hfi]; rfl)
-  refine ⟨_, hpl, frameOf_wf f _ ?_ ?_⟩
+    (prepare (select g)) fi (prepareFunc (Select.selFunc [] f))
+    (by show ((gs.map select).map prepare)[u]? = _; rw [List.getElem?_map, List.getElem?_map, hg]; rfl)
+    (by show ((g.funcs.map (Select.selFunc [])).map prepareFunc)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
+  refine ⟨_, hpl, frameOf_wf f _ rfl _ ?_ ?_⟩
   · have := hok g hgm f (List.mem_of_getElem? hfi)
     exact this.slotIds
   · intro d hd

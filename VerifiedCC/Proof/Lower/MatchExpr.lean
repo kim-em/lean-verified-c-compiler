@@ -62,11 +62,16 @@ or a floating value, and an integer in range of the type
 (`Sty.IntFits`); a pointer-typed one not an integer (the C semantics'
 operations, loads and conversions give an integer type integers of the
 type or indeterminate values, and a pointer type pointers or
-indeterminate values). -/
+indeterminate values; a floating type neither, nor a floating value of
+the other format: `ftruth` and the floating operators of the lowering
+check the format of their operand, so a `double` temporary must not hold
+a `float` value, as the bridge's `FltOk` says of the flat values). -/
 def TyOK : Sty → C.Val → Prop
   | .int w s, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v = .int z → Sty.IntFits w s z) ∧ (∀ x, v ≠ .f32 x) ∧
       ∀ x, v ≠ .f64 x
   | .ptr, v => ∀ z, v ≠ .int z
+  | .flt f, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v ≠ .int z) ∧ (∀ x, v = .f32 x → f = .f32) ∧
+      ∀ x, v = .f64 x → f = .f64
 
 /-- An integer in range of the type. -/
 theorem TyOK.int {w : Bits} {s : Bool} {z : Int} (h : Sty.IntFits w s z) : TyOK (.int w s) (.int z) := by
@@ -104,6 +109,17 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
       | ptrInts => cases hz
       | ptrIndet => cases hz
       | indet h₁ => exact absurd rfl h₁
+    | flt f =>
+      simp only [Cfg.chunkOf] at hd
+      cases hd with
+      | flt =>
+        unfold TyOK
+        cases f <;> exact ⟨fun _ h => by simp [C.fltOfBytes] at h, fun _ h => by simp [C.fltOfBytes] at h,
+          fun _ h => by simp [C.fltOfBytes] at h ⊢, fun _ h => by simp [C.fltOfBytes] at h ⊢⟩
+      | indet =>
+        unfold TyOK
+        exact ⟨fun p hp => (by split at hp <;> cases hp), (fun z hz => by split at hz <;> cases hz),
+          (fun _ hz => by split at hz <;> cases hz), fun _ hz => by split at hz <;> cases hz⟩
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
 an operand with no result (a `void` one: `Typed` gives a `void` `?:`
@@ -132,11 +148,11 @@ once the offset conversion has run: the negation still to run, or the
 inductive PtrTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (vp : Expr .ptr) (sc : Nat) (i : Int) (sub : Bool) :
     List St → Expr .ptr → Prop
   | last {o x : Nat} : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -i else i)) →
-      PtrTail G ρ vp sc i sub [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sc)] (.temp ⟨x⟩)
+      PtrTail G ρ vp sc i sub [.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sc none)] (.temp ⟨x⟩)
   | neg {o x : Nat} : sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int i) →
       C.FitsSigned 64 (-i) →
       PtrTail G ρ vp sc i sub
-        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sc)]
+        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sc none)]
         (.temp ⟨x⟩)
 
 /-- The lowered overflow-checking builtin `o` (`Compile.Overflow`, its
@@ -347,7 +363,7 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
       ML kl n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
       MR (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
         (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al),
-          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
   /-- An overflow-checking builtin: its operands, left to right, then its
@@ -395,7 +411,8 @@ inductive ML : C.RExpr → Nat → List St → Expr .ptr → Nat → Prop
   /-- A member: its object's designator, then the `ptrAdd` of its offset
   (which runs with C's `Red.member`). -/
   | member {e c i ty k n code p n₁ mb} : ML k n code p n₁ → C.memberOf X.P.composites c i = some mb →
-      ML (.op (.member e c i) ty [k]) n (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)])
+      ML (.op (.member e c i) ty [k]) n (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1
+        (memberWhole X.P.composites c))])
         (.temp ⟨n₁⟩) (n₁ + 1)
 
 /-- The callee of a call. -/

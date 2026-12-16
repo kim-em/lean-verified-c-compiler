@@ -94,16 +94,17 @@ theorem memcpy_rc {nm : String} {fe : Bool} {loc : SrcPos} {ty : QualType} {a b 
     (hb : RC (checkMemcpyPtr loc b) (C.exprRefs b)) :
     RC (checkNode loc ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
   simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
-  split
-  · rename_i hk
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hk
-    rw [memcpyLen_refs hv, List.append_nil, ← List.append_nil (C.exprRefs a ++ C.exprRefs b)]
-    · have := (ha.app hb).app (RC.nil ok)
-      simpa [List.append_assoc] using this
-  · have := (ha.app hb).app (RC.reject (id := "slice.expr") (loc := loc)
-      (msg := "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096; other constant expressions, such as 1 + 1, are refused")
-      (C.exprRefs k))
-    simpa [List.append_assoc] using this
+  have hl : RC (if (memcpyLen? k).isSome = true then ok else
+      reject "slice.expr" loc
+        "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an unqualified integer type of the slice (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
+      (C.exprRefs k) := by
+    split
+    · rename_i hk
+      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hk
+      rw [memcpyLen_refs hv]; exact RC.nil _
+    · exact RC.reject _
+  refine RC.sub (((RC.skip ha).app hb).app hl) ?_
+  intro s h; simpa [List.append_assoc] using h
 
 mutual
 theorem expr_rc : ∀ (e : Expr) {d : Bool}, RC (checkExpr e d) (C.exprRefs e)
@@ -332,9 +333,9 @@ def declsOf (p : Program) : Result :=
 
 theorem check_parts {p : Program} (h : InSlice p) :
     (defsOf p).rejections.isEmpty = true ∧ (declsOf p).rejections.isEmpty = true := by
-  unfold InSlice check at h
+  unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.2, h.1.2⟩
+  exact ⟨h.1.1.1.2, h.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {p : Program} (h : InSlice p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf p).refs := by
@@ -420,6 +421,24 @@ theorem checkFunction_prototyped {f : FunctionDecl} (h : (checkFunction f).rejec
 theorem used_decl_prototyped {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hu : f.symbol ∈ C.usedSyms p) : f.type.prototyped = true :=
   checkFunction_prototyped (used_decl_checked h hf hu)
+
+/-- A checked function's type is not variadic. -/
+theorem checkFunction_variadic {f : FunctionDecl} (h : (checkFunction f).rejections.isEmpty = true) :
+    f.type.variadic = false := by
+  unfold checkFunction at h
+  simp only [rej_append, isEmpty_append] at h
+  have := h.1.1.1.1.1
+  unfold checkFunType at this
+  simp only [rej_append, isEmpty_append] at this
+  have := this.1.1.2
+  split at this
+  · exact nomatch this
+  · next hv => exact Bool.eq_false_iff.2 hv
+
+/-- **A function the unit uses and does not define is not variadic.** -/
+theorem used_decl_variadic {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (hu : f.symbol ∈ C.usedSyms p) : f.type.variadic = false :=
+  checkFunction_variadic (used_decl_checked h hf hu)
 
 /-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
 theorem linkage_defined {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)

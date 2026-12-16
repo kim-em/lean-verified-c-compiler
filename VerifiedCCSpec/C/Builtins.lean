@@ -147,9 +147,13 @@ function without `os` and `flag`. -/
 def ChkSpec.baseArgs {α : Type} (k : ChkSpec) (args : List α) : List α :=
   (args.zipIdx.filter fun p => !k.extra.contains p.2).map (·.1)
 
-/-- The value of an ABI argument, as a natural number. -/
+/-- The value of an ABI argument of class INTEGER, as a natural number.
+The arguments it is used for (`os`, `flag` and the lengths) have integer
+types in the checking functions' prototypes, so they are never of class
+SSE or aggregates; those give 0. -/
 def abiNat : AbiVal → Nat
   | .mk _ v => v.toNat
+  | .sse .. | .agg _ => 0
 
 /-- `(size_t)-1`, the unknown object size: `2 ^ 64 - 1` on x86-64. -/
 def sizeUnknown : Nat := 2 ^ 64 - 1

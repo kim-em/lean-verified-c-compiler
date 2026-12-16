@@ -20,7 +20,7 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | `load` | `Mem.Load` (`Red.load`) |
 | `store` | `Mem.Store` (`Red.assign`) |
 | `init` | `Mem.Initialise` (`Step.initV`) |
-| `ptrAdd` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.ptrAdd`) |
+| `ptrAdd` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.ptrAdd`; `Red.member` for a member's address) |
 | `ptrCmp` | `Mem.PtrEq` and `Mem.observe` (`Red.ptrEq`), `Mem.SameObj` (`Red.ptrRel`) |
 | `ptrDiff` | `Mem.SameObj` (`Red.ptrDiff`) |
 | `ptrToInt` | `Conv.ptrToInt` |
@@ -76,10 +76,21 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       e.eval X ρ = some v → m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →
       InstrStep X ρ (.init p e al) m ρ m'
   /-- `x := p + k * scale` (C11 6.5.6p8; `Mem.PtrAdd`): the result must
-  point into the object or one past its end. -/
-  | ptrAdd {x p k m q n q'} {scale : Nat} : p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) →
+  point into the object or one past its end. An ambiguous `p` is
+  committed by the offset, or for a member's address by the size of the
+  object (`ptrAddCommit`, `Red.member`); then, as `Red.member` requires,
+  that whole object must fit from `p` and the offset must lie within it
+  (a member lies within its object), so that the result is in the
+  object the commitment picks. The hint's size must also be positive,
+  which `Red.member` does not ask: the lowering gives `none` for a
+  structure of size 0 (`memberWhole`), whose member access commits
+  nothing in either. -/
+  | ptrAdd {x p k m q} {n : Int} {q'} {whole : Option Nat} {scale : Nat} : p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) →
+      (∀ sz, whole = some sz → 0 < sz ∧ (∃ q'', m.PtrAdd (m.norm q) sz q'') ∧ 0 ≤ n * (scale : Int) ∧
+        n * (scale : Int) ≤ (sz : Int)) →
       m.PtrAdd (m.norm q) (n * scale) q' →
-      InstrStep X ρ (.ptrAdd x p k scale) m (ρ.set ⟨_, x⟩ (.ptr q')) (m.commitAdd q (n * scale))
+      InstrStep X ρ (.ptrAdd x p k scale whole) m (ρ.set ⟨_, x⟩ (.ptr q'))
+        (m.commitAdd q (ptrAddCommit whole (n * scale)))
   /-- Pointer equality (C11 6.5.9p6; `Mem.PtrEq`): an unspecified outcome
   is recorded as a placement constraint. -/
   | ptrEq {x op p q m pv qv} {r : Bool} : (op = .eq ∨ op = .ne) → p.eval X ρ = some (.ptr pv) →
@@ -134,6 +145,17 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       Mem.ZeroArg m (m.norm pd) bd → Mem.ZeroArg m (m.norm ps) bs →
       m.blocks bd = some blkd → blkd.isWritable →
       InstrStep X ρ (.copy d s 0) m ρ m
+  -- The floats slice (docs/design/FLOATS.md, F14).
+  /-- `x := a op b` in format `f` (C11 6.5.5, 6.5.6, F.3; `C.FltArith`,
+  as `Red.farith`): any result the C view permits; never undefined for
+  operands of the format. -/
+  | farith {f : FFmt} {x : Temp (.flt f)} {op : FBin} {a b : Expr (.flt f)} {m va vb r} :
+      a.eval X ρ = some va → b.eval X ρ = some vb → FltArith f op.op va vb r →
+      InstrStep X ρ (.farith x op a b) m (ρ.set ⟨_, x⟩ r) m
+  /-- `x := (f') a` (C11 6.3.1.5; `C.FltConv`, as `Conv.fltToFlt`): any
+  result the C view permits. -/
+  | fconv {f f' : FFmt} {x : Temp (.flt f')} {a : Expr (.flt f)} {m v r} :
+      a.eval X ρ = some v → FltConv f f' v r → InstrStep X ρ (.fconv x a) m (ρ.set ⟨_, x⟩ r) m
 
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
 `Expr.eval`, every instruction other than a call by `InstrStep`.

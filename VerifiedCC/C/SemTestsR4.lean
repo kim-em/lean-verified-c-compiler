@@ -81,7 +81,7 @@ def pBlk : Block :=
 def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
-  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The environment's `p` may hold `f`'s address as a whole pointer, with
 its provenance: a load of `p` then gives a pointer to `f`'s block, which
@@ -164,7 +164,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
     ¬ CallStep LO onceSpec [.extCall "f" []] (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
-  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk =>
+  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
     cases hp with
     | here =>
       simp only [fMem, mem1] at hb
@@ -175,7 +175,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk _ _ hpre =>
+  | external hp hv _ hn hb _ hk _ _ _ hpre =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -228,21 +228,23 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
   | call hn => exact absurd hc hn
   | vol hn => exact absurd hc hn
   | trap hn => exact absurd hc hn
-  | volRMW hn | volRMWUB hn | volRMWReadConflictUB hn => exact absurd hc hn
+  | stmtExprS hn => exact absurd hc hn
+  | asmNext hd => cases hd
+  | asmEnter hd => cases hd
+  | volRMW hn | volRMWUB hn | volRMWReadConflictUB hn | asmVolRMWConflictUB hn => exact absurd hc hn
   | _ => rfl
 
 /-! ### Character aliases of a scalar: `(x = 1) + (*(unsigned char *)&x = 2)` -/
 
 /-- The write of `int x` and a write of one of its bytes are to the same
 scalar object (C11 6.5p2). -/
-theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 1, 1, false⟩] :=
-  ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inr (.inr ⟨rfl, by decide, by decide⟩)⟩,
-    .inl rfl⟩
+theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false, false, false⟩] [⟨true, 0, 1, 1, false, false, true⟩] := by
+  unfold Conflict Touch.Same; decide
 
 /-- Distinct elements of an array, and a byte of another element, are
 not. -/
 theorem elements_independent :
-    ¬ Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 4, 4, false⟩, ⟨true, 0, 5, 1, false⟩] := by
+    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩] [⟨true, 0, 4, 4, false, false, false⟩, ⟨true, 0, 5, 1, false, false, true⟩] := by
   rintro ⟨x, hx, y, hy, hs, -⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
   subst hx
@@ -434,7 +436,7 @@ def LS : Linked := { target := T, units := [unitS, unitS] }
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
-    next := 2, clock := 1 }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
 theorem callIn_by_address (u : Nat) (d : FunctionDecl) (body : FunctionBody) (h : CallInTarget LS mS 128 u d body) :
@@ -601,7 +603,7 @@ theorem ext_pre_blind (L : Linked) (e : RExpr) (c : ExprCont) (k : Cont) (a : Ac
     ¬ CallStep L boundSpec log e c k a stk m (some (.extCall "f" abis)) s' := by
   intro h
   cases h with
-  | external _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
+  | external _ _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
 
 /-- The memory after a call bound `int f(void)`. -/
 def boundMem : Mem := Mem.empty.bindExt "f" voidFty false

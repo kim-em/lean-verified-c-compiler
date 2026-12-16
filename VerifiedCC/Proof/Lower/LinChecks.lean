@@ -289,16 +289,20 @@ namespace VerifiedCC.Proof.Lower
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
-open VerifiedCC.Backend.X64.Select (exprSlots argsSlots instrSlots scaleOkB)
+open VerifiedCC.Backend.X64.Select (exprSlots argsSlots instrSlots scaleOkB exprFltFree instrFltFree calleeFltFree
+  sigFltFree)
 
 /-! ## The slots and instructions of the lowered code -/
 
-/-- Every slot an expression names is below `N`. -/
-def SlotsLt (N : Nat) {t : Sty} (e : Expr t) : Prop := ∀ s ∈ exprSlots e, s < N
+/-- Every slot an expression names is below `N`, and it has no floating
+operation (the lowering produces none yet). -/
+def SlotsLt (N : Nat) {t : Sty} (e : Expr t) : Prop := (∀ s ∈ exprSlots e, s < N) ∧ exprFltFree e = true
 
 /-- An instruction naming only slots below `N`, with no `ptrDiff` scale
-out of range. -/
-def IOk (N : Nat) (i : IR.Instr) : Prop := scaleOkB i = true ∧ ∀ s ∈ instrSlots i, s < N
+out of range, and with no floating operation or call signature
+(`Select.instrFltFree`). -/
+def IOk (N : Nat) (i : IR.Instr) : Prop :=
+  scaleOkB i = true ∧ (∀ s ∈ instrSlots i, s < N) ∧ instrFltFree i = true
 
 def COk (N : Nat) {w : Bits} {s : Bool} (c : Expr (.int w s)) : Prop := SlotsLt N c
 
@@ -310,35 +314,40 @@ def CodeOk (N : Nat) (code : List St) : Prop := ∀ st ∈ code, st.Every (IOk N
 section simps
 variable {N : Nat}
 
-@[simp] theorem slotsLt_temp {t : Sty} (x : Temp t) : SlotsLt N (.temp x) ↔ True := by simp [SlotsLt, exprSlots]
+@[simp] theorem slotsLt_temp {t : Sty} (x : Temp t) : SlotsLt N (.temp x) ↔ True := by simp [SlotsLt, exprSlots, exprFltFree]
 @[simp] theorem slotsLt_const {w : Bits} {s : Bool} (v : BitVec w.n) : SlotsLt N (Expr.const (w := w) (s := s) v) ↔ True := by
-  simp [SlotsLt, exprSlots]
-@[simp] theorem slotsLt_sym (g : SymRef) : SlotsLt N (.sym g) ↔ True := by simp [SlotsLt, exprSlots]
-@[simp] theorem slotsLt_null : SlotsLt N (.null) ↔ True := by simp [SlotsLt, exprSlots]
-@[simp] theorem slotsLt_slot (s : SlotId) : SlotsLt N (.slot s) ↔ s < N := by simp [SlotsLt, exprSlots]
+  simp [SlotsLt, exprSlots, exprFltFree]
+@[simp] theorem slotsLt_sym (g : SymRef) : SlotsLt N (.sym g) ↔ True := by simp [SlotsLt, exprSlots, exprFltFree]
+@[simp] theorem slotsLt_null : SlotsLt N (.null) ↔ True := by simp [SlotsLt, exprSlots, exprFltFree]
+@[simp] theorem slotsLt_slot (s : SlotId) : SlotsLt N (.slot s) ↔ s < N := by simp [SlotsLt, exprSlots, exprFltFree]
 @[simp] theorem slotsLt_bin {w s} {o} (a b : Expr (.int w s)) : SlotsLt N (.bin o a b) ↔ SlotsLt N a ∧ SlotsLt N b := by
-  simp [SlotsLt, exprSlots, or_imp, forall_and]
+  simp [SlotsLt, exprSlots, exprFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem slotsLt_shift {w s w' s'} {o} (a : Expr (.int w s)) (b : Expr (.int w' s')) :
     SlotsLt N (.shift o a b) ↔ SlotsLt N a ∧ SlotsLt N b := by
-  simp [SlotsLt, exprSlots, or_imp, forall_and]
+  simp [SlotsLt, exprSlots, exprFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem slotsLt_cmp {w s} {o} (a b : Expr (.int w s)) : SlotsLt N (.cmp o a b) ↔ SlotsLt N a ∧ SlotsLt N b := by
-  simp [SlotsLt, exprSlots, or_imp, forall_and]
-@[simp] theorem slotsLt_un {w s} {o} (a : Expr (.int w s)) : SlotsLt N (.un o a) ↔ SlotsLt N a := by simp [SlotsLt, exprSlots]
-@[simp] theorem slotsLt_lnot {w s} (a : Expr (.int w s)) : SlotsLt N (.lnot a) ↔ SlotsLt N a := by simp [SlotsLt, exprSlots]
+  simp [SlotsLt, exprSlots, exprFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
+@[simp] theorem slotsLt_un {w s} {o} (a : Expr (.int w s)) : SlotsLt N (.un o a) ↔ SlotsLt N a := by simp [SlotsLt, exprSlots, exprFltFree]
+@[simp] theorem slotsLt_lnot {w s} (a : Expr (.int w s)) : SlotsLt N (.lnot a) ↔ SlotsLt N a := by simp [SlotsLt, exprSlots, exprFltFree]
 @[simp] theorem slotsLt_conv {w s w' s'} (a : Expr (.int w s)) : SlotsLt N (.conv (w' := w') (s' := s') a) ↔ SlotsLt N a := by
-  simp [SlotsLt, exprSlots]
+  simp [SlotsLt, exprSlots, exprFltFree, and_comm]
 
-theorem argsSlots_lt {args : List AExpr} : (∀ s ∈ argsSlots args, s < N) ↔ ∀ a ∈ args, SlotsLt N a.2 := by
+theorem argsSlots_lt {args : List AExpr} :
+    ((∀ s ∈ argsSlots args, s < N) ∧ args.all (exprFltFree ·.2) = true) ↔ ∀ a ∈ args, SlotsLt N a.2 := by
   induction args with
   | nil => simp [argsSlots]
   | cons a l ih =>
     obtain ⟨t, e⟩ := a
-    simp only [argsSlots, List.mem_append, or_imp, forall_and, ih, List.mem_cons, forall_eq_or_imp]; simp [SlotsLt]
+    rw [List.forall_mem_cons, ← ih]
+    simp only [argsSlots, List.mem_append, or_imp, forall_and, List.all_cons, Bool.and_eq_true, SlotsLt]
+    constructor
+    · rintro ⟨⟨h1, h2⟩, h3, h4⟩; exact ⟨⟨h1, h3⟩, h2, h4⟩
+    · rintro ⟨⟨h1, h3⟩, h2, h4⟩; exact ⟨⟨h1, h2⟩, h3, h4⟩
 
 section
 open BitOps
 
-@[simp] theorem slotsLt_c64 (v : Nat) : SlotsLt N (c64 v) := by simp [SlotsLt, exprSlots, c64]
+@[simp] theorem slotsLt_c64 (v : Nat) : SlotsLt N (c64 v) := by simp [SlotsLt, exprSlots, exprFltFree, c64]
 
 theorem slotsLt_popE {x : U64} (hx : SlotsLt N x) : ∀ n, SlotsLt N (popE x n)
   | 0 => by simp [popE]
@@ -401,30 +410,33 @@ theorem every_seqList' {l : List St} (h : CodeOk N l) : (seqList l).Every (IOk N
   Lc.every_seqList h
 
 @[simp] theorem iOk_set {t} (x : Temp t) (e : Expr t) : IOk N (.set x e) ↔ SlotsLt N e := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt]
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
 @[simp] theorem iOk_load {t} (x : Temp t) (p : Expr .ptr) (al : Nat) : IOk N (.load x p al) ↔ SlotsLt N p := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt]
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
 @[simp] theorem iOk_store {t} (p : Expr .ptr) (v : Expr t) (al : Nat) :
     IOk N (.store p v al) ↔ SlotsLt N p ∧ SlotsLt N v := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_init {t} (p : Expr .ptr) (v : Expr t) (al : Nat) :
     IOk N (.init p v al) ↔ SlotsLt N p ∧ SlotsLt N v := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
-@[simp] theorem iOk_ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (sc : Nat) :
-    IOk N (.ptrAdd x p k sc) ↔ SlotsLt N p ∧ SlotsLt N k := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
+@[simp] theorem iOk_ptrAdd (x : Temp .ptr) (p : Expr .ptr) (k : Expr .offset) (sc : Nat) (w : Option Nat) :
+    IOk N (.ptrAdd x p k sc w) ↔ SlotsLt N p ∧ SlotsLt N k := by
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_ptrCmp (x : Temp .cint) (o : Cmp) (p q : Expr .ptr) :
     IOk N (.ptrCmp x o p q) ↔ SlotsLt N p ∧ SlotsLt N q := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt, or_imp, forall_and]
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_ptrToInt {w s} (x : Temp (.int w s)) (p : Expr .ptr) : IOk N (.ptrToInt x p) ↔ SlotsLt N p := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt]
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
 @[simp] theorem iOk_intToPtr {w s} (x : Temp .ptr) (e : Expr (.int w s)) : IOk N (.intToPtr x e) ↔ SlotsLt N e := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt]
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
 @[simp] theorem iOk_ptrTruth (x : Temp .cint) (p : Expr .ptr) : IOk N (.ptrTruth x p) ↔ SlotsLt N p := by
-  simp [IOk, scaleOkB, instrSlots, SlotsLt]
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
 @[simp] theorem iOk_callDirect (d : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr) :
-    IOk N (.call d (.direct f) sig args) ↔ ∀ a ∈ args, SlotsLt N a.2 := by
-  simp only [IOk, scaleOkB, instrSlots, true_and]; exact argsSlots_lt
+    IOk N (.call d (.direct f) sig args) ↔ sigFltFree sig = true ∧ ∀ a ∈ args, SlotsLt N a.2 := by
+  simp only [IOk, scaleOkB, instrSlots, instrFltFree, calleeFltFree, true_and, Bool.and_eq_true, ← argsSlots_lt]
+  constructor
+  · rintro ⟨h1, h2, h3⟩; exact ⟨h2, h1, h3⟩
+  · rintro ⟨h2, h1, h3⟩; exact ⟨h1, h2, h3⟩
 
 end simps
 
@@ -469,6 +481,30 @@ theorem ovfSets_ok {o : OverflowOp} {wa sa wb sb} {ea : Expr (.int wa sa)} {eb :
     ∀ e ∈ es, SlotsLt N e.2 := by
   cases o <;> simp only [Overflow.sets, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
     simp_all [Overflow.fit, Overflow.lowOf, Overflow.highOf, Overflow.lo32, Overflow.hi32]
+
+/-- The lowering's signatures have no floating type. -/
+theorem sigOf?_fltFree {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) :
+    sigFltFree sig = true := by
+  have hps : ∀ {qs : List QualType} {ps : List Sty}, qs.mapM (fun q => styOf? T q.ty) = some ps →
+      ps.all (!·.isFlt) = true := by
+    intro qs
+    induction qs with
+    | nil => intro ps h; simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h; subst h; rfl
+    | cons q qs ih =>
+      intro ps h
+      simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+        Option.some.injEq] at h
+      obtain ⟨t, ht, ts, hts, rfl⟩ := h
+      simp [styOf?_isFlt ht, ih hts]
+  unfold sigOf? at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨ps, hp, h⟩ := h
+  split at h
+  · simp only [Option.pure_def, Option.some.injEq] at h; subst h
+    simp [sigFltFree, hps hp]
+  · simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨t, ht, rfl⟩ := h
+    simp [sigFltFree, hps hp, styOf?_isFlt ht]
 
 /-- The callee of a `Typed` call is direct and has no code. -/
 theorem calleeR_direct {X : ECtx} {Y : Typed.Ctx} {fn n code callee n'} (h : CalleeR X fn n code callee n')
@@ -549,7 +585,7 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
     have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     have := condR_ok (N := N) hc (by simp_all)
     have h0 : SlotsLt N (constOf cv.1 cv.2.1 0) := by
-      obtain ⟨w, s, _⟩ := cv; cases w <;> cases s <;> simp [constOf, SlotsLt, exprSlots]
+      obtain ⟨w, s, _⟩ := cv; cases w <;> cases s <;> simp [constOf, SlotsLt, exprSlots, exprFltFree]
     simp_all
   | _, _, _, _, _, .arith ha hb _ hr, ht => by
     have h1 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
@@ -646,23 +682,25 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
     have p₁ : SlotsLt N pd := k₁.2 _ rfl
     have p₂ : SlotsLt N ps := k₂.2 _ rfl
     have hi : ∀ n, IOk N (.copy pd ps n) := fun n => by
-      refine ⟨rfl, fun s hs => ?_⟩
+      refine ⟨rfl, fun s hs => ?_, by simp [instrFltFree, p₁.2, p₂.2]⟩
       simp only [instrSlots, List.mem_append] at hs
       rcases hs with hs | hs
-      · exact p₁ s hs
-      · exact p₂ s hs
+      · exact p₁.1 s hs
+      · exact p₂.1 s hs
     refine ⟨?_, k₁.2⟩
     simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
     exact ⟨⟨k₁.1, k₂.1, k₃.1⟩, hi _, trivial⟩
-  | _, _, _, _, _, .callVoid hc ha _ _, ht => by
+  | _, _, _, _, _, .callVoid hc ha hs _, ht => by
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     obtain ⟨rfl, f, rfl⟩ := calleeR_direct hc ht.1.1.1.1.1
     have := lowArgs_ok ha _ ht.1.2
+    have hsf := sigOf?_fltFree hs
     simp_all
-  | _, _, _, _, _, .callVal hc ha _ _, ht => by
+  | _, _, _, _, _, .callVal hc ha hs _, ht => by
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     obtain ⟨rfl, f, rfl⟩ := calleeR_direct hc ht.1.1.1.1.1
     have := lowArgs_ok ha _ ht.1.2
+    have hsf := sigOf?_fltFree hs
     simp_all
 
 theorem lowL_ok : ∀ {e n code p n'}, LowL X e n code p n' → Typed.lvalue Y e = true → CodeOk N code ∧ SlotsLt N p
@@ -795,8 +833,9 @@ theorem lowS_ok {ret : QualType} : ∀ {X : SCtx} {st n s n'}, LowS X st n s n' 
     | mk hl =>
       have h1 := lowR_ok hN hl ht.1.1.1
       have hx := h1.2 _ rfl
-      exact ⟨every_seqList' h1.1, ⟨by simpa [COk, SlotsLt, exprSlots] using hx,
-        fun lo hi => by simpa [COk, SlotsLt, exprSlots, Compile.Linearise.caseTest] using hx⟩, lowS_ok hb hN ht.1.2⟩
+      exact ⟨every_seqList' h1.1, ⟨by simpa [COk, SlotsLt, exprSlots, exprFltFree] using hx,
+        fun lo hi => by simpa [COk, SlotsLt, exprSlots, exprFltFree, Compile.Linearise.caseTest] using hx⟩,
+        lowS_ok hb hN ht.1.2⟩
   | _, _, _, _, _, .case hb, hN, ht | _, _, _, _, _, .dflt hb, hN, ht | _, _, _, _, _, .label _ hb, hN, ht => by
     have := lowS_ok hb hN (by simpa [Typed.stmt] using ht)
     exact this
@@ -947,7 +986,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
   rcases hs with ⟨i, hi', hs⟩ | hs
   · have := hi i hi'
     cases i with
-    | op i => exact this.1.2 s hs
+    | op i => exact this.1.2.1 s hs
     | alloc _ | free _ => simp [instSlots] at hs
   · cases hb : b.term with
     | jump e =>
@@ -957,12 +996,12 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
       rw [hb] at ht hs; simp only [TermEvery] at ht
       obtain ⟨⟨hc, -⟩, ht1, hf1⟩ := ht
       simp only [termSlots, ht1, hf1, argsSlots, List.append_nil] at hs
-      exact hc s hs
+      exact hc.1 s hs
     | ret v =>
       rw [hb] at ht hs; simp only [TermEvery] at ht
       cases v with
       | none => simp [termSlots] at hs
-      | some e => exact ht.1 e rfl s (by simpa [termSlots] using hs)
+      | some e => exact (ht.1 e rfl).1 s (by simpa [termSlots] using hs)
     | trap => rw [hb] at hs; simp [termSlots] at hs
 
 /-- A lowered unit is `Lc.Ok`. -/
@@ -972,6 +1011,49 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
     exact Proof.Iface.global_noVol hgy
   rw [hu] at hq'; cases hq'; exact hok
+
+/-- The linearisation of a lowered function has no floating type or
+operation where selection looks (`Select.funcFltFree`). -/
+theorem lin_fltFree {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) (hok : Lc.Ok q)
+    {fn : Lc.Func} (h : fn ∈ q.funcs) : Backend.X64.Select.funcFltFree (lineariseFunc fn) = true := by
+  obtain ⟨N, -, hb⟩ := lin_blocks hq hok h
+  obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq h
+  have hsig : sigFltFree fn.sig = true := sigOf?_fltFree (func_inv hlow).2.1
+  have hps : ∀ q ∈ fn.params, (!q.2.isFlt) = true := by
+    intro q hq'
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq'
+    obtain ⟨prm, hprm⟩ := SF.some_of_length (SF.params_length hlow) hi
+    obtain ⟨t, ht', hst⟩ := SF.func_param hlow hprm
+    rw [hi] at ht'; cases ht'
+    simp [styOf?_isFlt hst]
+  simp only [Backend.X64.Select.funcFltFree, Bool.and_eq_true, List.all_eq_true]
+  refine ⟨⟨hsig, hps⟩, fun lb hlb => ⟨⟨?_, fun i hi => ?_⟩, ?_⟩⟩
+  · rw [(hb lb hlb).1]; simp
+  · have := (hb lb hlb).2.1 i hi
+    cases i with
+    | op i => exact this.1.2.2
+    | alloc _ | free _ => rfl
+  · have := (hb lb hlb).2.2
+    cases hterm : lb.2.term with
+    | jump e =>
+      rw [hterm] at this; simp only [TermEvery] at this
+      simp [Backend.X64.Select.termFltFree, Backend.X64.Select.edgeFltFree, this]
+    | branch c t f =>
+      rw [hterm] at this; simp only [TermEvery] at this
+      simp [Backend.X64.Select.termFltFree, Backend.X64.Select.edgeFltFree, this.1.1.2, this.2.1, this.2.2]
+    | ret v =>
+      rw [hterm] at this; simp only [TermEvery] at this
+      cases v with
+      | none => rfl
+      | some e =>
+        have h1 := (this.1 e rfl).2
+        have h2 := this.2 e rfl
+        simp only [sigFltFree, Bool.and_eq_true] at hsig
+        have h3 := hsig.2
+        rw [← h2] at h3
+        simp only [Option.all_some] at h3
+        simp [Backend.X64.Select.termFltFree, Backend.X64.Select.aexprFltFree, h1, h3]
+    | trap => rfl
 
 /-- **The checks after linearisation pass on a lowered unit**
 (`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the
@@ -998,7 +1080,8 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     obtain ⟨fn, hfn, rfl⟩ := hmem g hg
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
     obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
-    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq'⟩
+    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq',
+      lin_fltFree hq hok hfn⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
       | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩

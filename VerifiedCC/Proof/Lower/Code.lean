@@ -51,17 +51,17 @@ inductive KindR : ArithKind → Sty → Prop
 /-- `ptrAddFresh p k scale sub`. -/
 inductive PtrAddR (p : Expr .ptr) (scale : Nat) : AExpr → Bool → Nat → List St → Expr .ptr → Nat → Prop
   | add {w s ek n} : PtrAddR p scale ⟨.int w s, ek⟩ false n
-      [.instr (.set (⟨n⟩ : Temp .offset) (.conv ek)), .instr (.ptrAdd ⟨n + 1⟩ p (.temp ⟨n⟩) scale)]
+      [.instr (.set (⟨n⟩ : Temp .offset) (.conv ek)), .instr (.ptrAdd ⟨n + 1⟩ p (.temp ⟨n⟩) scale none)]
       (.temp ⟨n + 1⟩) (n + 2)
   | sub {w s ek n} : PtrAddR p scale ⟨.int w s, ek⟩ true n
       [.instr (.set (⟨n⟩ : Temp .offset) (.conv ek)), .instr (.set (⟨n + 1⟩ : Temp .offset) (.un .neg (.temp ⟨n⟩))),
-        .instr (.ptrAdd ⟨n + 2⟩ p (.temp ⟨n + 1⟩) scale)]
+        .instr (.ptrAdd ⟨n + 2⟩ p (.temp ⟨n + 1⟩) scale none)]
       (.temp ⟨n + 2⟩) (n + 3)
 
 /-- `offsetAddr base off`. -/
 inductive OffR (base : Expr .ptr) : Nat → Nat → List St → Expr .ptr → Nat → Prop
   | zero {n} : OffR base 0 n [] base n
-  | pos {off n} : off ≠ 0 → OffR base off n [.instr (.ptrAdd ⟨n⟩ base (constOf .b64 true off) 1)] (.temp ⟨n⟩) (n + 1)
+  | pos {off n} : off ≠ 0 → OffR base off n [.instr (.ptrAdd ⟨n⟩ base (constOf .b64 true off) 1 none)] (.temp ⟨n⟩) (n + 1)
 
 /-- The function a callee designates by name, as `rvalueNode` lowers it
 to a direct call. -/
@@ -233,7 +233,7 @@ inductive LowR (X : ECtx) : Ast.Expr → Nat → List St → Option AExpr → Na
       LowL X lv n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
       LowR X (.mk (.ptrIncDec pre inc lv sz) ty c l) n
         (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al),
-          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
   /-- A call of a function with no result. -/
@@ -268,7 +268,8 @@ inductive LowL (X : ECtx) : Ast.Expr → Nat → List St → Expr .ptr → Nat �
   | member {e c i ty cat l n code p n₁ mb} : LowL X e n code p n₁ →
       C.memberOf X.P.composites c i = some mb →
       LowL X (.mk (.member e c i) ty cat l) n
-        (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1)]) (.temp ⟨n₁⟩) (n₁ + 1)
+        (code ++ [.instr (.ptrAdd ⟨n₁⟩ p (constOf .b64 true mb.offset) 1 (memberWhole X.P.composites c))])
+        (.temp ⟨n₁⟩) (n₁ + 1)
 
 /-- `rvalueList X es`. -/
 inductive LowArgs (X : ECtx) : List Ast.Expr → Nat → List St → List AExpr → Nat → Prop

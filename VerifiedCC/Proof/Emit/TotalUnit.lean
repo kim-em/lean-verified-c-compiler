@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Alloc.Keep
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.Lower.Pre
@@ -227,7 +228,7 @@ open Proof.Iface (kept global_of_mem mem_of_global global_ok decl_of_mem funcsOf
 variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
 
 theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (linearise q)).funcs) :
-    ∃ fn ∈ q.funcs, f = Select.selFunc (lineariseFunc fn) := by
+    ∃ fn ∈ q.funcs, f = Select.selFunc [] (lineariseFunc fn) := by
   rw [(select_linearise q).2.2] at hf
   obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hf
   exact ⟨fn, hfn, rfl⟩
@@ -236,7 +237,7 @@ theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (linearise q)).funcs) :
 theorem mfunc_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {f : Mx.Func}
     (hf : f ∈ (select (linearise q)).funcs) :
     ∃ fd ∈ p.functions.toList, ∃ b, fd.body = some b ∧ ∃ fn ∈ q.funcs,
-      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc (lineariseFunc fn) ∧
+      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc [] (lineariseFunc fn) ∧
       f.name = Lower.refOf fd.symbol fd.linkage := by
   obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
   obtain ⟨fd, hfd, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs hu) fn hfn
@@ -474,8 +475,8 @@ theorem dataRefs_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok 
 theorem sliceSig_sig {f : FunType} (h : Typed.sliceSig f = true) :
     ∃ sig, Lower.sigOf? Target.x86_64_linux f = some sig := by
   obtain ⟨r, ps, v, pr⟩ := f
-  obtain ⟨sig, hs, -⟩ := Proof.Lower.sigOf?_ok (f := .mk r ps v true) (by
-    simpa [Typed.funTypeOk, Typed.sliceSig, FunType.prototyped, FunType.params, FunType.ret] using h)
+  obtain ⟨sig, hs, -⟩ := Proof.Lower.sigOf?_ok (f := .mk r ps false true) (by
+    simpa [Typed.funTypeOk, Typed.sliceSig, FunType.prototyped, FunType.params, FunType.ret, FunType.variadic] using h)
   exact ⟨sig, hs⟩
 
 theorem find_mem {α : Type} {l : List α} {P : α → Bool} {a : α} (h : l.find? P = some a) : a ∈ l ∧ P a = true :=
@@ -510,7 +511,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     cases hb : fd.body with
     | some b =>
       obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) fd hfd b hb
-      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc (lineariseFunc fn), ?_, ?_⟩))
+      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc [] (lineariseFunc fn), ?_, ?_⟩))
       · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
       · exact func_name hfb
     | none =>
@@ -557,7 +558,7 @@ theorem params_of (hq : lower p = .ok q) :
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
   have hsig := (Proof.Lower.func_inv hfb).2.1
   have hpre := (Proof.Lower.pre_of_ok (Proof.Lower.lower_lcOk hq) fn hfn).sig
-  have h1 : (Select.selFunc (lineariseFunc fn)).params.length = fn.params.length := by
+  have h1 : (Select.selFunc [] (lineariseFunc fn)).params.length = fn.params.length := by
     simp [Select.selFunc, lineariseFunc]
   have h2 : fn.params.length = fn.sig.params.length := by rw [← hpre, List.length_map]
   rw [h1, h2, sig_params_length hsig]
@@ -572,6 +573,26 @@ theorem decls_of (hq : lower p = .ok q) :
   obtain ⟨f, hf, -, hc, hsig, -⟩ := decl_of_mem hu hd
   rw [sig_params_length hsig]
   exact bounds_fun hb hf (.inr (List.contains_iff_mem.1 hc))
+
+/-- **`unitChecks`: no defined function has a floating type** (`sigOf?`
+has none). -/
+theorem funcsFlt_of (hq : lower p = .ok q) :
+    ∀ f ∈ (select (linearise q)).funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true := by
+  obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
+  intro f hf
+  obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
+  have hsig := (Proof.Lower.func_inv hfb).2.1
+  simpa [Select.selFunc, lineariseFunc, Select.sigFltFree] using Proof.Lower.sigOf?_fltFree hsig
+
+/-- **`unitChecks`: no declaration has a floating type** (`sigOf?` has
+none). -/
+theorem declsFlt_of (hq : lower p = .ok q) :
+    ∀ d ∈ (select (linearise q)).decls, (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt)) = true := by
+  obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
+  intro d hd
+  rw [(select_linearise q).2.1] at hd
+  obtain ⟨f, -, -, -, hsig, -⟩ := decl_of_mem hu hd
+  exact Proof.Lower.sigOf?_fltFree hsig
 
 /-- **`unitChecks`: every object's alignment is a power of two.** -/
 theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (select (linearise q)).globals, globalAlignOk g = true := by
@@ -625,7 +646,7 @@ theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : Functio
     {b : FunctionBody} (hb : d.body = some b) :
     ((select (linearise q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
   obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) d hd b hb
-  refine List.any_eq_true.2 ⟨Select.selFunc (lineariseFunc fn), ?_, ?_⟩
+  refine List.any_eq_true.2 ⟨Select.selFunc [] (lineariseFunc fn), ?_, ?_⟩
   · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
   · show (fn.name == _) = true
     rw [func_name hfb]; exact beq_self_eq_true _
@@ -721,9 +742,58 @@ theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
       (select_good hq hf lb hlb).2.2⟩)
     hd
     (fun f hf lb hlb i hi => callArgsOk_of hq ((select_good hq hf lb hlb).1 i hi).2)
-    (decls_of hq) (globalAlignOk_of hq)
+    (decls_of hq) (declsFlt_of hq) (globalAlignOk_of hq)
     (fun f hf lb hlb i hi => callDeclared_of hq ((select_good hq hf lb hlb).1 i hi).2)
+    (funcsFlt_of hq)
 
 end assemble
+
+/-! ### The allocated unit
+
+Register allocation (`Regalloc.unit`) renames registers only: the
+symbols an instruction or terminator names, the unit's references and
+its globals are the original's, so `NamesOk'` and `unitChecks` carry
+over (`namesOk'_unit`, `Alloc.unitChecks_unit`). -/
+
+theorem addrSyms_rename (σ : Mx.VReg → Mx.VReg) (a : Mx.Addr) : addrSyms (a.rename σ) = addrSyms a := by
+  obtain ⟨b, _, _⟩ := a
+  cases b <;> rfl
+
+theorem opndSyms_rename (σ : Mx.VReg → Mx.VReg) (x : Mx.Opnd) : opndSyms (x.rename σ) = opndSyms x := by
+  cases x <;> simp only [Mx.Opnd.rename, opndSyms, addrSyms_rename]
+
+theorem instrSyms_rename (σ : Mx.VReg → Mx.VReg) (i : Mx.Instr) : instrSyms (i.rename σ) = instrSyms i := by
+  cases i <;> simp only [Mx.Instr.rename, instrSyms, opndSyms_rename, addrSyms_rename]
+
+theorem termSyms_rename (σ : Mx.VReg → Mx.VReg) (t : Mx.Term) : termSyms (t.rename σ) = termSyms t := by
+  cases t <;> simp only [Mx.Term.rename, termSyms, opndSyms_rename]
+
+theorem unitRefs_unit (o : Opts) (m : Mx.Unit) : unitRefs o (Regalloc.unit m) = unitRefs o m := by
+  simp [unitRefs, List.map_map, Function.comp_def]
+
+/-- **`NamesOk'` of the allocated unit.** -/
+theorem namesOk'_unit {o : Opts} {m : Mx.Unit} (h : NamesOk' o m) : NamesOk' o (Regalloc.unit m) where
+  tag := h.tag
+  plain := by rw [unitRefs_unit]; exact h.plain
+  distinct := by simpa [List.map_map, Function.comp_def] using h.distinct
+  align := h.align
+  refs := by
+    intro f hf lb hlb
+    simp only [Alloc.unit_funcs, List.mem_map] at hf
+    obtain ⟨f, hf, rfl⟩ := hf
+    rw [Regalloc.func_eq] at hlb
+    simp only [Mx.Func.rename, List.mem_map] at hlb
+    obtain ⟨lb, hlb, rfl⟩ := hlb
+    rw [unitRefs_unit]
+    refine ⟨fun i hi g hg => ?_, fun g hg => ?_⟩
+    · simp only [Mx.Block.rename, List.mem_map] at hi
+      obtain ⟨i, hi, rfl⟩ := hi
+      rw [instrSyms_rename] at hg
+      exact (h.refs f hf lb hlb).1 i hi g hg
+    · simp only [Mx.Block.rename] at hg
+      rw [termSyms_rename] at hg
+      exact (h.refs f hf lb hlb).2 g hg
+  dataRefs := h.dataRefs
+  dataNames := h.dataNames
 
 end VerifiedCC.Proof.Emit

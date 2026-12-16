@@ -125,7 +125,7 @@ theorem ovf_tail {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Ex
                   omega }
         have hm := MR.ovfTail (X := X) (m := m) (ty := ty) (nm := nm) (fe := fe) (f₁ := f₁) (f₂ := f₂) (f₃ := f₃) hk hs hal hot'
         rw [show n₀ + (i + 1) = n₀ + i + 1 by omega] at hm
-        exact .inr ⟨_, .refl, by simpa [flatS] using hm⟩
+        exact .inr ⟨_, RStar.toB .refl, by simpa [flatS] using hm⟩
   · -- The store: C's `Red.overflow`.
     have hi11 : i = ovfLen o := Nat.le_antisymm hot.i_le hi
     subst hi11

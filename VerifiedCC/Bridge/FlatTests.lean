@@ -8,10 +8,20 @@ import VerifiedCC.IR.Cfg.Flat
 # Definition-only tests of the flat `Cfg` semantics
 
 Regression tests of `IR/Cfg/Flat.lean` and `IR/Expr/Flat.lean` from the
-definitions alone (no bridge proof), so that a deliberate bug in the
-definitions is caught here (`scripts/mutation-check.sh`, *Milestone 3,
-lane C*):
+definitions alone (no bridge proof). They are ordinary regression tests:
+the compiler's IRs are outside the mutation scope, covered by the proofs
+(docs/design/MUTATIONS.md). They test that:
 
+* floating arithmetic keeps its operands' order (`farith_noncommutative`,
+  and `farith_nan_first`: of two NaNs, the first operand's),
+  a conversion to the same format copies every bit (`fconv_same_bits`),
+  one between the formats keeps a NaN's payload as far as it fits
+  (`fconv_nan_payload`), and a finite value beyond `float`'s range narrows
+  to an infinity (`fconv_overflow`),
+  and a floating value crosses the ABI as SSE bits of its width
+  (`flt_abi_bits`), also through a call in, its parameter slot and its
+  return (`flt_param_roundtrip`), and through an outbound call with mixed
+  INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -93,6 +103,30 @@ theorem feval_conv_sign :
     (Expr.conv (w := .b8) (s := true) (w' := .b32) (s' := false) (.const 0xFF)).feval (fun _ => none)
       (fun _ => none) FTemps.zero = some 0xFFFFFFFF := by decide
 
+/-- Floating arithmetic is the x86 result with its operands in order:
+`1.0 - 2.0` is `-1.0`, `1.0 / 4.0` is `0.25` (`farithBits`). -/
+theorem farith_noncommutative :
+    farithBits .sub .f64 0x3FF0000000000000 0x4000000000000000 = 0xBFF0000000000000 ∧
+    farithBits .div .f64 0x3FF0000000000000 0x4010000000000000 = 0x3FD0000000000000 := by
+  decide +kernel
+
+/-- A conversion to the same format is the identity on the bits, a
+signalling NaN's payload kept (`fconvBits`; FLOATS.md: the dialect's
+exact copy). -/
+theorem fconv_same_bits :
+    fconvBits .f64 .f64 0x7FF4000000000001 = 0x7FF4000000000001 ∧
+    fconvBits .f32 .f32 0x7FA00001 = 0x7FA00001 := ⟨rfl, rfl⟩
+
+/-- A `double` crosses the ABI as an SSE value of its bits, a
+noncanonical NaN's payload kept (`FVal.abi`, `ofAbi`); inbound, an
+INTEGER value of the same width, or an SSE value of `float`'s width, is
+no `double` (`ofAbi`). -/
+theorem flt_abi_bits :
+    FVal.abi ⟨.flt .f64, 0x7FF4000000000001⟩ = .sse 64 0x7FF4000000000001 ∧
+    ofAbi (.flt .f64) (.sse 64 0x7FF4000000000001) = some 0x7FF4000000000001 ∧
+    ofAbi (.flt .f64) (.mk 64 0x7FF4000000000001) = none ∧
+    ofAbi (.flt .f64) (.sse 32 0x7FC00001) = none := by decide
+
 /-! ### A program -/
 
 def slot0 : SlotDecl := { id := 0, size := 4, align := 4 }
@@ -123,7 +157,7 @@ def gFun : Func where
   slots := [slot0]
   params := []
   entry := 0
-  blocks := [(0, { params := [], body := [.alloc [0], .op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1),
+  blocks := [(0, { params := [], body := [.alloc [0], .op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1 none),
     .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]], term := .ret none })]
 
 def eSig : Sig := ⟨[.cint], some .cint⟩
@@ -187,20 +221,145 @@ theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
   refine Star.silent .free ?_
   exact Star.event (.retOut (r := some ⟨.cint, 42⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)) (.refl _)
 
+/-- A signalling `float` NaN with a payload: not the canonical NaN. -/
+def sNaN32 : BitVec 32 := 0x7FA00001
+
+def kx : Temp (.flt .f32) := ⟨0⟩
+
+def kBlock : Block := { params := [], body := [.op (.load kx (.slot 0) 4)], term := .ret (some ⟨_, .temp kx⟩) }
+
+/-- `float k(float x) { return x; }`, with `x` in slot 0. -/
+def kFun : Func where
+  name := { name := "k" }
+  sig := { params := [.flt .f32], ret := some (.flt .f32) }
+  slots := [slot0]
+  params := [(0, .flt .f32)]
+  entry := 0
+  blocks := [(0, kBlock)]
+
+def unitK : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := []
+  decls := []
+  funcs := [kFun]
+
+def FLK : FlatLayout where
+  symAddr s := if s = ⟨none, "k"⟩ then some 0x1000 else none
+  frame s := if s = ⟨none, "k"⟩ then some frame32 else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- The environment calls `k` with a noncanonical NaN of class SSE; `k`
+binds it to its parameter slot, loads it back and returns it: the same
+SSE bits come out (`ofAbi`, `bindParams`, the load, `FVal.abi`). -/
+theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1)
+    [.callIn 0x1000 [.sse 32 sNaN32] [], .retOut (some (.sse 32 sNaN32))] (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+    ⟨m1, m1, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  refine Star.silent (.instr rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.flt .f32, sNaN32⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)) (.refl _)
+
+/-- `double e2(long, double);` -/
+def e2Sig : Sig := ⟨[.int .b64 true, .flt .f64], some (.flt .f64)⟩
+
+def cx : Temp (.flt .f64) := ⟨0⟩
+
+def cBlock : Block :=
+  { params := [],
+    body := [.op (.call (some ⟨_, cx⟩) (.direct ⟨"e2", false⟩) e2Sig
+      [⟨.int .b64 true, .const (w := .b64) (s := true) 5⟩, ⟨.flt .f64, .fconst (f := .f64) 0x7FF4000000000001⟩])],
+    term := .ret (some ⟨_, .temp cx⟩) }
+
+/-- `double c(void) { return e2(5, sNaN); }`, with `e2` external. -/
+def cFun : Func where
+  name := { name := "c" }
+  sig := { params := [], ret := some (.flt .f64) }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, cBlock)]
+
+def unitC : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := []
+  decls := [⟨⟨"e2", false⟩, e2Sig⟩]
+  funcs := [cFun]
+
+def FLC : FlatLayout where
+  symAddr s := if s = ⟨none, "c"⟩ then some 0x1000 else if s = ⟨none, "e2"⟩ then some 0x1030 else none
+  frame s := if s = ⟨none, "c"⟩ then some { size := 16, slotOff := fun _ => none } else none
+  stackLo := 0x10000
+  top := 0x20000
+
+/-- An outbound call with an INTEGER and an SSE argument, in order and of
+their classes (`.mk 64 5`, then the signalling NaN's bits as `.sse 64`),
+and an SSE result that the caller keeps in its temporary and returns:
+the environment's `.sse 64` bits come back out unchanged (`FVal.abi`,
+`ofAbiRet`, `setDst`). -/
+theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
+    [.callIn 0x1000 [] [], .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001],
+      .extRet (some (.sse 64 0x7FF8000000000042)) [], .retOut (some (.sse 64 0x7FF8000000000042))]
+    (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
+    ⟨m1, m1, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  refine Star.event (.call (.external (s := ⟨none, "e2"⟩)
+    (vs := [⟨.int .b64 true, 5⟩, ⟨.flt .f64, 0x7FF4000000000001⟩]) rfl rfl rfl
+    (by intro ds hds d hd _; simp [unitC] at hds; subst hds; simp at hd; subst hd; rfl) rfl)) ?_
+  refine Star.event (.extRet ⟨m1, m1, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩ rfl rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.flt .f64, 0x7FF8000000000042⟩) notInternal_nil rfl rfl
+    (frameMem_refl _ _ _)) (.refl _)
+
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
+
+/-- A conversion between the formats keeps a quiet NaN's payload as far
+as it fits, as `cvtss2sd` and `cvtsd2ss` do: `float` payload `0x123`
+widens to the `double` payload `0x123 << 29` and narrows back, while
+narrowing drops the low 29 bits of a `double` payload, so
+`0x7FF8000000000001` narrows to `0x7FC00000` (`fconvBits` through
+`FAct.instr`). -/
+theorem fconv_nan_payload :
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.fconv (⟨0⟩ : Temp (.flt .f64)) (.fconst (f := .f32) 0x7FC00123))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f64))) = some 0x7FF8002460000000 ∧
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.fconv (⟨0⟩ : Temp (.flt .f32)) (.fconst (f := .f64) 0x7FF8002460000000))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7FC00123 ∧
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.fconv (⟨0⟩ : Temp (.flt .f32)) (.fconst (f := .f64) 0x7FF8000000000001))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7FC00000 := by decide +kernel
+
+/-- `(float)1e300` is `+inf` (`cvtsd2ss` overflows to an infinity; Annex
+F.3), as in the block semantics (`lc_fconv_overflow`). -/
+theorem fconv_overflow :
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.fconv (⟨0⟩ : Temp (.flt .f32)) (.fconst (f := .f64) 0x7E37E43C8800759C))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f32))) = some 0x7F800000 := by decide +kernel
+
+/-- Of two quiet NaNs, flat addition returns the first operand's
+(`addsd` keeps its destination's NaN): either is permitted by the C view,
+so only this test, not the bridge, fixes the operand order through
+`FAct.instr`. -/
+theorem farith_nan_first :
+    (gAct.instr FL1 (fun _ => true) (fun _ => true) m1
+      (.farith (⟨0⟩ : Temp (.flt .f64)) .add (.fconst 0x7FF8000000000001) (.fconst 0x7FF8000000000002))).map
+      (fun p => p.1.get (⟨0⟩ : Temp (.flt .f64))) = some 0x7FF8000000000001 := by decide +kernel
 
 /-- The byte after `g`'s slot is its return address: storing to it is
 undefined. -/
 theorem store_retaddr_wrong : Star (flatLTS [unit1] FL1)
-    (.run gAct [.op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1),
+    (.run gAct [.op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1 none),
       .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]] (.ret none) [] m1) [] .wrong := by
   refine Star.silent (.instr rfl) ?_
   exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)
 
 /-- A load from an unmapped address is undefined. -/
 theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
-    (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1), .op (.load (ti 2) (.temp ⟨1⟩) 4)] (.ret none) [] m1)
+    (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1 none), .op (.load (ti 2) (.temp ⟨1⟩) 4)] (.ret none) [] m1)
     [] .wrong := by
   refine Star.silent (.instr rfl) ?_
   exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl) (.refl _)

@@ -41,8 +41,8 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
     {b : Mx.Block} {j : Nat} (hpc : s.pc = E.addr j) (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (he : e ∈ b.term.edges)
-    (hsp : (s.data.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes a s.data.regs.get64 s.data.dmem)
-    (hrest : Rest E s.data.dmem a (callerView a s.data.regs.get64 s.data.dmem) stk ctl)
+    (hsp : (s.data.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes E a s.data.regs.get64 s.data.dmem)
+    (hrest : Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl)
     (hpl : PlacedAt E.I.base j (sized ((ectxOf E a.unit (fidx E a) a.fn).edge e)))
     (hrun : ORunnable E.I ctl j (sized ((ectxOf E a.unit (fidx E a) a.fn).edge e)))
     (hms : MemShape E.I s.data.dmem) :
@@ -61,7 +61,7 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
   have hbm := block_mem hb
   have hbm' := block_mem hb'
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
-  have hcfr : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hcfi : c.fi = fidx E a := by rw [← hcdef]; rfl
   have hcpar : c.params e.target = b'.params := by
@@ -86,7 +86,7 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
   have htake : Mx.takeEdge a e = some (ρ, b') := by
     unfold Mx.takeEdge; rw [hb']; simp [hlen, ρ, xs]
   -- the edge's sequence
-  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hrest.frameOK)
   have hlenz : ((c.params e.target).zip e.args).length = e.args.length := by
     rw [hcpar, List.length_zip, hlen, Nat.min_self]
   have hmemz : ∀ q ∈ (c.params e.target).zip e.args, q.1 ∈ b'.params ∧ q.2 ∈ e.args := by
@@ -111,10 +111,10 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
       homeAbove_of_safe (c := c.toFCtx) (f := a.fn) (by rw [hcfr]; rfl) (by rw [hcfr]; exact hsafe)
         (hargv _ (hmemz q hq).2)⟩)
     (by
-      have := locs_nodup (spillAll_valid a.fn) ((c.params e.target).zip e.args)
+      have := locs_nodup (hP.valid.of hrest.frameOK) ((c.params e.target).zip e.args)
         (by rw [hcpar, List.map_fst_zip (by omega)]; exact hnd) (fun q hq => hparv _ (hmemz q hq).1)
       rw [hcfr]; exact this)
-    (by rw [hcfr]; exact edge_fits (c := fctx a) (f := a.fn) rfl hbm he (c.params e.target))
+    (by rw [hcfr]; exact edge_fits (c := fctx E a) (f := a.fn) rfl hbm he (c.params e.target))
     (by rw [hcfr]; exact hFr)
     (fun d hd => ⟨d, hd, rfl⟩)
   rw [hXdef] at hw
@@ -126,21 +126,21 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
   rintro t ⟨d, hd, rfl⟩
   rw [hcfr] at hd
   obtain ⟨hd1, hd2, hd3, hd4, hd5, hd6⟩ := hd
-  have hfrr : (fctx a).fr = Frame.ofFunc a.fn (spillAll a.fn) := rfl
-  have L := ofFunc_layout a.fn (spillAll a.fn)
-  have hsz : a.frame.size = (fctx a).fr.size := by rw [hfr, frameOf_size]; rfl
+  have hfrr : (fctx E a).fr = Frame.ofFunc a.fn (E.al a.fn) := rfl
+  have L := ofFunc_layout a.fn (E.al a.fn)
+  have hsz : a.frame.size = (fctx E a).fr.size := by rw [hfr, frameOf_size]; rfl
   have hspd : a.sp = a.base - a.frame.size := rfl
-  have hfits := edge_fits (c := fctx a) (f := a.fn) rfl hbm he (c.params e.target)
+  have hfits := edge_fits (c := fctx E a) (f := a.fn) rfl hbm he (c.params e.target)
   rw [hlenz] at hfits
-  have hsb8 := spill_below_ret (f := a.fn) (a := spillAll a.fn) 0
+  have hsb8 := spill_below_ret (f := a.fn) (a := E.al a.fn) 0
   rw [hsp] at hd4
-  have hkeep : ∀ x, ¬ (a.sp ≤ x ∧ x + (fctx a).fr.spillBase < a.base) → byte d.dmem x = byte s.data.dmem x := by
+  have hkeep : ∀ x, ¬ (a.sp ≤ x ∧ x + (fctx E a).fr.spillBase < a.base) → byte d.dmem x = byte s.data.dmem x := by
     intro x hx
     apply hd4
     · rw [hlenz]; rw [hfrr] at hx hfits hsz ⊢; rw [L.edgeBase] at hfits ⊢; omega
     · intro q hq k hk
       have hq1 := hparv _ (hmemz q hq).1
-      have hk' := spill_lt (a := spillAll a.fn) hq1 hk
+      have hk' := spill_lt (a := E.al a.fn) hq1 hk
       have := spill_in hk'
       rw [hfrr] at hx hsz ⊢; rw [spillOff_eq]; omega
   have hMA' : MemAgree E h (fun x => ({ a with regs := ρ } : Mx.Act).reserved x || Mx.stkReserved stk x)
@@ -158,9 +158,11 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
   · show ((d.regs.set64 .r11 _).get64 .rsp).toNat = a.sp
     rw [get64_set64_other _ (show Reg64.rsp ≠ Reg64.r11 by decide), hd2]; exact hsp
   · intro v hv
-    apply homeIn_regs (ρ := d.regs.get64)
-    show HomeIn (fctx a) d.regs.get64 d.dmem a.sp v (ρ v)
-    have key : HomeVal (fctx a) d v (ρ v) := by
+    refine homeIn_congr (ρ := d.regs.get64) (M := d.dmem) (fun S hS => ?_) (fun _ _ _ _ => rfl) ?_
+    · have hns := hsafe v hv S hS
+      exact get64_set64_other _ (fun e' => hns (by rw [e']; simp [scratch])) _
+    show HomeIn (fctx E a) d.regs.get64 d.dmem a.sp v (ρ v)
+    have key : HomeVal (fctx E a) d v (ρ v) := by
       by_cases hvp : v ∈ b'.params
       · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hvp
         have hxi : i < xs.length := by simp [xs]; omega
@@ -171,24 +173,24 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
       · show HomeVal _ _ _ (Mx.assignParams a.regs b'.params.reverse xs.reverse _)
         rw [hpr.2 v hvp]
         refine hd5 v (a.regs v)
-          (homeAbove_of_safe (c := fctx a) (f := a.fn) rfl hsafe hv) (fun q hq heq => ?_)
+          (homeAbove_of_safe (c := fctx E a) (f := a.fn) rfl hsafe hv) (fun q hq heq => ?_)
           (by rw [homeVal_iff, hsp]; exact hhomes v hv)
         have hq1 := (hmemz q hq).1
-        rcases v with ⟨vid⟩
-        rcases q with ⟨⟨qid⟩, q2⟩
-        simp [fctx, spillAll] at heq
-        subst heq
+        have := (hP.valid.of hrest.frameOK).inj v hv q.1 (hparv _ hq1) heq
+        subst this
         exact hvp hq1
     rw [homeVal_iff, hd2, hsp] at key; exact key
-  · rw [callerView_eq]
-    apply Rest.withRegs ρ
-    rw [callerView_eq] at hrest
-    refine hrest.congr (fun y hy => hkeep y (by rw [hfrr]; omega)) (fun r hr => ?_)
+  · apply Rest.withRegs ρ
+    refine hrest.step hP.valid (fun y hy => hkeep y (by rw [hfrr]; omega)) (fun y hy => hkeep y ?_) (fun r hr hn => ?_)
+    · obtain ⟨r, o, ho, h1, h2⟩ := hy
+      have := save_at ho
+      rw [hfrr] at ho ⊢; omega
     have hns := allocatable_not_scratch hr
     simp only [scratch, List.mem_cons, List.not_mem_nil, or_false, not_or] at hns
     show (d.regs.set64 .r11 _).get64 r = _
     rw [get64_set64_other _ hns.2.2.2.2.1]
-    exact hd3 r hns.1 hns.2.2.2.2.1 (fun q _ => by simp [fctx, spillAll])
+    exact hd3 r hns.1 hns.2.2.2.2.1 (fun q hq e' =>
+      saved_of_home hP.valid hrest.frameOK (hparv _ (hmemz q hq).1) e' hn)
 
 /-! ## Runs through a jump into more code -/
 
@@ -264,7 +266,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
   have hbm := block_mem hb
-  have hsafe : HomesSafe (spillAll a.fn) a.fn.vregs := Assignment.Valid.homesSafe (spillAll_valid a.fn)
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hrest.frameOK)
   have htv : ∀ v ∈ b.term.vregs, v ∈ a.fn.vregs := fun v hv => vreg_of_term hbm hv
   rw [hterm] at htv
   have hxv : x ∈ a.fn.vregs := htv x (by simp [Mx.Term.vregs])
@@ -278,7 +280,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
   -- the code
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv b.body.length
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
-  have hcfr : c.toFCtx = fctx a := by rw [← hcdef]; rfl
+  have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hcfi : c.fi = fidx E a := by rw [← hcdef]; rfl
   rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm, term_br] at hpl hrun
@@ -361,14 +363,14 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
     have hdfd : d.df = false := hd.df ▸ hdf
     have hMAd : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m := by rw [hd.dmem]; exact hMA
     have hspd : (d.regs.get64 .rsp).toNat = a.sp := by rw [hd.regs .rsp (by simp)]; exact hbody.2.1
-    have hhd : ActHomes a d.regs.get64 d.dmem := actHomes_congr (fun y _ => by rw [hd.dmem]) hbody.2.2.1
-    have hrd : Rest E d.dmem a (callerView a d.regs.get64 d.dmem) stk ctl := by
-      have hr := hrest
-      rw [callerView_eq] at hr ⊢
-      exact hr.congr (fun y _ => by rw [hd.dmem]) fun r hr' => hd.regs r (by
+    have hkr : ∀ r ∈ allocatable, d.regs.get64 r = s.data.regs.get64 r := fun r hr' => hd.regs r (by
         have := allocatable_not_scratch hr'
         simp only [scratch, List.mem_cons, List.not_mem_nil, or_false, not_or] at this ⊢
         exact ⟨this.2.2.2.2.1, this.2.2.2.1, this.1, this.2.1, this.2.2.1⟩)
+    have hhd : ActHomes E a d.regs.get64 d.dmem :=
+      actHomes_congr (hP.valid.of hrest.frameOK) (fun y _ => by rw [hd.dmem]) hkr hbody.2.2.1
+    have hrd : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl :=
+      hrest.step hP.valid (fun y _ => by rw [hd.dmem]) (fun y _ => by rw [hd.dmem]) fun r hr' _ => hkr r hr'
     have hk : ∀ i, (i = 0 ∧ e = t ∨ i = 1 ∧ e = f) →
         OReach E.I ctl h Q ((c.edge t).length + (c.edge f).length)
           ⟨d, @Kraken.label! E.I.base.exe.labels (c.edgeLabel e (n + i))⟩ := by

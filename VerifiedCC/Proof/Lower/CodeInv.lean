@@ -73,6 +73,7 @@ theorem inv_intConst {v ty c l} : RInv X (.mk (.intConst v) ty c l) := by
   cases t with
   | int w sg => obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨[], Em.refl rfl, .intConst ht⟩
   | ptr => exact (run_fail h).elim
+  | flt _ => exact (run_fail h).elim
 
 theorem inv_sizeofType {t v ty c l} : RInv X (.mk (.sizeofType t v) ty c l) := by
   intro s r s' h
@@ -82,6 +83,7 @@ theorem inv_sizeofType {t v ty c l} : RInv X (.mk (.sizeofType t v) ty c l) := b
   cases t with
   | int w sg => obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨[], Em.refl rfl, .sizeofType ht⟩
   | ptr => exact (run_fail h).elim
+  | flt _ => exact (run_fail h).elim
 
 theorem inv_alignofType {t v ty c l} : RInv X (.mk (.alignofType t v) ty c l) := by
   intro s r s' h
@@ -91,6 +93,7 @@ theorem inv_alignofType {t v ty c l} : RInv X (.mk (.alignofType t v) ty c l) :=
   cases t with
   | int w sg => obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨[], Em.refl rfl, .alignofType ht⟩
   | ptr => exact (run_fail h).elim
+  | flt _ => exact (run_fail h).elim
 
 theorem inv_load {cf fe : Bool} {e ty c l} (ih : LInv X e) : RInv X (.mk (.conv .lvalue e cf fe) ty c l) := by
   intro s r s' h
@@ -140,6 +143,9 @@ theorem inv_nullPtr {cf fe : Bool} {e ty c l} (ih : RInv X e) : RInv X (.mk (.co
   | some ⟨.int _ _, _⟩, hl, k₁ =>
     obtain ⟨rfl, rfl⟩ := run_pure k₁
     exact ⟨code, hem, .nullPtr hl (fun _ h => by cases h)⟩
+  | some ⟨.flt _, _⟩, hl, k₁ =>
+    obtain ⟨rfl, rfl⟩ := run_pure k₁
+    exact ⟨code, hem, .nullPtr hl (fun _ h => by cases h)⟩
   | none, hl, k₁ =>
     obtain ⟨rfl, rfl⟩ := run_pure k₁
     exact ⟨code, hem, .nullPtr hl (fun _ h => by cases h)⟩
@@ -159,6 +165,7 @@ theorem inv_ptrToInt {cf fe : Bool} {e ty c l} (ih : RInv X e) : RInv X (.mk (.c
   obtain ⟨ht, rfl⟩ := run_styOf h₂
   cases t with
   | ptr => exact (run_fail k₂).elim
+  | flt _ => exact (run_fail k₂).elim
   | int w sg =>
     obtain ⟨x, s₃, h₃, k₃⟩ := run_bind k₂
     obtain ⟨rfl, hn₃, ho₃⟩ := run_fresh h₃
@@ -174,6 +181,7 @@ theorem inv_intToPtr {cf fe : Bool} {e ty c l} (ih : RInv X e) : RInv X (.mk (.c
   obtain ⟨code, ⟨tv, v⟩, s₁, hem, hl, k₁⟩ := bindRV ih h
   cases tv with
   | ptr => simp only [Lower.asInt] at k₁; exact (run_fail_bind k₁).elim
+  | flt _ => simp only [Lower.asInt] at k₁; exact (run_fail_bind k₁).elim
   | int w sg =>
     simp only [Lower.asInt, pure_bind] at k₁
     obtain ⟨x, s₃, h₃, k₃⟩ := run_bind k₁
@@ -209,9 +217,21 @@ theorem inv_convBody {cf fe : Bool} {k e ty c l} (ih : RInv X e)
       obtain ⟨z, k₃, -⟩ := run_map k₂
       obtain ⟨_, _, _, _, _, hv, -⟩ := run_convFresh k₃
       cases hv
+    | flt _ =>
+      obtain ⟨z, k₃, -⟩ := run_map k₂
+      obtain ⟨_, _, _, _, _, hv, -⟩ := run_convFresh k₃
+      cases hv
+  | flt _ =>
+    obtain ⟨z, k₃, -⟩ := run_map k₂
+    obtain ⟨_, _, _, _, _, hv, -⟩ := run_convFresh k₃
+    cases hv
   | int w sg =>
     cases t with
     | ptr =>
+      obtain ⟨z, k₃, -⟩ := run_map k₂
+      obtain ⟨_, _, _, _, _, -, ht', -⟩ := run_convFresh k₃
+      cases ht'
+    | flt _ =>
       obtain ⟨z, k₃, -⟩ := run_map k₂
       obtain ⟨_, _, _, _, _, -, ht', -⟩ := run_convFresh k₃
       cases ht'
@@ -226,7 +246,7 @@ theorem inv_conv {cf fe : Bool} {k e ty c l} (ih : RInv X e)
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) :
     RInv X (.mk (.conv k e cf fe) ty c l) := by
   intro s r s' h
-  rw [rvalue, rvalueNode.eq_14] at h
+  rw [rvalue, rvalueNode.eq_15] at h
   · exact inv_convBody ih hk (fun _ => rfl) h
   all_goals (intro hx; subst hx; rcases hk with h' | h' | h' | h' | h' <;> cases h')
 
@@ -236,6 +256,7 @@ theorem inv_unary {op k e ty c l} (ih : RInv X e) : RInv X (.mk (.unary op k e) 
   · obtain ⟨code, ⟨tv, v⟩, s₁, hem, hl, k₁⟩ := bindRV ih h
     cases tv with
     | ptr => simp only [Lower.asInt] at k₁; exact (run_fail_bind k₁).elim
+    | flt _ => simp only [Lower.asInt] at k₁; exact (run_fail_bind k₁).elim
     | int w sg =>
       simp only [Lower.asInt, pure_bind] at k₁
       obtain ⟨u, s₂, h₂, k₂⟩ := run_bind k₁
@@ -251,6 +272,7 @@ theorem inv_builtin {nm : String} {fe : Bool} {b e ty c l} (ih : RInv X e) : RIn
   obtain ⟨code, ⟨tv, v⟩, s₁, hem, hl, k₁⟩ := bindRV ih h
   cases tv with
   | ptr => simp only [Lower.asInt] at k₁; exact (run_fail_bind k₁).elim
+  | flt _ => simp only [Lower.asInt] at k₁; exact (run_fail_bind k₁).elim
   | int w sg =>
     simp only [Lower.asInt, pure_bind] at k₁
     split at k₁
@@ -340,6 +362,7 @@ theorem inv_cmpIntBody {fe : Bool} {op k a b ty c l} (hk : k ≠ .pointer) (iha 
   rw [hf] at k₂
   cases ta with
   | ptr => simp only [Lower.asInt] at k₂; exact (run_fail_bind k₂).elim
+  | flt _ => simp only [Lower.asInt] at k₂; exact (run_fail_bind k₂).elim
   | int w sg =>
     simp only [Lower.asInt, pure_bind] at k₂
     obtain ⟨eb, s₃, h₃, k₃⟩ := run_bind k₂
@@ -657,7 +680,7 @@ theorem inv_call {fn args fty ty c l} (ihf : RInv X fn) (iha : AInv X args.toLis
   cases hd : directOf fn with
   | some f =>
     obtain ⟨ty₁, c₁, l₁, cf, fe, ty₂, c₂, l₂, rfl⟩ := directOf_some hd
-    rw [rvalueNode.eq_33] at h
+    rw [rvalueNode.eq_41] at h
     obtain ⟨rf, s₀, h₀, k₀⟩ := run_bind h
     obtain ⟨ln, hln, rfl, e₀⟩ := run_symRef h₀
     obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
@@ -687,7 +710,7 @@ theorem inv_call {fn args fty ty c l} (ihf : RInv X fn) (iha : AInv X args.toLis
       rw [hn₅, hn₄]; exact .callVal hlc hla hsig hret
 
   | none =>
-    rw [rvalueNode.eq_34] at h
+    rw [rvalueNode.eq_42] at h
     · obtain ⟨cc, p, s₀, hemc₀, hlp, k₀⟩ := bindRP ihf h
       obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
       obtain ⟨rfl, e₁⟩ := run_pure h₁
@@ -758,7 +781,7 @@ theorem linv_member {e c i ty cat l} (ih : LInv X e) : LInv X (.mk (.member e c 
 theorem linv_other {n ty c l} (h₁ : ∀ x, n ≠ .var (.local x)) (h₂ : ∀ g, n ≠ .var (.global g))
     (h₃ : ∀ e sb, n ≠ .deref e sb) (h₄ : ∀ e c i, n ≠ .member e c i) : LInv X (.mk n ty c l) := by
   intro s a s' h
-  rw [lvalue, lvalueNode.eq_5 X n h₁ h₂ h₃ h₄] at h
+  rw [lvalue, lvalueNode.eq_5 X n false h₁ h₂ h₃ h₄] at h
   exact (run_fail h).elim
 
 theorem ainv_nil : AInv X [] := by

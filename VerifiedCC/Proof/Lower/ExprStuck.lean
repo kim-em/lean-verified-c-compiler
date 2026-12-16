@@ -59,6 +59,8 @@ theorem step_load_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.REx
   | load _ hacc' hl =>
     rw [hacc] at hacc'; cases hacc'
     exact h ⟨_, _, .load hq (hcr.load hl)⟩
+  | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+  | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
 /-- **`-e`, `~e` with no lowered step**: C's `Red.unary` would give it
 one. -/
@@ -92,6 +94,7 @@ theorem step_cmpInt_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Exp
   | ptrEq => simp [C.cmpIsInt] at hck
   | ptrRel => simp [C.cmpIsInt] at hck
   | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
+  | cmpNullptr => simp [C.cmpIsInt] at hck
 
 /-- **A pointer comparison with no lowered step**: C's `Red.ptrEq` or
 `Red.ptrRel` would give it one. -/
@@ -113,6 +116,10 @@ theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualTy
       rcases hop with rfl | rfl | rfl | rfl <;> simp [cmpOf]
     exact h ⟨_, _, .ptrRel hop' hx.1 hy.1 he⟩
   | cmpFlt hf => simp [C.cmpFltOf] at hf
+  | cmpNullptr _ _ _ _ _ h0 =>
+    rcases h0 with rfl | rfl
+    · exact hx.2 0 rfl
+    · exact hy.2 0 rfl
 
 /-- **An integer to pointer conversion with no lowered step**: C's
 `Conv.intToPtr` would give it one. -/
@@ -148,6 +155,8 @@ theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {
   | assign _ hacc' _ hst _ =>
     rw [hacc] at hacc'; cases hacc'
     exact h ⟨_, _, .store hq hy.1 (hcr.store_iff.1 hst)⟩
+  | assignNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+  | assignAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
 end
 

@@ -6,13 +6,17 @@ import VerifiedCCSpec.Sem.Behaviour
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Mem
+import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Builtins
+import VerifiedCCSpec.C.Subobject
+import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.VolRMW
+import VerifiedCCSpec.C.Args
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.Target.X64.Kraken
 import VerifiedCCSpec.Target.X64.Lift

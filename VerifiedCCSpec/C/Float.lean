@@ -57,11 +57,34 @@ def fltFmt (T : Target) (k : FloatKind) : Option FFmt :=
   | .binary64 => some .f64
   | _ => none
 
-/-- A floating type (`float`, `double`, `long double`). The calls and
-returns that pass one to or from the environment have no ABI value yet,
-so they are outside the domain (`FltCallOut`, `Step.retOutUB`). -/
+/-- The format of a floating type's ABI value (the floats slice, the
+ABI): its format, for `float` and `double` (class SSE, psABI §3.2.3);
+none for `long double`, by the slice's policy (PLAN.md: `long double`
+is out of scope), whatever its format: on the default target it is of
+class X87 (an argument in memory, a result in `%st(0)`), and on a target
+where it has the format of a `double` (`x86_64_linux_ldbl64`, GCC's
+`-mlong-double-64`, which passes it as SSE) it is still excluded, a
+distinct type (C17 6.2.5p10) the slice does not take. The C side (`ToAbi`, `OfAbi`, `noAbiTy`) and the
+target's slots (`Target.Open.abiSlot`) both use it. -/
+def abiFmt (T : Target) : FloatKind → Option FFmt
+  | .longDouble => none
+  | k => fltFmt T k
+
+/-- A floating type (`float`, `double`, `long double`). -/
 def isFltTy : CType → Bool
   | .float _ => true
+  | _ => false
+
+/-- The temporary exclusion of floating types without an ABI format
+(`abiFmt`): `long double`, excluded by the slice's policy (PLAN.md) on
+every target (on the default one it is of class X87, psABI §3.2.3, and
+the frontend refuses its values). It concerns floating types only:
+`false` for any other type, which says nothing of whether that type has
+an ABI value (`ToAbi`, `OfAbi` decide that). The calls and returns
+that pass one to or from the environment are outside the domain
+(`FltCallOut`, `Step.retOutUB`, `ArgsReadable`). -/
+def noAbiTy (T : Target) : CType → Bool
+  | .float k => (abiFmt T k).isNone
   | _ => false
 
 /-- The format of a floating arithmetic kind (`none` for an integer one). -/

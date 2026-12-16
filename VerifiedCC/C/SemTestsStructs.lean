@@ -18,8 +18,12 @@ unions*). Like `SemTests.lean`, these import only the definitions and
   members), `bitfield_no_subobject` (no subobject at a bit-field);
 * member access: `member_offset` (`Red.member`), `member_beyond_ub` (the
   member must lie within the object), `member_one_past_ub` (the base
-  must designate a whole structure: not one past an array of them), `member_needs_lvalue`
-  (`NodeInSlice`);
+  must designate a whole structure: not one past an array of them),
+  `member_amb_ok`, `member_amb_sub_ub` and `amb_sub_ok` (an ambiguous base
+  is committed by the structure's size, also for the member at offset 0),
+  `member_outside_struct_ub` (a member starts within its structure),
+  `member_fam_at_size` (or at its end, for a flexible array member),
+  `member_needs_lvalue` (`NodeInSlice`);
 * byte semantics: `member_store_keeps_padding` (a member store changes
   only the member's bytes), `union_pun_low_byte` (a union's byte member
   reads the low byte of an `int` stored through another member),
@@ -111,7 +115,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none } }
+def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 
@@ -121,8 +125,8 @@ def ptObj (size : Nat) : Mem := mem1 (blk0 size 8 (.object true) .unit none fals
 theorem member_offset :
     Red X (.op (.member (ex (.var (.local "s")) ptTy) 0 1) intTy [.loc (.blk 0 0) []]) (ptObj 16)
       (.loc (.blk 0 4) []) (ptObj 16) :=
-  .member (mb := { name := some "x", type := intTy, offset := 4, align := 4 }) rfl rfl
-    (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
+  .member (mb := { name := some "x", type := intTy, offset := 4, align := 4 }) (sz := 16) rfl rfl
+    (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
     (.blk (k := 4) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- `p->y` through a pointer to an object of 4 bytes (too small for a
@@ -131,7 +135,7 @@ theorem member_beyond_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.member (ex (.var (.local "s")) ptTy) 0 2) longTy [.loc (.blk 0 0) []]) (ptObj 4) r m' := by
   intro h
   cases h with
-  | member hm _ _ hp =>
+  | member hm _ _ _ hp =>
     simp only [X, Linked.comps, List.getElem?_cons_zero, P, cs, memberOf, ptComp] at hm
     cases hm
     cases hp with
@@ -147,7 +151,7 @@ theorem member_one_past_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.member (ex (.var (.local "s")) ptTy) 0 0) charTy [.loc (.blk 0 16) []]) (ptObj 16) r m' := by
   intro h
   cases h with
-  | member hm hsz hfit _ =>
+  | member hm hsz hfit _ _ =>
     have e : compSize (X.L.comps X.act.unit) 0 = some 16 := rfl
     rw [e] at hsz; cases hsz
     cases hfit with
@@ -155,6 +159,136 @@ theorem member_one_past_ub (r : RExpr) (m' : Mem) :
       simp only [ptObj, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
       simp [blk0] at h₂
+
+/-- Two adjacent live objects of a `struct pt` each, blocks 0 and 1, and
+an ambiguous pointer `amb 0 1 0` to them (one past block 0, or the start
+of block 1), whose choice is not made yet. -/
+def ptBlk : Block := blk0 16 8 (.object true) .unit none false
+
+def ambMem : Mem :=
+  { blocks := fun b => if b = 0 ∨ b = 1 then some ptBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+def ambP : Ptr := .amb 0 1 0
+
+theorem noConflict_nil₂ : NoConflict [[], []] := by
+  intro i j f g _ hi _ hc
+  obtain ⟨x, hx, -⟩ := hc
+  have : f = [] := by rcases i with _ | _ | i <;> simp at hi <;> exact hi
+  subst this; cases hx
+
+def charPtrTy : QualType := .mk (.pointer charTy) {} none
+def ptPtrTy : QualType := .mk (.pointer ptTy) {} none
+
+/-- `(*p)` for `struct pt *p`. -/
+def derefP : Ast.Expr := ex (.deref (ex (.var (.local "p")) ptPtrTy) false) ptTy
+
+/-- `e - 1` on a `char *` operand: `Red.ptrAdd` with element size 1. -/
+def subOne (p : Ptr) (fp : Footprint) : RExpr :=
+  .op (.ptrAdd (ex (.var (.local "q")) charPtrTy) (ex (.intConst 1) intTy) 1 true) charPtrTy
+    [.val (.ptr p) fp, .val (.int 1) []]
+
+/-- `p->c` (offset 0) with `p` ambiguous is defined, and commits `p` to
+the object after it, the only one holding a whole `struct pt` from `p`
+(C11 6.5.2.3p4): by the structure's size, not by the member's offset. -/
+theorem member_amb_ok :
+    Red X (.op (.member derefP 0 0) charTy [.loc ambP []])
+      ambMem (.loc ambP []) (ambMem.commitAdd ambP 16) :=
+  .member (mb := { name := some "c", type := charTy, offset := 0, align := 1 }) (sz := 16) rfl rfl
+    (.ambUp (blk := ptBlk) (by simp [ambMem]) rfl (by decide) (by decide)) (by decide)
+    (.ambZero ⟨ptBlk, by simp [ambMem], rfl⟩)
+
+/-- `&p->c - 1`, with `p` ambiguous, is undefined: the member access
+committed `p` to the object after it, and `&p->c` is the start of that
+object, so `- 1` leaves it (6.5.6p8); it cannot reach back to the end of
+the object before `p`. -/
+theorem member_amb_sub_ub (r : RExpr) (m' : Mem)
+    (h : Red X (.op (.member derefP 0 0) charTy
+      [.loc ambP []]) ambMem r m') (q : Ptr) (fp : Footprint) (hr : r = .loc q fp) :
+    ¬ ∃ r' m'', Red X (subOne q fp) m' r' m'' := by
+  cases h with
+  | member hm hsz hfit _ hp =>
+    cases hr
+    have e : compSize (X.L.comps X.act.unit) 0 = some 16 := rfl
+    rw [e] at hsz; cases hsz
+    have e₂ : memberOf (X.L.comps X.act.unit) 0 0 = some { name := some "c", type := charTy, offset := 0, align := 1 } :=
+      rfl
+    rw [e₂] at hm; cases hm
+    have hn : ambMem.norm ambP = ambP := by simp [Mem.norm, ambMem, Mem.aliveB, ambP, ptBlk, blk0]
+    rw [hn] at hp
+    cases hp with
+    | ambUp _ _ h₀ => exact absurd h₀ (by decide)
+    | ambDown _ _ h₀ => exact absurd h₀ (by decide)
+    | ambZero =>
+    rintro ⟨r', m'', h'⟩
+    cases h' with
+    | ptrAdd _ hpa =>
+      have hn' : (ambMem.commitAdd ambP ((16 : Nat) : Int)).norm (.amb 0 1 0) = .blk 1 0 := by
+        simp [Mem.norm, Mem.commitAdd, Mem.commit, ambMem, ambP]
+      rw [hn'] at hpa
+      cases hpa with
+      | blk _ _ _ _ h₁ _ => simp at h₁
+    | _ => simp_all [subOne]
+
+/-- Without a member access, `p - 1` with `struct pt *p` ambiguous is
+defined: it picks the object before `p` (one past its end, minus one
+`struct pt`, which fits in it: `Mem.PtrAdd.ambDown`). -/
+theorem amb_sub_ok :
+    Red X (.op (.ptrAdd (ex (.var (.local "p")) ptPtrTy) (ex (.intConst 1) intTy) 16 true) ptPtrTy
+        [.val (.ptr ambP) [], .val (.int 1) []])
+      ambMem (.val (.ptr (.blk 0 0)) []) (ambMem.commitAdd ambP (-16)) :=
+  .ptrAdd (n := 1) (sz := 16) (sub := true) noConflict_nil₂
+    (.ambDown (blk := ptBlk) (by simp [ambMem]) rfl (by decide) (by decide))
+
+/-- A table whose structure (8 bytes) lists a member at offset 12,
+outside it; no table of the frontend's has one. -/
+def badComp : Composite :=
+  { tag := some "bad", isUnion := false,
+    members := #[{ name := some "x", type := intTy, offset := 12, align := 4 }],
+    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def badX : Ctx :=
+  { L := { target := T, units := [{ P with composites := #[badComp] }] },
+    act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
+
+/-- A member beyond the end of its structure designates nothing, even
+inside a larger object (`ptObj 16`): a member lies within its structure
+(C11 6.7.2.1p15). -/
+theorem member_outside_struct_ub (r : RExpr) (m' : Mem) :
+    ¬ Red badX (.op (.member (ex (.var (.local "s")) (.mk (.composite 0) {} none)) 0 0) intTy
+      [.loc (.blk 0 0) []]) (ptObj 16) r m' := by
+  intro h
+  cases h with
+  | member hm hsz _ hle _ =>
+    have e : compSize (badX.L.comps badX.act.unit) 0 = some 8 := rfl
+    rw [e] at hsz; cases hsz
+    have e₂ : memberOf (badX.L.comps badX.act.unit) 0 0 = some { name := some "x", type := intTy, offset := 12, align := 4 } :=
+      rfl
+    rw [e₂] at hm; cases hm
+    exact absurd hle (by decide)
+
+/-- `struct fam { int n; int a[]; }`: 4 bytes, the flexible array member
+`a` at offset 4, the structure's size (C11 6.7.2.1p18). -/
+def famComp : Composite :=
+  { tag := some "fam", isUnion := false,
+    members := #[{ name := some "n", type := intTy, offset := 0, align := 4 },
+      { name := some "a", type := .mk (.array intTy .incomplete) {} none, offset := 4, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := true, packed := false }
+
+def famX : Ctx :=
+  { L := { target := T, units := [{ P with composites := #[famComp] }] },
+    act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
+
+/-- `s->a`, the flexible array member at the structure's size, in an
+object of 16 bytes (room for three elements) is defined: a member may
+start at the end of its structure. -/
+theorem member_fam_at_size :
+    Red famX (.op (.member (ex (.var (.local "s")) (.mk (.composite 0) {} none)) 0 1)
+        (.mk (.array intTy .incomplete) {} none) [.loc (.blk 0 0) []]) (ptObj 16)
+      (.loc (.blk 0 4) []) (ptObj 16) :=
+  .member (mb := { name := some "a", type := .mk (.array intTy .incomplete) {} none, offset := 4, align := 4 })
+    (sz := 4) rfl rfl
+    (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)) (by decide)
+    (.blk (k := 4) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
 
 /-- A member of a structure value that is no lvalue (`f().x`, which the
 frontend gives for a call returning a structure) is not a node of the
@@ -210,22 +344,30 @@ def uTy : QualType := .mk (.composite 3) {} none
 def uLv : LocalVar := { name := "u", type := uTy, align := 4, loc := default }
 def uAct : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[uLv], body := .null },
-    locals := fun x => if x = "u" then some 0 else none }
+    locals := fun x => if x = "u" then some 0 else none, va := none }
 def uMem : Mem := mem1 (blk0 4 4 (.object true) .unit none false .undef)
 
 /-- `union u v = { .c = 1 };` (steps `steps`): the initialisation first sets
 all four bytes of `v` to zero, the bytes of `i` that `c` does not cover
 included (C17 6.2.6.1p7 leaves them unspecified; this semantics chooses
 zero, `Step.initAgg`), so that reading `v.i` afterwards reads no
-indeterminate byte; it is the only step. -/
-theorem union_init_zeroes (E : EnvSpec) (log : List Event) (steps : Array InitStep) (k : Cont) (stk : List Frame)
+indeterminate byte; it is the only step (with an initialiser, `steps ≠ #[]`:
+without one, `Step.initIndet` may also reset the bytes; and the initialiser
+being no single expression for the whole union, `wholeInit`). -/
+theorem union_init_zeroes (E : EnvSpec) (log : List Event) (steps : Array InitStep) (hs : steps ≠ #[])
+    (hw : wholeInit steps = false) (k : Cont) (stk : List Frame)
     (ev : Option Event) (s' : State) (h : Step X.L E log (.stmt (.init "u" steps) k uAct stk uMem) ev s') :
     ev = none ∧ s' = .stmt .null (.initRest 0 uTy steps.toList k) uAct stk
       (uMem.update 0 (Mem.setBytes (blk0 4 4 (.object true) .unit none false .undef) 0 (List.replicate 4 (.int 0)))) := by
   have hlv : uAct.localVar "u" = some uLv := rfl
   cases h with
-  | initS _ hl hco => rw [hlv] at hl; cases hl; cases hco
-  | initAgg hb hl _ hn hblk _ _ =>
+  | initS _ hl hco =>
+    rw [hlv] at hl; cases hl
+    rcases hco with hco | hco
+    · cases hco
+    · simp [hw] at hco
+  | initIndet => exact absurd rfl hs
+  | initAgg hb hl _ _ hn hblk _ _ =>
     rw [hlv] at hl; cases hl
     have e : objSize X.L.target (X.L.comps uAct.unit) uLv.type.ty = some 4 := rfl
     rw [e] at hn; cases hn

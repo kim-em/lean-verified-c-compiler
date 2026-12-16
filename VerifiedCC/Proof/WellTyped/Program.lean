@@ -13,7 +13,7 @@ Issue #28: totality against the frontend's judgement
 (`TotalWTStatement`) owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names → Typed ∧
 Scoped`. This file proves the conjuncts of `Typed.check` about the unit
 as a whole (`typed_of_funcs`), leaving the facts of each function
-definition (`Typed.func`) as the premise:
+definition (`Typed.func`, which `func_of` proves) as the premise:
 
 * the functions have distinct symbols (`WellTyped.symbolsUnique`);
 * every object the unit defines, or declares and uses, has a type of
@@ -62,9 +62,9 @@ theorem filterMap_symbol_sublist : ∀ l : List FunctionDecl,
 /-- The structure and union part of `Slice.check`. -/
 theorem check_comps {p : Program} (h : InSlice p) :
     (checkComps p (fun s => (defsOf p).refs.contains s)).rejections.isEmpty = true := by
-  unfold InSlice check at h
+  unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
-  exact h.2
+  exact h.1.2
 
 /-- An object the unit defines, or declares and uses, passes the slice's
 checks of objects: `checkGlobal` (by the definitions' part, or by the
@@ -151,7 +151,7 @@ theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
   · rename_i heq
     cases heq
     split at hco
-    · cases hco; simp [QualType.ty, C.objSize, C.elemSize, hsz, hpos]
+    · cases hco; simp [QualType.ty, C.objSize, hsz, hpos]
     · cases hco
   · rename_i heq
     cases heq
@@ -159,7 +159,7 @@ theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
     · rename_i hcnd
       cases hco
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hcnd
-      simp [QualType.ty, C.objSize, C.elemSize, hsz, Nat.mul_pos hcnd.2 hpos]
+      simp [QualType.ty, C.objSize, hsz, Nat.mul_pos hcnd.2 hpos]
     · cases hco
   · cases hco
 
@@ -244,7 +244,7 @@ theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p
     (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b = true) :
     Typed p := by
   have hnd := fun_symbols_nodup hw
-  unfold Typed Typed.check
+  unfold Typed Typed.check Typed.checkAt
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
   refine ⟨⟨⟨⟨(filterMap_symbol_sublist _).nodup hnd, hnd⟩, ?_⟩, ?_⟩, usedDeclsOk hs⟩
   · intro g hg
@@ -257,7 +257,8 @@ theorem typed_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p
     | none =>
       simp only [Bool.or_eq_true, Bool.not_eq_true']
       by_cases hu : (C.usedSyms p).contains f.symbol = true
-      · exact Or.inr (used_decl_prototyped hs hmem (List.contains_iff_mem.1 hu))
+      · have hu' := List.contains_iff_mem.1 hu
+        exact Or.inr (by simp [used_decl_prototyped hs hmem hu', used_decl_variadic hs hmem hu'])
       · exact Or.inl (by simpa using hu)
 
 end VerifiedCC.Proof.WellTyped

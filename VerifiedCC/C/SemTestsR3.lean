@@ -113,7 +113,7 @@ theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (
 /-! ### Unsequenced conflicts before later calls: `(i++, add(40, 2)) + (i++, add(40, 2))` -/
 
 /-- The settled write of `i` that `i++` made in a comma's first operand. -/
-def wI : Touch := ⟨true, 0, 0, 4, true⟩
+def wI : Touch := ⟨true, 0, 0, 4, true, false, false⟩
 
 def callE : Ast.Expr := ex callNode
 
@@ -273,6 +273,7 @@ theorem const_param_readonly (m : Mem) (a a' : Act) (m' : Mem) (bs : List BlockI
     (h : BindParams L2 a m [constParam] [.int 1] a' m' bs) :
     ∃ b, bs = [b] ∧ ∀ c al v b' off m'', ¬ m'.Store c al (.blk b 0) v b' off m'' := by
   cases h with
+  | consFlt _ _ _ _ hty => cases hty
   | cons _ _ _ hi hrest =>
     cases hrest
     refine ⟨_, rfl, fun c al v b' off m'' hs => ?_⟩
@@ -331,7 +332,7 @@ def fragBlk : Block :=
 def tgtBlk : Block := blk0 4 4 (.object true) .unit none false
 
 def fragMem : Mem :=
-  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- Block 1 placed at `0x7ffffffc`. -/
 def fragMem₁ : Mem := fragMem.update 1 { tgtBlk with addr := some 0x7FFFFFFC }
@@ -395,7 +396,7 @@ theorem compound_placement_ub :
     RedUB ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) []]) fragMem := by
   refine .placed (.step (b := 1) (a := 0x7FFFFFFC) (.fresh (blk := tgtBlk) (by simp [fragMem]) rfl rfl
     ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_consistent, rfl⟩) .refl)
-    ⟨by simp [RExpr.done], rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ ?_
+    ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ ?_
   · by_cases h0 : b' = 0
     · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0] at *
     · simp [fragMem, h0, hne] at hb
@@ -427,8 +428,11 @@ theorem compound_placement_ub :
             | intToFlt _ _ _ hdst => cases hdst
             | fltToInt _ hsrc => cases hsrc
             | fltToFlt _ hsrc => cases hsrc
+            | wideToFlt _ _ _ hdst => cases hdst
+            | fltToWide _ hsrc => cases hsrc
           | indet _ _ he hi =>
             rw [frag_expose _ he] at hi
             rw [frag_bytes] at hi; exact absurd hi (by decide)
+    | fcompound _ _ _ _ _ _ ha => cases ha
 
 end VerifiedCC.C.SemTestsR3
