@@ -61,8 +61,10 @@ replaces a short distinctive piece of text in one definition, runs
   clone, is skipped and named on the PASS line (merge CI builds first,
   so it has one); any other failure to read the pinned file (a missing
   object, a checkout that is no Git repository) fails, with Git's
-  message, and so does a package the manifest does not pin and a
-  mutation that names a symbolic link; the post-build
+  message, and so does a package the manifest does not pin, a target
+  that cannot be read as UTF-8 text, and a mutation that names (or lies
+  under) a symbolic link, which `mutation_check.py` also refuses in the
+  working tree before its scratch copy (`link_errors`); the post-build
   check reads the package's working tree, which Lake leaves as it is
   when it is at the pin with local edits, so the two can disagree on a
   locally edited package);

@@ -569,7 +569,9 @@ try:
     #     missing file is reported, and so is every failed lookup; only a
     #     package with no checkout is skipped.
     import subprocess  # noqa: E402
-    genv = mc.git_env()
+    # The fixture's Git ignores the user's and the system's configuration
+    # (a signing or hook setting there must not break the suite).
+    genv = dict(mc.git_env(), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     pk = os.path.join(hdir, ".lake", "packages")
     prepo = os.path.join(pk, "R")
     os.makedirs(prepo)
@@ -601,6 +603,18 @@ try:
     # Git checkout (Git must not look in an enclosing repository).
     subprocess.run(["git", "init", "-q", os.path.join(pk, "W")], check=True, env=genv)
     os.makedirs(os.path.join(pk, "N"))
+    # A checkout whose .git is a file (--separate-git-dir), at the pin.
+    subprocess.run(["git", "init", "-q", "--separate-git-dir", os.path.join(work, "sgit"), os.path.join(pk, "S")],
+                   check=True, env=genv)
+    with open(os.path.join(pk, "S", "A.lean"), "w", encoding="utf-8") as f:
+        f.write("def sep := 1\n")
+    g(os.path.join(pk, "S"), "add", "A.lean")
+    g(os.path.join(pk, "S"), "commit", "-q", "-m", "pin")
+    srev0 = g(os.path.join(pk, "S"), "rev-parse", "HEAD")
+    # A target that is a directory in the tree, and one that is no UTF-8.
+    os.makedirs(os.path.join(hdir, "T", "D.lean"))
+    with open(os.path.join(hdir, "T", "B.lean"), "wb") as f:
+        f.write(b"def b := \xff\n")
     # A symbolic link in the repository's tree.
     os.symlink("H.lean", os.path.join(hdir, "T", "L.lean"))
 
@@ -612,14 +626,24 @@ try:
              pm("lost", ".lake/packages/R/Lost.lean"), pm("link", ".lake/packages/R/Link.lean"),
              pm("nocommit", ".lake/packages/W/X.lean"), pm("nogit", ".lake/packages/N/X.lean"),
              pm("unbuilt", ".lake/packages/U/X.lean"), pm("stray", ".lake/packages/V/X.lean"),
-             pm("treelink", "T/L.lean")]
-    sk, unp = set(), set()
-    pins = {"R": rev, "U": "0" * 40, "W": "0" * 40, "N": rev}
+             pm("treelink", "T/L.lean"), pm("sepgit", ".lake/packages/S/A.lean", ("def sep := 1", "")),
+             pm("treedir", "T/D.lean"), pm("treebytes", "T/B.lean"), pm("after", "T/H.lean", ("def a := 7", ""))]
+    sk, unp = {}, set()
+    pins = {"R": rev, "U": "0" * 40, "W": "0" * 40, "N": rev, "S": srev0}
     errs = mc.hunk_errors(hdir, cases, source=mc.pinned_source(pins, sk, unp))
 
     def err(i, text=""):
         return any(e.startswith(i + ":") and text in e for e in errs)
     check("read_file: a symbolic link in the tree is refused", err("treelink", "symbolic link"))
+    check("read_file: a directory or a non-UTF-8 target is reported, and the sweep goes on",
+          err("treedir", "cannot be read") and err("treebytes", "cannot be read") and err("after", "occurs 0"))
+    check("link_errors: a link in the working tree is refused before the copy (which copies through it)",
+          [e.split(":")[0] for e in mc.link_errors(hdir, cases)] == ["link", "treelink"])
+    lcopy = os.path.join(work, "lcopy")
+    os.makedirs(os.path.join(lcopy, "T"))
+    mc.copy_file(os.path.join(hdir, "T", "L.lean"), os.path.join(lcopy, "T", "L.lean"))
+    check("link_errors: the copy of a link is no link, so only the check before the copy sees it",
+          mc.link_errors(lcopy, [pm("treelink", "T/L.lean")]) == [])
     check("pinned_source: a package the manifest does not pin is reported", unp == {"V"})
     if mc.git_no_fetch_ok():
         check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
@@ -629,7 +653,9 @@ try:
         check("pinned_source: a lost object, an absent commit and a non-checkout are reported with the reason",
               err("lost", "git cat-file") and err("nocommit", "git ls-tree") and err("nogit", "not a Git checkout"))
         check("pinned_source: a symbolic link at the pin is refused", err("link", "symbolic link"))
-        check("pinned_source: only a package with no checkout is skipped", sk == {".lake/packages/U/X.lean"})
+        check("pinned_source: a checkout whose .git is a file is read", not err("sepgit"))
+        check("pinned_source: only a package with no checkout is skipped, with that reason",
+              sk == {".lake/packages/U/X.lean": "no package checkout"})
         # A partial clone: the lookup of a blob it lacks fetches nothing
         # from its promisor remote, and fails.
         src = os.path.join(work, "src")
@@ -649,13 +675,13 @@ try:
                        check=True, env=genv, capture_output=True)
         ablob = g(part, "rev-parse", f"{srev}:A.lean")
         perrs = mc.hunk_errors(os.path.join(work, "pc"), [pm("partial", ".lake/packages/P/A.lean")],
-                               source=mc.pinned_source({"P": srev}, set(), set()))
+                               source=mc.pinned_source({"P": srev}, {}, set()))
         still = subprocess.run(["git", "-C", part, "cat-file", "-e", ablob], env=genv, capture_output=True)
         check("pinned_source: a partial clone's missing blob is not fetched, and is reported",
               any(e.startswith("partial:") for e in perrs) and still.returncode != 0)
     else:
-        check("pinned_source: with a Git older than 2.45 no package file is read (it could fetch)",
-              ".lake/packages/R/A.lean" in sk)
+        check("pinned_source: with a Git older than 2.45 no package file is read (it could fetch), and said so",
+              "Git older" in sk.get(".lake/packages/R/A.lean", ""))
     check("pinned_source: the fixture's commits stay in their own repositories",
           subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%s"], capture_output=True, text=True,
                          env=genv).stdout.strip() not in ("pin", "later"))
@@ -663,12 +689,13 @@ try:
     # --- Every mutation's hunks apply: the repository's files as checked
     #     out, a package's at the manifest's pin (its Git blob, whatever
     #     revision the package's checkout is at now), so that the check
-    #     needs no Lean build; a package whose pinned blob is unavailable
-    #     (never fetched) is skipped, and said so.
+    #     needs no Lean build; a package with no checkout, or every
+    #     package with a Git too old to be kept from fetching, is skipped,
+    #     and the reason said; any other failed lookup fails.
     import json  # noqa: E402
     with open(os.path.join(ROOT, "lake-manifest.json"), encoding="utf-8") as f:
         pins = {p["name"]: p.get("rev") for p in json.load(f)["packages"]}
-    skipped, unpinned = set(), set()
+    skipped, unpinned = {}, set()
     drift = mc.hunk_errors(ROOT, mc.MUTATIONS, source=mc.pinned_source(pins, skipped, unpinned))
     skipped_ids = {m["id"] for m in mc.MUTATIONS if m["file"] in skipped}
     drift = [e for e in drift if e.split(":", 1)[0] not in skipped_ids]  # read as empty: not checked
@@ -678,7 +705,7 @@ try:
         check(f"hunk_errors: a mutation names the package {n}, which lake-manifest.json does not pin", False)
     npkg = sum(1 for m in mc.MUTATIONS if mc.in_package(m["file"]))
     check(f"hunk_errors: every mutation's hunks apply ({len(mc.MUTATIONS)} mutations, {npkg} in packages at their "
-          f"pins; files skipped, no package checkout: {sorted(skipped) or 'none'})", drift == [])
+          f"pins; files skipped: {', '.join(f'{f} ({r})' for f, r in sorted(skipped.items())) or 'none'})", drift == [])
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

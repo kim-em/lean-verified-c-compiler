@@ -5896,14 +5896,30 @@ class SourceError(Exception):
 def read_file(base, file):
     """The text of FILE in the tree BASE, or None if it has none. A
     symbolic link is refused (SourceError): the pinned check
-    (`pinned_source`) would read the link, not its target."""
+    (`pinned_source`) would read the link, not its target. So is a file
+    that cannot be read as UTF-8 text (a directory, say)."""
     path = os.path.join(base, file)
     if os.path.islink(path):
         raise SourceError(f"{file} is a symbolic link, which mutations may not name")
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as f:
-        return f.read()
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise SourceError(f"{file} cannot be read: {e}")
+
+
+def link_errors(root, muts):
+    """The mutations whose file in the tree ROOT is, or lies under, a
+    symbolic link. Checked in the working tree, before the scratch copy,
+    which copies through links (`make_copy`), so that the run refuses
+    what the merge-path check (`read_file`) refuses."""
+    real = os.path.realpath(root)
+    return [f"{m['id']}: {m['file']} is, or lies under, a symbolic link, which mutations may not name"
+            for m in muts
+            if os.path.lexists(os.path.join(root, m["file"]))
+            and os.path.realpath(os.path.join(root, m["file"])) != os.path.join(real, m["file"])]
 
 
 def hunk_errors(base, muts, require_packages=False, source=read_file):
@@ -5972,8 +5988,8 @@ def pinned_source(pins, skipped, unpinned):
     package's own repository (its .git, never an enclosing one), without
     replacement refs, and never fetches (`git_env`). A file of a package
     with no checkout (never built), or that no Git can be kept from
-    fetching (`git_no_fetch_ok`), is added to SKIPPED (by its path) and
-    read as empty; every other failure is reported (SourceError, with
+    fetching (`git_no_fetch_ok`), is added to SKIPPED (its path to the
+    reason) and read as empty; every other failure is reported (SourceError, with
     Git's message): an unavailable object, a checkout that is not a Git
     repository, a symbolic link. A package the manifest does not pin is
     added to UNPINNED (a stale target); a file the pinned tree does not
@@ -5999,11 +6015,14 @@ def pinned_source(pins, skipped, unpinned):
             unpinned.add(name)
             return None
         repo = os.path.join(base, ".lake", "packages", name)
-        if not os.path.isdir(repo) or not fetch_safe:
-            skipped.add(file)
+        if not os.path.isdir(repo):
+            skipped[file] = "no package checkout"
+            return ""
+        if not fetch_safe:
+            skipped[file] = "Git older than 2.45, which cannot be kept from fetching"
             return ""
         gitdir = os.path.join(repo, ".git")
-        if not os.path.isdir(gitdir):
+        if not os.path.exists(gitdir):
             raise SourceError(f"{repo} is not a Git checkout (no .git)")
         entry = git(gitdir, "ls-tree", "-z", rev, "--", rest).decode("utf-8").rstrip("\0")
         if not entry:
@@ -6013,7 +6032,11 @@ def pinned_source(pins, skipped, unpinned):
             raise SourceError(f"{file} is a symbolic link at the pin, which mutations may not name")
         if kind != "blob":
             return None
-        return git(gitdir, "cat-file", "blob", oid).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            text = git(gitdir, "cat-file", "blob", oid).decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise SourceError(f"{file} at the pin is not UTF-8 text: {e}")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
     return source
 
 
@@ -6542,6 +6565,11 @@ def main(argv):
     status = 0
     try:
         base = os.path.join(work, "base")
+        bad = link_errors(ROOT, muts)
+        if bad:
+            for b in bad:
+                print(f"mutation-check: setup error: {b}", file=sys.stderr)
+            return 2
         try:
             make_copy(base)
         except CopyError as e:
