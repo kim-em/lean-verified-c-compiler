@@ -508,30 +508,33 @@ def unionU (swap : Bool) : Composite :=
 def LU : Linked :=
   { target := T, units := [{ unitS 0 with composites := #[unionU false] }, { unitS 0 with composites := #[unionU true] }] }
 
-/-- **And pointers naming a union:** `union U *` from one unit read as
-`union U *` in the other, which declares the members in the other order,
-which `tyCompatIn`'s in-order comparison does not relate. -/
+/-- **Pointers naming a union:** `union U *` from one unit read as
+`union U *` in the other, which declares the members in the other order:
+compatible (C17 6.2.7p1, `MembersCorrespond`), so the first case of
+`VaArgOK`. -/
 theorem ok_union_ptr (v : Val) :
-    VaArgOK LU 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.union rfl rfl))⟩)))
+    VaArgOK LU 0 (.pointer (.mk (.composite 0) {} none)) 1 (.pointer (.mk (.composite 0) {} none)) v := by
+  refine .inl ⟨fun a b => a == 0 && b == 0, fun a b h => ?_, fun h => absurd h (by decide), by decide⟩
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  refine ⟨unionU false, unionU true, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, rfl, ?_⟩⟩
+  exact ⟨(unionU false).members.toList, .swap _ _ [], rfl, by decide⟩
 
-/-- **And pointers to atomic types:** `(_Atomic int *)0` passed and read
-as `_Atomic int *`, which `tyCompatIn` relates to nothing. -/
+/-- **Pointers to atomic types:** `(_Atomic int *)0` passed and read as
+`_Atomic int *`: the same type, compatible (`Linked.CompatTy`). -/
 theorem ok_atomic_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .atomic)⟩)))
+  .inl (Linked.compatTy_none (by decide))
 
 /-- `int (*)(int, int (*)[k])`, for an array length `k`. -/
 def fnPtrArr (k : ArrayLen) : CType :=
   .pointer (.mk (.function (.mk intTy [intTy, .mk (.pointer (.mk (.array intTy k) {} none)) {} none] false true)) {} none)
 
-/-- **And pointers naming a variable length array:** `int (*)(int, int
-(*)[2])` read as `int (*)(int, int (*)[*])`, compatible (C11 6.7.6.2p6,
-6.7.6.3p15), which `tyCompatIn`'s comparison of lengths does not
-relate. -/
+/-- **Pointers naming a variable length array:** `int (*)(int, int
+(*)[2])` read as `int (*)(int, int (*)[*])`, compatible (C17 6.7.6.2p6,
+6.7.6.3p15; `arrayLenCompat`). -/
 theorem ok_vla_fn_ptr (v : Val) : VaArgOK L 0 (fnPtrArr (.fixed 2)) 0 (fnPtrArr .unspecified) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inr (.pointer (.param (q := .mk (.pointer (.mk (.array intTy .unspecified) {} none)) {} none)
-    (by simp [FunType.params]) (.pointer (.vla (.inl rfl)))))⟩)))
+  .inl (Linked.compatTy_none (by decide))
 
 /-- **And pointers to an aligned typedef's type:** `&x` for `AI x`, with
 `typedef int AI __attribute__((aligned(8)))`, read as `int *`, which
@@ -541,11 +544,11 @@ theorem ok_aligned_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.int .int) { align := 8 } (some "AI"))) 0 (.pointer (.mk (.int .int) {} none)) v :=
   .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.aligned (.inl rfl) (by decide))⟩)))
 
-/-- **And pointers to complex types:** `(double _Complex *)0` passed and
-read as `double _Complex *`, which `tyCompatIn` relates to nothing. -/
+/-- **Pointers to complex types:** `(double _Complex *)0` passed and read
+as `double _Complex *`: the same type, compatible (`Linked.CompatTy`). -/
 theorem ok_complex_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.complex .double) {} none)) 0 (.pointer (.mk (.complex .double) {} none)) v :=
-  .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer .complex)⟩)))
+  .inl (Linked.compatTy_none (by decide))
 
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
 

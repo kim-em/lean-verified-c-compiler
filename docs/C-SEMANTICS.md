@@ -2420,66 +2420,50 @@ undefined or indeterminate, as GCC does on x86-64):
   bytes. A `va_arg` from the copy still has no step (no area to read
   through);
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type, a complex type, a union, an atomic type, a
-  variable length array or an aligned typedef's type at any depth
+  naming an enumerated type or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`),
   also through the members of a structure or union (`VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
-  `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
-  never relates an enumerated type to its compatible integer type
-  (`tyCompatIn`; 6.7.2.2p4 makes them compatible), and it compares union
-  members in order, though 6.2.7p1
-  lets two units declare them in any order, and it relates a complex or
-  an atomic type to nothing, not even itself, and the lengths of variable length
-  arrays as written, though such an array is compatible with one of any
-  length (6.7.6.2p6); so the check would make undefined a
-  read that C defines, such as `enum E *` read as `unsigned *` (for an
-  `enum E` whose compatible type is `unsigned int`), `union U *`, or
-  `struct S *` for a `struct S` with such a member, passed from one unit
-  and read in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
-  (*)[2])` read as `int (*)(int, int (*)[*])`. So
-  a read between such pointer types that C does make undefined (their
-  pointed-to types not compatible) is defined too: a load of the pointer
-  from its eightbyte, as GCC's is. This is a stopgap: the seven cases below make `tyCompatIn` stricter than 6.2.7p1
-  everywhere it is used, so they
-  are also spurious undefined behaviour at linking (`Linked.WF`) and at
-  calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
-  `tyCompatIn` is a follow-up of its own, which then removes
-  `VaInexact`. The seven cases:
+  `ok_struct_enum_ptr`, `ok_aligned_ptr`): the semantics never relates
+  an enumerated type to its compatible integer type (`tyCompatIn`;
+  6.7.2.2p4 makes them compatible), compares an aligned typedef's
+  alignment with the qualifiers and compares the flexible-array flag;
+  so the check would make undefined a read that C defines, such as
+  `enum E *` read as `unsigned *` (for an `enum E` whose compatible type
+  is `unsigned int`), `AI *` read as `int *`, or `struct S *` for a
+  `struct S` with such a member, passed from one unit and read in
+  another. So a read between such pointer types that C does make
+  undefined (their pointed-to types not compatible) is defined too: a
+  load of the pointer from its eightbyte, as GCC's is. This is a
+  stopgap: the three cases below make `tyCompatIn` stricter than
+  6.2.7p1 everywhere it is used, so they are also spurious undefined
+  behaviour at linking (`Linked.WF`) and at calls (`CallStep.internal`'s
+  `Linked.CompatTy`); the follow-up that fixes them in `tyCompatIn` then
+  removes `VaInexact`. Unions (members in any order), atomic and complex
+  types and variable length arrays are compared as C17 6.2.7p1 asks
+  (*Type compatibility*), so `union U *` with its members declared in
+  another order, `_Atomic int *` and `double _Complex *` read as
+  themselves, and `int (*)(int, int (*)[2])` read as `int (*)(int, int
+  (*)[*])` agree by compatibility (`ok_union_ptr`, `ok_atomic_ptr`,
+  `ok_complex_ptr`, `ok_vla_fn_ptr`). The three cases:
   * enumerated types, compared only with enumerated types
-    (`VerifiedCCSpec/C/Value.lean:204`, `| .enum a, .enum b => E a b`,
-    by their constants across units, `Linked.enumRel`), never with their
-    compatible integer type (6.7.2.2p4; the restriction of *Small
-    constructs*, as enumerated types have no values yet);
-  * union members, compared in order (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:252`, the `zip` of the members), though
-    a union's may be declared in any order;
-  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:211`,
-    the fallthrough `| _, _ => false`), so `_Atomic int` is not
-    compatible even with itself;
-  * complex types, likewise with no case (the same fallthrough), so
-    `double _Complex` is not compatible with itself; only pointers to
-    them reach `va_arg`, as complex values are outside the slice;
-  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:207`,
-    `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
-    `[*]` length is compatible only with itself, not with any length
-    (6.7.6.2p6);
+    (`| .enum a, .enum b => E a b`, by their constants across units,
+    `Linked.enumRel`), never with their compatible integer type
+    (6.7.2.2p4; the restriction of *Small constructs*, as enumerated
+    types have no values yet);
   * the alignment of an aligned typedef (`typedef int AI
     __attribute__((aligned(8)))`), compared as part of the qualifiers
-    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:216`, `q == q'` on
-    `Quals`, whose `align` is not a C qualifier), so `AI *` and `int *`
-    are not compatible though the frontend treats them as such; also
-    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:254`,
-    `qtCompatIn R E mm.1.type mm.2.type`), so two `struct S` whose member
-    is spelled `AI` in one and `_Alignas(8) int` in the other are not
-    compatible;
-  * the flexible-array flag of a structure (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:251`, `c.hasFlexibleArray ==
-    c'.hasFlexibleArray`), so `struct F { long n; char tag; char data[];
-    }` in one unit and the same with `char data[1]` in another are not
-    compatible, though their last members' types are (6.7.6.2p6).
+    (`qtCompatIn`, `q == q'` on `Quals`, whose `align` is not a C
+    qualifier), so `AI *` and `int *` are not compatible though the
+    frontend treats them as such; also for a member's type
+    (`memberMatch`), so two `struct S` whose member is spelled `AI` in
+    one and `_Alignas(8) int` in the other are not compatible;
+  * the flexible-array flag of a structure (`CompMatch`,
+    `c.hasFlexibleArray = c'.hasFlexibleArray`), so `struct F { long n;
+    char tag; char data[]; }` in one unit and the same with `char
+    data[1]` in another are not compatible, though their last members'
+    types are (6.7.6.2p6).
 
 **Refused or limited** for now:
 
